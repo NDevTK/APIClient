@@ -111,5 +111,5 @@ static void probes_replytwice(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_replytwice);
-TF_HOST(replytwice, .doc = "replytwice", .hold = replytwice_hold, .answered = replytwice_answered,
+TF_HOST(replytwice, .docs = TF_HOST_DOCS("replytwice"), .hold = replytwice_hold, .answered = replytwice_answered,
         .pay = tf_replytwice_pay, .holds = tf_replytwice_holds);

@@ -1,5 +1,29 @@
 #include "test_forced_rows.h"
 #include "fixture/strdomrest.h"
+#include "test_forced_host.h"
+
+/* `strdomrest`'s act (fixture/strdomrest.h): at every host turn where the verification of /api/sdr-gate composes
+   its delivery and another member holds the thread, sells members through the allocator's refusal edge until the
+   composing one is sold. `turns` such turns, `sold` the members given back. */
+typedef struct { long turns, sold; } TfCpsState;
+static TfCpsState g_tf_cps;
+static void tf_compose_sale_act(void) {
+    const Flow *f = NULL;
+
+    if (g_tf_pressure_none) return;
+    for (int i = 0; flow_at(i) && !f; i++)
+        if (flow_at(i)->compose && flow_at(i)->fire.kind == FIRE_REQUEST && !flow_cold(flow_at(i)) &&
+            flow_at(i) != flow_running() && strstr(fire_target_key(&flow_at(i)->fire), "/api/sdr-gate"))
+            f = flow_at(i);
+    if (!f) return;
+    g_tf_cps.turns++;
+    while (!flow_cold(f) && tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_cps.sold++;
+}
+
+static void strdomrest_act(JSContext *ctx) {
+    (void)ctx;
+    tf_compose_sale_act();
+}
 
 /* The rows of the `strdomrest` document (fixture/strdomrest.h). sdr-verified: the gate's request is reached and a
    witness of it verified by the delivery the string domain proposes. sdr-compose-rested: that composition rested
@@ -48,3 +72,4 @@ static void probes_strdomrest(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_strdomrest);
+TF_HOST(strdomrest, .docs = TF_HOST_DOCS("strdomrest"), .act = strdomrest_act);

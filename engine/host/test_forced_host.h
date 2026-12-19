@@ -16,21 +16,29 @@ typedef struct TfAsk {
     const char *key[8];
 } TfAsk;
 
-/* One document's host hooks. A field left NULL is a point the document does not act at. A process runs one
-   document, and the host asks only the hooks whose `doc` names it. */
+/* A fixture file's host hooks. A field left NULL is a point its documents do not act at. A process runs one
+   document, and the host asks only the hooks whose `docs` name it. */
 typedef struct TfHost {
-    const char *doc;                    /* the TF_DOCS member these hooks serve */
+    const char *const *docs;            /* the TF_DOCS members these hooks serve (TF_HOST_DOCS) */
     void (*begin)(void);                /* once, after the park hook is installed and before the engine runs */
+    void (*act)(JSContext *ctx);        /* at each payment, before its notices and its bill are read */
     void (*asked)(const TfAsk *a);      /* each line of a payment's bill, once its address is resolved */
     int (*hold)(const TfAsk *a);        /* 1 when the document's host owes the line's answer rather than writing
                                            it now; `pay` writes it */
+    JSValue (*reply)(JSContext *ctx, const TfAsk *a);   /* the reply the host serves the line, or JS_UNINITIALIZED
+                                                           for the host's own */
     void (*answered)(const TfAsk *a);   /* after the host served the line its reply */
     int (*pay)(JSContext *ctx);         /* after each payment's bill: writes the answers owed and due, and returns
                                            the records they filled */
     int (*holds)(const char *line);     /* whether a bill line names a request the document's host owes */
+    void (*host_request)(const char *op, size_t len);   /* each host request answered, by its `op` field and
+                                                           what follows it in the record (`len` bytes) */
     void (*consult)(JSContext *ctx);    /* each consultation of the park hook that answers the document's
                                            statements, before its sampling gate; `ctx` is the fixture's realm */
 } TfHost;
+
+/* The NULL-terminated list of document names a TfHost's `docs` holds. */
+#define TF_HOST_DOCS(...) ((const char *const[]){ __VA_ARGS__, NULL })
 
 /* Enters `h` into the table the host walks. Called before main, by the constructor TF_HOST defines. */
 void tf_host_register(const TfHost *h);
@@ -39,6 +47,8 @@ void tf_host_register(const TfHost *h);
     static const TfHost tf_host_##name = { __VA_ARGS__ };                                                 \
     __attribute__((constructor)) static void tf_host_register_##name(void) { tf_host_register(&tf_host_##name); }
 
+/* Whether this run explores the TF_DOCS member `name`. */
+int tf_doc_is(const char *name);
 /* Whether this run's session is the exploring one (SESS_EXPLORE). */
 int tf_exploring(void);
 /* The result document flattened for a fixture's string reads, owned by the caller; NULL when the composition at
@@ -49,6 +59,41 @@ char *tf_result_text(JSContext *ctx);
 int tf_payments(void);
 /* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */
 int tf_line_same_request(const char *a, const char *b);
+
+/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+   as its own no-pressure twin (engine/build.mjs's pressure parity stage compares the two). */
+extern int g_tf_pressure_none;
+/* The allocator at its floor: tf_floor_place lowers the limit on what it may take from the system to what it holds
+   and takes every free chunk, so each allocation is refused until memory is given back or tf_floor_lift gives the
+   chunks back. Answers 1 once an allocation is seen refused, 0 if one still succeeds, 2 on a sanitized build.
+   tf_floor_soak, with the floor placed, takes every free chunk since. */
+int tf_floor_place(void);
+void tf_floor_lift(void);
+void tf_floor_soak(void);
+/* The members a sale could still take (resident and not held), and the written stubs whose bytes are here rather
+   than on the disk tier. */
+int tf_sellable(void);
+int tf_bytes_resident(void);
+
+/* A sale's record (tf_sale_at): `listed` once a bill has named an owed request, `gave` the members
+   the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
+   asks `salefloor`'s floor then answered by moving a stub's bytes or a frozen segment to the disk tier (asked
+   while either is here), `shed` the asks past them it answered before the floor (a snapshot shed, a trim, the
+   sale's block), `wide` that `salewide`'s act ran, `unfunded` that `saleunfunded`'s did, `unfunded_vars` the
+   compiles that act's releases dropped with pass 2 parked part-way (JS_FlowCodegenVarsAbandonedLife), counted from
+   the floor's placing to its lift. */
+typedef struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded;
+                uint64_t unfunded_vars; } TfSaleState;
+/* How a sale is taken: at the allocator's floor, as `salewide`'s, as `saleunfunded`'s. */
+enum { TF_SALE_FLOOR = 1, TF_SALE_WIDE = 2, TF_SALE_UNFUNDED = 4 };
+const char *tf_sale_at(TfSaleState *s, const char *owed, unsigned how, void (*first)(void));
+/* `sellInStep()`'s record (fixture/sale.h's salestep); the global is installed in every realm. */
+typedef struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } TfStepState;
+extern TfStepState g_tf_step;
+/* Routes a post from the peer document `peer_doc` to this instance, due at `due` (0: now); `data_src` and
+   `origin_src`, when given, receive the delivery's attacker sources. */
+void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const char *message, const char *origin,
+                            char *data_src, char *origin_src, int64_t due);
 
 /* The grants each of this host's answers states its sends relied on: two lines, so the grants text's join and
    order cross every seam an `R` recipe entry and a park's 'R' record carry it through. */

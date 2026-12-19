@@ -46,4 +46,4 @@ static void probes_personrelay(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personrelay);
-TF_HOST(personrelay, .doc = "personrelay", .begin = person_world_begin, .consult = personrelay_consult);
+TF_HOST(personrelay, .docs = TF_HOST_DOCS("personrelay"), .begin = person_world_begin, .consult = personrelay_consult);

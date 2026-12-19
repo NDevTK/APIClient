@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
 
 /* The rows of the layout shed document (fixture/layoutshed.h). layout-shed-armed: the forced act shed a resting
    job (`layoutSheds`), or, in the no-pressure twin, none was shed. layout-shed-records: the act's sheds released

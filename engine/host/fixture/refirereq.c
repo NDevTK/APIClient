@@ -55,4 +55,4 @@ static void probes_refirereq(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refirereq);
-TF_HOST(refirereq, .doc = "refirereq", .consult = refirereq_consult);
+TF_HOST(refirereq, .docs = TF_HOST_DOCS("refirereq"), .consult = refirereq_consult);

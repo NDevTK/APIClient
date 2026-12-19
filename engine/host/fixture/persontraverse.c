@@ -46,4 +46,4 @@ static void probes_persontraverse(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_persontraverse);
-TF_HOST(persontraverse, .doc = "persontraverse", .begin = person_world_begin, .consult = persontraverse_consult);
+TF_HOST(persontraverse, .docs = TF_HOST_DOCS("persontraverse"), .begin = person_world_begin, .consult = persontraverse_consult);

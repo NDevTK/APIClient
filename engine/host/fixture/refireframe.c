@@ -69,4 +69,4 @@ static void probes_refireframe(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireframe);
-TF_HOST(refireframe, .doc = "refireframe", .consult = refireframe_consult);
+TF_HOST(refireframe, .docs = TF_HOST_DOCS("refireframe"), .consult = refireframe_consult);

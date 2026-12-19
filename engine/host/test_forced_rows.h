@@ -214,7 +214,6 @@ int tf_seen_unforced(const char *prefix);
 extern char **g_tf_content;
 extern int g_tf_content_n, g_tf_content_cap;
 int tf_seen_content(const char *address, const char *entry);
-extern int g_tf_pressure_none;
 
 /* THIS FIXTURE'S OUTPUT IS A STREAM OF LINES, SO AN UNCAUGHT PAGE ERROR IS PRINTED WHERE IT HAPPENS.
  * solver/result.h states the rule; what makes this host the STREAM answer and not the DOCUMENT one is the same
@@ -696,7 +695,6 @@ extern JSContext *g_probe_ctx;
 
 extern char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
 extern char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
-extern int  g_rtm_ready, g_rtm_routed;
 
 /* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
    on its pending line and not in the result document. */
@@ -708,46 +706,8 @@ typedef struct { char url[96], facts[96]; } TfWsState;
 extern TfWsState g_tf_ws[8];
 extern int g_tf_ws_n;
 
-#define TF_RT_PAIRS_MAX 16
 
-typedef struct {
-    char *pair[TF_RT_PAIRS_MAX][8];  /* each owed request's identity, in PendRequestKey's order */
-    int n;                           /* how many are recorded */
-    const char *abs;  /* which of the two URLs it is */
-    int fired;        /* tf_sale_act sold the frontier waiting on it */
-    int held, paid;   /* bills that showed an owed pair, and answers written */
-} TfRtState;
-extern TfRtState g_tf_rt;
-typedef struct { char *pair[8]; int paid, a_done, s_before_x; } TfRwState;
-extern TfRwState g_tf_rw;
-typedef struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded;
-                uint64_t unfunded_vars; } TfSaleState;
-extern TfSaleState g_tf_sale;
 
-#define TF_BODY_FLOOR_BYTES (64 * 1024)
-
-typedef struct { int floor, sold; size_t bytes; unsigned builds; } TfBodyState;
-extern TfBodyState g_tf_body;
-typedef struct { JSValue rec; Flow *member; int held, answered, split; } TfKeepState;
-extern TfKeepState g_tf_keep;
-typedef struct { long payments, gave, moved, chained, shed; } TfManyState;
-extern TfManyState g_tf_many;
-typedef struct { long payments, gave; long long grew; size_t stub_max; } TfBigState;
-extern TfBigState g_tf_big;
-typedef struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } TfRestState;
-extern TfRestState g_tf_rest;
-typedef struct { int done; long entries, gave, chained; size_t block; EngineFrontierCensus before, after; } TfHeadState;
-extern TfHeadState g_tf_head;
-typedef struct {
-    long members, segs;
-    size_t block, realm_block, doc_bytes, doc_block;
-    int realm_taken;
-} TfCblockState;
-extern TfCblockState g_tf_cblock;
-typedef struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } TfStepState;
-extern TfStepState g_tf_step;
-typedef struct { long turns, sold; } TfCpsState;
-extern TfCpsState g_tf_cps;
 extern int g_seed_route_derived;
 extern int g_seed_declarations;
 extern int g_docfetch_cross_site;

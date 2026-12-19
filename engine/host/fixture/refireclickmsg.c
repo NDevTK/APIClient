@@ -57,4 +57,4 @@ static void probes_refireclickmsg(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireclickmsg);
-TF_HOST(refireclickmsg, .doc = "refireclickmsg", .consult = refireclickmsg_consult);
+TF_HOST(refireclickmsg, .docs = TF_HOST_DOCS("refireclickmsg"), .consult = refireclickmsg_consult);

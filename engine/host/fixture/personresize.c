@@ -59,4 +59,4 @@ static void probes_personresize(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personresize);
-TF_HOST(personresize, .doc = "personresize", .begin = person_world_begin, .consult = personresize_consult);
+TF_HOST(personresize, .docs = TF_HOST_DOCS("personresize"), .begin = person_world_begin, .consult = personresize_consult);

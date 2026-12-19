@@ -67,4 +67,4 @@ static void probes_refireopen(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireopen);
-TF_HOST(refireopen, .doc = "refireopen", .consult = refireopen_consult);
+TF_HOST(refireopen, .docs = TF_HOST_DOCS("refireopen"), .consult = refireopen_consult);

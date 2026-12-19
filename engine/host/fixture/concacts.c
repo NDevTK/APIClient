@@ -34,4 +34,4 @@ static void probes_concacts(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_concacts);
-TF_HOST(concacts, .doc = "concacts", .answered = concacts_answered);
+TF_HOST(concacts, .docs = TF_HOST_DOCS("concacts"), .answered = concacts_answered);

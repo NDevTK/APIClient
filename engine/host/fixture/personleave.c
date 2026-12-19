@@ -44,4 +44,4 @@ static void probes_personleave(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personleave);
-TF_HOST(personleave, .doc = "personleave", .begin = person_world_begin, .consult = personleave_consult);
+TF_HOST(personleave, .docs = TF_HOST_DOCS("personleave"), .begin = person_world_begin, .consult = personleave_consult);

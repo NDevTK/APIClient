@@ -1,4 +1,198 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "fixture/replyrecord.h"
+
+/* The zone's lag for the replytimer, replywake and routetimer documents (fixture/replyrecord.h): /api/rr-tm-owed and
+   /api/rr-wk-owed are owed from the bill that shows them until no member can run without them, and are written
+   after that payment's sale (tf_sale_act), so the members waiting on one are sold with it in flight and answered
+   while cold. Every distinct request for the URL a bill shows is owed: in routetimer the bill lists two, at
+   occurrences 0 and 1. A run explores one document, so one record serves all three. */
+#define TF_RTOWED_URL "https://x.test/api/rr-tm-owed"
+#define TF_RWOWED_URL "https://x.test/api/rr-wk-owed"
+#define TF_RT_PAIRS_MAX 16
+typedef struct {
+    char *pair[TF_RT_PAIRS_MAX][8];  /* each owed request's identity, in PendRequestKey's order */
+    int n;                           /* how many are recorded */
+    const char *abs;  /* which of the two URLs it is */
+    int fired;        /* tf_sale_act sold the frontier waiting on it */
+    int held, paid;   /* bills that showed an owed pair, and answers written */
+} TfRtState;
+static TfRtState g_tf_rt = { { { NULL } }, 0, NULL, 0, 0, 0 };
+
+/* Whether `pair` names recorded request `i`: its method, occurrence and URL. */
+static int tf_rt_same(int i, const char *method, const char *occurrence, const char *url) {
+    return !strcmp(method, g_tf_rt.pair[i][0]) && !strcmp(occurrence, g_tf_rt.pair[i][6]) &&
+           !strcmp(url, g_tf_rt.pair[i][7]);
+}
+
+static int tf_rt_hold(const char *abs, const char *const pair[8]) {
+    if ((strcmp(abs, TF_RTOWED_URL) && strcmp(abs, TF_RWOWED_URL)) || g_tf_rt.paid) return 0;
+    g_tf_rt.held++;
+    g_tf_rt.abs = !strcmp(abs, TF_RTOWED_URL) ? TF_RTOWED_URL : TF_RWOWED_URL;
+    for (int i = 0; i < g_tf_rt.n; i++)
+        if (tf_rt_same(i, pair[0], pair[6], pair[7])) return 1;
+    CHECK(g_tf_rt.n < TF_RT_PAIRS_MAX, "the fixture owes more distinct requests for one URL than it can record");
+    for (int k = 0; k < 8; k++) {
+        g_tf_rt.pair[g_tf_rt.n][k] = strdup(pair[k]);
+        CHECK(g_tf_rt.pair[g_tf_rt.n][k] != NULL, "the fixture could not record the request it owes an answer for");
+    }
+    g_tf_rt.n++;
+    return 1;
+}
+
+static int tf_rt_holds(const char *line) {
+    const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    char *one = strdup(line);
+    int held = 0;
+
+    CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
+    engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+    for (int i = 0; i < g_tf_rt.n && !held; i++) held = tf_rt_same(i, method, occurrence, url);
+    free(one);
+    return held;
+}
+
+/* Writes the owed answers once the frontier waiting on them has been sold. */
+static int tf_rt_pay(JSContext *ctx) {
+    static const char rbody[] = "{\"region\":\"us-west-2\"}";
+    const char *const list[1] = { g_tf_rt.abs };
+    int filled = 0;
+
+    if (g_tf_rt.n == 0 || !g_tf_rt.fired) return 0;
+    for (int i = 0; i < g_tf_rt.n; i++) {
+        char **pr = g_tf_rt.pair[i];
+        PendRequestKey key = { pr[0], pr[1], pr[2], pr[3], pr[4], pr[5], pr[6], pr[7] };
+        HeaderList eh = { 0 };
+        JSValue reply;
+
+        header_list_append(&eh, "x-echo-method", pr[0]);
+        reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
+        header_list_free(&eh);
+        filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
+        JS_FreeValue(ctx, reply);
+        for (int k = 0; k < 8; k++) { free(pr[k]); pr[k] = NULL; }
+    }
+    g_tf_rt.n = 0;
+    g_tf_rt.paid++;
+    return filled;
+}
+
+/* The zone's lag for the replywake document's /api/rr-wk-x (fixture/replyrecord.h): owed until a bill has shown
+   /api/rr-wk-a-done, which the page asks after its synchronous send returns, so the member blocked on the send
+   with /api/rr-wk-x due is woken by the send's record and takes /api/rr-wk-x at a later boundary of its path.
+   `s_before_x` records that the send was answered while /api/rr-wk-x was not. */
+#define TF_RWX_URL "https://x.test/api/rr-wk-x"
+#define TF_RWA_DONE_URL "https://x.test/api/rr-wk-a-done"
+typedef struct { char *pair[8]; int paid, a_done, s_before_x; } TfRwState;
+static TfRwState g_tf_rw;
+
+static int tf_rw_hold(const char *abs, const char *const pair[8]) {
+    if (strcmp(abs, TF_RWX_URL) || g_tf_rw.paid) return 0;
+    if (g_tf_rw.pair[0] != NULL) return 1;
+    for (int k = 0; k < 8; k++) {
+        g_tf_rw.pair[k] = strdup(pair[k]);
+        CHECK(g_tf_rw.pair[k] != NULL, "the fixture could not record the request it owes an answer for");
+    }
+    return 1;
+}
+
+static int tf_rw_holds(const char *line) {
+    const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    char *one = strdup(line);
+    int held;
+
+    CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
+    engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+    held = g_tf_rw.pair[0] != NULL && !strcmp(method, g_tf_rw.pair[0]) && !strcmp(occurrence, g_tf_rw.pair[6]) &&
+           !strcmp(url, g_tf_rw.pair[7]);
+    free(one);
+    return held;
+}
+
+/* Writes /api/rr-wk-x once a bill has shown /api/rr-wk-a-done. */
+static int tf_rw_pay(JSContext *ctx) {
+    static const char rbody[] = "{\"region\":\"us-west-2\"}";
+    const char *const list[1] = { TF_RWX_URL };
+    HeaderList eh = { 0 };
+    JSValue reply;
+    int filled;
+
+    if (g_tf_rw.pair[0] == NULL || !g_tf_rw.a_done) return 0;
+    header_list_append(&eh, "x-echo-method", g_tf_rw.pair[0]);
+    reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
+    header_list_free(&eh);
+    {
+        PendRequestKey key = { g_tf_rw.pair[0], g_tf_rw.pair[1], g_tf_rw.pair[2], g_tf_rw.pair[3],
+                               g_tf_rw.pair[4], g_tf_rw.pair[5], g_tf_rw.pair[6], g_tf_rw.pair[7] };
+
+        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
+    }
+    JS_FreeValue(ctx, reply);
+    g_tf_rw.paid++;
+    for (int k = 0; k < 8; k++) { free(g_tf_rw.pair[k]); g_tf_rw.pair[k] = NULL; }
+    return filled;
+}
+
+/* The routetimer document (fixture/replyrecord.h): whether the page asked `/api/rr-rtm-ready`, and whether its
+   peer's post has been routed. */
+static int g_rtm_ready, g_rtm_routed;
+
+/* The routetimer document's post (fixture/replyrecord.h), routed once the page has armed its timer and listens,
+   due TF_ROUTETIMER_LEAD_WORK past the least timeline's reply clock: ahead of the timer on a timeline that has
+   not run it, so the record is the arrival its idle step races the timer against. */
+static void fixture_route_routetimer(JSContext *ctx) {
+    int64_t least = INT64_MAX;
+    Flow *f;
+
+    if (!tf_doc_is("routetimer") || !tf_exploring() || !g_rtm_ready || g_rtm_routed) return;
+    g_rtm_routed = 1;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        if (engine_reply_clock(f) < least) least = engine_reply_clock(f);
+    DCHECK(least != INT64_MAX, "the routetimer post was routed with no timeline to receive it");
+    fixture_post_from_peer(ctx, "rtmpeer", "rtm", "https://peer.example", NULL, NULL, least + TF_ROUTETIMER_LEAD_WORK);
+}
+
+/* The replyrecord documents' sale (tf_sale_at), at the floor: /api/rr-tm-owed and /api/rr-wk-owed are sold once
+   every member waits on the owed reply (in replytimer, the timer-first arm at its jumped clock). */
+static TfSaleState g_rr_sale;
+
+static void replyrecord_act(JSContext *ctx) {
+    static const struct { const char *url; int timer; } OWED[] = {
+        { "/api/rr-rp-owed", 0 }, { "/api/rr-csp-owed", 0 }, { "/api/rr-tm-owed", 1 }, { "/api/rr-wk-owed", 1 },
+    };
+    const char *urls = engine_pending_fetches();
+
+    (void)ctx;
+    if (g_tf_pressure_none) return;
+    for (size_t i = 0; !g_rr_sale.listed && i < COUNTOF(OWED); i++) {
+        if (!strstr(urls, OWED[i].url) || (OWED[i].timer && engine_runnable())) continue;
+        g_tf_rt.fired |= OWED[i].timer;
+        urls = tf_sale_at(&g_rr_sale, OWED[i].url, TF_SALE_FLOOR, NULL);
+    }
+}
+
+static void replyrecord_asked(const TfAsk *a) {
+    if (!strcmp(a->abs, "https://x.test/api/rr-rtm-ready")) g_rtm_ready = 1;
+    if (!strncmp(a->abs, TF_RWA_DONE_URL, strlen(TF_RWA_DONE_URL))) g_tf_rw.a_done = 1;
+}
+
+static int replyrecord_hold(const TfAsk *a) { return tf_rt_hold(a->abs, a->key) || tf_rw_hold(a->abs, a->key); }
+
+static int replyrecord_pay(JSContext *ctx) { return tf_rt_pay(ctx) + tf_rw_pay(ctx); }
+
+static int replyrecord_holds(const char *line) { return tf_rt_holds(line) || tf_rw_holds(line); }
+
+/* The synchronous send of /data/rwk.txt, answered while /api/rr-wk-x is still owed. */
+static void replyrecord_host_request(const char *op, size_t len) {
+    if (!strncmp(op, "xhr.send\t", 9) && memmem(op, len, "/data/rwk.txt", 13) != NULL)
+        g_tf_rw.s_before_x |= g_tf_rw.paid == 0;
+}
+
+static void replyrecord_consult(JSContext *ctx) { fixture_route_routetimer(ctx); }
 
 /* The rows of the four reply-record documents (fixture/replyrecord.h), read off the census's `replyRecords` and
    `replyTrailRows`. reply-record-trailed: both of the page's requests were recorded and the flow's trail took a
@@ -34,7 +228,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
              "NOT REACHED: the document has completed no unit of work, so its script has not run");
     fold_row(&nt, &nwhy, recs == 0 && rows == 0,
              "a document that asks for nothing has a reply record or a trail row");
-    fold_row(&pt, &pwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0,
+    fold_row(&pt, &pwhy, g_rr_sale.listed && g_rr_sale.floor == 1 && g_rr_sale.gave > 0,
              "NOT ARMED: no bill listed /api/rr-rp-owed with a member to sell at the floor");
     fold_row(&pt, &pwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
              "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`), so no replay re-made the script's park");
@@ -42,7 +236,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
                          param_value_is(js, "/api/rr-rp-done", "i", "1"),
              "NOT REACHED: no /api/rr-rp-done?b=22&i=1 record, so the member owing /api/rr-rp-owed did not report "
              "after its rebuild");
-    fold_row(&ct, &cwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0,
+    fold_row(&ct, &cwhy, g_rr_sale.listed && g_rr_sale.floor == 1 && g_rr_sale.gave > 0,
              "NOT ARMED: no bill listed /api/rr-csp-owed with a member to sell at the floor");
     fold_row(&ct, &cwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
              "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`), so no replay re-made the script's fetch");
@@ -56,7 +250,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
     const char *mwhy = NULL, *mrwhy;
     int mt = 1, mr;
 
-    fold_row(&mt, &mwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
+    fold_row(&mt, &mwhy, g_rr_sale.listed && g_rr_sale.floor == 1 && g_rr_sale.gave > 0 && g_tf_rt.paid > 0,
              "NOT ARMED: the frontier waiting on /api/rr-tm-owed was not sold at the floor, or the reply was not "
              "answered after the sale");
     fold_row(&mt, &mwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
@@ -73,7 +267,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
     fold_row(&wt, &wwhy, g_tf_rw.s_before_x && g_tf_rw.paid > 0,
              "NOT ARMED: the synchronous send to /data/rwk.txt was not answered before /api/rr-wk-x, or /api/rr-wk-x "
              "was never written");
-    fold_row(&wt, &wwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
+    fold_row(&wt, &wwhy, g_rr_sale.listed && g_rr_sale.floor == 1 && g_rr_sale.gave > 0 && g_tf_rt.paid > 0,
              "NOT ARMED: the frontier waiting on /api/rr-wk-owed was not sold at the floor, or the reply was not "
              "answered after the sale");
     fold_row(&wt, &wwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
@@ -96,7 +290,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
 
     flow_resume_stand(&st_armed, &st_met, &st_left);
     fold_row(&rt, &rwhy, g_rtm_routed, "NOT REACHED: the page never asked /api/rr-rtm-ready, so no post was routed");
-    fold_row(&rt, &rwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
+    fold_row(&rt, &rwhy, g_rr_sale.listed && g_rr_sale.floor == 1 && g_rr_sale.gave > 0 && g_tf_rt.paid > 0,
              "NOT ARMED: the frontier waiting on /api/rr-tm-owed was not sold at the floor, or the reply was not "
              "answered after the sale");
     fold_row(&rt, &rwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
@@ -127,3 +321,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_replyrecord);
+TF_HOST(replyrecord, .docs = TF_HOST_DOCS("replyrec", "replyreferrer", "replycsp", "replytimer", "routetimer",
+                                         "replywake", "replynone"),
+        .act = replyrecord_act, .asked = replyrecord_asked, .hold = replyrecord_hold, .pay = replyrecord_pay,
+        .holds = replyrecord_holds, .host_request = replyrecord_host_request, .consult = replyrecord_consult);

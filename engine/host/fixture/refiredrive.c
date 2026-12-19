@@ -64,4 +64,4 @@ static void probes_refiredrive(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refiredrive);
-TF_HOST(refiredrive, .doc = "refiredrive", .consult = refiredrive_consult);
+TF_HOST(refiredrive, .docs = TF_HOST_DOCS("refiredrive"), .consult = refiredrive_consult);

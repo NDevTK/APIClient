@@ -1,5 +1,311 @@
 #include "test_forced_rows.h"
 #include "fixture/sale.h"
+#include "test_forced_host.h"
+
+/* `salebody`'s delivery (fixture/sale.h): the owed reply is built as qjs_provide builds the trusted zone's
+   (engine_reply_record over the record's text and its bytes) with the allocator placed at its floor, then the floor
+   is lifted and the record delivered. `floor` is tf_floor_place's answer, `sold` the members given back while the
+   record was built, `bytes` the record's body length. Each build's body ends in its own serial, so the instance's
+   body store (solver/reply_bytes.h) holds no copy of it and the record's buffer is a fresh allocation at the floor. */
+#define TF_BODY_FLOOR_URL "https://x.test/api/sl-body-owed"
+#define TF_BODY_FLOOR_BYTES (64 * 1024)
+typedef struct { int floor, sold; size_t bytes; unsigned builds; } TfBodyState;
+static TfBodyState g_tf_body;
+static JSValue tf_body_floor(JSContext *ctx) {
+    static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
+                               "\"urlList\":[\"" TF_BODY_FLOOR_URL "\"],\"computedType\":\"text/plain\","
+                               "\"type\":\"basic\"}";
+    uint8_t *body = malloc(TF_BODY_FLOOR_BYTES);
+    int before = tf_sellable();
+    JSValue v, b;
+
+    CHECK(body != NULL, "the fixture could not hold the body it delivers at the floor");
+    memset(body, 'b', TF_BODY_FLOOR_BYTES);
+    snprintf((char *)body + TF_BODY_FLOOR_BYTES - 9, 9, "%08x", ++g_tf_body.builds);
+    g_tf_body.floor = tf_floor_place();
+    v = engine_reply_record(ctx, json, body, TF_BODY_FLOOR_BYTES);
+    tf_floor_lift();
+    g_tf_body.sold = before - tf_sellable();
+    free(body);
+    b = fetch_reply_body(ctx, v);
+    (void)fetch_body_bytes(ctx, b, &g_tf_body.bytes);
+    JS_FreeValue(ctx, b);
+    return v;
+}
+
+/* `salekeep`'s holder outside the sold member (fixture/sale.h): at the act, one counted reference on the record
+   the member owes /api/sl-keep-owed on, as a component outside the member's bytes holds one. `answered`: a
+   reply reached the held record, which is what the restored member's own record receives only when its
+   restore gave the held one back; `split`: the member stood resident again, the held record unanswered and
+   its register not naming it, so its bytes rebuilt a copy beside the one held. */
+typedef struct { JSValue rec; Flow *member; int held, answered, split; } TfKeepState;
+static TfKeepState g_tf_keep = { .rec = JS_UNDEFINED };
+
+/* The record a member's register holds for `url`, owned, or JS_UNDEFINED. */
+static JSValue tf_keep_record(const Flow *f, const char *url) {
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i), u = pending_get(e, PEND_URL);
+        const char *us = JS_IsString(u) ? JS_ToCString(pending_ctx(), u) : NULL;
+        int hit = us != NULL && strstr(us, url) != NULL;
+
+        if (us) JS_FreeCString(pending_ctx(), us);
+        JS_FreeValue(pending_ctx(), u);
+        if (hit) return e;
+        JS_FreeValue(pending_ctx(), e);
+    }
+    return JS_UNDEFINED;
+}
+
+static void tf_keep_take(void) {
+    for (int i = 0; flow_at(i) && !g_tf_keep.held; i++) {
+        Flow *f = flow_at(i);
+
+        if (flow_cold(f) || flow_held(f) || f == flow_running()) continue;
+        g_tf_keep.rec = tf_keep_record(f, "/api/sl-keep-owed");
+        if (JS_IsUndefined(g_tf_keep.rec)) continue;
+        g_tf_keep.member = f;
+        g_tf_keep.held = 1;
+    }
+}
+
+/* At each payment after the act: the hold ends once the held record is answered, or once its member stands
+   resident naming another record for the request, or has left the registry. */
+static void tf_keep_watch(void) {
+    int present = 0;
+
+    if (!JS_IsObject(g_tf_keep.rec)) return;
+    if (pending_get_int(g_tf_keep.rec, PEND_HAVE_VALUE)) {
+        g_tf_keep.answered = 1;
+    } else {
+        for (int i = 0; flow_at(i); i++) present |= flow_at(i) == g_tf_keep.member;
+        if (present && !flow_cold(g_tf_keep.member)) {
+            JSValue now = tf_keep_record(g_tf_keep.member, "/api/sl-keep-owed");
+
+            g_tf_keep.split = !JS_IsObject(now) || JS_VALUE_GET_PTR(now) != JS_VALUE_GET_PTR(g_tf_keep.rec);
+            JS_FreeValue(pending_ctx(), now);
+            if (!g_tf_keep.split) return;
+        } else if (present) {
+            return;
+        }
+    }
+    JS_FreeValue(pending_ctx(), g_tf_keep.rec);
+    g_tf_keep.rec = JS_UNDEFINED;
+}
+
+/* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
+   the one switched in, as tf_sale_act does once, then asks the edge while a written stub's bytes are here, each
+   answer at the floor a move of one stub's bytes to the disk tier, then while a segment no pin reaches has its
+   entries here, each answer a move of one to the disk tier, then, until one has answered, asks once more, which
+   sheds the lowest written stub's snapshot; `payments` such bills, `gave` the members given back, `moved` and
+   `chained` the answers after them, `shed` that last ask's. */
+typedef struct { long payments, gave, moved, chained, shed; } TfManyState;
+static TfManyState g_tf_many;
+static const char *tf_sale_many_act(const char *urls) {
+    if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
+    g_tf_many.payments++;
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
+    while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.moved++;
+    while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.chained++;
+    if (g_tf_many.shed == 0) g_tf_many.shed += engine_reclaim_at_rest() > 0;
+    return engine_pending_fetches();
+}
+
+/* `salebig`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-big-owed, sells every member but the
+   one switched in, as tf_sale_many_act does. `gave` the members given back; `grew` the most the C heap's live bytes
+   rose across one payment's sales; `stub_max` the largest written stub's graph bytes standing after them. */
+typedef struct { long payments, gave; long long grew; size_t stub_max; } TfBigState;
+static TfBigState g_tf_big;
+static const char *tf_sale_big_act(const char *urls) {
+    long long live0;
+
+    if (g_tf_pressure_none || !strstr(urls, "/api/sl-big-owed")) return urls;
+    g_tf_big.payments++;
+    live0 = (long long)c_alloc_live();
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_big.gave++;
+    if ((long long)c_alloc_live() - live0 > g_tf_big.grew) g_tf_big.grew = (long long)c_alloc_live() - live0;
+    for (int i = 0; flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+        const uint8_t *b;
+        size_t n;
+
+        if (!flow_cold(f) || f->sold == NULL || f->sold->spill_key) continue;
+        n = JS_FlowGraphBytes(f->sold->g, &b);
+        if (n > g_tf_big.stub_max) g_tf_big.stub_max = n;
+    }
+    return engine_pending_fetches();
+}
+
+/* `salerest`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-rest-owed, sells every member
+   but the one switched in, places the allocator at its floor, composes the result document between steps as a
+   first composition does, lifts the floor and composes it again with the span the first one measured. A first
+   composition's record of its last fitted span is zero, so its first attempt is funded with nothing, and at a floor
+   that leaves no free chunk (tf_floor_place) it is refused by construction; the funding the rows read follows from
+   there. `floor` is tf_floor_place's answer, `composed` whether the composition at the floor answered a document,
+   and `before`, `at_floor` and `lifted` the frontier census before it, after it and after the second. */
+typedef struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } TfRestState;
+static TfRestState g_tf_rest;
+typedef struct { JSContext *ctx; JsonBuf *doc; } TfRestCompose;
+static int tf_rest_compose(void *arg) {
+    TfRestCompose *r = arg;
+
+    *r->doc = (JsonBuf)JSON_BUF_AT_REST;
+    return result_json_census(r->doc, r->ctx, NULL, RESULT_WHOLE);
+}
+static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
+    JsonBuf js = { 0 };
+    TfRestCompose r = { ctx, &js };
+    size_t need = 0;
+
+    if (g_tf_pressure_none || g_tf_rest.done || !strstr(urls, "/api/sl-rest-owed")) return;
+    g_tf_rest.done = 1;
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_rest.gave++;
+    engine_frontier_census(&g_tf_rest.before);
+    g_tf_rest.floor = tf_floor_place();
+    g_tf_rest.composed = engine_compose_at_rest(tf_rest_compose, &r, &need);
+    json_buf_free(&js);
+    tf_floor_lift();
+    engine_frontier_census(&g_tf_rest.at_floor);
+    engine_compose_at_rest(tf_rest_compose, &r, &need);
+    json_buf_free(&js);
+    engine_frontier_census(&g_tf_rest.lifted);
+}
+
+/* `salehead`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-head-owed, reads the most entries
+   any member's delta holds in its head or one segment of its chain (`entries`) and the largest block any of them
+   holds (`block`), then sells every member but the one switched in and moves their bytes and the segments only they
+   stand on to the disk tier, as tf_sale_many_act does; `gave` the members given back and `chained` the segment moves.
+   `before` and `after` are the frontier census around the moves. */
+typedef struct { int done; long entries, gave, chained; size_t block; EngineFrontierCensus before, after; } TfHeadState;
+static TfHeadState g_tf_head;
+static void tf_sale_head_act(void) {
+    const char *urls = engine_pending_fetches();
+
+    if (g_tf_pressure_none || g_tf_head.done || !strstr(urls, "/api/sl-head-owed")) return;
+    g_tf_head.done = 1;
+    for (int m = 0; m < flow_count(); m++) {
+        const CowDelta *d = flow_at(m)->delta;
+        long entries = 0;
+        size_t block;
+
+        if (!d) continue;
+        cow_delta_head_stats(d, &entries, NULL);
+        if (entries > g_tf_head.entries) g_tf_head.entries = entries;
+        entries = cow_delta_seg_entries_max(d);
+        if (entries > g_tf_head.entries) g_tf_head.entries = entries;
+        block = cow_delta_block_max(d);
+        if (block > g_tf_head.block) g_tf_head.block = block;
+    }
+    engine_frontier_census(&g_tf_head.before);
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_head.gave++;
+    while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) { }
+    while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_head.chained++;
+    engine_frontier_census(&g_tf_head.after);
+}
+
+/* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census and
+   the realm-holder census each inside a block watch (solver/c_alloc.h). `members` is the largest frontier the order's
+   census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
+   realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered over a live
+   child realm (RealmHolders' `max` is -1 when none is live, and the census then walks nothing). */
+typedef struct {
+    long members, segs;
+    size_t block, realm_block, doc_bytes, doc_block;
+    int realm_taken;
+} TfCblockState;
+static TfCblockState g_tf_cblock;
+static void tf_census_block_act(JSContext *ctx, const char *urls) {
+    static WfqCensus w;
+    RealmHolders hold;
+    JsonBuf doc = { 0 };
+    long segs = 0, entries = 0;
+    CAllocBlockWatch outer;
+    size_t got;
+    int taken;
+
+    if (!strstr(urls, "/api/cb-owed")) return;
+    /* The result document composed between steps as the host's partial emission composes it, and the largest
+       block that composition asked for. */
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
+    taken = result_json_at_rest(&doc, ctx, NULL, RESULT_WHOLE);
+    got = c_alloc_block_watch_take(outer);
+    if (taken && doc.n > g_tf_cblock.doc_bytes) { g_tf_cblock.doc_bytes = doc.n; g_tf_cblock.doc_block = got; }
+    json_buf_free(&doc);
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
+    flow_wfq_census(&w);
+    got = c_alloc_block_watch_take(outer);
+    if (w.members > g_tf_cblock.members) { g_tf_cblock.members = w.members; g_tf_cblock.block = got; }
+    cow_chain_stats(&segs, &entries);
+    outer = c_alloc_block_watch_open(C_ALLOC_NO_CEILING, "the test's measurement");
+    taken = realm_holders_census(&hold) && hold.max >= 0;
+    got = c_alloc_block_watch_take(outer);
+    if (segs > g_tf_cblock.segs) {
+        g_tf_cblock.segs = segs;
+        g_tf_cblock.realm_block = got;
+        g_tf_cblock.realm_taken = taken;
+    }
+}
+
+/* The sale documents' act: the sale (tf_sale_at) at the payment whose bill first lists one of their owed requests,
+   after `salemany`'s and `salebig`'s. `salekeep`'s holder is taken once the sale's floor is placed. */
+static TfSaleState g_tf_sale;
+static const char *tf_sale_act(const char *urls) {
+    static const struct { const char *url; unsigned how; } OWED[] = {
+        { "/api/sl-forced-owed", 0 },
+        { "/api/sl-own-owed", 0 },
+        { "/api/sl-floor-owed", TF_SALE_FLOOR },
+        { "/api/sl-async-owed", 0 },
+        { "/api/sl-keep-owed", 0 },
+        { "/api/sl-ctor-owed", 0 },
+        { "/api/sl-catch-owed", 0 },
+        { "/api/sl-pexec-owed", 0 },
+        { "/api/sl-asyncfn-owed", 0 },
+        { "/api/sl-root-owed", 0 },
+        { "/api/sl-apply-owed", 0 },
+        { "/api/sl-asyncres-owed", 0 },
+        { "/api/sl-find-owed", 0 },
+        { "/api/sl-cell-owed", 0 },
+        { "/api/sl-swap-owed", 0 },
+        { "/api/sl-dispatch-owed", 0 },
+        { "/api/sl-usp-owed", 0 },
+        { "/api/sl-spread-owed", 0 },
+        { "/api/sl-cdp-owed", 0 },
+        { "/api/sl-rf-owed", 0 },
+        { "/api/sl-store-owed", 0 },
+        { "/api/sl-take-owed", 0 },
+        { "/api/sl-await-owed", 0 },
+        { "/api/sl-indexof-owed", 0 },
+        { "/api/sl-pairs-owed", 0 },
+        { "/api/sl-pairsof-owed", 0 },
+        { "/api/sl-wide-owed", TF_SALE_FLOOR | TF_SALE_WIDE },
+        { "/api/sl-dom-owed", 0 },
+        { "/api/sl-tokens-owed", 0 },
+        { "/api/sl-mark-owed", 0 },
+        { "/api/sl-awaitrej-owed", 0 },
+        { "/api/sl-drive-owed", 0 },
+        { "/api/sl-wproxy-owed", 0 },
+        { "/api/sl-unfunded-owed", TF_SALE_FLOOR | TF_SALE_UNFUNDED },
+    };
+
+    urls = tf_sale_big_act(tf_sale_many_act(urls));
+    if (g_tf_pressure_none) return urls;
+    for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(OWED); i++)
+        if (strstr(urls, OWED[i].url))
+            urls = tf_sale_at(&g_tf_sale, OWED[i].url, OWED[i].how,
+                              !strcmp(OWED[i].url, "/api/sl-keep-owed") ? tf_keep_take : NULL);
+    return urls;
+}
+
+static void sale_act(JSContext *ctx) {
+    tf_sale_rest_act(ctx, engine_pending_fetches());
+    tf_census_block_act(ctx, engine_pending_fetches());
+    tf_sale_head_act();
+    (void)tf_sale_act(engine_pending_fetches());
+    tf_keep_watch();
+}
+
+static JSValue sale_reply(JSContext *ctx, const TfAsk *a) {
+    return !strcmp(a->abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx) : JS_UNINITIALIZED;
+}
 
 /* Whether [from, to) holds `needle`. */
 static int tf_span_has(const char *from, const char *to, const char *needle) {
@@ -1128,3 +1434,11 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_sale);
+TF_HOST(sale, .docs = TF_HOST_DOCS(
+    "sale", "salefloor", "saleown", "saleasync", "salekeep", "salector", "salecatch", "salepexec",
+    "saleasyncfn", "saleroot", "saleapply", "saleasyncres", "salefind", "salecell", "saleswap", "saledispatch",
+    "salemany", "salebig", "salerest", "salehead", "censusblock", "saleusp", "salespread", "salecdp", "salerf",
+    "salestore", "saletake", "saleawait", "saleindexof", "salepairs", "salepairsof", "salebody", "salewide",
+    "saleunfunded", "saledom", "saletokens", "salemark", "salewproxy", "saleawaitrej", "salectl", "saledrive",
+    "salestep"),
+        .act = sale_act, .reply = sale_reply);

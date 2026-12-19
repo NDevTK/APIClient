@@ -94,5 +94,5 @@ static void probes_replypath(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_replypath);
-TF_HOST(replypath, .doc = "replypath", .hold = replypath_hold, .answered = replypath_answered, .pay = tf_rp_pay,
+TF_HOST(replypath, .docs = TF_HOST_DOCS("replypath"), .hold = replypath_hold, .answered = replypath_answered, .pay = tf_rp_pay,
         .holds = tf_rp_holds);

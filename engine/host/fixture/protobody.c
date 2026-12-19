@@ -1,4 +1,20 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* `protobody`'s reply (fixture/protobody.h): built from the trusted zone's two halves as qjs_provide builds them. */
+#define TF_PROTO_BODY_URL "https://x.test/api/pb-owed"
+static JSValue tf_proto_body(JSContext *ctx) {
+    static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
+                               "\"urlList\":[\"" TF_PROTO_BODY_URL "\"],\"computedType\":\"text/plain\","
+                               "\"type\":\"basic\"}";
+    static const uint8_t body[] = "pb-bytes";
+
+    return engine_reply_record(ctx, json, body, sizeof body - 1);
+}
+
+static JSValue protobody_reply(JSContext *ctx, const TfAsk *a) {
+    return !strcmp(a->abs, TF_PROTO_BODY_URL) ? tf_proto_body(ctx) : JS_UNINITIALIZED;
+}
 
 /* The rows of the `protobody` document (fixture/protobody.h). proto-body-record-own: the reply's record was built
    and read without calling the accessors the page put on Object.prototype, and the page read the whole body.
@@ -36,3 +52,4 @@ static void probes_protobody(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_protobody);
+TF_HOST(protobody, .docs = TF_HOST_DOCS("protobody"), .reply = protobody_reply);

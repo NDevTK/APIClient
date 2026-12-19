@@ -195,5 +195,5 @@ static void probes_declinekey(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_declinekey);
-TF_HOST(declinekey, .doc = "declinekey", .asked = declinekey_asked, .hold = declinekey_hold,
+TF_HOST(declinekey, .docs = TF_HOST_DOCS("declinekey"), .asked = declinekey_asked, .hold = declinekey_hold,
         .answered = declinekey_answered, .pay = tf_dk_pay, .holds = tf_dk_holds);

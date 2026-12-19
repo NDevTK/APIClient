@@ -183,4 +183,4 @@ static void probes_refire(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refire);
-TF_HOST(refire, .doc = "refire", .consult = refire_consult);
+TF_HOST(refire, .docs = TF_HOST_DOCS("refire"), .consult = refire_consult);

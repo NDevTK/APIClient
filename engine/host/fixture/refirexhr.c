@@ -68,4 +68,4 @@ static void probes_refirexhr(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refirexhr);
-TF_HOST(refirexhr, .doc = "refirexhr", .consult = refirexhr_consult);
+TF_HOST(refirexhr, .docs = TF_HOST_DOCS("refirexhr"), .consult = refirexhr_consult);

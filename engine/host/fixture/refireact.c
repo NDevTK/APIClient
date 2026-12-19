@@ -99,4 +99,4 @@ static void probes_refireact(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireact);
-TF_HOST(refireact, .doc = "refireact", .begin = person_world_begin, .consult = refireact_consult);
+TF_HOST(refireact, .docs = TF_HOST_DOCS("refireact"), .begin = person_world_begin, .consult = refireact_consult);
