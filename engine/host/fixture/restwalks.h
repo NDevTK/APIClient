@@ -7,8 +7,9 @@
    classifies a text sequence by reading past its next sibling; a scrollWidth read in the script that inserted a
    flow root's subtree, which no outer float search enters, folds descendants whose styles and generated boxes
    nothing has resolved yet, as does a parse-time rect
-   of a size-contained grid, whose tracks are sized as if empty, and an offsetTop of an absolutely positioned box
-   whose static position walks its container's content through a broken inline box. The rows are read two
+   of a size-contained grid, whose tracks are sized as if empty, and the offsetHeight of a grid item whose rows
+   are an absolutely positioned grid's, whose static position walks its container's content through a broken
+   inline box. The rows are read two
    frames later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing
    155.0.8059.84 (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -39,20 +40,21 @@ static const char HTML_RESTWALKS[] =
     "style=\"width: 6px; height: 3px\"></span></div></div>"
     "<div id=\"A\" style=\"display: flow-root; width: 20px; height: 4px\"></div>"
     "<script>var a=document.getElementById('A');"
-    "a.innerHTML='<div class=\"g\" style=\"width: 30px\"></div>';var sw=a.scrollWidth;</script>"
+    "a.innerHTML='<div class=\"g\" style=\"width: 30px\"></div><div class=\"g\"></div>';var sw=a.scrollWidth;"
+    "</script>"
     "<div id=\"G\" style=\"float: left; display: grid; contain: size\"><div class=\"g\"></div></div>"
     "<script>var gr=document.getElementById('G').getBoundingClientRect();"
     "gr=gr.width+'x'+gr.height+'@'+gr.left+'_'+gr.top;</script><div style=\"clear: both\"></div>"
     "<div id=\"P\" style=\"display: flow-root; position: relative\"></div><script>"
     "var p=document.getElementById('P');p.innerHTML='<i class=\"g\"></i><div class=\"g\"></div><div id=\"Q\" "
-    "style=\"position: absolute; display: grid; width: 4px; height: 2px\"></div>';"
-    "var qt=document.getElementById('Q').offsetTop;</script>"
+    "style=\"position: absolute; display: grid; width: 4px; height: 2px\"><div id=\"q1\"></div></div>';"
+    "var qh=document.getElementById('q1').offsetHeight;var qt=document.getElementById('Q').offsetTop;</script>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
     "return r.width+'x'+r.height+'@'+r.left+'_'+r.top;}"
     "requestAnimationFrame(function(){requestAnimationFrame(function(){var q=[];"
     "['R','r1','r2','C','c1','F','f1','W','w1','S','N','n1','A','P','Q'].forEach(function(k){q.push(k+'='+R(k));});"
-    "q.push('sw='+sw);q.push('sr='+sr);q.push('gr='+gr);q.push('qt='+qt);"
+    "q.push('sw='+sw);q.push('sr='+sr);q.push('gr='+gr);q.push('qt='+qt);q.push('qh='+qh);"
     "fetch('/api/restwalks?'+q.join('&'));});});"
     "</script>"
     TF_CANVAS_INK

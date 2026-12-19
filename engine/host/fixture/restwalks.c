@@ -23,6 +23,7 @@ static void probes_restwalks(const char *js, Probe *tab, int *n) {
         { "P", "1280x20@0_89", "Chrome: a broken inline box's block-level ::before and ::after are not stacked" },
         { "Q", "4x2@0_109", "Chrome: an absolutely positioned box is not at its static position" },
         { "qt", "20", "Chrome: an offsetTop over a just-inserted container is not the static position" },
+        { "qh", "2", "Chrome: an absolutely positioned grid's item does not stretch over its row" },
     };
     const char *rw_why = NULL; int rw_tt = !!strstr(js, "\"/api/restwalks\"");
     unsigned i;
