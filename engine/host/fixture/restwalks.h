@@ -3,7 +3,9 @@
    drive before any script reads a box. A walk that reads a child's style or generated box without asking it first
    reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive. Paint reads a replaced
    flex item's used width for its transform's reference box; a read that does not ask it opens a drive under the
-   resting job (layout_job.c's DFAIL). The rows are read two
+   resting job (layout_job.c's DFAIL). A nested flex item's intrinsic walk classifies a text sequence by reading
+   past its next sibling, and a parse-time scrollWidth folds descendants whose styles and generated boxes nothing
+   has resolved yet. The rows are read two
    frames later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing
    155.0.8059.84 (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -28,11 +30,16 @@ static const char HTML_RESTWALKS[] =
     "<div id=\"w1\" style=\"height: 4px; width: 4px\"></div></div>"
     "<div class=\"r\" style=\"width: 30px; height: 6px\"><svg id=\"S\" style=\"display: block; transform: "
     "translateX(1px)\" width=\"8\" height=\"6\"></svg></div>"
+    "<div class=\"r\"><div class=\"r\" id=\"N\"> <b style=\"display: none\"></b> <span id=\"n1\" "
+    "style=\"width: 6px; height: 3px\"></span></div></div>"
+    "<div id=\"A\" style=\"width: 20px; height: 4px\"><div class=\"g\" style=\"width: 30px\"></div></div>"
+    "<script>var sw=document.getElementById('A').scrollWidth;</script>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
     "return r.width+'x'+r.height+'@'+r.left+'_'+r.top;}"
     "requestAnimationFrame(function(){requestAnimationFrame(function(){var q=[];"
-    "['R','r1','r2','C','c1','F','f1','W','w1','S'].forEach(function(k){q.push(k+'='+R(k));});"
+    "['R','r1','r2','C','c1','F','f1','W','w1','S','N','n1','A'].forEach(function(k){q.push(k+'='+R(k));});"
+    "q.push('sw='+sw);"
     "fetch('/api/restwalks?'+q.join('&'));});});"
     "</script>"
     TF_CANVAS_INK
