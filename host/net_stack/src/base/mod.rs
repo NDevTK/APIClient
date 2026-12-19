@@ -8,6 +8,7 @@ pub mod ip_address;
 pub mod ip_endpoint;
 pub mod net_errors;
 pub mod registry_controlled_domains;
+pub mod request_priority;
 pub mod string_number_conversions;
 pub mod string_split;
 pub mod string_tokenizer;
