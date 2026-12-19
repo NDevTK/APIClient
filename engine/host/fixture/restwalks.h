@@ -4,8 +4,9 @@
    reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive. A script inserts a
    replaced flex item and reads its rect, whose transform's reference box is the item's used width; a read that
    does not ask it opens a drive under the resting job (layout_job.c's DFAIL). A nested flex item's intrinsic walk
-   classifies a text sequence by reading past its next sibling; a scrollWidth read in the script that inserted the
-   subtree folds descendants whose styles and generated boxes nothing has resolved yet, as does a parse-time rect
+   classifies a text sequence by reading past its next sibling; a scrollWidth read in the script that inserted a
+   flow root's subtree, which no outer float search enters, folds descendants whose styles and generated boxes
+   nothing has resolved yet, as does a parse-time rect
    of a size-contained grid, whose tracks are sized as if empty. The rows are read two
    frames later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing
    155.0.8059.84 (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring
@@ -30,12 +31,13 @@ static const char HTML_RESTWALKS[] =
     "<div class=\"r\" style=\"align-items: baseline\"><div class=\"w g\" id=\"W\"><div class=\"g\"></div></div>"
     "<div id=\"w1\" style=\"height: 4px; width: 4px\"></div></div>"
     "<div class=\"r\" id=\"SC\" style=\"width: 30px; height: 6px\"></div><script>"
-    "document.getElementById('SC').innerHTML='<svg id=\"S\" style=\"display: block; transform: translateX(1px)\" "
+    "document.getElementById('SC').innerHTML='<svg id=\"S\" style=\"display: block; transform: translateX(50%)\" "
     "width=\"8\" height=\"6\"></svg>';var sr=document.getElementById('S').getBoundingClientRect();"
     "sr=sr.width+'x'+sr.height+'@'+sr.left+'_'+sr.top;</script>"
     "<div class=\"r\"><div class=\"r\" id=\"N\"> <b style=\"display: none\"></b> <span id=\"n1\" "
     "style=\"width: 6px; height: 3px\"></span></div></div>"
-    "<div id=\"A\" style=\"width: 20px; height: 4px\"></div><script>var a=document.getElementById('A');"
+    "<div id=\"A\" style=\"display: flow-root; width: 20px; height: 4px\"></div>"
+    "<script>var a=document.getElementById('A');"
     "a.innerHTML='<div class=\"g\" style=\"width: 30px\"></div>';var sw=a.scrollWidth;</script>"
     "<div id=\"G\" style=\"float: left; display: grid; contain: size\"><div class=\"g\"></div></div>"
     "<script>var gr=document.getElementById('G').getBoundingClientRect();"

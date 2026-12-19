@@ -13,12 +13,12 @@ static void probes_restwalks(const char *js, Probe *tab, int *n) {
         { "f1", "20x3@0_53", "Chrome: a block beside a float does not follow its in-flow siblings" },
         { "W", "10x20@0_56", "Chrome: a grid flex item is not sized by its generated items" },
         { "w1", "4x4@10_57", "Chrome: a baseline-aligned item does not take the grid's first baseline" },
-        { "S", "8x6@1_76", "Chrome: a replaced flex item's transform is not taken against its used main size" },
+        { "S", "8x6@4_76", "Chrome: a replaced flex item's transform is not taken against its used main size" },
         { "N", "6x3@0_82", "Chrome: a nested flex item's white-space text sequence is not unrendered" },
         { "n1", "6x3@0_82", "Chrome: a nested flex container's item does not follow an unrendered sequence" },
         { "A", "20x4@0_85", "Chrome: a box whose scrollWidth was read by the script filling it is not at its place" },
         { "sw", "30", "Chrome: a scrollWidth over a just-inserted subtree does not fold its generated boxes" },
-        { "sr", "8x6@1_76", "Chrome: a just-inserted replaced flex item's rect is not its used main size moved" },
+        { "sr", "8x6@4_76", "Chrome: a just-inserted replaced flex item's rect is not its used main size moved" },
         { "gr", "0x0@0_89", "Chrome: a parse-time rect of a size-contained grid float is not as if empty" },
     };
     const char *rw_why = NULL; int rw_tt = !!strstr(js, "\"/api/restwalks\"");
