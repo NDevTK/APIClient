@@ -601,6 +601,7 @@ impl Ssl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::client_hello::ext;
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
@@ -616,7 +617,7 @@ mod tests {
     };
     use crate::ssl::tls13_both::{handshake_message, server_cert_verify_signature_input};
     use crate::ssl::tls13_enc::{
-        CLIENT_HANDSHAKE_TRAFFIC, Digest, EXPORTER_MASTER, KeySchedule, SERVER_HANDSHAKE_TRAFFIC,
+        CLIENT_HANDSHAKE_TRAFFIC, EXPORTER_MASTER, KeySchedule, SERVER_HANDSHAKE_TRAFFIC,
         traffic_key, verify_data,
     };
     use crate::ssl::tls13_enc::{Direction, tls13_rotate_traffic_key, tls13_set_traffic_key};
@@ -710,7 +711,7 @@ mod tests {
     }
 
     fn seal(secret: &[u8], inner: &[u8]) -> Vec<u8> {
-        let (key, iv) = traffic_key(Digest::Sha256, secret, 16);
+        let (key, iv) = traffic_key(EvpMd::Sha256, secret, 16);
         let mut aead = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv);
         let header = [23, 3, 3, 0, 0];
         let mut header = header;
@@ -763,7 +764,7 @@ mod tests {
         client_messages: &[u8],
         tamper: Tamper,
     ) -> Flight {
-        let mut ks = KeySchedule::new(Digest::Sha256, None);
+        let mut ks = KeySchedule::new(EvpMd::Sha256, None);
         ks.advance(shared);
         let hash = t.get_hash();
         let (client_hs, server_hs) = (
@@ -797,7 +798,7 @@ mod tests {
                 .unwrap();
         });
         t.update(&cv);
-        let mut verify = verify_data(Digest::Sha256, &server_hs, &t.get_hash());
+        let mut verify = verify_data(EvpMd::Sha256, &server_hs, &t.get_hash());
         if tamper == Tamper::Finished {
             verify[31] ^= 1;
         }
@@ -808,7 +809,7 @@ mod tests {
         let exporter = ks.derive_secret(EXPORTER_MASTER, &server_finished_hash);
         t.update(client_messages);
         let client_fin = handshake_message(20, |c| {
-            c.add_bytes(&verify_data(Digest::Sha256, &client_hs, &t.get_hash()))
+            c.add_bytes(&verify_data(EvpMd::Sha256, &client_hs, &t.get_hash()))
         });
         let inner = [ee, &certificate, &cv, &fin, &[22]].concat();
         let client_inner = [client_messages, &client_fin, &[22]].concat();
@@ -844,7 +845,7 @@ mod tests {
         assert_eq!(out[..6], CCS);
         // RFC 8448 §3's client_handshake_traffic_secret.
         let secret = hex("b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21");
-        let (key, iv) = traffic_key(Digest::Sha256, &secret, 16);
+        let (key, iv) = traffic_key(EvpMd::Sha256, &secret, 16);
         let mut aead = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv);
         let alert = &out[6..];
         assert_eq!(alert.len(), 5 + 3 + 16);
@@ -862,7 +863,7 @@ mod tests {
     fn rfc8448_flight_without_record_size_limit() {
         let mut t = SslTranscript::new();
         t.update(&rfc("client_hello"));
-        t.init_hash(Digest::Sha256);
+        t.init_hash(EvpMd::Sha256);
         t.update(&rfc("server_hello"));
         assert_eq!(
             t.get_hash(),
@@ -907,7 +908,7 @@ mod tests {
     fn tampered_flights() {
         let mut t = SslTranscript::new();
         t.update(&rfc("client_hello"));
-        t.init_hash(Digest::Sha256);
+        t.init_hash(EvpMd::Sha256);
         t.update(&rfc("server_hello"));
         let shared = hex(RFC_SHARED_SECRET);
         let ee = handshake_message(8, |c| c.add_u16_length_prefixed(|_| {}));
@@ -946,7 +947,7 @@ mod tests {
     fn compressed_certificate() {
         let mut t = SslTranscript::new();
         t.update(&rfc("client_hello"));
-        t.init_hash(Digest::Sha256);
+        t.init_hash(EvpMd::Sha256);
         t.update(&rfc("server_hello"));
         let shared = hex(RFC_SHARED_SECRET);
         let ee = handshake_message(8, |c| c.add_u16_length_prefixed(|_| {}));
@@ -1126,7 +1127,7 @@ mod tests {
         });
         let mut t = SslTranscript::new();
         t.update(&ch1);
-        t.init_hash(Digest::Sha256);
+        t.init_hash(EvpMd::Sha256);
         t.update_for_hello_retry_request();
         t.update(&hrr);
         t.update(&ch2);

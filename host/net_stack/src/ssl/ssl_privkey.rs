@@ -5,7 +5,6 @@
 
 use ml_dsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaParams};
 use rsa::BoxedUint;
-use sha2::Digest as _;
 
 use super::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
@@ -13,6 +12,7 @@ use super::bytestring::{
 use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
+use crate::crypto::fipsmodule::digest::EvpMd;
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;
@@ -88,36 +88,6 @@ enum KeyType {
     MlDsa87,
 }
 
-/// The EVP_MDs a peer's signature is verified with: SHA-1 for the certificate verifier's legacy algorithms,
-/// and SHA-2.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Md {
-    Sha1,
-    Sha256,
-    Sha384,
-    Sha512,
-}
-
-impl Md {
-    fn size(self) -> usize {
-        match self {
-            Md::Sha1 => 20,
-            Md::Sha256 => 32,
-            Md::Sha384 => 48,
-            Md::Sha512 => 64,
-        }
-    }
-
-    fn hash(self, data: &[u8]) -> Vec<u8> {
-        match self {
-            Md::Sha1 => sha1::Sha1::digest(data).to_vec(),
-            Md::Sha256 => sha2::Sha256::digest(data).to_vec(),
-            Md::Sha384 => sha2::Sha384::digest(data).to_vec(),
-            Md::Sha512 => sha2::Sha512::digest(data).to_vec(),
-        }
-    }
-}
-
 /// RFC 8017 §9.2 note 1's DigestInfo prefix for SHA-1, as BoringSSL's RSA_add_pkcs1_prefix writes it (with the
 /// NULL parameters); sha1 is built without its OID table, so the prefix is spelled here.
 const SHA1_DIGEST_INFO_PREFIX: [u8; 15] = [
@@ -130,7 +100,7 @@ struct SignatureAlgorithm {
     pkey_type: KeyType,
     curve: Option<Curve>,
     /// None for the algorithms that sign the message itself (ML-DSA).
-    digest: Option<Md>,
+    digest: Option<EvpMd>,
     is_rsa_pss: bool,
     tls12_ok: bool,
     tls13_ok: bool,
@@ -146,7 +116,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
         sigalg: u16,
         pkey_type: KeyType,
         curve: Option<Curve>,
-        digest: Option<Md>,
+        digest: Option<EvpMd>,
         is_rsa_pss: bool,
         tls12_ok: bool,
     ) -> SignatureAlgorithm {
@@ -167,7 +137,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PKCS1_SHA256,
             Rsa,
             None,
-            Some(Md::Sha256),
+            Some(EvpMd::Sha256),
             false,
             true,
         ),
@@ -175,7 +145,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PKCS1_SHA384,
             Rsa,
             None,
-            Some(Md::Sha384),
+            Some(EvpMd::Sha384),
             false,
             true,
         ),
@@ -183,7 +153,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PKCS1_SHA512,
             Rsa,
             None,
-            Some(Md::Sha512),
+            Some(EvpMd::Sha512),
             false,
             true,
         ),
@@ -191,7 +161,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PSS_RSAE_SHA256,
             Rsa,
             None,
-            Some(Md::Sha256),
+            Some(EvpMd::Sha256),
             true,
             true,
         ),
@@ -199,7 +169,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PSS_RSAE_SHA384,
             Rsa,
             None,
-            Some(Md::Sha384),
+            Some(EvpMd::Sha384),
             true,
             true,
         ),
@@ -207,7 +177,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_RSA_PSS_RSAE_SHA512,
             Rsa,
             None,
-            Some(Md::Sha512),
+            Some(EvpMd::Sha512),
             true,
             true,
         ),
@@ -215,7 +185,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_ECDSA_SECP256R1_SHA256,
             Ec,
             Some(Curve::P256),
-            Some(Md::Sha256),
+            Some(EvpMd::Sha256),
             false,
             true,
         ),
@@ -223,7 +193,7 @@ const K_SIGNATURE_ALGORITHMS: [SignatureAlgorithm; 11] = {
             SSL_SIGN_ECDSA_SECP384R1_SHA384,
             Ec,
             Some(Curve::P384),
-            Some(Md::Sha384),
+            Some(EvpMd::Sha384),
             false,
             true,
         ),
@@ -536,30 +506,30 @@ pub fn ssl_public_key_verify(
 /// `is_rsa_pss` before asking, and no caller verifies with an Ed25519 key.
 pub fn evp_digest_verify(
     key: &PeerKey,
-    md: Option<Md>,
+    md: Option<EvpMd>,
     is_rsa_pss: bool,
     signature: &[u8],
     input: &[u8],
 ) -> bool {
-    let digest = md.map(|md| md.hash(input));
+    let digest = md.map(|md| md.digest(input));
     match (key, md, digest.as_deref()) {
         (PeerKey::Rsa(rsa), Some(md), Some(hashed)) => {
             let ok = if is_rsa_pss {
                 match md {
-                    Md::Sha1 => {
+                    EvpMd::Sha1 => {
                         rsa.verify(rsa::Pss::<sha1::Sha1>::new_with_salt(20), hashed, signature)
                     }
-                    Md::Sha256 => rsa.verify(
+                    EvpMd::Sha256 => rsa.verify(
                         rsa::Pss::<sha2::Sha256>::new_with_salt(32),
                         hashed,
                         signature,
                     ),
-                    Md::Sha384 => rsa.verify(
+                    EvpMd::Sha384 => rsa.verify(
                         rsa::Pss::<sha2::Sha384>::new_with_salt(48),
                         hashed,
                         signature,
                     ),
-                    Md::Sha512 => rsa.verify(
+                    EvpMd::Sha512 => rsa.verify(
                         rsa::Pss::<sha2::Sha512>::new_with_salt(64),
                         hashed,
                         signature,
@@ -567,13 +537,13 @@ pub fn evp_digest_verify(
                 }
             } else {
                 let scheme = match md {
-                    Md::Sha1 => rsa::Pkcs1v15Sign {
+                    EvpMd::Sha1 => rsa::Pkcs1v15Sign {
                         hash_len: Some(md.size()),
                         prefix: SHA1_DIGEST_INFO_PREFIX.into(),
                     },
-                    Md::Sha256 => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
-                    Md::Sha384 => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
-                    Md::Sha512 => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
+                    EvpMd::Sha256 => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
+                    EvpMd::Sha384 => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
+                    EvpMd::Sha512 => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
                 };
                 rsa.verify(scheme, hashed, signature)
             };
@@ -680,7 +650,7 @@ mod tests {
         .iter()
         .flat_map(|m| test_vector(RFC8448, m))
         .collect();
-        let input = server_signature_input(&sha2::Sha256::digest(&transcript));
+        let input = server_signature_input(&EvpMd::Sha256.digest(&transcript));
         let cv = test_vector(RFC8448, "certificate_verify");
         assert_eq!(cv[4..8], [0x08, 0x04, 0x00, 0x80]);
         let signature = &cv[8..];
@@ -837,12 +807,12 @@ mod tests {
                 .is_ok()
         );
         let input = b"signed bytes";
-        let sign = |md: Md| {
-            let sig: p256::ecdsa::Signature = sk.sign_prehash(&md.hash(input)).unwrap();
+        let sign = |md: EvpMd| {
+            let sig: p256::ecdsa::Signature = sk.sign_prehash(&md.digest(input)).unwrap();
             let (r, s) = sig.split_bytes();
             (r.to_vec(), s.to_vec())
         };
-        let (r, s) = sign(Md::Sha256);
+        let (r, s) = sign(EvpMd::Sha256);
         let sig = ecdsa_der(&r, &s);
         assert!(ssl_public_key_verify(
             &key,
@@ -858,7 +828,7 @@ mod tests {
             &sig,
             b"other"
         ));
-        let (r384, s384) = sign(Md::Sha384);
+        let (r384, s384) = sign(EvpMd::Sha384);
         let sig384 = ecdsa_der(&r384, &s384);
         assert!(!ssl_public_key_verify(
             &key,
@@ -931,7 +901,7 @@ mod tests {
         let point = sk.verifying_key().to_sec1_point(false);
         let key = ssl_parse_peer_subject_public_key_info(&ec_spki(OID_SECP384R1, point.as_bytes()))
             .unwrap();
-        let sig: p384::ecdsa::Signature = sk.sign_prehash(&Md::Sha384.hash(input)).unwrap();
+        let sig: p384::ecdsa::Signature = sk.sign_prehash(&EvpMd::Sha384.digest(input)).unwrap();
         let (r, s) = sig.split_bytes();
         let sig = ecdsa_der(&r, &s);
         assert!(ssl_public_key_verify(

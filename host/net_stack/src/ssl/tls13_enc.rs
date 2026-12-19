@@ -4,80 +4,65 @@
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest as _, Sha256, Sha384};
 
-/// The hash a cipher suite names for its PRF (RFC 8446 §B.4 Cipher Suites): SHA-256, or SHA-384 for
-/// TLS_AES_256_GCM_SHA384.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Digest {
-    Sha256,
-    Sha384,
+use crate::crypto::fipsmodule::digest::EvpMd;
+
+/// HMAC (RFC 2104) of `data` under `key` with `md`.
+pub fn hmac(md: EvpMd, key: &[u8], data: &[u8]) -> Vec<u8> {
+    fn run<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut m = <M as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
+        m.update(data);
+        m.finalize().into_bytes().to_vec()
+    }
+    match md {
+        EvpMd::Sha1 => run::<Hmac<sha1::Sha1>>(key, data),
+        EvpMd::Sha256 => run::<Hmac<sha2::Sha256>>(key, data),
+        EvpMd::Sha384 => run::<Hmac<sha2::Sha384>>(key, data),
+        EvpMd::Sha512 => run::<Hmac<sha2::Sha512>>(key, data),
+    }
 }
 
-impl Digest {
-    pub fn output_len(self) -> usize {
-        match self {
-            Digest::Sha256 => 32,
-            Digest::Sha384 => 48,
-        }
+/// RFC 5869 §2.2 HKDF-Extract of `secret` under `salt`.
+pub(crate) fn hkdf_extract(md: EvpMd, secret: &[u8], salt: &[u8]) -> Vec<u8> {
+    match md {
+        EvpMd::Sha1 => Hkdf::<sha1::Sha1>::extract(Some(salt), secret).0.to_vec(),
+        EvpMd::Sha256 => Hkdf::<sha2::Sha256>::extract(Some(salt), secret).0.to_vec(),
+        EvpMd::Sha384 => Hkdf::<sha2::Sha384>::extract(Some(salt), secret).0.to_vec(),
+        EvpMd::Sha512 => Hkdf::<sha2::Sha512>::extract(Some(salt), secret).0.to_vec(),
     }
+}
 
-    pub fn hash(self, data: &[u8]) -> Vec<u8> {
-        match self {
-            Digest::Sha256 => Sha256::digest(data).to_vec(),
-            Digest::Sha384 => Sha384::digest(data).to_vec(),
+/// RFC 5869 §2.3 HKDF-Expand of `prk`, which is always a secret of `md`'s length.
+pub(crate) fn hkdf_expand(md: EvpMd, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    debug_assert_eq!(
+        prk.len(),
+        md.size(),
+        "an HKDF PRK is the running secret, of the digest's length"
+    );
+    let mut okm = vec![0u8; len];
+    let ok = match md {
+        EvpMd::Sha1 => Hkdf::<sha1::Sha1>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok()),
+        EvpMd::Sha256 => {
+            Hkdf::<sha2::Sha256>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
         }
-    }
-
-    pub fn hmac(self, key: &[u8], data: &[u8]) -> Vec<u8> {
-        fn run<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
-            let mut m =
-                <M as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
-            m.update(data);
-            m.finalize().into_bytes().to_vec()
+        EvpMd::Sha384 => {
+            Hkdf::<sha2::Sha384>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
         }
-        match self {
-            Digest::Sha256 => run::<Hmac<Sha256>>(key, data),
-            Digest::Sha384 => run::<Hmac<Sha384>>(key, data),
+        EvpMd::Sha512 => {
+            Hkdf::<sha2::Sha512>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
         }
-    }
-
-    /// RFC 5869 §2.2 HKDF-Extract.
-    pub(crate) fn extract(self, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
-        match self {
-            Digest::Sha256 => Hkdf::<Sha256>::extract(Some(salt), ikm).0.to_vec(),
-            Digest::Sha384 => Hkdf::<Sha384>::extract(Some(salt), ikm).0.to_vec(),
-        }
-    }
-
-    /// RFC 5869 §2.3 HKDF-Expand of `prk`, which is always a secret of this digest's length.
-    pub(crate) fn expand(self, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
-        debug_assert_eq!(
-            prk.len(),
-            self.output_len(),
-            "an HKDF PRK is the running secret, of the digest's length"
-        );
-        let mut okm = vec![0u8; len];
-        let ok = match self {
-            Digest::Sha256 => {
-                Hkdf::<Sha256>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
-            }
-            Digest::Sha384 => {
-                Hkdf::<Sha384>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
-            }
-        };
-        assert!(
-            matches!(ok, Ok(true)),
-            "HKDF-Expand of {len} bytes from a {}-byte PRK",
-            prk.len()
-        );
-        okm
-    }
+    };
+    assert!(
+        matches!(ok, Ok(true)),
+        "HKDF-Expand of {len} bytes from a {}-byte PRK",
+        prk.len()
+    );
+    okm
 }
 
 /// RFC 8446 §7.1 HKDF-Expand-Label: the HkdfLabel of `len`, "tls13 " + `label`, and `context`.
 pub fn hkdf_expand_label(
-    digest: Digest,
+    digest: EvpMd,
     secret: &[u8],
     label: &str,
     context: &[u8],
@@ -94,52 +79,52 @@ pub fn hkdf_expand_label(
     info.extend_from_slice(label.as_bytes());
     info.push(u8::try_from(context.len()).expect("a label's context is a hash"));
     info.extend_from_slice(context);
-    digest.expand(secret, &info, len)
+    hkdf_expand(digest, secret, &info, len)
 }
 
 /// The running secret: Early Secret, then Handshake Secret, then Master Secret (SSL_HANDSHAKE::secret).
 pub struct KeySchedule {
-    digest: Digest,
+    digest: EvpMd,
     secret: Vec<u8>,
 }
 
 impl KeySchedule {
     /// tls13_init_key_schedule: Early Secret = HKDF-Extract(0, PSK), the PSK all zeros without resumption.
-    pub fn new(digest: Digest, psk: Option<&[u8]>) -> Self {
-        let zeros = vec![0u8; digest.output_len()];
+    pub fn new(digest: EvpMd, psk: Option<&[u8]>) -> Self {
+        let zeros = vec![0u8; digest.size()];
         let psk = psk.unwrap_or(&zeros);
         debug_assert_eq!(
             psk.len(),
-            digest.output_len(),
+            digest.size(),
             "a resumption PSK is the session's hash length"
         );
         Self {
             digest,
-            secret: digest.extract(&zeros, psk),
+            secret: hkdf_extract(digest, psk, &zeros),
         }
     }
 
-    pub fn digest(&self) -> Digest {
+    pub fn digest(&self) -> EvpMd {
         self.digest
     }
 
     /// tls13_advance_key_schedule: Derive-Secret(secret, "derived", "") as the salt of HKDF-Extract over `ikm`,
     /// the (EC)DHE shared secret for the Handshake Secret and zeros for the Master Secret.
     pub fn advance(&mut self, ikm: &[u8]) {
-        let empty = self.digest.hash(&[]);
+        let empty = self.digest.digest(&[]);
         let salt = hkdf_expand_label(
             self.digest,
             &self.secret,
             "derived",
             &empty,
-            self.digest.output_len(),
+            self.digest.size(),
         );
-        self.secret = self.digest.extract(&salt, ikm);
+        self.secret = hkdf_extract(self.digest, ikm, &salt);
     }
 
     /// Advances to the Master Secret, whose input is a string of zeros.
     pub fn advance_to_master(&mut self) {
-        let zeros = vec![0u8; self.digest.output_len()];
+        let zeros = vec![0u8; self.digest.size()];
         self.advance(&zeros);
     }
 
@@ -147,7 +132,7 @@ impl KeySchedule {
     pub fn derive_secret(&self, label: &str, transcript_hash: &[u8]) -> Vec<u8> {
         debug_assert_eq!(
             transcript_hash.len(),
-            self.digest.output_len(),
+            self.digest.size(),
             "a transcript hash of the suite's digest"
         );
         hkdf_expand_label(
@@ -155,7 +140,7 @@ impl KeySchedule {
             &self.secret,
             label,
             transcript_hash,
-            self.digest.output_len(),
+            self.digest.size(),
         )
     }
 }
@@ -169,7 +154,7 @@ pub const EXPORTER_MASTER: &str = "exp master";
 pub const RESUMPTION_MASTER: &str = "res master";
 
 /// RFC 8446 §7.3: a traffic secret's write key and IV for an AEAD of `key_len` bytes and a 12-byte nonce.
-pub fn traffic_key(digest: Digest, secret: &[u8], key_len: usize) -> (Vec<u8>, Vec<u8>) {
+pub fn traffic_key(digest: EvpMd, secret: &[u8], key_len: usize) -> (Vec<u8>, Vec<u8>) {
     (
         hkdf_expand_label(digest, secret, "key", &[], key_len),
         hkdf_expand_label(digest, secret, "iv", &[], 12),
@@ -177,25 +162,25 @@ pub fn traffic_key(digest: Digest, secret: &[u8], key_len: usize) -> (Vec<u8>, V
 }
 
 /// RFC 8446 §7.2 Updating Traffic Secrets: application_traffic_secret_N+1 (tls13_rotate_traffic_key).
-pub fn next_traffic_secret(digest: Digest, secret: &[u8]) -> Vec<u8> {
-    hkdf_expand_label(digest, secret, "traffic upd", &[], digest.output_len())
+pub fn next_traffic_secret(digest: EvpMd, secret: &[u8]) -> Vec<u8> {
+    hkdf_expand_label(digest, secret, "traffic upd", &[], digest.size())
 }
 
 /// RFC 8446 §4.4.4: verify_data = HMAC(finished_key, transcript hash), finished_key from the base key (a
 /// handshake traffic secret, or a binder key for a PSK binder).
-pub fn verify_data(digest: Digest, base_key: &[u8], transcript_hash: &[u8]) -> Vec<u8> {
-    let finished_key = hkdf_expand_label(digest, base_key, "finished", &[], digest.output_len());
-    digest.hmac(&finished_key, transcript_hash)
+pub fn verify_data(digest: EvpMd, base_key: &[u8], transcript_hash: &[u8]) -> Vec<u8> {
+    let finished_key = hkdf_expand_label(digest, base_key, "finished", &[], digest.size());
+    hmac(digest, &finished_key, transcript_hash)
 }
 
 /// RFC 8446 §4.6.1: a ticket's PSK from the resumption master secret and its nonce (tls13_derive_session_psk).
-pub fn session_psk(digest: Digest, resumption_master_secret: &[u8], nonce: &[u8]) -> Vec<u8> {
+pub fn session_psk(digest: EvpMd, resumption_master_secret: &[u8], nonce: &[u8]) -> Vec<u8> {
     hkdf_expand_label(
         digest,
         resumption_master_secret,
         "resumption",
         nonce,
-        digest.output_len(),
+        digest.size(),
     )
 }
 
@@ -211,7 +196,7 @@ pub fn tls13_psk_binder(
 ) -> Vec<u8> {
     let digest = tls13_digest(session.cipher);
     let binder_key = KeySchedule::new(digest, Some(&session.secret))
-        .derive_secret("res binder", &digest.hash(&[]));
+        .derive_secret("res binder", &digest.digest(&[]));
     assert!(
         client_hello.len() >= binders_len && client_hello.len() <= 0xff_ffff,
         "a ClientHello of {} bytes holds its {binders_len}-byte binders",
@@ -237,11 +222,11 @@ pub enum Direction {
 }
 
 /// ssl_get_handshake_digest for a TLS 1.3 suite (RFC 8446 §B.4): SHA-384 for TLS_AES_256_GCM_SHA384.
-pub fn tls13_digest(cipher: u16) -> Digest {
+pub fn tls13_digest(cipher: u16) -> EvpMd {
     if cipher == super::ssl_aead_ctx::TLS1_3_AES_256_GCM_SHA384 {
-        Digest::Sha384
+        EvpMd::Sha384
     } else {
-        Digest::Sha256
+        EvpMd::Sha256
     }
 }
 
@@ -314,7 +299,7 @@ mod tests {
         let truncated = &hello[..hello.len() - binders_len];
         let transcript = super::super::ssl_transcript::SslTranscript::new();
         assert_eq!(
-            transcript.hash_with(Digest::Sha256, &[truncated]),
+            transcript.hash_with(EvpMd::Sha256, &[truncated]),
             crate::ssl::test_vector(file, "binder_hash")
         );
         let binder = tls13_psk_binder(&session, &transcript, &hello[4..], binders_len);
@@ -333,7 +318,7 @@ mod tests {
     /// handshake and application secrets (TLS_AES_128_GCM_SHA256, x25519).
     #[test]
     fn rfc8448_simple_1rtt() {
-        let d = Digest::Sha256;
+        let d = EvpMd::Sha256;
         let mut ks = KeySchedule::new(d, None);
         assert_eq!(
             ks.secret,
@@ -391,13 +376,13 @@ mod tests {
 
     #[test]
     fn sha384_lengths() {
-        let mut ks = KeySchedule::new(Digest::Sha384, None);
+        let mut ks = KeySchedule::new(EvpMd::Sha384, None);
         ks.advance(&[7u8; 32]);
         assert_eq!(
-            ks.derive_secret("c hs traffic", &Digest::Sha384.hash(b"x"))
+            ks.derive_secret("c hs traffic", &EvpMd::Sha384.digest(b"x"))
                 .len(),
             48
         );
-        assert_eq!(traffic_key(Digest::Sha384, &[1u8; 48], 32).0.len(), 32);
+        assert_eq!(traffic_key(EvpMd::Sha384, &[1u8; 48], 32).0.len(), 32);
     }
 }

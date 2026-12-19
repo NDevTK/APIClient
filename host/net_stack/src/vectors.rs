@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use serde_json::Value;
 
+use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::ssl::key_share::SslKeyShare;
 use crate::ssl::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
 use crate::ssl::ssl_privkey::{ssl_parse_peer_subject_public_key_info, ssl_public_key_verify};
 use crate::ssl::tls_cbc::TlsCbcSha1;
-use crate::ssl::tls13_enc::Digest;
+use crate::ssl::tls13_enc::{hkdf_expand, hkdf_extract};
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");
@@ -233,23 +234,23 @@ fn wycheproof_aes_cbc() {
     c.finish();
 }
 
-/// HMAC as the stack computes it: Digest::hmac for SHA-256 and SHA-384, and tls_cbc.rs's HMAC-SHA1 (the hmac
+/// HMAC as the stack computes it: tls13_enc's hmac for the PRF hashes, and tls_cbc.rs's HMAC-SHA1 (the hmac
 /// crate over sha1, as seal computes the record MAC). Only full-length tags are ever compared.
-fn hmac(file: &str, digest: Option<Digest>) {
+fn hmac(file: &str, md: Option<EvpMd>) {
     use hmac::{KeyInit as _, Mac as _};
     let mut c = Census::new(file);
     for (g, t) in wycheproof_tests(file) {
         let (key, msg, tag) = (field(&t, "key"), field(&t, "msg"), field(&t, "tag"));
-        let full = match digest {
-            Some(d) => d.output_len(),
+        let full = match md {
+            Some(md) => md.size(),
             None => 20,
         };
         if g["tagSize"].as_u64() != Some(8 * full as u64) {
             c.exclude("a truncated tag, which TLS never compares", 1);
             continue;
         }
-        let mac = match digest {
-            Some(d) => d.hmac(&key, &msg),
+        let mac = match md {
+            Some(md) => crate::ssl::tls13_enc::hmac(md, &key, &msg),
             None => {
                 let mut m = hmac::Hmac::<sha1::Sha1>::new_from_slice(&key).expect("any key");
                 m.update(&msg);
@@ -265,30 +266,30 @@ fn hmac(file: &str, digest: Option<Digest>) {
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hmac() {
     hmac("hmac_sha1_test.json", None);
-    hmac("hmac_sha256_test.json", Some(Digest::Sha256));
-    hmac("hmac_sha384_test.json", Some(Digest::Sha384));
+    hmac("hmac_sha256_test.json", Some(EvpMd::Sha256));
+    hmac("hmac_sha384_test.json", Some(EvpMd::Sha384));
 }
 
 /// HKDF as tls13_enc.rs's key schedule runs it: Extract, then Expand of the PRK.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hkdf() {
-    for (file, digest) in [
-        ("hkdf_sha256_test.json", Digest::Sha256),
-        ("hkdf_sha384_test.json", Digest::Sha384),
+    for (file, md) in [
+        ("hkdf_sha256_test.json", EvpMd::Sha256),
+        ("hkdf_sha384_test.json", EvpMd::Sha384),
     ] {
         let mut c = Census::new(file);
         for (_, t) in wycheproof_tests(file) {
             let size = t["size"].as_u64().expect("a size") as usize;
-            if size > 255 * digest.output_len() {
+            if size > 255 * md.size() {
                 c.exclude(
                     "an output longer than HKDF allows, which TLS never asks for",
                     1,
                 );
                 continue;
             }
-            let prk = digest.extract(&field(&t, "salt"), &field(&t, "ikm"));
-            let okm = digest.expand(&prk, &field(&t, "info"), size);
+            let prk = hkdf_extract(md, &field(&t, "ikm"), &field(&t, "salt"));
+            let okm = hkdf_expand(md, &prk, &field(&t, "info"), size);
             c.record(&t, okm == field(&t, "okm"));
         }
         c.finish();

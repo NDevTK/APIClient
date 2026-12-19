@@ -7,6 +7,7 @@
 
 pub mod base;
 pub mod cert;
+pub mod crypto;
 pub mod http;
 pub mod pki;
 pub mod quiche;

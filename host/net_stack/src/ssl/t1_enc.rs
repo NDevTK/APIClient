@@ -6,7 +6,8 @@
 use super::handshake::SslHandshake;
 use super::ssl_aead_ctx::SslAeadContext;
 use super::tls_record::{RecordCipher, Ssl3State, SslError};
-use super::tls13_enc::{Digest, Direction};
+use super::tls13_enc::{Direction, hmac};
+use crate::crypto::fipsmodule::digest::EvpMd;
 
 /// SSL3_MASTER_SECRET_SIZE: a TLS 1.2 master secret is 48 bytes (RFC 5246 §8.1).
 pub const SSL3_MASTER_SECRET_SIZE: usize = 48;
@@ -15,7 +16,7 @@ pub const SSL3_MASTER_SECRET_SIZE: usize = 48;
 /// where P_hash chains A(i) = HMAC(secret, A(i-1)) from A(0) = seed and outputs HMAC(secret, A(i) + seed) until
 /// `out_len` bytes are produced.
 pub fn tls1_prf(
-    digest: Digest,
+    digest: EvpMd,
     out_len: usize,
     secret: &[u8],
     label: &[u8],
@@ -23,11 +24,11 @@ pub fn tls1_prf(
     seed2: &[u8],
 ) -> Vec<u8> {
     let seed = [label, seed1, seed2].concat();
-    let mut out = Vec::with_capacity(out_len + digest.output_len());
-    let mut a = digest.hmac(secret, &seed);
+    let mut out = Vec::with_capacity(out_len + digest.size());
+    let mut a = hmac(digest, secret, &seed);
     while out.len() < out_len {
-        out.extend(digest.hmac(secret, &[a.as_slice(), &seed].concat()));
-        a = digest.hmac(secret, &a);
+        out.extend(hmac(digest, secret, &[a.as_slice(), &seed].concat()));
+        a = hmac(digest, secret, &a);
     }
     out.truncate(out_len);
     out
@@ -149,7 +150,7 @@ mod tests {
     #[test]
     fn boringssl_tls12_kdf_kat() {
         let out = tls1_prf(
-            Digest::Sha256,
+            EvpMd::Sha256,
             32,
             &hex("c5438ee26fd4acbd259fc91855dc69bf884ee29322fcbfd2966a4623d42ec781"),
             b"FIPS self test\0",
@@ -165,14 +166,14 @@ mod tests {
     /// Output longer than one block continues the A(i) chain, so a prefix is the shorter output.
     #[test]
     fn output_lengths() {
-        let long = tls1_prf(Digest::Sha384, 104, b"s", b"l", b"a", b"b");
+        let long = tls1_prf(EvpMd::Sha384, 104, b"s", b"l", b"a", b"b");
         assert_eq!(long.len(), 104);
         assert_eq!(
-            tls1_prf(Digest::Sha384, 50, b"s", b"l", b"a", b"b"),
+            tls1_prf(EvpMd::Sha384, 50, b"s", b"l", b"a", b"b"),
             long[..50]
         );
         assert_eq!(
-            tls1_prf(Digest::Sha384, 50, b"s", b"l", b"ab", b""),
+            tls1_prf(EvpMd::Sha384, 50, b"s", b"l", b"ab", b""),
             long[..50]
         );
     }

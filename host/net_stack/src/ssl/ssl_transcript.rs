@@ -2,55 +2,16 @@
 //! it: every handshake message is buffered until the server's choice of cipher suite names the hash, then
 //! hashed as it arrives. A HelloRetryRequest replaces ClientHello1 with a synthetic message_hash message.
 
-use sha2::{Digest as _, Sha256, Sha384};
-
-use super::tls13_enc::Digest;
+use crate::crypto::fipsmodule::digest::{EvpMd, EvpMdCtx};
 
 /// RFC 8446 §4 HandshakeType message_hash.
 const SSL3_MT_MESSAGE_HASH: u8 = 254;
-
-#[derive(Clone)]
-enum Hasher {
-    Sha256(Sha256),
-    Sha384(Sha384),
-}
-
-impl Hasher {
-    fn new(digest: Digest) -> Self {
-        match digest {
-            Digest::Sha256 => Hasher::Sha256(Sha256::new()),
-            Digest::Sha384 => Hasher::Sha384(Sha384::new()),
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        match self {
-            Hasher::Sha256(h) => h.update(data),
-            Hasher::Sha384(h) => h.update(data),
-        }
-    }
-
-    fn digest(&self) -> Digest {
-        match self {
-            Hasher::Sha256(_) => Digest::Sha256,
-            Hasher::Sha384(_) => Digest::Sha384,
-        }
-    }
-
-    /// The hash of everything so far, leaving the running state as it was (EVP_MD_CTX_copy_ex, then Final).
-    fn finish_copy(&self) -> Vec<u8> {
-        match self.clone() {
-            Hasher::Sha256(h) => h.finalize().to_vec(),
-            Hasher::Sha384(h) => h.finalize().to_vec(),
-        }
-    }
-}
 
 /// SSLTranscript. The buffer holds the raw messages until it is freed; the hash runs once its digest is known.
 #[derive(Clone, Default)]
 pub struct SslTranscript {
     buffer: Option<Vec<u8>>,
-    hash: Option<Hasher>,
+    hash: Option<EvpMdCtx>,
 }
 
 impl SslTranscript {
@@ -64,15 +25,15 @@ impl SslTranscript {
 
     /// SSLTranscript::InitHash: starts the hash the negotiated suite names over what was buffered. The buffer
     /// stays, for TLS 1.2's client CertificateVerify, until free_buffer.
-    pub fn init_hash(&mut self, digest: Digest) {
-        if self.hash.as_ref().is_some_and(|h| h.digest() == digest) {
+    pub fn init_hash(&mut self, digest: EvpMd) {
+        if self.hash.as_ref().is_some_and(|h| h.md() == digest) {
             return;
         }
         let buffer = self
             .buffer
             .as_ref()
             .expect("the hash starts while the transcript is still buffered");
-        let mut hash = Hasher::new(digest);
+        let mut hash = EvpMdCtx::new(digest);
         hash.update(buffer);
         self.hash = Some(hash);
     }
@@ -83,8 +44,8 @@ impl SslTranscript {
     }
 
     /// SSLTranscript::Digest: the hash in use, once init_hash chose it.
-    pub fn digest(&self) -> Option<Digest> {
-        self.hash.as_ref().map(Hasher::digest)
+    pub fn digest(&self) -> Option<EvpMd> {
+        self.hash.as_ref().map(EvpMdCtx::md)
     }
 
     /// SSLTranscript::Update: one whole handshake message (type, length, body).
@@ -107,7 +68,7 @@ impl SslTranscript {
         let digest = self
             .digest()
             .expect("a HelloRetryRequest follows init_hash");
-        self.hash = Some(Hasher::new(digest));
+        self.hash = Some(EvpMdCtx::new(digest));
         let header = [
             SSL3_MT_MESSAGE_HASH,
             0,
@@ -120,14 +81,14 @@ impl SslTranscript {
 
     /// SSLTranscript::CopyToHashContext, then `parts` hashed after it: the running hash when it is `digest`'s,
     /// else the buffer hashed under `digest`.
-    pub fn hash_with(&self, digest: Digest, parts: &[&[u8]]) -> Vec<u8> {
+    pub fn hash_with(&self, digest: EvpMd, parts: &[&[u8]]) -> Vec<u8> {
         let mut hash = match &self.hash {
-            Some(h) if h.digest() == digest => h.clone(),
+            Some(h) if h.md() == digest => h.clone(),
             _ => {
                 let buffer = self.buffer.as_ref().unwrap_or_else(|| {
                     panic!("the transcript is neither buffered nor hashed under {digest:?}")
                 });
-                let mut h = Hasher::new(digest);
+                let mut h = EvpMdCtx::new(digest);
                 h.update(buffer);
                 h
             }
@@ -135,7 +96,7 @@ impl SslTranscript {
         for p in parts {
             hash.update(p);
         }
-        hash.finish_copy()
+        hash.finish()
     }
 
     /// SSLTranscript::GetHash: the hash of the messages so far.
@@ -143,7 +104,8 @@ impl SslTranscript {
         self.hash
             .as_ref()
             .expect("a transcript hash is read after init_hash")
-            .finish_copy()
+            .clone()
+            .finish()
     }
 }
 
@@ -155,11 +117,11 @@ mod tests {
     fn buffered_until_init_hash() {
         let mut t = SslTranscript::new();
         t.update(b"client hello");
-        t.init_hash(Digest::Sha384);
+        t.init_hash(EvpMd::Sha384);
         t.update(b"server hello");
         assert_eq!(
             t.get_hash(),
-            Digest::Sha384.hash(b"client helloserver hello")
+            EvpMd::Sha384.digest(b"client helloserver hello")
         );
         assert_eq!(
             t.get_hash(),
@@ -170,7 +132,7 @@ mod tests {
         t.update(b"!");
         assert_eq!(
             t.get_hash(),
-            Digest::Sha384.hash(b"client helloserver hello!")
+            EvpMd::Sha384.digest(b"client helloserver hello!")
         );
     }
 
@@ -180,12 +142,12 @@ mod tests {
     fn hello_retry_request() {
         let mut t = SslTranscript::new();
         t.update(b"ch1");
-        t.init_hash(Digest::Sha256);
+        t.init_hash(EvpMd::Sha256);
         t.update_for_hello_retry_request();
         t.update(b"hrr");
         let mut expected = vec![254, 0, 0, 32];
-        expected.extend(Digest::Sha256.hash(b"ch1"));
+        expected.extend(EvpMd::Sha256.digest(b"ch1"));
         expected.extend(b"hrr");
-        assert_eq!(t.get_hash(), Digest::Sha256.hash(&expected));
+        assert_eq!(t.get_hash(), EvpMd::Sha256.digest(&expected));
     }
 }

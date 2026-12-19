@@ -6,12 +6,13 @@ use sha2::Digest as _;
 
 use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
+use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult,
 };
 use crate::ssl::ssl_privkey::{
-    Md, PeerKey, PointConversion, evp_digest_verify, ssl_parse_peer_subject_public_key_info,
+    PeerKey, PointConversion, evp_digest_verify, ssl_parse_peer_subject_public_key_info,
 };
 
 /// SignatureVerifyCache::Value.
@@ -173,17 +174,17 @@ pub fn verify_signed_data_with_key(
             PeerKey::EcP256(..) | PeerKey::EcP384(..) | PeerKey::EcP521(..)
         );
         match algorithm {
-            A::RsaPkcs1Sha1 => (rsa, Some(Md::Sha1), false, "RsaPkcs1Sha1"),
-            A::RsaPkcs1Sha256 => (rsa, Some(Md::Sha256), false, "RsaPkcs1Sha256"),
-            A::RsaPkcs1Sha384 => (rsa, Some(Md::Sha384), false, "RsaPkcs1Sha384"),
-            A::RsaPkcs1Sha512 => (rsa, Some(Md::Sha512), false, "RsaPkcs1Sha512"),
-            A::EcdsaSha1 => (ec, Some(Md::Sha1), false, "EcdsaSha1"),
-            A::EcdsaSha256 => (ec, Some(Md::Sha256), false, "EcdsaSha256"),
-            A::EcdsaSha384 => (ec, Some(Md::Sha384), false, "EcdsaSha384"),
-            A::EcdsaSha512 => (ec, Some(Md::Sha512), false, "EcdsaSha512"),
-            A::RsaPssSha256 => (rsa, Some(Md::Sha256), true, "RsaPssSha256"),
-            A::RsaPssSha384 => (rsa, Some(Md::Sha384), true, "RsaPssSha384"),
-            A::RsaPssSha512 => (rsa, Some(Md::Sha512), true, "RsaPssSha512"),
+            A::RsaPkcs1Sha1 => (rsa, Some(EvpMd::Sha1), false, "RsaPkcs1Sha1"),
+            A::RsaPkcs1Sha256 => (rsa, Some(EvpMd::Sha256), false, "RsaPkcs1Sha256"),
+            A::RsaPkcs1Sha384 => (rsa, Some(EvpMd::Sha384), false, "RsaPkcs1Sha384"),
+            A::RsaPkcs1Sha512 => (rsa, Some(EvpMd::Sha512), false, "RsaPkcs1Sha512"),
+            A::EcdsaSha1 => (ec, Some(EvpMd::Sha1), false, "EcdsaSha1"),
+            A::EcdsaSha256 => (ec, Some(EvpMd::Sha256), false, "EcdsaSha256"),
+            A::EcdsaSha384 => (ec, Some(EvpMd::Sha384), false, "EcdsaSha384"),
+            A::EcdsaSha512 => (ec, Some(EvpMd::Sha512), false, "EcdsaSha512"),
+            A::RsaPssSha256 => (rsa, Some(EvpMd::Sha256), true, "RsaPssSha256"),
+            A::RsaPssSha384 => (rsa, Some(EvpMd::Sha384), true, "RsaPssSha384"),
+            A::RsaPssSha512 => (rsa, Some(EvpMd::Sha512), true, "RsaPssSha512"),
             A::MtcProofDraftPlants04 => return false,
             A::Mldsa44 => (
                 matches!(public_key.0, PeerKey::MlDsa44(_)),

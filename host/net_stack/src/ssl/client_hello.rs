@@ -683,7 +683,7 @@ impl ClientHello {
                         })?;
                         c.add_u16_length_prefixed(|c| {
                             for s in &self.pre_shared_keys {
-                                let len = tls13_digest(s.cipher).output_len();
+                                let len = tls13_digest(s.cipher).size();
                                 c.add_u8_length_prefixed(|c| c.add_zeros(len))?;
                                 binders_len += 1 + len;
                             }

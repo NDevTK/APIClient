@@ -1261,7 +1261,7 @@ mod tls12_tests {
                     48,
                     premaster.as_bytes(),
                     b"extended master secret",
-                    &digest.hash(&self.transcript),
+                    &digest.digest(&self.transcript),
                     &[],
                 )
             } else {
@@ -1297,7 +1297,7 @@ mod tls12_tests {
                 12,
                 &master,
                 b"client finished",
-                &digest.hash(&self.transcript),
+                &digest.digest(&self.transcript),
                 &[],
             );
             assert_eq!(finished[4..], client_verify[..], "the client's Finished");
@@ -1314,7 +1314,7 @@ mod tls12_tests {
                 12,
                 &master,
                 b"server finished",
-                &digest.hash(&self.transcript),
+                &digest.digest(&self.transcript),
                 &[],
             );
             if tamper {
@@ -1380,7 +1380,7 @@ mod tls12_tests {
                 12,
                 master,
                 b"server finished",
-                &digest.hash(&self.transcript),
+                &digest.digest(&self.transcript),
                 &[],
             );
             let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&verify));
@@ -1395,7 +1395,7 @@ mod tls12_tests {
                 12,
                 master,
                 b"client finished",
-                &digest.hash(&self.transcript),
+                &digest.digest(&self.transcript),
                 &[],
             );
             (flight, client)

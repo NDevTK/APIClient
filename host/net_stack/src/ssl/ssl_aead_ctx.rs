@@ -358,7 +358,8 @@ pub enum OpenError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssl::tls13_enc::{Digest, traffic_key};
+    use crate::crypto::fipsmodule::digest::EvpMd;
+    use crate::ssl::tls13_enc::traffic_key;
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
@@ -385,7 +386,7 @@ mod tests {
         let client_hs = hex("b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21");
         let server_ap = hex("a11af9f05531f856ad47116b45a950328204b4f44bfb6b3a4b4f1f3fcb631643");
         let ctx = |secret: &[u8]| {
-            let (k, iv) = traffic_key(Digest::Sha256, secret, 16);
+            let (k, iv) = traffic_key(EvpMd::Sha256, secret, 16);
             SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &k, &iv)
         };
         // (traffic secret, [(record name, inner content type)] in sequence order)
@@ -429,7 +430,7 @@ mod tests {
         let record = vector("client_finished_record");
         let header: [u8; 5] = record[..5].try_into().unwrap();
         let (k, iv) = traffic_key(
-            Digest::Sha256,
+            EvpMd::Sha256,
             &hex("b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21"),
             16,
         );

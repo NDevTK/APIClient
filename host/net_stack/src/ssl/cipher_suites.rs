@@ -4,7 +4,7 @@
 //! machine has AES hardware, as BoringSSL's ssl/ssl_cipher.cc decides them; and the kCiphers properties of
 //! each TLS 1.2 suite that the handshake reads.
 
-use super::tls13_enc::Digest;
+use crate::crypto::fipsmodule::digest::EvpMd;
 
 /// BoringSSL's EVP_has_aes_hardware (crypto/fipsmodule/cipher/e_aes.cc.inc): hardware AES and the carry-less
 /// multiply GCM uses: on x86 AES-NI with crypto_gcm_clmul_enabled's PCLMULQDQ and SSSE3, on ARM the ARMv8 AES and
@@ -100,7 +100,7 @@ pub struct SslCipher {
     pub mkey: KeyExchange,
     pub auth: Auth,
     pub aead: bool,
-    pub prf: Digest,
+    pub prf: EvpMd,
 }
 
 /// SSL_get_cipher_by_value for the TLS 1.2 suites, and None for any value Chrome's TLS 1.2 list lacks, which a
@@ -109,16 +109,16 @@ pub fn tls12_cipher(id: u16) -> Option<SslCipher> {
     use Auth::*;
     use KeyExchange::*;
     let (mkey, auth, aead, prf) = match id {
-        0xc02b => (Ecdhe, Ecdsa, true, Digest::Sha256),
-        0xc02f => (Ecdhe, RsaSign, true, Digest::Sha256),
-        0xc02c => (Ecdhe, Ecdsa, true, Digest::Sha384),
-        0xc030 => (Ecdhe, RsaSign, true, Digest::Sha384),
-        0xcca9 => (Ecdhe, Ecdsa, true, Digest::Sha256),
-        0xcca8 => (Ecdhe, RsaSign, true, Digest::Sha256),
-        0xc013 | 0xc014 => (Ecdhe, RsaSign, false, Digest::Sha256),
-        0x009c => (Rsa, RsaDecrypt, true, Digest::Sha256),
-        0x009d => (Rsa, RsaDecrypt, true, Digest::Sha384),
-        0x002f | 0x0035 => (Rsa, RsaDecrypt, false, Digest::Sha256),
+        0xc02b => (Ecdhe, Ecdsa, true, EvpMd::Sha256),
+        0xc02f => (Ecdhe, RsaSign, true, EvpMd::Sha256),
+        0xc02c => (Ecdhe, Ecdsa, true, EvpMd::Sha384),
+        0xc030 => (Ecdhe, RsaSign, true, EvpMd::Sha384),
+        0xcca9 => (Ecdhe, Ecdsa, true, EvpMd::Sha256),
+        0xcca8 => (Ecdhe, RsaSign, true, EvpMd::Sha256),
+        0xc013 | 0xc014 => (Ecdhe, RsaSign, false, EvpMd::Sha256),
+        0x009c => (Rsa, RsaDecrypt, true, EvpMd::Sha256),
+        0x009d => (Rsa, RsaDecrypt, true, EvpMd::Sha384),
+        0x002f | 0x0035 => (Rsa, RsaDecrypt, false, EvpMd::Sha256),
         _ => return None,
     };
     debug_assert!(
