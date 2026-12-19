@@ -29,7 +29,8 @@ How each claim was obtained:
 | http/ | net/http/http_stream_parser.cc | HTTP/1.1 over a stream |
 | quiche/http2/ | quiche/http2 core, decoder and hpack at the DEPS revision | HTTP/2 framing and HPACK, the tree mirroring quiche's |
 | spdy/ | net/spdy (BufferedSpdyFramer, SpdySession, SpdyStream, SpdyHttpStream) | HTTP/2 sessions and streams |
-| quic/, http3/ | net/quic, quiche QpackEncoder | QUIC and HTTP/3 |
+| quiche/quic/ | quiche/quic core, crypto, frames, congestion_control, http and qpack at the DEPS revision | QUIC transport and HTTP/3, the tree mirroring quiche's |
+| quic/ | net/quic (QuicChromiumClientSession, QuicSessionPool, QuicHttpStream) | QUIC sessions, the pool and the HTTP stream |
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
@@ -213,8 +214,74 @@ Each step is its own commits, each with its readings.
    - the chrome_root_store PEM bundle goes with them;
    - the commit asserts that every WantCertificateVerify is answered by the verifier's result;
    - Linux wire readings read 0 differences against Chrome.
-10. QUIC, HTTP/3 and Alt-Svc, a port of quiche/quic at 0b2bc13f under net/quic's session, pool and
-   stream, with the QUIC transport parameters measured against Chrome.
+10. QUIC, HTTP/3 and Alt-Svc, a port of what Chrome 155 links: quiche/quic at 0b2bc13f (DEPS), under net/quic's
+   session, pool and stream, with the QUIC transport parameters measured against Chrome.
+   - What runs. Chrome's client runs QUIC version 1 alone: net/quic/quic_context.h's DefaultSupportedQuicVersions
+     returns RFCv1, and an Alt-Svc `h3` names it. quiche's flags take their external values in Chrome
+     (quiche_flags_impl.cc, from quiche_feature_flags_list.h) unless a field trial sets them, so the port fixes each
+     flag at that value, and code under the other value is not ported. The congestion controller is therefore
+     Cubic (QuicConnection's GetDefaultCongestionControlType with quic_default_to_bbr and quic_default_to_bbr_v2
+     off), and a client chooses its own: QuicSentPacketManager reads only the options the client itself sent.
+   - Size, non-blank non-comment C++ lines of the fetched, blob-checked sources:
+     - the quiche files net/quic reaches through includes, a reached header's .cc counted as reached:
+       602 files, 97,573 lines. Of these, 115 files (13,410 lines) are quiche/http2, which step 6 ports, and 64
+       (3,741 lines) are platform and container code that Rust's own types replace (the platform API, logging,
+       flags, arenas, QuicheCircularDeque, QuicheLinkedHashMap, QuicheMemSlice and the like).
+     - net/quic's own files in //net's `net` component: 91 files, 19,963 lines.
+     - Not ported, because Chrome's client never runs them with its defaults:
+       - gQUIC's QUIC_CRYPTO handshake and framing, only reached under version Q046: QuicCryptoClientHandshaker,
+         CryptoFramer, CryptoHandshakeMessage, the gQUIC key exchanges and AEADs, QuicHKDF, the null crypters,
+         CertCompressor, QuicHeadersStream and LegacyQuicStreamIdManager (41 files, 3,376 lines).
+       - BBR, BBRv2, BBR3 and Prague with BandwidthSampler and WindowedFilter (21 files, 5,571 lines).
+       ParsedQuicVersion keeps every version quiche names, as data, so a Version Negotiation packet listing one
+       reads as it does in Chrome.
+   - Members, in order. Each lands with its quiche or net unittests, case for case, run over the versions the
+     port supports (RFCv1). A case that runs only for a version without IETF frames is listed in the test file as
+     not ported, with that reason.
+     1. The wire primitives and frames (13,206 lines, quic_framer's 6,375 among them, shared with member 2):
+        quiche_endian, QuicheDataReader and QuicheDataWriter with RFC 9000 §16's variable-length integers,
+        QuicDataReader and QuicDataWriter, QuicConnectionId, QuicPacketNumber with §17.1's packet number encoding
+        and decoding, QuicTag, QuicTime, QuicInterval and QuicIntervalSet, the parts of quic_types, quic_constants
+        and quic_error_codes the frames use, quic/core/frames, and QuicFramer's frame codec for the frames Chrome's
+        client sends and receives (RFC 9000 §19, and the DATAGRAM, ACK_FREQUENCY, IMMEDIATE_ACK and
+        RESET_STREAM_AT extensions). With a fuzz target over frames (gate G4).
+     2. Packets and their protection (3,820 lines): QuicFramer's packet half (long and short headers, Version
+        Negotiation, Retry, stateless resets, coalesced packets), quic_versions, quic_packets,
+        QuicCoalescedPacket, and the version 1 AEADs and header protection (AES-128-GCM, AES-256-GCM and
+        ChaCha20-Poly1305 over net_stack's crypto) with CryptoUtils' Initial secrets, Retry integrity and key
+        update. RFC 9001 Appendix A's packets are added as vectors. With a fuzz target over packets.
+     3. Transport parameters and QuicConfig (4,174 lines): TransportParameters with its parse, serialize and
+        GREASE, crypto_protocol's connection-option tags, QuicConfig, QuicheIpAddress and QuicheSocketAddress.
+        The wire-test rows below hold. With a fuzz target over transport parameters (Chrome's
+        net_quic_transport_parameters_fuzzer).
+     4. Loss recovery and congestion control (5,949 lines): RttStats, QuicUnackedPacketMap,
+        QuicSentPacketManager, UberLossAlgorithm and GeneralLossAlgorithm, TcpCubicSenderBytes with CubicBytes,
+        HybridSlowStart, PrrSender and PacingSender, QuicReceivedPacketManager and UberReceivedPacketManager.
+     5. Streams and flow control (4,504 lines): QuicStreamSequencer and its buffer, QuicStreamSendBufferInlining,
+        QuicIntervalDeque, QuicFlowController, QuicStreamIdManager and UberQuicStreamIdManager,
+        QuicWriteBlockedList, QuicStreamPriority with structured headers, QuicControlFrameManager and
+        QuicDatagramQueue. A test that needs a connection or session mock lands with member 6 or 7.
+     6. The connection (13,279 lines): QuicPacketCreator, QuicChaosProtector, QuicConnection with its alarms,
+        QuicConnectionIdManager, QuicPathValidator, MTU discovery, the ping manager, the idle and blackhole
+        detectors, its stats and context, and QuicUtils.
+     7. The session and the TLS handshake (10,000 lines): QuicSession, QuicStream, QuicCryptoStream,
+        QuicCryptoClientStream, TlsConnection, TlsClientConnection, TlsHandshaker and TlsClientHandshaker over
+        net_stack's ssl/, which gains BoringSSL's QUIC mode (SSL_set_quic_method's secrets and CRYPTO data in
+        place of records, the quic_transport_parameters extension, early data), QuicCryptoClientConfig's TLS half
+        and QuicClientSessionCache, whose sessions are zone state (§3).
+     8. HTTP/3 and QPACK (10,442 lines): quic/core/http (HttpDecoder, HttpEncoder, QuicSpdySession,
+        QuicSpdyStream, the control streams, SpdyUtils and QuicSpdyClientSessionBase, which
+        QuicChromiumClientSession derives from) and quic/core/qpack, over step 6's HPACK Huffman and varint code and HttpHeaderBlock. With fuzz targets over
+        HTTP/3 frames and QPACK (gate G4).
+     9. net/quic: QuicChromiumClientSession, QuicChromiumClientStream, QuicHttpStream, QuicSessionPool (its
+        key → session index stays in the zone, §3), the packet reader and writer, the connection helper, alarm
+        factory and clock over the network process's loop, ProofVerifierChromium over net_stack's verifier,
+        QuicSessionKey, and Alt-Svc through step 6's SpdyAltSvcWireFormat into HttpServerProperties in the zone.
+        wire_capture's comparison gains the QUIC rows below, and wire_native reads 0 differences over QUIC.
+     10. WebTransport over HTTP/3 and MASQUE proxying (6,101 lines): WebTransportHttp3, capsules,
+        DedicatedWebTransportHttp3Client, QuicProxyClientSocket and QuicProxyDatagramClientSocket, with what
+        only they reach (QuicSpdyClientSession, QuicSpdyClientStream, QuicConnectionMigrationManager), ordered
+        among the other steps by what swept pages reach.
 11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
    Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
 
