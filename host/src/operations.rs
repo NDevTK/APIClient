@@ -69,7 +69,8 @@ pub fn parse(op: &str) -> Result<Operation<'_>, String> {
         return Err("blocked-operation:not-cross-origin-accessible".to_owned());
     }
     // A check's unloadPromptShown, and its report's canceled, each `0` or `1` (remote_op.c's op_prompt_bits).
-    if verb.starts_with("windowproxy.beforeunload") && f[5..].iter().any(|b| *b != "0" && *b != "1") {
+    if verb.starts_with("windowproxy.beforeunload") && f[5..].iter().any(|b| *b != "0" && *b != "1")
+    {
         return Err(format!("blocked-operation:operand:{verb}"));
     }
     Ok(Operation {

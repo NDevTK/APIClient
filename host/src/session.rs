@@ -2441,7 +2441,12 @@ impl Session {
             "an unload.prompt from an instance outside the person's world".to_owned(),
         )?;
         if self.stopping() {
-            self.handed_person(i, "unload-prompt", None, serde_json::json!({"confirmed": false}));
+            self.handed_person(
+                i,
+                "unload-prompt",
+                None,
+                serde_json::json!({"confirmed": false}),
+            );
             Owed::HostAnswer {
                 req,
                 answer: "false".to_owned(),
@@ -2498,8 +2503,12 @@ impl Session {
     /// prompt `to` asked takes it, or it waits for `to`'s next ask.
     fn deliver_person_act(&mut self, to: InstanceId, record: String) {
         let confirmed = record.starts_with("unload-prompt\t").then(|| {
-            let detail = record.split('\t').nth(3).expect("an attested act is six fields");
-            serde_json::from_str::<serde_json::Value>(detail).expect("the zone composed the detail")["confirmed"]
+            let detail = record
+                .split('\t')
+                .nth(3)
+                .expect("an attested act is six fields");
+            serde_json::from_str::<serde_json::Value>(detail).expect("the zone composed the detail")
+                ["confirmed"]
                 == serde_json::Value::Bool(true)
         });
         self.deliver(to, Delivery::PersonAct(record));
@@ -2540,7 +2549,12 @@ impl Session {
             serde_json::json!({"instance": p.at.0, "confirmed": confirmed})
         );
         let i = self.index_of(p.at);
-        self.handed_person(i, "unload-prompt", None, serde_json::json!({"confirmed": confirmed}));
+        self.handed_person(
+            i,
+            "unload-prompt",
+            None,
+            serde_json::json!({"confirmed": confirmed}),
+        );
         self.deliver(
             p.at,
             Delivery::Owed {
@@ -3033,7 +3047,8 @@ impl Session {
                     Delivery::Owed {
                         owed: Owed::HostDecline {
                             req,
-                            reason: "the person's world ended with the prompt unanswered".to_owned(),
+                            reason: "the person's world ended with the prompt unanswered"
+                                .to_owned(),
                         },
                         clears: Clears::Req(req),
                     },
