@@ -840,11 +840,13 @@ void pending_restamp_answered(JSValueConst reg, uint64_t (*next)(void));
    `next`, so it arrives after every task its flow queued before that point. `pending_answer_ahead` asks whether an
    answered entry has not landed yet; `pending_next_due` answers the earliest due point of an entry not yet landed
    that the host can still answer, has answered or has refused (0 for none); `pending_due_owed` whether a
-   host-owed entry's due point is at or before `now`. */
+   host-owed entry's due point is at or before `now`; `pending_next_due_owed` whether the entry pending_next_due
+   reads is one the host still owes. */
 void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
 int pending_answer_ahead(JSValueConst reg);
 int64_t pending_next_due(JSValueConst reg);
 int pending_due_owed(JSValueConst reg, int64_t now);
+int pending_next_due_owed(JSValueConst reg);
 /* The entry whose answer arrives next on this register's timeline, the arrival the deadline race asks about:
    the entry the next delivery takes, which has arrived; else an entry whose refusal has landed and is not yet
    forked, which has too; else the entry pending_next_due reads. Its PEND_ENTRY ordinal, 0 for none; `*due` is

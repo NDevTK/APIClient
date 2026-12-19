@@ -640,6 +640,19 @@ int64_t pending_next_due(JSValueConst reg)
     return due;
 }
 
+int pending_next_due_owed(JSValueConst reg)
+{
+    int64_t due;
+    int i = pend_next_due_at(reg, &due), owed;
+    JSValue e;
+
+    if (i < 0) return 0;
+    e = pending_entry(reg, i);
+    owed = pending_entry_host_owed(e);
+    JS_FreeValue(pend_ctx(), e);
+    return owed;
+}
+
 uint32_t pending_entry_ordinal(JSValueConst reg, int i)
 {
     JSValue e;

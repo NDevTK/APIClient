@@ -13885,7 +13885,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     if (stack_empty && g_parse_end_due && g_parse_end_due(ctx)) { nu.arm = NEXT_PARSE_END; return nu; }
     /* A network answer reaches the flow at its due point on the flow's own path (engine.h's engine_reply_clock),
        landed by flow_step in due order; past the point of one whose bytes the host has not produced, the flow runs
-       nothing of its own until they arrive, so where it takes them does not depend on how fast the wire was. */
+       nothing of its own until they arrive, so where it takes them does not depend on how fast the wire was. An
+       idle flow rests before such a point (flow_step's clock-move rung), so its own work brought it past.
+       Named residual. Not covered: an act the person performs while the flow waits here waits for the answer, as
+       though it came after it. Next diff builds: that act taken here, the answer's arrival placed after the act's
+       tasks, and a due point in the act's record behind which a replay holds that answer. Absence shows as: the
+       person's act on a page busy past a slow answer's due point taking effect only once the answer arrives. */
     if (stack_empty && pending_due_owed(f->pending, engine_reply_clock(f))) {
         nu.arm = NEXT_AWAIT_DUE_REPLY;
         return nu;
@@ -14854,12 +14859,16 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * compiled out and reads `jobs` rather than `dyn`. It also decides the name, being a fact about the
              * flow's own sequence. */
             /* An answer not yet landed on this path and nothing else to run: the flow waits for it and is not
-               finished. Its reply clock moves to the earliest due point if that is ahead; the landing at the next
-               step's entry takes it, or the due rung waits on the host for it. Asked of the register, not of the
-               clock: the asks above retire work after this step's landing, so the point may already be behind.
-               The event loop's clock moves with the wait, since it reads the reply clock (core/timing/event_loop.c's
-               event_loop_now): HTML §8.1.7.3 step 2.1 may take the answer's task before a timer or frame the wait
-               passes, which then runs late. */
+               finished. Once the answer is here (answered or refused) the reply clock moves to its due point if that
+               is ahead, and the landing at the next step's entry takes it. While the host still owes it the flow
+               rests before the move, at the owed rest below: HTML §8.1.7.3's spin the event loop waits for its goal
+               in parallel (step 6.1) and stops the task (step 7), so the loop takes other tasks while the answer is
+               in flight, the person's acts among them, and an act handed to the flow then is taken at this
+               boundary's acts above, before the answer, at the clock a replay holding the answer asks them at.
+               Asked of the register, not of the clock: the asks above retire work after this step's landing, so the
+               point may already be behind. The event loop's clock moves with the wait, since it reads the reply clock
+               (core/timing/event_loop.c's event_loop_now): HTML §8.1.7.3 step 2.1 may take the answer's task before a
+               timer or frame the wait passes, which then runs late. */
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
                record's due point, after which the delivery rung takes it. A replaying arm delivers where its
@@ -14897,7 +14906,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
                 return 0;
             }
-            else if (pending_next_due(f->pending) > 0) {
+            else if (pending_next_due(f->pending) > 0 &&
+                     (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 
                 if (due > now) engine_reply_wait(f, due - now);
