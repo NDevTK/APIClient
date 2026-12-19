@@ -205,8 +205,8 @@ uint32_t world_chain(WorldId w, const uint32_t **serials);
 /* MINT a root world, for a flow created in this instance from the baseline. */
 WorldId world_mint(void);
 
-/* MINT a child of `parent` and RECORD the edge, so this instance can later hand a peer the ancestry it needs to
- * materialize the child.
+/* MINT a child of `parent` and RECORD the edge, branched at reply clock `at`, so this instance can later hand a peer
+ * the ancestry it needs to materialize the child and the point each ancestor's history ends at for it.
  *
  * A FORK MINTS TWO OF THESE AND RETIRES THE FORK POINT — both arms get a child, and the world the flow branched
  * at names neither of them afterwards. Keeping the primary arm on the parent's name was the shape this had, and
@@ -225,11 +225,22 @@ WorldId world_mint(void);
  *     what a peer forks can no longer change under it.
  * The cost is one extra minted row per fork and a world that changes at every branch a flow takes; the ancestry
  * a vector carries does not grow with it, because only worlds that have themselves crossed are named. */
-WorldId world_mint_child(WorldId parent);
+WorldId world_mint_child(WorldId parent, int64_t at);
+
+/* The branch coordinate of a world's edge: WORLD_AT_NONE where the edge is no branch. Otherwise `at`, the
+ * branching flow's reply clock at the branch (engine_reply_clock), which climbs along a chain (asserted at the
+ * mint). A history point is a world and a reply clock: a record its world emitted at point e is in a descendant's
+ * history iff e is at or before the coordinate at which the descendant's chain left that world. */
+#define WORLD_AT_NONE ((int64_t)-1)
+/* The coordinate `w`, minted here in this session, was branched at (WORLD_AT_NONE for a root or a resumed one). */
+int64_t world_branch_at(WorldId w);
+/* MINT the world of a member a resume restores, below `parked` (world_mint_parked's row of the same member). It
+ * continues the parked timeline rather than branching it, so its edge has no coordinate. */
+WorldId world_mint_resumed(WorldId parked);
 
 /* MINT AGAIN a world of the session a park document came from, under `parent` (WORLD_NONE or an earlier parked
  * one), so a member the resume restores continues the timeline it parked in: its flow's world is minted below the
- * parked one (world_mint_child), and a closure the parked session built in a world named here is stamped with it.
+ * parked one (world_mint_resumed), and a closure the parked session built in a world named here is stamped with it.
  * Every world of a parked session's chains had been retired, at a branch or at the park, so the row is born
  * retired (it names no flow) and unborn: it is no live descendant of its parent until a flow is minted at or below
  * it, and a parked world no restored member stands below stays unborn and is reached by no timeline. Never sent:

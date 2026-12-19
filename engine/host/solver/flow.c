@@ -5065,7 +5065,7 @@ Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent) {
     return flow_new(ctx, fn, world_mint(), NULL, NULL);
 }
 
-Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point) {
+Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point, int64_t at) {
     DCHECK(parent != NULL && !world_is_none(fork_point),
            "a fork's arm was minted with no parent or no fork point — the arm continues its parent's timeline");
     /* The world is a child of the fork point, and the arm that keeps running is re-minted as a child of the same
@@ -5074,7 +5074,7 @@ Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point) {
     FlowAcct *under = flow_acct_own(parent);
 
     DCHECK(parent->family != NULL, "a fork's arm was minted off a parent standing in no family");
-    Flow *arm = flow_new(ctx, parent->fn, world_mint_child(fork_point), under, parent->family);
+    Flow *arm = flow_new(ctx, parent->fn, world_mint_child(fork_point, at), under, parent->family);
 
     arm->history_floor = parent->history_floor;   /* the arm continues its parent's history */
     return arm;
@@ -5084,7 +5084,7 @@ Flow *flow_add_restored(JSContext *ctx, WorldId parked) {
     /* The world edge and the arrival are two questions here: the world continues a parked one, and the account is
        founded anew, since flow_restore_reward then writes the parked one over it. */
     DCHECK(world_is_parked(parked), "a restored member's world was minted below a world of this session's own");
-    return flow_new(ctx, JS_UNDEFINED, world_mint_child(parked), NULL, NULL);
+    return flow_new(ctx, JS_UNDEFINED, world_mint_resumed(parked), NULL, NULL);
 }
 
 /* The world and the account are two questions here as well: the world is a root, since the flow rebuilds its

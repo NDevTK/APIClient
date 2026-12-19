@@ -1231,12 +1231,12 @@ Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent);
 /* The members standing with no fork-tree node of their own, an arm never dispatched nor forked (flow.c's
    flow_acct_own), and in `*minted` the arms minted their node after their fork, for the life of the instance. */
 long  flow_arm_nodes(int64_t *minted);
-/* A fork's arm of `parent`, unseeded, standing in its parent's family under a child world of `fork_point`; the
-   fork's assembly then inherits the rest (flow_fork_inherit). */
-Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point);
+/* A fork's arm of `parent`, unseeded, standing in its parent's family under a child world of `fork_point` branched
+   at reply clock `at`; the fork's assembly then inherits the rest (flow_fork_inherit). */
+Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point, int64_t at);
 /* A cold-rebuilt member a resume restores: unseeded, it arrives at the frontier's virtual time as a from-baseline
    flow does (it founds its own family), and its world is a child of `parked` (world_mint_parked), the parked
-   session's world of the same member, so it continues the timeline the park recorded. */
+   session's world of the same member, so it continues the timeline the park recorded (world_mint_resumed). */
 Flow *flow_add_restored(JSContext *ctx, WorldId parked);
 /* A flow that rebuilds its state from the baseline and will stand on decisions another flow recorded (an @S
    candidate replaying the path its search froze, solve.c's seed_on_path): unseeded, its world a root, and its

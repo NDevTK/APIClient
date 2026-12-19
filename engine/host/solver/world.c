@@ -47,6 +47,8 @@ typedef struct {
     uint32_t live_kids; /* children that are still live */
     uint32_t depth;     /* fork edges between it and its root */
     uint32_t jump;      /* serial of an ancestor (itself for a root), placed by mint's skew-binary rule */
+    int64_t  branch_at; /* the branching flow's reply clock at the branch that minted it; WORLD_AT_NONE for a root
+                           and for a world that continues a parked one, neither of which is a branch */
 } MintedWorld;
 
 /* A SEGMENT this instance holds for a world minted somewhere ELSE. Sparse — only worlds that actually reached
@@ -425,7 +427,7 @@ void world_registry_free(JSContext *ctx)
     world_segment_counts_reset();
 }
 
-static WorldId mint(WorldId parent, bool parked)
+static WorldId mint(WorldId parent, bool parked, int64_t at)
 {
     WorldId w;
 
@@ -435,6 +437,7 @@ static WorldId mint(WorldId parent, bool parked)
           "peer, which silently drops that flow's writes in another document");
     memset(&MINTED_AT(g_minted_n), 0, sizeof MINTED_AT(g_minted_n));
     MINTED_AT(g_minted_n).parent = parent;
+    MINTED_AT(g_minted_n).branch_at = at;
     /* The jump pointer of Myers' skew-binary random-access list ("An applicative random-access stack", 1983):
        a child jumps two of its parent's jumps when those two span equal depths, and to its parent otherwise, so
        the jumps from any world span the skew-binary decomposition of its depth and world_level_ancestor reaches
@@ -508,14 +511,14 @@ uint32_t world_local_doc(void)
     return g_doc;
 }
 
-WorldId world_mint(void) { return mint(WORLD_NONE, false); }
+WorldId world_mint(void) { return mint(WORLD_NONE, false, WORLD_AT_NONE); }
 
 WorldId world_mint_parked(WorldId parent)
 {
     DCHECK(world_is_none(parent) || (parent.doc == g_doc && parent.session == g_session && parent.serial != 0 &&
                                      parent.serial <= g_minted_n),
            "a parked world was minted below a name this session did not mint");
-    return mint(parent, true);
+    return mint(parent, true, WORLD_AT_NONE);
 }
 
 bool world_is_parked(WorldId w)
@@ -525,7 +528,7 @@ bool world_is_parked(WorldId w)
     return MINTED_AT(w.serial - 1).parked;
 }
 
-WorldId world_mint_child(WorldId parent)
+WorldId world_mint_child(WorldId parent, int64_t at)
 {
     DCHECK(parent.doc == g_doc,
            "a world minted in ANOTHER document was forked here — a fork mirrors into the instance that owns the "
@@ -535,7 +538,32 @@ WorldId world_mint_child(WorldId parent)
            "timeline that ended with its session, and a peer still keys a segment on it, so the child would "
            "inherit a dead flow's writes at every peer that has one");
     DCHECK(parent.serial != 0 && parent.serial <= g_minted_n, "a world was forked from a name never minted here");
-    return mint(parent, false);
+    /* The parent was held by the branching flow or its ancestor from its own branch on, and a reply clock only
+       climbs, so a branch below it is at or after it. A peer reads a record of the parent as in the child's
+       history iff the record's point is at or before the child's coordinate, which this order keeps true of
+       every ancestor above the parent. */
+    DCHECKF(at >= 0 && (MINTED_AT(parent.serial - 1).branch_at == WORLD_AT_NONE ||
+                        at >= MINTED_AT(parent.serial - 1).branch_at),
+            "a world was branched at reply clock %lld below a world minted at %lld — a branch coordinate is the "
+            "branching flow's reply clock, which climbs along its chain",
+            (long long)at, (long long)MINTED_AT(parent.serial - 1).branch_at);
+    return mint(parent, false, at);
+}
+
+WorldId world_mint_resumed(WorldId parked)
+{
+    DCHECK(parked.doc == g_doc && parked.session == g_session && parked.serial != 0 && parked.serial <= g_minted_n &&
+               MINTED_AT(parked.serial - 1).parked,
+           "a restored member's world was minted below a world this session did not mint as a parked one");
+    return mint(parked, false, WORLD_AT_NONE);
+}
+
+int64_t world_branch_at(WorldId w)
+{
+    DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
+           "the branch coordinate of a world this session did not mint was asked for — only the minting instance "
+           "holds its edges");
+    return MINTED_AT(w.serial - 1).branch_at;
 }
 
 static WorldId *world_buf_room(WorldId **buf, int *cap, int n)

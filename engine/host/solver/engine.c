@@ -3952,6 +3952,19 @@ static void flow_marks_token(const Flow *f, char *buf, size_t cap)
     engine_arrival_token(m, buf, cap);
 }
 
+/* The vector a record `f` sends names its world (world_serialize), and the record is emitted at the flow's reply
+   clock. A peer reads that point against the coordinate at which a descendant's chain left the world, so a world
+   emits only at or after the branch that minted it (world.h's WORLD_AT_NONE). */
+static void flow_world_vector(const Flow *f, char *dst, size_t cap)
+{
+    DCHECKF(world_branch_at(f->world) == WORLD_AT_NONE || engine_reply_clock(f) >= world_branch_at(f->world),
+            "a flow emitted a record at reply clock %lld from a world branched at %lld — every arm stands at its "
+            "branch or later, so a step re-ran an emission its parent made before the fork",
+            (long long)engine_reply_clock(f), (long long)world_branch_at(f->world));
+    /* world_serialize crashes on truncation rather than sending a prefix. */
+    world_serialize(f->world, dst, cap);
+}
+
 char *engine_record_head(const char *op, const char *doc, const Flow *f)
 {
     char world[1024], marks[64], *out;
@@ -3963,8 +3976,7 @@ char *engine_record_head(const char *op, const char *doc, const Flow *f)
            "a cross-instance record addresses the attacker page's document, which no instance hosts, so no host "
            "answers it and the flow parks for ever — answer this operation in solver/attacker_window.c, as a "
            "post to that window is answered there");
-    /* world_serialize crashes on truncation rather than sending a prefix. */
-    world_serialize(f->world, world, sizeof world);
+    flow_world_vector(f, world, sizeof world);
     flow_marks_token(f, marks, sizeof marks);
     cap = strlen(op) + strlen(doc) + strlen(world) + strlen(marks) + 4;
     out = reclaim_malloc(cap);
@@ -7473,11 +7485,16 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
         if (parent == flow_running() && JS_RunningSiteHash(ctx, &site))
             engine_stand_running(parent, FLOW_SITE_CODE, site);
     }
+    /* Both children are branched where both arms stand: the forking decision's ask when one made a slot, which
+       the arm is placed at (engine_fork_finalize), otherwise the parent's reply clock now. */
+    DCHECK(!g_fork_ask.armed || parent == flow_running(),
+           "a forking decision's ask stands while a flow other than the asking member is assembled");
+    int64_t branch_at = g_fork_ask.armed ? g_fork_ask.path + parent->pc.reply_skip : engine_reply_clock(parent);
     /* Unseeded: an arm inherits its parent's sequence (copied below), so seeding would allocate the root
        document's rows onto it and leak them under the copy. */
-    Flow *sib = flow_add_arm(ctx, parent, fork_point);
+    Flow *sib = flow_add_arm(ctx, parent, fork_point, branch_at);
     flow_assembly_begin(sib);
-    parent->world = world_mint_child(fork_point);
+    parent->world = world_mint_child(fork_point, branch_at);
     /* Its account is a child of the parent's too: the WFQ's two terms, taken over at the branch. First, because
        it decides where the flow enters the queue. An @S candidate's arm off a held snapshot is a fork like any
        other: it is an arm of the attacker source the snapshot stands before, which is no assumption and costs
@@ -11918,9 +11935,8 @@ static void perform_answer_notify(JSContext *ctx, JSContext *ectx, Flow *f, cons
            "a cross-agent operation's answer was written under no rendezvous token — the completion names no "
            "question");
     enc = remote_completion_encode(ectx, completion, cv);
-    /* world_serialize crashes on truncation rather than sending a prefix, so this notice carries the same name as
-       every other record of this world. */
-    world_serialize(f->world, world, sizeof world);
+    /* The same name as every other record of this world. */
+    flow_world_vector(f, world, sizeof world);
     /* The answering timeline's marks, which the asking arm takes with the answer (engine_host_take). */
     flow_marks_token(f, marks, sizeof marks);
     cap = strlen(token) + strlen(world) + strlen(marks) + strlen(enc) + 24;
