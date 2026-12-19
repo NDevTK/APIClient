@@ -510,6 +510,7 @@ impl SurfaceList {
         PanelState {
             tab: Tab::Surface,
             refused: 0,
+            gaps: 0,
             classes,
             facts: self.facts,
             sort: self.sort,

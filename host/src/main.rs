@@ -24,6 +24,7 @@ mod egress_list;
 mod environment;
 mod error_page;
 mod fetch;
+mod gap_list;
 mod grant_store;
 mod level1;
 mod navigation_controller;

@@ -66,6 +66,7 @@ use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, ZoneFetch, header_block,
     origin_of_url, site_of_origin, site_of_url,
 };
+use crate::gap_list::GapList;
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
@@ -625,6 +626,7 @@ struct PanelView {
     tab: Tab,
     list: SurfaceList,
     egress: EgressList,
+    gaps: GapList,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -702,8 +704,10 @@ impl PanelView {
             let mut state = match self.tab {
                 Tab::Surface => self.list.view(slots, feed),
                 Tab::Egress => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
+                Tab::Gaps => self.gaps.view(slots),
             };
             state.refused = self.egress.count();
+            state.gaps = self.gaps.count();
             // The panel thread ends only when the zone drops its end.
             let _ = self
                 .link
@@ -727,6 +731,7 @@ impl PanelView {
             _ => match self.tab {
                 Tab::Surface => self.list.act(intent, seen, slots),
                 Tab::Egress => self.egress.act(intent, seen, slots),
+                Tab::Gaps => self.gaps.act(intent, seen, slots),
             },
         }
     }
@@ -749,6 +754,7 @@ impl PageView {
             panel_open: self.shown.panel_open,
             records: self.shown.records,
             findings: self.shown.findings,
+            gaps: self.shown.gaps,
         };
         self.show_state();
     }
@@ -1413,6 +1419,7 @@ impl Session {
                 panel_open: false,
                 records: 0,
                 findings: 0,
+                gaps: 0,
             },
             history: NavigationController::new(),
             panel: PanelView {
@@ -1421,6 +1428,7 @@ impl Session {
                 tab: Tab::Surface,
                 list: SurfaceList::default(),
                 egress: EgressList::default(),
+                gaps: GapList::default(),
                 asks: 0,
                 asked: None,
             },
@@ -2081,11 +2089,12 @@ impl Session {
         }
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
-        if v.panel.list.fold(feed) || refused {
+        let gaps = v.panel.gaps.fold(feed);
+        if v.panel.list.fold(feed) || refused || gaps {
             let (records, findings) = v.panel.list.counts();
-            if (records, findings) != (v.shown.records, v.shown.findings) {
-                v.shown.records = records;
-                v.shown.findings = findings;
+            let counts = (records, findings, v.panel.gaps.count());
+            if counts != (v.shown.records, v.shown.findings, v.shown.gaps) {
+                (v.shown.records, v.shown.findings, v.shown.gaps) = counts;
                 v.show_state();
             }
             v.panel.show(feed, &self.zone);

@@ -31,11 +31,12 @@ pub struct ChromeState {
     pub can_forward: bool,
     /// The omnibox's edit: its text and the caret's position in it, in chars; None while not editing.
     pub editing: Option<(String, usize)>,
-    /// Whether the solver panel is open, and the record store's count of records and of findings, which its
-    /// toggle shows as they land.
+    /// Whether the solver panel is open, and the record store's count of records and of findings and the DFAIL
+    /// constructs runs crossed, which its toggle shows as they land.
     pub panel_open: bool,
     pub records: usize,
     pub findings: usize,
+    pub gaps: usize,
 }
 
 /// What an element of the chrome asks of the zone when the person acts on it, as its `data-intent` names it.
@@ -96,7 +97,9 @@ background: #f1f3f4; border-radius: 15px; white-space: nowrap; overflow: hidden;
 white-space: nowrap; color: #3c4043; background: #f1f3f4; }\
 #panel.open { background: #d3e3fd; color: #041e49; }\
 #panel-findings { margin-left: 6px; color: #d93025; }\
-#panel-findings.off { display: none; }";
+#panel-findings.off { display: none; }\
+#panel-gaps { margin-left: 6px; color: #d93025; }\
+#panel-gaps.off { display: none; }";
 
 /// The chrome document, whose elements the records of `records` name by ID.
 pub fn document() -> String {
@@ -108,7 +111,8 @@ pub fn document() -> String {
          <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
          <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
          <span id=\"address-after\"></span></div><div id=\"panel\" data-intent=\"panel\"><span id=\"panel-records\">\
-         </span><span id=\"panel-findings\" class=\"off\"></span></div></div></body></html>"
+         </span><span id=\"panel-findings\" class=\"off\"></span><span id=\"panel-gaps\" class=\"off\"></span></div></div>\
+         </body></html>"
     )
 }
 
@@ -174,6 +178,12 @@ pub fn records(state: &ChromeState) -> String {
             if state.findings == 0 { "off" } else { "" },
         ),
         ("panel-findings", "#text", &count(state.findings, "finding")),
+        (
+            "panel-gaps",
+            "class",
+            if state.gaps == 0 { "off" } else { "" },
+        ),
+        ("panel-gaps", "#text", &count(state.gaps, "engine gap")),
     ]
     .iter()
     .map(|(id, name, value)| format!("{id}\t{name}\t{value}\n"))
@@ -196,6 +206,7 @@ mod tests {
             panel_open: false,
             records: 0,
             findings: 0,
+            gaps: 0,
         }
     }
 
@@ -222,7 +233,7 @@ mod tests {
              forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
              caret\tclass\toff\naddress-after\t#text\t\npanel\tclass\t\n\
              panel-records\t#text\t0 records\npanel-findings\tclass\toff\n\
-             panel-findings\t#text\t0 findings\n"
+             panel-findings\t#text\t0 findings\npanel-gaps\tclass\toff\npanel-gaps\t#text\t0 engine gaps\n"
         );
     }
 

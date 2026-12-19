@@ -8,7 +8,7 @@
 //! element the person can act on carries `data-intent`.
 
 use apiclient_view::identity::Identity;
-use apiclient_view::surface::RecordClass;
+use apiclient_view::surface::{Construct, RecordClass};
 
 use crate::chrome::Shown;
 use crate::record_detail::DetailLine;
@@ -87,8 +87,8 @@ pub const SORTS: [(Sort, &str, &str); 6] = [
     (Sort::Verification, "verification", "verification"),
 ];
 
-/// What a row slot shows: a record of the store, or the refused requests at one origin that one signal value
-/// refused.
+/// What a row slot shows: a record of the store, the refused requests at one origin that one signal value
+/// refused, or a DFAIL construct runs crossed.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowRef {
     Record(String, Identity),
@@ -97,6 +97,7 @@ pub enum RowRef {
         signal: String,
         value: String,
     },
+    Gap(Construct),
 }
 
 /// Which list the panel shows.
@@ -106,6 +107,8 @@ pub enum Tab {
     Surface,
     /// The requests the egress decision refused, recorded and not sent.
     Egress,
+    /// The DFAIL constructs runs crossed, which the surface computed past.
+    Gaps,
 }
 
 /// One row as a slot shows it, and what it is.
@@ -147,6 +150,8 @@ pub struct PanelState {
     pub tab: Tab,
     /// How many requests the egress decision refused, which the Egress tab counts.
     pub refused: usize,
+    /// How many DFAIL constructs runs crossed, which the Gaps tab counts on every tab.
+    pub gaps: usize,
     /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
     pub classes: [(bool, usize); 4],
     /// Per fact in FACTS' order: whether the filter requires it.
@@ -190,8 +195,10 @@ border-bottom: 1px solid #dadce0; }\
 #close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
 .tab { margin-right: 12px; color: #5f6368; }\
 .tab.on { color: #202124; font-weight: bold; }\
+.tab.debt { color: #d93025; }\
 #tabs { flex-grow: 1; display: flex; }\
 .tag.refused { color: #b06000; }\
+.tag.gap { color: #d93025; }\
 .chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
@@ -235,8 +242,8 @@ background: #f1f3f4; }\
 .pager.off { color: #bdc1c6; }";
 
 /// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list
-/// is as tall as the slots, and the Egress list and a detail, which take the chips' place too, as tall as both,
-/// so the foot stands at the panel's bottom whatever is shown.
+/// is as tall as the slots, and the Egress and Gaps lists and a detail, which take the chips' place too, as tall
+/// as both, so the foot stands at the panel's bottom whatever is shown.
 pub fn document(slots: usize) -> String {
     let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
         let mut s = format!("<div id=\"{id}\" class=\"chips\">");
@@ -290,7 +297,8 @@ pub fn document(slots: usize) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{heights}</style></head>\
          <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
          class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
-         data-intent=\"tab-egress\">Egress</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
+         data-intent=\"tab-egress\">Egress</div><div id=\"tab-gaps\" class=\"tab\" \
+         data-intent=\"tab-gaps\">Gaps</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
          </div>{classes}{facts}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
          <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
          <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
@@ -344,11 +352,27 @@ pub fn records(state: &PanelState, slots: usize) -> String {
     let mut r: Vec<(String, &str, String)> = Vec::new();
     let surface = state.tab == Tab::Surface;
     r.push(("tab-surface".to_owned(), "class", on(surface, "tab")));
-    r.push(("tab-egress".to_owned(), "class", on(!surface, "tab")));
+    r.push((
+        "tab-egress".to_owned(),
+        "class",
+        on(state.tab == Tab::Egress, "tab"),
+    ));
     r.push((
         "tab-egress".to_owned(),
         "#text",
         format!("Egress {}", state.refused),
+    ));
+    // The crossed constructs stand in red on every tab: the surface beside them rests on unbuilt code.
+    let debt = if state.gaps > 0 { "tab debt" } else { "tab" };
+    r.push((
+        "tab-gaps".to_owned(),
+        "class",
+        on(state.tab == Tab::Gaps, debt),
+    ));
+    r.push((
+        "tab-gaps".to_owned(),
+        "#text",
+        format!("Gaps {}", state.gaps),
     ));
     let list = state.detail.is_none();
     // The chips filter the Surface list.
@@ -360,7 +384,7 @@ pub fn records(state: &PanelState, slots: usize) -> String {
             if chips { "chips" } else { "chips off" }.to_owned(),
         ));
     }
-    // The Egress list takes the chips' place too, so the foot stays at the bottom.
+    // The Egress and Gaps lists take the chips' place too, so the foot stays at the bottom.
     let list_class = match (list, surface) {
         (false, _) => "off",
         (true, true) => "",
@@ -428,6 +452,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
             "No request has been refused. A request the egress decision refuses is listed here, \
                                 not sent."
         }
+        (Tab::Gaps, 0, _) => {
+            "No run has reported crossing an engine gap. A DFAIL site a release run crosses is listed here, \
+             since what the run computed past it rests on unbuilt code."
+        }
         (Tab::Surface, 0, 0) => {
             "No records yet. Solving fills this list as the product learns them."
         }
@@ -474,10 +502,11 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         r.push((format!("r{k}-facts"), "#text", facts));
     }
     // The pager pages the view shown: the detail's lines, or the list's rows.
-    let (first, shown, total, unit) = match &state.detail {
-        Some(d) => (d.first, d.lines.len(), d.total, "lines"),
-        None if surface => (state.first, state.rows.len(), state.total, "records"),
-        None => (state.first, state.rows.len(), state.total, "groups"),
+    let (first, shown, total, unit) = match (&state.detail, state.tab) {
+        (Some(d), _) => (d.first, d.lines.len(), d.total, "lines"),
+        (None, Tab::Surface) => (state.first, state.rows.len(), state.total, "records"),
+        (None, Tab::Egress) => (state.first, state.rows.len(), state.total, "groups"),
+        (None, Tab::Gaps) => (state.first, state.rows.len(), state.total, "constructs"),
     };
     let range = if total == 0 {
         String::new()
@@ -502,6 +531,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "close" => PanelIntent::Close,
         "tab-surface" => PanelIntent::Tab(Tab::Surface),
         "tab-egress" => PanelIntent::Tab(Tab::Egress),
+        "tab-gaps" => PanelIntent::Tab(Tab::Gaps),
         "list" => PanelIntent::List,
         "grant" => PanelIntent::Grant,
         "page-up" => PanelIntent::PageUp,
@@ -576,6 +606,7 @@ mod tests {
         PanelState {
             tab: Tab::Surface,
             refused: 0,
+            gaps: 0,
             classes: [(true, 0), (true, rows.len()), (true, 0), (true, 0)],
             facts: [false; 5],
             sort: Sort::Learned,
@@ -598,7 +629,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 2 + 1 + 4 + 5 + 6 + 3 + 1 + 1 + 2);
+        assert_eq!(words.len(), 3 + 1 + 4 + 5 + 6 + 3 + 1 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
