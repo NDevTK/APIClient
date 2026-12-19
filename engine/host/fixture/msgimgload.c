@@ -50,9 +50,11 @@ static void probes_msgimgload(const char *js, Probe *tab, int *n) {
 
     static const char *const preview_img[5] = { "mi3-load-first", "mi3-load-own-task", "mi3-msg-first",
                                                 "mi3-sink", "mi3-poc" };
-    static const char *const pin[] = { "\"pinnedSources\":[{\"source\":\"{location.search}[preview]\","
+    /* One entry of the PoC's pinned sources (solve.c's gate_json writes each): the address base the key is read
+       from is delivered too, as the head its path's facets compose (`url.query` beside it). */
+    static const char *const pin[] = { "{\"source\":\"{location.search}[preview]\","
                                        "\"equals\":\"1\",\"delivery\":\"address\",\"deliveryPrefix\":\"?\","
-                                       "\"deliveryKey\":\"preview\"}]",
+                                       "\"deliveryKey\":\"preview\"}",
                                        "\"handler\":\"miMessage\"" };
 
     msgimgload_rows(js, "/api/mi-load", "}.v", "miOnLoad", script_img, tab, n);
