@@ -181,6 +181,10 @@ typedef enum {
  * agree without any of them asking the question for itself. */
 char *cssom_serialize_declarations(const char *text, size_t len, CssomBlockContext context);
 
+/* The same over a block this engine stored for a rule after a CSSOM write: `context`'s membership applies and its
+   refusal of `!important`, which is about parsing a declaration list, does not. OWNED; NULL as above. */
+char *cssom_serialize_stored_declarations(const char *text, size_t len, CssomBlockContext context);
+
 /* WHAT A BLOCK'S TEXT DECLARES FOR ONE NAME, as the declaration wrote it — the ONE declaration §6.6.1's "exactly
  * one CSS declaration whose property name is a case-sensitive match of property must exist in declarations"
  * guarantees is there, out of the ONE builder every other reader of a block goes through. OWNED; NULL when the

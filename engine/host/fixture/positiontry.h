@@ -4,6 +4,8 @@
    [PutForwards] and setProperty writes, and insertRule. The expected string is Chrome 155.0.8059.84's reading of
    this page under the paint6 profile (css20-chrome/ptfx.html in the lane scratchpad). Values that need an anchor
    positioning grammar (anchor(), anchor-size(), anchor-center, position-anchor, position-area) are not in it.
+   A second fetch reads §6.6.1's setProperty priority and cssText `!important` on an @position-try and a keyframe
+   (css20-chrome/ptimp.html).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_POSITIONTRY_H
@@ -73,7 +75,19 @@ static const char HTML_POSITIONTRY[] =
     "fy-self,positionAnchor,position-anchor,positionArea,position-area,constructor|name,style,constructor|tru"
     "e|true|CSSPositionTryRule,CSSPositionTryDescriptors|TypeError|function,function,true,true|@position-try "
     "--i { top: 1px; }|SyntaxError|@position-try --k { }|SyntaxError\" ? 'PTOK' : 'PTBAD:' + encodeURICompone"
-    "nt(pv)));</script>"
+    "nt(pv)));</script><style id=ptimp> @keyframes kimp { 50% { top: 1px; } } @position-try --imp { top: 1px;"
+    " } </style> <script> var io = [], irules = document.getElementById('ptimp').sheet.cssRules; var ikr = ir"
+    "ules[0].cssRules[0], ikf = ikr.style, ipr = irules[1], ipt = ipr.style; ipt.setProperty('left', '2px', '"
+    "important'); io.push(ipr.cssText + ':' + ipt.getPropertyPriority('left') + ':' + ipt.length); ipt.setPro"
+    "perty('left', '3px'); io.push(ipr.cssText); ipt.setProperty('bottom', '4px', 'important'); ipt.cssText ="
+    " ipt.cssText; io.push(ipr.cssText); ipt.cssText = 'top: 5px !important; left: 6px'; io.push(ipr.cssText)"
+    "; ikf.setProperty('left', '2px', 'important'); io.push(ikr.cssText + ':' + ikf.getPropertyPriority('left"
+    "')); ikf.cssText = 'top: 5px !important; left: 6px'; io.push(ikr.cssText); irules[0].appendRule('60% { t"
+    "op: 5px !important; left: 6px }'); io.push(irules[0].cssRules[1].cssText); var iv = io.join('|'); </scri"
+    "pt><script>fetch('/api/positiontryimp?v=' + (iv === \"@position-try --imp { top: 1px; left: 2px !importa"
+    "nt; }:important:2|@position-try --imp { top: 1px; left: 3px; }|@position-try --imp { top: 1px; left: 3px"
+    "; }|@position-try --imp { left: 6px; }|50% { top: 1px; left: 2px !important; }:important|50% { left: 6px"
+    "; }|60% { left: 6px; }\" ? 'PTIMPOK' : 'PTIMPBAD:' + encodeURIComponent(iv)));</script>"
     TF_CANVAS_INK
     "</body></html>";
 

@@ -214,6 +214,10 @@ char *css_rule_block_text(JSContext *ctx, JSValueConst rule, size_t *plen);
    exactly as `selectorText`'s does. */
 void css_rule_set_block_text(JSContext *ctx, JSValueConst rule, const char *text, size_t len);
 
+/* Which rule's block `rule`'s declarations are, for a rule that has a declaration block (asserted): the context
+   §6.6.1's cssText setter parses its declaration list in, as the rule's own creator parsed its body. */
+CssomBlockContext css_rule_declarations_context(JSValueConst rule);
+
 /* CSSOM §6.4's "INSERT A CSS RULE rule in a CSS rule list list at index index, with a flag nested", and "REMOVE A CSS
  * RULE from a CSS rule list list at index index", ENTIRE — the two algorithms CSSOM §6.1.2's `insertRule`/`deleteRule`
  * and CSSOM §6.4.5's are EACH stated over, so they are one implementation reached from two declarations rather than

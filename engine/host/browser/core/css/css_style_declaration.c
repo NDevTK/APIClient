@@ -507,6 +507,10 @@ typedef struct {
        value again and must get back the double declared (Chrome lays out `height: 10.015625px` at 10.015625px
        and reads it back as `10.0156px`). */
     lxb_css_number_form_t form;
+    /* The text is a rule's block as this engine stored it, not a declaration list a page wrote: a context's
+       refusal of `!important` is a rule about parsing a declaration list (CSS Animations 1 §3, CSS Anchor
+       Positioning 1 §6.4), so it does not reach a flag §6.6.1's setProperty set from its `priority`. */
+    bool stored;
 } CssDecls;
 
 static void cssd_decls_free(CssDecls *d)
@@ -1025,7 +1029,12 @@ static bool cssd_block_admits(CssomBlockContext context, const char *name, bool 
     case CSSOM_BLOCK_POSITION_TRY:
         /* CSS Anchor Positioning 1 §6.4: the rule "only accepts the following accepted @position-try
            properties", which are CSSPositionTryDescriptors' attributes, so a custom property and `all` are
-           refused; "It is invalid to use !important on the properties in the <declaration-list>". */
+           refused; "It is invalid to use !important on the properties in the <declaration-list>".
+           Named residual: each accepted property's value goes through this engine's grammar for it, which
+           does not yet hold anchor positioning's values: anchor() in the insets (§3.2), anchor-size() in the
+           sizing and margin properties (§5.1), `anchor-center` (§4.2), and `position-anchor` and
+           `position-area` themselves. The next diff builds those grammars with the layout that resolves them.
+           Their absence shows as a declaration using one of them missing from the rule's `style` and cssText. */
         return !important && cssd_position_try_descriptor(name);
     default:
         DCHECK(context == CSSOM_BLOCK_UNRESTRICTED,
@@ -1078,7 +1087,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        `animation` is refused inside a keyframe by NAME, so none of the eight longhands it expands to is ever
        reached — including the one `animation-timing-function` that css-animations-1 §3 "Declaring Keyframes"
        admits as a declaration of its own. */
-    if (!cssd_block_admits(d->context, name, important)) return;
+    if (!cssd_block_admits(d->context, name, important && !d->stored)) return;
     /* css-fonts-4 §6.9.1's FEATURE VALUE BLOCK holds no properties, so the SHORTHAND EXPANSION below must not
        run over it: a feature named `margin` would be replaced by four declarations named after longhands and
        the value the page wrote would be gone, and `all: 1` would expand over every property in the registry.
@@ -2303,6 +2312,20 @@ char *cssom_serialize_declarations(const char *text, size_t len, CssomBlockConte
 
     DCHECK(g_ready, "a declaration block was serialized before cssom_init built the parser it goes through");
     d.context = context;
+    cssd_decls_from_text(text, len, &d);
+    out = cssd_serialize_decls(&d);
+    cssd_decls_free(&d);
+    return out;
+}
+
+char *cssom_serialize_stored_declarations(const char *text, size_t len, CssomBlockContext context)
+{
+    CssDecls d = { 0 };
+    char *out;
+
+    DCHECK(g_ready, "a declaration block was serialized before cssom_init built the parser it goes through");
+    d.context = context;
+    d.stored = true;
     cssd_decls_from_text(text, len, &d);
     out = cssd_serialize_decls(&d);
     cssd_decls_free(&d);
@@ -6567,6 +6590,18 @@ static JSValue js_cssd_css_text(JSContext *ctx, JSValueConst this_val, int magic
    rewritten rather than deleted because it was true of a text backing and a reader who re-derives it from the
    attribute alone will re-state it. The parse happens HERE now, once, and what the block keeps is its result;
    the backing still receives the serialization, because §6.6's update-style-attribute step is unchanged. */
+/* The context §6.6.1's cssText setter step 3 parses its declaration list in: the parent rule's, as that rule's
+   creator parsed its body, so a restricted context refuses what a declaration list may not hold there (Chrome
+   155.0.8059.84 drops `!important` written through cssText on a keyframe and an `@position-try`, pt2.html). */
+static CssomBlockContext cssd_css_text_context(JSContext *ctx, JSValueConst block)
+{
+    JSValue rule = cssd_parent_rule(ctx, block);
+    CssomBlockContext c = JS_IsNull(rule) ? CSSOM_BLOCK_UNRESTRICTED : css_rule_declarations_context(rule);
+
+    JS_FreeValue(ctx, rule);
+    return c;
+}
+
 static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     JSValue block = cssd_block(ctx, this_val);
@@ -6597,6 +6632,7 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
             return JS_UNDEFINED;
         }
         cssd_taint_empty(ctx, block);
+        d.context = cssd_css_text_context(ctx, block);
         cssd_decls_from_text(cv.bytes, strlen(cv.bytes), &d);
         cssd_declarations_put(ctx, block, &d);
         for (i = 0; i < d.n; i++)
@@ -6619,6 +6655,7 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
     {
         CssDecls d = { 0 };
 
+        d.context = cssd_css_text_context(ctx, block);
         cssd_decls_from_text(v, strlen(v), &d);
         cssd_declarations_put(ctx, block, &d);
         cssd_decls_free(&d);

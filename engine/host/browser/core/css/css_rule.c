@@ -3755,7 +3755,7 @@ static bool position_try_rule_serialize(JSContext *ctx, const CssRuleData *r, RB
     block = rule_text_copy(ctx, r->block_text, &bl);
     DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, block), "an `@position-try` rule's declaration block is not a string");
     if (!block) { free(name); return false; }
-    decls = cssom_serialize_declarations(block, bl, CSSOM_BLOCK_POSITION_TRY);
+    decls = cssom_serialize_stored_declarations(block, bl, CSSOM_BLOCK_POSITION_TRY);
     rbuf_add(out, "@position-try ");
     piece = css_serialize_identifier(name, nl);
     rbuf_add(out, piece);
@@ -5034,16 +5034,25 @@ void css_rule_set_block_text(JSContext *ctx, JSValueConst rule, const char *text
        `pageRule.style.setProperty('transform', 'scale(1)')` and
        `keyframeRule.style.setProperty('animation-name', 'none')` take no effect and leaves `length` at what
        the context really declares — css/cssom/rule-restrictions.html reads both, on both rules, through both
-       `setProperty` and `cssText`. It is the same call the three restricted creators make, so the text a
-       write leaves behind is the text a parse would have. */
+       `setProperty` and `cssText`. The text is stored declarations, so a context's refusal of `!important`
+       does not apply: that is §6.6.1's cssText setter's parse, and setProperty's `important` priority stands,
+       as Chrome 155.0.8059.84 keeps it on a keyframe and an `@position-try` (css20-chrome/pt2.html). */
     if (rule_block_context(r->type) != CSSOM_BLOCK_UNRESTRICTED) {
-        char *kept = cssom_serialize_declarations(text, len, rule_block_context(r->type));
+        char *kept = cssom_serialize_stored_declarations(text, len, rule_block_context(r->type));
 
         rule_set(ctx, rule, block_text, JS_NewString(ctx, kept ? kept : ""));
         free(kept);
         return;
     }
     rule_set(ctx, rule, block_text, JS_NewStringLen(ctx, text, len));
+}
+
+CssomBlockContext css_rule_declarations_context(JSValueConst rule)
+{
+    const CssRuleData *r = rule_of(rule);
+
+    DCHECK(r != NULL, "a declaration block's context was asked of something that is not a CSS rule");
+    return rule_block_context(r->type);
 }
 
 /* ---- the AUTHOR CASCADE's view ----------------------------------------------------------------------------- */
