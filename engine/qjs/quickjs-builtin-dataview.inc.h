@@ -473,6 +473,8 @@ static JSValue js_dataview_setValue(JSContext *ctx,
     uint32_t v;
     uint64_t pos;
     JSValueConst val;
+    JSValue ex = JS_UNDEFINED;
+    bool unknown, write = true;
 
     ta = JS_GetOpaque2(ctx, this_obj, JS_CLASS_DATAVIEW);
     if (!ta)
@@ -483,19 +485,29 @@ static JSValue js_dataview_setValue(JSContext *ctx,
     size = 1 << typed_array_size_log2(class_id);
     if (JS_ToIndex(ctx, &pos, argv[0]))
         return JS_EXCEPTION;
+    /* 25.3.1.6 SetViewValue steps 4-5's ToBigInt or ToNumber over an unknown value is the identity: the bytes
+       step 15 writes are its held primitive example's, or none, and a span records that they are unknown, as
+       10.4.5.18's store keeps one (js_ta_set_element_unknown, whose residual over the throw applies here). */
     val = argv[1];
+    unknown = js_value_is_concolic(val);
+    if (unknown) {
+        ex = js_concolic_operand(ctx, val);
+        write = js_concolic_held(val) && !JS_IsObject(ex);
+    }
     v = 0; /* avoid warning */
     v64 = 0; /* avoid warning */
-    if (class_id <= JS_CLASS_UINT32_ARRAY) {
-        if (JS_ToUint32(ctx, &v, val))
-            return JS_EXCEPTION;
+    if (!write) {
+        /* no bytes: only the span */
+    } else if (class_id <= JS_CLASS_UINT32_ARRAY) {
+        if (JS_ToUint32(ctx, &v, unknown ? ex : val))
+            goto fail;
     } else if (class_id <= JS_CLASS_BIG_UINT64_ARRAY) {
-        if (JS_ToBigInt64(ctx, (int64_t *)&v64, val))
-            return JS_EXCEPTION;
+        if (JS_ToBigInt64(ctx, (int64_t *)&v64, unknown ? ex : val))
+            goto fail;
     } else {
         double d;
-        if (JS_ToFloat64(ctx, &d, val))
-            return JS_EXCEPTION;
+        if (JS_ToFloat64(ctx, &d, unknown ? ex : val))
+            goto fail;
         if (class_id == JS_CLASS_FLOAT16_ARRAY) {
             v = tofp16(d);
         } else if (class_id == JS_CLASS_FLOAT32_ARRAY) {
@@ -511,6 +523,7 @@ static JSValue js_dataview_setValue(JSContext *ctx,
             v64 = u.u64;
         }
     }
+    JS_FreeValue(ctx, ex);
     littleEndian = argc > 2 && JS_ToBool(ctx, argv[2]);
     is_swap = littleEndian ^ !is_be();
     if (abuf->detached)
@@ -523,6 +536,10 @@ static JSValue js_dataview_setValue(JSContext *ctx,
     // sense because the buffer is not in fact detached, it's still there
     if ((int64_t)ta->offset + ta->length > abuf->byte_length)
         return JS_ThrowTypeError(ctx, "out of bound");
+    if (!write) {
+        js_ab_span_set(ctx, ta->buffer, ta->offset + (uint32_t)pos, size, val);
+        return JS_UNDEFINED;
+    }
     ptr = abuf->data + ta->offset + pos;
     /* THE WRITE THAT PROVES THE UNIT. `dv.setFloat64(3, x)` writes bytes 3..10 of the buffer: a DataView
        exposes no indexed properties, so there is no (object, index) slot an entry could name, and those bytes
@@ -559,7 +576,12 @@ static JSValue js_dataview_setValue(JSContext *ctx,
     default:
         abort();
     }
+    if (unknown)   /* after the write: the witness is the bytes as they stand */
+        js_ab_span_set(ctx, ta->buffer, ta->offset + (uint32_t)pos, size, val);
     return JS_UNDEFINED;
+ fail:
+    JS_FreeValue(ctx, ex);
+    return JS_EXCEPTION;
 }
 
 static const JSCFunctionListEntry js_dataview_proto_funcs[] = {

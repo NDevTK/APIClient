@@ -1,9 +1,9 @@
 #include "test_forced_rows.h"
 
-/* The rows of the `tasetunk` document (fixture/tasetunk.h): an unknown stored into a typed array by set and by
-   with reads back as the unknown, so the branch over it reaches both arms. */
+/* The rows of the `tasetunk` document (fixture/tasetunk.h): an unknown stored into a buffer by set, by with and by
+   a DataView setter reads back as the unknown, so the branch over it reaches both arms. */
 static void probes_tasetunk(const char *js, Probe *tab, int *n) {
-    static const char *const urls[] = { "/api/tu-set", "/api/tu-with" };
+    static const char *const urls[] = { "/api/tu-set", "/api/tu-with", "/api/tu-dv" };
     const char *why = NULL;
     int tt = 1;
 
