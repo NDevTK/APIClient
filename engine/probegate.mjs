@@ -854,18 +854,22 @@ function collectNeedles(src, blank, docNames, tables) {
 
 /* ---------------------------------------------- side B: the token universe */
 
-/* A fixture document is a file-scope `static const char *X =` whose concatenated literal text is an HTML
- * document that runs script. Found by shape so a new one needs no edit here. */
-function collectDocuments(src, blank) {
+/* A fixture document is a file-scope `static const char *X =` or `static const char X[] =`, in the unit or a
+ * header it includes (fixture/<doc>.h), whose concatenated literal text is an HTML document that runs script.
+ * Found by shape so a new one needs no edit here. */
+function collectDocuments(src, blank, headers) {
     const docs = [];
-    const re = /\bstatic\s+const\s+char\s*\*\s*(\w+)\s*=\s*/g;
-    let m;
-    while ((m = re.exec(blank)) !== null) {
-        const run = readLiteralRun(blank, m.index + m[0].length);
-        if (!run) continue;
-        if (blank[run.end] !== ";") continue;
-        if (!/<script/i.test(run.text)) continue;
-        docs.push({ name: m[1], line: lineOf(src, m.index), text: run.text, parts: run.parts });
+    const re = /\bstatic\s+const\s+char\s*(?:\*\s*(\w+)|(\w+)\s*\[\s*\])\s*=\s*/g;
+    for (const f of [{ src, blank, path: null }, ...headers.map(h => ({ src: h.blank, blank: h.blank, path: h.path }))]) {
+        let m;
+        re.lastIndex = 0;
+        while ((m = re.exec(f.blank)) !== null) {
+            const run = readLiteralRun(f.blank, m.index + m[0].length);
+            if (!run) continue;
+            if (f.blank[run.end] !== ";") continue;
+            if (!/<script/i.test(run.text)) continue;
+            docs.push({ name: m[1] || m[2], line: lineOf(f.src, m.index), file: f.path, text: run.text, parts: run.parts });
+        }
     }
     return docs;
 }
@@ -1143,7 +1147,7 @@ for (const unit of UNITS) {
     const readerMacros = collectReaderMacros([blank, ...ownHeaders].join("\n"), model);
     const macroSites = macroCallSites(blank, readerMacros, docNames);
 
-    const docs = collectDocuments(src, blank);
+    const docs = collectDocuments(src, blank, inc.headers);
     const { roots, bare } = collectConcolicRoots(blank);
     const tokens = new Map();                       /* token -> { kinds:Set, docs:Set } */
     const add = (t, kind, doc, rec) => {
@@ -1245,7 +1249,7 @@ for (const unit of UNITS) {
     console.log(unit.length > 1 ? `${path} and the ${unit.length - 1} file(s) the smoke program links with it` : `${path}`);
     console.log(`  document variable        ${docName}   (derived from param_value_is's own signature)`);
     console.log(`  …and its aliases         ${docNames.slice(1).map(a => `${a.name}@${at(lineOf(src, a.start))}`).join(", ") || "none"}`);
-    console.log(`  fixture documents        ${docs.length}: ${docs.map(d => `${d.name}@${at(d.line)}`).join(", ")}`);
+    console.log(`  fixture documents        ${docs.length}: ${docs.map(d => `${d.name}@${d.file ? `${relative(process.cwd(), d.file)}:${d.line}` : at(d.line)}`).join(", ")}`);
     console.log(`  concolic roots           ${[...roots].map(([k, v]) => `${k}→${v}`).join(", ") || "none"}`);
     console.log(`  emittable tokens         ${tokens.size}`);
     console.log(`  strstr(<doc>, "…") terms   ${literal}   (+${n(cls.nonLiteral)} whose needle is not a literal)`);
