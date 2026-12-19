@@ -1,4 +1,4 @@
-//! quiche/quic/core: the QUIC transport.
+//! quiche/quic/core: the QUIC transport and HTTP/3's shared types.
 
 pub mod crypto;
 pub mod quic_clock;
@@ -7,6 +7,7 @@ pub mod quic_data_reader;
 pub mod quic_data_writer;
 pub mod quic_interval;
 pub mod quic_packet_number;
+pub mod quic_stream_priority;
 pub mod quic_tag;
 pub mod quic_time;
 
@@ -18,6 +19,8 @@ mod quic_data_writer_test;
 mod quic_interval_test;
 #[cfg(test)]
 mod quic_packet_number_test;
+#[cfg(test)]
+mod quic_stream_priority_test;
 #[cfg(test)]
 mod quic_tag_test;
 #[cfg(test)]

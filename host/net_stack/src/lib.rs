@@ -10,6 +10,7 @@ pub mod cert;
 pub mod crypto;
 pub mod http;
 pub mod pki;
+pub mod quic;
 pub mod quiche;
 pub mod socket;
 pub mod spdy;
