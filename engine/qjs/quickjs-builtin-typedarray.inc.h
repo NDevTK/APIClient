@@ -1273,11 +1273,9 @@ static bool ta_slice_toprim(JSTASlice *s, int i, JSValue **out_cb, int *out_argc
 enum { TASLICE_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_ta_slice_steps[] = { TASLICE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-static int js_ta_store_element(JSContext *ctx, JSObject *p, int64_t k, JSValue v);
-
 /* 23.2.3.27 steps 8.7.3.1-2 over the target's example window where startIndex or a [[ByteOffset]] is unknown: each
    of the `n` elements is TypedArrayGetElement of the source at startIndex + n, stored by TypedArraySetElement
-   (js_ta_store_element). An unknown startIndex makes each value an unknown derived from it and the element its
+   (JS_SetPropertyValue's typed-array arm). An unknown startIndex makes each value an unknown derived from it and the element its
    example index reads. 0 or -1. */
 static int js_ta_slice_copy_unknown(JSContext *ctx, JSTASlice *s, JSObject *p, JSObject *p1, int n)
 {
@@ -1305,7 +1303,7 @@ static int js_ta_slice_copy_unknown(JSContext *ctx, JSTASlice *s, JSObject *p, J
                 v = d;
             }
         }
-        if (js_ta_store_element(ctx, p1, k, v) < 0)
+        if (JS_SetPropertyValue(ctx, js_object_value(p1), js_int64(k), v, JS_PROP_THROW) < 0)
             return -1;
     }
     return 0;
@@ -1631,40 +1629,6 @@ static bool js_ta_set_from_ta_unknown_asks(JSContext *ctx, JSTAIdx *s)
            (sp->class_id != p->class_id && sp->u.typed_array->buffer->u.array_buffer->n_span != 0);
 }
 
-/* 10.4.5.18 TypedArraySetElement of `v`, an element value another typed array answered (a Number, a BigInt or an
-   unknown), at index `k` of `p`. An unknown is stored as the unknown-value arm stores it: its example through the
-   ordinary store, then a span, or a write at an unknown offset where [[ByteOffset]] is one. Takes `v`. */
-static int js_ta_store_element(JSContext *ctx, JSObject *p, int64_t k, JSValue v)
-{
-    JSTypedArray *ta = p->u.typed_array;
-    int width = 1 << typed_array_size_log2(p->class_id);
-    JSValue ex, at;
-
-    if (!js_value_is_concolic(v))
-        return JS_SetPropertyValue(ctx, js_object_value(p), js_int64(k), v, JS_PROP_THROW) < 0 ? -1 : 0;
-    if (typed_array_is_immutable(p) || typed_array_is_oob(p) || k >= p->u.array.count) {
-        JS_FreeValue(ctx, v);                   /* step 3 skips the store */
-        return 0;
-    }
-    if (!JS_IsUninitialized(ta->offset_unknown)) {
-        at = js_ta_byte_index(ctx, ta, k * width);
-        js_ab_span_set_any(ctx, ta->buffer, at, v);
-        JS_FreeValue(ctx, at);
-        JS_FreeValue(ctx, v);
-        return 0;
-    }
-    ex = js_concolic_held(v) ? js_concolic_operand(ctx, v) : JS_UNDEFINED;
-    DCHECK(!js_value_is_concolic(ex), "an unknown's example is another unknown");
-    if (!JS_IsUndefined(ex) &&
-        JS_SetPropertyValue(ctx, js_object_value(p), js_int64(k), ex, JS_PROP_THROW) < 0) {
-        JS_FreeValue(ctx, v);
-        return -1;
-    }
-    js_ab_span_set(ctx, ta->buffer, ta->offset + (uint32_t)(k * width), width, v);
-    JS_FreeValue(ctx, v);
-    return 0;
-}
-
 /* 23.2.3.26 step 4 over an unknown offset: targetOffset is an unknown derived from it, whose example, where the
    offset's is a primitive, is ToIntegerOrInfinity over that; `idx` takes it where it is a safe integer. */
 static void js_ta_set_offset_unknown(JSContext *ctx, JSTAIdx *s)
@@ -1839,7 +1803,7 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
             js_ta_set_span_at(ctx, s, p, k, vals[k], ta_index_step);
         if (!JS_IsUninitialized(s->offset_v) && !s->off_have) {
             JS_FreeValue(ctx, vals[k]);
-        } else if (js_ta_store_element(ctx, p, s->idx + k, vals[k]) < 0) {
+        } else if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(s->idx + k), vals[k], JS_PROP_THROW) < 0) {
             for (k++; k < n; k++) JS_FreeValue(ctx, vals[k]);
             js_free(ctx, vals);
             return -1;

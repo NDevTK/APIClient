@@ -1,0 +1,25 @@
+/* The typed-array unknown-value document: ECMAScript §10.4.5.18 TypedArraySetElement ( obj, index, value ) of an
+   unknown, reached from C. %TypedArray%.prototype.set over an array-like (§23.2.3.26.1 step 8.d) and
+   %TypedArray%.prototype.with (§23.2.3.36 step 10.d) each store an unknown number derived from location.search,
+   then read the element back and branch on it. The store keeps the unknown under a span, so the read answers it
+   and the branch forks; coercing it would decide one arm or abort. One of test_forced.c's exploring documents (its
+   TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+#ifndef ENGINE_HOST_FIXTURE_TASETUNK_H
+#define ENGINE_HOST_FIXTURE_TASETUNK_H
+#ifndef TF_CANVAS_INK
+#error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
+#endif
+
+static const char HTML_TASETUNK[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var tuU = Math.pow(location.search.length, 2);"
+    "var tuF = new Float32Array(2); tuF.set([tuU, 1]);"
+    "fetch('/api/tu-set?v=' + (tuF[0] > 4 ? 'big' : 'small'));"
+    "var tuW = new Float64Array(2).with(1, tuU);"
+    "fetch('/api/tu-with?v=' + (tuW[1] > 4 ? 'big' : 'small'));"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+#endif

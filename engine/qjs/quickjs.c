@@ -3274,7 +3274,7 @@ static void js_ab_span_free_values(JSRuntime *rt, JSArrayBufferSpan *s);
    beside js_ab_span_get for the reason the span pair is declared here */
 static JSValue js_ta_byte_index(JSContext *ctx, const JSTypedArray *ta, int64_t rel);
 static JSValue js_ta_get_at_unknown_offset(JSContext *ctx, JSObject *p, uint32_t idx);
-static int js_ta_set_at_unknown_offset(JSContext *ctx, JSObject *p, uint32_t idx, JSValue val);
+static int js_ta_set_element_unknown(JSContext *ctx, JSObject *p, uint32_t idx, JSValue val);
 static void js_ab_spans_free(JSRuntime *rt, JSArrayBuffer *abuf);
 static bool js_get_fast_array(JSContext *ctx, JSValue obj,
                               const JSValue **arrpp, uint32_t *countp);
@@ -35545,124 +35545,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ir.tp_slot = 0;
                     JUMP(do_toprim_tramp);
                 }
-                /* THE SAME ANSWER FOR THE OTHER ALGORITHM IN THIS CARRIER, and it is a SHARPER case rather than
-                   a parallel one. 10.4.5.18 TypedArraySetElement ( obj, index, value ) steps 1-2 are
-                   `? ToBigInt(value)` / `? ToNumber(value)`, and step 3's SetValueInBuffer writes RAW BYTES into
-                   a data block — a uint8_t, not a JSValue, so there is nowhere for an unknown to live even in
-                   principle. Converting would not merely lose precision: `t[0] = x` followed by `t[0]` would
-                   hand the page a CONCRETE number where it had unknown external input, laundering away the
-                   fork and everything behind the arm it deleted. That is worse than the abort, which is why
-                   this says so instead. What to build is the same shape as the length's — a typed-array
-                   element store that can hold unknown input, or a documented refusal at the store. */
                 if (al->phase == AL_TA_PRIM && unlikely(js_value_is_concolic(al->val))) {
-                    /* 10.4.5.18 TypedArraySetElement ( obj, index, value ) OVER UNKNOWN EXTERNAL INPUT, STORED.
-                       This arm ABORTED until now, and the abort was right for as long as there was nowhere to
-                       put an unknown: steps 1-2 coerce V and step 3's SetValueInBuffer writes RAW BYTES into a
-                       data block that holds uint8_t and not JSValues, so converting would have handed the very
-                       next `ta[i]` read a concrete number where the page had unknown input, deleting the fork
-                       and everything behind the other arm.
-                       THE DATA BLOCK NOW HOLDS ONLY AN EXAMPLE AND THE SPAN IS THE FACT — see JSArrayBufferSpan
-                       for the whole argument, including why a span is recorded even when nothing is written and
-                       why its witness is what makes the read safe without a single invalidation call site.
-                       THE COERCION IS NOT PERFORMED ON THE UNKNOWN, which is the invariant this arm keeps. What
-                       reaches JS_SetPropertyValue below is the unknown's OWN EXAMPLE, a primitive, so steps 1-2
-                       run over a real number and invoke nothing; the unknown itself is never coerced, never
-                       ToNumber'd and never decided. Where there is no example the store is SKIPPED ENTIRELY and
-                       only the span is recorded: inventing a byte is §@H's value known only to satisfy a gate,
-                       and a byte in a buffer is indistinguishable from a byte the page computed.
-                       WHY THE SPAN IS RECORDED AFTER THE WRITE AND NOT BEFORE: the witness is the bytes as they
-                       STAND once this store is done, so recording first would witness the bytes this store is
-                       about to replace and the read would call its own span stale immediately. */
-                    JSObject *tap = JS_VALUE_GET_OBJ(al->obj);
-                    JSTypedArray *ta;
-                    JSArrayBuffer *abuf;
-                    uint32_t idx, off;
-                    int width;
-                    JSValue ex;
-
-                    /* THE REGISTER IS ALREADY THIS CHAIN'S — do_array_len_start establishes it, and this arm
-                       must not free it. The retired argument is rewritten rather than deleted because it is the
-                       one a reader re-derives: it said `ret_val` is THIS CHAIN'S ONE OWNED RESULT REGISTER,
-                       cleared before reuse exactly as AL_TA_WRITE below MOVES it into `coerced`, so the
-                       equivalent of that move is a free — and that assigning the completion over it would
-                       otherwise leak whatever it held. Its premise is false for THIS arm, and structurally:
-                       AL_TA_PRIM is written only by do_array_len_start and is advanced to AL_TA_WRITE before any
-                       request is issued, so this arm is reached ONLY on a FIRST entry, where the chain has asked
-                       nothing and so has no answer. What stood in the register was the ENCLOSING OPCODE'S, still
-                       ALIASING a value the operand stack owns — for `u8[i] = screen.width` it is the accessor
-                       getter's own result, which is the very unknown being stored — so the free gave back a
-                       reference this chain never took. AL_TA_WRITE's move is untouched: that arm IS a resumed
-                       entry and the register there genuinely is its answer.
-                       MEASURED END TO END under gdb on the native smoke, as one refcount series over the
-                       unknown: `al->val = js_dup(gp_val)` raised it to 3, this line dropped it to 2, the span's
-                       own dup raised it to 3, and the two matching releases then took it to ZERO — with CSSOM
-                       VIEW §4.3's per-realm Screen member record still naming it at index 2 (`width`). The block
-                       was handed straight to js_closure for the next async body, so the record's slot named an
-                       AsyncFunction and gc_decref_child aborted on a mark edge with no counted reference behind
-                       it. Nothing read the freed bytes before they were reused, which is why a sanitizer run
-                       says nothing about this.
-                       NO DCHECK STANDS HERE: with the register established at the chain's start, nothing between
-                       that site and this one writes it, so `JS_IsUndefined(ret_val)` is a condition whose two
-                       sides cannot disagree — a non-check that would read as one.
-                       RETIREMENT: this record goes when a chain's answer stops being a register shared with the
-                       enclosing opcode and becomes the carrier's own field, after which no arm can read one it
-                       did not write. */
-
-                    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(al->obj)) && is_typed_array(tap->class_id),
-                           "10.4.5.18 TypedArraySetElement's unknown-input arm was entered with a target that "
-                           "is not a TypedArray — AL_TA_PRIM is set only from the site that already resolved "
-                           "one, so the phase and the target have parted company");
-                    ta = tap->u.typed_array;
-                    abuf = ta->buffer->u.array_buffer;
-                    width = 1 << typed_array_size_log2(tap->class_id);
-                    /* 10.4.5.16 IsValidIntegerIndex ( obj, index ) is step 3's gate and it is answered HERE
-                       rather than assumed: an out-of-range element reaches this arm exactly as an in-range one
-                       does, because steps 1-2 coerce before step 3 tests, and the spec's answer for it is that
-                       the store is skipped and the operation still succeeds. */
-                    if (!__JS_AtomIsTaggedInt(al->atom))
-                        JUMP(ta_unknown_done);
-                    idx = __JS_AtomToUInt32(al->atom);
-                    if (typed_array_is_immutable(tap) || typed_array_is_oob(tap) ||
-                        idx >= (uint32_t)tap->u.array.count)
-                        JUMP(ta_unknown_done);
-                    if (!JS_IsUninitialized(ta->offset_unknown)) {
-                        /* step 3's byteIndexInBuffer is unknown: a write at an unknown offset, no byte stored */
-                        JSValue at = js_ta_byte_index(ctx, ta, (int64_t)idx * width);
-
-                        js_ab_span_set_any(ctx, ta->buffer, at, al->val);
-                        JS_FreeValue(ctx, at);
-                        JUMP(ta_unknown_done);
-                    }
-                    off = ta->offset + idx * (uint32_t)width;
-                    ex = g_concolic.example(ctx, al->val);
-                    if (!JS_IsUndefined(ex)) {
-                        JSValue key = JS_AtomIsNumericIndex1(ctx, al->atom);
-                        int wres;
-
-                        DCHECK(!JS_IsUndefined(key) && !JS_IsException(key),
-                               "a TypedArray element store resumed on a key that is not a canonical numeric "
-                               "index, which its own predicate required");
-                        DCHECK(!js_value_is_concolic(ex),
-                               "JSConcolicHooks.example answered with another unknown — an example is the "
-                               "CONCRETE projection of an unknown, so an unknown one would send this store "
-                               "round the coercion it exists to keep the unknown out of");
-                        /* THE EXAMPLE GOES THROUGH THE ORDINARY STORE, which is steps 1-2 with the coercion
-                           spent and step 3 including its out-of-bounds no-op — the same call the AL_TA_WRITE
-                           phase below makes for a coerced value, so the ten per-class arms and their COW
-                           capture are reached exactly once and are not re-spelled here. */
-                        wres = JS_SetPropertyValue(ctx, al->obj, key, ex, JS_PROP_THROW);
-                        if (unlikely(wres < 0)) JUMP(do_array_len_throw);
-                    } else {
-                        JS_FreeValue(ctx, ex);
-                    }
-                    js_ab_span_set(ctx, ta->buffer, off, width, al->val);
-                ta_unknown_done:
-                    /* BOTH SPELLINGS SUCCEED, exactly as the coerced path below: 10.4.5.5 returns true and
-                       10.4.5.3 step 1.g returns true. */
-                    ret_val = al->no_throw ? JS_TRUE : JS_UNDEFINED;
-                    ir.gp_outer = al->outer; ir.gp_outer_kind = al->outer_kind;
-                    js_array_len_free(ctx, al);
-                    JUMP(do_getprop_complete);
+                    /* 10.4.5.18 TypedArraySetElement over unknown input: §7.1.1 ToPrimitive of an unknown is the
+                       identity, so steps 1-2's coercion is spent and the unknown is the value step 3 stores, which
+                       JS_SetPropertyValue's typed-array arm keeps (js_ta_set_element_unknown). The register holds
+                       the enclosing opcode's value, which this chain has not taken, so it is overwritten and not
+                       freed. */
+                    ret_val = js_dup(al->val);
+                    al->phase = AL_TA_WRITE;
                 }
                 if (al->phase == AL_TA_PRIM) {
                     al->phase = AL_TA_WRITE;
@@ -79709,15 +79599,13 @@ static const char *const js_ta_includes_steps[] = {
     "23.2.3.16 steps 5-7 over an unknown fromIndex (the last occurrence at or after k forks)",
     NULL };
 
-static int js_ta_store_element(JSContext *ctx, JSObject *p, int64_t k, JSValue v);
-
-/* `k` of `p` for k in [lo, hi), each set to `v` (borrowed) by 10.4.5.18 TypedArraySetElement (js_ta_store_element,
-   which keeps an unknown value's provenance). 0 or -1. */
+/* `k` of `p` for k in [lo, hi), each set to `v` (borrowed) by 10.4.5.18 TypedArraySetElement (JS_SetPropertyValue's
+   typed-array arm, which keeps an unknown value's provenance). 0 or -1. */
 static int js_ta_store_run(JSContext *ctx, JSObject *p, int64_t lo, int64_t hi, JSValueConst v)
 {
     hi = min_int64(hi, p->u.array.count);
     for (int64_t k = lo; k < hi; k++)
-        if (js_ta_store_element(ctx, p, k, js_dup(v)) < 0) return -1;
+        if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(k), js_dup(v), JS_PROP_THROW) < 0) return -1;
     return 0;
 }
 

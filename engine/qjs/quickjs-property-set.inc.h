@@ -545,7 +545,10 @@ retry:
                             return true;
                         }
                         // per spec: evaluate value for side effects
-                        if (p1->class_id == JS_CLASS_BIG_INT64_ARRAY ||
+                        if (js_value_is_concolic(val)) {
+                            /* steps 1-2 over unknown input are the identity (js_ta_set_element_unknown) */
+                            JS_FreeValue(ctx, val);
+                        } else if (p1->class_id == JS_CLASS_BIG_INT64_ARRAY ||
                             p1->class_id == JS_CLASS_BIG_UINT64_ARRAY) {
                             int64_t v;
                             if (JS_ToBigInt64Free(ctx, &v, val))
@@ -805,8 +808,9 @@ static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
            capture whose store never lands puts back bytes that never changed while a coercion that runs the
            page's valueOf can reach a store this has not yet seen. */
         if (is_typed_array(p->class_id)) {
-            if (unlikely(!JS_IsUninitialized(p->u.typed_array->offset_unknown)))
-                return js_ta_set_at_unknown_offset(ctx, p, idx, val);
+            /* an unknown value is never coerced: the arm below would convert it in C */
+            if (unlikely(js_value_is_concolic(val) || !JS_IsUninitialized(p->u.typed_array->offset_unknown)))
+                return js_ta_set_element_unknown(ctx, p, idx, val);
             cow_capture_bytes(ctx, p);
         }
         switch(p->class_id) {

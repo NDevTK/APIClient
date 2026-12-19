@@ -478,28 +478,60 @@ static JSValue js_ta_get_at_unknown_offset(JSContext *ctx, JSObject *p, uint32_t
     return r;
 }
 
-/* 10.4.5.18 TypedArraySetElement where [[ByteOffset]] is an unknown: steps 1-2 coerce, and step 3's store lands
-   at an unknown byteIndexInBuffer, a write at an unknown offset (js_ab_span_set_any) that puts no byte in the
-   block. Takes `val`; answers as JS_SetPropertyValue's typed-array arms do. */
-static int js_ta_set_at_unknown_offset(JSContext *ctx, JSObject *p, uint32_t idx, JSValue val)
+/* 10.4.5.18 TypedArraySetElement ( obj, index, value ) where `val` or [[ByteOffset]] is unknown. Steps 1-2 coerce a
+   known `val`, a primitive (an object's ToPrimitive runs on the tramp before any store), and are the identity over
+   an unknown one. Step 3's store at an unknown byteIndexInBuffer is a write at an unknown offset
+   (js_ab_span_set_any) that puts no byte in the block; at a known one an unknown's held primitive example goes
+   through the ordinary store and a span records that the bytes are unknown (see JSArrayBufferSpan). Takes `val`;
+   answers as JS_SetPropertyValue's typed-array arms do.
+   Named residual. Not covered: the worlds in which steps 1-2 throw on an unknown `val` (ToNumber of a Symbol or a
+   BigInt; ToBigInt of a Number, undefined, null, a Symbol or a String that does not parse). Next diff builds: an
+   outcome fork over the value's type facet before the store. Absence shows as: no flow that stores an unknown into
+   a typed array reaches a TypeError thrown by that store. */
+static int js_ta_set_element_unknown(JSContext *ctx, JSObject *p, uint32_t idx, JSValue val)
 {
     JSTypedArray *ta = p->u.typed_array;
-    JSValue num, at;
+    int shift = typed_array_size_log2(p->class_id);
+    JSValue at, ex;
 
-    if (p->class_id == JS_CLASS_BIG_INT64_ARRAY || p->class_id == JS_CLASS_BIG_UINT64_ARRAY)
-        num = JS_ToBigIntFree(ctx, val);
-    else
-        num = JS_ToNumberFree(ctx, val);
-    if (JS_IsException(num))
-        return -1;
-    JS_FreeValue(ctx, num);
-    if (typed_array_is_immutable(p))
-        return false;
-    if (!typed_array_is_oob(p) && idx < p->u.array.count) {   /* step 3, IsValidIntegerIndex */
-        at = js_ta_byte_index(ctx, ta, (int64_t)idx << typed_array_size_log2(p->class_id));
-        js_ab_span_set_any(ctx, ta->buffer, at, JS_UNINITIALIZED);
-        JS_FreeValue(ctx, at);
+    if (!js_value_is_concolic(val)) {
+        JSValue num = p->class_id == JS_CLASS_BIG_INT64_ARRAY || p->class_id == JS_CLASS_BIG_UINT64_ARRAY
+                    ? JS_ToBigIntFree(ctx, val) : JS_ToNumberFree(ctx, val);
+
+        DCHECK(!JS_IsUninitialized(ta->offset_unknown),
+               "a known value with a known [[ByteOffset]] reached the unknown arm of TypedArraySetElement");
+        if (JS_IsException(num))
+            return -1;
+        JS_FreeValue(ctx, num);
+        val = JS_UNINITIALIZED;   /* the ANY span's "no unknown value" */
     }
+    if (typed_array_is_immutable(p)) {
+        JS_FreeValue(ctx, val);
+        return false;
+    }
+    if (typed_array_is_oob(p) || idx >= p->u.array.count) {   /* step 3, IsValidIntegerIndex */
+        JS_FreeValue(ctx, val);
+        return true;
+    }
+    if (!JS_IsUninitialized(ta->offset_unknown)) {
+        at = js_ta_byte_index(ctx, ta, (int64_t)idx << shift);
+        js_ab_span_set_any(ctx, ta->buffer, at, val);
+        JS_FreeValue(ctx, at);
+        JS_FreeValue(ctx, val);
+        return true;
+    }
+    ex = js_concolic_operand(ctx, val);
+    DCHECK(!js_value_is_concolic(ex), "an unknown's example is another unknown");
+    if (js_concolic_held(val) && !JS_IsObject(ex)) {
+        if (JS_SetPropertyValue(ctx, js_object_value(p), js_uint32(idx), ex, JS_PROP_THROW) < 0) {
+            JS_FreeValue(ctx, val);
+            return -1;
+        }
+    } else {
+        JS_FreeValue(ctx, ex);
+    }
+    js_ab_span_set(ctx, ta->buffer, ta->offset + (idx << shift), 1 << shift, val);
+    JS_FreeValue(ctx, val);
     return true;
 }
 
