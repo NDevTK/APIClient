@@ -47,7 +47,7 @@
 #define UA_HISTORY "hasHistoryActionActivation"
 #define UA_STICKY  "hasStickyActivation"
 /* The unknown the record was born holding, kept after a notification overwrites UA_LAST, so the answer a flow
-   settled about it can still be read (user_activation_assumed). Written once, at the Window's document install. */
+   settled about it can still be read (user_activation_unsettled). Written once, at the Window's document install. */
 #define UA_SOURCE  "activationSource"
 
 /* §6.4.1's TRANSIENT ACTIVATION DURATION — "a constant number indicating how long a user activation is
@@ -153,8 +153,8 @@ static void ua_set(JSContext *rctx, const char *field, JSValue v)
    with no source overlay (a conformance run) gets the bare positive infinity back and every question below is
    plain arithmetic, so test262 sees the standard's own answers and forks nothing.
    An arm that answers sticky activation true over this unknown assumes §6.4.2's activation notification steps
-   ran for this Window at a moment before the question; the close watcher manager hears that notification
-   through user_activation_assumed, which reads the answer this flow settled.
+   ran for this Window at a moment before the question; the close watcher manager is notified at the question
+   (ua_ask), where a recipe's replay performs that notification.
    Named residual: not covered is the rest of that notification's set, the Window's ancestors and same-origin
    descendants, which a real activation of this Window activates too. The next diff writes this Window's source
    into each of their records still holding its own unknown, on the activated arm. Its absence shows as a world
@@ -211,11 +211,11 @@ static void ua_act_entails(JSContext *ctx, Flow *f)
    with the Window's frame path, each step its container's locator in its parent's document, outermost first, and
    what it entails (ua_act_entails). A modelled act is the tool's, so pushing it onto the running flow makes its
    requests driven (flow_path_driven), as a modelled scroll's or close request's are. Pushed once per Window on a
-   path: an ask the flow's path already settled states nothing new.
+   path: an ask the flow's path already settled states nothing new, and answers false.
    Named residual. Not covered: a Window whose ancestors a peer instance holds, whose path is stated from this
    agent's outermost document. Next diff builds: the remaining path from the zone's frame-tree record. Its absence
    shows as an activation act naming a frame path that does not start at the top-level document. */
-static void ua_push_act(JSContext *ctx)
+static bool ua_push_act(JSContext *ctx)
 {
     Flow *f = flow_running();
     JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
@@ -244,12 +244,13 @@ static void ua_push_act(JSContext *ctx)
     for (int i = 0; i < f->user_acts_n; i++)
         if (!strcmp(f->user_acts[i], act)) {
             free(act);
-            return;
+            return false;
         }
     at = !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
     flow_user_act_push(f, act, at);
     act_record(f, ctx, "tool", "activation", NULL, "document", "{}");
     ua_act_entails(ctx, f);
+    return true;
 }
 
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)
@@ -263,7 +264,10 @@ static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bo
     JS_FreeValue(ctx, last);
     if (rc) return rc;
     *out = (arm == 1);
-    if (arm == 1 && !strcmp(op, UA_OP_STICKY)) ua_push_act(ctx);
+    /* §6.4.2 step 5.4 for this Window, at the question: the moment the activated arm places the notification, as a
+       recipe's replay performs it (ua_flag_run), so both notify the close watcher manager after the same
+       establishes. */
+    if (arm == 1 && !strcmp(op, UA_OP_STICKY) && ua_push_act(ctx)) close_watcher_notify_user_activation(ctx);
     return 0;
 }
 
@@ -296,7 +300,9 @@ static int ua_flag_run(JSContext *ctx, JSStepHdr *h, const char *field, bool *ou
     JS_FreeValue(ctx, rec);
     if (!JS_IsBool(v) && f != NULL && act_replay_activation_due(ctx, f)) {
         JS_FreeValue(ctx, v);
-        ua_push_act(ctx);
+        if (!ua_push_act(ctx))
+            DFAIL("a recipe's activation was due at a read of a Window whose path already states it — the act is "
+                  "pushed once per Window, and a performed act moves the path's next act past it");
         user_activation_notify(ctx);
         rec = ua_record(ctx);
         v = JS_GetPropertyStr(ctx, rec, field);
@@ -386,23 +392,19 @@ int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *ph
     return ua_flag_run(ctx, h, UA_HISTORY, out);
 }
 
-int user_activation_assumed(JSContext *wctx)
+bool user_activation_unsettled(JSContext *wctx)
 {
-    JSValue rec = ua_record(wctx), src = JS_GetPropertyStr(wctx, rec, UA_SOURCE);
-    int c;
+    JSValue rec = ua_record(wctx), history = JS_GetPropertyStr(wctx, rec, UA_HISTORY);
+    bool unsettled;
 
     JS_FreeValue(wctx, rec);
-    DCHECK(JS_IsNumber(src) || concolic_is(src),
-           "a §6.4.1 record's activation source is neither the positive infinity a host with no source overlay "
-           "gives nor the unknown — the install writes it once and nothing else writes it");
-    if (!concolic_is(src)) {
-        JS_FreeValue(wctx, src);
-        return 0;
-    }
-    /* Completion 1 of ua_ask's sticky question is "activated": the arm that assumes the notification ran. */
-    c = solver_outcome_settled(src, UA_OP_STICKY, 2);
-    JS_FreeValue(wctx, src);
-    return c;
+    if (JS_IsBool(history)) return false;
+    DCHECK(ua_is_source(wctx, history), "a §6.4.1 history-action boolean holds neither a boolean nor its realm's "
+                                        "activation source — the install writes one of the two");
+    /* Completion 1 of ua_ask's sticky question is "activated"; either completion settled is an answer. */
+    unsettled = solver_outcome_settled(history, UA_OP_STICKY, 2) < 0;
+    JS_FreeValue(wctx, history);
+    return unsettled;
 }
 
 /* ---- §6.4.2's PROCESSING MODEL ------------------------------------------------------------------------------

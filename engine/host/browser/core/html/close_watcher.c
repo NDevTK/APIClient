@@ -57,17 +57,6 @@
 #define CW_GROUPS   "groups"
 #define CW_ALLOWED  "allowedNumberOfGroups"
 #define CW_NEXT     "nextUserInteractionAllowsANewGroup"
-/* The allowance and the flag as they would stand had §6.4.2's activation notification reached this Window at
-   the earliest moment every decision this manager has taken agrees with: an object holding CW_ALLOWED and
-   CW_NEXT, or null once the flow has settled whether the user activated the page outside the notifications
-   this engine performs (user_activation_assumed). Every algorithm that writes the two items writes this pair
-   by the same step, and an algorithm that asks reads the pair the flow's answer selects (cw_settle).
-   Named residual. Not covered: the moment a recipe's replay performs that activation, HTML §6.4.2's notification
-   at the first read of the Window's activation state (core/html/user_activation.c's ua_flag_run), which follows
-   every establish before that read. Next diff builds: the manager notified on the activated arm at that read, as
-   the replay notifies it, and this pair deleted. Absence shows as: a re-fire diverging on a close request its
-   recipe states, on a page that established a close watcher before its first read of activation state. */
-#define CW_ASSUMED  "assumedActivation"
 
 /* A close watcher's items. The three ALGORITHMS are the `kind` plus the `subject` they act on — see the
    header. "is running cancel action" is stored rather than derived because §6.10.2's request-to-close sets it
@@ -163,80 +152,41 @@ static int32_t cw_allowed(JSContext *ctx, JSValueConst mgr)
     JS_ToInt32(ctx, &n, v);
     JS_FreeValue(ctx, v);
     /* §6.10.2's establish states this invariant itself, at its step 5.1: "manager's allowed number of groups
-       is always at least 1". Its writers are notify's increment, cw_settle's adoption of the assumed pair (which
-       is never below it), and process close watchers' decrement, guarded by "if ... is greater than 1". */
+       is always at least 1". Its writers are notify's increment and process close watchers' decrement, guarded
+       by "if ... is greater than 1". */
     DCHECK(n >= 1, "a close watcher manager's allowed number of groups fell below 1 — HTML §6.10.2 Close "
                    "watcher infrastructure's establish step 5.1 asserts it is always at least 1, and its only "
                    "decrement is process close watchers' step 3, which is guarded by it being greater than 1");
     return n;
 }
 
-/* The pair CW_ASSUMED holds, or null. Owned. */
-static JSValue cw_assumed(JSContext *ctx, JSValueConst mgr)
+/* The manager's next user interaction allows a new group. */
+static bool cw_next(JSContext *ctx, JSValueConst mgr)
 {
-    JSValue a = JS_GetPropertyStr(ctx, mgr, CW_ASSUMED);
-
-    DCHECK(JS_IsObject(a) || JS_IsNull(a),
-           "a close watcher manager's assumed-activation pair is neither the pair nor null — the install "
-           "writes the pair and cw_settle is the only writer of null");
-    return a;
-}
-
-/* The pair's allowance, which is never below the manager's own and never more than one above it: the pair
-   starts one notification ahead, and every later write applies to both by the same rule. */
-static int32_t cw_assumed_allowed(JSContext *ctx, JSValueConst mgr, JSValueConst a)
-{
-    int32_t own = cw_allowed(ctx, mgr), v = cw_allowed(ctx, a);
-
-    DCHECKF(v >= own && v <= own + 1,
-            "a close watcher manager's assumed allowance %d is not its own %d or one more — the pair differs "
-            "from the manager by at most one notification", (int)v, (int)own);
-    return v;
-}
-
-/* §6.10.2's notify steps 2 and 3 over one (allowed, next) pair: the manager itself or its assumed pair. */
-static void cw_notify_pair(JSContext *ctx, JSValueConst pair)
-{
-    JSValue next = JS_GetPropertyStr(ctx, pair, CW_NEXT);
+    JSValue next = JS_GetPropertyStr(ctx, mgr, CW_NEXT);
 
     DCHECK(JS_IsBool(next), "a close watcher manager's next-user-interaction-allows-a-new-group is not a "
                             "boolean — it is born true and its only writers are notify's step 3 and "
                             "establish's step 6");
+    return JS_VALUE_GET_BOOL(next);
+}
+
+/* §6.10.2's notify steps 2 and 3 over the manager. */
+static void cw_notify(JSContext *ctx, JSValueConst mgr)
+{
     /* Step 2 — "If manager's next user interaction allows a new group is true, then increment manager's
        allowed number of groups." The only way the allowance rises, which is what bounds a page at "at most
        1 + the number of times the user activates the page" groups. */
-    if (JS_ToBool(ctx, next) > 0) {
-        int32_t allowed = cw_allowed(ctx, pair);
+    if (cw_next(ctx, mgr)) {
+        int32_t allowed = cw_allowed(ctx, mgr);
 
         DCHECK(allowed < INT32_MAX,
                "a close watcher manager's allowed number of groups reached INT32_MAX — it rises by one per "
                "user activation that a close watcher was established against");
-        JS_SetPropertyStr(ctx, (JSValue)pair, CW_ALLOWED, JS_NewInt32(ctx, allowed + 1));
+        JS_SetPropertyStr(ctx, (JSValue)mgr, CW_ALLOWED, JS_NewInt32(ctx, allowed + 1));
     }
-    JS_FreeValue(ctx, next);
     /* Step 3 — cleared unconditionally, so a second interaction with no establish in between raises nothing. */
-    JS_SetPropertyStr(ctx, (JSValue)pair, CW_NEXT, JS_FALSE);
-}
-
-/* Adopt what the flow has settled about an activation outside this engine's notifications: the pair on "it
-   happened", nothing on "it did not", and either way the pair is dropped. Unsettled, both stay. Called first by
-   every algorithm that writes the allowance or the flag, and by request to close step 6 before it reads them. */
-static void cw_settle(JSContext *wctx, JSValueConst mgr)
-{
-    JSValue a = cw_assumed(wctx, mgr);
-    int answer;
-
-    if (JS_IsNull(a))
-        return;
-    answer = user_activation_assumed(wctx);
-    if (answer >= 0) {
-        if (answer == 1) {
-            JS_SetPropertyStr(wctx, (JSValue)mgr, CW_ALLOWED, JS_NewInt32(wctx, cw_assumed_allowed(wctx, mgr, a)));
-            JS_SetPropertyStr(wctx, (JSValue)mgr, CW_NEXT, JS_GetPropertyStr(wctx, a, CW_NEXT));
-        }
-        JS_SetPropertyStr(wctx, (JSValue)mgr, CW_ASSUMED, JS_NULL);
-    }
-    JS_FreeValue(wctx, a);
+    JS_SetPropertyStr(ctx, (JSValue)mgr, CW_NEXT, JS_FALSE);
 }
 
 /* THE WATCHER BELONGS TO THE REALM IT IS BEING ACTED ON THROUGH — asserted at each site rather than inside a
@@ -278,14 +228,9 @@ static void cw_settle(JSContext *wctx, JSValueConst mgr)
 /* "To NOTIFY THE CLOSE WATCHER MANAGER ABOUT USER ACTIVATION given a Window window", 3 steps. */
 void close_watcher_notify_user_activation(JSContext *wctx)
 {
-    JSValue mgr = cw_manager(wctx), a;                                                         /* step 1 */
+    JSValue mgr = cw_manager(wctx);                                                            /* step 1 */
 
-    cw_settle(wctx, mgr);
-    cw_notify_pair(wctx, mgr);                                                                 /* steps 2-3 */
-    a = cw_assumed(wctx, mgr);
-    if (!JS_IsNull(a))
-        cw_notify_pair(wctx, a);
-    JS_FreeValue(wctx, a);
+    cw_notify(wctx, mgr);                                                                      /* steps 2-3 */
     JS_FreeValue(wctx, mgr);
 }
 
@@ -325,7 +270,6 @@ JSValue close_watcher_establish(JSContext *wctx, CloseWatcherKind kind, JSValueC
     JS_SetPropertyStr(wctx, watcher, CW_RUNNING, JS_FALSE);
 
     mgr = cw_manager(wctx);                                                                    /* step 3 */
-    cw_settle(wctx, mgr);
     groups = cw_groups(wctx, mgr);
     n = cw_len(wctx, groups);
     /* Step 4 — "If manager's groups's size is less than manager's allowed number of groups, then append
@@ -360,30 +304,13 @@ JSValue close_watcher_establish(JSContext *wctx, CloseWatcherKind kind, JSValueC
         JS_FreeValue(wctx, last);
     }
     /* Step 6 — an establish SPENDS the pending interaction, so the next notify can raise the allowance again. */
+    /* Named residual. Not covered: the world in which the Window's unknown activation came before this establish
+       and step 4 appended a new group; the activated arm notifies this manager at the first read of the
+       Window's activation state (core/html/user_activation.c's ua_ask), after it. Next diff builds: a fork over
+       §6.4.1's sticky question at step 4, which needs §4.11.4's set the dialog close watcher and §6.10.3's
+       constructor to ask as step machines. Absence shows as: in a world whose sticky activation comes from the
+       unknown alone, two close watchers established before any read of it sharing a group. */
     JS_SetPropertyStr(wctx, mgr, CW_NEXT, JS_TRUE);                                            /* step 6 */
-    {
-        JSValue a = cw_assumed(wctx, mgr);
-
-        /* The assumed pair takes the same step 6, unless its step 4 would have answered the other way: the
-           activation it assumes then came after this establish, so the pair restarts as this manager notified.
-           Named residual. Not covered: the world in which the assumed activation came before this establish
-           and step 4 appended a new group. Next diff builds: a fork over §6.4.1's sticky question at step 4,
-           which needs §4.11.4's set the dialog close watcher and §6.10.3's constructor to ask as step
-           machines. Absence shows as: in a world whose sticky activation comes from the unknown alone, two
-           close watchers established before any read of it sharing a group. */
-        if (!JS_IsNull(a)) {
-            int32_t own = cw_allowed(wctx, mgr), assumed = cw_assumed_allowed(wctx, mgr, a);
-
-            if (((int64_t)n < (int64_t)own) != ((int64_t)n < (int64_t)assumed)) {
-                JS_SetPropertyStr(wctx, a, CW_ALLOWED, JS_NewInt32(wctx, own));
-                JS_SetPropertyStr(wctx, a, CW_NEXT, JS_TRUE);
-                cw_notify_pair(wctx, a);
-            } else {
-                JS_SetPropertyStr(wctx, a, CW_NEXT, JS_TRUE);
-            }
-        }
-        JS_FreeValue(wctx, a);
-    }
     JS_FreeValue(wctx, groups);
     JS_FreeValue(wctx, mgr);
     DCHECK(close_watcher_is_active(wctx, watcher),
@@ -459,14 +386,9 @@ bool close_watcher_is_active(JSContext *wctx, JSValueConst watcher)
 
 bool close_watcher_manager_acts(JSContext *wctx)
 {
-    JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr), a = cw_assumed(wctx, mgr);
-    /* A read with no flow to write into: the allowance the flow's settled answer selects, as cw_settle would
-       adopt it, without adopting it. */
-    int32_t allowed = !JS_IsNull(a) && user_activation_assumed(wctx) == 1 ? cw_assumed_allowed(wctx, mgr, a)
-                                                                          : cw_allowed(wctx, mgr);
-    bool acts = cw_len(wctx, groups) > 0 || allowed > 1;
+    JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr);
+    bool acts = cw_len(wctx, groups) > 0 || cw_allowed(wctx, mgr) > 1;
 
-    JS_FreeValue(wctx, a);
     JS_FreeValue(wctx, groups);
     JS_FreeValue(wctx, mgr);
     return acts;
@@ -829,23 +751,19 @@ int close_watcher_request_to_close_run(JSContext *wctx, JSStepHdr *hdr, CloseWat
             r->can_prevent = 1;
             r->rphase = CWR_CANCEL;
         } else {
-            JSValue mgr = cw_manager(wctx), groups, a;
+            JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr);
             int64_t size;
             bool eligible;
 
-            cw_settle(wctx, mgr);
-            groups = cw_groups(wctx, mgr);
-            a = cw_assumed(wctx, mgr);
             /* int64_t on both sides for establish step 4's reason: cw_allowed's "at least 1" is a DCHECK and a
                cast to uint32_t would turn a value that invariant excludes into a huge unsigned one. */
             size = (int64_t)cw_len(wctx, groups);
             eligible = size < (int64_t)cw_allowed(wctx, mgr);
-            /* Where only the assumed pair allows it, the conjunct that follows is the question that decides
-               which pair this world holds: history-action activation over the unknown is sticky activation,
-               and its answer settles the pair before CWR_ACTIVATION reads the size again. */
-            if (!eligible && !JS_IsNull(a))
-                eligible = size < (int64_t)cw_assumed_allowed(wctx, mgr, a);
-            JS_FreeValue(wctx, a);
+            /* Where only the activation an unsettled read would assume allows it, the conjunct that follows is the
+               question that decides: its activated arm notifies this manager at the read (user_activation.h's
+               user_activation_unsettled), and CWR_ACTIVATION reads the size again after it. */
+            if (!eligible && cw_next(wctx, mgr) && user_activation_unsettled(wctx))
+                eligible = size < (int64_t)cw_allowed(wctx, mgr) + 1;
             JS_FreeValue(wctx, groups);
             JS_FreeValue(wctx, mgr);
             if (!eligible) {
@@ -869,7 +787,6 @@ int close_watcher_request_to_close_run(JSContext *wctx, JSStepHdr *hdr, CloseWat
         if (has) {
             JSValue mgr = cw_manager(wctx), groups;
 
-            cw_settle(wctx, mgr);
             groups = cw_groups(wctx, mgr);
             has = (int64_t)cw_len(wctx, groups) < (int64_t)cw_allowed(wctx, mgr);
             JS_FreeValue(wctx, groups);
@@ -1033,10 +950,7 @@ int close_watcher_process_run(JSContext *wctx, JSStepHdr *hdr, CloseWatcherRun *
     }
     if (r->pphase == CWP_END) {
         JSValue mgr = cw_manager(wctx);
-        int32_t allowed;
-
-        cw_settle(wctx, mgr);
-        allowed = cw_allowed(wctx, mgr);
+        int32_t allowed = cw_allowed(wctx, mgr);
 
         /* A FALSE ANSWER OVER A BOUND GROUP IS LEGITIMATE: it is a group whose every member's get enabled state
            answered false at step 2.2.1, which HTML §4.11.4 "The dialog element"'s close watcher does for a dialog
@@ -1048,17 +962,6 @@ int close_watcher_process_run(JSContext *wctx, JSStepHdr *hdr, CloseWatcherRun *
            invariant holds: the guard is the invariant. */
         if (allowed > 1)
             JS_SetPropertyStr(wctx, mgr, CW_ALLOWED, JS_NewInt32(wctx, allowed - 1));
-        {
-            JSValue a = cw_assumed(wctx, mgr);
-
-            if (!JS_IsNull(a)) {
-                int32_t assumed = cw_allowed(wctx, a);
-
-                if (assumed > 1)
-                    JS_SetPropertyStr(wctx, a, CW_ALLOWED, JS_NewInt32(wctx, assumed - 1));
-            }
-            JS_FreeValue(wctx, a);
-        }
         JS_FreeValue(wctx, mgr);
         JS_FreeValue(wctx, r->group);
         r->group = JS_UNDEFINED;
@@ -1091,16 +994,6 @@ static void close_watcher_install_realm(JSContext *ctx)
     JS_SetPropertyStr(ctx, mgr, CW_GROUPS, groups);
     JS_SetPropertyStr(ctx, mgr, CW_ALLOWED, JS_NewInt32(ctx, 1));
     JS_SetPropertyStr(ctx, mgr, CW_NEXT, JS_TRUE);
-    /* The assumed pair is the initial manager notified once: an activation before anything this Window ran. */
-    {
-        JSValue a = JS_NewObjectProto(ctx, JS_NULL);
-
-        CHECK(!JS_IsException(a), "close watcher: OOM building a realm's assumed-activation pair");
-        JS_SetPropertyStr(ctx, a, CW_ALLOWED, JS_NewInt32(ctx, 1));
-        JS_SetPropertyStr(ctx, a, CW_NEXT, JS_TRUE);
-        cw_notify_pair(ctx, a);
-        JS_SetPropertyStr(ctx, mgr, CW_ASSUMED, a);
-    }
     realm_value_set(ctx, g_slot, mgr);
 }
 

@@ -149,11 +149,10 @@ void user_activation_route(JSContext *rctx, const char *tail);
    every world. */
 void user_activation_consume(JSContext *ctx);
 
-/* What the running flow has settled about an activation of `wctx`'s Window outside the notifications this
-   engine performs: 1 where §6.4.1's sticky question over the unknown answered activated (that world assumes
-   §6.4.2's notification steps ran before the question), 0 where it answered not, or where there is no unknown
-   (a host with no source overlay), and -1 while unsettled. A read: it forks nothing. */
-int  user_activation_assumed(JSContext *wctx);
+/* Whether a read of `wctx`'s Window's has history-action activation asks §6.4.1's sticky question over its
+   activation source with no answer settled on the running flow, so its activated arm notifies the Window's close
+   watcher manager at the read. A read: it forks nothing. */
+bool user_activation_unsettled(JSContext *wctx);
 void user_activation_consume_history_action(JSContext *ctx);
 
 /* §6.4.2's writes to a Window made while its realm was deferred, handed to `rctx` once it is built
