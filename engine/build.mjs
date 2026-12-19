@@ -38,7 +38,7 @@ import { OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, EMSDK, SAN_KIND, nativeTarget, nativ
 /* The words this compile takes. A word that chooses documents to run (`min`, `gates`) is engine/stages.mjs's, so
    it is refused here rather than ignored: an ignored word answers a request for stages with a compile alone. */
 const BUILD_WORDS = ["native", "native-host", "reach", "release", "dev", "audit", "assert", ...Object.keys(SAN_KIND),
-                     "--list-sources", "--list-include-roots"];
+                     "--list-sources", "--list-smoke-sources", "--list-include-roots"];
 const STRAY_WORDS = process.argv.slice(2).filter((w) => !BUILD_WORDS.includes(w));
 const REGIME_WORDS = ["dev", "release", "audit"].filter((w) => process.argv.includes(w));
 if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
@@ -117,6 +117,9 @@ const ROOT = resolve(ENGINE, "..");
    include it exists to catch — and a shape that degenerates the moment the program count drops to one is a
    shape that has to be rebuilt the moment it rises again. */
 const LIST_SOURCES = process.argv.includes("--list-sources");
+/* `--list-smoke-sources` answers which of those are the smoke program's own: its entry and the units it alone
+   links (SMOKE_UNITS). engine/probegate.mjs audits the probe rows over exactly this list. */
+const LIST_SMOKE_SOURCES = process.argv.includes("--list-smoke-sources");
 const LIST_INCLUDE_ROOTS = process.argv.includes("--list-include-roots");
 
 const WORK = join(ENGINE, ".work");
@@ -361,6 +364,10 @@ const sources = [...new Set(SHARED_SOURCES.concat([ENTRY_SMOKE, ...SMOKE_UNITS, 
    from what compiles, and a checker that covers a fraction of the program is believed when it reads zero. */
 if (LIST_SOURCES) {
   console.log(sources.join("\n"));
+  process.exit(0);
+}
+if (LIST_SMOKE_SOURCES) {
+  console.log([ENTRY_SMOKE, ...SMOKE_UNITS].join("\n"));
   process.exit(0);
 }
 

@@ -1,6 +1,6 @@
 /* PROBE-ROW AUDITOR — TWO AXES: whether a needle COLLIDES, and whether a row's clauses JOIN.
  *
- *   node engine/probegate.mjs [file …]   audit (default: engine/host/test_forced.c)
+ *   node engine/probegate.mjs [file …]   audit each file (default: the smoke program's probe rows as one unit)
  *   node engine/probegate.mjs --census   the full classification of every site, not just the findings
  *   node engine/probegate.mjs --all      print every finding rather than the first 60 of each kind
  *
@@ -100,14 +100,24 @@
  * IT IS NOT A BUILD GATE, for `citegen.mjs`'s reason: a fixture edit must not be able to stop every lane, and
  * a finding count that becomes a noise floor is a finding count nobody reads. */
 
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const ALL = args.includes("--all");
 const CENSUS = args.includes("--census");
 const FILES = args.filter(a => !a.startsWith("--"));
-if (FILES.length === 0) FILES.push("engine/host/test_forced.c");
+/* With no file named, the audit is one unit: test_forced.c, its rows' shared half and every fixture/<doc>.c, as
+ * engine/build.mjs compiles them into the smoke program, read as one text so a row's needles, the readers it
+ * calls and the documents it is about are seen together wherever each lives. A unit file's own header (x.h
+ * beside x.c) contributes its reader macros. */
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const UNITS = FILES.length
+    ? FILES.map(f => [f])
+    : [execFileSync(process.execPath, [join(ROOT, "engine", "build.mjs"), "--list-smoke-sources"], { encoding: "utf8" })
+           .split("\n").filter(Boolean).map(p => relative(process.cwd(), p))];
 
 /* ---------------------------------------------------------------- C lexing */
 
@@ -476,13 +486,16 @@ function documentParamName(blank) {
  * and the value is payload. */
 function collectReaderModel(blank, docName) {
     const model = new Map();
-    const re = /\bstatic\s+([A-Za-z_][\w \t*]*?)(\w+)\s*\(/g;
+    /* A rows function TF_ROWS registers is an entry of the table, not a reader. */
+    const rowsFns = new Set([...blank.matchAll(/^TF_ROWS\((\w+)\)/gm)].map(r => r[1]));
+    /* A definition starts its line; a reader shared across a program's files has external linkage. */
+    const re = /^(?:static\s+)?((?:const\s+)?[A-Za-z_]\w*[\s*]+)(\w+)\s*\(/gm;
     let m;
     while ((m = re.exec(blank)) !== null) {
         const open = m.index + m[0].length - 1;
         const params = callArgs(blank, open).map(p => p.trim());
         const p0 = /^const\s+char\s*\*\s*(\w+)$/.exec(params[0] || "");
-        if (!p0 || p0[1] !== docName) continue;
+        if (!p0 || p0[1] !== docName || rowsFns.has(m[2])) continue;
 
         /* the definition's own extent, so its header and its recursive calls are not counted as call sites */
         let j = open, d = 0;
@@ -1095,8 +1108,19 @@ function classifyRow(cl) {
 /* ------------------------------------------------------------------ audit */
 
 let hardTotal = 0, unaudited = 0;
-for (const path of FILES) {
-    const src = readFileSync(path, "utf8");
+for (const unit of UNITS) {
+    const path = unit[0];
+    const texts = unit.map(f => readFileSync(f, "utf8"));
+    const src = texts.join("\n");
+    /* A unit line as the file and line it is in. */
+    const starts = [];
+    for (let i = 0, line = 1; i < unit.length; line += texts[i].split("\n").length, i++) starts.push(line);
+    const at = (line) => {
+        let i = starts.length - 1;
+        while (starts[i] > line) i--;
+        return `${unit[i]}:${line - starts[i] + 1}`;
+    };
+    const atL = (line) => "L" + at(line).split(":").pop();
     const blank = blankComments(src);
 
     const docName = documentParamName(blank);
@@ -1108,7 +1132,9 @@ for (const path of FILES) {
     MACROS = collectStringMacros([{ path, blank }, ...inc.headers]);
     const tables = collectTables(blank);
     const model = collectReaderModel(blank, docName);
-    const readerMacros = collectReaderMacros(blank, model);
+    const ownHeaders = unit.map(f => f.replace(/\.c$/, ".h")).filter(h => existsSync(h))
+                           .map(h => blankComments(readFileSync(h, "utf8")));
+    const readerMacros = collectReaderMacros([blank, ...ownHeaders].join("\n"), model);
     const macroSites = macroCallSites(blank, readerMacros, docNames);
 
     const docs = collectDocuments(src, blank);
@@ -1210,10 +1236,10 @@ for (const path of FILES) {
     const literal = sites.length - n(cls.nonLiteral);
     const fromTable = sites.filter(s => s.table).length;
     const tableNames = [...new Set(sites.filter(s => s.table).map(s => s.table))];
-    console.log(`${path}`);
+    console.log(unit.length > 1 ? `${path} and the ${unit.length - 1} file(s) the smoke program links with it` : `${path}`);
     console.log(`  document variable        ${docName}   (derived from param_value_is's own signature)`);
-    console.log(`  …and its aliases         ${docNames.slice(1).map(a => `${a.name}@${lineOf(src, a.start)}`).join(", ") || "none"}`);
-    console.log(`  fixture documents        ${docs.length}: ${docs.map(d => `${d.name}@${d.line}`).join(", ")}`);
+    console.log(`  …and its aliases         ${docNames.slice(1).map(a => `${a.name}@${at(lineOf(src, a.start))}`).join(", ") || "none"}`);
+    console.log(`  fixture documents        ${docs.length}: ${docs.map(d => `${d.name}@${at(d.line)}`).join(", ")}`);
     console.log(`  concolic roots           ${[...roots].map(([k, v]) => `${k}→${v}`).join(", ") || "none"}`);
     console.log(`  emittable tokens         ${tokens.size}`);
     console.log(`  strstr(<doc>, "…") terms   ${literal}   (+${n(cls.nonLiteral)} whose needle is not a literal)`);
@@ -1254,7 +1280,7 @@ for (const path of FILES) {
     const resolvedTerms = composed.reduce((a, c) => a + (c.needles ? c.needles.length : 0), 0);
     console.log(`  COMPOSED NEEDLES: ${composed.length} site(s) → ${resolvedTerms} concrete term(s), checked above:`);
     for (const c of composed) {
-        const head = `               ${path}:${c.line}: ${c.expr} in ${c.reader ?? "?"}`;
+        const head = `               ${at(c.line)}: ${c.expr} in ${c.reader ?? "?"}`;
         if (!c.fmt) { console.log(`${head} — NOT RESOLVED: ${c.why}`); continue; }
         if (c.why) { console.log(`${head} ${JSON.stringify(c.fmt)} — NOT RESOLVED: ${c.why}`); continue; }
         console.log(`${head} ${JSON.stringify(c.fmt)} — ${c.needles.length} term(s) from ${c.sites} call site(s)` +
@@ -1298,28 +1324,28 @@ for (const path of FILES) {
         if (!ALL && rows.length > 60) console.log(`  … ${rows.length - 60} more (--all)`);
     };
     show("CONTAINED", cls.contained, r =>
-        `${path}:${r.line}: strstr(${docName}, ${JSON.stringify(r.needle)})` +
+        `${at(r.line)}: strstr(${docName}, ${JSON.stringify(r.needle)})` +
         (r.crossField ? " is ALSO a parameter NAME, and is" : "") + ` contained by ` +
         r.containers.map(c => `${JSON.stringify(c.t)} [${[...c.e.kinds].join("/")} in ${[...c.e.docs].join(",")}]`).join(", "));
     show("CROSS-FIELD", cls.crossField, r =>
-        `${path}:${r.line}: strstr(${docName}, ${JSON.stringify(r.needle)}) equals a token that is also a ` +
+        `${at(r.line)}: strstr(${docName}, ${JSON.stringify(r.needle)}) equals a token that is also a ` +
         `parameter NAME (${r.kinds.join("/")}) — "name":"${r.needle}" satisfies it as readily as a value`);
     show("DECLARED-PREFIX STALE", cls.declaredStale, r =>
-        `${path}:${r.line}: declared prefix ${JSON.stringify(r.needle)} now matches ` +
+        `${at(r.line)}: declared prefix ${JSON.stringify(r.needle)} now matches ` +
         r.containers.map(c => JSON.stringify(c.t)).join(", "));
     const clause = c => `${c.fn ?? "strstr"}(${[...c.scope, ...c.payload].join(", ")})`;
     show("UNJOINED", unjoined, r =>
-        `${path}:${r.line}: ${r.unscoped.length} of ${r.n} clause(s) name no record — ` +
-        r.unscoped.map(c => `L${c.line} ${clause(c)}`).join("; ") +
+        `${at(r.line)}: ${r.unscoped.length} of ${r.n} clause(s) name no record — ` +
+        r.unscoped.map(c => `${atL(c.line)} ${clause(c)}`).join("; ") +
         (r.records.length ? ` [the row's scoped clauses are about ${r.records.join(" and ")}]` : ""));
     show("DANGLING", dangling, r =>
-        `${path}:${r.line}: ${clause(r.unscoped[0])} at L${r.unscoped[0].line} is unscoped beside ` +
+        `${at(r.line)}: ${clause(r.unscoped[0])} at ${atL(r.unscoped[0].line)} is unscoped beside ` +
         `${r.scoped.length} clause(s) about ${r.records.join(" and ")} — that record satisfies it`);
     show("REPEATED CLAUSE", repeated, r =>
-        `${path}:${r.line}: ` + r.repeated.map(p => `L${p.a.line} and L${p.b.line} both ask ${clause(p.a)}`).join("; "));
+        `${at(r.line)}: ` + r.repeated.map(p => `${atL(p.a.line)} and ${atL(p.b.line)} both ask ${clause(p.a)}`).join("; "));
     if (CENSUS) {
-        show("unscoped but unique today", cls.unique, r => `${path}:${r.line}: ${JSON.stringify(r.needle)}`);
-        show("non-literal needles", cls.nonLiteral, r => `${path}:${r.line}: needle composed at runtime`);
+        show("unscoped but unique today", cls.unique, r => `${at(r.line)}: ${JSON.stringify(r.needle)}`);
+        show("non-literal needles", cls.nonLiteral, r => `${at(r.line)}: needle composed at runtime`);
     }
     hardTotal += n(cls.contained) + n(cls.crossField) + n(cls.declaredStale) +
                  unjoined.length + dangling.length + repeated.length;
@@ -1327,7 +1353,7 @@ for (const path of FILES) {
 /* A zero that means "nothing was asked" must not print like a zero that means "nothing was found" —
  * §MEASURE-WHAT-THE-SHIPPED-PATH-WRITES: an absent count and a zero count are different facts. */
 if (unaudited)
-    console.log(`\nNOT AUDITED: ${unaudited} of ${FILES.length} file(s) — the scan could not identify the ` +
+    console.log(`\nNOT AUDITED: ${unaudited} of ${UNITS.length} unit(s) — the scan could not identify the ` +
                 `emitted-document variable, so its ${hardTotal} finding(s) are a fact about the OTHER files only.`);
 else
     console.log(`\n${hardTotal} finding(s) across TWO axes: whether a probe needle can be answered by a token ` +
