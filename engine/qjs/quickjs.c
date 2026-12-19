@@ -548,6 +548,9 @@ struct JSRuntime {
     /* World reaches (JSFlowMark) not yet freed, and the bytes their sets and stacks hold: gauges. */
     uint64_t flow_marks_live;
     uint64_t flow_mark_bytes;
+#if APICLIENT_DEV
+    struct list_head flow_marks;   /* the reaches not yet freed (JSFlowMark.link), for FLOW_MARKS_RELEASE */
+#endif
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
     /* The takes each script has had in each timeline (a creation handle, js_timeline_handle; 0 outside every
@@ -3297,6 +3300,12 @@ static JSAtom js_symbol_to_atom(JSContext *ctx, JSValueConst val);
 static void add_gc_object(JSRuntime *rt, JSGCObjectHeader *h,
                           JSGCObjectTypeEnum type);
 static void remove_gc_object(JSRuntime *rt, JSGCObjectHeader *h);
+#if APICLIENT_DEV
+static void flow_marks_free_check(JSRuntime *rt, const JSGCObjectHeader *gp, const char *how);
+#define FLOW_MARKS_RELEASE(rt, gp, how) flow_marks_free_check((rt), (const JSGCObjectHeader *)(gp), (how))
+#else
+#define FLOW_MARKS_RELEASE(rt, gp, how) ((void)0)
+#endif
 static void js_baseline_forget(JSRuntime *rt, JSGCObjectHeader *h);
 static void js_baseline_forget_symbol(JSRuntime *rt, const JSAtomStruct *p);
 static void js_baseline_free(JSRuntime *rt);
@@ -4328,6 +4337,9 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->gc_obj_list);
     init_list_head(&rt->gc_zero_ref_count_list);
     init_list_head(&rt->gc_ctx_sweep_list);
+#if APICLIENT_DEV
+    init_list_head(&rt->flow_marks);
+#endif
     init_list_head(&rt->net_site_bodies);
     init_list_head(&rt->gc_cycle.pending);
     init_list_head(&rt->gc_cycle.decref_done);
@@ -5973,6 +5985,7 @@ static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
            "including a flow parked inside it (its heap frames hold that realm's function objects, and those "
            "hold the realm) — so a count above zero here is a live reference this teardown is about to dangle");
     ctx->refs_released = 1;
+    FLOW_MARKS_RELEASE(rt, &ctx->header, "a realm's references released");
 
     /* THE HOST'S PER-REALM STATE GOES FIRST, while the realm is still whole. A host record hangs off the realm
        (a Document, its tree, the wrappers it minted) and is reachable from nothing else, so this is the only
@@ -6060,6 +6073,7 @@ static void js_context_free_tables(JSRuntime *rt, JSContext *ctx)
     js_free_rt(rt, ctx->pending_close_iters);
     js_free_rt(rt, ctx->class_proto);
     js_free_rt(rt, ctx->class_ctor);
+    FLOW_MARKS_RELEASE(rt, &ctx->header, "a realm freed");
     js_free_rt(rt, ctx);
 }
 
@@ -10591,6 +10605,7 @@ static void js_release_coro(JSRuntime *rt, JSGCObjectHeader *coro)
 /* A cell whose last reference is gone: its value or its frame slot, its GC-list membership, its memory. */
 static void free_var_ref0(JSRuntime *rt, JSVarRef *var_ref)
 {
+    FLOW_MARKS_RELEASE(rt, &var_ref->header, "a cell freed");
     DCHECK(JS_REF_COUNT(var_ref) == 0, "a cell was torn down while something still counts a reference on it");
     if (var_ref->is_detached) {
         JS_FreeValueRT(rt, var_ref->value);
@@ -10841,6 +10856,7 @@ static void free_object(JSRuntime *rt, JSObject *p)
 
 static void free_gc_object(JSRuntime *rt, JSGCObjectHeader *gp)
 {
+    FLOW_MARKS_RELEASE(rt, gp, "freed");
     switch(JS_GC_TYPE(gp)) {
     case JS_GC_OBJ_TYPE_JS_OBJECT:
         free_object(rt, (JSObject *)gp);
@@ -50235,6 +50251,8 @@ struct JSFlowMark {
        retaining path a dev build's assert over a marked object prints (flow_mark_path). */
     const void **via;
     const char **root;
+    struct list_head link;   /* on the runtime's `flow_marks` from New to Free */
+    uint32_t gen;            /* the fork generation running when the reach began */
 #endif
 };
 JS_STATIC_ACTIVATION static JSFlowMark *g_flow_mark;
@@ -50255,6 +50273,10 @@ static size_t flow_mark_slot(const void *p, size_t cap)
 {
     return ((uintptr_t)p * 0x9E3779B97F4A7C15ull >> 17) & (cap - 1);
 }
+
+#if APICLIENT_DEV
+static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_t cap);
+#endif
 
 /* Marks `gp` and queues its edges, unless it was marked already. */
 static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
@@ -50300,6 +50322,16 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
 #if APICLIENT_DEV
     m->via[h] = g_flow_mark_from;
     m->root[h] = g_flow_mark_from ? NULL : m->label;
+    {
+        bool dead = JS_REF_COUNT(gp) <= 0 ||
+                    (JS_GC_TYPE(gp) == JS_GC_OBJ_TYPE_JS_OBJECT && ((JSObject *)gp)->free_mark);
+        char path[1024];
+
+        if (dead) flow_mark_path(m, gp, path, sizeof path);
+        DCHECKF(!dead, "a world reach marked a freed object (gc type %u, %d reference(s)), reached from %s — the "
+                "holder of the last hop keeps a pointer it does not count", (unsigned)JS_GC_TYPE(gp),
+                (int)JS_REF_COUNT(gp), path);
+    }
 #endif
     if (m->stk_n == m->stk_cap) {
         size_t ncap = m->stk_cap ? m->stk_cap * 2 : 1024;
@@ -50364,11 +50396,88 @@ static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_
     while (n-- > 0 && at < cap) {
         const JSGCObjectHeader *g = hops[n];
 
-        if (JS_GC_TYPE(g) == JS_GC_OBJ_TYPE_JS_OBJECT)
-            at += (size_t)snprintf(buf + at, cap - at, " > class %u gen %u", ((const JSObject *)g)->class_id,
-                                   ((const JSObject *)g)->flow_gen);
-        else
+        if (JS_GC_TYPE(g) == JS_GC_OBJ_TYPE_JS_OBJECT) {
+            const JSObject *p = (const JSObject *)g;
+            char cn[64];
+
+            at += (size_t)snprintf(buf + at, cap - at, " > class %u (%s) gen %u", p->class_id,
+                                   p->class_id < m->rt->class_count
+                                       ? JS_AtomGetStrRT(m->rt, cn, sizeof cn,
+                                                         m->rt->class_array[p->class_id].class_name)
+                                       : "?",
+                                   p->flow_gen);
+        } else
             at += (size_t)snprintf(buf + at, cap - at, " > gc type %u", (unsigned)JS_GC_TYPE(g));
+    }
+}
+#endif
+
+#if APICLIENT_DEV
+/* Whether `holder`'s edges, as mark_children reads them, still include `target`. */
+JS_STATIC_ACTIVATION static const JSGCObjectHeader *g_edge_target;
+JS_STATIC_ACTIVATION static bool g_edge_found;
+static void flow_mark_edge_find(JSRuntime *rt, JSGCObjectHeader *gp)
+{
+    (void)rt;
+    g_edge_found |= gp == g_edge_target;
+}
+static const char *flow_mark_holder_edge(JSRuntime *rt, const JSGCObjectHeader *holder,
+                                         const JSGCObjectHeader *target, char *buf, size_t cap)
+{
+    if (holder == NULL) return "it is a root";
+    if (JS_GC_TYPE(holder) == JS_GC_OBJ_TYPE_JS_OBJECT && ((const JSObject *)holder)->free_mark)
+        return "its marker is freed too";
+    g_edge_target = target;
+    g_edge_found = false;
+    mark_children(rt, (JSGCObjectHeader *)holder, flow_mark_edge_find);
+    if (!g_edge_found) return "its marker no longer holds it";
+    if (JS_GC_TYPE(holder) == JS_GC_OBJ_TYPE_JS_OBJECT) {
+        const JSObject *o = (const JSObject *)holder;
+        JSShapeProperty *pr = get_shape_prop(o->shape);
+
+        for (int i = 0; i < o->shape->prop_count; i++, pr++) {
+            JSValue v = o->prop[i].u.value;
+
+            if ((pr->flags & JS_PROP_TMASK) == 0 && JS_VALUE_HAS_REF_COUNT(v) && JS_VALUE_GET_PTR(v) == target) {
+                char an[64];
+
+                snprintf(buf, cap, "its marker still holds it in its property `%s`",
+                         JS_AtomGetStrRT(rt, an, sizeof an, pr->atom));
+                return buf;
+            }
+        }
+    }
+    return "its marker still holds it through an internal edge";
+}
+
+/* An open reach holds the objects it marked across its rests (a resting orphan take steps the rest later), so
+   none of them may be released while it is open: a freed one on its stack is read as a header by the next step,
+   and one in its set answers "marked" for whatever object takes its address. `how` names the release. */
+static void flow_marks_free_check(JSRuntime *rt, const JSGCObjectHeader *gp, const char *how)
+{
+    struct list_head *el;
+
+    list_for_each(el, &rt->flow_marks) {
+        const JSFlowMark *m = list_entry(el, JSFlowMark, link);
+        size_t h;
+
+        if (!m->set_cap) continue;
+        for (h = flow_mark_slot(gp, m->set_cap); m->set[h]; h = (h + 1) & (m->set_cap - 1)) {
+            char path[1024], edge[128];
+            bool unread = false;
+
+            if (m->set[h] != gp) continue;
+            for (size_t i = 0; i < m->stk_n; i++) unread |= m->stk[i] == gp;
+            flow_mark_path(m, gp, path, sizeof path);
+            DCHECKF(m->set[h] != gp,
+                    "an object (gc type %u) an open world reach marked was released (%s), %s its edges were read, "
+                    "reached from %s, and %s (collection step %d, reach begun at fork generation %u, running %u) — "
+                    "the reach holds raw marks across its rests, so the world it walks must keep every object it "
+                    "marked until the reach is freed", (unsigned)JS_GC_TYPE(gp), how, unread ? "before" : "after",
+                    path, flow_mark_holder_edge(rt, m->via[h], gp, edge, sizeof edge), (int)rt->gc_cycle.step,
+                    m->gen, JS_FlowGen());
+            return;
+        }
     }
 }
 #endif
@@ -50403,6 +50512,10 @@ JSFlowMark *JS_FlowMarkNew(JSRuntime *rt)
     m->rt = rt;
     m->label = "(unlabelled)";
     rt->flow_marks_live++;
+#if APICLIENT_DEV
+    list_add_tail(&m->link, &rt->flow_marks);
+    m->gen = g_flow_gen;
+#endif
     return m;
 }
 
@@ -50510,6 +50623,9 @@ void JS_FlowMarkFree(JSFlowMark *m)
             held, (unsigned long long)m->rt->flow_marks_live, (unsigned long long)m->rt->flow_mark_bytes);
     m->rt->flow_marks_live--;
     m->rt->flow_mark_bytes -= held;
+#if APICLIENT_DEV
+    list_del(&m->link);
+#endif
     js_free_rt(m->rt, m->set);
 #if APICLIENT_DEV
     js_free_rt(m->rt, m->via);
