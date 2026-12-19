@@ -353,30 +353,16 @@ fn wycheproof_aes_cbc() {
     c.finish();
 }
 
-/// HMAC as the stack computes it: tls13_enc's hmac for the PRF hashes, and tls_cbc.rs's HMAC-SHA1 (the hmac
-/// crate over sha1, as seal computes the record MAC). Only full-length tags are ever compared.
-fn hmac(file: &str, md: Option<EvpMd>) {
-    use hmac::{KeyInit as _, Mac as _};
+/// HMAC as crypto/fipsmodule/hmac.rs computes it for the PRFs and tls_cbc.rs's record MAC, run as BoringSSL's
+/// hmac_test.cc runs these files: a tag of `tagSize` bits is compared with the MAC's prefix, so a "valid" vector
+/// must match and an "invalid" one, whose tag was altered, must not.
+fn hmac(file: &str, md: EvpMd) {
     let mut c = Census::new(file);
-    for (g, t) in wycheproof_tests(file) {
+    for (_, t) in wycheproof_tests(file) {
         let (key, msg, tag) = (field(&t, "key"), field(&t, "msg"), field(&t, "tag"));
-        let full = match md {
-            Some(md) => md.size(),
-            None => 20,
-        };
-        if g["tagSize"].as_u64() != Some(8 * full as u64) {
-            c.exclude("a truncated tag, which TLS never compares", 1);
-            continue;
-        }
-        let mac = match md {
-            Some(md) => crate::ssl::tls13_enc::hmac(md, &key, &msg),
-            None => {
-                let mut m = hmac::Hmac::<sha1::Sha1>::new_from_slice(&key).expect("any key");
-                m.update(&msg);
-                m.finalize().into_bytes().to_vec()
-            }
-        };
-        c.record(&t, mac == tag);
+        let mac = crate::crypto::fipsmodule::hmac::hmac(md, &key, &msg);
+        assert!(tag.len() <= mac.len(), "a tag is at most the MAC");
+        c.record(&t, mac[..tag.len()] == tag[..]);
     }
     c.finish();
 }
@@ -384,9 +370,9 @@ fn hmac(file: &str, md: Option<EvpMd>) {
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hmac() {
-    hmac("hmac_sha1_test.json", None);
-    hmac("hmac_sha256_test.json", Some(EvpMd::Sha256));
-    hmac("hmac_sha384_test.json", Some(EvpMd::Sha384));
+    hmac("hmac_sha1_test.json", EvpMd::Sha1);
+    hmac("hmac_sha256_test.json", EvpMd::Sha256);
+    hmac("hmac_sha384_test.json", EvpMd::Sha384);
 }
 
 /// HKDF as tls13_enc.rs's key schedule runs it: Extract, then Expand of the PRK.

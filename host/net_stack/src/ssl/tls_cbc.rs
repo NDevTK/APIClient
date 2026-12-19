@@ -8,6 +8,9 @@ use aes::{Aes128, Aes256};
 use sha1::Digest as _;
 use subtle::ConstantTimeEq;
 
+use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::hmac::HmacCtx;
+
 /// SHA-1's block and digest lengths, and AES's block.
 const SHA_CBLOCK: usize = 64;
 const SHA_DIGEST_LENGTH: usize = 20;
@@ -303,13 +306,12 @@ impl TlsCbcSha1 {
     /// minimal padding; CBC encryption under `iv`, which precedes the ciphertext.
     pub fn seal(&self, iv: &[u8; AES_BLOCK_SIZE], ad: &[u8; 11], input: &[u8]) -> Vec<u8> {
         let len = u16::try_from(input.len()).expect("a record fragment's length fits 16 bits");
-        let mut mac =
-            hmac::Hmac::<sha1::Sha1>::new_from_slice(&self.mac_key).expect("HMAC takes any key");
-        hmac::Mac::update(&mut mac, ad);
-        hmac::Mac::update(&mut mac, &len.to_be_bytes());
-        hmac::Mac::update(&mut mac, input);
+        let mut mac = HmacCtx::new(EvpMd::Sha1, &self.mac_key);
+        mac.update(ad);
+        mac.update(&len.to_be_bytes());
+        mac.update(input);
         let mut buf = input.to_vec();
-        buf.extend_from_slice(&hmac::Mac::finalize(mac).into_bytes());
+        buf.extend_from_slice(&mac.finish());
         let pad_len = AES_BLOCK_SIZE - ((input.len() + SHA_DIGEST_LENGTH) & (AES_BLOCK_SIZE - 1));
         buf.resize(buf.len() + pad_len, (pad_len - 1) as u8);
         self.cbc_encrypt(iv, &mut buf);

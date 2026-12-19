@@ -385,7 +385,8 @@ mod tests {
 
     use super::*;
     use crate::pki::string_util::hex_encode;
-    use crate::pki::test_helpers::FileTest;
+    use crate::pki::test_helpers::read_test_file_to_string;
+    use crate::test::file_test::FileTest;
 
     /// The test's SubtreeConsistencyProof: the recursive generation of §4.4.1 Generating a Subtree Consistency
     /// Proof, for `subtree` within `tree`.
@@ -936,6 +937,7 @@ mod tests {
     fn large_inclusion_proofs() {
         let cases = FileTest::run(
             "testdata/mtc/large_merkle_tree_inclusion_proof_tests.txt",
+            &read_test_file_to_string("testdata/mtc/large_merkle_tree_inclusion_proof_tests.txt"),
             inclusion_proof_file_test,
         );
         assert_eq!(cases, 24);
@@ -1012,6 +1014,7 @@ mod tests {
     fn large_consistency_proofs() {
         let cases = FileTest::run(
             "testdata/mtc/large_merkle_tree_consistency_proof_tests.txt",
+            &read_test_file_to_string("testdata/mtc/large_merkle_tree_consistency_proof_tests.txt"),
             consistency_proof_file_test,
         );
         assert_eq!(cases, 21);

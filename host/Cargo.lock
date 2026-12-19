@@ -186,7 +186,6 @@ dependencies = [
  "elliptic-curve",
  "getrandom",
  "hkdf",
- "hmac",
  "icu_normalizer",
  "icu_properties",
  "idna",

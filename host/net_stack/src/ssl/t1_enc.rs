@@ -6,8 +6,9 @@
 use super::handshake::SslHandshake;
 use super::ssl_aead_ctx::SslAeadContext;
 use super::tls_record::{RecordCipher, Ssl3State, SslError};
-use super::tls13_enc::{Direction, hmac};
+use super::tls13_enc::Direction;
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::hmac::hmac;
 
 /// SSL3_MASTER_SECRET_SIZE: a TLS 1.2 master secret is 48 bytes (RFC 5246 §8.1).
 pub const SSL3_MASTER_SECRET_SIZE: usize = 48;

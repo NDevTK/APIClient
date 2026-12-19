@@ -3,24 +3,9 @@
 //! key, IV and Finished key drawn from it with HKDF-Expand-Label over a transcript hash.
 
 use hkdf::Hkdf;
-use hmac::{Hmac, KeyInit, Mac};
 
 use crate::crypto::fipsmodule::digest::EvpMd;
-
-/// HMAC (RFC 2104) of `data` under `key` with `md`.
-pub fn hmac(md: EvpMd, key: &[u8], data: &[u8]) -> Vec<u8> {
-    fn run<M: Mac + KeyInit>(key: &[u8], data: &[u8]) -> Vec<u8> {
-        let mut m = <M as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
-        m.update(data);
-        m.finalize().into_bytes().to_vec()
-    }
-    match md {
-        EvpMd::Sha1 => run::<Hmac<sha1::Sha1>>(key, data),
-        EvpMd::Sha256 => run::<Hmac<sha2::Sha256>>(key, data),
-        EvpMd::Sha384 => run::<Hmac<sha2::Sha384>>(key, data),
-        EvpMd::Sha512 => run::<Hmac<sha2::Sha512>>(key, data),
-    }
-}
+use crate::crypto::fipsmodule::hmac::hmac;
 
 /// RFC 5869 §2.2 HKDF-Extract of `secret` under `salt`.
 pub(crate) fn hkdf_extract(md: EvpMd, secret: &[u8], salt: &[u8]) -> Vec<u8> {
