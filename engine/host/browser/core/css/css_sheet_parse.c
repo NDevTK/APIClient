@@ -28,7 +28,12 @@ struct CssSheetParse {
 /* The parser's yield hook: between two tokens, once a rest unit of bytes has been tokenized since the last
    charge, they are charged and the run suspends. The bytes are the tokenizer's advance plus what a lookahead
    tokenized and dropped (lxb_css_parser_t.lookahead). Charging only there keeps thread_work_charge's per-call
-   rounding to one unit per step. */
+   rounding to one unit per step.
+   Named residual. Not covered: lexbor offers the hook between rounds of its run loop only, and one round reads one
+   whole token (a data URL, a string, a comment) or one whole at-rule prelude, failed declaration or custom
+   property value, whatever its length. Next diff builds: the tokenizer resumable inside a string, URL or comment
+   token, asked from the run loop's next-token fetch, then those consumers taking one token per round. Absence
+   shows as: rest_unit.c's overrun check fired from this hook's charge. */
 static bool css_sheet_parse_yield(lxb_css_parser_t *parser, void *ctx)
 {
     CssSheetParse *run = ctx;
