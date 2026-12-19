@@ -27787,6 +27787,17 @@ static bool tramp_unwrap_iter_next(JSValueConst *piter, JSValueConst *pnext) {
    COPY of it,
    and the copy is the one that goes stale — this one already had, by three against six. */
 static _Thread_local JSFlowControlHooks g_flow_control = { 0 };
+/* The rests the scheduler took, over the thread: raised by js_flow_preempt on every yes, so do_step_run can tell a
+   step machine the policy parked from one that yields by its own algorithm. */
+static _Thread_local uint64_t g_flow_preempt_yes;
+/* The policy's answer to a suspend point of kind `ykind`, the one call every quickjs site makes. */
+static bool js_flow_preempt(int ykind)
+{
+    if (g_flow_control.preempt == NULL || !g_flow_control.preempt(ykind))
+        return false;
+    g_flow_preempt_yes++;
+    return true;
+}
 /* The flow's BASE async activation, set by JS_FlowResume around the base run. A concolic branch may frame-
    snapshot-fork ONLY when the running activation IS this base and flat (tf_top==NULL); a branch in a NESTED
    async function call (its own gen_state) or a deep trampolined frame forks by decision-vector replay instead.
@@ -33008,8 +33019,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
              *
              * NO FLOW, NO PARK — the same statement do_yield_poll makes, and for the same reason: baseline setup
              * runs machines before any flow exists, and there is nothing there to suspend. */
-            if (unlikely(g_flow_base_gen != NULL) && g_flow_control.preempt != NULL
-                && g_flow_control.preempt(JS_PREEMPT_BACKEDGE)) {
+            if (unlikely(g_flow_base_gen != NULL) && js_flow_preempt(JS_PREEMPT_BACKEDGE)) {
                 FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                 if (gen_state != g_flow_base_gen)
                     DFAIL("a step machine was preempted in an activation that is not the flow base — give that "
@@ -33026,6 +33036,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSStepHdr *prev_running = g_step_running;
                 /* The work position (js_flow_work_pos) at this step's dispatch, which a re-ask's assert reads. */
                 uint64_t step_at;
+                /* The rests the scheduler had taken (g_flow_preempt_yes) at this step's dispatch. */
+                uint64_t rests_at;
                 /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
                    was counted at that step's own entry. */
                 int reentered;
@@ -33049,6 +33061,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     h->reask = 0;
                     h->rested = 0;
                     step_at = js_flow_work_pos();
+                    rests_at = g_flow_preempt_yes;
                     if (!reentered) {
                         FLOW_WORK_COUNT();
                         g_work_machine_steps++;
@@ -33065,8 +33078,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
                     DCHECKF(!h->rested || st == JS_STEP_YIELD,
-                            "a step machine returned %d after the scheduler took a rest its compile offered — the "
-                            "compile suspends at a taken rest, so the step yields there", st);
+                            "a step machine returned %d after the scheduler took a rest offered inside its step — "
+                            "the step suspends at a taken rest, so it yields there", st);
+                    DCHECKF(g_flow_preempt_yes == rests_at || h->rested,
+                            "the scheduler took %llu rests inside a step machine's step that did not mark it rested "
+                            "— its next entry would count the dispatch again, so its path's work would depend on "
+                            "where the scheduler rested; offer the rest through js_step_rest_offer",
+                            (unsigned long long)(g_flow_preempt_yes - rests_at));
                     step_request_check(ctx, h, st, abrupt_in);
                 }
                 g_step_chain = prev_chain; g_step_running = prev_running;
@@ -33804,7 +33822,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            bytecode branch parks under, counted the same way — the point was reached and it
                            parked, so engagement stays an honest ratio. The answer is already on the header, so
                            the resume delivers it without asking anything twice. */
-                        if (g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_FORK)) {
+                        if (js_flow_preempt(JS_PREEMPT_FORK)) {
                             FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                             FLOW_PREEMPT_COUNT(g_flow_preempt_fired);
                             /* do_step_park is the shared label and it names the machine by cont_st, which every
@@ -35342,7 +35360,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            sibling created a moment ago may outrank this flow immediately. The same clause the
                            bytecode branch parks under, counted the same way — the point was reached and it
                            parked, so engagement stays an honest ratio. */
-                        if (g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_FORK)) {
+                        if (js_flow_preempt(JS_PREEMPT_FORK)) {
                             FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                             FLOW_PREEMPT_COUNT(g_flow_preempt_fired);
                             JUMP(do_arg_list_park);
@@ -35749,7 +35767,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            sibling created a moment ago may outrank this flow immediately. The same clause the
                            bytecode branch parks under, counted the same way — the point was reached and it
                            parked, so engagement stays an honest ratio. */
-                        if (g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_FORK)) {
+                        if (js_flow_preempt(JS_PREEMPT_FORK)) {
                             FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                             FLOW_PREEMPT_COUNT(g_flow_preempt_fired);
                             JUMP(do_array_len_park);
@@ -36010,8 +36028,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
              * exactly what the record carries (see CONT_GETPROP_YIELD).
              *
              * NO FLOW, NO PARK — the same statement do_yield_poll and do_step_step make. */
-            if (unlikely(g_flow_base_gen != NULL) && g_flow_control.preempt != NULL
-                && g_flow_control.preempt(JS_PREEMPT_BACKEDGE)) {
+            if (unlikely(g_flow_base_gen != NULL) && js_flow_preempt(JS_PREEMPT_BACKEDGE)) {
                 FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                 if (gen_state != g_flow_base_gen)
                     DFAIL("a keyed property operation was preempted in an activation that is not the flow base "
@@ -42007,7 +42024,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                      there, and before the policy, which the move's rank change raises a request for. */
                   if (stand && g_flow_control.stand != NULL)
                       g_flow_control.stand(ctx);
-                  if (ykind >= 0 && g_flow_control.preempt != NULL && g_flow_control.preempt(ykind)) {
+                  if (ykind >= 0 && js_flow_preempt(ykind)) {
                     FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                     if (likely(gen_state == g_flow_base_gen)) {
                         FLOW_PREEMPT_COUNT(g_flow_preempt_fired);
@@ -68253,6 +68270,18 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
 #undef PD_SELF
 }
 
+/* A rest offered from inside a running step machine's step (a compile's mark, a regexp's compile or match):
+   on a yes the machine is marked rested, so the step yields there and its next entry continues the same
+   dispatch uncounted, and whether the scheduler took the rest moves no work on the path. */
+static bool js_step_rest_offer(int ykind)
+{
+    if (!js_flow_preempt(ykind))
+        return false;
+    if (g_step_running != NULL)
+        g_step_running->rested = 1;
+    return true;
+}
+
 /* The suspend point a compile offers: at a mark (`mark`) the budget is asked first, so a spent slice raises the
    host's kind, as the interpreter's budget tick does, and a request already standing is answered instead; with
    no mark only a standing request (a host request or a rank change) is. A compile runs before its flow's base
@@ -68270,11 +68299,7 @@ static bool js_compile_offer(bool mark)
     /* Answered here, so cleared here, as the interpreter's poll does: a request left standing after a "no"
        would be re-asked at every step, and one answered "yes" is consumed by the suspension it caused. */
     FLOW_YIELD_SET(0);
-    if (g_flow_control.preempt == NULL || !g_flow_control.preempt(ykind))
-        return false;
-    if (g_step_running != NULL)
-        g_step_running->rested = 1;
-    return true;
+    return js_step_rest_offer(ykind);
 }
 
 int JS_FlowCompileOffer(void)

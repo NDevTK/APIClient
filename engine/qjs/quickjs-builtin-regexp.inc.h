@@ -957,7 +957,7 @@ int lre_want_yield(void *opaque)
                   "are work and a rest a release build does not take. Compare the bytes in C");
     FLOW_WORK_RETIRE();
     g_work_regexp_backedges++;
-    return g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_BACKEDGE);
+    return js_step_rest_offer(JS_PREEMPT_BACKEDGE);
 }
 
 /* A compile's input is host work in the opcode unit, as the script tokenizer's is (js_parse_count_bytes), and
@@ -979,7 +979,7 @@ int lre_compile_poll(void *opaque, size_t bytes, bool ask)
         g_flow_work_retired += (uint64_t)bytes * g_flow_control.parse_units_per_byte;
         js_flow_stand_retire((uint64_t)bytes * g_flow_control.parse_units_per_byte);
     }
-    return ask && g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_BACKEDGE);
+    return ask && js_step_rest_offer(JS_PREEMPT_BACKEDGE);
 }
 
 void *lre_realloc(void *opaque, void *ptr, size_t size)
