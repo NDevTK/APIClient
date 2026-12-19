@@ -233,6 +233,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "brotli_decoder"
+path = "fuzz_targets/brotli_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "crl_set"
 path = "fuzz_targets/crl_set.rs"
 test = false

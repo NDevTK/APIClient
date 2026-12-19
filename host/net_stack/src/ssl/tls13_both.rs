@@ -2,6 +2,8 @@
 //! the server's Certificate (RFC 8446 §4.4.2, or RFC 8879's CompressedCertificate), its CertificateVerify
 //! (§4.4.3), the Finished messages (§4.4.4), and the client's own empty Certificate.
 
+use crate::brotli::dec::decode::{BrotliDecoderResult, brotli_decoder_decompress};
+
 use super::bytestring::{Cbb, CbbBody, Cbs};
 use super::client_hello::ext;
 use super::extensions::ssl_is_sct_list_valid;
@@ -51,26 +53,9 @@ pub fn handshake_message<B: CbbBody>(msg_type: u8, body: impl FnOnce(&mut Cbb) -
 /// `uncompressed_len` bytes. A stream that ends short, needs more room, or does not decode fails; bytes after
 /// the stream's end are ignored, as the one-shot decoder ignores them.
 fn decompress_brotli_cert(compressed: &[u8], uncompressed_len: usize) -> Option<Vec<u8>> {
-    use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
-    let mut state = BrotliState::new(
-        StandardAlloc::default(),
-        StandardAlloc::default(),
-        StandardAlloc::default(),
-    );
     let mut out = vec![0u8; uncompressed_len];
-    let (mut available_in, mut input_offset) = (compressed.len(), 0);
-    let (mut available_out, mut output_offset, mut total_out) = (uncompressed_len, 0, 0);
-    let result = BrotliDecompressStream(
-        &mut available_in,
-        &mut input_offset,
-        compressed,
-        &mut available_out,
-        &mut output_offset,
-        &mut out,
-        &mut total_out,
-        &mut state,
-    );
-    (matches!(result, BrotliResult::ResultSuccess) && total_out == uncompressed_len).then_some(out)
+    let (result, output_size) = brotli_decoder_decompress(compressed, &mut out);
+    (result == BrotliDecoderResult::Success && output_size == uncompressed_len).then_some(out)
 }
 
 /// tls13_process_certificate for a server's Certificate or CompressedCertificate, which must carry a chain:

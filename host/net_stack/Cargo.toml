@@ -31,8 +31,6 @@ aes = { version = "=0.9.4", default-features = false }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
 p521 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
-# RFC 7932 Brotli, decode only: the one CompressedCertificate algorithm Chrome registers (RFC 8879).
-brotli-decompressor = { version = "=6.4.2", default-features = false, features = ["std"] }
 # The curve-generic ECDSA verification the three curves share, the versions p256/p384/p521 lock.
 ecdsa = { version = "=0.17.0", default-features = false }
 elliptic-curve = { version = "=0.14.3", default-features = false }

@@ -31,6 +31,7 @@ How each claim was obtained:
 | spdy/ | net/spdy (BufferedSpdyFramer, SpdySession, SpdyStream, SpdyHttpStream) | HTTP/2 sessions and streams |
 | quiche/quic/ | quiche/quic core, crypto, frames, congestion_control, http and qpack at the DEPS revision | QUIC transport and HTTP/3, the tree mirroring quiche's |
 | quic/ | net/quic (QuicChromiumClientSession, QuicSessionPool, QuicHttpStream) | QUIC sessions, the pool and the HTTP stream |
+| brotli/ | third_party/brotli's c/dec and c/common, google/brotli cfa184a9 as README.chromium records | the RFC 7932 decoder, streaming: RFC 8879 CompressedCertificate, and Content-Encoding br and dcb once net/filter is ported |
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
@@ -57,7 +58,6 @@ Each crate host/net_stack depends on today, beside what Chrome links in its plac
 | p256, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule/ec: p256-nistz (p256-x86_64-asm.pl, p256-armv8-asm.pl) on x86_64 and aarch64, p256.cc.inc (fiat-crypto) elsewhere; ecdsa | stays: hard. P-256 computes ECDH with a secret scalar (a key share after HelloRetryRequest, TLS 1.2 ECDHE), so it must be constant time. Chrome's x86_64 and aarch64 speed is the nistz assembly, with its constant-time table selection. A port of the portable fiat path alone has nothing showing it beats the crate, so doing better means porting that assembly. |
 | p384, p521 | BoringSSL crypto/fipsmodule/ec: EC_GFp_mont_method over BIGNUM Montgomery multiplication (bn/asm x86_64-mont.pl, armv8-mont.pl) | stays: hard. BoringSSL's speed for these curves is the Montgomery assembly. The crates use fixed-size fiat-crypto fields (arithmetic/field.rs), so a port without that assembly would be slower and one with it is an assembly port. P-384 also computes ECDH with a secret scalar (src/ssl/key_share.rs), which the crate's fiat field keeps constant time. |
 | rand_core | none: the trait getrandom and the curve crates share | stays with the curve crates |
-| brotli-decompressor | third_party/brotli's decoder | goes: port. It is a parser of server bytes and a common task. |
 | idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data. Matching Chrome already needs customizing: the ICU4X data is pinned to Chrome's Unicode version, and url_idna.rs re-applies ICU's Punycode length limits around the mapper. |
 | url | url/ (GURL, url_canon) | goes: url/ is already partly ported here, and GURL's canonicalization is the one Chrome sends |
 | base64 | base/base64 | goes: a common task |

@@ -17,3 +17,7 @@ hooks/* text eol=lf
 *.otf binary
 # Fuzz corpora are server bytes: a seed's CRLF is its content.
 host/net_stack/fuzz/corpus/** -text
+# The Brotli decoder's corpus and the RFC 7932 dictionary are bytes it is checked against, byte for byte.
+host/net_stack/src/brotli/testdata/** binary
+host/net_stack/src/brotli/filter_unittests/** binary
+host/net_stack/src/brotli/common/dictionary.bin binary
