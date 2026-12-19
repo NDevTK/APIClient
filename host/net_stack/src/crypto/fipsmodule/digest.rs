@@ -1,10 +1,12 @@
 //! EVP_MD and EVP_MD_CTX, as BoringSSL's crypto/fipsmodule/digest/digest.cc.inc and digests.cc.inc define them:
 //! the hash functions the stack names at run time, and a running hash over one of them. Each EVP_MD_CTX arm
-//! holds the sha1 or sha2 crate's state, the implementation EVP_sha1 and EVP_sha256 to EVP_sha512 call here.
+//! holds crypto/fipsmodule/sha's context, which digests.cc.inc's init, update and final functions run.
 
 pub mod md32_common;
 
-use sha1::Digest as _;
+use crate::crypto::fipsmodule::sha::sha1::ShaCtx;
+use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
+use crate::crypto::fipsmodule::sha::sha512::Sha512Ctx;
 
 /// EVP_MAX_MD_SIZE: SHA-512's output is the longest.
 pub const EVP_MAX_MD_SIZE: usize = 64;
@@ -52,20 +54,20 @@ impl EvpMd {
 /// EVP_MD_CTX: a running hash. Clone is EVP_MD_CTX_copy_ex.
 #[derive(Clone)]
 pub enum EvpMdCtx {
-    Sha1(sha1::Sha1),
-    Sha256(sha2::Sha256),
-    Sha384(sha2::Sha384),
-    Sha512(sha2::Sha512),
+    Sha1(ShaCtx),
+    Sha256(Sha256Ctx),
+    Sha384(Sha512Ctx),
+    Sha512(Sha512Ctx),
 }
 
 impl EvpMdCtx {
     /// EVP_DigestInit_ex: the initial state of `md`.
     pub fn new(md: EvpMd) -> Self {
         match md {
-            EvpMd::Sha1 => EvpMdCtx::Sha1(sha1::Sha1::new()),
-            EvpMd::Sha256 => EvpMdCtx::Sha256(sha2::Sha256::new()),
-            EvpMd::Sha384 => EvpMdCtx::Sha384(sha2::Sha384::new()),
-            EvpMd::Sha512 => EvpMdCtx::Sha512(sha2::Sha512::new()),
+            EvpMd::Sha1 => EvpMdCtx::Sha1(ShaCtx::sha1_init()),
+            EvpMd::Sha256 => EvpMdCtx::Sha256(Sha256Ctx::sha256_init()),
+            EvpMd::Sha384 => EvpMdCtx::Sha384(Sha512Ctx::sha384_init()),
+            EvpMd::Sha512 => EvpMdCtx::Sha512(Sha512Ctx::sha512_init()),
         }
     }
 
@@ -82,10 +84,9 @@ impl EvpMdCtx {
     /// EVP_DigestUpdate.
     pub fn update(&mut self, data: &[u8]) {
         match self {
-            EvpMdCtx::Sha1(h) => h.update(data),
-            EvpMdCtx::Sha256(h) => h.update(data),
-            EvpMdCtx::Sha384(h) => h.update(data),
-            EvpMdCtx::Sha512(h) => h.update(data),
+            EvpMdCtx::Sha1(h) => h.sha1_update(data),
+            EvpMdCtx::Sha256(h) => h.sha256_update(data),
+            EvpMdCtx::Sha384(h) | EvpMdCtx::Sha512(h) => h.sha512_update(data),
         }
     }
 
@@ -98,10 +99,10 @@ impl EvpMdCtx {
             "EVP_DigestFinal_ex writes exactly EVP_MD_size bytes"
         );
         match self {
-            EvpMdCtx::Sha1(h) => out.copy_from_slice(&h.finalize()),
-            EvpMdCtx::Sha256(h) => out.copy_from_slice(&h.finalize()),
-            EvpMdCtx::Sha384(h) => out.copy_from_slice(&h.finalize()),
-            EvpMdCtx::Sha512(h) => out.copy_from_slice(&h.finalize()),
+            EvpMdCtx::Sha1(h) => out.copy_from_slice(&h.sha1_final()),
+            EvpMdCtx::Sha256(h) => out.copy_from_slice(&h.sha256_final()),
+            EvpMdCtx::Sha384(h) => out.copy_from_slice(&h.sha384_final()),
+            EvpMdCtx::Sha512(h) => out.copy_from_slice(&h.sha512_final()),
         }
     }
 
