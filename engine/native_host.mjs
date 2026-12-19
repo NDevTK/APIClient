@@ -3,8 +3,9 @@
  * `node engine/stages.mjs native-host` makes.
  *
  * cargo's target directory caches the compiled dependencies (wasmtime takes minutes) beside the object store,
- * named by a hash of Cargo.lock and the toolchain (CARGO_TARGET_DIR overrides it), and is shared by every
- * checkout. cargo judges a member fresh by modification times, so each build passes the checkout's
+ * named by a hash of the toolchain alone (CARGO_TARGET_DIR overrides it), and is shared by every checkout:
+ * cargo names each dependency's artifacts by its version, features and source, so two Cargo.lock files share
+ * one target and a lock change rebuilds only the crates it moved. cargo judges a member fresh by modification times, so each build passes the checkout's
  * sourceRevision as APICLIENT_REVISION, which host/build_revision.rs makes part of every member's fingerprint;
  * lockedBuild holds one lock across a build and its copies, and the installed binaries state their revision.
  *
@@ -29,8 +30,7 @@ const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuf
 export function cargoTarget(root, store) {
   const rustc = run("rustc", ["-vV"]);
   if (rustc.status !== 0) throw new Error("[native-host] rustc is not runnable: " + (rustc.stderr || rustc.error));
-  const id = createHash("sha256").update(readFileSync(join(root, "host", "Cargo.lock"))).update(rustc.stdout)
-    .digest("hex").slice(0, 32);
+  const id = createHash("sha256").update(rustc.stdout).digest("hex").slice(0, 32);
   return process.env.CARGO_TARGET_DIR || join(dirname(store.dir), "cargo-host-" + id);
 }
 
