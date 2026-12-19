@@ -2,7 +2,7 @@
  *
  * `node engine/build.mjs native reach` links a program whose every function that survives inlining carries a
  * SanitizerCoverage entry flag (-fsanitize-coverage=func,inline-bool-flag,pc-table); engine/host/
- * reach_recorder.c maps those flags onto the file APICLIENT_REACH_FILE names. This module names each flag once
+ * reach_recorder.c maps those flags onto a row file in the reach store (below). This module names each flag once
  * per build, from the binary alone:
  *   - __sancov_pcs holds each flag's function entry address, in flag order (ld writes the link-time value of
  *     each R_X86_64_RELATIVE in place, and every entry is checked against a DWARF subprogram's low_pc);
@@ -15,7 +15,9 @@
  * functions: [[file, name]...], own: [index per flag], inlined: [[index...] per flag] }. */
 
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
+         renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { readStamp } from "./gate_revision.mjs";
@@ -189,8 +191,97 @@ export function readReachRow(path, table) {
   return b.subarray(REACH_HEADER_BYTES, REACH_HEADER_BYTES + guards);
 }
 
+/* ── The reach store ──
+   A directory outside every checkout and snapshot, so what it holds outlives the program that wrote it.
+   engine/frozen_snapshot.sh exports it as APICLIENT_REACH_STORE, engine/build.mjs compiles it into the reach
+   program and installs that program's table in it, and engine/host/reach_recorder.c writes the rows:
+     tables/<build ID>.table.json   the table of each program built with this store;
+     tables/<build ID>.programs     every path a build installed that program at, one per line;
+     rows/<doc>@<build ID>.reach    a fixture document's exploring run by that program. */
+
+/* Installs the table at `path`, of the program `program` with GNU build ID `buildId`, into the reach store `store`.
+   The program's path is recorded before the table lands, so a prune never sees the table without it, and a reader
+   never sees a partial table. Answers the installed path. */
+export function installReachTable(path, program, buildId, store) {
+  const dir = join(store, "tables"), to = join(dir, buildId + ".table.json");
+  const tmp = join(dir, "." + buildId + "." + process.pid + ".tmp");
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, buildId + ".programs"), program + "\n");
+  copyFileSync(path, tmp);
+  renameSync(tmp, to);
+  return to;
+}
+
+/* The table of the program with build ID `buildId`, from the reach store. */
+export function storedReachTable(store, buildId) {
+  const path = join(store, "tables", buildId + ".table.json");
+  if (!existsSync(path))
+    throw new Error(`[reach] ${store} holds a row of build ${buildId} and no table for it. The build that compiled ` +
+                    `this store into a program installs its table, and a prune keeps it while a row names it or ` +
+                    `the program exists where it was built, so the row came from a copy of a program run elsewhere`);
+  return readReachTable(path);
+}
+
+/* Every row in the reach store as { doc, buildId, path, born }. `born` is the row file's birth time, which is when
+   its run created it: the recorder renames the file into place, and a rename keeps the inode. */
+function reachRows(store) {
+  const dir = join(store, "rows");
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const f of readdirSync(dir)) {
+    const m = /^([a-z0-9-]+)@([0-9a-f]+)\.reach$/.exec(f);
+    if (!m) continue;
+    const path = join(dir, f), born = statSync(path).birthtimeMs;
+    if (!(born > 0)) throw new Error(`[reach] ${path} has no birth time on this file system, so its age is unknown`);
+    out.push({ doc: m[1], buildId: m[2], path, born });
+  }
+  return out;
+}
+
+/* Each document's newest row of `rows`, as doc -> the row itself. */
+function newestOf(rows) {
+  const out = new Map();
+  for (const r of rows) {
+    const had = out.get(r.doc);
+    if (had === undefined || r.born > had.born) out.set(r.doc, r);
+  }
+  return out;
+}
+
+/* Each document's newest row in the reach store, as doc -> { doc, buildId, path, born }. Rows of many programs
+   meet here, and each is read through its own program's table. */
+export const newestReachRows = (store) => newestOf(reachRows(store));
+
+/* Removes what no reader of the store can use: every row but each document's newest, and every table that no
+   kept row names and whose programs are all gone, since only a program that exists can write a row. Answers the
+   counts removed and kept. */
+export function pruneReachStore(store) {
+  const all = reachRows(store), newest = newestOf(all), named = new Set([...newest.values()].map((r) => r.buildId));
+  let rows = 0, tables = 0, kept = 0;
+  for (const r of all)
+    if (newest.get(r.doc) !== r) { rmSync(r.path, { force: true }); rows++; }
+  if (rows !== all.length - newest.size)
+    throw new Error(`[reach] the prune removed ${rows} of ${all.length} rows over ${newest.size} documents; it keeps ` +
+                    `exactly one row per document`);
+  const dir = join(store, "tables");
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+    const m = /^([0-9a-f]+)\.table\.json$/.exec(f);
+    if (!m) continue;
+    const programs = join(dir, m[1] + ".programs");
+    if (named.has(m[1]) ||
+        (existsSync(programs) && readFileSync(programs, "utf8").split("\n").some((p) => p !== "" && existsSync(p)))) {
+      kept++;
+      continue;
+    }
+    rmSync(join(dir, f), { force: true });
+    rmSync(programs, { force: true });
+    tables++;
+  }
+  return { rows, tables, kept, documents: newest.size };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 3) throw new Error("usage: node engine/reach_table.mjs <reach binary>");
+  if (process.argv.length !== 3) throw new Error("usage: node engine/reach_table.mjs <reach program>");
   const t = await writeReachTable(process.argv[2]);
   console.log(`[reach] table -> ${t.path} (${t.guards} flags over ${t.functions} functions, build ID ${t.buildId})`);
 }

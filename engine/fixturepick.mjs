@@ -1,8 +1,8 @@
 /* Picks the native fixture documents a commit range runs, by the reach each document was observed to have.
  *   node engine/fixturepick.mjs fold --table <reach-table.json> --rows <dir> --out <map.json>
  *   node engine/fixturepick.mjs <from>..<to> --map <map.json> --sample <n> [--seed <s>] [--json]
- * `fold` reads a sweep's row files (<dir>/<doc>.reach, written by `node engine/build.mjs native reach`'s program
- * run under APICLIENT_REACH_FILE) into one map of what each document entered (engine/reach_table.mjs).
+ * `fold` reads a directory of one program's row files (<dir>/<doc>.reach, as engine/reach_table.mjs reads them)
+ * into one map of what each document entered.
  * The pick puts each TF_DOCS document at <to> in a tier: named (a message or a diff line names it), reach (its
  * mapped reach holds a function the range changed), or sample (drawn from the rest with the printed seed, drawn
  * when none is given). Changed functions the map's table lacks are listed unobserved, and ones no mapped

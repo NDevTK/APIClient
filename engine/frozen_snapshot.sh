@@ -129,6 +129,12 @@ mkdir -p "$ROOT"
 STORE="${APICLIENT_OBJ_STORE:-$ROOT/objstore}"
 mkdir -p "$STORE"
 export APICLIENT_OBJ_STORE="$STORE"
+# The reach store (engine/reach_table.mjs states its layout) sits beside the object store and outside every
+# snapshot, so a row outlives the snapshot whose program wrote it. engine/build.mjs compiles it into the reach
+# program (`native reach`), so every --doc run of that program records into it however the run is started.
+REACH="${APICLIENT_REACH_STORE:-$ROOT/reach}"
+mkdir -p "$REACH"
+export APICLIENT_REACH_STORE="$REACH"
 
 # RESOLVE EVERY REVISION IN THE PARENT, BEFORE CLONING, AND PASS THE SHA.
 # A clone's `origin/*` is built from the source repository's LOCAL branches, not from its remote-tracking ones,
@@ -613,6 +619,8 @@ echo "           revision's own object and a miss is a compile — see engine/bu
 echo "           EXPORTED as APICLIENT_OBJ_STORE to the command this script runs. A caller that cd's in and"
 echo "           builds by hand gets NO such variable and so a per-snapshot store that starts cold — which is"
 echo "           the same reason the 'run it' form below needs no cd, and is a cost rather than a wrong answer."
+echo "reach      $REACH  (rows/<doc>@<build ID>.reach and tables/<build ID>.table.json; EXPORTED as"
+echo "           APICLIENT_REACH_STORE, which the reach program is compiled to record into)"
 # THE MODIFICATION GOES ON THE `revision` LINE ITSELF, NOT BESIDE IT. This is the line a reader quotes a
 # number against, and a qualification on a neighbouring line is the one a relay drops — so a reused snapshot
 # a lane has edited cannot be quoted as though it were the revision. The listing below it is the evidence;

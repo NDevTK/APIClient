@@ -6,6 +6,7 @@
 #include "check.h"
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
 #include "engine_process.h"   /* the native engine program as the native host's engine process */
+#include "reach_recorder.h"   /* a document run's reach row, in the reach program */
 #include "solver/bookkeeping.h"   /* the @BOOKKEEP line beside @HEVENTS */
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
@@ -32536,6 +32537,11 @@ int main(int argc, char **argv) {
     g_sess = cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
            : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
+#if REACH_RECORDED
+    /* The exploring session is the document's run; the park, resume, whole and re-fire sessions replay or extend
+       part of one, so their reach is not the document's. */
+    if (doc_name != NULL && g_sess == SESS_EXPLORE) reach_record_document(doc_name);
+#endif
     DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM || doc == HTML_REFIREACT) &&
                                    !cold_doc),
            "`--refire-recipe` was given for a document with no re-fire rows, or beside the cold round trip");

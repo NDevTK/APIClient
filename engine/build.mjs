@@ -29,7 +29,7 @@ import { libwebp } from "./libwebp.mjs";
 import { skcms } from "./skcms.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
-import { writeReachTable } from "./reach_table.mjs";
+import { installReachTable, pruneReachStore, writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost } from "./native_host.mjs";
 import { STAGE_KIND, STAGE_HOST, ACT, onHost, skipped, report } from "./stage_report.mjs";
 import { OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, EMSDK, SAN_KIND, nativeTarget, nativeProgramPath, AUDIT_CODEGEN,
@@ -779,6 +779,21 @@ const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ...SMOKE_UNITS, ENTRY_ABI
    which retires no opcode but costs each run CPU time, so only the runs that record reach pay it. */
 const REACH_RECORDER = join(HOST, "reach_recorder.c");
 const REACH_COVERAGE_FLAGS = ["-fsanitize-coverage=func,inline-bool-flag,pc-table"];
+/* The reach store the reach program records into, whose layout engine/reach_table.mjs states: APICLIENT_REACH_STORE
+   at build time, which engine/frozen_snapshot.sh exports. It is compiled into the recorder alone, so every --doc run
+   of the program records wherever it is started and a change of store recompiles one object. A build given no
+   store links a program that records nothing. A store inside the checkout is refused, since rows and tables must
+   outlive the snapshot whose program wrote them. */
+const REACH_STORE = reachStore(process.env.APICLIENT_REACH_STORE);
+function reachStore(v) {
+  if (v === undefined || v === "") return null;
+  const r = relative(ROOT, resolve(v));
+  if (!isAbsolute(v) || /["\\\n]/.test(v) || !(r === ".." || r.startsWith(".." + sep)))
+    throw new Error("[build] APICLIENT_REACH_STORE is " + JSON.stringify(v) + "; it names an absolute directory " +
+                    "outside " + ROOT + " that a C string literal can spell, since the reach program writes its " +
+                    "rows there after this tree is gone");
+  return resolve(v);
+}
 /* The reach link's own inputs: a build ID the recorder writes into each row file, and a section script that
    gives __sancov_bools whole pages, so the recorder's MAP_FIXED file mapping replaces flags and nothing else.
    The padding sits outside the output section so __stop___sancov_bools stays the last flag. */
@@ -1266,6 +1281,12 @@ async function nativeProgram(kind, dev, instrument) {
      define and has always passed `shell: true` for win32's `emcc.bat`. See `toolchain`'s own paragraph. */
   const NATIVE_TC = toolchain("clang", "clang", ["--version"], /clang version [0-9]/, NATIVE_CFLAGS, ROOT,
                               false);
+  /* The recorder compiles apart from the rest by one define, the store it writes into. */
+  const RECORDER_TC = instrument === "reach"
+    ? toolchain("clang (reach recorder)", "clang", ["--version"], /clang version [0-9]/,
+                [...NATIVE_CFLAGS, ...(REACH_STORE === null ? [] : ["-DREACH_STORE=\"" + REACH_STORE + "\""])], ROOT,
+                false)
+    : null;
   /* AND THE COMPILE IS THE CACHED ONE, WHICH IS WHAT THIS WHOLE PARAMETERISATION WAS FOR. It was a single
      `clang` invocation over every source, so the DEFAULT build recompiled the entire program natively on every
      run while the emcc half answered "0 to compile (rest cached)" beside it. One invocation is also SERIAL —
@@ -1276,10 +1297,10 @@ async function nativeProgram(kind, dev, instrument) {
      linker as a shorter list. `TO_COMPILE` is the list BOTH toolchains compile, which is what keeps the two
      programs one source set: it is `SHARED_SOURCES` plus both entries, in that order, which is exactly the
      list this invocation used to spell out for itself. */
-  const sources = instrument === "reach" ? TO_COMPILE.concat([REACH_RECORDER]) : TO_COMPILE;
-  const compile = await compileAll(NATIVE_TC, sources);
-  if (compile.failed) {
-    const why = compile.failed + " source(s) did not compile";
+  const compile = await compileAll(NATIVE_TC, TO_COMPILE);
+  const recorder = instrument === "reach" ? await compileAll(RECORDER_TC, [REACH_RECORDER]) : null;
+  if (compile.failed || (recorder !== null && recorder.failed)) {
+    const why = (compile.failed + (recorder === null ? 0 : recorder.failed)) + " source(s) did not compile";
     return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — " + why,
                                  code: 1, kind: STAGE_KIND.DEFECT } };
   }
@@ -1288,7 +1309,7 @@ async function nativeProgram(kind, dev, instrument) {
     if (control.failed)
       return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — the audit control " +
                                    "did not compile", code: 1, kind: STAGE_KIND.DEFECT } };
-    return auditProgram(sources.map((src) => mustObj(compile.objs, src)), mustObj(control.objs, AUDIT_CONTROL),
+    return auditProgram(TO_COMPILE.map((src) => mustObj(compile.objs, src)), mustObj(control.objs, AUDIT_CONTROL),
                         target, bin);
   }
   /* The statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that gathers
@@ -1324,7 +1345,8 @@ async function nativeProgram(kind, dev, instrument) {
        the sanitizers this target exists for, which is what CLAUDE.md means by the engine's home being the
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
-    ...sources.map((src) => mustObj(compile.objs, src)),
+    ...TO_COMPILE.map((src) => mustObj(compile.objs, src)),
+    ...(recorder === null ? [] : [mustObj(recorder.objs, REACH_RECORDER)]),
     ...san.libs, "-o", bin,
     ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, pngNative, skcmsNative),
   ], { stdio: "inherit" });
@@ -1382,6 +1404,15 @@ async function nativeProgram(kind, dev, instrument) {
     const t = await writeReachTable(bin);
     console.log("[build] reach table -> " + t.path + " (" + t.guards + " flags over " + t.functions +
                 " functions, build ID " + t.buildId + ")");
+    if (REACH_STORE === null)
+      console.log("[build] reach rows: none — APICLIENT_REACH_STORE named no store at build time, so this program " +
+                  "records nothing");
+    else {
+      const at = installReachTable(t.path, bin, t.buildId, REACH_STORE), p = pruneReachStore(REACH_STORE);
+      console.log("[build] reach store " + REACH_STORE + ": table -> " + at + "; each --doc run writes rows/<doc>@" +
+                  t.buildId + ".reach. Pruned " + p.rows + " superseded row(s) and " + p.tables + " table(s) of " +
+                  "programs that are gone; " + p.documents + " document(s) hold a row, over " + p.kept + " table(s)");
+    }
   }
   return { bin, stage: { label: "native link (" + target + ")", verdict: "PASS", code: 0, kind: null } };
 }
