@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess};
-use apiclient_net::{NetProcess, Request, SendError};
+use apiclient_net::{MAX_URL_CHARS, NetProcess, Request, SendError};
 use apiclient_sandbox::pump::Pump;
 use apiclient_sandbox::socket::{Inbox, RawSocket};
 use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
@@ -233,13 +233,27 @@ fn main() {
     }
     assert!(t.elapsed() >= END_GRACE, "killed before its grace");
 
-    // Answers arriving in the reverse of the sends' order each complete their own send.
+    // Answers arriving in the reverse of the sends' order each complete their own send. Both sends' URLs are
+    // MAX_URL_CHARS long, the longest Chrome sends; one character more is refused before anything is sent.
     let mut reorder = spawn(&pump, "reorder");
+    let at_limit = |extra: usize| {
+        let mut url = String::from("https://example.com/?");
+        url.extend(std::iter::repeat_n('a', MAX_URL_CHARS - url.len() + extra));
+        Request {
+            url,
+            ..request.clone()
+        }
+    };
+    match reorder.issue("p", &at_limit(1)) {
+        Err(SendError::Refused(why)) => assert!(why.contains("url::kMaxURLChars"), "{why}"),
+        r => panic!("a URL over url::kMaxURLChars was issued: {r:?}"),
+    }
+    assert_eq!(reorder.outstanding(), 0, "a refused send is not out");
     let first = reorder
-        .issue("p", &request)
+        .issue("p", &at_limit(0))
         .expect("a live process takes a send");
     let second = reorder
-        .issue("p", &request)
+        .issue("p", &at_limit(0))
         .expect("a live process takes a send");
     let mut order = Vec::new();
     while reorder.outstanding() > 0 {

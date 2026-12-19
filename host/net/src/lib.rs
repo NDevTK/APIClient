@@ -67,11 +67,18 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
+/// url::kMaxURLChars (url/url_constants.h at 155.0.8059.84), the longest URL Chromium passes between processes:
+/// url/mojom/url_gurl_mojom_traits.cc sends a longer one as the empty URL. The Fetch standard sets no limit, and
+/// the engine follows Chrome, measured in CfT 155.0.8059.84 (lane net27, 2026-12-19): a fetch() of a URL of
+/// 2097152 characters is sent, and one of 2097153 rejects with "TypeError: Failed to fetch", nothing reaching
+/// the server, which is Fetch §4.7 HTTP-network fetch's network error.
+pub const MAX_URL_CHARS: usize = 2 * 1024 * 1024;
+
 /// Why a send produced no reply. Fetch answers either with a network error; they differ in whose bytes failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SendError {
-    /// The request is not one HTTP can carry: a method that is not a token, a URL holding NUL, a header that is
-    /// not a Fetch header, or a body on GET or HEAD. Nothing was sent.
+    /// The request is not one HTTP can carry: a method that is not a token, a URL holding NUL or longer than
+    /// MAX_URL_CHARS, a header that is not a Fetch header, or a body on GET or HEAD. Nothing was sent.
     Refused(String),
     /// The connection, the TLS handshake or the server's reply failed, or the network process broke the
     /// protocol or ended, after which this client sends nothing more.
@@ -236,6 +243,12 @@ impl NetProcess {
     /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request
     /// whose server holds its response open staying unanswered, its body read by no flow before its end.
     pub fn issue(&mut self, partition: &str, request: &Request) -> Result<u64, SendError> {
+        if request.url.len() > MAX_URL_CHARS {
+            return Err(SendError::Refused(format!(
+                "a URL of {} characters, over Chromium's url::kMaxURLChars of {MAX_URL_CHARS}",
+                request.url.len()
+            )));
+        }
         if let Some(why) = &self.broken {
             return Err(SendError::Network(why.clone()));
         }
