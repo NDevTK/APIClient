@@ -21,7 +21,17 @@ static void probes_anoncell(const char *js, Probe *tab, int *n) {
           "Chrome: anonymous rows either side of an element row under `border-spacing` are missized" },
         { "r6", "3_184_11.125_20", "Chrome: the element row between two anonymous rows is misplaced" },
         { "c6", "3_184_11.125_20", "Chrome: the element cell between two anonymous rows is misplaced" },
-        { "z", "0_228_1280_4", "Chrome: the block after the tables is misplaced" },
+        { "k1", "0_228_100_40",
+          "Chrome: CSS 2.1 §10.1: two `width: 60%` inline-blocks in an anonymous cell do not wrap at its width" },
+        { "k2", "0_268_100_20",
+          "Chrome: CSS 2.1 §10.1: two `width: 40%` inline-blocks in an anonymous cell do not share a line" },
+        { "k3", "0_288_100_20",
+          "Chrome: CSS 2.1 §10.1: `width: 30%` inline-blocks resolve against a box wider than their 30px "
+          "anonymous cell" },
+        { "c7", "30_288_70_20", "Chrome: the element cell beside percentage-sized inline-blocks is misplaced" },
+        { "k4", "0_308_100_40",
+          "Chrome: CSS 2.1 §10.1: a span's `padding-left: 90%` in an anonymous cell does not resolve against it" },
+        { "z", "0_348_1280_4", "Chrome: the block after the tables is misplaced" },
     };
     const char *at_why = NULL; int at_tt = !!strstr(js, "\"/api/anoncell\"");
     unsigned i;

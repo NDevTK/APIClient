@@ -287,6 +287,33 @@ const TableGridCell *table_grid_cell_of(const TableGrid *grid, const lxb_dom_ele
     return found;
 }
 
+const TableGridCell *table_grid_anonymous_cell_holding(const TableGrid *grid, lxb_dom_element_t *container,
+                                                       BoxTreeChild member)
+{
+    const TableGridCell *found = NULL;
+    size_t i;
+
+    DCHECK(grid != NULL && container != NULL && box_tree_child_exists(member) &&
+               box_tree_parent(member) == container,
+           "CSS 2.1 §17.5's grid was asked which anonymous cell holds a member with no grid, no container, or "
+           "a member of another box's sequence");
+    for (i = 0; i < grid->ncells; i++) {
+        const TableBoxCell *c = &grid->cells[i].box;
+        BoxTreeChild m;
+
+        if (c->element != NULL || c->container != container) continue;
+        for (m = c->first; box_tree_child_exists(m) && !box_tree_child_same(m, c->end);
+             m = box_tree_next_sibling(container, m)) {
+            if (!box_tree_child_same(m, member)) continue;
+            DCHECK(found == NULL,
+                   "CSS 2.1 §17.2.1's second stage put one member in two anonymous cells' ranges; each wraps a "
+                   "maximal run of consecutive members that are not cells");
+            found = &grid->cells[i];
+        }
+    }
+    return found;
+}
+
 /* The same one-match invariant for rows, from rule 1: "Each row box occupies one row of grid cells". */
 bool table_grid_row_of(const TableGrid *grid, const lxb_dom_element_t *row, size_t *out)
 {

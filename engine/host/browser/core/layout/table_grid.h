@@ -91,6 +91,12 @@ void table_grid_build(TableRef table, TableGrid *out);
    and NULL would match the first one. */
 const TableGridCell *table_grid_cell_of(const TableGrid *grid, const lxb_dom_element_t *cell);
 
+/* The anonymous cell (`box.element == NULL`) whose range in `container`'s sequence holds `member`, a member of
+   that sequence, or NULL when no anonymous cell of this grid holds it. The one-match invariant is asserted, as
+   for an element. */
+const TableGridCell *table_grid_anonymous_cell_holding(const TableGrid *grid, lxb_dom_element_t *container,
+                                                       BoxTreeChild member);
+
 /* The grid row one row element's box occupies (rule 1 read back). Answers true and stores the index at `*out`;
    false, leaving `*out` untouched, when the element is not a row of this table (a caller that reached the wrong
    table box). A scan through cells would miss `<tr></tr>`, which has a real height and position.
