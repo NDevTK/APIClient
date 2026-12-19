@@ -32,6 +32,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/reclaim.h"
+#include "solver/ram_limit.h"   /* the sizes a refused map growth is read against */
+#include "solver/c_alloc.h"     /* …and the allocator footprint the limit is read with */
 #include "solver/paged.h"
 #include "solver/buckets.h"
 
@@ -1886,9 +1888,22 @@ static void park_map_put(ParkPtrMap *m, const void *k, uint32_t v)
     DCHECK(k != NULL && v != 0, "the cold tier's pointer map was handed a null key or a zero name");
     if ((m->n + 1) * 2 > m->cap) {
         ParkPtrMap g = { NULL, NULL, m->cap ? m->cap * 2 : 256, 0 };
+        RamSizes rs = { 0 };
+        RamLimit lim = { 0 };
+
         g.k = calloc(g.cap, sizeof *g.k);
         g.v = calloc(g.cap, sizeof *g.v);
-        CHECK(g.k && g.v, "the cold tier could not grow a pointer map");
+        if (!g.k || !g.v) {
+            ram_sizes_read(&rs);
+            ram_limit_read(&lim, c_alloc_footprint());
+        }
+        CHECKF(g.k && g.v,
+               "the cold tier could not grow a pointer map of %zu names from %zu to %zu slots (%zu bytes beside the "
+               "%zu it holds), with %ld of %d members written to the park; the memory maps %llu bytes against a "
+               "limit of %llu stated by %s",
+               m->n, m->cap, g.cap, g.cap * (sizeof *g.k + sizeof *g.v), m->cap * (sizeof *g.k + sizeof *g.v),
+               g_parked_census.flows + g_parked_census.cands, flow_count(), (unsigned long long)rs.mapped,
+               (unsigned long long)lim.bytes, ram_limit_source_json(lim.source));
         for (size_t i = 0; i < m->cap; i++) if (m->k[i]) park_map_put(&g, m->k[i], m->v[i]);
         free(m->k); free(m->v);
         *m = g;
