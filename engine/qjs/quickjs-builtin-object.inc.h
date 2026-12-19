@@ -81,12 +81,27 @@ static const struct { uint32_t atom; int has_flag, bool_flag; } js_desc_fields[6
     { JS_ATOM_get,          JS_PROP_HAS_GET,          0                    },
     { JS_ATOM_set,          JS_PROP_HAS_SET,          0                    },
 };
+/* Calls the realm's ToBoolean asker (js_tobool_ask_def) on the unknown `v` (taken), which forks the flow; the call is
+   held in `ask` and its Boolean re-enters at `phase`. */
+static int js_desc_cursor_ask(JSContext *ctx, JSDescCursor *c, JSValue v, uint8_t phase, JSValue **out_cb,
+                              int *out_argc)
+{
+    DCHECK(js_value_is_concolic(v), "a descriptor walk asked ToBoolean of a value it can decide itself");
+    DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker read a descriptor");
+    c->ask[0] = JS_UNDEFINED; c->ask[1] = js_dup(ctx->tobool_ask); c->ask[2] = v;
+    c->phase = phase;
+    *out_cb = c->ask; *out_argc = 1;
+    return JS_STEP_CALL;
+}
+
 /* 0 = the descriptor is complete, -1 = threw, else a REQUEST CODE (7 HasProperty / 6 Get, or JS_STEP_CALL of the
    realm's ToBoolean asker from `ask`) whose result comes back as `in` on the next call. */
 static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc, JSValue in,
                               JSValue **out_cb, int *out_argc)
 {
     for (;;) {
+        bool answered = false, present = false;   /* the field's HasProperty answer, once it is a Boolean */
+
         if (c->phase == DESC_PH_ASK) {
             JS_FreeValue(ctx, in);
             in = JS_UNDEFINED;
@@ -104,19 +119,30 @@ static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc
             *out_cb = c->cb; *out_argc = (int)js_desc_fields[c->field].atom;
             return 7;   /* HASPROPERTY */
         }
-        if (c->phase == DESC_PH_TOBOOL) {
-            /* the asker's Boolean, ToBoolean of the field value held in `ask` */
-            DCHECK(JS_IsBool(in), "a descriptor field's ToBoolean ask was answered with something not a Boolean");
-            if (JS_VALUE_GET_BOOL(in)) c->flags |= js_desc_fields[c->field].bool_flag;
+        if (js_desc_cursor_asking(c)) {
+            /* the asker's Boolean, ToBoolean of the unknown held in `ask` */
+            bool b;
+
+            DCHECK(JS_IsBool(in), "a descriptor walk's ToBoolean ask was answered with something not a Boolean");
+            b = JS_VALUE_GET_BOOL(in);
             for (int i = 0; i < 3; i++) { JS_FreeValue(ctx, c->ask[i]); c->ask[i] = JS_UNDEFINED; }
             in = JS_UNDEFINED;
-            c->field++; c->phase = DESC_PH_ASK;
-            continue;
-        }
-        if (c->phase == DESC_PH_HAS) {
-            bool present = JS_ToBool(ctx, in);
-            JS_FreeValue(ctx, in);
+            if (c->phase == DESC_PH_TOBOOL) {
+                if (b) c->flags |= js_desc_fields[c->field].bool_flag;
+                c->field++; c->phase = DESC_PH_ASK;
+                continue;
+            }
+            answered = true; present = b;
+        } else if (c->phase == DESC_PH_HAS) {
+            /* steps 4, 6, 8, 10, 12 and 14 branch on HasProperty's answer, which is an unknown Boolean where the
+               walk reached an unknown link; it is asked as a field value is. */
+            if (js_value_is_concolic(in))
+                return js_desc_cursor_ask(ctx, c, in, DESC_PH_HAS_TOBOOL, out_cb, out_argc);
+            DCHECK(JS_IsBool(in), "a descriptor walk's HasProperty answered something not a Boolean");
+            answered = true; present = JS_VALUE_GET_BOOL(in);
             in = JS_UNDEFINED;
+        }
+        if (answered) {
             if (!present) { c->field++; c->phase = DESC_PH_ASK; continue; }
             c->flags |= js_desc_fields[c->field].has_flag;
             c->phase = DESC_PH_GET;
@@ -128,7 +154,7 @@ static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc
         case 2: c->value = in; break;
         case 4:
         case 5: {
-            /* steps 7.b / 8.b: an accessor field must be callable or undefined, checked as it is read — before
+            /* steps 12.b / 14.b: an accessor field must be callable or undefined, checked as it is read — before
                the NEXT field is even asked for, which a page observes through its `has` trap. */
             bool ok = JS_IsUndefined(in) || JS_IsFunction(ctx, in);
             if (c->field == 4) c->getter = in; else c->setter = in;
@@ -140,22 +166,17 @@ static int js_desc_cursor_run(JSContext *ctx, JSDescCursor *c, JSValueConst desc
             break;
         }
         default:
-            /* steps 3.b, 4.b and 6.b are ToBoolean ( argument ) of the value. Over unknown input it is asked of the
-               realm's asker (js_tobool_ask_def), which forks the flow; the call is held in `ask`. */
-            if (js_value_is_concolic(in)) {
-                DCHECK(JS_IsObject(ctx->tobool_ask), "a realm with no ToBoolean asker read a descriptor");
-                c->ask[0] = JS_UNDEFINED; c->ask[1] = js_dup(ctx->tobool_ask); c->ask[2] = in;
-                c->phase = DESC_PH_TOBOOL;
-                *out_cb = c->ask; *out_argc = 1;
-                return JS_STEP_CALL;
-            }
+            /* steps 4.a, 6.a and 10.a are ToBoolean ( argument ) of the value, asked of the realm's asker over
+               unknown input. */
+            if (js_value_is_concolic(in))
+                return js_desc_cursor_ask(ctx, c, in, DESC_PH_TOBOOL, out_cb, out_argc);
             if (JS_ToBoolFree(ctx, in)) c->flags |= js_desc_fields[c->field].bool_flag;
             break;
         }
         in = JS_UNDEFINED;
         c->field++; c->phase = DESC_PH_ASK;
     }
-    /* step 9: an accessor descriptor cannot also carry value or writable. */
+    /* step 15: an accessor descriptor cannot also carry value or writable. */
     if ((c->flags & (JS_PROP_HAS_SET | JS_PROP_HAS_GET)) &&
         (c->flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE))) {
         JS_ThrowTypeError(ctx, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");

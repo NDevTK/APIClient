@@ -5,10 +5,11 @@ static void probes_toboolask(const char *js, Probe *tab, int *n) {
     /* §7.4.7 IteratorComplete is ToBoolean of `done`; over an unknown each sequence forks, so one world takes the
        first value (c=1) and the other takes none (c=0). The spread is the consume machine's, the others are the
        for-of tail, the async-from-sync unpack and the Promise combinators' walk. /api/dndesc is §6.2.6.5
-       ToPropertyDescriptor's ToBoolean of an unknown `enumerable`: Object.keys sees the key (c=1) or not (c=0). */
+       ToPropertyDescriptor's ToBoolean of an unknown `enumerable`: Object.keys sees the key (c=1) or not (c=0).
+       /api/dnhasdesc is its step 4 over step 3's unknown HasProperty answer, read off an unknown prototype. */
     const char *dndone_why = NULL; int dndone_tt = 1;
     static const char *const dn_urls[] = { "/api/dnspread", "/api/dnfor", "/api/dnawait", "/api/dnall",
-                                           "/api/dndesc" };
+                                           "/api/dndesc", "/api/dnhasdesc" };
 
     for (size_t k = 0; k < COUNTOF(dn_urls); k++) {
         fold_row(&dndone_tt, &dndone_why, param_value_count(js, dn_urls[k], "c") > 0,

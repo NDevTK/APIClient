@@ -26562,15 +26562,22 @@ typedef struct JSReflectProp {
     JSAtom atom;      /* the coerced key (owned) */
 } JSReflectProp;
 
-enum { DESC_PH_ASK = 0, DESC_PH_HAS, DESC_PH_GET, DESC_PH_TOBOOL };
+/* DESC_PH_HAS_TOBOOL asks ToBoolean of a HasProperty answer, DESC_PH_TOBOOL of a boolean field's value. */
+enum { DESC_PH_ASK = 0, DESC_PH_HAS, DESC_PH_GET, DESC_PH_HAS_TOBOOL, DESC_PH_TOBOOL };
 typedef struct JSDescCursor {
     JSValue cb[1];        /* [the descriptor object] — the operand of every request, dup'd once */
     JSValue value, getter, setter;   /* owned */
-    JSValue ask[3];       /* DESC_PH_TOBOOL: [undefined, the realm's ToBoolean asker, the unknown field value] */
+    JSValue ask[3];       /* while asking: [undefined, the realm's ToBoolean asker, the unknown it asks of] */
     int flags;
     uint8_t field;        /* 0..6, an index into js_desc_fields */
     uint8_t phase;        /* DESC_PH_* */
 } JSDescCursor;
+
+/* Whether the cursor stands at a call of the realm's ToBoolean asker held in `ask`. */
+static inline bool js_desc_cursor_asking(const JSDescCursor *c)
+{
+    return c->phase == DESC_PH_HAS_TOBOOL || c->phase == DESC_PH_TOBOOL;
+}
 
 static void js_desc_cursor_init(JSDescCursor *c)
 {
@@ -33160,7 +33167,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         tramp_step_abrupt_free(ctx, stt);
                         if (sk0 == CONT_GOPD_DESC) {
                             JSGopdDesc *gd0 = souter0;
-                            DCHECK(gd0->cur.phase == DESC_PH_TOBOOL,
+                            DCHECK(js_desc_cursor_asking(&gd0->cur),
                                    "a descriptor walk's ask threw while its cursor asked none");
                             ir.gp_outer = gd0->outer; ir.gp_outer_kind = gd0->outer_kind;
                             js_gopd_desc_free(ctx, gd0);
@@ -35142,8 +35149,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 dr = js_desc_cursor_run(ctx, &gd->cur, gd->cur.cb[0], ret_val, &dcb, &dargc);
                 ret_val = JS_UNDEFINED;
                 if (dr == JS_STEP_CALL) {
-                    /* a boolean field over unknown input: the realm's asker is called from the cursor's own
-                       buffer with this record as its outer, and its Boolean re-enters here */
+                    /* a HasProperty answer or a boolean field over unknown input: the realm's asker is called
+                       from the cursor's own buffer with this record as its outer, and its Boolean re-enters here */
                     DCHECK(dcb == gd->cur.ask && dargc == 1, "a descriptor walk called something not its asker");
                     ir.cont_st = NULL;
                     ir.call_argv = (JSValueConst *)&dcb[2]; ir.call_argc = 1;

@@ -5,8 +5,10 @@
    spread, for-of, for-await over a sync iterator and Promise.all each count the values they took, so each forks
    §7.4.7 IteratorComplete. A `has` trap and a `set` trap return one, so §10.5.7 [[HasProperty]] ( propertyKey )
    step 7 and §10.5.9 [[Set]] ( propertyKey, value, receiver ) step 7 fork the same way, and so does
-   §6.2.6.5 ToPropertyDescriptor ( Obj ) step 3.b over a descriptor's unknown `enumerable`, read by
-   Object.defineProperty and by a `getOwnPropertyDescriptor` trap's result (§10.5.5 step 13). One of test_forced.c's
+   §6.2.6.5 ToPropertyDescriptor ( obj ) step 4.a over a descriptor's unknown `enumerable`, read by
+   Object.defineProperty and by a `getOwnPropertyDescriptor` trap's result (§10.5.5 step 12). A descriptor whose
+   prototype is unknown makes §6.2.6.5 step 3's HasProperty answer unknown, so step 4 forks over it (its own
+   script, since the worlds that find `get` or `set` throw). One of test_forced.c's
    exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_TOBOOLASK_H
 #define ENGINE_HOST_FIXTURE_TOBOOLASK_H
@@ -31,6 +33,9 @@ static const char HTML_TOBOOLASK[] =
     "fetch('/api/dngopd?c=' + Object.getOwnPropertyDescriptor(new Proxy({ k: 1 }, { getOwnPropertyDescriptor:"
     " function () { return { value: 1, writable: true, configurable: true, enumerable: window.__tfDnGopd }; } }),"
     " 'k').enumerable);"
+    "</script><script>"
+    "fetch('/api/dnhasdesc?c=' + Object.keys(Object.defineProperty({}, 'k',"
+    " { __proto__: window.__tfDnHasDesc, value: 1, writable: true, configurable: true })).length);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
