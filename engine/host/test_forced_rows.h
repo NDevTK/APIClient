@@ -817,4 +817,11 @@ extern int g_rd_a, g_rd_drives;
 extern int g_rx_a, g_rx_replies;
 extern int g_rff_a, g_rff_replies;
 
+/* The four constructs `gapSite` crosses, as the result document's `_instanceGaps` states each: a DFAIL's literal,
+   a DFAILF's format, and for a text the site composed, that text as its first reach wrote it. */
+#define TF_GAP_FIRST "the fixture's gapSite(0) was crossed: a construct only the release-only gapsite document reaches"
+#define TF_GAP_SECOND "the fixture's gapSite(1) was crossed: a construct only the release-only gapsite document reaches"
+#define TF_GAP_FORMAT "the fixture's gapSite(%d) was crossed, stated by its format"
+#define TF_GAP_COMPOSED "the fixture's gapSite(3) was crossed, stated by a text the site composed"
+
 #endif /* ENGINE_HOST_TEST_FORCED_ROWS_H */

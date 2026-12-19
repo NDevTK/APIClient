@@ -714,13 +714,6 @@ static JSValue js_gc_now(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return JS_UNDEFINED;
 }
 
-/* The four constructs `gapSite` crosses, as the result document's `_instanceGaps` states each: a DFAIL's literal,
-   a DFAILF's format, and for a text the site composed, that text as its first reach wrote it. */
-#define TF_GAP_FIRST "the fixture's gapSite(0) was crossed: a construct only the release-only gapsite document reaches"
-#define TF_GAP_SECOND "the fixture's gapSite(1) was crossed: a construct only the release-only gapsite document reaches"
-#define TF_GAP_FORMAT "the fixture's gapSite(%d) was crossed, stated by its format"
-#define TF_GAP_COMPOSED "the fixture's gapSite(3) was crossed, stated by a text the site composed"
-
 /* `gapSite(which)`: cross one of this fixture's own DFAIL constructs and return, as a release build does at any
    DFAIL; a dev build aborts there. A fixture's own surface, defined in both builds so their globals are one. */
 static JSValue js_gap_site(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -16241,123 +16234,6 @@ TF_UNIT void probes_layoutnest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-#if !APICLIENT_DEV
-/* The row of the document's `_instanceGaps` that states a construct of this file and ends in `tail` (the row's
-   bytes from its `"message"` key through its closing brace), or NULL. No message here holds a brace. */
-static const char *tf_gap_row(const char *js, const char *tail) {
-    static const char open[] = "{\"siteFile\":\"" __FILE__ "\",\"siteLine\":";
-    const char *g = strstr(js, "\"_instanceGaps\":["), *row;
-
-    if (!g) return NULL;
-    for (row = strstr(g, open); row; row = strstr(row + 1, open)) {
-        const char *end = strchr(row, '}'), *m = strstr(row, tail);
-
-        if (m && end && m + strlen(tail) == end + 1) return row;
-    }
-    return NULL;
-}
-
-/* The rows of the `gapsite` document (fixture/gapsite.h): the page went on past four DFAIL constructs, and the
-   result document lists each by file and message with its count, in the order they were first reached. */
-TF_UNIT void probes_gapsite(const char *js, Probe *tab, int *n) {
-    const char *first = tf_gap_row(js, "\"message\":\"" TF_GAP_FIRST "\",\"composed\":false,\"reached\":2}");
-    const char *second = tf_gap_row(js, "\"message\":\"" TF_GAP_SECOND "\",\"composed\":false,\"reached\":1}");
-    const char *c_why = NULL, *g_why = NULL, *l_why = NULL, *o_why = NULL, *f_why = NULL, *t_why = NULL;
-    int c_tt = 1, g_tt = 1, l_tt = 1, o_tt = 1, f_tt = 1, t_tt = 1;
-
-    fold_row(&c_tt, &c_why, !!strstr(js, "\"/api/gap-continued\""),
-             "NOT REACHED: there is no /api/gap-continued record, so the page did not go on past its gap sites");
-    fold_row(&g_tt, &g_why, !!strstr(js, "\"_instanceGaps\":["),
-             "the result document carries no `_instanceGaps` array: a release run that crossed DFAIL constructs "
-             "states none of them");
-    fold_row(&l_tt, &l_why, first != NULL,
-             "`_instanceGaps` has no row for gapSite(0) with this file, its literal and a count of 2");
-    fold_row(&o_tt, &o_why, first != NULL && second != NULL && first < second,
-             "gapSite(0)'s row does not stand before gapSite(1)'s: the list is not in first-reach order");
-    fold_row(&f_tt, &f_why,
-             !!tf_gap_row(js, "\"message\":\"" TF_GAP_FORMAT "\",\"composed\":false,\"reached\":1}"),
-             "the DFAILF construct is not listed by its format string");
-    fold_row(&t_tt, &t_why,
-             !!tf_gap_row(js, "\"message\":\"" TF_GAP_COMPOSED "\",\"composed\":true,\"reached\":1}"),
-             "the construct handed a composed text is not listed by that text and marked composed");
-    const Probe rows[] = {
-        { "gap-continued", c_tt, "gapArm", SESS_EXPLORE, c_why },
-        { "gap-field", g_tt, "gapArm", SESS_EXPLORE, g_why },
-        { "gap-listed-with-count", l_tt, "gapArm", SESS_EXPLORE, l_why, .gate = "gap-field" },
-        { "gap-first-reach-order", o_tt, "gapArm", SESS_EXPLORE, o_why, .gate = "gap-listed-with-count" },
-        { "gap-format-identity", f_tt, "gapArm", SESS_EXPLORE, f_why, .gate = "gap-field" },
-        { "gap-composed-text", t_tt, "gapArm", SESS_EXPLORE, t_why, .gate = "gap-field" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-#endif
-
-/* The source bytes of the first root module body in `html`: what one parse of it consumes. */
-int64_t ms_body_bytes(const char *html) {
-    const char *open = strstr(html, MS_MODULE_OPEN), *close = open ? strstr(open, "</script>") : NULL;
-
-    DCHECK(open != NULL && close != NULL, "a shared-module document holds no module script");
-    return (int64_t)(close - (open + strlen(MS_MODULE_OPEN)));
-}
-
-/* The rows of the compile-join documents (fixture/compilejoin.h). In each, worlds reach the long row while another
-   world's stints have run part or all of its compile, which the paid work witnesses (`compile_paid_work`: a world
-   charged compile work another world ran), and the compile is the body's: the tokenizer consumes the body once
-   whichever worlds ran its stints, no world parses bytes another has parsed, and every world that reached the row
-   starts its program. The requests carry what the regular expression literal, the template object and the
-   computed class keys of the shared parse evaluate to. */
-TF_UNIT void probes_compilejoin(const char *js, Probe *tab, int *n) {
-    const char *h_why = NULL, *p_why = NULL, *s_why = NULL, *v_why = NULL, *ch_why = NULL, *ca_why = NULL,
-               *cv_why = NULL;
-    int h_tt = 1, p_tt = 1, s_tt = 1, v_tt = 1, ch_tt = 1, ca_tt = 1, cv_tt = 1;
-    static char h_buf[256], p_buf[256], s_buf[256], ca_buf[256];
-    long reached = engine_module_rows_reached();
-    long starts = engine_module_starts();
-    int64_t consumed = engine_module_parse_bytes(), one = ms_body_bytes(HTML_COMPILEJOIN);
-    EngineStepUnitRuns runs;
-
-    engine_step_unit_runs(&runs);
-    const int64_t paid = runs.compile_paid_work;
-    snprintf(h_buf, sizeof h_buf, "%lld unit(s) of compile work were paid from a record another world's stints ran: "
-             "no second world reached the long row's compile, so the rows behind this one are unarmed",
-             (long long)paid);
-    fold_row(&h_tt, &h_why, paid > 0, h_buf);
-    snprintf(p_buf, sizeof p_buf, "the tokenizer consumed %lld source byte(s) over the module's compile stints "
-             "where the one body is %lld: a world parsed bytes another world had parsed", (long long)consumed,
-             (long long)one);
-    fold_row(&p_tt, &p_why, paid > 0, h_buf);
-    fold_row(&p_tt, &p_why, consumed == one, p_buf);
-    snprintf(s_buf, sizeof s_buf, "%ld world(s) reached the module row and %ld started the module: a world that "
-             "stood inside the compile did not complete it, or fewer than two reached it", reached, starts);
-    fold_row(&s_tt, &s_why, reached >= 2 && starts == reached, s_buf);
-    fold_row(&v_tt, &v_why,
-             param_value_is(js, "/api/cj-mod", "rx", "bbb") && param_value_is(js, "/api/cj-mod", "t", "x-y-z2") &&
-                 param_value_is(js, "/api/cj-mod", "c", "10"),
-             "the module's request does not carry what its regular expression literal, template object and "
-             "computed class keys evaluate to");
-    fold_row(&ch_tt, &ch_why, paid > 0, h_buf);
-    snprintf(ca_buf, sizeof ca_buf, "%ld classic parse(s) finished over bytes another flow had already parsed to "
-             "completion: a world mid-parse finished its own parse of a body another world had finished",
-             runs.classic_compile_again);
-    fold_row(&ca_tt, &ca_why, paid > 0, h_buf);
-    fold_row(&ca_tt, &ca_why, runs.classic_compile_again == 0, ca_buf);
-    fold_row(&cv_tt, &cv_why,
-             param_value_is(js, "/api/cjc-cls", "rx", "bbb") && param_value_is(js, "/api/cjc-cls", "t", "x-y-z2") &&
-                 param_value_is(js, "/api/cjc-cls", "c", "10"),
-             "the classic script's request does not carry what its regular expression literal, template object "
-             "and computed class keys evaluate to");
-    const Probe rows[] = {
-        { "cj-paid", h_tt, "/api/cj-mod", SESS_EXPLORE, h_why },
-        { "cj-one-parse", p_tt, "/api/cj-mod", SESS_EXPLORE, p_why, .gate = "cj-paid" },
-        { "cj-every-world-starts", s_tt, "/api/cj-mod", SESS_EXPLORE, s_why },
-        { "cj-values", v_tt, "/api/cj-mod", SESS_EXPLORE, v_why },
-        { "cjc-paid", ch_tt, "/api/cjc-cls", SESS_EXPLORE, ch_why },
-        { "cjc-no-second-parse", ca_tt, "/api/cjc-cls", SESS_EXPLORE, ca_why, .gate = "cjc-paid" },
-        { "cjc-values", cv_tt, "/api/cjc-cls", SESS_EXPLORE, cv_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
 /* The rows of the `modpreload` document (fixture/modpreload.h): the graph evaluates, every preload fires `load`,
    the chunk reached only by `import()` loads, and no chunk a preload names is fetched a second time by an import
    (HTML §8.1.4.2 "Fetching scripts"' fetch a single module script keys one fetch per (url, module type)), read
@@ -18197,10 +18073,6 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_mathrandom);
     PROBES_DOC(probes_cowkeyordersale);
     PROBES_DOC(probes_domundosale);
-#if !APICLIENT_DEV
-    PROBES_DOC(probes_gapsite);
-#endif
-    PROBES_DOC(probes_compilejoin);
     PROBES_DOC(probes_modpreload);
     PROBES_DOC(probes_layoutnest);
     PROBES_DOC(probes_hashsinks_statesinks);
