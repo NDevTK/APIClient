@@ -5,8 +5,8 @@
    document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the decode of the
    script's reply rested inside its 2,097,152 bytes. */
 static void probes_decrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1;
 
     fold_row(&tt, &why, !!strstr(js, "\"/api/dec-rest\""), "NOT REACHED: the program's record is absent");

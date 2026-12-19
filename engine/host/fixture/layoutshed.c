@@ -8,11 +8,10 @@
    block's top, so a layout read returned after its job was shed; the twin's schedule and work are compared by
    engine/build.mjs's pressure parity stage. */
 static void probes_layoutshed(const char *js, Probe *tab, int *n) {
-    const char *awhy = NULL, *rwhy = NULL, *cwhy = NULL, *at = strstr(js, "\"layoutSheds\":");
-    const char *fa = strstr(js, "\"_layoutFillsRederived\":"), *aa = strstr(js, "\"_layoutAnswersRederived\":");
-    long sheds = at ? strtol(at + strlen("\"layoutSheds\":"), NULL, 10) : -1;
-    long fills = fa ? strtol(fa + strlen("\"_layoutFillsRederived\":"), NULL, 10) : -1;
-    long answers = aa ? strtol(aa + strlen("\"_layoutAnswersRederived\":"), NULL, 10) : -1;
+    const char *awhy = NULL, *rwhy = NULL, *cwhy = NULL;
+    long sheds = tf_result_long(js, "layoutSheds");
+    long fills = tf_result_long(js, "_layoutFillsRederived");
+    long answers = tf_result_long(js, "_layoutAnswersRederived");
     int a = 1, r = 1, c = 1;
 
     fold_row(&a, &awhy, g_tf_pressure_none ? sheds == 0 : sheds > 0,

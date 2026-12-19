@@ -7,8 +7,8 @@
    which can run while the first is parked mid-insert, reads the box detached and both names absent from the
    document's name index. */
 static void probes_insertrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/ir-done", "p", "1") && param_value_is(js, "/api/ir-done", "c", "100002"),

@@ -7,8 +7,8 @@
    innerhtml-clear-sibling-tree: the sibling arm reads the inner div in place with its children and both names
    present. */
 static void probes_htmlclearrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/hc-done", "c", "1") && param_value_is(js, "/api/hc-done", "t", "1") &&

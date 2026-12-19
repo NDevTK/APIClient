@@ -5,8 +5,8 @@
    turn of the document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the parse
    rested inside the key's and the value's string bodies. */
 static void probes_jsonstrrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1;
 
     fold_row(&tt, &why, !!strstr(js, "\"/api/json-str\""), "NOT REACHED: the parse's record is absent");

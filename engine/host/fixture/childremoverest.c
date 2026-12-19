@@ -4,8 +4,8 @@
 /* The rows of the `childremoverest` document (fixture/childremoverest.h): fixture/removerest.h's rows for an
    el.remove() of the box, which rests inside the call; the sibling arm reads the box in place. */
 static void probes_childremoverest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/cr-done", "c", "100002"),

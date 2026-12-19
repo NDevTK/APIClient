@@ -7,8 +7,8 @@
    unassigned, the first child detached and a second call's "NotSupportedError". attachshadow-sibling-tree: the
    sibling arm reads the root's children in place and the span assigned. */
 static void probes_shadowattachrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/sa-done", "s", "1") && param_value_is(js, "/api/sa-done", "c", "0"),

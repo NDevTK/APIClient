@@ -19,8 +19,7 @@ static void tt_eval_row(const char *js, const char *url, const char *key, const 
 /* The rows of the `tt-eval` document (fixture/tt_eval.h): one createScript call per string compilation, across
    a parse rest and across a fork inside createScript, with Trusted Types' sink names. */
 static void probes_tt_eval(const char *js, Probe *tab, int *n) {
-    const char *rests = strstr(js, "\"twRegexpCompileRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"twRegexpCompileRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "twRegexpCompileRests");
     const char *r_why = NULL; int r_tt = 1;
     tt_eval_row(js, "/api/te-rest", "s", "TrustedScript:eval", &r_tt, &r_why);
     fold_row(&r_tt, &r_why, param_value_is(js, "/api/te-rest", "m", "true"), "the rested direct eval's answer");
@@ -39,8 +38,8 @@ static void probes_tt_eval(const char *js, Probe *tab, int *n) {
     tt_eval_row(js, "/api/te-timer", "s", "TrustedScript:Window_setTimeout", &t_tt, &t_why);
     /* tt-eval-turn-gap: no turn of this document holds the thread for a quantum between two offers
        (`sliceOverrunGapWork`). Its work is the eval'd source's parse and regexp-literal compiles. */
-    const char *g_why = NULL, *g_at = strstr(js, "\"sliceOverrunGapWork\":");
-    long g_gap = g_at ? strtol(g_at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *g_why = NULL;
+    long g_gap = tf_result_long(js, "sliceOverrunGapWork");
     int g_tt = 1;
     fold_row(&g_tt, &g_why, g_gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&g_tt, &g_why, g_gap >= 0 && g_gap < ENGINE_QUANTUM_WORK,

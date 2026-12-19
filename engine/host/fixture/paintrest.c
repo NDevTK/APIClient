@@ -5,7 +5,7 @@ static void probes_paintrest(const char *js, Probe *tab, int *n) {
     /* Update the rendering step 22's rests between CSS 2.1 §E.2's offers, read from the counter
        core/rendering/rendering.c raises where its paint yields. */
     const char *rests = strstr(js, "\"_layoutPaintRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"_layoutPaintRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "_layoutPaintRests");
     const char *pr_why = NULL; int pr_tt = 1;
 
     fold_row(&pr_tt, &pr_why, !!strstr(js, "\"/api/paintrest\""),

@@ -9,8 +9,8 @@
    sibling arm, which can run while the first is parked mid-removal, reads the box in place and both names
    through the document's name index. */
 static void probes_removerest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/rr-done", "c", "100002"),

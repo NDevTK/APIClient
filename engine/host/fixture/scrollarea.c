@@ -32,7 +32,7 @@ static void probes_scrollarea(const char *js, Probe *tab, int *n) {
                          "static position, 100px" },
     };
     const char *rests = strstr(js, "\"_layoutScrollAreaRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"_layoutScrollAreaRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "_layoutScrollAreaRests");
     const char *sa_why = NULL; int sa_tt = !!strstr(js, "\"/api/scrollarea\"");
     const char *sar_why = NULL; int sar_tt = 1;
     unsigned i;

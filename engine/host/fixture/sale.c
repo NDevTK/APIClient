@@ -476,16 +476,14 @@ static int tf_member_rows(const char *js, const char *obj, const char *key, long
 }
 
 static void probes_sale(const char *js, Probe *tab, int *n) {
-    const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
+    const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL;
     const char *cat = strstr(js, "\"saleCensus\":{\"n\":");
     long censused = cat ? strtol(cat + strlen("\"saleCensus\":{\"n\":"), NULL, 10) : -1;
     int xt = 1;
-    long sold = at ? strtol(at + strlen("\"sold\":"), NULL, 10) : -1;
-    const char *wat = strstr(js, "\"soldRestores\":"), *rat = strstr(js, "\"restored\":");
-    long wrote = wat ? strtol(wat + strlen("\"soldRestores\":"), NULL, 10) : -1;
-    long restored = rat ? strtol(rat + strlen("\"restored\":"), NULL, 10) : -1;
-    const char *nat = strstr(js, "\"soldNamed\":");
-    long named = nat ? strtol(nat + strlen("\"soldNamed\":"), NULL, 10) : -1;
+    long sold = tf_result_long(js, "sold");
+    long wrote = tf_result_long(js, "soldRestores");
+    long restored = tf_result_long(js, "restored");
+    long named = tf_result_long(js, "soldNamed");
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;

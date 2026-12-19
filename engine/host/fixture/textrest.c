@@ -6,8 +6,8 @@
    reads one Text child holding the string and both names absent. textcontent-sibling-tree: the sibling arm, which
    can run while the first is parked mid-replace, reads the children in place and both names present. */
 static void probes_textrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/tr-done", "c", "1") && param_value_is(js, "/api/tr-done", "t", "1"),

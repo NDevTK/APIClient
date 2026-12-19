@@ -9,8 +9,8 @@
    the document's named `<img>` and all three listeners firing. open-frame-window-named: the sibling arm reads
    the box's `<i id>` as a named property of the frame's Window (HTML §7.2.2.3). */
 static void probes_openrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *pwhy = NULL, *wwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL, *pwhy = NULL, *wwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1, pt = 1, wt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/or-done", "e", "1-0-1"),

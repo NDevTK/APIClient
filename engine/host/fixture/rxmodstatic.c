@@ -5,7 +5,7 @@
    constructor or compile, so every rest it counts is the literal's. */
 static void probes_rxmodstatic(const char *js, Probe *tab, int *n) {
     const char *rests = strstr(js, "\"twRegexpCompileRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"twRegexpCompileRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "twRegexpCompileRests");
     const char *m_why = NULL; int m_tt = 1;
     fold_row(&m_tt, &m_why, !!strstr(js, "\"/api/rxs\""),
              "NOT REACHED: there is no /api/rxs record, so the module script never ran");

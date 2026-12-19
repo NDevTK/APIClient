@@ -5,8 +5,8 @@
    10.1 walks the shadow root's 100,000 remaining nodes rests inside the call, read from `sliceOverrunGapWork`,
    which must stay under one quantum, and the removed slot no longer holds the host's span. */
 static void probes_slotrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/sr-done", "c", "100000"),

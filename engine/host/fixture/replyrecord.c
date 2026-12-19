@@ -216,11 +216,9 @@ static void replyrecord_consult(JSContext *ctx) { fixture_route_routetimer(ctx);
 static void probes_replyrecord(const char *js, Probe *tab, int *n) {
     const char *twhy = NULL, *nwhy = NULL, *pwhy = NULL, *cwhy = NULL;
     int pt = 1, ct = 1;
-    const char *ra = strstr(js, "\"replyRecords\":"), *ta = strstr(js, "\"replyTrailRows\":");
-    long recs = ra ? strtol(ra + strlen("\"replyRecords\":"), NULL, 10) : -1;
-    long rows = ta ? strtol(ta + strlen("\"replyTrailRows\":"), NULL, 10) : -1;
-    const char *ua = strstr(js, "\"_unitsDone\":");
-    long units = ua ? strtol(ua + strlen("\"_unitsDone\":"), NULL, 10) : -1;
+    long recs = tf_result_long(js, "replyRecords");
+    long rows = tf_result_long(js, "replyTrailRows");
+    long units = tf_result_long(js, "_unitsDone");
     int tt = 1, nt = 1;
 
     fold_row(&tt, &twhy, param_value_is(js, "/api/rr-done", "b", "22"),

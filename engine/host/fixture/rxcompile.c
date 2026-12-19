@@ -4,8 +4,8 @@
    were charged and rested, read from the census quickjs.c's lre_compile_poll and step_regexp_compile_run raise. */
 static void probes_rxcompile(const char *js, Probe *tab, int *n) {
     const char *bytes = strstr(js, "\"twRegexpCompileBytes\":"), *rests = strstr(js, "\"twRegexpCompileRests\":");
-    long nbytes = bytes ? strtol(bytes + strlen("\"twRegexpCompileBytes\":"), NULL, 10) : -1;
-    long nrests = rests ? strtol(rests + strlen("\"twRegexpCompileRests\":"), NULL, 10) : -1;
+    long nbytes = tf_result_long(js, "twRegexpCompileBytes");
+    long nrests = tf_result_long(js, "twRegexpCompileRests");
     const char *ct_why = NULL; int ct_tt = 1;
     fold_row(&ct_tt, &ct_why, !!strstr(js, "\"/api/rxc\""),
              "NOT REACHED: there is no /api/rxc record, so the document aborted before its fetch");

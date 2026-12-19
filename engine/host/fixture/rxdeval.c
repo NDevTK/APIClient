@@ -5,7 +5,7 @@
    document runs no RegExp constructor or compile, so every rest it counts is a literal's. */
 static void probes_rxdeval(const char *js, Probe *tab, int *n) {
     const char *rests = strstr(js, "\"twRegexpCompileRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"twRegexpCompileRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "twRegexpCompileRests");
     const char *c_why = NULL; int c_tt = 1;
     fold_row(&c_tt, &c_why, param_value_is(js, "/api/rxd-call", "m", "true"),
              "no /api/rxd-call?m=true record: `eval(src)` did not answer the literal's matcher and the caller's "

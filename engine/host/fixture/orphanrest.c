@@ -8,11 +8,10 @@
    two offers (`sliceOverrunGapWork`). The walk runs in an analysis span and retires nothing, so the two slice rows
    read the boot program's own work. */
 static void probes_orphanrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
+    const char *why = NULL;
     const char *fat = strstr(js, "\"_orphanWalksFull\":"), *eat = strstr(js, "\"_orphanWalkEntries\":");
-    const char *sat = strstr(js, "\"sliceOverrunSeamless\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
-    long seamless = sat ? strtol(sat + strlen("\"sliceOverrunSeamless\":"), NULL, 10) : -1;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
+    long seamless = tf_result_long(js, "sliceOverrunSeamless");
     long long full = fat ? strtoll(fat + strlen("\"_orphanWalksFull\":"), NULL, 10) : -1;
     long long entries = eat ? strtoll(eat + strlen("\"_orphanWalkEntries\":"), NULL, 10) : -1;
     int tt = 1;

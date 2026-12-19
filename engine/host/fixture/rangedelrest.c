@@ -6,8 +6,8 @@
    under one quantum), and the arm then reads the box detached and whole, both names absent and the range
    collapsed. range-delete-sibling-tree: the sibling arm reads the box in place and both names present. */
 static void probes_rangedelrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/rd-done", "p", "1") && param_value_is(js, "/api/rd-done", "c", "100002"),

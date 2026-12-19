@@ -5,7 +5,7 @@ static void probes_clientextent(const char *js, Probe *tab, int *n) {
     /* CSSOM VIEW §6's `clientHeight`/`clientWidth` answers, and the rest the first one takes, read from the
        counter element_view.c raises where the step machine yields. */
     const char *rests = strstr(js, "\"_layoutClientExtentRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"_layoutClientExtentRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "_layoutClientExtentRests");
     const char *cext_why = NULL; int cext_tt = 1;
     const char *cextr_why = NULL; int cextr_tt = 1;
 
@@ -24,7 +24,7 @@ static void probes_clientextent(const char *js, Probe *tab, int *n) {
              "ran to completion instead of yielding with its questions suspended");
     /* §6's getBoundingClientRect() and getClientRects() answers, and the rest the first one takes. */
     const char *rrests = strstr(js, "\"_layoutClientRectsRests\":");
-    long nrrests = rrests ? strtol(rrests + strlen("\"_layoutClientRectsRests\":"), NULL, 10) : -1;
+    long nrrests = tf_result_long(js, "_layoutClientRectsRests");
     const char *crect_why = NULL; int crect_tt = 1;
     fold_row(&crect_tt, &crect_why, param_value_is(js, "/api/cext", "bh", "130"),
              "CSSOM VIEW §6: getBoundingClientRect() is not the 130px border area of twelve 10px rows");
@@ -37,7 +37,7 @@ static void probes_clientextent(const char *js, Probe *tab, int *n) {
              "rest, so it ran to completion instead of yielding with its questions suspended");
     /* §9's Range members over the same box, and the rests they take on their own job. */
     const char *grests = strstr(js, "\"_layoutRangeRectsRests\":");
-    long ngrests = grests ? strtol(grests + strlen("\"_layoutRangeRectsRests\":"), NULL, 10) : -1;
+    long ngrests = tf_result_long(js, "_layoutRangeRectsRests");
     const char *rg_why = NULL; int rg_tt = 1;
     fold_row(&rg_tt, &rg_why, param_value_is(js, "/api/cext", "rgh", "130"),
              "CSSOM VIEW §9: a range selecting the box does not have the box's 130px border area as its bounding "
@@ -55,7 +55,7 @@ static void probes_clientextent(const char *js, Probe *tab, int *n) {
              "ran to completion instead of yielding with their questions suspended");
     /* §10's offsetX/offsetY in a listener during dispatch and outside it, and the rests step 1 takes. */
     const char *mrests = strstr(js, "\"_layoutMouseOffsetRests\":");
-    long nmrests = mrests ? strtol(mrests + strlen("\"_layoutMouseOffsetRests\":"), NULL, 10) : -1;
+    long nmrests = tf_result_long(js, "_layoutMouseOffsetRests");
     const char *mo_why = NULL; int mo_tt = 1;
     fold_row(&mo_tt, &mo_why, param_value_is(js, "/api/cext", "ox", "17"),
              "CSSOM VIEW §10 step 1: offsetX during dispatch is not pageX 50 minus the target's 33px padding edge");

@@ -6,8 +6,8 @@
    under one quantum), and the arm then reads the box in the target whole, the fragment empty and both names
    present. fragment-append-sibling-tree: the sibling arm reads the box in the fragment and both names absent. */
 static void probes_fragrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/fr-done", "p", "1") && param_value_is(js, "/api/fr-done", "c", "100002"),

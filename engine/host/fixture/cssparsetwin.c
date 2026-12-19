@@ -1,8 +1,8 @@
 #include "test_forced_rows.h"
 
 static void probes_cssparsetwin(const char *js, Probe *tab, int *n) {
-    const char *awhy = NULL, *ewhy = NULL, *ra = strstr(js, "\"_cssParseUnitsReplayed\":");
-    long replayed = ra ? strtol(ra + strlen("\"_cssParseUnitsReplayed\":"), NULL, 10) : -1;
+    const char *awhy = NULL, *ewhy = NULL;
+    long replayed = tf_result_long(js, "_cssParseUnitsReplayed");
     EmittedRec r[EMITTED_REC_MAX];
     int cnt = emitted_records(js, "/api/cpt-now", r, EMITTED_REC_MAX), i, a = 1, e = 1;
     long da = -1, db = -1;

@@ -7,8 +7,8 @@
    the sibling arm, which can run while the first is parked mid-setter, reads the target empty and both names
    absent. */
 static void probes_htmlrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/hr-done", "p", "1") && param_value_is(js, "/api/hr-done", "c", "100002"),

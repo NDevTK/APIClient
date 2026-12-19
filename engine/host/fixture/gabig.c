@@ -5,8 +5,8 @@
    several rests, read from the census core/animation/animatable.c raises. */
 static void probes_gabig(const char *js, Probe *tab, int *n) {
     const char *rests = strstr(js, "\"waStyleChangeRests\":"), *els = strstr(js, "\"waStyleChangeElements\":");
-    long nrests = rests ? strtol(rests + strlen("\"waStyleChangeRests\":"), NULL, 10) : -1;
-    long nels = els ? strtol(els + strlen("\"waStyleChangeElements\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "waStyleChangeRests");
+    long nels = tf_result_long(js, "waStyleChangeElements");
     const char *an_why = NULL; int an_tt = 1;
     fold_row(&an_tt, &an_why, !!strstr(js, "\"/api/gabig\""),
              "NOT REACHED: no /api/gabig record, so the document aborted before its fetch");

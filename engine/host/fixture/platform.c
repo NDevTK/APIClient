@@ -393,8 +393,8 @@ static void probes_platform(const char *js, Probe *tab, int *n) {
     /* platform-turn-gap: no turn of this document holds the thread for a quantum between two offers
        (`sliceOverrunGapWork`). Its first turn is the classic program's compile, which offers a suspend point
        each budget period of work, so its stretch is a period plus one production step or codegen unit. */
-    const char *gap_why = NULL, *gap_at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = gap_at ? strtol(gap_at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *gap_why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int gap_tt = 1;
     fold_row(&gap_tt, &gap_why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&gap_tt, &gap_why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,

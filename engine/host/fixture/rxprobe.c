@@ -5,7 +5,7 @@
    document holds a literal, so every rest it counts is the probe's. */
 static void probes_rxprobe(const char *js, Probe *tab, int *n) {
     const char *rests = strstr(js, "\"twRegexpCompileRests\":");
-    long nrests = rests ? strtol(rests + strlen("\"twRegexpCompileRests\":"), NULL, 10) : -1;
+    long nrests = tf_result_long(js, "twRegexpCompileRests");
     const char *m_why = NULL; int m_tt = 1;
     fold_row(&m_tt, &m_why, !!strstr(js, "\"/api/rxp\""),
              "NOT REACHED: there is no /api/rxp record, so the script never ran to its fetch");

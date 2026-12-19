@@ -9,8 +9,7 @@ static void probes_compiletwin(const char *js, Probe *tab, int *n) {
         { "compile-twin-armed", "compile-twin-equal", "/api/ctw-cls", "ctw-cls" },
         { "compile-twin-module-armed", "compile-twin-module-equal", "/api/ctw-mod", "ctw-mod" },
     };
-    const char *ra = strstr(js, "\"compilePaidWork\":");
-    long paid = ra ? strtol(ra + strlen("\"compilePaidWork\":"), NULL, 10) : -1;
+    long paid = tf_result_long(js, "compilePaidWork");
 
     for (int k = 0; k < (int)COUNTOF(D); k++) {
         const char *awhy = NULL, *ewhy = NULL;

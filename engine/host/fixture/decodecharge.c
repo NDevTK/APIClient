@@ -4,8 +4,8 @@
    process's decode spans counted the body's 1,000,000 bytes, so Encoding §6's UTF-8 decode is charged as decode
    work like §6.1's decode. */
 static void probes_decodecharge(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"twDecodeBytes\":");
-    long bytes = at ? strtol(at + strlen("\"twDecodeBytes\":"), NULL, 10) : -1;
+    const char *why = NULL;
+    long bytes = tf_result_long(js, "twDecodeBytes");
     int tt = 1;
 
     fold_row(&tt, &why, !!strstr(js, "\"/api/dec-charge\""), "NOT REACHED: text()'s record is absent");

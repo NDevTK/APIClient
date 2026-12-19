@@ -6,8 +6,8 @@
    (`sliceOverrunGapWork` under one quantum, a fact of the whole document) and read the node document each move
    gave the box. adopt-sibling-tree: the '#keep' arm reads the box still this document's. */
 static void probes_adoptrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *awhy = NULL, *kwhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL, *awhy = NULL, *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1, at_ = 1, kt = 1;
 
     fold_row(&tt, &why, param_value_is(js, "/api/ad-done", "p", "1") && param_value_is(js, "/api/ad-done", "c", "100002"),

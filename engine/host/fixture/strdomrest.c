@@ -37,10 +37,10 @@ static void probes_strdomrest(const char *js, Probe *tab, int *n) {
     static const char verified[] = "{\"verification\":\"verified\"";
     static const char pre[] = "\"address\":\"https://x.test/p#";
     static char addr[sizeof pre + TF_STRDOMREST_UNITS + 1];
-    const char *vwhy = NULL, *rwhy = NULL, *swhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
+    const char *vwhy = NULL, *rwhy = NULL, *swhy = NULL;
     long rested = tf_step_unit_runs(js, "compose-a-delivery-rested");
     long composed = tf_step_unit_runs(js, "compose-a-delivery");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1, parks, unparks, restarts;
+    long gap = tf_result_long(js, "sliceOverrunGapWork"), parks, unparks, restarts;
     int vtt = 1, rtt = 1, stt = 1;
     EmittedRec r[EMITTED_REC_MAX];
 

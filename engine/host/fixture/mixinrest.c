@@ -12,8 +12,8 @@ static void probes_mixinrest(const char *js, Probe *tab, int *n) {
         { "mixin-replacewith-rests", "/api/mx-rw", "0", "2", "a replaceWith(box, string)" },
         { "mixin-replacechildren-rests", "/api/mx-rc", "0", "2", "a replaceChildren(box, string)" },
     };
-    const char *at = strstr(js, "\"sliceOverrunGapWork\":"), *kwhy = NULL;
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *kwhy = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int i, kt = 1;
 
     for (i = 0; i < (int)COUNTOF(R); i++) {

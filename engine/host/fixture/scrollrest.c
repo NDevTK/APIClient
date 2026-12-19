@@ -7,8 +7,8 @@
    Chrome puts them. scroll-events-element: §13.2's events across the boxes and frames, in Chrome's order.
    scroll-position-unobservable: a scrolled element, frozen or not, shows the page nothing of its position. */
 static void probes_scrollrest(const char *js, Probe *tab, int *n) {
-    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int tt = 1;
     const char *ev_why = NULL;
     int ev_tt = 1;

@@ -6,8 +6,8 @@
    rendering step's paint of that line included, offers a suspend point within one quantum of work, read from
    `sliceOverrunGapWork` (the widest stretch of work between two offers in any turn). */
 static void probes_longline(const char *js, Probe *tab, int *n) {
-    const char *ll_why = NULL, *lr_why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    const char *ll_why = NULL, *lr_why = NULL;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     int ll_tt = 1, lr_tt = 1;
     fold_row(&ll_tt, &ll_why, !!strstr(js, "\"/api/longline\""),
              "NOT REACHED: no /api/longline record, so the document aborted before its fetch");
