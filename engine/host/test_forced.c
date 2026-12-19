@@ -2363,6 +2363,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refireopen.h"
 #include "fixture/personresize.h"
 #include "fixture/personleave.h"
+#include "fixture/buvictim.h"
 #include "fixture/opdue.h"
 #include "fixture/cwmix.h"
 #include "fixture/uniontoggle.h"
@@ -3316,6 +3317,7 @@ TF_DOCS[] = {
     { "refireopen", HTML_REFIREOPEN },
     { "personresize", HTML_PERSONRESIZE },
     { "personleave", HTML_PERSONLEAVE },
+    { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },
     { "cwmix", HTML_CWMIX },
     { "uniontoggle", HTML_UNIONTOGGLE },
