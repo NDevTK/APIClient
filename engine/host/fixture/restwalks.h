@@ -4,11 +4,11 @@
    reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive; a read that opens a drive
    under the resting job reaches layout_job.c's. Scripts read, under their own resting drives: a just-inserted
    replaced flex item's rect (its transform's reference box is its used width); a scrollWidth over a just-inserted
-   subtree of a flow root, which no outer float search enters, folding the children of a box of declared size; a
-   size-contained grid's rect, its tracks sized as if empty; and the offsetHeight of an item of an absolutely
-   positioned grid, whose static position walks its container's content through a broken inline box. A nested
-   flex item's intrinsic walk reads a text sequence past its next sibling. The rows are read two frames later,
-   when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84
+   subtree of a flow root, which no outer float search enters, folding the children of a flow root of declared
+   size; a size-contained grid's rect, its tracks sized as if empty; and the offsetHeight of an item of an
+   absolutely positioned grid, whose static position walks its container's content through a broken inline box.
+   A nested flex item's intrinsic walk reads a text sequence past its next sibling. The rows are read two frames
+   later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84
    (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring documents
    (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_RESTWALKS_H
@@ -38,7 +38,8 @@ static const char HTML_RESTWALKS[] =
     "style=\"width: 6px; height: 3px\"></span></div></div>"
     "<div id=\"A\" style=\"display: flow-root; width: 20px; height: 4px\"></div>"
     "<script>var a=document.getElementById('A');"
-    "a.innerHTML='<div style=\"width: 30px; height: 2px\"><div class=\"g\"></div><div class=\"g\"></div></div>';"
+    "a.innerHTML='<div style=\"display: flow-root; width: 30px; height: 2px\"><div class=\"g\"></div>"
+    "<div class=\"g\"></div></div>';"
     "var sw=a.scrollWidth;</script>"
     "<div id=\"G\" style=\"float: left; display: grid; contain: size\"><div class=\"g\"></div></div>"
     "<script>var gr=document.getElementById('G').getBoundingClientRect();"
