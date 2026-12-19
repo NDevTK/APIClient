@@ -56,9 +56,9 @@ typedef struct RemoteOp RemoteOp;
    document, so the object is named by (generation, id). The first four fields are the transport's: which
    instance, whose timeline asks, the asking flow's path marks (solver/engine.h's engine_record_head), and which
    of the receiver's timelines the asker is already in; the first three are a routed delivery's, so one router
-   carries both. The addressee sits at index 4, after the marks and before every operand, because the native
-   host reads [1] and engine/route.mjs reads [1] and [2] positionally; index 4 is also the only fixed slot every
-   verb has (`object.apply`'s tail is variadic). Crashes on a verb this agent does not perform. */
+   carries both. The addressee is at index 4, before every operand: the native host reads [1] and engine/route.mjs
+   [1] and [2] positionally, and `object.apply`'s tail is variadic. A check's ask adds <shown>, its report <shown>
+   <canceled> (`0` or `1`). Crashes on a verb this agent does not perform. */
 RemoteOp *remote_op_parse(const char *record);
 /* Whether `record`'s verb is one of the operations above, read off the verb alone and never crashing: an asking
    instance's own request register holds these beside its document loads, and a refused one is told apart by

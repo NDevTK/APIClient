@@ -117,16 +117,18 @@ enum { LC_BEFOREUNLOAD, LC_UNLOAD, LC_DESTROY, LC_OP_N };
 /* Subtree operation `op` over a child navigable whose container another agent holds, which queued it with a
    `windowproxy.beforeunload`, `.unload` or `.destroy` record (core/frame/remote_op.c): §7.5.9 step 4's and
    §7.5.10 step 4's global task given childNavigable's active window, which runs the operation over that
-   child. `ctx` is the child's active document's realm. When the operation finishes it reports to the container's
-   agent. A record naming a navigable whose parent is not a peer's, or a destroyed one, is refused. */
-void document_lifecycle_peer_subtree(JSContext *ctx, int op);
+   child. `ctx` is the child's active document's realm. `bits` is the asker's §7.4.2.4 unloadPromptShown as
+   WP_PROMPT_SHOWN (window_proxy.h), 0 for the other two operations. When the operation finishes it reports to the
+   container's agent. A record naming a navigable whose parent is not a peer's, or a destroyed one, is refused. */
+void document_lifecycle_peer_subtree(JSContext *ctx, int op, int bits);
 
 /* The report of `op` from the child navigable whose agent's timeline is `asker_world` (the record's world field,
    world.h's wire form): §7.5.9 step 4.1's incrementUnloaded, §7.5.10 step 4.1's incrementDestroyed or §7.4.2.4
    step 7.4's increment of completedTasks, run for the waiting walk of the agent holding the container. `ctx` is
-   the container document's realm. A report this agent did not ask for (window_proxy_peer_wait_take) is refused:
-   the record is another instance's text. */
-void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world);
+   the container document's realm. `bits` is the child subtree's §7.4.2.4 (unloadPromptShown, finalStatus
+   canceled) as WP_PROMPT_* bits, 0 for the other two operations. A report this agent did not ask for
+   (window_proxy_peer_wait_take) is refused: the record is another instance's text. */
+void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world, int bits);
 
 /* HTML §7.4.6.1 "Updating the traversable"'s deactivate a document for a cross-document navigation, for the
  * Document the person's navigation away replaced; its one caller is the person's leave (solver/engine.c's

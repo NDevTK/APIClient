@@ -73,14 +73,15 @@ static const struct { const char *verb; int need; const char *program; } OPS[OP_
     /* HTML §7.5.9 Unloading documents' and §7.5.10 Destroying documents' global task queued given a child
        navigable's active window, and §7.4.2.4's for each document whose beforeunload fires, asked by the agent
        holding the child's container: the subtree operation over THIS document's navigable. In LC_* order, as
-       remote_op_program reads them. */
-    { "windowproxy.beforeunload",   5, "__apiclientOp()" },
+       remote_op_program reads them. The check's operand is the asker's unloadPromptShown, `0` or `1`. */
+    { "windowproxy.beforeunload",   6, "__apiclientOp(__apiclientKey)" },
     { "windowproxy.unload",         5, "__apiclientOp()" },
     { "windowproxy.destroy",        5, "__apiclientOp()" },
     /* The report of that operation from the child's agent (incrementUnloaded, incrementDestroyed, completedTasks),
        performed for the waiting walk of THIS document's child navigable. The operand is the asking world, whose
-       document names the child. In LC_* order. */
-    { "windowproxy.beforeunloaded", 5, "__apiclientOp(__apiclientKey)" },
+       document names the child; the check's report also carries the child subtree's §7.4.2.4 unloadPromptShown and
+       whether it canceled, each `0` or `1`. In LC_* order. */
+    { "windowproxy.beforeunloaded", 7, "__apiclientOp(__apiclientKey, __apiclientVal)" },
     { "windowproxy.unloaded",       5, "__apiclientOp(__apiclientKey)" },
     { "windowproxy.destroyed",      5, "__apiclientOp(__apiclientKey)" },
     /* Intersection Observer §2.2's implicit root for a local root under this document: what of the child
@@ -104,25 +105,53 @@ static JSValue remote_op_close(JSContext *ctx, JSValueConst this_val, int argc, 
     return JS_UNDEFINED;
 }
 
+/* The WP_PROMPT_* bits (core/frame/window_proxy.h) a check's record states as `shown` and, for a report, `canceled`
+   (NULL for an ask), or -1 when a field is not `0` or `1`: the record is another instance's text. */
+static int op_prompt_bits(const char *shown, const char *canceled)
+{
+    int bits = 0;
+
+    if (strcmp(shown, "0") && strcmp(shown, "1")) return -1;
+    if (canceled && strcmp(canceled, "0") && strcmp(canceled, "1")) return -1;
+    if (*shown == '1') bits |= WP_PROMPT_SHOWN;
+    if (canceled && *canceled == '1') bits |= WP_PROMPT_CANCELED;
+    return bits;
+}
+
+/* A check's WP_PROMPT_* bits as remote_op_program handed them: a number, or undefined for a record whose fields are
+   not `0` or `1`, which throws the TypeError this returns -1 for. */
+static int op_bits_arg(JSContext *ctx, int argc, JSValueConst *argv, int at)
+{
+    if (argc > at && JS_IsNumber(argv[at])) return JS_VALUE_GET_INT(argv[at]);
+    JS_ThrowTypeError(ctx, "a check's record states unloadPromptShown or canceled as neither 0 nor 1");
+    return -1;
+}
+
 /* The callees of the six subtree-operation verbs: `magic` is the operation (document_lifecycle.h's LC_*), and
-   `ctx` the named document's realm. Both complete with undefined; a report's completion only acknowledges it. */
+   `ctx` the named document's realm. Both complete with undefined; a report's completion only acknowledges it. A
+   check's ask takes the asker's WP_PROMPT_* bits, and its report the child subtree's, as one more argument. */
 static JSValue remote_op_subtree(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    (void)this_val; (void)argc; (void)argv;
-    document_lifecycle_peer_subtree(ctx, magic);
+    int bits = 0;
+
+    (void)this_val;
+    if (magic == LC_BEFOREUNLOAD && (bits = op_bits_arg(ctx, argc, argv, 0)) < 0) return JS_EXCEPTION;
+    document_lifecycle_peer_subtree(ctx, magic, bits);
     return JS_UNDEFINED;
 }
 
 static JSValue remote_op_reported(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     const char *world;
+    int bits = 0;
 
     (void)this_val;
-    DCHECK(argc == 1 && JS_IsString(argv[0]),
+    DCHECK(argc >= 1 && JS_IsString(argv[0]),
            "a subtree report's program passed no asking world — remote_op_program hands it as __apiclientKey");
+    if (magic == LC_BEFOREUNLOAD && (bits = op_bits_arg(ctx, argc, argv, 1)) < 0) return JS_EXCEPTION;
     world = JS_ToCString(ctx, argv[0]);
     CHECK(world != NULL, "remote op: OOM reading a subtree report's asking world");
-    document_lifecycle_peer_reported(ctx, magic, world);
+    document_lifecycle_peer_reported(ctx, magic, world, bits);
     JS_FreeCString(ctx, world);
     return JS_UNDEFINED;
 }
@@ -440,6 +469,13 @@ const char *remote_op_program(JSContext *ctx, const RemoteOp *op)
 
             CHECK(!JS_IsException(w), "remote op: OOM handing a subtree report its asking world");
             remote_op_hand(ctx, g, "__apiclientKey", w);
+        }
+        /* A check's operands, by the parse's field count: the ask's f[5], the report's f[5] and f[6]. */
+        if (lc == LC_BEFOREUNLOAD) {
+            int bits = op_prompt_bits(op->f[5], report ? op->f[6] : NULL);
+
+            remote_op_hand(ctx, g, report ? "__apiclientVal" : "__apiclientKey",
+                           bits < 0 ? JS_UNDEFINED : JS_NewInt32(ctx, bits));
         }
     } else if (op->op == OP_WPVIEWPORT) {
         JSValue fn = JS_NewCFunction(ctx, remote_op_viewport, "viewportintersection", 1);

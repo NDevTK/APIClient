@@ -81,7 +81,7 @@ static const char *const PEER_VERB[2 * LC_OP_N] = {
 };
 
 static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
-static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb);
+static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb, int bits);
 static void self_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
 static void destroy_a_top_level_traversable(JSContext *ctx, JSValueConst proxy);
 /* §7.5.9's UNLOADING DOCUMENT CLEANUP STEPS — declared here because it has TWO ENTRIES, in two different
@@ -456,16 +456,13 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
             destroy_a_top_level_traversable(ctx, proxy);
             break;
         case LC_AFTER_REPORT_PEER:
-            /* The root of an operation the container's agent queued: its increment step runs there.
-               Named residual. Not covered: §7.4.2.4's unloadPromptShown and finalStatus across agents; the ask
-               carries no shown and the report no (shown, canceled). Next diff builds: both fields on
-               `windowproxy.beforeunload` and `.beforeunloaded` (remote_op.c, operations.rs arities). Absence
-               shows as: a second prompt in one check, or a frame's Cancel that does not keep the document. */
+            /* The root of an operation the container's agent queued: its increment step runs there, and a check's
+               report carries what this subtree's tasks recorded, §7.4.2.4's unloadPromptShown and finalStatus. */
             CHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
                   "a subtree operation a peer queued finished at a root whose parent navigable is not that peer's "
                   "— document_lifecycle_peer_subtree starts it only at a navigable rooted under a peer parent, "
                   "and navigable_root_take gives every timeline its proxy for that parent");
-            peer_ask_enqueue(ctx, parent, LC_OP_N + op);
+            peer_ask_enqueue(ctx, parent, LC_OP_N + op, op == LC_BEFOREUNLOAD ? window_proxy_unload_prompt(proxy) : 0);
             break;
         case LC_AFTER_STATE_CHECKED:
             /* The check's finalStatus. A world re-executing the person's states nothing: the zone waits on the
@@ -503,7 +500,13 @@ static int js_descend_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         int n = 0, k;
 
         s->took = 1;
-        if (op == LC_BEFOREUNLOAD) window_proxy_unload_prompt_set(ctx, proxy, 0);
+        /* The root of a check a peer asked keeps the asker's unloadPromptShown, which document_lifecycle_peer_subtree
+           wrote on it; every other navigable starts the check with neither value. */
+        if (op == LC_BEFOREUNLOAD) {
+            bool asked = after == LC_AFTER_REPORT_PEER && window_proxy_parent_is_peer(proxy);
+
+            window_proxy_unload_prompt_set(ctx, proxy, asked ? window_proxy_unload_prompt(proxy) & WP_PROMPT_SHOWN : 0);
+        }
         s->kids = JS_NewArray(ctx);
         CHECK(!JS_IsException(s->kids),
               "OOM taking a subtree operation's child navigables — a walk that loses half its subtree leaves "
@@ -905,16 +908,17 @@ typedef struct {
     uint32_t req;
 } CloseState;
 
-/* One cross-agent ask as a sub-sequence of the caller's machine, which owns `*req` (0 until sent): sends `verb`,
-   parks until a peer timeline answers, and takes the answer. Answers JS_STEP_YIELD while parked and JS_STEP_DONE
-   with the completion in `*completion`. Every verb asked this way returns nothing, so the answer is an
-   acknowledgement and its value is not read. */
-static int peer_ask_run(JSContext *ctx, uint32_t *req, JSValueConst proxy, const char *verb, int *completion)
+/* One cross-agent ask as a sub-sequence of the caller's machine, which owns `*req` (0 until sent): sends `verb` with
+   `operand` (NULL for none), parks until a peer timeline answers, and takes the answer. Answers JS_STEP_YIELD while
+   parked and JS_STEP_DONE with the completion in `*completion`. Every verb asked this way returns nothing, so the
+   answer is an acknowledgement and its value is not read. */
+static int peer_ask_run(JSContext *ctx, uint32_t *req, JSValueConst proxy, const char *verb, const char *operand,
+                        int *completion)
 {
     JSValue ack;
 
     if (*req == 0) {
-        *req = window_proxy_peer_request(ctx, proxy, verb, NULL);
+        *req = window_proxy_peer_request(ctx, proxy, verb, operand);
         return JS_STEP_YIELD;   /* park; siblings run until the peer answers */
     }
     if (!engine_host_answered(*req, NULL)) return JS_STEP_YIELD;
@@ -952,7 +956,7 @@ static int js_close_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 
         /* A declined close (engine_host_declined) completes too: the algorithm returns nothing, so the absent
            answer of its type is the acknowledgement itself, and whether the peer closed is the peer's unknown. */
-        return peer_ask_run(ctx, &s->req, proxy, "windowproxy.close", &completion);
+        return peer_ask_run(ctx, &s->req, proxy, "windowproxy.close", NULL, &completion);
     }
 
     /* STEPS 1-2: toUnload is the active document's INCLUSIVE DESCENDANT NAVIGABLES, and checking if unloading
@@ -993,8 +997,9 @@ typedef struct {
 static int js_peer_ask_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     PeerAskState *s = st;
-    JSValueConst proxy = step_arg(&s->hdr, 0), vv = step_arg(&s->hdr, 1);
-    int verb, completion, r;
+    JSValueConst proxy = step_arg(&s->hdr, 0), vv = step_arg(&s->hdr, 1), bv = step_arg(&s->hdr, 2);
+    int verb, bits, completion, r;
+    char operand[8];
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
@@ -1004,7 +1009,18 @@ static int js_peer_ask_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     DCHECK(JS_IsNumber(vv), "a cross-agent subtree ask was queued without its verb");
     verb = JS_VALUE_GET_INT(vv);
     DCHECK(verb >= 0 && verb < 2 * LC_OP_N, "a cross-agent subtree ask names a verb PEER_VERB does not hold");
-    r = peer_ask_run(ctx, &s->req, proxy, PEER_VERB[verb], &completion);
+    DCHECK(JS_IsNumber(bv), "a cross-agent subtree ask was queued without its check's WP_PROMPT_* bits");
+    bits = JS_VALUE_GET_INT(bv);
+    DCHECK((bits & ~(WP_PROMPT_SHOWN | WP_PROMPT_CANCELED)) == 0 && (bits == 0 || verb % LC_OP_N == LC_BEFOREUNLOAD),
+           "a cross-agent subtree ask carries WP_PROMPT_* bits its verb does not take");
+    /* §7.4.2.4's two values cross with the check: the ask carries unloadPromptShown as this agent's tasks recorded
+       it when the ask is sent, and the report the child subtree's (unloadPromptShown, canceled). */
+    if (verb == LC_BEFOREUNLOAD)
+        snprintf(operand, sizeof operand, "%d", (unload_check_state(ctx, proxy) & WP_PROMPT_SHOWN) != 0);
+    else if (verb == LC_OP_N + LC_BEFOREUNLOAD)
+        snprintf(operand, sizeof operand, "%d\t%d", (bits & WP_PROMPT_SHOWN) != 0, (bits & WP_PROMPT_CANCELED) != 0);
+    r = peer_ask_run(ctx, &s->req, proxy, PEER_VERB[verb], verb % LC_OP_N == LC_BEFOREUNLOAD ? operand : NULL,
+                     &completion);
     if (r != JS_STEP_DONE) return r;
     /* A declined ask reached no peer, so the operation never runs there and no report will come: the waiting walk
        is told the child finished, the one completion its wait can still reach. A declined report is the peer's
@@ -1165,18 +1181,31 @@ static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int afte
     /* A navigable whose active document another agent holds is operated on there: its listeners, ports and child
        navigables are in that agent's heap. The walk's continuation stays here (window_proxy.h's peer wait). */
     if (window_proxy_is_remote(proxy)) {
+        if (op == LC_BEFOREUNLOAD) window_proxy_unload_prompt_set(ctx, proxy, 0);   /* as js_descend_step's take */
         window_proxy_peer_wait_set(ctx, proxy, op, after);
-        peer_ask_enqueue(ctx, proxy, op);
+        peer_ask_enqueue(ctx, proxy, op, 0);
         return;
     }
     enqueue_job(ctx, proxy, g_descend_stepid[op], LC_DESCEND_NAME[op], after,
                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
 }
 
-static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb)
+/* The ask or report `verb` (a PEER_VERB index) about `proxy`, carrying a report's WP_PROMPT_* `bits`. */
+static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb, int bits)
 {
-    enqueue_job(ctx, proxy, g_peer_ask_stepid, verb < LC_OP_N ? "askPeer" : "reportToPeer", verb,
-                TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
+    JSValueConst argv[3];
+    JSValue fn, v, b;
+
+    DCHECK(g_peer_ask_stepid >= 0, "a cross-agent subtree ask was queued before document_lifecycle_init");
+    fn = JS_NewCFunction2(ctx, NULL, verb < LC_OP_N ? "askPeer" : "reportToPeer", 3, JS_CFUNC_step, g_peer_ask_stepid);
+    CHECK(!JS_IsException(fn), "a cross-agent subtree ask's callee could not be allocated");
+    v = JS_NewInt32(ctx, verb);
+    b = JS_NewInt32(ctx, bits);
+    argv[0] = proxy;
+    argv[1] = v;
+    argv[2] = b;
+    JS_EnqueueCallTask(ctx, fn, 3, argv, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
+    JS_FreeValue(ctx, fn);
 }
 
 static void self_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after)
@@ -1398,7 +1427,7 @@ void document_lifecycle_check_unload_for_navigation(JSContext *ctx)
     descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_STATE_CHECKED);
 }
 
-void document_lifecycle_peer_subtree(JSContext *ctx, int op)
+void document_lifecycle_peer_subtree(JSContext *ctx, int op, int bits)
 {
     JSValueConst proxy = document_window_proxy(ctx);
 
@@ -1407,10 +1436,14 @@ void document_lifecycle_peer_subtree(JSContext *ctx, int op)
     /* The record is another instance's text: only the agent holding this navigable's container queues its
        operation, and a destroyed navigable has no active document to operate on. */
     if (!window_proxy_parent_is_peer(proxy) || window_proxy_destroyed(proxy)) return;
+    DCHECK((bits & ~WP_PROMPT_SHOWN) == 0 && (bits == 0 || op == LC_BEFOREUNLOAD),
+           "a peer's subtree operation carries WP_PROMPT_* bits other than a check's unloadPromptShown — remote_op.c "
+           "reads them off the record's operand");
+    if (op == LC_BEFOREUNLOAD) window_proxy_unload_prompt_set(ctx, proxy, bits);   /* the walk's take keeps it */
     descend_enqueue(ctx, proxy, op, LC_AFTER_REPORT_PEER);
 }
 
-void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world)
+void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_world, int bits)
 {
     WorldId w;
     const WorldId *anc;
@@ -1418,11 +1451,16 @@ void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_
     int after = -1;
 
     DCHECK(op >= 0 && op < LC_OP_N, "a peer's subtree report names an operation this file does not");
+    DCHECK((bits & ~(WP_PROMPT_SHOWN | WP_PROMPT_CANCELED)) == 0 && (bits == 0 || op == LC_BEFOREUNLOAD),
+           "a peer's subtree report carries WP_PROMPT_* bits its operation does not take — remote_op.c reads them "
+           "off the record's operands");
     (void)world_parse(asker_world, &w, &anc, NULL);
     /* Refused unless the reporting document is the active document of a peer's navigable nested in this document's
        navigable, with this operation asked of it: the record is another instance's text. */
     kid = window_proxy_remote_child(ctx, w.doc);
     if (!JS_IsUndefined(kid)) after = window_proxy_peer_wait_take(ctx, kid, op);
+    /* §7.4.2.4 step 7's task's two writes, for the child's whole subtree, before its increment of completedTasks. */
+    if (after >= 0 && op == LC_BEFOREUNLOAD) unload_check_record(ctx, kid, bits);
     if (after >= 0) subtree_report(ctx, kid, op, after);
     JS_FreeValue(ctx, kid);
 }

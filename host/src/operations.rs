@@ -23,10 +23,10 @@ const CROSS_ORIGIN_GETTERS: [&str; 9] = [
 const VERBS: [(&str, usize); 14] = [
     ("windowproxy.get", 6),
     ("windowproxy.close", 5),
-    ("windowproxy.beforeunload", 5),
+    ("windowproxy.beforeunload", 6),
     ("windowproxy.unload", 5),
     ("windowproxy.destroy", 5),
-    ("windowproxy.beforeunloaded", 5),
+    ("windowproxy.beforeunloaded", 7),
     ("windowproxy.unloaded", 5),
     ("windowproxy.destroyed", 5),
     ("windowproxy.viewportintersection", 6),
@@ -67,6 +67,10 @@ pub fn parse(op: &str) -> Result<Operation<'_>, String> {
     }
     if verb == "windowproxy.get" && !CROSS_ORIGIN_GETTERS.contains(&f[5]) {
         return Err("blocked-operation:not-cross-origin-accessible".to_owned());
+    }
+    // A check's unloadPromptShown, and its report's canceled, each `0` or `1` (remote_op.c's op_prompt_bits).
+    if verb.starts_with("windowproxy.beforeunload") && f[5..].iter().any(|b| *b != "0" && *b != "1") {
+        return Err(format!("blocked-operation:operand:{verb}"));
     }
     Ok(Operation {
         verb,
@@ -248,6 +252,14 @@ mod tests {
         assert!(parse("object.apply\td2\tw\tm\t-\t1:4\tundefined").is_ok());
         assert!(parse("windowproxy.destroy\td2\td1:0:3\tm\t-").is_ok());
         assert!(parse("windowproxy.unloaded\td2\td1:0:3\tm\t-\tx").is_err());
+        assert!(parse("windowproxy.beforeunload\td2\td1:0:3\tm\t-\t1").is_ok());
+        assert!(parse("windowproxy.beforeunload\td2\td1:0:3\tm\t-").is_err());
+        assert!(parse("windowproxy.beforeunloaded\td2\td1:0:3\tm\t-\t1\t0").is_ok());
+        assert!(
+            parse("windowproxy.beforeunloaded\td2\td1:0:3\tm\t-\t1\ttrue")
+                .unwrap_err()
+                .contains("operand")
+        );
         assert!(parse("windowproxy.viewportintersection\td2\td1:0:3\tm\t-\td3").is_ok());
         assert!(parse("windowproxy.viewportintersection\td2\td1:0:3\tm\t-").is_err());
         assert!(parse("windowproxy.load\td2\td1:0:3\tm\t-\td3").is_err());
