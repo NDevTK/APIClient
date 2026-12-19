@@ -1,5 +1,8 @@
-//! BoringSSL's crypto/fipsmodule/sha: SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4).
+//! BoringSSL's crypto/fipsmodule/sha: SHA-1, SHA-256, SHA-384 and SHA-512 (FIPS 180-4), and internal.h's
+//! choice of the assembly paths each CPU runs, here core::arch intrinsics in asm/.
 
+pub(crate) mod asm;
+mod internal;
 pub mod sha1;
 pub mod sha256;
 pub mod sha512;
@@ -154,5 +157,93 @@ mod tests {
         u.sha1_update(&block);
         assert_eq!(t.h, u.h, "a full block is compressed at once by update");
         assert_eq!((t.nl, t.nh, t.num), (0, 0, 0), "transform counts no length");
+    }
+
+    /// Bytes from a fixed xorshift, so a failure reproduces.
+    fn pseudorandom(n: usize, seed: u64) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect()
+    }
+
+    /// sha_test.cc's ABI tests run each path on 1, 2, 4 and 8 blocks (1 to 4 for SHA-512); here each path the
+    /// CPU has must also leave the state the portable block function leaves, from a state not the initial
+    /// one, on those counts and on odd ones.
+    fn agrees<W: Copy + PartialEq + core::fmt::Debug, const N: usize, const B: usize>(
+        paths: &[Entry<W, N, B>],
+        nohw: fn(&mut [W; N], &[[u8; B]]),
+        state: [W; N],
+    ) -> usize {
+        let mut ran = 0;
+        for &(name, _, path) in paths.iter().filter(|p| p.1) {
+            for (n, seed) in [(1, 1), (2, 2), (3, 3), (4, 4), (8, 5), (17, 6)] {
+                let data = pseudorandom(n * B, seed);
+                let blocks = data.as_chunks::<B>().0;
+                let (mut want, mut got) = (state, state);
+                nohw(&mut want, blocks);
+                // SAFETY: the path's capability predicate, checked by the filter, holds on this CPU.
+                unsafe { path(&mut got, blocks) };
+                assert_eq!(got, want, "{name} on {n} blocks");
+            }
+            ran += 1;
+        }
+        ran
+    }
+
+    /// A block function a CPU may lack.
+    type Path<W, const N: usize, const B: usize> = unsafe fn(&mut [W; N], &[[u8; B]]);
+    /// A path's name, whether this CPU has it, and its block function.
+    type Entry<W, const N: usize, const B: usize> = (&'static str, bool, Path<W, N, B>);
+
+    #[test]
+    fn hardware_paths_agree_with_nohw() {
+        #[cfg(target_arch = "x86_64")]
+        use super::asm::sha512_x86_64 as sha2_asm;
+        #[cfg(target_arch = "x86_64")]
+        use super::internal::*;
+        use super::sha256::sha256_block_data_order_nohw;
+        use super::sha512::sha512_block_data_order_nohw;
+
+        #[cfg(target_arch = "x86_64")]
+        let sha256_paths: &[Entry<u32, 8, 64>] = &[
+            (
+                "sha256 hw",
+                sha256_hw_capable(),
+                sha2_asm::sha256_block_data_order_hw,
+            ),
+            (
+                "sha256 avx",
+                sha256_avx_capable(),
+                sha2_asm::sha256_block_data_order_avx,
+            ),
+            (
+                "sha256 ssse3",
+                sha256_ssse3_capable(),
+                sha2_asm::sha256_block_data_order_ssse3,
+            ),
+        ];
+        #[cfg(target_arch = "x86_64")]
+        let sha512_paths: &[Entry<u64, 8, 128>] = &[(
+            "sha512 avx",
+            sha512_avx_capable(),
+            sha2_asm::sha512_block_data_order_avx,
+        )];
+        #[cfg(not(target_arch = "x86_64"))]
+        let sha256_paths: &[Entry<u32, 8, 64>] = &[];
+        #[cfg(not(target_arch = "x86_64"))]
+        let sha512_paths: &[Entry<u64, 8, 128>] = &[];
+
+        let s256: [u32; 8] = core::array::from_fn(|i| 0x7f4a7c15u32.wrapping_mul(i as u32 + 3));
+        let s512: [u64; 8] =
+            core::array::from_fn(|i| 0x9e3779b97f4a7c15u64.wrapping_mul(i as u64 + 5));
+        let ran = agrees(sha256_paths, sha256_block_data_order_nohw, s256)
+            + agrees(sha512_paths, sha512_block_data_order_nohw, s512);
+        println!("{ran} hardware paths agree with the portable block functions");
     }
 }

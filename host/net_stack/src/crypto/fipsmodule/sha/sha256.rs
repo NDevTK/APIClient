@@ -57,7 +57,7 @@ pub fn sha256(data: &[u8]) -> [u8; SHA256_DIGEST_LENGTH] {
 }
 
 /// K256: FIPS 180-4 §4.2.2's constants.
-static K256: [u32; 64] = [
+pub static K256: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -198,7 +198,24 @@ pub fn sha256_block_data_order_nohw(state: &mut [u32; 8], blocks: &[[u8; SHA256_
     }
 }
 
-/// sha256_block_data_order: the block function the CPU runs best.
+/// sha256_block_data_order: the first block function internal.h's order finds the CPU capable of.
 fn sha256_block_data_order(state: &mut [u32; 8], blocks: &[[u8; SHA256_CBLOCK]]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use super::asm::sha512_x86_64 as asm;
+        use super::internal::*;
+        if sha256_hw_capable() {
+            // SAFETY: sha256_hw_capable checked the SHA extensions and SSSE3.
+            return unsafe { asm::sha256_block_data_order_hw(state, blocks) };
+        }
+        if sha256_avx_capable() {
+            // SAFETY: sha256_avx_capable checked AVX.
+            return unsafe { asm::sha256_block_data_order_avx(state, blocks) };
+        }
+        if sha256_ssse3_capable() {
+            // SAFETY: sha256_ssse3_capable checked SSSE3.
+            return unsafe { asm::sha256_block_data_order_ssse3(state, blocks) };
+        }
+    }
     sha256_block_data_order_nohw(state, blocks);
 }
