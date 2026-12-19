@@ -4,12 +4,14 @@
 //! CT's production pieces are MultiLogCTVerifier and components/certificate_transparency's ChromeCTPolicyEnforcer
 //! over Chrome's built-in log list (services/cert_verifier's update_ct_log_list).
 //!
-//! Named residual. Not covered: the component CRLSet's parse. Next diff: design step 7, named at its own site.
-//! Absence shows as a chain a component CRLSet revokes verified where Chrome refuses it.
+//! Named residual. Not covered: a component CRLSet's delivery, named in crl_set.rs. Next diff: design step 7, named
+//! at its own site. Absence shows as a chain a component CRLSet revokes verified where Chrome refuses it.
 
 pub mod asn1_util;
 pub mod cert_status_flags;
 pub mod cert_verify_proc;
+#[rustfmt::skip]
+pub mod cert_verify_proc_blocklist_inc;
 pub mod cert_verify_proc_builtin;
 #[cfg(test)]
 mod cert_verify_proc_builtin_unittest;
@@ -24,6 +26,8 @@ pub mod chrome_root_store_inc;
 #[rustfmt::skip]
 pub mod chrome_root_store_test_data_inc;
 pub mod crl_set;
+#[cfg(test)]
+mod crl_set_unittest;
 pub mod ct_log_verifier;
 #[cfg(test)]
 mod ct_log_verifier_unittest;

@@ -1,4 +1,5 @@
-//! The network process's stack, one module per Chromium //net directory, and quiche/ mirroring quiche's tree.
+//! The network process's stack, one module per Chromium //net directory, quiche/ mirroring quiche's tree, and
+//! third_party/ for what Chrome links from its own third_party tree.
 //! Each component is a state machine over byte buffers, ported from the Chromium, BoringSSL or quiche component
 //! it is named after at the revisions Chrome 155.0.8059.84 pins (BoringSSL
 //! b780f192ce515ed8ed358f6c0947bd7acce438b9, quiche 0b2bc13f4fdad122a0ffc163b182a9b0f9cfdfbd). The network

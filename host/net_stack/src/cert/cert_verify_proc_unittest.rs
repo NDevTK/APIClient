@@ -1,23 +1,33 @@
 //! net/cert/cert_verify_proc_unittest.cc at 155.0.8059.84: the cases over CertVerifyProc::Verify that need no
 //! platform verifier, run on MockCertVerifyProc as Chrome runs them, where base::Time::Now() reads NOW.
-//! CertVerifyProcInternalTest's cases run CertVerifyProcBuiltin, whose own suite they overlap; the ones this
-//! file adds for Verify's checks are named after Chrome's (NameConstraintsOk and NameConstraintsFailure call
+//! CertVerifyProcInternalTest's cases run CertVerifyProcBuiltin, whose own suite they overlap; this file has its
+//! CRLSet cases, over net/data's CRLSet files, and the ones it adds for Verify's checks are named after Chrome's (NameConstraintsOk and NameConstraintsFailure call
 //! HasNameConstraintsViolation with kDomainsTest's key hash, since name_constrained_key.pem is an RSA key the
 //! builder cannot sign with) or are this port's own, stated at each.
 //!
 //! rsa_768_self_signed.pem and rsa_1024_self_signed.pem are `openssl req -x509 -key rsa-<n>-1.key -subj
 //! /CN=www.example.com -addext subjectAltName=DNS:www.example.com -days 30 -sha256` over net/data's keys.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::asn1_util::extract_spki_from_der_cert;
 use super::cert_status_flags::*;
+use super::cert_verify_proc::InstanceParams;
 use super::cert_verify_proc::{
     CertVerifyProc, VerifyFlags, has_name_constraints_violation, has_too_long_validity,
 };
+use super::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use super::cert_verify_result::CertVerifyResult;
 use super::crl_set::CrlSet;
+use super::ct_policy_enforcer::DefaultCtPolicyEnforcer;
+use super::do_nothing_ct_verifier::DoNothingCtVerifier;
+use super::ev_root_ca_metadata::EvRootCaMetadata;
+use super::internal::platform_trust_store::PlatformTrustStore;
+use super::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
+use super::internal::trust_store_chrome::TrustStoreChrome;
 use super::x509_certificate::{PublicKeyType, X509Certificate};
+use super::x509_util::parse_all_valid_certs;
 use crate::base::net_errors::*;
 use crate::base::time::{Time, TimeDelta};
 use crate::crypto::fipsmodule::sha::sha256::sha256;
@@ -50,7 +60,7 @@ impl MockCertVerifyProc {
 
     fn with_error(result: CertVerifyResult, error: NetError) -> Self {
         Self {
-            crl_set: CrlSet::empty_crl_set_for_testing(),
+            crl_set: CrlSet::builtin_crl_set(),
             result,
             error,
         }
@@ -656,37 +666,235 @@ fn weak_rsa_key() {
     );
 }
 
-/// BlockedInterceptionByRoot and DetectsInterceptionByRoot over MockCertVerifyProc, with the CRLSet holding
-/// the root's key as crlset_known_interception_by_root.raw holds it (the CRLSet parse is not built): a revoked
-/// chain is BLOCKED, an otherwise valid one only DETECTED.
-#[test]
-fn interception_by_root() {
-    let (leaf, _intermediate, root) = CertBuilder::create_simple_chain3(NOW);
-    let chain = leaf.get_x509_certificate_full_chain();
-    let crl_set = CrlSet::known_interception_for_testing(&[spki_hash(&root.get_cert_buffer())]);
-
-    let detected = MockCertVerifyProc {
-        crl_set: crl_set.clone(),
-        result: CertVerifyResult::default(),
-        error: OK,
-    };
-    let (error, result) = detected.verify(&chain, "www.example.com", b"");
-    assert_eq!(error, OK);
-    assert_eq!(result.cert_status, CERT_STATUS_KNOWN_INTERCEPTION_DETECTED);
-
-    let blocked = MockCertVerifyProc {
+/// CertVerifyProcInternalTest as Chrome runs it for CERT_VERIFY_PROC_BUILTIN_CHROME_ROOTS:
+/// CertVerifyProcBuiltin over the Chrome-only system trust store, with no CT, verifying at NOW. A ScopedTestRoot
+/// is given as one of InstanceParams' additional trust anchors, which the builtin verifier trusts alike.
+fn internal_verify(
+    crl_set: CrlSet,
+    test_roots: &[&Arc<X509Certificate>],
+    cert: &Arc<X509Certificate>,
+) -> (NetError, CertVerifyResult) {
+    let anchors: Vec<Arc<[u8]>> = test_roots.iter().map(|r| r.cert_buffer().clone()).collect();
+    let verify_proc = CertVerifyProcBuiltin::new(
         crl_set,
-        result: CertVerifyResult {
-            cert_status: CERT_STATUS_REVOKED,
-            public_key_hashes: chain.cert_buffers().iter().map(|b| spki_hash(b)).collect(),
-            ..CertVerifyResult::default()
+        Box::new(DoNothingCtVerifier),
+        Rc::new(DefaultCtPolicyEnforcer),
+        create_ssl_system_trust_store_chrome_root(
+            TrustStoreChrome::new(),
+            PlatformTrustStore::empty(),
+        ),
+        &InstanceParams {
+            additional_trust_anchors: parse_all_valid_certs(&anchors),
+            ..InstanceParams::default()
         },
-        error: ERR_CERT_REVOKED,
-    };
-    let (error, result) = blocked.verify(&chain, "www.example.com", b"");
-    assert_eq!(error, ERR_CERT_KNOWN_INTERCEPTION_BLOCKED);
-    assert_eq!(
-        result.cert_status,
-        CERT_STATUS_REVOKED | CERT_STATUS_KNOWN_INTERCEPTION_BLOCKED
+        EvRootCaMetadata::compiled(),
     );
+    let mut verify_result = CertVerifyResult::default();
+    let error = verify_proc.verify(
+        cert,
+        "127.0.0.1",
+        b"",
+        b"",
+        0,
+        NOW,
+        None,
+        &mut verify_result,
+    );
+    (error, verify_result)
+}
+
+/// A CRLSet file of net/data/ssl/certificates, parsed.
+fn crl_set_from_file(name: &str) -> CrlSet {
+    let path = format!(
+        "{}/src/cert/testdata/certificates/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    CrlSet::parse(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).expect(name)
+}
+
+/// CRLSet: revocation by the leaf's SPKI, then by the serial of a certificate directly under the root.
+#[test]
+fn crl_set() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let cert = chain_from_file("certificates/ok_cert.pem");
+    let (error, result) = internal_verify(CrlSet::builtin_crl_set(), &[&root], &cert);
+    assert_eq!(error, OK);
+    assert_eq!(result.cert_status, 0);
+    for file in ["crlset_by_leaf_spki.raw", "crlset_by_root_serial.raw"] {
+        let (error, _) = internal_verify(crl_set_from_file(file), &[&root], &cert);
+        assert_eq!(error, ERR_CERT_REVOKED, "{file}");
+    }
+}
+
+/// CRLSetLeafSerial: revocation by the serial of a certificate not under the root.
+#[test]
+fn crl_set_leaf_serial() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let leaf = chain_from_file("certificates/ok_cert_by_intermediate.pem");
+    assert_eq!(leaf.intermediate_buffers().len(), 1);
+    assert_eq!(
+        internal_verify(CrlSet::builtin_crl_set(), &[&root], &leaf).0,
+        OK
+    );
+    let (error, _) = internal_verify(
+        crl_set_from_file("crlset_by_intermediate_serial.raw"),
+        &[&root],
+        &leaf,
+    );
+    assert_eq!(error, ERR_CERT_REVOKED);
+}
+
+/// CRLSetRootReturnsChain: revoking the root still returns the whole chain.
+#[test]
+fn crl_set_root_returns_chain() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let leaf = chain_from_file("certificates/ok_cert_by_intermediate.pem");
+    assert_eq!(
+        internal_verify(CrlSet::builtin_crl_set(), &[&root], &leaf).0,
+        OK
+    );
+    let (error, result) = internal_verify(
+        crl_set_from_file("crlset_by_root_spki.raw"),
+        &[&root],
+        &leaf,
+    );
+    assert_eq!(error, ERR_CERT_REVOKED);
+    assert_eq!(result.public_key_hashes.len(), 3);
+    assert_eq!(
+        result
+            .verified_cert
+            .expect("a chain")
+            .intermediate_buffers()
+            .len(),
+        2
+    );
+}
+
+/// CRLSetRevokedBySubject: the leaf's subject and the root's subject revoke, and a limited subject passes with
+/// its own SPKI.
+#[test]
+fn crl_set_revoked_by_subject() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let leaf = chain_from_file("certificates/ok_cert.pem");
+    assert_eq!(
+        internal_verify(CrlSet::empty_crl_set_for_testing(), &[&root], &leaf).0,
+        OK
+    );
+    for (file, expected) in [
+        ("crlset_by_leaf_subject_no_spki.raw", ERR_CERT_REVOKED),
+        ("crlset_by_root_subject_no_spki.raw", ERR_CERT_REVOKED),
+        ("crlset_by_root_subject.raw", OK),
+    ] {
+        assert_eq!(
+            internal_verify(crl_set_from_file(file), &[&root], &leaf).0,
+            expected,
+            "{file}"
+        );
+    }
+}
+
+/// BlockedInterceptionByRoot and BlockedInterceptionByIntermediate: a CRLSet blocking a chain member as an
+/// interception key blocks the chain; the builtin set does not, nor does the blocking set block another chain
+/// from the same root.
+#[test]
+fn blocked_interception() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let cert = chain_from_file("certificates/ok_cert_by_intermediate.pem");
+    let (error, result) = internal_verify(CrlSet::builtin_crl_set(), &[&root], &cert);
+    assert_eq!((error, result.cert_status), (OK, 0));
+    for file in [
+        "crlset_blocked_interception_by_root.raw",
+        "crlset_blocked_interception_by_intermediate.raw",
+    ] {
+        let (error, result) = internal_verify(crl_set_from_file(file), &[&root], &cert);
+        assert_eq!(error, ERR_CERT_KNOWN_INTERCEPTION_BLOCKED, "{file}");
+        assert_ne!(
+            result.cert_status & CERT_STATUS_KNOWN_INTERCEPTION_BLOCKED,
+            0,
+            "{file}"
+        );
+    }
+    let second_cert = chain_from_file("certificates/ok_cert.pem");
+    let (error, result) = internal_verify(
+        crl_set_from_file("crlset_blocked_interception_by_intermediate.raw"),
+        &[&root],
+        &second_cert,
+    );
+    assert_eq!((error, result.cert_status), (OK, 0));
+}
+
+/// DetectsInterceptionByRoot: a known interception root that is not blocked is flagged.
+#[test]
+fn detects_interception_by_root() {
+    let root = chain_from_file("certificates/root_ca_cert.pem");
+    let cert = chain_from_file("certificates/ok_cert_by_intermediate.pem");
+    let (error, result) = internal_verify(CrlSet::builtin_crl_set(), &[&root], &cert);
+    assert_eq!((error, result.cert_status), (OK, 0));
+    let (error, result) = internal_verify(
+        crl_set_from_file("crlset_known_interception_by_root.raw"),
+        &[&root],
+        &cert,
+    );
+    assert_eq!(error, OK);
+    assert_ne!(
+        result.cert_status & CERT_STATUS_KNOWN_INTERCEPTION_DETECTED,
+        0
+    );
+}
+
+/// CRLSetDuringPathBuilding: with roots D and E and three paths to leaf A, each CRLSet leaves the path that
+/// avoids what it revokes, or none.
+///   1. A(B) -> B(C) -> C(D) -> D(D)
+///   2. A(B) -> B(C) -> C(E) -> E(E)
+///   3. A(B) -> B(F) -> F(E) -> E(E)
+#[test]
+fn crl_set_during_path_building() {
+    let load = |name: &str| chain_from_file(&format!("certificates/multi-root-{name}.pem"));
+    let (a_by_b, b_by_c, c_by_d, d_by_d) = (
+        load("A-by-B"),
+        load("B-by-C"),
+        load("C-by-D"),
+        load("D-by-D"),
+    );
+    let (c_by_e, e_by_e, b_by_f, f_by_e) = (
+        load("C-by-E"),
+        load("E-by-E"),
+        load("B-by-F"),
+        load("F-by-E"),
+    );
+    // Every path's certificates are sent, so no path needs AIA.
+    let cert = X509Certificate::create_from_buffer(
+        a_by_b.cert_buffer().clone(),
+        [&b_by_c, &c_by_d, &c_by_e, &b_by_f, &f_by_e]
+            .iter()
+            .map(|c| c.cert_buffer().clone())
+            .collect(),
+    )
+    .expect("the chain parses");
+    for (file, expect_valid, expected_intermediate) in [
+        ("multi-root-crlset-D-and-E.raw", false, None),
+        ("multi-root-crlset-E.raw", true, Some(&c_by_d)),
+        ("multi-root-crlset-CD-and-FE.raw", true, Some(&c_by_e)),
+        ("multi-root-crlset-C.raw", true, Some(&f_by_e)),
+        ("multi-root-crlset-unrelated.raw", true, None),
+    ] {
+        let (error, result) = internal_verify(crl_set_from_file(file), &[&d_by_d, &e_by_e], &cert);
+        if !expect_valid {
+            assert_ne!(error, OK, "{file}");
+            assert_ne!(result.cert_status, 0, "{file}");
+            continue;
+        }
+        assert_eq!((error, result.cert_status), (OK, 0), "{file}");
+        let verified = result.verified_cert.expect("a verified chain");
+        let Some(expected_intermediate) = expected_intermediate else {
+            continue;
+        };
+        let verified_intermediates = verified.intermediate_buffers();
+        assert_eq!(verified_intermediates.len(), 3, "{file}");
+        assert_eq!(
+            &verified_intermediates[1],
+            expected_intermediate.cert_buffer(),
+            "{file}"
+        );
+    }
 }

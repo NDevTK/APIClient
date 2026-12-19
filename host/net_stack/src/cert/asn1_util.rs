@@ -21,14 +21,24 @@ fn seek_to_issuer(input: &[u8]) -> Option<Parser<'_>> {
         .then_some(tbs_certificate)
 }
 
-/// SeekToSPKI: the TBSCertificate's parser positioned at the subjectPublicKeyInfo, past issuer, validity and
-/// subject.
-fn seek_to_spki(input: &[u8]) -> Option<Parser<'_>> {
+/// SeekToSubject: the TBSCertificate's parser positioned at the subject, past issuer and validity.
+fn seek_to_subject(input: &[u8]) -> Option<Parser<'_>> {
     let mut tbs_certificate = seek_to_issuer(input)?;
-    (tbs_certificate.skip_tag(CBS_ASN1_SEQUENCE)
-        && tbs_certificate.skip_tag(CBS_ASN1_SEQUENCE)
-        && tbs_certificate.skip_tag(CBS_ASN1_SEQUENCE))
-    .then_some(tbs_certificate)
+    (tbs_certificate.skip_tag(CBS_ASN1_SEQUENCE) && tbs_certificate.skip_tag(CBS_ASN1_SEQUENCE))
+        .then_some(tbs_certificate)
+}
+
+/// SeekToSPKI: the TBSCertificate's parser positioned at the subjectPublicKeyInfo, past the subject.
+fn seek_to_spki(input: &[u8]) -> Option<Parser<'_>> {
+    let mut tbs_certificate = seek_to_subject(input)?;
+    tbs_certificate
+        .skip_tag(CBS_ASN1_SEQUENCE)
+        .then_some(tbs_certificate)
+}
+
+/// ExtractSubjectFromDERCert: the element where the subject is, whatever its tag.
+pub fn extract_subject_from_der_cert(cert: &[u8]) -> Option<&[u8]> {
+    seek_to_subject(cert)?.read_raw_tlv()
 }
 
 /// ExtractSPKIFromDERCert: the element where the subjectPublicKeyInfo is, whatever its tag.

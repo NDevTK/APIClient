@@ -271,7 +271,7 @@ fn context(root: &[u8]) -> SslClientContext {
             aes_hardware: has_aes_hardware(),
         },
         cert_verifier: Rc::new(CertVerifyProcBuiltin::new(
-            CrlSet::empty_crl_set_for_testing(),
+            CrlSet::builtin_crl_set(),
             Box::new(MultiLogCtVerifier::new(&ct_logs)),
             Rc::new(ct_policy_enforcer),
             create_ssl_system_trust_store_chrome_root(

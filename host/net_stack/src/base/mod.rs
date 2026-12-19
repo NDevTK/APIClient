@@ -1,5 +1,6 @@
 //! Chromium //net/base and the //base pieces the stack shares.
 
+pub mod base64;
 pub mod chunked_upload_data_stream;
 pub mod elements_upload_data_stream;
 pub mod features;
@@ -7,6 +8,7 @@ pub mod host_port_pair;
 pub mod io_buffer;
 pub mod ip_address;
 pub mod ip_endpoint;
+pub mod json;
 pub mod lru_cache;
 pub mod net_errors;
 pub mod network_anonymization_key;
@@ -26,6 +28,7 @@ pub mod upload_data_stream;
 pub mod upload_progress;
 pub mod url_util;
 pub mod utf_string_conversion_utils;
+pub mod values;
 pub mod version;
 pub mod version_info;
 
