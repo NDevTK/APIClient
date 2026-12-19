@@ -1201,14 +1201,14 @@ static JSValue headers_read_unknown_name(JSContext *ctx, JSValueConst pairs, JSV
     return out;
 }
 
+/* §5.1's get, has and getSetCookie. append, set and delete are js_headers_write_step's. */
 static JSValue js_headers_member(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     const HeadersObj *h = headers_of(ctx, this_val);
-    JSValue value = JS_UNDEFINED, r = JS_UNDEFINED;
+    JSValue r;
     const char *name;
     size_t name_len = 0;
     char *lower;
-    int allow = 1;
 
     if (!h)
         return JS_EXCEPTION;
@@ -1233,24 +1233,47 @@ static JSValue js_headers_member(JSContext *ctx, JSValueConst this_val, int argc
         }
         return arr;
     }
+    DCHECK(magic == HDR_GET || magic == HDR_HAS, "a Headers member was declared with a magic this body does not answer");
     DCHECK(argc >= 1, "a Headers member was declared with fewer arguments than its IDL lists");
-    if (concolic_is(argv[0]) && (magic == HDR_GET || magic == HDR_HAS))
+    if (concolic_is(argv[0]))
         return headers_read_unknown_name(ctx, h->pairs, argv[0], magic);
-    /* Named residual. Not covered: an unknown `name` at append, set and delete, where the coercion below ends
-       the flow (a `const char *` cannot carry an unknown, and its display shape is no token, so projecting it
-       would let the solver's spelling decide step 1's TypeError). Next diff builds: a pair whose name is the
-       unknown, with set and delete matching the entry that names that source. Absence shows as a flow that
-       writes a header whose name it computed ending at this coercion. */
     name = JS_ToCStringLen(ctx, &name_len, argv[0]);
     if (!name) return JS_EXCEPTION;
-    /* §5.1 validate step 1 runs for every member: `headers.get({})` reads a name of "[object Object]", which
-       is no token, and the spec makes that a TypeError rather than a miss. */
-    if (magic == HDR_APPEND || magic == HDR_SET) {
-        value = header_stored_value(ctx, name, name_len, argv[1], false);
-        if (JS_IsException(value)) { JS_FreeCString(ctx, name); return JS_EXCEPTION; }
-    } else if (header_check(ctx, name, name_len, NULL, 0, NULL) < 0) {
+    /* §5.1 get and has step 1: `headers.get({})` reads a name of "[object Object]", which is no header name, and
+       the spec makes that a TypeError rather than a miss. */
+    if (header_check(ctx, name, name_len, NULL, 0, NULL) < 0) {
         JS_FreeCString(ctx, name);
         return JS_EXCEPTION;
+    }
+    lower = header_lower(name);
+    if (magic == HDR_HAS) {
+        r = JS_NewBool(ctx, pairs_contains(ctx, h->pairs, lower));
+    } else {
+        r = pairs_get_value(ctx, h->pairs, lower);
+        if (JS_IsUninitialized(r)) r = JS_NULL;   /* §5.1: absent is null, not "" */
+    }
+    free(lower);
+    JS_FreeCString(ctx, name);
+    return r;
+}
+
+/* §5.1 append (its "append a header"), set and delete over the header name `name`: its bytes, or an unknown's
+   display shape once a fork decided validate step 1's name half, which `name_decided` says. `value_arg` is the
+   member's second argument (unused by delete). 0, or -1 with the TypeError live. */
+static int headers_write(JSContext *ctx, const HeadersObj *h, int magic, const char *name, size_t name_len,
+                         JSValueConst value_arg, bool name_decided)
+{
+    JSValue value = JS_UNDEFINED;
+    char *lower;
+    int allow = 1;
+
+    /* validate step 1 runs for every member: `headers.delete({})` names "[object Object]", which is no token,
+       and the spec makes that a TypeError rather than a miss. */
+    if (magic == HDR_APPEND || magic == HDR_SET) {
+        value = header_stored_value(ctx, name, name_len, value_arg, name_decided);
+        if (JS_IsException(value)) return -1;
+    } else if (!name_decided && header_check(ctx, name, name_len, NULL, 0, NULL) < 0) {
+        return -1;
     }
     lower = header_lower(name);
     switch (magic) {
@@ -1272,10 +1295,11 @@ static JSValue js_headers_member(JSContext *ctx, JSValueConst this_val, int argc
         }
         break;
     }
-    case HDR_DELETE:
+    default:
         /* §5.1 delete steps 1-5. Step 1 validates with the dummy value ``, which is why the method-override
            names are deletable; step 2 lets a privileged no-CORS name through, since §2.2.2's note says such
            headers "will be removed if the request is modified by unprivileged APIs". */
+        DCHECK(magic == HDR_DELETE, "a Headers write was declared with a magic this component does not answer");
         allow = headers_guard_allows(ctx, h->guard, name, "");
         if (allow > 0 && h->guard == HEADERS_GUARD_REQUEST_NO_CORS &&
             !header_is_no_cors_safelisted_name(lower) && !header_is_privileged_no_cors(lower))
@@ -1284,19 +1308,10 @@ static JSValue js_headers_member(JSContext *ctx, JSValueConst this_val, int argc
             pairs_delete(ctx, h->pairs, lower);
             if (h->guard == HEADERS_GUARD_REQUEST_NO_CORS) pairs_remove_privileged_no_cors(ctx, h->pairs);
         }
-        break;
-    case HDR_HAS:
-        r = JS_NewBool(ctx, pairs_contains(ctx, h->pairs, lower));
-        break;
-    default:
-        DCHECK(magic == HDR_GET, "a Headers member was declared with a magic this component does not answer");
-        r = pairs_get_value(ctx, h->pairs, lower);
-        if (JS_IsUninitialized(r)) r = JS_NULL;   /* §5.1: absent is null, not "" */
     }
     free(lower);
-    JS_FreeCString(ctx, name);
     JS_FreeValue(ctx, value);
-    return allow < 0 ? JS_EXCEPTION : r;
+    return allow < 0 ? -1 : 0;
 }
 
 /* ---- iteration: §5.1's `iterable<ByteString, ByteString>` ------------------------------------------------ */
@@ -1670,6 +1685,68 @@ int headers_fill_run(JSContext *ctx, JSStepHdr *h, HeadersFill *f, JSValueConst 
     }
 }
 
+/* ---- append, set and delete ---------------------------------------------------------------------------- */
+
+#define HDR_WRITE_STAGES(X) \
+    X(HDR_WRITE_NAME, "Fetch §5.1 Headers class, validate a header step 1 (name is a header name), then the member's " \
+                      "remaining steps")
+enum { IDL_STEP_STAGE_BASE(HDR_WRITE_STAGES) HDR_WRITE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const HDR_WRITE_STEPS[] = { HDR_WRITE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void js_headers_write_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
+
+/* §5.1 append, set and delete (the magic says which). Web IDL places an unknown ByteString name as itself, and
+   validate step 1's name half over it has both completions, so it forks, the real one being the header-name test
+   on the name's example; the arm that passes writes under the name's display shape, as the fill does. The fork's
+   operand is the converted argument, which the hosting machine's state carries. */
+static int js_headers_write_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
+                                 JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    int magic = idl_step_magic(hdr), r;
+    const HeadersObj *h;
+    const char *name;
+    size_t name_len = 0;
+    bool name_decided = false;
+
+    (void)state; (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
+    *presult = JS_UNDEFINED;
+    STEP_DISPATCH(HDR_WRITE_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+    STEP_ARM(HDR_WRITE_NAME);
+    DCHECK(argc >= (magic == HDR_DELETE ? 1 : 2), "a Headers write reached its body with fewer arguments than its "
+                                                  "IDL lists");
+    h = headers_of(ctx, hdr->this_val);
+    if (!h) return JS_STEP_ABRUPT;
+    if (concolic_is(argv[0])) {
+        int arm = 0;
+
+        r = step_fork_run(ctx, hdr, argv[0], HDR_NAME_OP, 2,
+                          headers_example_real(ctx, argv[0], header_name_is_valid), &arm);
+        if (r) return r;
+        DCHECKF(arm == 0 || arm == 1, "a Headers write's header-name fork answered completion %d", arm);
+        if (arm == 1) {
+            JS_ThrowTypeError(ctx, "invalid header name");
+            return JS_STEP_ABRUPT;
+        }
+        name_decided = true;
+        name = concolic_name_cstr(ctx, argv[0]);
+        name_len = name ? strlen(name) : 0;
+    } else {
+        name = JS_ToCStringLen(ctx, &name_len, argv[0]);
+    }
+    if (!name) return JS_STEP_ABRUPT;
+    r = headers_write(ctx, h, magic, name, name_len, magic == HDR_DELETE ? JS_UNDEFINED : argv[1], name_decided);
+    JS_FreeCString(ctx, name);
+    return r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const IdlStepDecl js_headers_write_decl = {
+    js_headers_write_step, 0, js_headers_write_visit, NULL,
+    "Fetch §5.1 Headers class append(name, value), set(name, value) and delete(name)", HDR_WRITE_STEPS,
+    /* `catches_abrupt` = 0: a request whose throw the body sees is never issued here. */
+    0
+};
+
 /* ---- the constructor ------------------------------------------------------------------------------------ */
 
 /* WHERE THIS MACHINE RESTS. §5.1's constructor is two steps, and they split exactly where the page's code
@@ -1752,9 +1829,9 @@ void headers_init(JSContext *ctx)
     g_headers_rt = rt;
     JS_NewClassID(rt, &g_headers_class);
     JS_NewClass(rt, g_headers_class, &def);
-    g_id[HDR_APPEND]       = idl_method_id(ctx, TWO_BYTESTR, 2, js_headers_member, HDR_APPEND);
-    g_id[HDR_SET]          = idl_method_id(ctx, TWO_BYTESTR, 2, js_headers_member, HDR_SET);
-    g_id[HDR_DELETE]       = idl_method_id(ctx, TWO_BYTESTR, 1, js_headers_member, HDR_DELETE);
+    g_id[HDR_APPEND]       = idl_method_id_step(ctx, TWO_BYTESTR, 2, NULL, 0, &js_headers_write_decl, HDR_APPEND);
+    g_id[HDR_SET]          = idl_method_id_step(ctx, TWO_BYTESTR, 2, NULL, 0, &js_headers_write_decl, HDR_SET);
+    g_id[HDR_DELETE]       = idl_method_id_step(ctx, TWO_BYTESTR, 1, NULL, 0, &js_headers_write_decl, HDR_DELETE);
     g_id[HDR_GET]          = idl_method_id(ctx, TWO_BYTESTR, 1, js_headers_member, HDR_GET);
     g_id[HDR_HAS]          = idl_method_id(ctx, TWO_BYTESTR, 1, js_headers_member, HDR_HAS);
     g_id[HDR_GETSETCOOKIE] = idl_method_id(ctx, TWO_BYTESTR, 0, js_headers_member, HDR_GETSETCOOKIE);

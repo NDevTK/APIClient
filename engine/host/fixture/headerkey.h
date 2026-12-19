@@ -4,8 +4,9 @@
    key to ByteString (§3.2.11 step 2 throws for an element above 255) and §5.1's append validates it as a header
    name (validate a header step 1 throws a TypeError), so `new Headers(rec)` either builds one header
    (hk-built?n=1) or throws a TypeError (hk-threw), and `fetch` with the same record either sends (hk-sent) or
-   rejects (hk-refused). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
-   TF_CANVAS_INK, which test_forced.c defines before including it. */
+   rejects (hk-refused). The same unknown named to §5.1's append, set and delete forks validate step 1 the same
+   way (hk-member). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK,
+   which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_HEADERKEY_H
 #define ENGINE_HOST_FIXTURE_HEADERKEY_H
 #ifndef TF_CANVAS_INK
@@ -26,6 +27,13 @@ static const char HTML_HEADERKEY[] =
     "fetch('/api/hk-sent', { headers: rec }).then(function () {}, function (e) {"
     "  fetch('/api/hk-refused?e=' + e.name);"
     "});"
+    "var hkn = location.hash.slice(1), hkm = new Headers();"
+    "try {"
+    "  hkm.append(hkn, 'v'); hkm.set(hkn, 'w'); hkm.delete(hkn);"
+    "  fetch('/api/hk-member?r=ok');"
+    "} catch (e) {"
+    "  fetch('/api/hk-member?r=' + e.name);"
+    "}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
