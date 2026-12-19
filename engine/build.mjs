@@ -772,9 +772,11 @@ function recordedDeps(tc, src) {
 
 /* Both entries are compiled every time, because both are LINKED every time. */
 const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ...SMOKE_UNITS, ENTRY_ABI, ENTRY_ENGINE_PROCESS]);
-/* The reach program (`node engine/build.mjs native reach`): SanitizerCoverage's per-function entry flag with
-   its PC table, whose runtime is the recorder. `func` places a flag at each function that survives inlining;
-   engine/reach_table.mjs credits an inlined function to the functions DWARF says it was inlined into. */
+/* The reach program (`node engine/build.mjs native reach`): the dev program with SanitizerCoverage's per-function
+   entry flag and its PC table, whose runtime is the recorder. `func` places a flag at each function that survives
+   inlining; engine/reach_table.mjs credits an inlined function to the functions DWARF says it was inlined into.
+   It is a program of its own, not the dev program instrumented: every instrumented entry tests and sets its flag,
+   which retires no opcode but costs each run CPU time, so only the runs that record reach pay it. */
 const REACH_RECORDER = join(HOST, "reach_recorder.c");
 const REACH_COVERAGE_FLAGS = ["-fsanitize-coverage=func,inline-bool-flag,pc-table"];
 /* The reach link's own inputs: a build ID the recorder writes into each row file, and a section script that
