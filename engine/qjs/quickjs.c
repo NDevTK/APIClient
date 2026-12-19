@@ -25004,10 +25004,14 @@ static JSObject *tramp_exotic_accessor(JSContext *ctx, const JSPropertyDescripto
      Re-running that prefix repeats host acts (page code, violation reports), so a fork COPIES them and the
      re-execution skips it.
    - `parse` is the parse in flight (JSProgCompile), a cache over `text`: a fork SHEDS it and the sibling parses
-     again from `text`. */
+     again from `text`.
+   - `rested` says the parse rested on a rest the scheduler took: the opcode's re-execution continues the dispatch
+     that first ran it, which counted it, so the frame's resume enters the opcode past DISPATCH (`restart:`). A
+     fork copies it, so an arm's resume is not counted either. */
 typedef struct JSEvalHold {
     JSValue operand, text;   /* owned */
     bool checked;
+    bool rested;
     JSProgCompile *parse;
 } JSEvalHold;
 
@@ -25023,6 +25027,7 @@ static JSEvalHold *js_eval_hold_clone(JSContext *ctx, const JSEvalHold *eh)
     c->operand = js_dup(eh->operand);
     c->text = js_dup(eh->text);
     c->checked = eh->checked;
+    c->rested = eh->rested;
     return c;
 }
 
@@ -25134,8 +25139,10 @@ static int eval_direct_closure(JSContext *ctx, JSStackFrame *caller_sf, JSValueC
                "a direct eval's parse resumed with nothing parked, or in another realm than it began in");
         clo = js_eval_compile_continue(ctx, &pc->ec);
     }
-    if (JS_VALUE_GET_TAG(clo) == JS_TAG_UNINITIALIZED)
+    if (JS_VALUE_GET_TAG(clo) == JS_TAG_UNINITIALIZED) {
+        eh->rested = true;
         return 1;
+    }
     js_eval_hold_free(ctx->rt, caller_sf);
     if (unlikely(JS_IsException(clo)))
         return -1;
@@ -30318,6 +30325,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        call shape can forget, and `pc` is already exactly what it should say — the body's first byte on a fresh
        entry, the resume point on a coroutine resume, both of which are where the frame is about to execute. */
     sf->cur_pc = pc;
+    /* A direct eval whose parse rested resumes inside its opcode, past the dispatch that counted it when it first
+       ran (JSEvalHold.rested), so where the scheduler rested moves no work on the path. */
+    if (unlikely(sf->eval_hold != NULL) && sf->eval_hold->rested) {
+        sf->eval_hold->rested = false;
+        opcode = *pc++;
+        sf->cur_pc = pc;
+        if (opcode == OP_eval)
+            JUMP(case_OP_eval);
+        DCHECKF(opcode == OP_apply_eval, "a frame resumed over a rested direct eval at opcode %d, which is neither "
+                "OP_eval nor OP_apply_eval — the rest parks with pc at the eval opcode", opcode);
+        JUMP(case_OP_apply_eval);
+    }
     for(;;) {
 
         SWITCH(pc) {
@@ -42045,7 +42064,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
         eval_rest:
             /* A DIRECT EVAL'S PARSE RESTED. Its own poll asked the policy, so the park is owed here and not asked
-               again; `pc` names the eval opcode, which the resume re-executes over the hold on `sf`. */
+               again; `pc` names the eval opcode, which the resume enters past its dispatch over the hold on `sf`
+               (JSEvalHold.rested). */
             if (unlikely(gen_state == NULL || gen_state != g_flow_base_gen))
                 DFAIL("a direct eval's parse rested in an activation that is not the flow base — route its caller "
                       "onto the tramp chain, as the dispatch poll's own preempt requires");
@@ -42177,6 +42197,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue obj;
                 int scope_idx;
+                DCHECK(sf->eval_hold == NULL || !sf->eval_hold->rested,
+                       "a direct eval whose parse rested was dispatched again — its resume enters the opcode past "
+                       "DISPATCH (restart:), so a second dispatch would count the opcode twice");
                 TRAMP_ARGS_OWN();
                 ir.call_argc = get_u16(pc);
                 scope_idx = get_u16(pc + 2) - 1;
@@ -42205,7 +42228,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_generic_callee);
                     }
                     if (er > 0) {
-                        pc -= 5;   /* the opcode and its two u16 operands: the resume re-executes OP_eval */
+                        pc -= 5;   /* the opcode and its two u16 operands: the resume continues OP_eval */
                         JUMP(eval_rest);
                     }
                     if (unlikely(er < 0)) JUMP(exception);
@@ -42246,6 +42269,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t len;
                 JSValue *tab;
                 JSValue obj;
+                DCHECK(sf->eval_hold == NULL || !sf->eval_hold->rested,
+                       "a direct eval whose parse rested was dispatched again — its resume enters the opcode past "
+                       "DISPATCH (restart:), so a second dispatch would count the opcode twice");
                 TRAMP_ARGS_OWN();
 
                 scope_idx = get_u16(pc) - 1;
@@ -42302,7 +42328,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (er > 0) {
                         free_arg_list(ctx, tab, len);   /* rebuilt from the operand stack on the re-execution */
-                        pc -= 3;   /* the opcode and its u16 operand: the resume re-executes OP_apply_eval */
+                        pc -= 3;   /* the opcode and its u16 operand: the resume continues OP_apply_eval */
                         JUMP(eval_rest);
                     }
                     if (unlikely(er < 0)) { free_arg_list(ctx, tab, len); JUMP(exception); }

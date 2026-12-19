@@ -2958,6 +2958,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compileasyncrest.h"
 #include "fixture/compilelookstrrest.h"
 #include "fixture/compiletplrest.h"
+#include "fixture/compiledirectrest.h"
 #include "fixture/jsonstrrest.h"
 #include "fixture/cqsheetrest.h"
 #include "fixture/decodecharge.h"
@@ -4073,6 +4074,7 @@ TF_DOCS[] = {
     { "compileasyncrest", HTML_COMPILEASYNCREST },
     { "compilelookstrrest", HTML_COMPILELOOKSTRREST },
     { "compiletplrest", HTML_COMPILETPLREST },
+    { "compiledirectrest", HTML_COMPILEDIRECTREST },
     { "jsonstrrest", HTML_JSONSTRREST },
     { "cqsheetrest", HTML_CQSHEETREST },
     { "decodecharge", HTML_DECODECHARGE },
@@ -18900,9 +18902,9 @@ TF_UNIT void probes_htmlbytesrest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the eight compile-rest documents (fixture/compilestrrest.h, compilererest.h, compilelabelrest.h,
-   compileparenrest.h, compilearrayrest.h, compileasyncrest.h, compilelookstrrest.h, compiletplrest.h): the
-   indirect eval's answer reached its record, and no turn of the
+/* The rows of the nine compile-rest documents (fixture/compilestrrest.h, compilererest.h, compilelabelrest.h,
+   compileparenrest.h, compilearrayrest.h, compileasyncrest.h, compilelookstrrest.h, compiletplrest.h,
+   compiledirectrest.h): the eval's answer reached its record, and no turn of the
    document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the compile rested
    inside the stint the document makes long. A row's key is its own document's record address, so each
    document selects one row. */
@@ -18932,6 +18934,9 @@ TF_UNIT void probes_compilerest(const char *js, Probe *tab, int *n) {
         { "compile-template-rest", "/api/cmp-tpl", "n", "900002-200002",
           "a turn held the thread for a quantum or more between two offers: the compile of template parts of "
           "300,000 and 200,000 characters scanned a part's raw text or cooked value with no suspend point offered" },
+        { "compile-direct-eval-rest", "/api/cmp-direct", "n", "100000-100000",
+          "a turn held the thread for a quantum or more between two offers: the parse of a direct eval's program "
+          "of 100,000 statements ran a stint that offered no suspend point" },
     };
     const char *at = strstr(js, "\"sliceOverrunGapWork\":");
     long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
