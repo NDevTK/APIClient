@@ -20,6 +20,9 @@ static void probes_restwalks(const char *js, Probe *tab, int *n) {
         { "sw", "30", "Chrome: a scrollWidth over a just-inserted subtree does not fold its generated boxes" },
         { "sr", "8x6@4_76", "Chrome: a just-inserted replaced flex item's rect is not its used main size moved" },
         { "gr", "0x0@0_89", "Chrome: a parse-time rect of a size-contained grid float is not as if empty" },
+        { "P", "1280x20@0_89", "Chrome: a broken inline box's block-level ::before and ::after are not stacked" },
+        { "Q", "4x2@0_109", "Chrome: an absolutely positioned box is not at its static position" },
+        { "qt", "20", "Chrome: an offsetTop over a just-inserted container is not the static position" },
     };
     const char *rw_why = NULL; int rw_tt = !!strstr(js, "\"/api/restwalks\"");
     unsigned i;
