@@ -335,7 +335,18 @@ function pick(range, opts) {
     const had = changed.get(key);
     if (had === undefined || rank < had.rank) changed.set(key, { rank, why });
   };
-  const outside = [];
+  const outside = [], unnamed = new Set();
+  /* The documents fixture/<base>.c (their rows) and fixture/<base>.h are the files of: the TF_DOCS member named
+     <base>, and every member whose source array the header defines at either end of the range. A row keyed on
+     a statement another document also makes runs for that one too, and only the sample tier can draw it. */
+  const fixtureFamily = (path) => {
+    const base = path.slice(FIXTURE_DIR.length).replace(/\.[ch]$/, ""), out = new Set(names.has(base) ? [base] : []);
+    for (const rev of [from, to]) {
+      const h = scanAt(rev, FIXTURE_DIR + base + ".h");
+      if (h !== null) for (const a of docArrays(h.text)) for (const n of byMacro.get(a.macro) || []) out.add(n);
+    }
+    return out;
+  };
   const includedBy = includers(to);
   const scans = new Map();
   const scanAt = (rev, path) => {
@@ -384,9 +395,17 @@ function pick(range, opts) {
       if (path === DOC_TABLE && side === "new")
         for (const d of docsAt) if (live.includes(d.line)) nameDoc(d.name, `its TF_DOCS entry changed`);
       let top = live;
+      /* A document's rows file names its documents and selects nothing by reach: every rows function runs in
+         every document's first probe pass, so each row holds all of them. */
+      if (path.startsWith(FIXTURE_DIR) && path.endsWith(".c")) {
+        const family = fixtureFamily(path);
+        for (const n of family) nameDoc(n, `its rows file ${path} changed (${side} line ${live[0]})`);
+        if (!family.size) unnamed.add(path);
+        continue;
+      }
       /* A fixture header holds documents' source arrays: a line inside one names that array's documents, and
-         a line outside them names every document of the header and is a top-level line as well, since its
-         macros also reach test_forced.c. */
+         a line outside them names every document of the header's family and is a top-level line as well, since
+         its macros also reach test_forced.c. */
       if (path.startsWith(FIXTURE_DIR)) {
         const arrays = docArrays(sc.text);
         top = live.filter((l) => {
@@ -394,7 +413,7 @@ function pick(range, opts) {
           if (a) for (const n of byMacro.get(a.macro) || []) nameDoc(n, `its source ${a.macro} changed (${path})`);
           return !a;
         });
-        if (top.length) for (const a of arrays) for (const n of byMacro.get(a.macro) || [])
+        if (top.length) for (const n of fixtureFamily(path))
           nameDoc(n, `its fixture header ${path} changed outside its source`);
       }
       const scope = path.endsWith(".h") ? [path, ...includedBy(path)] : [path];
@@ -469,7 +488,7 @@ function pick(range, opts) {
   return { from, to, seed, store: opts.store, builds,
            picked: docsAt.filter((d) => tier.has(d.name))
                          .map((d) => ({ doc: d.name, ...tier.get(d.name), row: rowOf(d.name) })),
-           changed: changedReport, unobserved, unreached, unmapped, outside };
+           changed: changedReport, unobserved, unreached, unmapped, outside, unnamed: [...unnamed].sort() };
 }
 
 /* A row's revision and its distance from <to>, as printed. */
@@ -493,6 +512,7 @@ function printPick(r) {
   for (const u of r.unreached) console.log(`unreached\t${u.file}:${u.name}\t(${u.why})`);
   if (r.unmapped.length) console.log(`unmapped\t${r.unmapped.length} document(s) with no row: ${r.unmapped.join(" ")}`);
   for (const f of r.outside) console.log(`outside\t${f}\tchanged, and no C source of the program`);
+  for (const f of r.unnamed) console.log(`unnamed\t${f}\ta rows file whose name and header name no document`);
   console.log(`docs ${r.picked.map((p) => p.doc).join(" ")}`);
 }
 
