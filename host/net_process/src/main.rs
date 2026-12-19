@@ -124,15 +124,14 @@ fn read_channel(
         .send(())
         .expect("the main thread waits for the reader");
     let inbox = Rc::new(RefCell::new(Inbox::default()));
-    let mut frames = apiclient_sandbox::frame::FrameReader::new(
-        Receiving {
-            chan,
-            inbox: inbox.clone(),
-        },
-        protocol::LEN_BYTES,
-        protocol::MAX_PAYLOAD as u64,
-    );
-    while let Some(payload) = frames.read_frame().expect("the zone's channel is readable") {
+    let mut messages = protocol::MessageReader::new(Receiving {
+        chan,
+        inbox: inbox.clone(),
+    });
+    while let Some(payload) = messages
+        .read_message()
+        .expect("the zone's channel is readable")
+    {
         let payload =
             payload.unwrap_or_else(|e| panic!("the zone sent a malformed frame: {}", e.0));
         let message = ToProcess::decode(&payload)

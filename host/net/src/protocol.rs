@@ -1,22 +1,33 @@
-//! The network process protocol, version 5: one frame per message over a pipe, a u32 little-endian payload
-//! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
-//! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
+//! The network process protocol, version 6: a message crosses a pipe as one or more frames, each a u32
+//! little-endian payload length and the payload, which is a byte saying whether another piece of the message
+//! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
+//! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
 //! answered by exactly one Reply or Error carrying its id; sends are answered as their transfers end, in any
 //! order, so several are out at once. While a send is out the process may ask a Connect for it, each answered
 //! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket), and it states once,
 //! before the answer, when every byte of the send's request is written (Written).
 //!
-//! Each side refuses a frame that does not decode to exactly one well-formed message. The process asserts on
+//! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
 //! process parses every server's bytes and may be compromised.
+
+use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 
-/// The largest payload either side writes or reads; a reply body above it is a network error.
+/// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
+/// as its pieces need.
 pub const MAX_PAYLOAD: usize = 1 << 30;
+
+/// The longest piece of a message one frame carries: the payload less its continuation byte.
+const MAX_PIECE: usize = MAX_PAYLOAD - 1;
+
+/// The continuation byte of a frame whose piece is a message's last, and of one another piece follows.
+const LAST: u8 = 0;
+const MORE: u8 = 1;
 
 /// A message from the zone to the network process.
 #[derive(Debug, PartialEq, Eq)]
@@ -99,16 +110,97 @@ impl Writer {
             self.bytes(&h.value);
         }
     }
-    /// The frame: the payload behind its length.
+    /// The message's frames.
     fn frame(self) -> Vec<u8> {
-        assert!(
-            self.0.len() <= MAX_PAYLOAD,
-            "a network process message of {} bytes is over the protocol's limit",
-            self.0.len()
-        );
-        let mut f = (self.0.len() as u32).to_le_bytes().to_vec();
-        f.extend(self.0);
-        f
+        frames_of(&self.0, MAX_PIECE)
+    }
+}
+
+/// `message` as frames whose pieces are at most `max_piece` bytes, each payload its continuation byte and its
+/// piece.
+fn frames_of(message: &[u8], max_piece: usize) -> Vec<u8> {
+    assert!(
+        (1..=MAX_PIECE).contains(&max_piece),
+        "a piece of {max_piece} bytes does not fit a frame of at most {MAX_PAYLOAD}"
+    );
+    let mut out =
+        Vec::with_capacity(message.len() + (message.len() / max_piece + 1) * (LEN_BYTES + 1));
+    let mut pieces = message.chunks(max_piece).peekable();
+    while let Some(piece) = pieces.next() {
+        let len = u32::try_from(piece.len() + 1)
+            .expect("a piece of at most MAX_PIECE bytes has a u32 length");
+        out.extend_from_slice(&len.to_le_bytes());
+        out.push(if pieces.peek().is_some() { MORE } else { LAST });
+        out.extend_from_slice(piece);
+    }
+    out
+}
+
+/// Joins the pieces of a message as their frames arrive.
+#[derive(Default)]
+pub struct Pieces {
+    /// The pieces of a message whose last has not arrived.
+    partial: Option<Vec<u8>>,
+}
+
+impl Pieces {
+    /// Takes one frame's payload: the whole message once its last piece arrived, or a refusal of a payload
+    /// with no continuation byte or another byte there.
+    pub fn piece(&mut self, payload: Vec<u8>) -> Result<Option<Vec<u8>>, BadFrame> {
+        let Some((&more, piece)) = payload.split_first() else {
+            return Err(BadFrame("a frame with no continuation byte".to_owned()));
+        };
+        let mut message = self.partial.take().unwrap_or_default();
+        message.extend_from_slice(piece);
+        match more {
+            LAST => Ok(Some(message)),
+            MORE => {
+                self.partial = Some(message);
+                Ok(None)
+            }
+            b => Err(BadFrame(format!("a continuation byte of {b}"))),
+        }
+    }
+
+    /// Whether the channel ends between messages, not inside one.
+    pub fn finish(&self) -> Result<(), BadFrame> {
+        match &self.partial {
+            None => Ok(()),
+            Some(m) => Err(BadFrame(format!(
+                "the channel ended {} bytes into a message whose last piece never came",
+                m.len()
+            ))),
+        }
+    }
+}
+
+/// Reads messages from bytes as they arrive: frames, joined into messages.
+pub struct MessageBuffer {
+    frames: FrameBuffer,
+    pieces: Pieces,
+}
+
+impl MessageBuffer {
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.frames.push(bytes);
+    }
+
+    /// The next whole message, a refusal of the framing, or None until more bytes arrive.
+    pub fn take(&mut self) -> Option<Result<Vec<u8>, BadFrame>> {
+        while let Some(frame) = self.frames.take() {
+            match frame.and_then(|payload| self.pieces.piece(payload)) {
+                Ok(None) => {}
+                Ok(Some(message)) => return Some(Ok(message)),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        None
+    }
+
+    /// Whether the bytes ended between messages.
+    pub fn finish(&self) -> Result<(), BadFrame> {
+        self.frames.finish()?;
+        self.pieces.finish()
     }
 }
 
@@ -400,21 +492,56 @@ impl FromProcess {
 /// The framing: a u32 length (apiclient_sandbox::frame).
 pub const LEN_BYTES: usize = 4;
 
-/// A reader of either side's frames, as they arrive or from a stream.
-pub fn frames() -> apiclient_sandbox::frame::FrameBuffer {
-    apiclient_sandbox::frame::FrameBuffer::new(LEN_BYTES, MAX_PAYLOAD as u64)
+/// Reads messages from a blocking stream: frames, joined into messages.
+pub struct MessageReader<R: std::io::Read> {
+    frames: FrameReader<R>,
+    pieces: Pieces,
+}
+
+impl<R: std::io::Read> MessageReader<R> {
+    pub fn new(r: R) -> Self {
+        MessageReader {
+            frames: FrameReader::new(r, LEN_BYTES, MAX_PAYLOAD as u64),
+            pieces: Pieces::default(),
+        }
+    }
+
+    /// The next whole message, a refusal of the framing (the stream ending inside a message among them), or
+    /// None at the stream's end between messages.
+    pub fn read_message(&mut self) -> std::io::Result<Option<Result<Vec<u8>, BadFrame>>> {
+        loop {
+            let Some(frame) = self.frames.read_frame()? else {
+                return Ok(self.pieces.finish().err().map(Err));
+            };
+            match frame.and_then(|payload| self.pieces.piece(payload)) {
+                Ok(None) => {}
+                Ok(Some(message)) => return Ok(Some(Ok(message))),
+                Err(e) => return Ok(Some(Err(e))),
+            }
+        }
+    }
+}
+
+/// A reader of either side's messages, as their bytes arrive.
+pub fn messages() -> MessageBuffer {
+    MessageBuffer {
+        frames: FrameBuffer::new(LEN_BYTES, MAX_PAYLOAD as u64),
+        pieces: Pieces::default(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The message a single frame carries.
     fn payload(frame: &[u8]) -> &[u8] {
         assert_eq!(
             u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize,
             frame.len() - 4
         );
-        &frame[4..]
+        assert_eq!(frame[4], LAST, "one frame holds the whole message");
+        &frame[5..]
     }
 
     #[test]
@@ -485,7 +612,7 @@ mod tests {
                 body: vec![],
             },
         };
-        let p = m.encode()[4..].to_vec();
+        let p = payload(&m.encode()).to_vec();
         for n in 0..p.len() {
             assert!(
                 FromProcess::decode(&p[..n]).is_err(),
@@ -502,8 +629,67 @@ mod tests {
         kind[6] = 0x99;
         assert!(FromProcess::decode(&kind).is_err());
         assert!(
-            ToProcess::decode(&m.encode()[4..]).is_err(),
+            ToProcess::decode(payload(&m.encode())).is_err(),
             "a process message decoded as a zone message"
         );
+    }
+
+    /// A Send whose message is cut into frames of 7-byte pieces arrives whole, from bytes split anywhere and
+    /// from a stream. Controls: the same frames less the last deliver nothing and end inside a message, and a
+    /// payload with no continuation byte, another byte there, or the version 5 framing is refused.
+    #[test]
+    fn a_message_longer_than_one_frame_crosses() {
+        let send = || ToProcess::Send {
+            id: 3,
+            partition: "https://example.com".into(),
+            request: Request {
+                method: "PUT".into(),
+                url: "https://example.com/upload".into(),
+                headers: vec![],
+                body: Some((0..=255).collect()),
+                priority_weight: 147,
+            },
+            proxy: None,
+            peer: "example.com:443".into(),
+        };
+        let message = payload(&send().encode()).to_vec();
+        let wire = frames_of(&message, 7);
+        assert_eq!(wire.len(), message.len() + message.len().div_ceil(7) * 5);
+        for split in [1, 3, 5, 6, 64, wire.len()] {
+            let mut b = messages();
+            let mut got = vec![];
+            for bytes in wire.chunks(split) {
+                b.push(bytes);
+                while let Some(whole) = b.take() {
+                    got.push(whole.expect("well framed"));
+                }
+            }
+            assert_eq!(
+                got,
+                std::slice::from_ref(&message),
+                "bytes split every {split}"
+            );
+            assert_eq!(b.finish(), Ok(()));
+            assert_eq!(ToProcess::decode(&got[0]), Ok(send()));
+        }
+        let mut r = MessageReader::new(&wire[..]);
+        assert_eq!(r.read_message().unwrap(), Some(Ok(message.clone())));
+        assert_eq!(r.read_message().unwrap(), None);
+
+        let last = wire.len() - (message.len() % 7 + 5);
+        let mut b = messages();
+        b.push(&wire[..last]);
+        assert_eq!(b.take(), None, "a message without its last piece");
+        assert!(b.finish().is_err());
+        let mut r = MessageReader::new(&wire[..last]);
+        assert!(matches!(r.read_message().unwrap(), Some(Err(_))));
+
+        let mut pieces = Pieces::default();
+        assert!(pieces.piece(vec![]).is_err());
+        assert!(pieces.piece(vec![2, 0]).is_err());
+        let v5 = [&(message.len() as u32).to_le_bytes()[..], &message].concat();
+        let mut b = messages();
+        b.push(&v5);
+        assert!(matches!(b.take(), Some(Err(_))), "a version 5 frame");
     }
 }

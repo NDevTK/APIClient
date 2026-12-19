@@ -13,7 +13,6 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-use apiclient_sandbox::frame::FrameBuffer;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
 use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
@@ -88,7 +87,7 @@ pub type Answer = Result<Reply, SendError>;
 pub struct NetProcess {
     /// The process and its channel; None once it broke or ended.
     peer: Option<Peer>,
-    frames: FrameBuffer,
+    messages: protocol::MessageBuffer,
     next_id: u64,
     /// The sends out, by id, each answered exactly once, with the partition it is in and the peer its new
     /// connections reach, which the zone decided when it issued it.
@@ -179,7 +178,7 @@ impl NetProcess {
         })?;
         Ok(NetProcess {
             peer: Some(pump.add(child, chan)),
-            frames: protocol::frames(),
+            messages: protocol::messages(),
             next_id: 1,
             out: BTreeMap::new(),
             written: BTreeSet::new(),
@@ -268,11 +267,11 @@ impl NetProcess {
     pub fn take(&mut self, ev: PeerEvent) -> Vec<(u64, Answer)> {
         let mut done = Vec::new();
         match ev {
-            PeerEvent::Bytes(b) => self.frames.push(&b),
+            PeerEvent::Bytes(b) => self.messages.push(&b),
             PeerEvent::Closed | PeerEvent::Ended(_) => {
-                let why = match self.frames.finish() {
+                let why = match self.messages.finish() {
                     Ok(()) => "the network process ended".to_owned(),
-                    Err(e) => format!("the network process ended inside a frame: {}", e.0),
+                    Err(e) => format!("the network process ended inside a message: {}", e.0),
                 };
                 let why = match ev {
                     PeerEvent::Ended(exit) => {
@@ -287,7 +286,7 @@ impl NetProcess {
                 return done;
             }
         }
-        while let Some(f) = self.frames.take() {
+        while let Some(f) = self.messages.take() {
             match f
                 .map_err(|e| format!("the network process broke the framing: {}", e.0))
                 .and_then(|p| self.message(&p))
@@ -326,7 +325,7 @@ impl NetProcess {
         }
     }
 
-    /// One frame's message: an answer to a send that is out, or a Connect for one, which starts its
+    /// One message: an answer to a send that is out, or a Connect for one, which starts its
     /// connection and answers nothing yet.
     fn message(&mut self, payload: &[u8]) -> Result<Option<(u64, Answer)>, String> {
         let a = FromProcess::decode(payload)

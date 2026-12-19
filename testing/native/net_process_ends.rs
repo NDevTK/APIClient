@@ -13,9 +13,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use apiclient_net::protocol::{FromProcess, LEN_BYTES, MAX_PAYLOAD, ToProcess};
+use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess};
 use apiclient_net::{NetProcess, Request, SendError};
-use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::pump::Pump;
 use apiclient_sandbox::socket::{Inbox, RawSocket};
 use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
@@ -38,11 +37,11 @@ fn stand_in(ca: &str, mode: &str) -> ! {
         "close-sleep" => chan.close(),
         "silent" => {}
         "reorder" => {
-            let mut frames = FrameReader::new(&chan, LEN_BYTES, MAX_PAYLOAD as u64);
+            let mut frames = MessageReader::new(&chan);
             let mut ids = Vec::new();
             while ids.len() < 2 {
                 let p = frames
-                    .read_frame()
+                    .read_message()
                     .expect("the zone's channel reads")
                     .expect("the zone sends two sends")
                     .expect("well formed");
@@ -59,7 +58,7 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                     .expect("the zone's channel writes");
             }
             while frames
-                .read_frame()
+                .read_message()
                 .expect("the zone's channel reads")
                 .is_some()
             {}
@@ -71,8 +70,8 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                 chan: &chan,
                 inbox: inbox.clone(),
             };
-            let mut frames = FrameReader::new(reader, LEN_BYTES, MAX_PAYLOAD as u64);
-            while let Some(p) = frames.read_frame().expect("the zone's channel reads") {
+            let mut frames = MessageReader::new(reader);
+            while let Some(p) = frames.read_message().expect("the zone's channel reads") {
                 let p = p.expect("well formed");
                 match ToProcess::decode(&p).expect("a message decodes") {
                     ToProcess::Send { id, .. } => {
