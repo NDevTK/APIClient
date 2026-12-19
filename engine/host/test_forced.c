@@ -212,6 +212,8 @@
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "fixture/min.h"
+#include "fixture/popover.h"
 
 /* A FIXTURE UNIT: a selftest, a step of main, or one document's probe rows — called once and kept out of line.
    Inlined into their single caller they made main and probes_eval each one body holding every unit's
@@ -2622,131 +2624,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
 
-/* MINIMAL ASan fixture (APICLIENT_ASAN_MIN=1) — the memory-sensitive CLONE/COW/verify paths ONLY, with tiny
-   loops and few branches so the full ASan smoke's ~3-4x fork-tree blowup is avoided. This is the per-change
-   memory gate (seconds under native ASan): forEach-callback deep clone (CONT_ARRAY_ITER), array-element COW
-   capture, the generator-body fork + its dedup-REPLACE re-fork, and the @S candidate re-fire flows. Correctness
-   /breadth is the emcc full smoke's job (node engine/build.mjs cow); this is purely "does the clone/free path
-   corrupt memory." Keep it SMALL — every added branch multiplies the flow count and the ASan wall-clock. */
-static const char *HTML_MIN =
-    "<!doctype html><html><body>"
-    /* THE BASELINES ARE MINTED IN THIS <script> AND NOT BESIDE THEIR OWN `if`, for the reason the full
-       document's first <script> spells out: a second `if (cfg.admin)` is REFINED rather than forked
-       (solver/decide.c's `decide_arm` asks `concolic_branch_decided` first), so an object minted after the
-       forEach branch below is flow-PRIVATE in every arm and the capture under it never runs. DECLARATIONS
-       ONLY — this fixture is the ASan gate and an added BRANCH would multiply its flow count. */
-    "<script>var cfg = { admin: state.admin };"
-    " var owa = ['ow1B', 'ow2B']; var _sad = new Set();"
-    " var _mm = new Map([['mmk1', 'base'], ['mmk2', 'base']]);"
-    " var _sgi = (function*(){ yield 'sg1'; yield 'sg2'; })(); _sgi.next();"
-    " var _agi = (async function*(){ yield 'ag1'; yield 'ag2'; })(); _agi.next();</script>"
-    "<script>"
-    "[1,2].forEach(function(e){ var w = cfg.admin ? 'feADMIN' : 'fePUBLIC'; fetch('/api/fefork?e=' + e + w); });"   /* forEach callback deep clone */
-    /* array-element COW. Each arm overwrites its OWN slot and the read renders BOTH — see the full
-       document's statement for why reading back only the slot you wrote makes a leak invisible. */
-    "if (cfg.admin) { owa[0] = 'owA'; } else { owa[1] = 'owP'; } fetch('/api/owfork?a=' + owa[0] + '-' + owa[1]);"
-    /* A generator suspended across a fork outside its body: `_sgi` is the baseline above, already past its first
-       yield, so each arm's one `.next()` reads `sg2`. An arm resuming a record its sibling already advanced
-       reads `undefined`. */
-    "fetch('/api/genshare?v=' + _sgi.next().value + (cfg.admin ? 'A' : 'P'));"
-    /* The same for an async generator: each arm's `.next()` enqueues on, and resumes, the baseline record. */
-    "_agi.next().then(function(r){ fetch('/api/agenshare?v=' + r.value + (cfg.admin ? 'A' : 'P')); });"
-    "delete globalThis.gdGone; globalThis.gdTag = cfg.admin ? 'gdADMIN' : 'gdPUBLIC';"   /* slot removal on the EXOTIC global — see the full document */
-    " fetch('/api/gdel?v=' + globalThis.gdTag + (globalThis.gdGone === undefined ? 'gdSOLE' : 'gdLEAK'));"
-    " delete globalThis.gdTag;"
-    "eval(\"'\" + state.code + \"'\");"                    /* @S eval re-fire flow */
-    "document.body.appendChild(document.createElement('div')).innerHTML = '<div>' + state.html + '</div>';"   /* @S innerHTML re-fire flow */
-    "location.href = state.next;"                           /* @S location re-fire flow */
-    "function* ggf(){ if (cfg.admin) { yield 'ggADMIN'; } else { yield 'ggPUBLIC'; } } var ggi = ggf(); fetch('/api/genfork?v=' + ggi.next().value);"   /* generator-body fork */
-    "function* g2f(){ var a = cfg.admin ? 'A' : 'P'; var b = state.beta ? 'X' : 'Y'; yield 'g2:'+a+b; } var g2i = g2f(); fetch('/api/gen2fork?v=' + g2i.next().value);"   /* gen dedup-REPLACE re-fork */
-    "function* gof(){ if (cfg.admin) { yield 'ofA'; } else { yield 'ofP'; } } var ofr=''; for (const x of gof()) { ofr += x; } fetch('/api/genofork?v=' + ofr);"   /* FOR-OF generator-body fork */
-    "function* aff(){ if (cfg.admin) { yield 'afA'; } else { yield 'afP'; } } fetch('/api/afromfork?v=' + Array.from(aff())[0]);"   /* Array.from(GEN) consumer fork: the gen body branches while CONSUMED by Array.from on the tramp (CONT_ITER_CONSUME), so clone_deep_flow's gen-branch clones the JSIterConsume state -> both afA and afP */
-    "function* spf(){ if (cfg.admin) { yield 'spA'; } else { yield 'spP'; } } fetch('/api/spreadfork?v=' + [...spf()][0]);"   /* [...GEN] spread consumer fork: same CONT_ITER_CONSUME machinery, SPREAD sink (append to the literal's array), forks mid-consume -> both spA and spP */
-    /* OPAQUE ITERATION: `state.items` is unknown injected state, so LengthOfArrayLike over it has no answer -
-       every length is a world, and the walk's bound is a CHAIN of per-position outcome forks
-       (step_length_unknown). THIS STATEMENT IS RED, and each thing it has been red FOR is measured, because a
-       row that names the wrong cause is what makes the next reader fix the wrong thing.
-       FIXED: the constraint map's whole-map deep copy. Every fork copied the running flow's ENTIRE path
-       constraint, so n positions cost O(n^2) bytes and the run died at the FIRST script in concolic.c's own
-       CHECK. concolic.c is now a mutable head over refcounted immutable segments (cow.c's CowSeg pattern), so a
-       fork costs O(1) - measured: the first script now completes and the walk runs.
-       NOT the cause, though it was named as one: the per-position ask DOES return to the scheduler. The driver
-       consults the preempt hook at every outcome fork (JS_PREEMPT_FORK, quickjs.c), so a yield is offered per
-       position and the seam assertion's `asked == 0` never holds here.
-       FIXED, and it was the reason this row read 227 seconds: the WALKING FLOW WAS NEVER OUTRANKED. flow_weight
-       is reward + optimism - aging; the walker's reward is every endpoint it emitted EARLIER in this document
-       while a fresh sibling starts at zero, and the aging that §scheduler says must sink "a monopolizer that
-       burns CPU without emitting" was 1e-6 per SCHEDULER STEP - about 10^7 steps to give back ONE emission's
-       worth of rank, and denominated in something the reward was not. So the scheduler was offered the yield,
-       declined it, and re-picked the walker: 227 seconds of run with `switches` still at 1 and nothing else in
-       the frontier ever dispatched. The charge is now MICROSECONDS OF THREAD TIME at the same 1e-6, i.e. one
-       emitted finding per second held without emitting, so a flow that has emitted V findings and then stops
-       falls below a never-run sibling after V + 1 seconds - and flow_best asserts that crossing rather than
-       claiming it, so a rate that stops being commensurate crashes here instead of reading as a slow run. The
-       227 seconds is the PRE-FIX measurement and is kept as the thing the unit is judged against; what the row
-       costs now has not been re-measured, and the number to look at when it is is `switches`, which was 1.
-       AND BEHIND THAT, the walk is unbounded by design (§NO BOUNDS: every length is a world and the walker
-       takes the "longer" arm forever), so the frontier NEVER DRAINS. That was measured as this harness hanging,
-       because its completion condition WAS that the frontier drains - a condition no document is obliged to
-       meet. It is now the probe table (see it): the run ends when every statement this document makes has been
-       answered, and the residue that is left over is real and is reported rather than waited on. What the tail
-       needs after that is the mechanism engine.c already names at its own flow-compile OOM - a cold tier paging
-       the lowest-value tail out of the live frontier - and on a NATIVE target nothing ever asks it to, because
-       nothing refuses an allocation until the machine does (solver/reclaim.h owns that edge, and `sold` in
-       @PROGRESS is what reports it). */
-    "var _af = Array.from(state.items); fetch('/api/optiter?n=' + _af.length + '&a=' + _af[0] + '&b=' + _af[1]);"
-    "if (cfg.admin) { _sad.add('sadA'); } else { _sad.add('sadP'); } fetch('/api/setaddfork?v=' + [...(_sad)][0]);"   /* SHARED-SET record isolation over the BASELINE `_sad` above: each arm's Set.add must be COW-isolated via the map_add capture (record removed by JS_MapDeleteRecord on unapply). The read is a POSITION, so the arm that runs SECOND reads the FIRST arm's token when the capture is missing -> EXACTLY 'sadA' and 'sadP' */
-    "function* sef(){ if (cfg.admin) { yield 'seA'; } else { yield 'seP'; } } fetch('/api/setfork?v=' + [...new Set(sef())][0]);"   /* new Set(GEN) consumer fork: the Set consumer (CONT_ITER_CONSUME, SET sink) forks mid-consume; now fork-SAFE via the map_add COW capture -> both seA and seP */
-    "if (cfg.admin) { _mm.set('mmk1','mmA'); } else { _mm.delete('mmk2'); }"
-    "fetch('/api/mapmutfork?v=' + _mm.get('mmk1') + '-' + (_mm.has('mmk2') ? 'has' : 'gone'));"   /* SHARED-MAP overwrite/delete isolation over the BASELINE `_mm` above: one arm OVERWRITES its own key, the other DELETES a different one, and the read renders BOTH — so a missing map_mutate undo-log entry composes `mmA-gone` in either ordering -> EXACTLY 'mmA-has' and 'base-gone' */
-    "(async function(){ function* afsf(){ if (cfg.admin) { yield 'afsA'; } else { yield 'afsP'; } } var out=[]; for await (var x of afsf()) { out.push(x); } fetch('/api/afsfork?v=' + out[0]); })();"   /* for-await(GEN) consumer fork: the sync gen body branches while driven by the async-from-sync consumer (CONT_ASYNC_FROM_SYNC) on the tramp — clone_deep_flow clones the JSAsyncFromSync state with a FRESH wrapper promise per arm -> both afsA and afsP */
-    "function* paf(){ if (cfg.admin) { yield Promise.resolve('pafA'); } else { yield Promise.resolve('pafP'); } } Promise.all(paf()).then(function(a){ fetch('/api/paffork?v=' + a[0]); });"   /* Promise.all(GEN) consumer fork at index==0: the gen branches during the FIRST .next() before any element .then is attached (CONT_PROMISE_ALL) — clone_deep_flow clones the JSPromiseAll aggregate fresh per arm -> both pafA and pafP */
-    "function* paf2(){ yield Promise.resolve('p0'); if (cfg.admin) { yield Promise.resolve('pf2A'); } else { yield Promise.resolve('pf2P'); } } Promise.all(paf2()).then(function(a){ fetch('/api/paf2fork?v=' + a[0] + '-' + a[1]); });"   /* Promise.all(GEN) consumer fork at index>0: the gen yields element 0 THEN branches (fork during .next() #2, index==1). The retained pre-fork element wrapper (p0) is RE-ATTACHED to the sibling aggregate -> BOTH arms resolve a[0]=='p0' AND their own a[1] (p0-pf2A and p0-pf2P) */
-    "var _rr = 'x1y2'.replace(/\\d/g, function(d){ return cfg.admin ? 'rrA'+d : 'rrP'+d; }); fetch('/api/rerepfork?v=' + _rr);"   /* @@replace CALLBACK fork (JSReRep): an OBJECT searchValue dispatches to RegExp.prototype[@@replace], whose machine holds THREE things across each callback — the collected match array, the spec's captures List in its own block, and the StringBuffer accumulator with nextSourcePosition. The replacer branches on opaque state at the FIRST of two matches, so the sibling must get its own copy of all three or the second match lands in the wrong accumulator. Pure paths xrrA1yrrA2 and xrrP1yrrP2 both present => each arm substituted BOTH matches into its OWN buffer. */
-    "var _red=[1,2].reduce(function(acc,x){ return acc + (cfg.admin ? 'rA' : 'rP') + x; }, 'r:'); fetch('/api/redfork?v=' + _red);"   /* reduce ACCUMULATOR fork (CONT_ARRAY_REDUCE): the reducer branches on opaque state mid-fold, so clone_deep_flow clones the JSArrayReduce accumulator per arm. The pure paths r:rA1rA2 and r:rP1rP2 both present ⇒ each arm threaded its OWN accumulator across both elements (never a shared/contaminated acc) */
-    "var _tpj={toString:function(){ return cfg.admin ? 'tpA' : 'tpP'; }}; fetch('/api/toprimfork?v=' + ['x','y'].join(_tpj));"   /* MACHINE-MODE ToPrimitive fork: 23.1.3.18 Array.prototype.join coerces its SEPARATOR, so §7.1.1 ToPrimitive runs the page's toString ON THE TRAMP with the JSArrayJoin machine as the JSToPrim's OUTER requester — a machine that owns no frame and is reachable only through `outer`. The branch is INSIDE that toString. Both pure paths xtpAy and xtpPy present ⇒ tramp_cont_relink_outer cloned the machine as well as the sequence, so each arm finished its own join with its own separator (a shared machine would leave one arm's separator in the other's buffer, or free the cursor twice) */
-    "function* gcf(){ if (cfg.admin) { yield 'gcA'; } else { yield 'gcP'; } } var gci=gcf(); fetch('/api/gcallfork?v=' + gci.next.call(gci).value);"   /* generator .next() driven via .call BYPASS: gci.next.call(gci) reshapes at do_forward_call to the [this=gen, f=next] shape and is now routed onto do_generator_tramp (not the js_generator_next drive-to-completion). The body branches -> both gcA and gcP, never a DFAIL */
-    "function* gapf(){ if (cfg.admin) { yield 'gapA'; } else { yield 'gapP'; } } var gapi=gapf(); fetch('/api/gapplyfork?v=' + gapi.next.apply(gapi, []).value);"   /* generator .next() via Function.prototype.apply BYPASS: reshaped at OP_call_method to [this=gen, next, arg0] and routed onto do_generator_tramp -> both gapA and gapP, never drive-to-completion */
-    "function* graf(){ if (cfg.admin) { yield 'graA'; } else { yield 'graP'; } } var grai=graf(); fetch('/api/grefapplyfork?v=' + Reflect.apply(grai.next, grai, []).value);"   /* generator .next() via Reflect.apply BYPASS: [Reflect,apply,target,this,argsList] reshaped to [this=gen, next, arg0] and routed onto do_generator_tramp -> both graA and graP */
-    /* A SYNCHRONOUS READ THE HOST MUST ANSWER — the shape `iframe.contentWindow.document.body` has. The value
-       arrives at the CALL SITE, on the next line, with no promise anywhere: between the two the flow suspended,
-       the scheduler ran other flows, the host answered, and this flow resumed. Inside a LOOP so it happens
-       repeatedly, and the concatenation is what proves each answer reached the call that asked for it rather
-       than an earlier or later one. */
-    "var _hr=''; for (var _i=0;_i<3;_i++) { _hr += hostRead('hr'+_i); } fetch('/api/hostreq?v=' + _hr);"
-    /* AND ONE ON EACH SIDE OF A FORK. A blocked flow that forks must RE-ISSUE its request under the sibling's
-       own world — sharing the id would deliver one answer into two call sites in two contradictory worlds. */
-    "fetch('/api/hostreqfork?v=' + hostRead(cfg.admin ? 'hrA' : 'hrP'));"
-    /* HTML §7.3.1.7 step 8's popup blocker leaves a load-time `open()` null, as Chrome's default does, so the
-       popups below open from a person's click (a victim act): its pointerdown notifies user activation (§6.4.2)
-       and window.open consumes it, so each popup has a button of its own. */
-    "function _popButton(id, f) { var b = document.createElement('button'); b.id = id;"
-    " document.body.appendChild(b); b.addEventListener('click', f); }"
-    "_popButton('pop1', function () {"
-    /* §7.4: a child navigable. `open()` hands back a WindowProxy for a document in ANOTHER instance AT ITS OWN
-       CALL SITE — the child's name is minted here, so there is nothing to ask and nothing to suspend for. */
-    "var _w = open(); fetch('/api/navopen?v=' + (_w ? 'proxy' : 'null'));"
-    "});"
-    "_popButton('pop2', function () {"
-    /* HTML §7.2.2.1 step 15 navigates the popup after the window open steps return, so the line after `open()`
-       reads its initial about:blank, which is SAME origin: `name` is the empty string and `closed` is false.
-       The cross-origin filter on the navigated document is peergate's (`offlist`). */
-    "var _x = open('https://other.test/p'), _sop = '';"
-    "try { _sop += 'name=' + _x.name; } catch (e) { _sop += e.name; }"
-    "fetch('/api/sop?v=' + _sop + ':' + (_x.closed === false ? 'closedok' : 'wrong'));"
-    /* §9.3.3 step 8 queues the delivery given targetWindow, the Window of the navigable's document at the post:
-       here each navigable's initial about:blank. HTML §8.1.7.1 runs a task only while its document is fully
-       active, so neither message reaches the document the navigation loads; the srcdoc document's own log
-       says which messages it received, and only `late`, posted after its load, may be among them. */
-    "var _sd = document.createElement('iframe');"
-    "_sd.srcdoc = '<script>var _g = []; onmessage = function (e) { _g.push(e.data);"
-    " if (e.data === \"late\") fetch(\"/api/blankpost?v=\" + _g.join(\".\")); };<\\/script>';"
-    "_sd.onload = function () { _sd.contentWindow.postMessage('late', '*'); };"
-    "document.body.appendChild(_sd); _sd.contentWindow.postMessage('early', '*'); _x.postMessage('early', '*');"
-    "});"
-    "</script>"
-    TF_CANVAS_INK
-    "</body></html>";
 
 /* THE CROSS-SESSION ROUND TRIP'S DOCUMENT — the third, a document with no peer in it. Both documents above open
  * child navigables (§7.4 `open()`, the cross-origin popup, the iframe loads), and a residue holding a peer's
@@ -3035,74 +2912,6 @@ static const char *HTML_COLD =
     "<script defer src=\"data:text/javascript,fetch('/api/cold/after?a='+(cfg.admin?'t':'f'))\"></script>"
     "</body></html>";
 
-/* THE CLOSE-REQUEST DOCUMENT — the fourth, and it exists because the road from HTML §6.12 "The popover
- * attribute"'s show popover step 15.10 to the close action it supplies had never been TRAVERSED. Every link in
- * it was written, reviewed and asserted at its own ends: §6.12's establish, the MODELLED arrival core/html/
- * close_request.c queues, §6.10.1 "Close requests"' step 7, §6.10.2 "Close watcher infrastructure"'s process
- * close watchers, its request to close, its close, and the dispatch that calls hide a popover. What no process
- * in this tree had ever done is RUN one end to end, and CLAUDE.md names that state exactly: an unexecuted
- * design is untested code, and what it hides does not present as an absence. (That sentence is PARAPHRASED and
- * not put in quotation marks, for the reason core/html/close_watcher.c states about its own retired one: a
- * quoted run standing beside a citation is read as the STANDARD's words, and engine/citegen.mjs cannot tell a
- * fabricated sentence from a piece of this tree quoting itself — it read the quotation that stood here as a
- * claim about HTML §6.10.2 and said so, which is the tool being right.)
- *
- * WHY IT IS A DOCUMENT OF ITS OWN AND NOT A STATEMENT IN THE FULL ONE, which is the whole of what makes its
- * verdict readable. `model-a-potential-close-request` (solver/step_unit.h) counts a SCHEDULER STEP and not a
- * document's popovers: every member at a task boundary where a close request would act asks one, so over a
- * frontier the row is a function of how many members got there and says nothing whatever about §6.12. Over a
- * document with one flow before the ask, every close arm traverses the one group, which is what the rows read.
- *
- * SO IT IS WRITTEN TO HAVE EXACTLY ONE FLOW, and each of the three ways it could have more is refused on
- * purpose rather than by accident:
- *   - NO CONCOLIC SOURCE. `state.*` and `location.hash` are what the other three documents fork on; this one
- *     reads none, so no predicate in it has two feasible arms.
- *   - NO UNCALLED FUNCTION. The one function body it ships is the `beforetoggle` listener, and show popover
- *     step 9 CALLS it before the flow ever runs out of work — so the orphan arm above the close-request arm
- *     takes nothing and seeds no sibling.
- *   - NO FORK INSIDE THE ALGORITHMS IT RUNS. §6.12's show popover step 23 runs §6.6.6's ALLOW FOCUS STEPS,
- *     whose second clause is §6.4.1's transient activation and therefore a fork — but its FIRST clause
- *     short-circuits for a document allowed to use `focus-without-user-activation`, which a top-level
- *     traversable's own document is; and §6.10.2's request to close step 6 asks §6.4.1's history-action
- *     activation only when "manager's groups's size is less than manager's allowed number of groups", which is
- *     1 < 1 here. Both are properties of THIS document rather than of the engine, which is why they are stated
- *     here beside it and asserted by the row that counts the steps.
- *
- * THE LISTENER TAKES A REST PARAMETER, and that is CLAUDE.md §C-stack's fixture rule rather than decoration: a
- * callback frame with `narg_alloc == 0` BORROWS its argument slots, which is sound only when they are the
- * caller's operand stack, and every other argument shape a listener can be written with takes the identical
- * borrowed path. A rest parameter is the one shape that builds an array out of those slots, so it is the only
- * one that can find a frame that does not own them. No listener in any other document here has one.
- *
- * WHAT IT OBSERVES, AND WHY THE OBSERVATION IS AN ENDPOINT. The chain's terminal act is §6.12's hide a popover
- * step 12 firing `beforetoggle` with oldState "open" and newState "closed" — the page's own handler, reached
- * only if every link held — so the fetch that handler makes IS the traversal, recorded on the surface this
- * fixture already reads. Its provenance is the second half of the claim: the arrival was modelled and nothing
- * performed it, so CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE grades everything past it FORCED, and the two
- * fires of one listener therefore land in TWO records of one address that differ by grade. */
-static const char *HTML_POPOVER =
-    "<!doctype html><html><body>"
-    "<div popover=auto id=pv></div>"
-    "<script>"
-    "var pv = document.getElementById('pv');"
-    /* `a.length` rides the request because the rest array's SIZE is the borrowed-slot bug's observable: a frame
-       that does not own its arguments builds the rest array out of storage somebody else frees. */
-    "pv.addEventListener('beforetoggle', function(...a){"
-      "fetch('/api/popover?old=' + a[0].oldState + '&state=' + a[0].newState + '&n=' + a.length);"
-    "});"
-    /* AND THE `toggle` HALF, WHICH IS THE ONLY THING THAT CAN SEE THE STATE ACTUALLY CHANGE. §6.12's hide a
-       popover fires `beforetoggle` at its step 12 and QUEUES the `toggle` at its step 18, three steps past the
-       clears of the popover trigger, the opened-in-popover mode and the popover visibility state — so a hide
-       that fired its `beforetoggle` and then lost its way out of that stage is indistinguishable from a
-       complete one to a `beforetoggle` listener and is named by this one. It is a TASK, so it also puts a
-       queued job of the flow's own between the two modelled arrivals. */
-    "pv.addEventListener('toggle', function(e){"
-      "fetch('/api/popovertoggle?state=' + e.newState);"
-    "});"
-    "pv.showPopover();"
-    "</script>"
-    TF_CANVAS_INK
-    "</body></html>";
 
 /* THE EXPLORING SESSION'S DOCUMENTS, ONE PER INVOCATION (`--doc <name>`; `--list-docs` prints the names).
    Each runs as its own process, so an abort or an exhausted budget costs that document's rows and no others,
@@ -15534,69 +15343,6 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `min` document. */
-TF_UNIT void probes_min(const char *js, Probe *tab, int *n) {
-    /* OPAQUE ITERATION over unknown injected state. `state.items` has no length, so LengthOfArrayLike has no
-       answer and every length is a world: the walk is a CHAIN of per-position outcome forks. Two facts are
-       asserted and both are the point. (1) The two element reads are INDEPENDENT SOURCES — {state}.items.0 and
-       {state}.items.1 — never one source answered twice, which is what the per-POSITION key in the outcome seam
-       exists to guarantee. (2) `n` carries more than one value, because a chain that forked would report the
-       length of each arm; one length would mean the walk decided a bound instead of forking it. This statement
-       had NO row here at all, so nothing asserted it in either document — the fixture's own rule is that a probe
-       which is not declared does not exist.
-       THE SECOND FACT WAS NOT BEING ASSERTED. It read `strstr(js, "\"n\"")`, which is TRUE of every run that
-       emits this endpoint at all — the statement always builds `?n=`, so the term could not fail, and the row
-       reported the forked walk while checking only that the walk had happened once. The count is what the claim
-       is about, so the count is what is read; the endpoint's own presence is subsumed by asking for it.
-       AND THE FIRST FACT IS A CLAIM ABOUT WHICH PARAM CARRIED WHICH POSITION, WHICH AN UNSCOPED PAIR CANNOT
-       MAKE. The statement is `?n=' + _af.length + '&a=' + _af[0] + '&b=' + _af[1]`, so the per-POSITION key
-       this row exists to guarantee is exactly that `a` carries position 0's source and `b` carries position
-       1's. Two whole-document `strstr`s assert only that both shapes exist SOMEWHERE, which is satisfied by a
-       seam that answered one source twice and let the other shape reach the document from any other value on
-       any other statement — and by a seam that SWAPPED them, which is the per-position key being wrong in the
-       one way this row is named for. Scoped, each clause is about one param and is false when that param
-       carries the other position's source.
-       THE MATCH IS WHOLE, WHICH IS THE HALF THE SCAN CANNOT SEE. `{state}.items.1` is a PREFIX of
-       `{state}.items.10`, and this is the one statement in the fixture whose sources are indexed by a walk
-       with no length — §NO BOUNDS makes the per-position chain unbounded, so the tenth position is a shape
-       this statement's own machinery can mint. probegate names that blind spot in its own footer ("a value
-       built from a loop counter"), so no static scan of this file will ever report it: a containment test here
-       is a row that a longer index answers, and whole-value equality is what removes the axis rather than
-       out-running it. Today no arm emits `{state}.items.10` into the document, so the collision is REACHABLE
-       IN PRINCIPLE and not reachable at this revision — the conversion is made for the per-param join above,
-       and the prefix hazard is closed as a consequence rather than as the reason. */
-    const char *optiter_why = NULL;
- int optiter_tt = 1;
-    fold_row(&optiter_tt, &optiter_why, strstr(js, "\"/api/optiter\"") != NULL,
-             "NOT REACHED: there is no /api/optiter record at all, so this run never walked `state.items`. "
-             "That is the SCHEDULE and says nothing about whether an opaque iteration forks per position");
-    fold_row(&optiter_tt, &optiter_why, param_value_count(js, "/api/optiter", "n") > 1,
-             "the statement RAN and /api/optiter's `n` carries ONE length: the walk DECIDED a bound instead "
-             "of forking it, so LengthOfArrayLike answered a question that has no answer");
-    fold_row(&optiter_tt, &optiter_why, param_value_is(js, "/api/optiter", "a", "{state}.items.0"),
-             "the statement RAN and /api/optiter's `a` does not carry `{state}.items.0` as a whole value: "
-             "position 0's read is not an independent source on its own param — the per-POSITION key in the "
-             "outcome seam answered some other position here, or answered one source twice");
-    fold_row(&optiter_tt, &optiter_why, param_value_is(js, "/api/optiter", "b", "{state}.items.1"),
-             "the statement RAN and /api/optiter's `b` does not carry `{state}.items.1` as a whole value: "
-             "position 1's read is not an independent source on its own param — the per-POSITION key in the "
-             "outcome seam answered some other position here, or answered one source twice");
-    /* HTML §8.1.7.1's runnable task over §9.3.3 step 8's targetWindow: a message posted to a navigable's initial
-       about:blank is not delivered to the document its navigation loads. */
-    const char *blankpost_why = NULL;
-    int blankpost_tt = 1;
-    fold_row(&blankpost_tt, &blankpost_why, strstr(js, "\"/api/blankpost") != NULL,
-             "NOT REACHED: there is no /api/blankpost record, so the srcdoc document never received the message "
-             "posted after its load");
-    fold_value_only(&blankpost_tt, &blankpost_why, js, "/api/blankpost", "v", "late",
-             "the srcdoc document received a message other than `late`: the one posted to its navigable's initial "
-             "about:blank before the load was delivered to the loaded document, whose Window was not the target");
-    const Probe rows[] = {
-        { "optiter", optiter_tt, "/api/optiter", SESS_EXPLORE, optiter_why },
-        { "blank-post", blankpost_tt, "/api/blankpost", SESS_EXPLORE, blankpost_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
 
 /* `twDomWalkInput` when this process began its document (main's engine_run): the census is the process's lifetime,
    and the self-tests main runs first walk trees of their own. -1 until then. */
@@ -16929,132 +16675,6 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `popover` document. */
-TF_UNIT void probes_popover(const char *js, Probe *tab, int *n) {
-    /* ─── HTML §6.12 The popover attribute → §6.10.1 Close requests → §6.10.2 Close watcher infrastructure ────
-       ONE ROW PER JOIN OF ONE ROAD, LOWEST FIRST, because a single folded row would say "the popover did not
-       close" for a failure at any of them and every one of those failures is a different file. See
-       HTML_POPOVER for why this document has one flow and what each of its three no-fork properties is doing
-       there.
-
-       THE STEP COUNT IS READ OFF THE ENGINE AND NOT OFF THE RESULT DOCUMENT, even though result.c composes the
-       same histogram into `stepUnitRuns`. The document is a STRING this function is handed, and a row that
-       located a row of a nested object inside it by `strstr` would be answered by the `stepUnits` GAUGE that
-       carries the identical key — two censuses, one name, opposite meanings (solver/result.c says so where it
-       writes them). The accessor is unambiguous and is the producer itself. */
-    EngineStepUnitRuns cw_runs;
-    long cw_modelled;
-    engine_step_unit_runs(&cw_runs);
-    cw_modelled = cw_runs.arms[STEP_UNIT_CLOSE_REQUEST];
-    /* RUNG 1 — the show ran and its step 9 `beforetoggle` reached the page. Everything below it is unreadable
-       without this: a chain that never established a watcher cannot close one. */
-    const char *pop_show_why = NULL;
- int pop_show = 1;
-    /* THE ADDRESS AS THE EMITTER WRITES IT — the PATH, with no query on it: endpoint_json_array splits the
-       query into `params`, so a needle carrying `?` matches nothing this file has ever emitted, which is the
-       term-that-cannot-pass shape the record locators above were written for. */
-    fold_row(&pop_show, &pop_show_why, !!strstr(js, "\"/api/popover\""),
-             "NOT REACHED: there is no /api/popover record at all, so `pv.showPopover()` never reached HTML "
-             "§6.12 The popover attribute's show popover step 9 (fire an event named beforetoggle, using "
-             "ToggleEvent, with oldState \"closed\" and newState \"open\") — or the listener registration "
-             "itself never ran. That is the SCHEDULE or the member, and says nothing about §6.10");
-    fold_row(&pop_show, &pop_show_why, param_value_is(js, "/api/popover", "state", "open"),
-             "the statement RAN and no record carries `state` = `open` — show popover step 9 fired something "
-             "at the listener whose ToggleEvent newState is not \"open\", which is core/html/toggle_event.c's "
-             "two slots or §6.12's own arguments to them rather than anything in §6.10");
-    fold_row(&pop_show, &pop_show_why, param_value_is(js, "/api/popover", "old", "closed"),
-             "the show fired and its ToggleEvent's `oldState` is not \"closed\" — the pair is ONE struct and "
-             "§6.12 states both, so one right and one wrong is the two slots crossed");
-    /* RUNG 2 — the listener's frame OWNED its arguments. §C-stack's rest-parameter rule: every other argument
-       shape takes the borrowed path and cannot see this. */
-    const char *pop_rest_why = NULL;
- int pop_rest = 1;
-    fold_row(&pop_rest, &pop_rest_why, pop_show, pop_show_why);
-    fold_row(&pop_rest, &pop_rest_why, param_value_is(js, "/api/popover", "n", "1"),
-             "the `beforetoggle` listener ran and its REST ARRAY does not hold exactly the one argument DOM "
-             "§2.9's inner invoke passes — a callback frame that BORROWS its argument slots (narg_alloc == 0) "
-             "builds the rest array out of storage it does not own, which is the ownership bug §C-stack's "
-             "fixture rule exists to reach and which no other listener in this fixture can find");
-    /* RUNG 3 — the ARRIVAL was modelled at all. This is the one rung that is about the SCHEDULER rather than
-       about §6.10 or §6.12: a 0 here is `g_sess_forking` false, or a ladder that returned above the close-
-       request arm (an outstanding reply, a queued job, an orphan still to take), and neither says anything
-       about the watcher. */
-    const char *pop_model_why = NULL;
- int pop_model = 1;
-    fold_row(&pop_model, &pop_model_why, cw_modelled >= 1,
-             "no flow of this document ever modelled a potential close request — solver/step_unit.h's "
-             "`model-a-potential-close-request` is 0, so engine_close_request_fork was never taken. It stands "
-             "above the clock behind the orphan gate, so either the session does not fork (g_sess_forking, "
-             "which engine_run sets), no member reached a task boundary with the gate answering none, or "
-             "close_request_would_act answered false with the popover's watcher established");
-    /* RUNG 4 — THE TRAVERSAL. The modelled arrival reached §6.10.1's step 7, §6.10.2's process close watchers
-       took the last group, requested to close its one member, ran §6.12's cancel action, closed it, and the
-       close-action dispatch called hide a popover, whose step 12 fired the second `beforetoggle`. */
-    const char *pop_close_why = NULL;
- int pop_close = 1;
-    fold_row(&pop_close, &pop_close_why, pop_model, pop_model_why);
-    fold_row(&pop_close, &pop_close_why, param_value_is(js, "/api/popover", "state", "closed"),
-             "an arrival WAS modelled and no record carries `state` = `closed` — the road from HTML §6.10.1 "
-             "Close requests' step 7 to HTML §6.12 The popover attribute's hide a popover step 12 did not "
-             "complete. Read it against the run's aborts first: a §6.10.1 step 1 DFAIL is a fullscreen "
-             "element, a close_watcher.c CW_ASSERT_WINDOW is the establishing realm not being the document's, "
-             "and a popover.c DFAIL at the focusing steps is an `autofocus` this document does not have. With "
-             "NO abort, the walk ran and answered: either show popover step 15.10 established no watcher (the "
-             "element's `popover` state is not Auto, or step 15 was never entered), or §6.10.2's request to "
-             "close returned true at one of its steps 1-3 and 5, or its close returned at one of ITS steps "
-             "1-3, or the close-action dispatch reached §6.12's hide a popover and that algorithm returned "
-             "before its step 12 (its step 1's check popover validity, or `fireEvents` false)");
-    fold_row(&pop_close, &pop_close_why, param_value_is(js, "/api/popover", "old", "open"),
-             "the hide fired and its ToggleEvent's `oldState` is not \"open\" — §6.12's hide a popover step 12 "
-             "states oldState \"open\" and newState \"closed\", so one right and one wrong is the two slots "
-             "crossed on the hide's side only");
-    /* RUNG 5 — AND THE STATE ACTUALLY CHANGED. §6.12's hide a popover clears the popover trigger, the opened-in
-       -popover mode and the popover VISIBILITY STATE at its steps 14, 15 and 16 and queues the `toggle` at its
-       step 18, so a `toggle` carrying newState "closed" is the first observation downstream of those clears —
-       and the row above it, which is about step 12, cannot see any of them. The show's own `toggle` (step 26)
-       is asked first as the control: without it a 0 here is the toggle TASK never running rather than the hide
-       stage never finishing, and those are two different files. */
-    const char *pop_hidden_why = NULL;
- int pop_hidden = 1;
-    fold_row(&pop_hidden, &pop_hidden_why, pop_close, pop_close_why);
-    fold_row(&pop_hidden, &pop_hidden_why, param_value_is(js, "/api/popovertoggle", "state", "open"),
-             "the SHOW's queued `toggle` never reached the page — HTML §6.12 The popover attribute's show "
-             "popover step 26 queues a popover toggle event task, and a flow runs its own task queue before it "
-             "can reach the end of its work, so this is the task pump and not the hide");
-    fold_row(&pop_hidden, &pop_hidden_why, param_value_is(js, "/api/popovertoggle", "state", "closed"),
-             "the hide fired its step 12 `beforetoggle` and never queued its step 18 `toggle` — the machine "
-             "left the stage that holds steps 13 through 20.1 without finishing it, so the popover's "
-             "VISIBILITY STATE (step 16) and its opened-in-popover mode (step 15) are the things to read: a "
-             "close request that fires the event and leaves the popover showing is the one failure a "
-             "`beforetoggle` listener cannot see");
-    /* RUNG 6 — WHAT THE ARRIVAL COST THE PROVENANCE. Nobody performed the gesture, so CLAUDE.md
-       §A-REQUEST-CARRIES-THE-PROVENANCE grades every request built past it FORCED — and the SHOW's fetch is
-       not forced, so the one address carries two records that differ by grade. That split is asserted by
-       emitted_recs_one_statement above (two records of one address sharing a grade is a DCHECK); this row is
-       the positive half, that the forced grade is the one the CLOSE's request carries. */
-    const char *pop_forced_why = NULL;
- int pop_forced = 1;
-    fold_row(&pop_forced, &pop_forced_why, pop_close, pop_close_why);
-    fold_row(&pop_forced, &pop_forced_why,
-             emitted_record_has(js, "/api/popover", "\"provenance\":\"" PENDING_PROVENANCE_FORCED "\""),
-             "the close's `beforetoggle` fetch reached the surface and NO record of /api/popover is graded "
-             "`forced` — the flow modelled an arrival no user performed and went on to build a request that "
-             "says a real load of this document makes it. flow_mark_forced_arm is taken in the same operation "
-             "as the task frame (engine.c), so a derived grade here is that mark not reaching "
-             "pending_prov_compose rather than a policy decision");
-    const Probe rows[] = {
-        /* THE CLOSE-REQUEST ROAD, LOWEST RUNG FIRST — read them in this order and the lowest 0 is the answer.
-           Every one is keyed on `pv.showPopover()`, which is the statement they are all about and which only
-           HTML_POPOVER contains, so this whole family is selected by that document and by no other. */
-        { "popover-show", pop_show, "pv.showPopover()", SESS_EXPLORE, pop_show_why },
-        { "popover-rest", pop_rest, "pv.showPopover()", SESS_EXPLORE, pop_rest_why },
-        { "popover-modelled", pop_model, "pv.showPopover()", SESS_EXPLORE, pop_model_why },
-        { "popover-closed", pop_close, "pv.showPopover()", SESS_EXPLORE, pop_close_why },
-        { "popover-hidden", pop_hidden, "pv.showPopover()", SESS_EXPLORE, pop_hidden_why },
-        { "popover-forced", pop_forced, "pv.showPopover()", SESS_EXPLORE, pop_forced_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
 
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
@@ -17089,10 +16709,8 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     } while (0)
 
     PROBES_DOC(probes_isolation_operands_sort);
-    PROBES_DOC(probes_min);
     PROBES_DOC(probes_hashsinks_statesinks);
     PROBES_DOC(probes_park_resume);
-    PROBES_DOC(probes_popover);
     for (size_t r_ = 0; r_ < tf_rows_count(); r_++) PROBES_DOC(tf_rows_at(r_));
 #undef PROBES_DOC
     if (full) {
