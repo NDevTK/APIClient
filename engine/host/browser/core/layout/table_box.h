@@ -120,9 +120,8 @@ BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child);
 /* One cell box of one row, in the range convention above; `element` is NULL for the anonymous 'table-cell'
    box §17.2.1's second stage generates around content a row did not wrap. `container` is the element whose
    sequence holds the range: the row element, or for an anonymous row its row group or the table element. An
-   anonymous table's anonymous row holds element cells only (its run is parts, with the white space between them
-   removed by the first stage's fourth rule), and its cells' `container` is that table's container, whose
-   sequence yields the table rather than its parts. */
+   anonymous table's anonymous row holds element cells only (its run is parts and members that generate no box),
+   and its cells' `container` is that table's container, whose sequence yields the table rather than its parts. */
 typedef struct {
     lxb_dom_element_t *element;
     lxb_dom_element_t *container;

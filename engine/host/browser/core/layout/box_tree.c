@@ -165,6 +165,23 @@ static BtAt bt_before_node(lxb_dom_node_t *n)
     return (BtAt){ lxb_dom_interface_element(p), BT_AT_BEFORE, s };
 }
 
+/* Whether flat-tree node `n` of `box`'s content generates no box because it is a Text node of white space alone
+   (or nothing) whose box parent `box` is a table, row group, row, column or column group box. CSS 2.1 §17.2.1's
+   first stage removes such a box only beside table parts (its third and fourth rules), as css-tables-3 §2.2.1
+   "Fixup Algorithm" does; Chrome removes it whatever its neighbours and its `white-space`, and keeps every other
+   white space box, a text sequence's included. Measured in Chrome for Testing 155.0.8059.84 (paint6 profile):
+   `<span>a</span> <span>b</span>` in a table, a row group or a row lays out as "ab" under `normal` and `pre`, and
+   under `pre` a space beside a caption or a row in a row group or row is no box, while a generated `content: " "`
+   there and a space between two cells in a block are. */
+static bool bt_table_white_space(lxb_dom_element_t *box, lxb_dom_node_t *n)
+{
+    TableBoxKind k;
+
+    if (n->type != LXB_DOM_NODE_TYPE_TEXT || !block_flow_text_is_all_document_white_space(n)) return false;
+    k = table_box_kind(css_computed_display(box));
+    return table_box_kind_is_tabular_container(k) || k == TABLE_BOX_COLUMN || k == TABLE_BOX_COLUMN_GROUP;
+}
+
 /* The first member of `box`'s sequence at or after `at`, where `at.e` is `box` or an element spliced into its
    sequence. A candidate node §2.5 splices is replaced by its own content from its start; past the end of a
    spliced element's content the walk continues after the element, and past `box`'s it ends. With `ok` the walk
@@ -177,6 +194,10 @@ static BoxTreeChild bt_forward(lxb_dom_element_t *box, BtAt at, bool *ok)
             lxb_dom_node_t *c = at.cand;
 
             if (!bt_ask_style(c, ok)) return bt_end();
+            if (bt_table_white_space(box, c)) {
+                at = bt_after_node(c);
+                continue;
+            }
             if (!bt_is_spliced(c)) return box_tree_child_of_node(c);
             at = (BtAt){ lxb_dom_interface_element(c), BT_AT_BEFORE, NULL };
             continue;
@@ -213,6 +234,10 @@ static BoxTreeChild bt_backward(lxb_dom_element_t *box, BtAt at)
         if (at.cand != NULL) {
             lxb_dom_node_t *c = at.cand;
 
+            if (bt_table_white_space(box, c)) {
+                at = bt_before_node(c);
+                continue;
+            }
             if (!bt_is_spliced(c)) return box_tree_child_of_node(c);
             at = (BtAt){ lxb_dom_interface_element(c), BT_AT_AFTER, NULL };
             continue;
@@ -310,17 +335,18 @@ bool box_tree_is_table_part(lxb_dom_element_t *box, BoxTreeChild c)
 }
 
 /* A member between two parts that leaves them consecutive: a node CSS 2 §9.2 generates no box for (a comment, a
-   processing instruction, a doctype, a `display: none` element), or a text node or text sequence of white space
-   alone, which is either no box (§9.2.2.1) or the anonymous inline box §17.2.1's first stage's fourth rule
-   removes "between two immediate siblings each of which is either an internal table box or a 'table-caption'
-   box". */
+   processing instruction, a doctype, a `display: none` element, white space §9.2.2.1 collapses away). White space
+   that generates a box ends the run: §17.2.1's first stage's fourth rule removes it "between two immediate
+   siblings each of which is either an internal table box or a 'table-caption' box", and Chrome does not
+   (`bt_table_white_space`'s measurement: a `pre` space between two cells in a block is a line between two
+   anonymous tables). */
 static bool bt_is_table_gap(BoxTreeChild c)
 {
-    if (box_tree_child_is_text(c)) return block_flow_member_is_all_document_white_space(c);
+    if (box_tree_child_is_text(c)) return !block_flow_text_sequence_generates_box(lxb_dom_interface_element(c.node));
     if (box_tree_child_is_generated(c)) return false;
     switch (c.node->type) {
     case LXB_DOM_NODE_TYPE_TEXT:
-        return block_flow_text_is_all_document_white_space(c.node);
+        return !block_flow_text_child_generates_box(c.node);
     case LXB_DOM_NODE_TYPE_ELEMENT:
         return css_display_spells(css_computed_display(lxb_dom_interface_element(c.node)), CSS_KEYWORD_NONE);
     case LXB_DOM_NODE_TYPE_COMMENT:

@@ -88,58 +88,12 @@ bool table_box_kind_is_tabular_container(TableBoxKind kind)
     return kind == TABLE_BOX_ROW || table_box_kind_is_proper_table_row_parent(kind);
 }
 
-/* §17.2.1's first stage names its subjects as "either 'table-caption' or internal table boxes", twice. */
-static bool tb_caption_or_internal(TableBoxKind kind)
-{
-    return kind == TABLE_BOX_CAPTION || table_box_kind_is_internal(kind);
-}
-
-/* §17.2.1: "A box D is a proper table descendant of A if D can be a descendant of A without causing the
-   generation of any intervening 'table' or 'inline-table' boxes." From the parentage rules: captions, column
-   groups, columns and row groups under a table box; rows under a table box or row group; cells under a row.
-   Anything else (a caption under a row group) needs §17.2.1's third stage's anonymous table. */
-static bool tb_proper_table_descendant(TableBoxKind ancestor, TableBoxKind d)
-{
-    switch (ancestor) {
-    case TABLE_BOX_TABLE:
-    case TABLE_BOX_INLINE_TABLE:
-        return table_box_kind_is_proper_table_child(d) || d == TABLE_BOX_CELL;
-    case TABLE_BOX_ROW_GROUP:
-    case TABLE_BOX_HEADER_GROUP:
-    case TABLE_BOX_FOOTER_GROUP:
-        return d == TABLE_BOX_ROW || d == TABLE_BOX_CELL;
-    case TABLE_BOX_ROW:
-        return d == TABLE_BOX_CELL;
-    default:
-        return false;
-    }
-}
-
 /* ---- One parent's child boxes ------------------------------------------------------------------------------ */
 
 typedef struct {
     BoxTreeChild m;
     TableBoxKind kind;
-    /* "an anonymous inline box that contains only white space" is two facts: the box exists (CSS 2.2
-       §9.2.2.1 Anonymous inline boxes, core/layout/block_flow.h) and its data is all white space. A `pre`
-       run can be both; a `normal` one generates no box and never reaches this array. */
-    bool anon_inline_ws;
-    /* An anonymous table member (core/layout/box_tree.h's `BOX_TREE_TABLE`) stands for the misparented parts
-       the third stage wraps. The first stage runs before the third, so its rules read the member as those
-       parts: 'table-caption' or internal table boxes, none a proper table descendant of this container. */
-    bool wraps_parts;
 } TbChild;
-
-/* The first stage's two neighbour tests over one child box, read through an anonymous table's parts. */
-static bool tb_child_caption_or_internal(const TbChild *c)
-{
-    return c->wraps_parts || tb_caption_or_internal(c->kind);
-}
-
-static bool tb_child_proper_table_descendant(TableBoxKind ancestor, const TbChild *c)
-{
-    return !c->wraps_parts && tb_proper_table_descendant(ancestor, c->kind);
-}
 
 /* Member `m` of `parent`'s sequence classified into `*c`; false where it generates no box (CSS 2 §9.2): a
    `display: none` element, a comment, a processing instruction, a doctype, collapsed white space. A text
@@ -152,22 +106,15 @@ static bool tb_classify(lxb_dom_element_t *parent, BoxTreeChild m, TbChild *c)
 
     c->m = m;
     c->kind = TABLE_BOX_NOT_A_TABLE_BOX;
-    c->anon_inline_ws = false;
-    c->wraps_parts = false;
     /* A marker opens only a list item's sequence (css-lists-3 §3.1), and css-display-3 §2.3 "Generating Marker
        Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`, never a table part. */
     DCHECKF(!box_tree_child_is_marker(m), "%s: a ::marker member in the sequence of %s, which is no list item",
             box_subject_node(m.node, nbuf, sizeof nbuf), box_subject(parent, pbuf, sizeof pbuf));
     if (box_tree_child_is_table(m)) {
         c->kind = TABLE_BOX_TABLE;
-        c->wraps_parts = true;
         return true;
     }
-    if (box_tree_child_is_text(m)) {
-        if (!block_flow_text_sequence_generates_box(lxb_dom_interface_element(m.node))) return false;
-        c->anon_inline_ws = block_flow_member_is_all_document_white_space(m);
-        return true;
-    }
+    if (box_tree_child_is_text(m)) return block_flow_text_sequence_generates_box(lxb_dom_interface_element(m.node));
     n = box_tree_child_node(m);
     switch (n->type) {
     case LXB_DOM_NODE_TYPE_ELEMENT: {
@@ -183,9 +130,7 @@ static bool tb_classify(lxb_dom_element_t *parent, BoxTreeChild m, TbChild *c)
         /* §9.2.2.1's white-space rule reads an inherited property from the run's own DOM parent, not from
            `parent` (css-display-3 §2.5's Note keeps inheritance on the document tree); the predicate derives
            it and takes no element (see core/layout/block_flow.h). */
-        if (!block_flow_text_child_generates_box(n)) return false;
-        c->anon_inline_ws = block_flow_member_is_all_document_white_space(m);
-        return true;
+        return block_flow_text_child_generates_box(n);
     case LXB_DOM_NODE_TYPE_COMMENT:
     case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
     case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
@@ -239,50 +184,23 @@ static BoxTreeChild tb_at(const TbChild *v, size_t n, size_t j)
 
 /* ---- §17.2.1's first stage, "Remove irrelevant boxes" ------------------------------------------------------- */
 
-/* The four rules over the child boxes of a parent of type `pk`, in place; answers how many survive. Every drop
-   is decided against the pre-removal neighbours, since the section states one stage, not a fixpoint, and the
-   scan order must not decide the answer. */
+/* The stage's first two rules over the child boxes of a parent of type `pk`, in place; answers how many survive.
+   Its third and fourth rules, which remove "an anonymous inline box that contains only white space" beside table
+   parts, are Chrome's rule instead: a Text node of white space alone generates no box in a table, row group,
+   row, column or column group whatever its neighbours (core/layout/box_tree.c's `bt_table_white_space`, with
+   the measurement), and every other white space box is kept: Chrome for Testing 155.0.8059.84 (paint6 profile)
+   keeps a generated `content: " "` under `pre` beside a cell in a row and between two cells, which the third
+   and fourth rules remove. */
 static size_t tb_remove_irrelevant(TableBoxKind pk, TbChild *v, size_t n)
 {
     size_t i, kept = 0;
-    bool *drop;
 
-    if (n == 0) return 0;
     /* Rule 1: "All child boxes of a 'table-column' parent are treated as if they had 'display: none'." */
     if (pk == TABLE_BOX_COLUMN) return 0;
-    drop = (bool *) lexbor_calloc(n, sizeof *drop);
-    CHECK(drop != NULL,
-          "CSS 2.1 §17.2.1's first stage could not allocate one flag per child box of the box it is removing "
-          "irrelevant boxes from");
-    for (i = 0; i < n; i++) {
-        bool have_prev = i > 0, have_next = i + 1 < n;
-        const TbChild *prev = have_prev ? &v[i - 1] : NULL, *next = have_next ? &v[i + 1] : NULL;
-        bool rule3, rule4;
-
-        /* Rule 2: "If a child C of a 'table-column-group' parent is not a 'table-column' box, then it is
-           treated as if it had 'display: none'." */
-        if (pk == TABLE_BOX_COLUMN_GROUP && v[i].kind != TABLE_BOX_COLUMN) {
-            drop[i] = true;
-            continue;
-        }
-        if (!v[i].anon_inline_ws) continue;
-        /* Rule 3: "If a child C of a tabular container P is an anonymous inline box that contains only white
-           space, and its immediately preceding and following siblings, if any, are proper table descendants of
-           P and are either 'table-caption' or internal table boxes, then it is treated as if it had
-           'display: none'." With "if any", a missing side states no condition. */
-        rule3 = table_box_kind_is_tabular_container(pk) &&
-                (!have_prev || (tb_child_proper_table_descendant(pk, prev) && tb_child_caption_or_internal(prev))) &&
-                (!have_next || (tb_child_proper_table_descendant(pk, next) && tb_child_caption_or_internal(next)));
-        /* Rule 4: "If a box B is an anonymous inline containing only white space, and is between two immediate
-           siblings each of which is either an internal table box or a 'table-caption' box then B is treated as
-           if it had 'display: none'." Both siblings must exist, and the parent need not be a tabular container
-           (§17.2.1's third stage case). */
-        rule4 = have_prev && have_next && tb_child_caption_or_internal(prev) && tb_child_caption_or_internal(next);
-        if (rule3 || rule4) drop[i] = true;
-    }
+    /* Rule 2: "If a child C of a 'table-column-group' parent is not a 'table-column' box, then it is treated as
+       if it had 'display: none'." */
     for (i = 0; i < n; i++)
-        if (!drop[i]) v[kept++] = v[i];
-    free(drop);
+        if (pk != TABLE_BOX_COLUMN_GROUP || v[i].kind == TABLE_BOX_COLUMN) v[kept++] = v[i];
     return kept;
 }
 
@@ -540,9 +458,9 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
            that are not proper table children." */
         for (j = i; j < n && !table_box_kind_is_proper_table_child(v[j].kind); j++) { }
         ncells = tb_cells(table.element != NULL ? table.element : table.container, v, n, i, j, &cells);
-        /* An anonymous table's run is parts with the white space between them removed (the first stage's
-           fourth rule), so its anonymous row wraps element cells only, and `container`'s sequence, which yields
-           the table and not its parts, is never stepped for one of them. */
+        /* An anonymous table's run is parts and members that generate no box between them (white space that
+           generates one ends the run, core/layout/box_tree.c), so its anonymous row wraps element cells only,
+           and `container`'s sequence, which yields the table and not its parts, is never stepped for one. */
         for (k = 0; table.element == NULL && k < ncells; k++)
             DCHECK(cells[k].element != NULL,
                    "CSS 2.1 §17.2.1's anonymous table generated an anonymous cell; its run holds only parts");

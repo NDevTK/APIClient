@@ -11,7 +11,8 @@
  * §2.5's Note keeps style on the document tree ("any semantics based on the document tree, such as
  * selector-matching, event handling, and property inheritance, are not affected"), so a walk reading an
  * inherited property of a member reads it off the member's own flat-tree parent, never off the box it is spliced
- * into. */
+ * into. A Text node of white space alone is no member of a table, row group, row, column or column group box's
+ * sequence, as in Chrome (box_tree.c's `bt_table_white_space` states the measurement). */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_BOX_TREE_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_BOX_TREE_H
 
@@ -102,8 +103,8 @@ BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child);
 
 /* The members of an anonymous table `table` (a `BOX_TREE_TABLE` member of `box`'s sequence): source-document
    members of `box`'s sequence from `table.node` to the run's last part, including the
-   nodes between them that generate no box and the white space §17.2.1's first stage's fourth rule removes, which
-   the table's own walk skips. The first entry answers the first; the second the one after `child`, or the end.
+   nodes between them that generate no box, which the table's own walk skips; white space that generates a box
+   ends a run, as Chrome does (box_tree.c's `bt_is_table_gap`). The first entry answers the first; the second the one after `child`, or the end.
    Stepping `box`'s own sequence from `table` answers the member after the run. */
 BoxTreeChild box_tree_table_first_child(BoxTreeChild table);
 

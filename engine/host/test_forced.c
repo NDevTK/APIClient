@@ -2908,6 +2908,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/anontable.h"
 #include "fixture/anonfixup.h"
 #include "fixture/anoncell.h"
+#include "fixture/tablews.h"
 #include "fixture/numberform.h"
 #include "fixture/floatshift.h"
 #include "fixture/restwalks.h"
@@ -4037,6 +4038,7 @@ TF_DOCS[] = {
     { "anontable", HTML_ANONTABLE },
     { "anonfixup", HTML_ANONFIXUP },
     { "anoncell", HTML_ANONCELL },
+    { "tablews", HTML_TABLEWS },
     { "numberform", HTML_NUMBERFORM },
     { "floatshift", HTML_FLOATSHIFT },
     { "restwalks", HTML_RESTWALKS },
