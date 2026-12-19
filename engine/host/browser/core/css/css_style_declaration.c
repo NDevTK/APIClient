@@ -182,6 +182,8 @@ static JSClassID g_font_face_proto_slot = JS_INVALID_CLASS_ID;
    rule's own text, through core/css/css_rule.h), so what differs is only which member names the interface
    answers to and, through core/css/css_page.h, which declarations the block admits at all. */
 static JSClassID g_page_proto_slot = JS_INVALID_CLASS_ID;
+/* CSS Anchor Positioning 1 §8.1's CSSPositionTryDescriptors.prototype, a fifth prototype over the one record. */
+static JSClassID g_position_try_proto_slot = JS_INVALID_CLASS_ID;
 /* Declared once per AGENT (the IDL pool is sealed after agent init); installed per realm. §6.6.1's per-property
    attributes are GENERATED from Lexbor's property registry, so their setter ids are an array indexed the same
    way the registry is — one entry per property, declared once, installed into every realm, and SHARED by that
@@ -973,6 +975,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
    entry asserts that); CSS Animations' refused set cannot name one either, so the name half admits it — but
    that spec's other half is about the DECLARATION's importance, which applies to a custom property like any
    other. */
+static bool cssd_position_try_descriptor(const char *name);
+
 static bool cssd_block_admits(CssomBlockContext context, const char *name, bool important)
 {
     bool custom = name[0] == '-' && name[1] == '-';
@@ -1018,6 +1022,11 @@ static bool cssd_block_admits(CssomBlockContext context, const char *name, bool 
         /* §3's descriptors only, and never with `!important`, which Chrome 155 drops as the view transition
            rule's arm above does (css17-chrome/cs1). */
         return !important && css_counter_style_descriptor_of(name) >= 0;
+    case CSSOM_BLOCK_POSITION_TRY:
+        /* CSS Anchor Positioning 1 §6.4: the rule "only accepts the following accepted @position-try
+           properties", which are CSSPositionTryDescriptors' attributes, so a custom property and `all` are
+           refused; "It is invalid to use !important on the properties in the <declaration-list>". */
+        return !important && cssd_position_try_descriptor(name);
     default:
         DCHECK(context == CSSOM_BLOCK_UNRESTRICTED,
                "a declaration block was collected in a context css_style_declaration.h does not declare — the "
@@ -6386,17 +6395,76 @@ static const struct { const char *dashed; const char *camel; } PAGE_DESCRIPTORS[
     { "bleed",            "bleed" },
 };
 #define PAGE_DESCRIPTOR_N ((int)(sizeof(PAGE_DESCRIPTORS) / sizeof(PAGE_DESCRIPTORS[0])))
-#define DESCRIPTOR_N (FONT_FACE_DESCRIPTOR_N + PAGE_DESCRIPTOR_N)
+
+/* CSS Anchor Positioning 1 §8.1's `interface CSSPositionTryDescriptors : CSSStyleDeclaration`: §6.4's accepted
+   @position-try properties (the inset, margin, sizing and self-alignment properties, `position-anchor` and
+   `position-area`), seventy attributes over these thirty-nine names. `group` is the IDL's grouping: it declares
+   each group's camel-cased attributes and then its dashed ones, the order the install keeps. */
+static const struct { const char *dashed; const char *camel; int group; } POSITION_TRY_DESCRIPTORS[] = {
+    { "margin",              "margin",            0 },
+    { "margin-top",          "marginTop",         0 },
+    { "margin-right",        "marginRight",       0 },
+    { "margin-bottom",       "marginBottom",      0 },
+    { "margin-left",         "marginLeft",        0 },
+    { "margin-block",        "marginBlock",       0 },
+    { "margin-block-start",  "marginBlockStart",  0 },
+    { "margin-block-end",    "marginBlockEnd",    0 },
+    { "margin-inline",       "marginInline",      0 },
+    { "margin-inline-start", "marginInlineStart", 0 },
+    { "margin-inline-end",   "marginInlineEnd",   0 },
+    { "inset",               "inset",             1 },
+    { "inset-block",         "insetBlock",        1 },
+    { "inset-block-start",   "insetBlockStart",   1 },
+    { "inset-block-end",     "insetBlockEnd",     1 },
+    { "inset-inline",        "insetInline",       1 },
+    { "inset-inline-start",  "insetInlineStart",  1 },
+    { "inset-inline-end",    "insetInlineEnd",    1 },
+    { "top",                 "top",               1 },
+    { "left",                "left",              1 },
+    { "right",               "right",             1 },
+    { "bottom",              "bottom",            1 },
+    { "width",               "width",             2 },
+    { "min-width",           "minWidth",          2 },
+    { "max-width",           "maxWidth",          2 },
+    { "height",              "height",            2 },
+    { "min-height",          "minHeight",         2 },
+    { "max-height",          "maxHeight",         2 },
+    { "block-size",          "blockSize",         2 },
+    { "min-block-size",      "minBlockSize",      2 },
+    { "max-block-size",      "maxBlockSize",      2 },
+    { "inline-size",         "inlineSize",        2 },
+    { "min-inline-size",     "minInlineSize",     2 },
+    { "max-inline-size",     "maxInlineSize",     2 },
+    { "place-self",          "placeSelf",         3 },
+    { "align-self",          "alignSelf",         3 },
+    { "justify-self",        "justifySelf",       3 },
+    { "position-anchor",     "positionAnchor",    4 },
+    { "position-area",       "positionArea",      5 },
+};
+#define POSITION_TRY_DESCRIPTOR_N ((int)(sizeof(POSITION_TRY_DESCRIPTORS) / sizeof(POSITION_TRY_DESCRIPTORS[0])))
+#define DESCRIPTOR_N (FONT_FACE_DESCRIPTOR_N + PAGE_DESCRIPTOR_N + POSITION_TRY_DESCRIPTOR_N)
 static int g_desc_set_id[DESCRIPTOR_N];
+
+/* Is `name` one of §6.4's accepted @position-try properties: the table above, which is the one statement of
+   the set, so the attributes and the block's membership cannot disagree. */
+static bool cssd_position_try_descriptor(const char *name)
+{
+    int i;
+
+    for (i = 0; i < POSITION_TRY_DESCRIPTOR_N; i++)
+        if (strcmp(POSITION_TRY_DESCRIPTORS[i].dashed, name) == 0) return true;
+    return false;
+}
 
 /* The descriptor `magic` names, asserted rather than clamped: the magic is written by the install loop below
    and by nothing else, so one out of range is this file disagreeing with itself. */
 static const char *cssd_descriptor(int magic)
 {
     DCHECK(magic >= 0 && magic < DESCRIPTOR_N,
-           "a descriptor attribute ran with a magic neither descriptor table has");
+           "a descriptor attribute ran with a magic no descriptor table has");
     if (magic < FONT_FACE_DESCRIPTOR_N) return FONT_FACE_DESCRIPTORS[magic].dashed;
-    return PAGE_DESCRIPTORS[magic - FONT_FACE_DESCRIPTOR_N].dashed;
+    if (magic < FONT_FACE_DESCRIPTOR_N + PAGE_DESCRIPTOR_N) return PAGE_DESCRIPTORS[magic - FONT_FACE_DESCRIPTOR_N].dashed;
+    return POSITION_TRY_DESCRIPTORS[magic - FONT_FACE_DESCRIPTOR_N - PAGE_DESCRIPTOR_N].dashed;
 }
 
 /* Both halves forward exactly as §6.6.1's do — the getter is getPropertyValue and the setter is setProperty
@@ -6879,9 +6947,11 @@ static JSValue cssd_proto(JSContext *ctx)
    one of the owner node and the parent CSS rule is non-null in every one of them, which is also what makes
    "where are the declarations kept" answerable — so it is asserted here, at the only place a block is made,
    rather than discovered by a read that finds neither. `owner_node` is an element WRAPPER, so the element
-   cannot go away underneath the block and the identity table stays the one place a node is named. */
+   cannot go away underneath the block and the identity table stays the one place a node is named. `indexed` is
+   whether the object answers §6.6.1's indexed getter; see cssom_position_try_descriptors_for_rule for the block
+   that does not. */
 static JSValue cssd_new(JSContext *ctx, JSValueConst proto, JSValueConst owner_node, JSValueConst parent_rule,
-                        bool computed, bool readonly, int32_t pseudo)
+                        bool computed, bool readonly, int32_t pseudo, bool indexed)
 {
     JSValue obj, slots;
     JSAtom k;
@@ -6909,7 +6979,9 @@ static JSValue cssd_new(JSContext *ctx, JSValueConst proto, JSValueConst owner_n
        IS MADE (the assert directly above says so and is why it is the one place), which is what makes the
        getter reach all four prototypes — CSSStyleProperties, CSSFontFaceDescriptors, CSSPageDescriptors and
        the base — with no per-creator line to forget. */
-    obj = idl_indexed_new(ctx, proto, &CSSD_INDEXED);
+    DCHECK(indexed || (!computed && !JS_IsNull(parent_rule)),
+           "a declaration block without the indexed getter was minted for something other than a rule's block");
+    obj = indexed ? idl_indexed_new(ctx, proto, &CSSD_INDEXED) : JS_NewObjectProto(ctx, proto);
     if (JS_IsException(obj)) return obj;
     slots = idl_slots_new(ctx);
     k = JS_ValueToAtom(ctx, g_decl_key);
@@ -6933,7 +7005,7 @@ JSValue cssom_style_properties_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSSOM §6.4.3's `style` was asked to back a declaration block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0, true);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6948,7 +7020,7 @@ JSValue cssom_font_face_descriptors_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSS Fonts 5 §9.1's `style` was asked to back a descriptor block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0, true);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6963,7 +7035,23 @@ JSValue cssom_page_descriptors_for_rule(JSContext *ctx, JSValueConst rule)
     DCHECK(css_rule_is(rule),
            "CSSOM §6.4.7's `style` was asked to back a descriptor block with something that is not a CSS "
            "rule");
-    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0);
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0, true);
+    JS_FreeValue(ctx, proto);
+    return out;
+}
+
+/* CSS Anchor Positioning 1 §8.1's `style`: computed flag unset, readonly flag unset, declarations "The declared
+   descriptors in the rule, in specified order", parent CSS rule the rule, owner node null. The block answers no
+   index: CSSStyleDeclaration's `getter item` reaches it through the IDL, and Chrome 155.0.8059.84 answers
+   `style[0]` with undefined and `0 in style` with false on this interface alone, its `item(0)` naming the
+   declaration (css20-chrome/pt3.html), which this engine follows. */
+JSValue cssom_position_try_descriptors_for_rule(JSContext *ctx, JSValueConst rule)
+{
+    JSValue proto = realm_value_get(ctx, g_position_try_proto_slot), out;
+
+    DCHECK(css_rule_is(rule),
+           "CSS Anchor Positioning 1 §8.1's `style` was asked to back a block with something that is not a CSS rule");
+    out = cssd_new(ctx, proto, JS_NULL, rule, false, false, 0, false);
     JS_FreeValue(ctx, proto);
     return out;
 }
@@ -6998,7 +7086,7 @@ static JSValue js_el_get_style(JSContext *ctx, JSValueConst this_val, int magic)
         JSValue proto = cssd_proto(ctx);
 
         JS_FreeValue(ctx, cur);
-        cur = cssd_new(ctx, proto, this_val, JS_NULL, false, false, 0);
+        cur = cssd_new(ctx, proto, this_val, JS_NULL, false, false, 0, true);
         JS_FreeValue(ctx, proto);
         JS_SetProperty(ctx, (JSValue)this_val, k, JS_DupValue(ctx, cur));
     }
@@ -7161,7 +7249,7 @@ static JSValue js_get_computed_style(JSContext *ctx, JSValueConst this_val, int 
     obj = pseudo != NULL ? cssd_gcs_obj(pseudo) : 0;
     if (pseudo) JS_FreeCString(ctx, pseudo);
     {
-        JSValue proto = cssd_proto(ctx), out = cssd_new(ctx, proto, argv[0], JS_NULL, true, true, obj);
+        JSValue proto = cssd_proto(ctx), out = cssd_new(ctx, proto, argv[0], JS_NULL, true, true, obj, true);
 
         JS_FreeValue(ctx, proto);
         return out;
@@ -7174,6 +7262,7 @@ void cssom_init(JSContext *ctx)
     static const char DECLARATION_PROTO[] = "CSSOM §6.6.1 CSSStyleDeclaration.prototype";
     static const char FONT_FACE_PROTO[]   = "CSS Fonts 5 §9.1 CSSFontFaceDescriptors.prototype";
     static const char PAGE_PROTO[]        = "CSSOM §6.4.7 CSSPageDescriptors.prototype";
+    static const char POSITION_TRY_PROTO[] = "CSS Anchor Positioning 1 §8.1 CSSPositionTryDescriptors.prototype";
 
     DCHECK(!g_ready, "cssom_init ran twice — one instance is one document");
     idl_indexed_declare(&CSSD_INDEXED);
@@ -7239,6 +7328,8 @@ void cssom_init(JSContext *ctx)
     agent_state_realm_slot("element", &g_font_face_proto_slot, FONT_FACE_PROTO);
     g_page_proto_slot = realm_proto_declare(ctx, "CSSPageDescriptors");
     agent_state_realm_slot("element", &g_page_proto_slot, PAGE_PROTO);
+    g_position_try_proto_slot = realm_proto_declare(ctx, "CSSPositionTryDescriptors");
+    agent_state_realm_slot("element", &g_position_try_proto_slot, POSITION_TRY_PROTO);
     g_ready = 1;
     {
         static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
@@ -7316,8 +7407,12 @@ void cssom_init(JSContext *ctx)
            than declaring the string "null". */
         int i;
 
+        /* CSS Anchor Positioning 1 §8.1 declares its attributes plain `attribute CSSOMString`, so there `null`
+           is the string "null", which no accepted property parses (Chrome 155.0.8059.84 leaves the block alone,
+           css20-chrome/pt5.html). */
         for (i = 0; i < DESCRIPTOR_N; i++)
-            g_desc_set_id[i] = idl_setter_id(ctx, IDL_DOMSTRING, true, js_cssd_descriptor_set, i);
+            g_desc_set_id[i] = idl_setter_id(ctx, IDL_DOMSTRING, i < FONT_FACE_DESCRIPTOR_N + PAGE_DESCRIPTOR_N,
+                                             js_cssd_descriptor_set, i);
     }
     realm_declare_intrinsic(cssom_install_proto);
 }
@@ -7337,7 +7432,7 @@ void cssom_init(JSContext *ctx)
    holds no class of its own, exactly as CSSOM §6.1.1's StyleSheet and CSSOM §6.4.2's CSSRule do. */
 void cssom_install_proto(JSContext *ctx)
 {
-    JSValue base, proto, descriptors, page, prev;
+    JSValue base, proto, descriptors, page, position_try, prev;
     int d;
 
     DCHECK(g_ready, "a realm asked for the declaration-block prototypes before the interfaces were declared");
@@ -7412,10 +7507,32 @@ void cssom_install_proto(JSContext *ctx)
                                  g_desc_set_id[m]);
     }
 
+    /* CSS Anchor Positioning 1 §8.1's, each group's camel-cased attributes before its dashed ones as the IDL
+       declares them, which is the order Chrome 155.0.8059.84 lists them in (css20-chrome/pt1.html). */
+    position_try = JS_NewObjectProto(ctx, base);
+    CHECK(!JS_IsException(position_try), "CSSPositionTryDescriptors.prototype could not be allocated");
+    idl_interface_tag(ctx, position_try, "CSSPositionTryDescriptors");
+    for (d = 0; d < POSITION_TRY_DESCRIPTOR_N;) {
+        int end = d, pass, k;
+
+        while (end < POSITION_TRY_DESCRIPTOR_N && POSITION_TRY_DESCRIPTORS[end].group == POSITION_TRY_DESCRIPTORS[d].group)
+            end++;
+        for (pass = 0; pass < 2; pass++)
+            for (k = d; k < end; k++) {
+                int m = FONT_FACE_DESCRIPTOR_N + PAGE_DESCRIPTOR_N + k;
+                const char *attr = pass == 0 ? POSITION_TRY_DESCRIPTORS[k].camel : POSITION_TRY_DESCRIPTORS[k].dashed;
+
+                if (pass == 1 && strcmp(attr, POSITION_TRY_DESCRIPTORS[k].camel) == 0) continue;
+                idl_install_accessor(ctx, position_try, attr, js_cssd_descriptor_get, m, g_desc_set_id[m]);
+            }
+        d = end;
+    }
+
     JS_SetClassProto(ctx, g_cssd_class, proto);
     realm_value_set(ctx, g_declaration_proto_slot, base);
     realm_value_set(ctx, g_font_face_proto_slot, descriptors);
     realm_value_set(ctx, g_page_proto_slot, page);
+    realm_value_set(ctx, g_position_try_proto_slot, position_try);
 }
 
 int cssom_put_forwards_setter(void)
@@ -7457,6 +7574,14 @@ void cssom_install(JSContext *ctx, JSValueConst global)
                "CSSPageDescriptors was installed in a realm that never ran its prototype install");
         node_install_interface(ctx, global, "CSSPageDescriptors", page);
         JS_FreeValue(ctx, page);
+    }
+    {
+        JSValue position_try = realm_value_get(ctx, g_position_try_proto_slot);
+
+        DCHECK(JS_IsObject(position_try),
+               "CSSPositionTryDescriptors was installed in a realm that never ran its prototype install");
+        node_install_interface(ctx, global, "CSSPositionTryDescriptors", position_try);
+        JS_FreeValue(ctx, position_try);
     }
     JS_FreeValue(ctx, base);
     JS_FreeValue(ctx, proto);

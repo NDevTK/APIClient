@@ -161,6 +161,9 @@ typedef enum {
     /* css-counter-styles-3 §3's `@counter-style` body: its ten descriptors and nothing else, each value through
        its own grammar (core/css/css_counter_style_descriptors.h), as CSSOM_BLOCK_VIEW_TRANSITION's are. */
     CSSOM_BLOCK_COUNTER_STYLE,
+    /* CSS Anchor Positioning 1 §6.4's `@position-try` body: the accepted @position-try properties, each through
+       its own property grammar, and never one carrying `!important`. */
+    CSSOM_BLOCK_POSITION_TRY,
 } CssomBlockContext;
 
 /* CSSOM §6.6's SERIALIZE A CSS DECLARATION BLOCK over the text a backing keeps — the declarations that parsing
@@ -226,6 +229,11 @@ JSValue cssom_font_face_descriptors_for_rule(JSContext *ctx, JSValueConst rule);
  * reads from both sides. The declarations the block ADMITS are restricted to match, by the entry above.
  * OWNED: the caller frees. */
 JSValue cssom_page_descriptors_for_rule(JSContext *ctx, JSValueConst rule);
+
+/* CSS Anchor Positioning 1 §8.1's `[SameObject, PutForwards=cssText] readonly attribute CSSPositionTryDescriptors
+   style` on a CSSPositionTryRule: the rule's declarations behind a fifth interface, whose attributes are the
+   accepted @position-try properties. OWNED: the caller frees. */
+JSValue cssom_position_try_descriptors_for_rule(JSContext *ctx, JSValueConst rule);
 
 /* THE SETTER ID FOR THIS COMPONENT'S `[PutForwards=cssText]` PAIR — Web IDL §3.3.10 [PutForwards], whose five
    steps are §3.7.6 Attributes' and belong to the binding layer (idl_setter_id_put_forwards), not here. What

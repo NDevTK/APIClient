@@ -118,7 +118,10 @@ enum { RULE_TYPE_STYLE = 1, RULE_TYPE_IMPORT = 3, RULE_TYPE_MEDIA = 4, RULE_TYPE
        /* CSS Cascade 6 §4.1's CSSScopeRule, numberless: that standard adds no `partial interface CSSRule`. */
        RULE_TYPE_SCOPE,
        /* CSS Nesting 1 §6.1's CSSNestedDeclarations, numberless: that standard adds no `partial interface CSSRule`. */
-       RULE_TYPE_NESTED_DECLARATIONS };
+       RULE_TYPE_NESTED_DECLARATIONS,
+       /* CSS Anchor Positioning 1 §8.1's CSSPositionTryRule, numberless: that standard adds no
+          `partial interface CSSRule`. */
+       RULE_TYPE_POSITION_TRY };
 
 /* WHERE A RULE MAY SIT IN A STYLE SHEET. A sheet's rules are a PROLOGUE followed by a body, and three standards
    write that prologue between them:
@@ -327,6 +330,9 @@ typedef struct CssRuleData {
        on every rule that is not an `@counter-style`. Its descriptors are `block_text`, serialized in the order
        Blink's cssText writes them. (OWNED) */
     JSValue counter_style_name;
+    /* CSS Anchor Positioning 1 §6.4's name: the prelude's <dashed-ident> as its unescaped value, JS_NULL on
+       every rule that is not an `@position-try`. (OWNED) */
+    JSValue position_try_name;
     uint16_t type;
 } CssRuleData;
 
@@ -339,7 +345,7 @@ enum { PROTO_RULE = 0, PROTO_GROUPING, PROTO_STYLE, PROTO_CONDITION, PROTO_MEDIA
        PROTO_CONTAINER, PROTO_IMPORT, PROTO_NAMESPACE, PROTO_FONT_FACE, PROTO_PAGE, PROTO_MARGIN,
        PROTO_KEYFRAMES, PROTO_KEYFRAME, PROTO_LAYER_BLOCK, PROTO_LAYER_STATEMENT, PROTO_PROPERTY,
        PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_SCOPE,
-       PROTO_NESTED_DECLARATIONS, PROTO_COUNTER_STYLE, PROTO_N };
+       PROTO_NESTED_DECLARATIONS, PROTO_COUNTER_STYLE, PROTO_POSITION_TRY, PROTO_N };
 static JSClassID g_proto_slot[PROTO_N];
 static int g_id_set_font_family = -1, g_id_set_counter_style_name = -1;
 static int g_id_set_counter_style[CSS_CS_DESCRIPTOR_N];
@@ -377,6 +383,7 @@ static const uint16_t RULE_VALS[] = {
     (uint16_t)offsetof(CssRuleData, scope_start),
     (uint16_t)offsetof(CssRuleData, scope_end),
     (uint16_t)offsetof(CssRuleData, counter_style_name),
+    (uint16_t)offsetof(CssRuleData, position_try_name),
 };
 /* The type is the record's only plain field, so a rebuilt record is valid when it is one of the enum's rows. */
 static bool rule_record_valid(const void *rec)
@@ -384,7 +391,7 @@ static bool rule_record_valid(const void *rec)
     uint16_t t = ((const CssRuleData *)rec)->type;
 
     return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 13) ||
-           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_NESTED_DECLARATIONS);
+           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_POSITION_TRY);
 }
 /* The record crosses a session as its owned values and its type, since it holds no pointer; it is its owner's one
    record (cow.h's CowRecordCross). */
@@ -803,6 +810,7 @@ static JSValue rule_new(JSContext *ctx, int proto_slot, uint16_t type, JSValueCo
     r->scope_start = JS_NULL;
     r->scope_end = JS_NULL;
     r->counter_style_name = JS_NULL;
+    r->position_try_name = JS_NULL;
     JS_SetOpaque(obj, r);
     return obj;
 }
@@ -1124,6 +1132,7 @@ static CssomBlockContext rule_block_context(uint16_t type)
        states the split and carries the membership half as a named residual. Naming it here is what makes the
        PARSE and the WRITE agree: `css_rule_set_block_text` below re-serializes through this same answer. */
     if (type == RULE_TYPE_FONT_FACE) return CSSOM_BLOCK_FONT_FACE;
+    if (type == RULE_TYPE_POSITION_TRY) return CSSOM_BLOCK_POSITION_TRY;
     DCHECK(type == RULE_TYPE_STYLE,
            "a rule type that has no declaration block was asked which restriction its block carries — CSSOM §6.4.3's "
            "CSSStyleRule is the one whose block is unrestricted, and every other rule with a block is named above");
@@ -1182,6 +1191,32 @@ static JSValue margin_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, 
     r = JS_GetOpaque(obj, g_rule_class);
     rule_set(ctx, obj, at_name, JS_NewString(ctx, name));
     decls = cssom_serialize_declarations(block_text, strlen(block_text), CSSOM_BLOCK_MARGIN);
+    rule_set(ctx, obj, block_text, JS_NewString(ctx, decls ? decls : ""));
+    free(decls);
+    return obj;
+}
+
+/* A CSS Anchor Positioning 1 §8.1 CSSPositionTryRule over §6.4's prelude and body. A prelude that is not one
+   <dashed-ident> fails the grammar and the rule is dropped. The body is restricted to the accepted
+   @position-try properties here, the first of the two moments a restricted block's text is decided. */
+static JSValue position_try_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, JSValueConst parent_rule,
+                                     const char *prelude, const char *block_text)
+{
+    char *name, *decls;
+    JSValue obj;
+    const CssRuleData *r;
+
+    DCHECK(prelude != NULL && block_text != NULL,
+           "a CSSPositionTryRule was built without its prelude or its body; `@position-try --a {}` has an empty "
+           "body, which is the empty string");
+    name = css_prelude_position_try_name(prelude, strlen(prelude));
+    if (!name) return JS_UNDEFINED;
+    obj = rule_new(ctx, PROTO_POSITION_TRY, RULE_TYPE_POSITION_TRY, parent_style_sheet, parent_rule);
+    if (JS_IsException(obj)) { free(name); return obj; }
+    r = JS_GetOpaque(obj, g_rule_class);
+    rule_set(ctx, obj, position_try_name, JS_NewString(ctx, name));
+    free(name);
+    decls = cssom_serialize_declarations(block_text, strlen(block_text), CSSOM_BLOCK_POSITION_TRY);
     rule_set(ctx, obj, block_text, JS_NewString(ctx, decls ? decls : ""));
     free(decls);
     return obj;
@@ -2051,6 +2086,17 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
         if (!pr->has_block || !JS_IsNull(rule_nesting_parent(parent_rule))) return JS_UNDEFINED;
         return counter_style_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude, pr->block);
     }
+    /* CSS Anchor Positioning 1 §6.4: `@position-try <dashed-ident> { <declaration-list> }`, so a rule with no
+       block fails its grammar and CSS Syntax 3 §8 drops it. Inside a style rule it is no nested group rule
+       (CSS Nesting 1 §3.3) and is dropped; inside a conditional group rule or a `@layer` it is kept, as Chrome
+       155.0.8059.84 keeps it (css20-chrome/pt1.html, pt4.html). */
+    if (strcmp(at, "position-try") == 0) {
+        DCHECK(pr->prelude != NULL && (!pr->has_block || pr->block != NULL),
+               "an `@position-try` rule reached the builder without the prelude or the declaration block the "
+               "parse reports for every at-rule with a body");
+        if (!pr->has_block || !JS_IsNull(rule_nesting_parent(parent_rule))) return JS_UNDEFINED;
+        return position_try_rule_new(b->ctx, b->sheet, parent_rule, pr->prelude, pr->block);
+    }
     /* CSS Cascade 5 §2 makes `@import` a STATEMENT at-rule terminated by a semicolon, so `@import url(x) {}` is
        an at-rule whose grammar failed and CSS Syntax DROPS it. It is dropped HERE and not asserted against,
        because the shape reaches this file from the PAGE: lexbor parses an at-rule it does not know as
@@ -2236,9 +2282,6 @@ static const struct {
     { "function",           "CSSFunctionRule",
       "CSS Mixins 1 §7.1 \"The CSSFunctionRule Interface\" — and its body's declarations are CSS Mixins 1 §7.2 \"The "
       "CSSFunctionDeclarations Interface\", which is a second object this one has to mint" },
-    { "position-try",       "CSSPositionTryRule",
-      "CSS Anchor Positioning 1 §8.1 \"The CSSPositionTryRule interface\" — whose descriptors are that same "
-      "section's CSSPositionTryDescriptors" },
 };
 
 /* The crash that names what to build: the at-rule the page shipped, its interface and the clause declaring it.
@@ -2260,7 +2303,8 @@ static void rule_unbuilt_fail(const char *name)
     "CSS Properties and Values API 1 §6.1's "    \
     "CSSPropertyRule, CSS Fonts 4 §12.2's CSSFontFeatureValuesRule, CSS Transitions 2 §3.3.1's "                  \
     "CSSStartingStyleRule, CSS View Transitions 2 §8.3.3's CSSViewTransitionRule, CSS Cascade 6 §4.1's "         \
-    "CSSScopeRule and CSS Counter Styles 3 §9.2's CSSCounterStyleRule are built. The interface to "             \
+    "CSSScopeRule, CSS Counter Styles 3 §9.2's CSSCounterStyleRule and CSS Anchor Positioning 1 §8.1's "        \
+    "CSSPositionTryRule are built. The interface to "                                                         \
     "build is %s — %s. %s"
 
     static const char ACT_BUILD[] =
@@ -3697,6 +3741,34 @@ static bool view_transition_rule_serialize(JSContext *ctx, const CssRuleData *r,
     return true;
 }
 
+/* CSS Anchor Positioning 1 states no serialization and CSSOM §6.4's list has no arm for this rule; this is
+   Chrome 155.0.8059.84's (css20-chrome/pt1.html): `@position-try `, the name serialized as an identifier,
+   ` {`, the block's serialization after a space when it declares anything, and ` }`. */
+static bool position_try_rule_serialize(JSContext *ctx, const CssRuleData *r, RBuf *out)
+{
+    size_t nl = 0, bl = 0;
+    char *name = rule_text_copy(ctx, r->position_try_name, &nl);
+    char *block, *decls, *piece;
+
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, name), "an `@position-try` rule's name is not a string");
+    if (!name) return false;
+    block = rule_text_copy(ctx, r->block_text, &bl);
+    DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, block), "an `@position-try` rule's declaration block is not a string");
+    if (!block) { free(name); return false; }
+    decls = cssom_serialize_declarations(block, bl, CSSOM_BLOCK_POSITION_TRY);
+    rbuf_add(out, "@position-try ");
+    piece = css_serialize_identifier(name, nl);
+    rbuf_add(out, piece);
+    free(piece);
+    rbuf_add(out, " {");
+    if (decls) { rbuf_add(out, " "); rbuf_add(out, decls); }
+    rbuf_add(out, " }");
+    free(decls);
+    free(block);
+    free(name);
+    return true;
+}
+
 static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
 {
     const CssRuleData *r = rule_of(rule);
@@ -3722,6 +3794,7 @@ static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
     case RULE_TYPE_VIEW_TRANSITION: return view_transition_rule_serialize(ctx, r, out);
     case RULE_TYPE_COUNTER_STYLE:   return counter_style_rule_serialize(ctx, r, out);
     case RULE_TYPE_SCOPE:           return scope_rule_serialize(ctx, r, rule, out);
+    case RULE_TYPE_POSITION_TRY:    return position_try_rule_serialize(ctx, r, out);
     /* CSS Nesting 1 §6.1: it "serializes as if its declaration block had been serialized directly". */
     case RULE_TYPE_NESTED_DECLARATIONS: {
         size_t bl = 0;
@@ -3754,7 +3827,7 @@ enum { CR_PARENT_RULE = 0, CR_PARENT_STYLE_SHEET, CR_TYPE, CR_CSS_TEXT, CR_SELEC
           already states. The index is carried as `magic - CR_FEATURE_MAP_0`. */
        CR_VIEW_TRANSITION_NAVIGATION, CR_VIEW_TRANSITION_TYPES, CR_SCOPE_START, CR_SCOPE_END,
        /* css-counter-styles-3 §9.2's `name`, and its ten descriptor attributes as `CR_COUNTER_STYLE_0 + d`. */
-       CR_COUNTER_STYLE_NAME, CR_COUNTER_STYLE_0,
+       CR_COUNTER_STYLE_NAME, CR_POSITION_TRY_NAME, CR_COUNTER_STYLE_0,
        CR_FONT_FAMILY = CR_COUNTER_STYLE_0 + CSS_CS_DESCRIPTOR_N, CR_FEATURE_MAP_0 };
 
 /* CSSOM §6.4.5's `[SameObject] cssRules` and CSS Animations §6.3.2's, which are one read of one Array. The
@@ -4115,6 +4188,25 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
     case CR_COUNTER_STYLE_NAME:
         r = rule_here_typed(ctx, this_val, RULE_TYPE_COUNTER_STYLE, "CSSCounterStyleRule");
         return r ? JS_DupValue(ctx, r->counter_style_name) : JS_EXCEPTION;
+    /* CSS Anchor Positioning 1 §8.1: "Its name attribute represents the name declared in the rule's prelude",
+       which Chrome 155.0.8059.84 answers as that name serialized as an identifier, `--\{` for the name `--{`
+       (css20-chrome/pt1.html; WPT css/css-anchor-position/at-position-try-cssom.html asserts the same). */
+    case CR_POSITION_TRY_NAME: {
+        size_t nl = 0;
+        char *name, *ident;
+        JSValue out;
+
+        r = rule_here_typed(ctx, this_val, RULE_TYPE_POSITION_TRY, "CSSPositionTryRule");
+        if (!r) return JS_EXCEPTION;
+        name = rule_text_copy(ctx, r->position_try_name, &nl);
+        DCHECK(RULE_TEXT_FIELD_WAS_STRING(ctx, name), "an `@position-try` rule's name is not a string");
+        if (!name) return JS_EXCEPTION;
+        ident = css_serialize_identifier(name, nl);
+        free(name);
+        out = JS_NewString(ctx, ident);
+        free(ident);
+        return out;
+    }
     default:
         if (magic >= CR_COUNTER_STYLE_0 && magic < CR_COUNTER_STYLE_0 + CSS_CS_DESCRIPTOR_N) {
             char *v;
@@ -4865,7 +4957,7 @@ static const IdlStepDecl RD_DECL = {
    The memo is per-flow because `rule_set` captures the record before it stores the block: the block belongs to the
    flow that first asked for it, and a sibling that asks gets its own over the same declarations. */
 enum { STYLE_OF_STYLE_RULE = 0, STYLE_OF_FONT_FACE, STYLE_OF_PAGE, STYLE_OF_MARGIN, STYLE_OF_KEYFRAME,
-       STYLE_OF_NESTED_DECLARATIONS };
+       STYLE_OF_NESTED_DECLARATIONS, STYLE_OF_POSITION_TRY };
 
 static JSValue js_rule_style(JSContext *ctx, JSValueConst this_val, int magic)
 {
@@ -4881,6 +4973,8 @@ static JSValue js_rule_style(JSContext *ctx, JSValueConst this_val, int magic)
         { RULE_TYPE_KEYFRAME,  "CSSKeyframeRule", cssom_style_properties_for_rule },
         /* CSS Nesting 1 §6.1: a CSSStyleProperties with CSSOM §6.4.3's properties over the rule's declarations */
         { RULE_TYPE_NESTED_DECLARATIONS, "CSSNestedDeclarations", cssom_style_properties_for_rule },
+        /* CSS Anchor Positioning 1 §8.1: a CSSPositionTryDescriptors over the rule's declarations */
+        { RULE_TYPE_POSITION_TRY, "CSSPositionTryRule", cssom_position_try_descriptors_for_rule },
     };
     const CssRuleData *r;
 
@@ -4929,7 +5023,8 @@ void css_rule_set_block_text(JSContext *ctx, JSValueConst rule, const char *text
     DCHECK(text != NULL, "a rule's declaration block was written with no text — an emptied block is the empty "
                          "string, which is what serializing no declarations produces");
     DCHECK(r->type == RULE_TYPE_STYLE || r->type == RULE_TYPE_FONT_FACE || r->type == RULE_TYPE_PAGE ||
-           r->type == RULE_TYPE_MARGIN || r->type == RULE_TYPE_KEYFRAME || r->type == RULE_TYPE_NESTED_DECLARATIONS,
+           r->type == RULE_TYPE_MARGIN || r->type == RULE_TYPE_KEYFRAME || r->type == RULE_TYPE_NESTED_DECLARATIONS ||
+           r->type == RULE_TYPE_POSITION_TRY,
            "CSSOM §6.6's declaration block wrote its text back onto a rule that HAS no declaration block. A rule's "
            "`style` attribute is the only thing that reaches this, and it is declared by CSSOM §6.4.3's "
            "CSSStyleRule, CSS Fonts 5 §9.1's CSSFontFaceRule, §6.4.7's CSSPageRule, §6.4.8's CSSMarginRule and "
@@ -5368,6 +5463,13 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        as a same-origin navigation from a document whose last rule says `navigation: auto` revealing the new
        document with a null `PageRevealEvent.viewTransition`. */
     if (r->type == RULE_TYPE_VIEW_TRANSITION) return true;
+    /* An `@position-try` has no selector: CSS Anchor Positioning 1 §6.4 makes it a position option that
+       `position-try-fallbacks` names, whose declarations apply in the Position Fallback Origin.
+       Named residual: not covered is §6.5 "Applying Position Fallback" and the Position Fallback Origin, so no
+       rule collected here reaches an element. The next diff builds `position-try-fallbacks` with §6.5's
+       algorithm over the rules this walk collects. Its absence shows as an absolutely positioned box naming an
+       `@position-try` option that keeps its first placement when it overflows its containing block. */
+    if (r->type == RULE_TYPE_POSITION_TRY) return true;
     /* An `@counter-style` has no selector: css-counter-styles-3 §3 makes it a counter style available to the
        document, which reaches an element through counter() below the cascade (core/css/counter_style.c),
        reading the rules collected here under the same gates as the rules emitted, with their layers. */
@@ -5968,6 +6070,7 @@ void css_rule_init(JSContext *ctx)
     RULE_PROTO_SLOT(ctx, PROTO_SCOPE, "CSS Cascade 6 §4.1 CSSScopeRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_NESTED_DECLARATIONS, "CSS Nesting 1 §6.1 CSSNestedDeclarations.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_COUNTER_STYLE, "CSS Counter Styles 3 §9.2 CSSCounterStyleRule.prototype");
+    RULE_PROTO_SLOT(ctx, PROTO_POSITION_TRY, "CSS Anchor Positioning 1 §8.1 CSSPositionTryRule.prototype");
     g_id_set_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_selector, 0);
     g_id_set_page_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_page_selector, 0);
     g_id_set_key_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_key_text, 0);
@@ -6013,7 +6116,7 @@ void css_rule_install_proto(JSContext *ctx)
     JSValue base, grouping, style, condition, media, supports, container, import_rule, ns, font_face, page,
             margin;
     JSValue keyframes, keyframe, layer_block, layer_statement, property_rule, starting_style;
-    JSValue font_feature_values, view_transition, scope, nested_declarations, counter_style;
+    JSValue font_feature_values, view_transition, scope, nested_declarations, counter_style, position_try;
 
     DCHECK(g_rule_class != 0, "a realm asked for the rule prototypes before the interfaces existed");
 
@@ -6287,7 +6390,16 @@ void css_rule_install_proto(JSContext *ctx)
                                  g_id_set_counter_style[ATTRS[i].d]);
     }
 
+    /* CSS Anchor Positioning 1 §8.1's CSSPositionTryRule.prototype — `interface CSSPositionTryRule : CSSRule`
+       with a readonly `name` and `[SameObject, PutForwards=cssText]` `style`. */
+    position_try = JS_NewObjectProto(ctx, base);
+    CHECK(!JS_IsException(position_try), "CSSPositionTryRule.prototype could not be allocated");
+    idl_interface_tag(ctx, position_try, "CSSPositionTryRule");
+    idl_install_accessor(ctx, position_try, "name", js_rule_get, CR_POSITION_TRY_NAME, -1);
+    idl_install_accessor(ctx, position_try, "style", js_rule_style, STYLE_OF_POSITION_TRY, cssom_put_forwards_setter());
+
     /* Each into the realm's own slot, which asserts on its own that this install ran once in this realm. */
+    realm_value_set(ctx, g_proto_slot[PROTO_POSITION_TRY], position_try);
     realm_value_set(ctx, g_proto_slot[PROTO_COUNTER_STYLE], counter_style);
     realm_value_set(ctx, g_proto_slot[PROTO_VIEW_TRANSITION], view_transition);
     realm_value_set(ctx, g_proto_slot[PROTO_SCOPE], scope);
@@ -6373,6 +6485,8 @@ void css_rule_install(JSContext *ctx, JSValueConst global)
         { "CSSNestedDeclarations",    PROTO_NESTED_DECLARATIONS, 0 },
         /* css-counter-styles-3 §9.2 declares `interface CSSCounterStyleRule : CSSRule` — index 0. */
         { "CSSCounterStyleRule",      PROTO_COUNTER_STYLE,       0 },
+        /* CSS Anchor Positioning 1 §8.1 declares `interface CSSPositionTryRule : CSSRule` — index 0. */
+        { "CSSPositionTryRule",       PROTO_POSITION_TRY,        0 },
     };
     JSValue iface[sizeof(IFACES) / sizeof(IFACES[0])];
     unsigned i, n = sizeof(IFACES) / sizeof(IFACES[0]);

@@ -975,6 +975,29 @@ fail:
     return false;
 }
 
+char *css_prelude_position_try_name(const char *prelude, size_t len)
+{
+    Prelude p = { NULL, NULL, 0 };
+    lxb_css_syntax_token_t *t;
+    char *name = NULL;
+
+    if (!pre_open(&p, prelude, len)) return NULL;
+    t = pre_peek_ws(&p);
+    if (!t || t->type != LXB_CSS_SYNTAX_TOKEN_IDENT) goto fail;
+    name = pre_token_string(t);
+    if (name[0] != '-' || name[1] != '-') goto fail;
+    pre_take(&p);
+    t = pre_peek_ws(&p);
+    if (!t || t->type != LXB_CSS_SYNTAX_TOKEN__EOF) goto fail;
+    pre_close(&p);
+    return name;
+
+fail:
+    free(name);
+    pre_close(&p);
+    return NULL;
+}
+
 char *css_property_descriptor_syntax(const char *value, size_t len)
 {
     Prelude p = { NULL, NULL, 0 };

@@ -323,6 +323,13 @@ void css_property_names_free(CssPropertyNames *p);
  * nothing allocated, when the prelude does not match, an empty `()` included. */
 bool css_prelude_scope(const char *prelude, size_t len, char **pstart, char **pend);
 
+/* CSS Anchor Positioning 1 §6.4 "The @position-try Rule": the prelude is one <dashed-ident>, which CSS Values 4 §4.3
+ * "Prefixed Author-defined Identifiers: the <dashed-ident> type" makes a case-sensitive <custom-ident> starting
+ * with two dashes. Answers that identifier's value, unescaped (`\2d\2d x` is `--x`), or NULL when the prelude is
+ * not exactly one, which is an at-rule whose grammar failed. `--` alone is one: neither standard excludes it, and
+ * Chrome 155.0.8059.84 keeps `@position-try -- {}` (css20-chrome/pt4.html). OWNED. */
+char *css_prelude_position_try_name(const char *prelude, size_t len);
+
 /* §3.1's `syntax` descriptor — `Value: <string>`, so the descriptor's declared value must be ONE `<string>` and
  * nothing else, and what it denotes is that string's own VALUE: `syntax: "I\\ dent|none"` declares the syntax
  * `I\ dent|none`, one backslash. §6.1's `syntax` is "the syntax associated with the @property, EXACTLY AS

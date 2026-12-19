@@ -2428,6 +2428,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/translatepct.h"
 #include "fixture/transform2d.h"
 #include "fixture/svgtransformable.h"
+#include "fixture/positiontry.h"
 #include "fixture/svgtransformattr.h"
 #include "fixture/transform3d.h"
 #include "fixture/indivtransform.h"
@@ -3379,6 +3380,7 @@ TF_DOCS[] = {
     { "translatepct", HTML_TRANSLATEPCT },
     { "transform2d", HTML_TRANSFORM2D },
     { "svgtransformable", HTML_SVGTRANSFORMABLE },
+    { "positiontry", HTML_POSITIONTRY },
     { "svgtransformattr", HTML_SVGTRANSFORMATTR },
     { "transform3d", HTML_TRANSFORM3D },
     { "indivtransform", HTML_INDIVTRANSFORM },
