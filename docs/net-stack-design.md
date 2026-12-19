@@ -282,6 +282,20 @@ Each step is its own commits, each with its readings.
         DedicatedWebTransportHttp3Client, QuicProxyClientSocket and QuicProxyDatagramClientSocket, with what
         only they reach (QuicSpdyClientSession, QuicSpdyClientStream, QuicConnectionMigrationManager), ordered
         among the other steps by what swept pages reach.
+   - The wire tests. These rows are read from three local captures over two runs of
+     `node testing/wire_capture.mjs --chrome /opt/chrome-for-testing-155.0.8059.84/chrome <out> <port> --quic`,
+     with the box's managed policies (EncryptedClientHelloEnabled false, so its QUIC ClientHello carries no ECH
+     GREASE where stock Chrome's may). Nothing answers, so they cover the client's first flight and its
+     retransmissions.
+
+     | fact | Chrome 155 | source of Chrome's behaviour |
+     |---|---|---|
+     | transport parameters | 13, in a fresh random order per connection: initial_source_connection_id (empty), initial_max_streams_bidi 100, initial_max_streams_uni 103, max_udp_payload_size 1472, initial_max_data 15728640, initial_max_stream_data_bidi_local, _bidi_remote and _uni 6291456 each, max_idle_timeout 30000, google_connection_options [ORIG], max_datagram_frame_size 65536, version_information, and one GREASE parameter (identifier 31N+27, 1, 8 and 14 bytes seen) | SerializeTransportParameters (the shuffle, GREASE under kMaxGreaseLength 16); quic_context.cc's InitializeQuicConfig (kQuicSessionMaxRecvWindowSize, kQuicStreamMaxRecvWindowSize, GetIdleConnectionTimeout); kDefaultMaxStreamsPerConnection, plus kHttp3StaticUnidirectionalStreamCount for uni streams; kMaxV4PacketSize; kMaxAcceptedDatagramFrameSize; ORIG from features::kQuicOptions under kTryQuicByDefault, added by QuicSessionPool |
+     | version_information | chosen 0x00000001; available 0x00000001 and one GREASE version 0x?a?a?a?a at a random index | DefaultSupportedQuicVersions; TransportParameters' version GREASE |
+     | Initial datagrams | 1250 bytes each; one Initial packet per datagram; DCID 8 random bytes, SCID empty, no token | kDefaultMaxPacketSize |
+     | packet numbers | 1 and 2 carry the ClientHello; retransmissions 4, 6, 8 and 9; lengths 1 byte for 1, 4, 6 and 8 and 2 bytes for 2 and 9 | FirstSendingPacketNumber; QuicConnection::OnRetransmissionTimeout skips one per PTO; QuicPacketCreator's packet number length |
+     | Initial frames | the ClientHello cut into CRYPTO frames out of offset order, among PING frames and PADDING runs, in both packets | QuicChaosProtector |
+     | ClientHello | 1682 to 1695 bytes; TLS 1.3 alone; suites 0x1301 0x1302 0x1303 with no GREASE; extensions permuted per connection and no GREASE extension: supported_groups (X25519MLKEM768, X25519, P-256, P-384), key_share (X25519MLKEM768, X25519), supported_versions, psk_key_exchange_modes, server_name, ALPN h3, ALPS 0x44cd h3, compress_certificate brotli, signature_algorithms, trust anchors 0xca34 and quic_transport_parameters | QuicCryptoClientConfig's SSL_CTX and TlsClientHandshaker |
 11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
    Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
 

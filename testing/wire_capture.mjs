@@ -1,24 +1,24 @@
-// A TLS and HTTP endpoint that records what a client puts on the wire, so a send stack can be compared against
-// real Chrome (CLAUDE.md, Architecture: sends are indistinguishable on the wire from the followed Chromium).
-// Per connection it writes one JSON line: the ClientHello as sent (RFC 8446 §4.1.2 Client Hello, extensions in
-// order with GREASE named), the negotiated ALPN, and either the HTTP/2 frames the client sent before and around
-// its requests (RFC 9113 §3.4 HTTP/2 connection preface, §6 frame definitions; header blocks decoded per RFC 7541
-// with each field's representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200 "ok",
-// or, with --site, by that module's reply(): a module exporting `hosts` (mapped to loopback), `start` (the path
-// Chrome is pointed at on the first host), `wait` (milliseconds Chrome runs) and reply({ method, authority, path })
-// answering { status, headers: [[name, value]], body }.
-//
-//   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir] [--site <module>]   (a self-signed certificate for
-//                                                                 wire.test, kept in cert-dir when one is named)
-//   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>]
+// A TLS, HTTP and QUIC endpoint that records what a client puts on the wire, so a send stack can be compared
+// against real Chrome, whose sends it must match. Per connection it writes one JSON line: the ClientHello as sent
+// (RFC 8446 §4.1.2 Client Hello, extensions in order with GREASE named), the negotiated ALPN, and either the HTTP/2
+// frames the client sent before and around its requests (RFC 9113 §3.4 HTTP/2 connection preface, §6 frame
+// definitions; header blocks decoded per RFC 7541 with each field's representation) or the HTTP/1.1 request head
+// as raw lines. Every request is answered 200 "ok", or, with --site, by that module's reply(): a module exporting
+// `hosts` (mapped to loopback), `start` (the path Chrome is pointed at on the first host), `wait` (milliseconds
+// Chrome runs) and reply({ method, authority, path }) answering { status, headers: [[name, value]], body }.
+// With --quic it also reads QUIC on the same UDP port (serveQuic), and Chrome reaches the hosts over QUIC.
+//   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir] [--site <module>] [--quic]   (a self-signed
+//                                                  certificate for wire.test, kept in cert-dir when one is named)
+//   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>] [--quic]
 //                                                                 (Chrome's own navigation, captured)
 //   node testing/wire_capture.mjs (--compare | --compare-hellos) <a.jsonl> <b.jsonl>   (all facts, or hellos only)
 "use strict";
 import { createServer } from 'node:net';
 import { TLSSocket } from 'node:tls';
+import { createSocket } from 'node:dgram';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -85,6 +85,7 @@ function decodeExtension(type, body) {
       const kdf = r.u16(), aead = r.u16(); r.u8();
       return { ech_type: 0, kdf: hex16(kdf), aead: hex16(aead), enc: r.vec16().b.length, payload: r.vec16().b.length };
     }
+    case 57: return { transport_parameters: transportParameters(body) };
     default: return body.length <= 8 ? { length: body.length, bytes: body.toString('hex') }
                                      : { length: body.length, sha256: createHash('sha256').update(body).digest('hex').slice(0, 16),
                                          ...(type === 0xca34 ? { trust_anchor_ids: trustAnchorIds(body) } : {}) };
@@ -100,10 +101,15 @@ function parseClientHello(rec) {
     if (ct !== 22) throw new Error('first record is not a handshake');
     handshakes.push(frag);
   }
-  const h = new Reader(Buffer.concat(handshakes));
+  return { record_length: rec.length, ...clientHelloMessage(Buffer.concat(handshakes)) };
+}
+
+// The ClientHello handshake message itself, as TLS records or QUIC CRYPTO frames carry it.
+function clientHelloMessage(message) {
+  const h = new Reader(message);
   if (h.u8() !== 1) throw new Error('not a ClientHello');
   const body = new Reader(h.take(h.u24()));
-  const out = { record_length: rec.length, legacy_version: hex16(body.u16()) };
+  const out = { legacy_version: hex16(body.u16()) };
   body.take(32);
   out.session_id = body.vec8().b.length;
   out.cipher_suites = body.vec16().list16().map(named);
@@ -115,6 +121,185 @@ function parseClientHello(rec) {
     out.extensions.push({ type: named(t), ...decodeExtension(isGrease(t) ? -1 : t, b), ...(isGrease(t) ? { length: b.length } : {}) });
   }
   return out;
+}
+
+// RFC 9000 §16 Variable-Length Integer Encoding: a value past 2^53 stays a decimal string.
+function varint(r) {
+  const first = r.take(1)[0];
+  let v = BigInt(first & 0x3f);
+  for (let i = 1; i < 1 << (first >> 6); i++) v = (v << 8n) | BigInt(r.take(1)[0]);
+  return v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString();
+}
+
+// RFC 9000 §18.2 Transport Parameter Definitions, with the extensions quiche's TransportParameterIdToString names
+// (quic/core/crypto/transport_parameters.cc at 0b2bc13f). §18.1 Reserved Transport Parameters: an identifier
+// 31 * N + 27 is GREASE.
+const TRANSPORT_PARAMETERS = new Map([
+  [0x00, ['original_destination_connection_id', 'cid']], [0x01, ['max_idle_timeout', 'int']],
+  [0x02, ['stateless_reset_token', 'bytes']], [0x03, ['max_udp_payload_size', 'int']],
+  [0x04, ['initial_max_data', 'int']], [0x05, ['initial_max_stream_data_bidi_local', 'int']],
+  [0x06, ['initial_max_stream_data_bidi_remote', 'int']], [0x07, ['initial_max_stream_data_uni', 'int']],
+  [0x08, ['initial_max_streams_bidi', 'int']], [0x09, ['initial_max_streams_uni', 'int']],
+  [0x0a, ['ack_delay_exponent', 'int']], [0x0b, ['max_ack_delay', 'int']],
+  [0x0c, ['disable_active_migration', 'flag']], [0x0d, ['preferred_address', 'bytes']],
+  [0x0e, ['active_connection_id_limit', 'int']], [0x0f, ['initial_source_connection_id', 'cid']],
+  [0x10, ['retry_source_connection_id', 'cid']], [0x11, ['version_information', 'versions']],
+  [0x20, ['max_datagram_frame_size', 'int']], [0x173e, ['discard', 'bytes']], [0x219e, ['scone_supported', 'flag']],
+  [0x26ab, ['google_handshake_message', 'bytes']], [0x219bbcd0, ['debugging_sni', 'bytes']],
+  [0x3127, ['initial_round_trip_time', 'int']], [0x3128, ['google_connection_options', 'tags']],
+  [0xff04de1b, ['min_ack_delay_us', 'int']], [0x17f7586d2cb571, ['reliable_stream_reset', 'flag']],
+]);
+
+// RFC 9000 §18 Transport Parameter Encoding: each parameter's identifier, name and value in wire order. Integers
+// are decoded; connection IDs, random bytes and GREASE are reduced to lengths.
+function transportParameters(body) {
+  const r = new Reader(body), out = [];
+  while (!r.done()) {
+    const id = varint(r), value = new Reader(r.take(varint(r)));
+    const grease = typeof id === 'number' ? id % 31 === 27 : BigInt(id) % 31n === 27n;
+    const [name, kind] = grease ? ['GREASE', 'bytes'] : TRANSPORT_PARAMETERS.get(id) || ['unknown', 'bytes'];
+    const p = { id: typeof id === 'number' ? '0x' + id.toString(16) : id, name };
+    if (kind === 'int') p.value = varint(value);
+    else if (kind === 'flag') p.length = value.b.length;
+    else if (kind === 'versions') {
+      // RFC 9368 §3 Version Information: the chosen version, then the available versions.
+      p.chosen = '0x' + value.take(4).toString('hex'); p.available = [];
+      while (!value.done()) p.available.push('0x' + value.take(4).toString('hex'));
+    } else if (kind === 'tags') {
+      p.tags = [];
+      while (!value.done()) p.tags.push(value.take(4).toString('latin1'));
+    } else p.length = value.b.length;
+    if (['int', 'versions', 'tags'].includes(kind) && !value.done()) p.trailing = value.b.length - value.o;
+    out.push(p);
+  }
+  return out;
+}
+
+// RFC 8446 §7.1 Key Schedule: HKDF-Expand-Label over SHA-256 with an empty context.
+function hkdfExpandLabel(secret, label, length) {
+  const full = Buffer.from('tls13 ' + label);
+  const info = Buffer.concat([Buffer.from([length >> 8, length & 0xff, full.length]), full, Buffer.from([0])]);
+  let t = Buffer.alloc(0), okm = Buffer.alloc(0);
+  for (let i = 1; okm.length < length; i++) {
+    t = createHmac('sha256', secret).update(Buffer.concat([t, info, Buffer.from([i])])).digest();
+    okm = Buffer.concat([okm, t]);
+  }
+  return okm.subarray(0, length);
+}
+
+// RFC 9001 §5.2 Initial Secrets: the client's Initial key, IV and header protection key for QUIC version 1,
+// derived from the Destination Connection ID of its first Initial packet.
+function clientInitialKeys(dcid) {
+  const salt = Buffer.from('38762cf7f55934b34d179ae6a4c80cadccbb7f0a', 'hex');
+  const secret = hkdfExpandLabel(createHmac('sha256', salt).update(dcid).digest(), 'client in', 32);
+  return { key: hkdfExpandLabel(secret, 'quic key', 16), iv: hkdfExpandLabel(secret, 'quic iv', 12),
+           hp: hkdfExpandLabel(secret, 'quic hp', 16) };
+}
+
+// RFC 9001 §5.4 Header Protection and §5.3 AEAD Usage: an Initial packet's packet number and payload, given the
+// packet's bytes and the offset of its Packet Number field. AES-128-GCM's tag failing throws.
+function openInitial(packet, pnOffset, keys) {
+  const sample = packet.subarray(pnOffset + 4, pnOffset + 20);
+  const ecb = createCipheriv('aes-128-ecb', keys.hp, null);
+  const mask = ecb.update(sample);
+  const header = Buffer.from(packet.subarray(0, pnOffset + 4));
+  header[0] ^= mask[0] & 0x0f;
+  const pnLength = (header[0] & 3) + 1;
+  let pn = 0;
+  for (let i = 0; i < pnLength; i++) { header[pnOffset + i] ^= mask[1 + i]; pn = pn * 256 + header[pnOffset + i]; }
+  const nonce = Buffer.from(keys.iv);
+  for (let i = 0, v = pn; i < 6; i++, v = Math.floor(v / 256)) nonce[11 - i] ^= v & 0xff;
+  const aead = createDecipheriv('aes-128-gcm', keys.key, nonce);
+  aead.setAAD(header.subarray(0, pnOffset + pnLength));
+  aead.setAuthTag(packet.subarray(packet.length - 16));
+  const payload = Buffer.concat([aead.update(packet.subarray(pnOffset + pnLength, packet.length - 16)), aead.final()]);
+  return { reserved: (header[0] >> 2) & 3, pnLength, pn, payload };
+}
+
+// RFC 9000 §19 Frame Types and Formats, for the frames §12.4 permits in a client's Initial packet: a run of
+// PADDING bytes is one entry, and CRYPTO data is kept by offset for the ClientHello.
+function initialFrames(payload, crypto) {
+  const r = new Reader(payload), frames = [];
+  while (!r.done()) {
+    const type = varint(r);
+    if (type === 0x00) {
+      let n = 1;
+      while (!r.done() && r.b[r.o] === 0) { r.o++; n++; }
+      frames.push({ type: 'PADDING', length: n });
+    } else if (type === 0x01) frames.push({ type: 'PING' });
+    else if (type === 0x06) {
+      const offset = varint(r), length = varint(r);
+      crypto.set(offset, r.take(length));
+      frames.push({ type: 'CRYPTO', offset, length });
+    } else { frames.push({ type: '0x' + type.toString(16), rest: payload.length - r.o }); break; }
+  }
+  return frames;
+}
+
+// The CRYPTO stream from offset 0 while it is contiguous.
+function cryptoPrefix(crypto) {
+  let out = Buffer.alloc(0);
+  for (;;) {
+    let next = null;
+    for (const [offset, data] of crypto) if (offset <= out.length && offset + data.length > out.length) next = [offset, data];
+    if (!next) return out;
+    out = Buffer.concat([out, next[1].subarray(out.length - next[0])]);
+  }
+}
+
+// One datagram's packets (RFC 9000 §12.2 Coalescing Packets, §17.2 Long Header Packets). A version 1 Initial is
+// opened; any other packet is recorded by type and length. Returns the connection it belongs to: the one its
+// first long-header packet's Destination Connection ID names.
+function quicDatagram(d, conns, newConn) {
+  const r = new Reader(d), packets = [];
+  let conn = null;
+  while (!r.done()) {
+    const start = r.o, first = r.take(1)[0];
+    if (!(first & 0x80)) { packets.push({ type: 'short header', length: d.length - start }); break; }
+    const version = r.take(4).readUInt32BE(0);
+    const dcid = r.vec8().b, scid = r.vec8().b;
+    const type = ['Initial', '0-RTT', 'Handshake', 'Retry'][(first >> 4) & 3];
+    conn = conn || conns.get(dcid.toString('hex')) || newConn(dcid);
+    if (version !== 1 || type === 'Retry') { packets.push({ type, version: '0x' + version.toString(16), length: d.length - start }); break; }
+    const token = type === 'Initial' ? r.take(varint(r)) : null;
+    const length = varint(r), pnOffset = r.o - start;
+    const packet = r.take(length) && d.subarray(start, r.o);
+    const p = { type, dcid_length: dcid.length, scid_length: scid.length, ...(token ? { token_length: token.length } : {}), length };
+    if (type === 'Initial') {
+      const o = openInitial(packet, pnOffset, conn.keys);
+      Object.assign(p, { packet_number: o.pn, pn_length: o.pnLength, reserved_bits: o.reserved,
+                         frames: initialFrames(o.payload, conn.crypto) });
+    }
+    packets.push(p);
+  }
+  return { conn, datagram: { length: d.length, packets } };
+}
+
+// The QUIC endpoint. Per connection it writes each datagram's packets, the client's version 1 Initial packets
+// opened with their frames, and the ClientHello its CRYPTO frames carry, whose quic_transport_parameters extension
+// is decoded parameter by parameter. It never answers, so a capture is the client's first flight and its
+// retransmissions.
+function serveQuic(port, out) {
+  const conns = new Map();
+  const sock = createSocket('udp4');
+  sock.on('message', (d) => {
+    const newConn = (dcid) => {
+      const c = { seq: nextSeq++, quic: { version: '0x00000001', datagrams: [] } };
+      Object.defineProperty(c, 'keys', { value: clientInitialKeys(dcid) });
+      Object.defineProperty(c, 'crypto', { value: new Map() });
+      conns.set(dcid.toString('hex'), c);
+      return c;
+    };
+    const { conn, datagram } = quicDatagram(d, conns, newConn);
+    if (!conn) return;
+    conn.quic.datagrams.push(datagram);
+    const message = cryptoPrefix(conn.crypto);
+    if (!conn.client_hello && message.length >= 4 && message.length >= 4 + message.readUIntBE(1, 3)) {
+      conn.client_hello = { crypto_length: message.length, ...clientHelloMessage(message) };
+    }
+    appendFileSync(out, JSON.stringify(conn) + '\n');
+  });
+  sock.bind(port, '127.0.0.1');
 }
 
 function huffmanDecode(buf) {
@@ -180,6 +365,9 @@ const frameHeader = (len, type, flags, stream) => {
 
 // The site module's replies, or null for "200 ok" to everything.
 let SITE = null;
+let QUIC = false;
+// Connections over TCP and QUIC share one sequence.
+let nextSeq = 0;
 const siteReply = (method, authority, path) => (SITE ? SITE.reply({ method, authority, path })
                                                       : { status: 200, headers: [], body: 'ok' });
 // RFC 7541 §5.1 integer and §6.2.2 literal header field without indexing, new name, no Huffman coding.
@@ -332,9 +520,8 @@ function serve(port, out, certDir) {
   }
   const key = readFileSync(join(dir, 'k.pem')), cert = readFileSync(join(dir, 'c.pem'));
   if (!certDir) rmSync(dir, { recursive: true });
-  let seq = 0;
   const server = createServer((sock) => {
-    const conn = { seq: seq++ };
+    const conn = { seq: nextSeq++ };
     let hello = Buffer.alloc(0);
     // Every write to the log rewrites this connection's whole line state as a new line; the reader keeps the last per seq.
     const flush = () => appendFileSync(out, JSON.stringify(conn) + '\n');
@@ -366,6 +553,7 @@ function serve(port, out, certDir) {
     sock.on('error', () => {});
   });
   server.listen(port, '127.0.0.1');
+  if (QUIC) serveQuic(port, out);
 }
 
 // The last line written for each connection, in connection order.
@@ -507,6 +695,7 @@ async function captureChrome(chrome, out, port) {
                 '--no-default-browser-check', '--no-proxy-server', '--disable-background-networking',
                 '--disable-component-update', '--disable-sync', '--ignore-certificate-errors',
                 '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
+                ...(QUIC ? ['--enable-quic', '--origin-to-force-quic-on=' + hosts.map((h) => `${h}:${port}`).join(',')] : []),
                 `https://${hosts[0]}:${port}${SITE ? SITE.start : '/'}`];
   const windows = process.platform === 'win32';
   const child = process.platform === 'linux'
@@ -533,6 +722,8 @@ async function captureChrome(chrome, out, port) {
 const argv = process.argv.slice(2);
 const siteAt = argv.indexOf('--site');
 if (siteAt >= 0) SITE = await import(pathToFileURL(resolve(argv.splice(siteAt, 2)[1])).href);
+const quicAt = argv.indexOf('--quic');
+if (quicAt >= 0) { argv.splice(quicAt, 1); QUIC = true; }
 if (argv[0] === '--compare' || argv[0] === '--compare-hellos') {
   const d = (argv[0] === '--compare' ? compare : compareHellos)(argv[1], argv[2]);
   for (const l of d) console.log(l);
