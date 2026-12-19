@@ -13,6 +13,7 @@ static void probes_restwalks(const char *js, Probe *tab, int *n) {
         { "f1", "20x3@0_53", "Chrome: a block beside a float does not follow its in-flow siblings" },
         { "W", "10x20@0_56", "Chrome: a grid flex item is not sized by its generated items" },
         { "w1", "4x4@10_57", "Chrome: a baseline-aligned item does not take the grid's first baseline" },
+        { "S", "8x6@1_76", "Chrome: a replaced flex item's transform is not taken against its used main size" },
     };
     const char *rw_why = NULL; int rw_tt = !!strstr(js, "\"/api/restwalks\"");
     unsigned i;

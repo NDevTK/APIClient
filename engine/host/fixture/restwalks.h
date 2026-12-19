@@ -1,7 +1,9 @@
 /* The resting walks document (`restwalks`): flex, float and grid walks over children whose ::before and ::after
    boxes (`content: ""`) and own styles are first read inside the walk, laid out by the rendering update's resting
    drive before any script reads a box. A walk that reads a child's style or generated box without asking it first
-   reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive. The rows are read two
+   reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive. Paint reads a replaced
+   flex item's used width for its transform's reference box; a read that does not ask it opens a drive under the
+   resting job (layout_job.c's DFAIL). The rows are read two
    frames later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing
    155.0.8059.84 (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring
    documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -24,11 +26,13 @@ static const char HTML_RESTWALKS[] =
     "</div></div>"
     "<div class=\"r\" style=\"align-items: baseline\"><div class=\"w g\" id=\"W\"><div class=\"g\"></div></div>"
     "<div id=\"w1\" style=\"height: 4px; width: 4px\"></div></div>"
+    "<div class=\"r\" style=\"width: 30px; height: 6px\"><svg id=\"S\" style=\"display: block; transform: "
+    "translateX(1px)\" width=\"8\" height=\"6\"></svg></div>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
     "return r.width+'x'+r.height+'@'+r.left+'_'+r.top;}"
     "requestAnimationFrame(function(){requestAnimationFrame(function(){var q=[];"
-    "['R','r1','r2','C','c1','F','f1','W','w1'].forEach(function(k){q.push(k+'='+R(k));});"
+    "['R','r1','r2','C','c1','F','f1','W','w1','S'].forEach(function(k){q.push(k+'='+R(k));});"
     "fetch('/api/restwalks?'+q.join('&'));});});"
     "</script>"
     TF_CANVAS_INK
