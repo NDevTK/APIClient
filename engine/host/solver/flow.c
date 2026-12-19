@@ -2348,6 +2348,29 @@ void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t do
     CHECK(a->by && a->kind && a->target && a->detail && a->readiness, "flow: OOM recording an act of a path's recipe");
     a->doc = doc;
     a->replies = replies;
+    a->entail_key = NULL;
+    a->entail_arm = NULL;
+    a->entail_n = 0;
+}
+
+void flow_recipe_act_entail(Flow *f, const char *key, int arm)
+{
+    FlowAct *a;
+    char **keys;
+    unsigned char *arms;
+
+    DCHECK(f->recipe_acts_n > 0 && key != NULL && (arm == 0 || arm == 1),
+           "a truth was stated of a path's newest act where the path holds no act, of no question, or of no arm");
+    a = &f->recipe_acts[f->recipe_acts_n - 1];
+    keys = realloc(a->entail_key, (size_t)(a->entail_n + 1) * sizeof *keys);
+    CHECK(keys != NULL, "flow: OOM stating what an act entails");
+    a->entail_key = keys;
+    arms = realloc(a->entail_arm, (size_t)(a->entail_n + 1));
+    CHECK(arms != NULL, "flow: OOM stating what an act entails");
+    a->entail_arm = arms;
+    a->entail_key[a->entail_n] = reclaim_strdup(key);
+    CHECK(a->entail_key[a->entail_n] != NULL, "flow: OOM stating what an act entails");
+    a->entail_arm[a->entail_n++] = (unsigned char)arm;
 }
 
 /* Releases `f`'s recipe acts. */
@@ -2357,6 +2380,9 @@ static void recipe_acts_release(Flow *f)
         FlowAct *a = &f->recipe_acts[i];
 
         free(a->by); free(a->kind); free(a->target); free(a->detail); free(a->readiness);
+        for (int e = 0; e < a->entail_n; e++) free(a->entail_key[e]);
+        free(a->entail_key);
+        free(a->entail_arm);
     }
     free(f->recipe_acts);
     f->recipe_acts = NULL;
@@ -2420,6 +2446,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
 
         flow_recipe_act_push(dst, a->by, a->kind, a->doc, a->target, a->detail, a->readiness);
         dst->recipe_acts[i].replies = a->replies;
+        for (int e = 0; e < a->entail_n; e++) flow_recipe_act_entail(dst, a->entail_key[e], a->entail_arm[e]);
     }
 }
 

@@ -62,7 +62,8 @@ typedef enum {
        document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
     RECIPE_DRIVE = 'O',
     /* A by kind document target detail after readiness: an act a person performed in the window presenting the session
-       (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation), or
+       (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation,
+       which is HTML §6.4.2 Processing model's activation notification steps for the document's Window), or
        the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event
        (RECIPE_ACT_KINDS); `document` the document it targets, by its creation path below the seed (as `O`'s); `target`
        `document`, `window`, or the target element's creation name (core/dom/creation_name.h), never a position in the
@@ -74,9 +75,9 @@ typedef enum {
        loading status: `loading`, `interactive` or `complete`). */
     RECIPE_ACT = 'A',
     /* Q key arm: a forced arm — a question the fired path decided with no example of its run answering it, keyed
-       by the question's constraint key itself (decide.c's decide_key or outcome_key text) and answered `0` or `1`.
-       A question its replay re-derives (an example answered it, the constraint entailed it, or its subject is a
-       delivered source) is no entry, so a PoC is a recipe with no `Q` entry. */
+       by the question's constraint key itself (decide.c's decide_key or solver_outcome_key text) and answered `0` or
+       `1`. A question its replay re-derives (an example answered it, the constraint entailed it, an `A` entry's act
+       makes it hold, or its subject is a delivered source) is no entry, so a PoC is a recipe with no `Q` entry. */
     RECIPE_ANSWER = 'Q',
     /* R method mode policy referrer url credentials body occurrence status text type sniffed urls headers
        digest grants: a reply the fired path consumed, by its request's identity (solver/reply_record.h's
@@ -100,10 +101,11 @@ typedef enum {
    asked and answered with the recorded reply, every `O` drive was seated, and the `A` acts were performed in order,
    each by its party, of its kind, at its target and with its detail, and no other act. A replay performs each act
    at the first task boundary where its due point holds and its target exists (solver/engine.c's
-   engine_replayed_act), and the tool performs no scroll, close request or open the recipe does not state. A recorded
-   answer the replay never asks is a premise that failed, so the run is new exploration and is never stated as
-   resumed; a question the recipe does not answer forks as any question does; an anchor that never occurs is
-   stated by name.
+   engine_replayed_act), the tool's activation at its Window's first read of activation state where its due point
+   holds (core/html/user_activation.c), and the tool performs no scroll, close request or open the recipe does not
+   state. A recorded answer the replay never asks is a premise that failed, so the run is new exploration and is
+   never stated as resumed; a question the recipe does not answer forks as any question does; an anchor that never
+   occurs is stated by name.
    An `E` entry is met by adoption: a re-fire is refused, never run, under an environment other than its own. */
 
 /* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot

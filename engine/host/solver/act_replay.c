@@ -3,11 +3,14 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/fetch/fetch.h"
 #include "solver/act_replay.h"
 #include "solver/flow.h"
 #include "solver/reply_record.h"
 #include "solver/solve.h"
+#include "solver/world.h"
 
 /* The acts relayed, in performed order, owned; whether this instance re-executes the person's world, and whether
    that world still runs. */
@@ -201,4 +204,18 @@ bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
     if (n > 0) f->act_seen_row = f->trail;
     free(rows);
     return f->act_seen_n > want;
+}
+
+bool act_replay_activation_due(JSContext *ctx, Flow *f)
+{
+    int k = act_replay_next(f);
+    const RecipeAct *a;
+
+    if (k < 0) return false;
+    a = act_replay_at(f, k);
+    return !strcmp(a->by, "tool") && !strcmp(a->kind, "activation") && !strcmp(a->target, "document") &&
+           !strcmp(a->doc, world_doc_seed_path(document_doc(ctx))) && document_fully_active(ctx) &&
+           act_replay_readiness_rank(document_readiness_of(node_of(document_object(ctx)))) >=
+               act_replay_readiness_rank(a->readiness) &&
+           act_replay_input_consumed(ctx, f, k);
 }

@@ -197,7 +197,7 @@ static void dec_ensure(int n) {
  * 32 bits: the likeliest divergence is one inserted or deleted question, and the damage is done at the first
  * misaligned slot, where an 8-bit key would false-agree 1 in 256 to save 3 bytes per slot.
  *
- * Two namespaces share the column, so no two kinds of slot share a hash. A predicate (decide_key, outcome_key)
+ * Two namespaces share the column, so no two kinds of slot share a hash. A predicate (decide_key, solver_outcome_key)
  * clears DEC_KEY_ARRIVAL; a completion (decide_completion: a value another party delivered) is keyed by its
  * mechanism's name with it set. A position, a pc or a display shape cannot key a predicate, since that would claim
  * knowledge the identity layer lacks, so a question with no key records no slot (decide_arm). An arrival slot is
@@ -2459,10 +2459,9 @@ static int outcome_nth(int i, int n, int real) {
     return c;
 }
 
-/* The one speller of an outcome question's key, "is this operation's completion over this operand exactly c", used
- * by the walk and by the settle, which must file facts under the names the walk looks up. Returns a heap key the
- * caller frees, or NULL for an operand whose identity this engine cannot spell. */
-static char *outcome_key(JSValueConst over, const char *op, int c) {
+/* decide.h's solver_outcome_key: the one speller of an outcome question's key, used by the walk and by the settle,
+ * which must file facts under the names the walk looks up. */
+char *solver_outcome_key(JSValueConst over, const char *op, int c) {
     /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_nth
        asserts `c < n`, so the widest value is `255`. A truncated completion would file two completions under one
        key; the DCHECKF fails if the bound and this size stop agreeing. */
@@ -2491,7 +2490,7 @@ static void outcome_settle(JSValueConst over, const char *op, int n, int c, int 
 
     DCHECK(c >= 0 && c < n, "the outcome walk settled on a completion the machine never declared");
     for (d = 0; d < n; d++) {
-        char *key = outcome_key(over, op, d);
+        char *key = solver_outcome_key(over, op, d);
         int want = (d == c), had;
 
         /* No key means nothing is recorded, the settle's analogue of the walk keeping both arms for an operand
@@ -2517,7 +2516,7 @@ int solver_outcome_settled(JSValueConst over, const char *op, int n) {
     DCHECK(op != NULL && n >= 2, "a settled completion was asked of no operation or of fewer than two");
     if (!g_running || !concolic_is(over)) return -1;
     for (c = 0; c < n; c++) {
-        char *key = outcome_key(over, op, c);
+        char *key = solver_outcome_key(over, op, c);
         int had;
 
         if (!key) return -1;
@@ -2535,7 +2534,7 @@ static void outcome_note_assumed(JSValueConst over, const char *op, int c) {
     char *key;
 
     if (!dec_subject_input(over)) return;
-    key = outcome_key(over, op, c);
+    key = solver_outcome_key(over, op, c);
     if (!key) return;
     concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c);
     free(key);
@@ -2597,7 +2596,7 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
                "the elimination order asked about the machine's REAL completion a second time — the order must "
                "be a permutation of the completions, and a repeat leaves one of them with no question and one "
                "flow standing on a completion nothing eliminated");
-        key = outcome_key(over, op, c);
+        key = solver_outcome_key(over, op, c);
         /* A NULL key is decided exactly as decide_branch decides it: decide_arm's keyless arm. */
         /* Not restartable: an outcome ask comes from a C body mid-algorithm, so the sibling's resume point can only
            be the step driver's snapshot of the machine. No non-forking arm: a session that does not fork installs

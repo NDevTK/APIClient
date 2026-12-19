@@ -10509,10 +10509,10 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
    engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
    the target is an observed target out of view, or the close request steps would act; the attacker's open as
-   engine_open_again's arm that opens, once an open is available. The tool's activation is
-   performed where its recipe's `Q` entry answers the sticky activation question it was recorded at
-   (core/html/user_activation.c), so its entry waits for that question. Answers the step unit of the act taken, or
-   STEP_UNIT_NONE. */
+   engine_open_again's arm that opens, once an open is available. The tool's activation is HTML §6.4.2 Processing
+   model's activation notification steps, performed at the first read of its Window's activation state where its
+   due point holds (core/html/user_activation.c's ua_flag_run), as the path it was recorded on took it there, so its
+   entry waits for that read. Answers the step unit of the act taken, or STEP_UNIT_NONE. */
 static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     int k = act_replay_next(f), at;
     const RecipeAct *a;

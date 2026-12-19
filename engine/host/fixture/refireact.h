@@ -2,9 +2,11 @@
    listener, only for a click at the person's recorded point (the tool's listener act clicks at 0), and only where the
    page read sticky activation true at its load. The exploring session re-executes the person's presented world and the
    person's click is relayed to it, so the fired path's recipe holds, among its `A` entries, the tool's activation at
-   the sticky question and after it the person's click. Once its search fires, the host asks one re-fire under a session
-   marker, and a fresh instance re-fires the recipe (`--refire-recipe`); each member performs the recipe's acts from the
-   recipe (solver/engine.c's engine_replayed_act) and fires on its path. A chain of timers keeps the frontier from
+   the sticky question and after it the person's click, and no `Q` entry, since the activation entails the question's
+   answer. Once its search fires, the host asks one re-fire under a session marker, and a fresh instance re-fires the
+   recipe (`--refire-recipe`); each member performs the recipe's acts from the recipe (the activation as HTML §6.4.2's
+   notification at the page's read, the click by solver/engine.c's engine_replayed_act) and fires on its path, its
+   sticky question forking nothing. A chain of timers keeps the frontier from
    draining in the step that fires, since the host asks between steps. One of test_forced.c's exploring documents (its
    TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_REFIREACT_H

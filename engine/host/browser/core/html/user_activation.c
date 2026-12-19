@@ -23,6 +23,7 @@
 #include "core/timing/hr_time.h"
 #include "core/timing/event_loop.h"   /* the unsafe moment a deferred Window's notification is stored at */
 #include "solver/act_record.h"
+#include "solver/act_replay.h"
 #include "solver/compose.h"
 #include "solver/concolic.h"
 #include "solver/decide.h"
@@ -175,11 +176,42 @@ static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
    after this machine returns, with nothing running in between, and the record the value came from holds its own
    reference for the life of the realm. So the local reference is released here on both paths.
    Outcome 0 is the example's answer (no activation), the ordinary completion. */
-/* The act a person performs for the activated arm of `ctx`'s Window's sticky question: an activation triggering
-   input event in its document (§6.4.2), stated with the Window's frame path, each step its container's locator in
-   its parent's document, outermost first. A modelled act is the tool's, so pushing it onto the running flow makes
-   its requests driven (flow_path_driven), as a modelled scroll's or close request's are. Pushed once per Window
-   on a path: an ask the flow's path already settled states nothing new.
+/* What the tool's activation of `ctx`'s Window, the newest act of `f`'s path, makes hold, stated on the act so the
+   recipe states no forced arm for it. A replay performs HTML §6.4.2 Processing model's activation notification steps
+   for the Window at the first read of its activation state (ua_flag_run), so §6.4.1's sticky question over the
+   Window's activation source answers activated (completion 1), and a transient question over that source answers
+   within the transient activation duration (completion 1): every activation moment that answer admits lies between
+   the duration before the question and the first read, a range holding the first read's own moment.
+   Named residual. Not covered: a transient question over the source that answered not within the duration, which
+   the recipe states as a forced arm the replay never asks, since its notification wrote a concrete timestamp. Next
+   diff builds: the activation's due point placed the duration before that question. Its absence shows as a re-fire
+   diverging on a forced arm never asked, on a path that read transient activation false and sticky activation true
+   of one Window. */
+static void ua_act_entails(JSContext *ctx, Flow *f)
+{
+    JSValue src = ua_ts(ctx, UA_SOURCE);
+
+    DCHECK(concolic_is(src), "the tool's activation was stated of a Window whose activation source is no unknown — "
+                             "a host with no source overlay asks no question that takes the activated arm");
+    for (int c = 0; c < 2; c++) {
+        char *sticky = solver_outcome_key(src, UA_OP_STICKY, c), *recent = solver_outcome_key(src, UA_OP_TRANSIENT, c);
+
+        CHECK(sticky != NULL && recent != NULL, "user activation: OOM spelling what an activation entails, or an "
+                                                "activation source with no identity");
+        flow_recipe_act_entail(f, sticky, c == 1);
+        flow_recipe_act_entail(f, recent, c == 1);
+        free(sticky);
+        free(recent);
+    }
+    JS_FreeValue(ctx, src);
+}
+
+/* The act a person performs for the activated arm of `ctx`'s Window's sticky question, or that a replay performs
+   where its recipe states it (ua_flag_run): an activation triggering input event in its document (§6.4.2), stated
+   with the Window's frame path, each step its container's locator in its parent's document, outermost first, and
+   what it entails (ua_act_entails). A modelled act is the tool's, so
+   pushing it onto the running flow makes its requests driven (flow_path_driven), as a modelled scroll's or close
+   request's are. Pushed once per Window on a path: an ask the flow's path already settled states nothing new.
    Named residual. Not covered: a Window whose ancestors a peer instance holds, whose path is stated from this
    agent's outermost document. Next diff builds: the remaining path from the zone's frame-tree record. Its absence
    shows as an activation act naming a frame path that does not start at the top-level document. */
@@ -217,6 +249,7 @@ static void ua_push_act(JSContext *ctx)
     at = !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
     flow_user_act_push(f, act, at);
     act_record(f, ctx, "tool", "activation", NULL, "document", "{}");
+    ua_act_entails(ctx, f);
 }
 
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)
@@ -251,12 +284,27 @@ static JSValue ua_now(JSContext *ctx)
 }
 
 /* One of §6.4.1's two booleans of this realm's Window: the value where this engine wrote it, and otherwise the
-   sticky question over the activation source the field holds, which is the one fact both booleans start as. */
+   sticky question over the activation source the field holds, which is the one fact both booleans start as.
+   A recipe's activation of this Window that is due here (act_replay_activation_due) is performed first, as §6.4.2
+   Processing model's activation notification steps: the first read of the Window's activation state is where the
+   path it was recorded on took it, and the steps write both booleans, so the read asks nothing. */
 static int ua_flag_run(JSContext *ctx, JSStepHdr *h, const char *field, bool *out)
 {
     JSValue rec = ua_record(ctx), v = JS_GetPropertyStr(ctx, rec, field);
+    Flow *f = flow_running();
 
     JS_FreeValue(ctx, rec);
+    if (!JS_IsBool(v) && f != NULL && act_replay_activation_due(ctx, f)) {
+        JS_FreeValue(ctx, v);
+        ua_push_act(ctx);
+        user_activation_notify(ctx);
+        rec = ua_record(ctx);
+        v = JS_GetPropertyStr(ctx, rec, field);
+        JS_FreeValue(ctx, rec);
+        DCHECK(JS_IsBool(v) && JS_VALUE_GET_BOOL(v),
+               "§6.4.2's activation notification left its own Window's §6.4.1 boolean other than true — its step 5 "
+               "sets has history-action activation and has sticky activation to true");
+    }
     if (JS_IsBool(v)) {
         *out = JS_VALUE_GET_BOOL(v);
         return 0;

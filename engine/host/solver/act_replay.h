@@ -41,5 +41,10 @@ const RecipeAct *act_replay_at(const struct Flow *f, int k);
 bool act_replay_input_consumed(JSContext *ctx, struct Flow *f, int k);
 /* The rank of HTML §3.1.5's readiness `r` in its order: loading, interactive, complete. */
 int act_replay_readiness_rank(const char *r);
+/* Whether `f`'s next act is the tool's activation of the Window whose realm is `ctx` and is due: its document is that
+   Window's (its target the document), fully active, at the recorded readiness or later, and `f`'s path consumed its
+   due input. Asked at a read of that Window's activation state (core/html/user_activation.c), where the act is
+   performed. */
+bool act_replay_activation_due(JSContext *ctx, struct Flow *f);
 
 #endif

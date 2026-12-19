@@ -2421,12 +2421,23 @@ void  flow_attacker_act_push(Flow *f, char *act, int at);
 void  flow_user_acts_copy(Flow *dst, const Flow *src);
 /* One act of a path's recipe (`recipe_acts`): who performed it (`person`, `tool` or `attacker`), its kind, the handle
    of the document it targets, its target (`document`, `window` or an element's creation name), its detail (a JSON
-   object) and that document's readiness, all owned; and how many replies the path had consumed before it, as
-   reply_trail rows with consecutive repeats folded, which places its due point. */
-typedef struct FlowAct { char *by, *kind, *target, *detail, *readiness; uint32_t doc; int replies; } FlowAct;
-/* Appends one to `f`'s acts (every string copied), its replies counted from `f`'s trail now. */
+   object) and that document's readiness, all owned; how many replies the path had consumed before it, as
+   reply_trail rows with consecutive repeats folded, which places its due point; and the truths its performance
+   makes hold, each a constraint key and the arm it takes (`entail_key`/`entail_arm`, owned), which a recipe states
+   by the act rather than as `Q` entries. */
+typedef struct FlowAct {
+    char *by, *kind, *target, *detail, *readiness;
+    uint32_t doc;
+    int replies;
+    char **entail_key;
+    unsigned char *entail_arm;
+    int entail_n;
+} FlowAct;
+/* Appends one to `f`'s acts (every string copied), its replies counted from `f`'s trail now, entailing nothing. */
 void  flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t doc, const char *target,
                            const char *detail, const char *readiness);
+/* States that `f`'s newest act makes the question `key` (copied) take `arm`. */
+void  flow_recipe_act_entail(Flow *f, const char *key, int arm);
 /* Add the delivery of `val` (JSON text) at the source `src` to `f`'s candidate (both copied; one per source);
    the value `f` delivers at `src`, NULL for none; copy `src`'s deliveries onto `dst`, which has none. */
 void  flow_delivery_add(Flow *f, const char *src, const char *val);

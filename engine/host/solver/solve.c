@@ -934,7 +934,8 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
     recipe_free(now);
     /* The acts in order: each the recipe states performed by the same party, of its kind, at its target, with its
        detail, and none the recipe does not state. The due point is no second fact to compare: a replayed act is
-       performed where it holds (engine_replayed_act), and an activation where its question is asked. */
+       performed where it holds (engine_replayed_act), and an activation at its Window's first read of activation
+       state where it holds (core/html/user_activation.c's ua_flag_run). */
     if (!why && f->recipe_acts_n < r->nact) why = "an act the recipe states was never performed";
     if (!why && f->recipe_acts_n > r->nact) why = "an act the recipe does not state was performed";
     for (int i = 0; !why && i < r->nact; i++) {
@@ -1896,17 +1897,51 @@ static char *gates_json(void) {
     return out;
 }
 
+/* A truth an act of the fired path makes hold (FlowAct's `entail_key`/`entail_arm`), borrowed from the act. */
+typedef struct { const char *key; int arm; } FiredEntailed;
+
+static int fired_entailed_cmp(const void *a, const void *b)
+{
+    return strcmp(((const FiredEntailed *)a)->key, ((const FiredEntailed *)b)->key);
+}
+
+/* The truths `f`'s acts make hold, sorted by key, malloc'd (NULL for none), `*n` of them. One question two acts
+   answer differently would be a path whose acts contradict each other. */
+static FiredEntailed *fired_entailed_of(const Flow *f, int *n)
+{
+    FiredEntailed *e = NULL;
+    int total = 0, at = 0;
+
+    for (int i = 0; i < f->recipe_acts_n; i++) total += f->recipe_acts[i].entail_n;
+    *n = total;
+    if (!total) return NULL;
+    e = malloc((size_t)total * sizeof *e);
+    CHECK(e != NULL, "solve: OOM indexing what a fired path's acts entail");
+    for (int i = 0; i < f->recipe_acts_n; i++)
+        for (int k = 0; k < f->recipe_acts[i].entail_n; k++)
+            e[at++] = (FiredEntailed){ f->recipe_acts[i].entail_key[k], f->recipe_acts[i].entail_arm[k] };
+    qsort(e, (size_t)total, sizeof *e, fired_entailed_cmp);
+    for (int i = 1; i < total; i++)
+        DCHECKF(strcmp(e[i - 1].key, e[i].key) || e[i - 1].arm == e[i].arm,
+                "two acts of one path make the question %s take both arms", e[i].key);
+    return e;
+}
+
 /* One decided truth of the fired path as a forced arm of its recipe: a question it forked at (a slot of its
-   vector, looked up in `asked`) that no example answered, over a subject no delivered source roots. */
-typedef struct { Recipe *r; DecideAsked *asked; } FiredAnswers;
+   vector, looked up in `asked`) that no example answered, over a subject no delivered source roots, which no act of
+   the path makes hold (`entailed`, sorted by key): the recipe states that act, whose replay re-derives the truth. */
+typedef struct { Recipe *r; DecideAsked *asked; const FiredEntailed *entailed; int nentailed; } FiredAnswers;
 static void fired_answer(const char *key, int truth, int seen, void *ud)
 {
     const FiredAnswers *fa = ud;
+    const FiredEntailed want = { key, truth }, *e;
     uint32_t roots;
 
     if (seen || !decide_asked_in(fa->asked, key, &roots) ||
         concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_NONE)
         return;
+    e = fa->nentailed ? bsearch(&want, fa->entailed, (size_t)fa->nentailed, sizeof *e, fired_entailed_cmp) : NULL;
+    if (e && e->arm == truth) return;
     recipe_add_answer(fa->r, key, truth);
 }
 
@@ -1931,10 +1966,13 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
     for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], world_doc_seed_path(doc[i]));
     free(chain); free(doc);
     {
-        FiredAnswers fa = { r, decide_running_asked_index() };
+        int nentailed;
+        FiredEntailed *entailed = fired_entailed_of(f, &nentailed);
+        FiredAnswers fa = { r, decide_running_asked_index(), entailed, nentailed };
 
         concolic_truths_each(fired_answer, &fa);
         decide_asked_free(fa.asked);
+        free(entailed);
     }
     DCHECK(r->nreply == 0, "a world's replies were appended to a recipe that already holds some");
     trail_replies(ctx, f, r, &at);

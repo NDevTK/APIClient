@@ -157,6 +157,10 @@ int  solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n,
    running flow, or the operand has no identity. A read: it forks nothing, consumes no slot and records
    nothing, so a caller with no resume point may ask it. */
 int  solver_outcome_settled(JSValueConst over, const char *op, int n);
+/* The constraint key of the question "is the completion of `op` over `over` exactly `c`", as the outcome walk files
+   its answer, so a caller states a truth under the name a recipe's `Q` entry carries. Malloc'd, or NULL for an
+   operand whose identity this engine cannot spell. */
+char *solver_outcome_key(JSValueConst over, const char *op, int c);
 
 /* Take the decision vector out of a fork blob (ownership transfers; blob struct freed). For the replay fork. */
 
