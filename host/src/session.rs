@@ -3252,6 +3252,7 @@ impl Session {
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
+        let root = self.solving_root() == Some(i);
         let me = &mut self.instances[i];
         if !me.observed {
             absorb(&mut self.store, me)?;
@@ -3261,11 +3262,15 @@ impl Session {
                 .account(&me.site, me.id, account, paid_at)
                 .map_err(EngineFailure)?;
         }
-        // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs.
+        // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
+        // cadence, which orders nothing the scheduler runs. Every instance's gaps are folded, and only the solving
+        // root's document is printed, as `finish` prints it: a peer's and the person's world's are other
+        // documents, printed once at the end.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
             let doc = me.process.qjs_surface_document()?;
-            put_result(&doc, &[]);
+            if root {
+                put_result(&doc, &[]);
+            }
             fold_gaps(&mut self.store, me, &doc)?;
             me.last_partial = Instant::now();
         }
@@ -3370,6 +3375,12 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// The solving root: the first solving instance seated, whose document is the session's `@RESULT`. Instances
+    /// are only ever appended, so it keeps its index, gone or not.
+    fn solving_root(&self) -> Option<usize> {
+        self.instances.iter().position(|x| !x.observed)
     }
 
     fn index_of(&self, id: InstanceId) -> usize {
@@ -4835,7 +4846,7 @@ impl Session {
                 serde_json::json!({"instance": id.0, "world": vector})
             );
         }
-        let mut first = true;
+        let root_at = self.solving_root();
         let mut store = self.store;
         let mut gone = self.gone;
         let (parks, budget) = (self.parks, self.limits.tier.budget());
@@ -4843,11 +4854,9 @@ impl Session {
         fold_passive(&mut store, &self.zone, &mut seen);
         let mut seen = self.refused_seen;
         fold_refused(&mut store, &self.zone, &mut seen);
-        for mut x in self.instances {
-            // The solving root is the first solving instance seated; a gone one keeps its slot, and its record
-            // was written as it went.
-            let root = !x.observed && first;
-            first &= x.observed;
+        for (k, mut x) in self.instances.into_iter().enumerate() {
+            // A gone root's record was written as it went.
+            let root = root_at == Some(k);
             if x.state == State::Gone {
                 continue;
             }
