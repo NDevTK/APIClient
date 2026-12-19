@@ -8,10 +8,8 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
-#include "core/css/css_computed_value.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/layout/box_subject.h"
-#include "core/layout/box_tree.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -19,28 +17,6 @@
 /* HTML §4.9.12.1 Forming a table's clamp, identical in both column arms: "If span is greater than 1000, let
    it be 1000 instead." It is the section's own step, not an engine bound. */
 #define TCB_SPAN_MAX ((size_t) 1000)
-
-/* The one place this file reads a computed `display`. The four walks below iterate core/layout/box_tree.h's
-   sequence, which applies css-display-3 §2.5 "Box Generation: the none and contents keywords"' splice, so a
-   `contents` child never reaches here; the assert holds that contract. A local `->next` walk that skipped a
-   `contents` child would lose the column boxes inside it ("its children and pseudo-elements still generate
-   boxes and text sequences as normal") and undercount `noccupied`. The check is here once rather than at each
-   walk because both passes must take the identical branch on the identical child list. */
-static TableBoxKind tcb_kind_of(lxb_dom_element_t *el)
-{
-    CssDisplay display = css_computed_display(el);
-    TableBoxKind kind;
-    char nbuf[160];
-
-    DCHECKF(!css_display_spells(display, CSS_KEYWORD_CONTENTS),
-            "%s: css-display-3 §2.5 \"Box Generation: the none and contents keywords\" replaces this child by "
-            "its contents, and core/layout/box_tree.h's sequence therefore never yields one — so this "
-            "classification cannot be handed one unless a walk in this file stepped a DOM child list instead of "
-            "that sequence. The four walks below are the whole population; find the one that did",
-            box_subject(el, nbuf, sizeof nbuf));
-    kind = table_box_kind(display);
-    return kind;
-}
 
 /* An HTML element's local name, ASCII-lowercase already for an HTML-namespace element. */
 static bool tcb_html_local_name_is(lxb_dom_element_t *el, const char *name)
@@ -101,89 +77,35 @@ static void tcb_occupy(TableColumnBoxMap *map, size_t *x, size_t span,
 
 void table_column_boxes_build(TableRef table, size_t ngrid, TableColumnBoxMap *out)
 {
-    /* Every member below is a node: a table and a column group are not list items (css-display-3 §2.3
-       "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`). */
-    BoxTreeChild tc;
-    size_t occupied = 0, x = 0;
+    TableBoxColumn *boxes = NULL;
+    size_t nboxes, i, occupied = 0, x = 0;
 
     DCHECK(out != NULL,
            "CSS 2.1 §17.5's column and column-group boxes were asked for with nowhere to put the mapping");
     out->cols = NULL;
     out->ncols = 0;
     out->noccupied = 0;
-
-    /* ---- Pass one: how many grid columns the boxes occupy ------------------------------------------------
-       The array cannot be sized until `noccupied` is known, so the child list is walked twice; both passes take
-       the identical branch on it, so the spans are re-read rather than stashed. */
-    for (tc = table_ref_first_child(table); box_tree_child_exists(tc); tc = table_ref_next_sibling(table, tc)) {
-        lxb_dom_node_t *c = box_tree_child_node(tc);
-        lxb_dom_element_t *el;
-        TableBoxKind kind;
-
-        if (c->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
-        el = lxb_dom_interface_element(c);
-        kind = tcb_kind_of(el);
-        if (kind == TABLE_BOX_COLUMN) {
-            occupied += tcb_span_attr(el);
-        } else if (kind == TABLE_BOX_COLUMN_GROUP) {
-            BoxTreeChild mc;
-            size_t inner = 0;
-
-            for (mc = box_tree_first_child(el); box_tree_child_exists(mc); mc = box_tree_next_sibling(el, mc)) {
-                lxb_dom_node_t *m = box_tree_child_node(mc);
-
-                if (m->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
-                if (tcb_kind_of(lxb_dom_interface_element(m)) == TABLE_BOX_COLUMN)
-                    inner += tcb_span_attr(lxb_dom_interface_element(m));
-            }
-            /* §4.9.12.1's two arms: a group WITH column children takes their total, one WITHOUT takes its own
-               `span`. `inner` is zero exactly when the group has no column child. */
-            occupied += (inner != 0) ? inner : tcb_span_attr(el);
-        }
-    }
+    /* §17.2.1's boxes, so this file and core/layout/table_box.h cannot disagree about which children are
+       columns. An entry's span is its column's, or a group's own where it has no column child (HTML
+       §4.9.12.1's two arms). A column directly in the table box has no group over it. */
+    nboxes = table_box_columns(table, &boxes);
+    for (i = 0; i < nboxes; i++)
+        occupied += tcb_span_attr(boxes[i].column != NULL ? boxes[i].column : boxes[i].group);
     out->noccupied = occupied;
     out->ncols = (ngrid > occupied) ? ngrid : occupied;
-    if (out->ncols == 0) return;
-    out->cols = (TableColumnBoxes *) lexbor_calloc(out->ncols, sizeof *out->cols);
-    CHECK(out->cols != NULL,
-          "CSS 2.1 §17.5's rules 3 and 4 could not allocate one column-box pair per grid column of the table "
-          "being laid out");
-
-    /* ---- Pass two: which boxes occupy which columns ------------------------------------------------------ */
-    for (tc = table_ref_first_child(table); box_tree_child_exists(tc); tc = table_ref_next_sibling(table, tc)) {
-        lxb_dom_node_t *c = box_tree_child_node(tc);
-        lxb_dom_element_t *el;
-        TableBoxKind kind;
-
-        if (c->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
-        el = lxb_dom_interface_element(c);
-        kind = tcb_kind_of(el);
-        if (kind == TABLE_BOX_COLUMN) {
-            /* A column box directly in the table box. HTML's tree construction always implies a `colgroup`, so
-               this is a `display: table-column` element outside any group, which §17.2.1 Anonymous table
-               objects does not wrap; it occupies its columns with no group over them. */
-            tcb_occupy(out, &x, tcb_span_attr(el), el, NULL);
-        } else if (kind == TABLE_BOX_COLUMN_GROUP) {
-            BoxTreeChild mc;
-            size_t before = x;
-
-            for (mc = box_tree_first_child(el); box_tree_child_exists(mc); mc = box_tree_next_sibling(el, mc)) {
-                lxb_dom_node_t *m = box_tree_child_node(mc);
-                lxb_dom_element_t *col;
-
-                if (m->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
-                col = lxb_dom_interface_element(m);
-                if (tcb_kind_of(col) != TABLE_BOX_COLUMN) continue;
-                tcb_occupy(out, &x, tcb_span_attr(col), col, el);
-            }
-            if (x == before) tcb_occupy(out, &x, tcb_span_attr(el), NULL, el);
-        }
+    if (out->ncols != 0) {
+        out->cols = (TableColumnBoxes *) lexbor_calloc(out->ncols, sizeof *out->cols);
+        CHECK(out->cols != NULL,
+              "CSS 2.1 §17.5's rules 3 and 4 could not allocate one column-box pair per grid column of the table "
+              "being laid out");
     }
+    for (i = 0; i < nboxes; i++)
+        tcb_occupy(out, &x, tcb_span_attr(boxes[i].column != NULL ? boxes[i].column : boxes[i].group),
+                   boxes[i].column, boxes[i].group);
+    free(boxes);
     DCHECK(x == out->noccupied,
-           "CSS 2.1 §17.5's rules 3 and 4 occupied a different number of grid columns on the second pass than "
-           "the first pass counted. Both passes take the same branch on the same child list and re-read the "
-           "same `span` attributes, so a disagreement is the DOM having changed under the two — which cannot "
-           "happen inside one layout — or one arm having been edited without the other");
+           "CSS 2.1 §17.5's rules 3 and 4 occupied a different number of grid columns than the spans of the "
+           "same column boxes sum to");
 }
 
 void table_column_boxes_release(TableColumnBoxMap *map)

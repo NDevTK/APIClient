@@ -181,6 +181,18 @@ TableRef table_box_table_of(lxb_dom_element_t *internal);
    Placement relative to the table box is `caption-side`'s (§17.4.1 Caption position and alignment). */
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out);
 
+/* One column box or column group box child of a table box after §17.2.1's first stage, in tree order: a column
+   directly in the table (`group` NULL), each column of a column group (both set), or a column group with no
+   column child (`column` NULL), which its own span occupies (core/layout/table_column_box.h). */
+typedef struct {
+    lxb_dom_element_t *column;
+    lxb_dom_element_t *group;
+} TableBoxColumn;
+
+/* The column and column group boxes of `table` as `TableBoxColumn` entries. Answers the count and stores a
+   newly allocated array at `*out`, which the caller frees; zero stores NULL. */
+size_t table_box_columns(TableRef table, TableBoxColumn **out);
+
 /* Every style §17.2.1's box generation reads for `table_box_rows`, `table_box_row_groups` and
    `table_box_captions`, asked: the sequence of the table (an anonymous table's container), of each row group and
    of each row (core/layout/box_tree.h's box_tree_children_style_ask). False ("not yet") at the first that parked;

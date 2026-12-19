@@ -677,8 +677,8 @@ BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child)
     return box_tree_table_next_sibling(table.container, member, child);
 }
 
-/* The sequences a row group's or a row's member `m` of a table's sequence adds to §17.2.1's walk: its own, and
-   for a row group each of its rows'. Any other member's contents are not walked. */
+/* The sequences a row group's, a row's or a column group's member `m` of a table's sequence adds to §17.2.1's
+   walk: its own, and for a row group each of its rows'. Any other member's contents are not walked. */
 static bool tb_member_ask(BoxTreeChild m)
 {
     lxb_dom_element_t *el;
@@ -688,9 +688,9 @@ static bool tb_member_ask(BoxTreeChild m)
     if (box_tree_child_is_generated(m) || box_tree_child_node(m)->type != LXB_DOM_NODE_TYPE_ELEMENT) return true;
     el = lxb_dom_interface_element(box_tree_child_node(m));
     k = table_box_kind(css_computed_display(el));
-    if (k != TABLE_BOX_ROW && !table_box_kind_is_row_group(k)) return true;
+    if (k != TABLE_BOX_ROW && k != TABLE_BOX_COLUMN_GROUP && !table_box_kind_is_row_group(k)) return true;
     if (!box_tree_children_style_ask(el)) return false;
-    if (k == TABLE_BOX_ROW) return true;
+    if (k == TABLE_BOX_ROW || k == TABLE_BOX_COLUMN_GROUP) return true;
     for (r = box_tree_first_child(el); box_tree_child_exists(r); r = box_tree_next_sibling(el, r)) {
         lxb_dom_node_t *n = box_tree_child_node(r);
 
@@ -757,5 +757,46 @@ size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)
     }
     free(v);
     *out = caps;
+    return cnt;
+}
+
+static void tb_column_push(TableBoxColumn **v, size_t *n, size_t *cap, lxb_dom_element_t *column,
+                           lxb_dom_element_t *group)
+{
+    *v = (TableBoxColumn *) tb_reserve(*v, *n, cap, sizeof **v);
+    (*v)[*n].column = column;
+    (*v)[*n].group = group;
+    (*n)++;
+}
+
+size_t table_box_columns(TableRef table, TableBoxColumn **out)
+{
+    TbChild *v = NULL;
+    TableBoxColumn *cols = NULL;
+    TableBoxKind tk;
+    size_t n, i, cnt = 0, cap = 0;
+
+    DCHECK(out != NULL, "CSS 2.1 §17.2's column boxes were asked for with nowhere to put them");
+    *out = NULL;
+    tk = tb_table_kind(table, "column boxes");
+    n = tb_ref_children(table, &v);
+    n = tb_remove_irrelevant(tk, v, n);
+    for (i = 0; i < n; i++) {
+        if (v[i].kind == TABLE_BOX_COLUMN) {
+            tb_column_push(&cols, &cnt, &cap, tb_element(&v[i]), NULL);
+        } else if (v[i].kind == TABLE_BOX_COLUMN_GROUP) {
+            lxb_dom_element_t *group = tb_element(&v[i]);
+            TbChild *g = NULL;
+            size_t gn = tb_children(group, box_tree_child_of_node(NULL), &g), k;
+
+            /* The first stage's second rule leaves only the group's 'table-column' children. */
+            gn = tb_remove_irrelevant(TABLE_BOX_COLUMN_GROUP, g, gn);
+            for (k = 0; k < gn; k++) tb_column_push(&cols, &cnt, &cap, tb_element(&g[k]), group);
+            if (gn == 0) tb_column_push(&cols, &cnt, &cap, NULL, group);
+            free(g);
+        }
+    }
+    free(v);
+    *out = cols;
     return cnt;
 }
