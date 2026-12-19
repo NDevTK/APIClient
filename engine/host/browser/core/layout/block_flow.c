@@ -3732,6 +3732,39 @@ static lxb_dom_node_t *bf_content_position_of(lxb_dom_element_t *cb, lxb_dom_nod
     }
 }
 
+/* Every style `cb`'s CSS 2.2 §9.2.1.1 content order reads (`bf_content_next`), which descends into an inline box
+   that breaks, and whose break test reads the inline box's own children at every inline depth: the children of
+   `cb` and of each inline box below it through inline boxes, in tree order. False ("not yet") at the first
+   that parked, each box's place held by box_tree_children_style_ask. */
+static bool bf_content_styles_ask(lxb_dom_element_t *cb)
+{
+    lxb_dom_element_t *p = cb;
+    BoxTreeChild c;
+
+    if (!box_tree_children_style_ask(cb)) return false;
+    c = box_tree_first_child(cb);
+    for (;;) {
+        while (!box_tree_child_exists(c)) {
+            BoxTreeChild up;
+
+            if (p == cb) return true;
+            up = box_tree_child_of_node(lxb_dom_interface_node(p));
+            p = box_tree_parent(up);
+            DCHECK(p != NULL, "a §9.2.1.1 content style ask climbed out of an inline box with no box parent; it "
+                              "enters only inline boxes below the container");
+            c = box_tree_next_sibling(p, up);
+        }
+        if (!box_tree_child_is_generated(c) && c.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+            bf_generates_inline_box(lxb_dom_interface_element(c.node))) {
+            p = lxb_dom_interface_element(c.node);
+            if (!box_tree_children_style_ask(p)) return false;
+            c = box_tree_first_child(p);
+        } else {
+            c = box_tree_next_sibling(p, c);
+        }
+    }
+}
+
 /* THE BLOCK-LEVEL BOX THE HYPOTHETICAL BOX'S RUN FOLLOWS, and whether the container's content order reaches
    the element, or the inline box holding it, at all. §9.2.1.1's runs partition the container's CONTENT, so a
    content position is named by the box list entry before it; NULL is the run before the first block-level
@@ -3831,6 +3864,7 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
        with `auto` insets, alone in a centered container's run, placed at the run's start edge. */
     /* Each DFAIL's release arm below reads the start of the run `after` names, the container's first where
        nothing was reached, so a gap places the box at a run start the walk records. */
+    if (!bf_content_styles_ask(cb)) return false;
     after = bf_static_run_after(cb, n, &reached);
     if (!reached)
         DFAILF("%s, whose static-position containing block is %s: CSS 2.2 §9.2.1.1's content order for that "
