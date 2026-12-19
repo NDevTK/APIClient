@@ -7,7 +7,7 @@
 use url::Url;
 
 use apiclient_engine::abi::RequestIdentity;
-use apiclient_engine::process::{EngineFailure, EngineProcess};
+use apiclient_engine::process::{EngineFailure, EngineProcess, engine_text};
 use apiclient_net::NetProcess;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
@@ -224,9 +224,9 @@ pub fn pay_line(
 ) -> Result<Paying, EngineFailure> {
     let line = p.line.clone();
     let content = if p.has_content() {
-        let json = String::from_utf8(inst.qjs_request(&identity(&p))?)
-            .map_err(|_| EngineFailure(format!("a request's content is not UTF-8: {line:?}")))?;
-        Content::parse(&json, &p).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?
+        let json = inst.qjs_request(&identity(&p))?;
+        let json = engine_text(&json, &format!("the content of the request {line:?}"))?;
+        Content::parse(json, &p).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?
     } else {
         Content::NONE
     };

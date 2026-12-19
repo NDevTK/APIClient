@@ -41,7 +41,7 @@ use url::Url;
 
 use apiclient_compositor::{Frame, Ink, flatten, surface_at};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
-use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
+use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
     PersonKey, Picture,
@@ -3281,8 +3281,8 @@ impl Session {
                 report.record(&record);
             }
         }
-        let notices = String::from_utf8(me.process.qjs_host_notices()?)
-            .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
+        let notices = me.process.qjs_host_notices()?;
+        let notices = engine_text(&notices, "the engine's notices")?;
         for line in notices.split('\n').filter(|l| !l.is_empty()) {
             let effect = notice::judge(&self.reg, at, line)?;
             self.apply(i, effect)?;
@@ -3302,8 +3302,8 @@ impl Session {
             format!("qjs_step answered {step}"),
         )?;
         let mut answered = false;
-        let asked = String::from_utf8(self.instances[i].process.qjs_host_requests()?)
-            .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
+        let asked = self.instances[i].process.qjs_host_requests()?;
+        let asked = engine_text(&asked, "the engine's host requests")?;
         // In the order the engine asked them: its rendezvous ids are minted in ask order (a fork's re-issue mints
         // a new one), while it lists them by frontier position. The first provision of an agent cluster's
         // document seats the cluster's instance and later ones join it, so the order the zone seats them in is
@@ -3339,8 +3339,8 @@ impl Session {
                 }
             }
         }
-        let pending = String::from_utf8(self.instances[i].process.qjs_pending()?)
-            .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
+        let pending = self.instances[i].process.qjs_pending()?;
+        let pending = engine_text(&pending, "the engine's pending list")?;
         for line in pending.split('\n').filter(|l| !l.is_empty()) {
             let p =
                 PendingLine::parse(line).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
@@ -5009,7 +5009,7 @@ fn put_result(doc: &[u8], park: &[u8]) {
 /// Gaps rows, each refused row as `[host] @SURFACEREFUSED <json>`. A document that is not JSON is the engine
 /// failing.
 fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<(), EngineFailure> {
-    let v: serde_json::Value = serde_json::from_slice(doc)
+    let v: serde_json::Value = serde_json::from_str(engine_text(doc, "the result document")?)
         .map_err(|e| EngineFailure(format!("the result document is not JSON: {e}")))?;
     let gaps = v.get("_instanceGaps").unwrap_or(&serde_json::Value::Null);
     for r in store.gaps(&mut x.reporter, gaps) {
@@ -5093,9 +5093,8 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
         "the person's own world was folded into the solver's surface"
     );
     for page in x.process.qjs_records_taken()? {
-        let text = String::from_utf8(page)
-            .map_err(|_| EngineFailure("the engine's row take is not UTF-8".to_owned()))?;
-        for r in store.records(&x.reporter, &text) {
+        let text = engine_text(&page, "the engine's row take")?;
+        for r in store.records(&x.reporter, text) {
             eprintln!(
                 "[host] @SURFACEREFUSED {}",
                 serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
@@ -5103,9 +5102,8 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
         }
     }
     for page in x.process.qjs_novelty_taken()? {
-        let text = String::from_utf8(page)
-            .map_err(|_| EngineFailure("the engine's identity take is not UTF-8".to_owned()))?;
-        for r in store.absorb(&mut x.reporter, &text).refused {
+        let text = engine_text(&page, "the engine's identity take")?;
+        for r in store.absorb(&mut x.reporter, text).refused {
             eprintln!(
                 "[host] @SURFACEREFUSED {}",
                 serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})

@@ -218,7 +218,8 @@ fn main() {
         let t = Instant::now();
         let why = failure(spawn(&pump, mode).qjs_step());
         assert!(
-            why.contains(what) && why.ends_with("(the engine process ended: Killed)"),
+            why.contains(what)
+                && why.ends_with("(the zone shut the engine process down; it ended: Killed)"),
             "{mode}: {why}"
         );
         assert!(t.elapsed() < END_GRACE, "{mode} waited for a grace: {why}");

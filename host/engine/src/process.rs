@@ -44,6 +44,31 @@ impl Default for Limits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineFailure(pub String);
 
+/// `bytes`, an answer the ABI states as UTF-8 text (`what`), as text; otherwise the engine's bad message, naming
+/// the first invalid sequence's offset and bytes and the line's text around it, so the refusal read from a log
+/// names the value that broke it.
+pub fn engine_text<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, EngineFailure> {
+    std::str::from_utf8(bytes).map_err(|e| {
+        let at = e.valid_up_to();
+        let end = at + e.error_len().unwrap_or(bytes.len() - at);
+        let line_from = bytes[..at]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |n| n + 1);
+        let line_to = bytes[end..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |n| end + n);
+        let (from, to) = (line_from.max(at.saturating_sub(160)), line_to.min(end + 80));
+        EngineFailure(format!(
+            "{what} is not UTF-8: byte {at} of {} begins the invalid sequence {:02x?}, in {:?}",
+            bytes.len(),
+            &bytes[at..end],
+            String::from_utf8_lossy(&bytes[from..to])
+        ))
+    })
+}
+
 pub struct EngineProcess {
     /// The sandbox role the process runs in: an engine instance, or the chrome process's instance.
     role: Role,
@@ -232,7 +257,8 @@ impl EngineProcess {
     }
 
     /// Ends the process, letting it end itself for `grace`, and records `why` with how it ended; every later
-    /// call answers it.
+    /// call answers it. With no grace the zone shut the process down for `why`, so an `Exit::Killed` is the
+    /// zone's own kill, and the failure says so.
     fn fail(&mut self, why: String, grace: Duration) -> EngineFailure {
         let exit = self
             .peer
@@ -240,7 +266,11 @@ impl EngineProcess {
             .expect("a process that has not failed has its peer")
             .end_and_reap(grace);
         self.record_end(exit);
-        let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
+        let f = EngineFailure(if grace.is_zero() {
+            format!("{why} (the zone shut the engine process down; it ended: {exit:?})")
+        } else {
+            format!("{why} (the engine process ended: {exit:?})")
+        });
         self.spill.clear();
         self.broken = Some(f.clone());
         f
@@ -1005,7 +1035,24 @@ fn owned(id: &RequestIdentity<'_>) -> [Vec<u8>; IDENTITY] {
 
 #[cfg(test)]
 mod tests {
-    use super::ConsoleTap;
+    use super::{ConsoleTap, engine_text};
+
+    #[test]
+    fn engine_text_names_the_invalid_bytes() {
+        assert_eq!(engine_text(b"a\xc3\xa9", "x"), Ok("a\u{e9}"));
+        let page = b"spelling\n{\"k\":\"fn9:\xed\xa0\x80z\"}\nnext";
+        let why = engine_text(page, "the row take").unwrap_err().0;
+        assert_eq!(
+            why,
+            "the row take is not UTF-8: byte 19 of 30 begins the invalid sequence [ed], in \
+             \"{\\\"k\\\":\\\"fn9:\u{fffd}\u{fffd}\u{fffd}z\\\"}\""
+        );
+        let cut = engine_text(b"ab\xe2\x82", "x").unwrap_err().0;
+        assert!(
+            cut.contains("byte 2 of 4 begins the invalid sequence [e2, 82]"),
+            "{cut}"
+        );
+    }
 
     #[test]
     fn console_records_across_output_events() {
