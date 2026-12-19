@@ -10522,6 +10522,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     JSValue detail;
     bool tool, attacker;
 
+    /* Named residual. Not covered: a due point holds from the first boundary after its `after` input, so an act
+       the person's world took after more tasks of its own (its parse's fills, a timer) is performed before them,
+       or wherever this path stands when the zone relays it. Next diff builds: the person's world's reply clock at
+       the act carried in its `person.act` record, the act due once this path's clock reaches it. Absence shows
+       as: a relayed close of a loading document firing none of the listeners its first script registered. */
     if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
     a = act_replay_at(f, k);
     tool = !strcmp(a->by, "tool");
