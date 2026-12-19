@@ -550,18 +550,17 @@ void cold_census_release(ColdCensus *out);
  *                                 re-derived, and the refusal is counted in ColdResumed's `cands_withdrawn`.
  *                                 `cand_verifying` and `cand_eval_owned` deliberately do NOT cross;
  *                                 see cold.c's park_rec_cand for why a replay states both again.
- *                                 `root` IS THE DELIVERY PROVENANCE AND NOT A SECOND SPELLING OF `src`. The
- *                                 source is the injection IDENTITY a payload is substituted at — a DERIVED one
- *                                 (`{location.hash}.slice()`) included, because that is where the substitution
- *                                 has to land — while the root is the declared browser source those bytes came
- *                                 in through, which is what §S(d)'s reproduction envelope is built from. It is
- *                                 asked of solve.c at both ends rather than read off the Flow, because it is a
- *                                 fact about the sink SEARCH: one sink's N candidates share one root, and
- *                                 solve.c's cand_learn_root asserts every record of them agrees. Without this
- *                                 field the resuming session had NO other way to learn it — a verifying flow
- *                                 does not detect — so every emit of the search aborted on solve.c's own
- *                                 assert, and a release build rendered "nothing carries these bytes" over a
- *                                 payload whose delivery the ended session knew exactly.
+ *                                 `root` is the delivery provenance, not a second spelling of `src`: the source
+ *                                 is the injection identity a payload is substituted at (a derived one
+ *                                 included), the root the declared browser source the bytes came in through,
+ *                                 which the reproduction envelope is built from. It is asked of solve.c at both
+ *                                 ends because it is a fact about the sink search (cand_learn_root asserts its
+ *                                 candidates agree), and a verifying flow does not detect, so nothing else
+ *                                 teaches a resuming session the root.
+ *     F<marker>,<recipe-hex>      A RE-FIRE a 'c' record's `refire` field names by digest and marker: its recipe's
+ *                                 canonical text (solver/recipe.h), whose `Q` entries the member's rebuilt decision
+ *                                 state answers, once per document before the first member naming it, so the
+ *                                 resume queues it again first; a re-fire the resume refuses withdraws its members.
  *     o<locator-hex>              EACH FUNCTION A DRIVEN ORPHAN DRIVES, one per chain member in seeding order —
  *                                 quickjs's JS_OrphanHash of the script the body was compiled from, the
  *                                 position in that script, and the body's own source text. It belongs to the
@@ -770,6 +769,7 @@ typedef struct {
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
+    long refires;     /* 'F': each re-fire a member names (park_rec_refire), once per document */
     /* 'N': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments, once
        per document, and members' heads); `dom_bytes` is the 'N' records' bytes before hex. */
     long dom_blocks, dom_bytes;
@@ -1118,6 +1118,9 @@ typedef struct {
        identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
        'e' records read that name one, each resolved to the record an 'R' rebuilt. */
     long replies, replies_identical, replies_differ, replies_skipped, register_replies;
+    /* The 'F' records: each a re-fire queued again or found queued (solve_refire_resumed), or refused, whose
+       members' 'c' records are then withdrawn. */
+    long refires, refires_refused;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

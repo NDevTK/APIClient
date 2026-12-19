@@ -85,7 +85,7 @@ static int g_mints = 0;
    blob; a cold resume starts at cursor 0 with none. */
 static int *g_owed = NULL;
 static int g_owed_n = 0, g_owed_cap = 0;
-/* A recipe member's forced arms (decide_blob_answering): a refcounted set shared by every blob of the member's
+/* A recipe member's forced arms (decide_blob_answer): a refcounted set shared by every blob of the member's
    family, and the running flow's own record of each answer, 0 not asked, 1 asked and met, 2 asked and refused by
    an arm the constraint or the facets had already decided. Per flow, so the record rides every blob. */
 typedef struct { int refcount, n; char **key; uint32_t *asked; signed char *arm; } DecAnswers;
@@ -544,7 +544,7 @@ void decide_enter(JSContext *ctx, Flow *f) {
     g_cur_fn = f->fn;   /* borrowed */
     g_running = 1;
     concolic_clear_pins();   /* pins are per-flow: this run re-derives them as it replays its EQ gates */
-    /* A recipe member enters fresh with its answers (decide_blob_answering), which become the running flow's. */
+    /* A recipe member enters fresh with its answers (decide_blob_answer), which become the running flow's. */
     if (f->dec_blob) dec_enter_answers(f);
 }
 
@@ -1084,12 +1084,15 @@ void *decide_blob_new(void *seg) {
     return b;
 }
 
-void *decide_blob_answering(const char *const *keys, const int *arms, int n) {
-    DecideBlob *b = decide_blob_new(NULL);
+void decide_blob_answer(void *blob, const char *const *keys, const int *arms, int n) {
+    DecideBlob *b = blob;
     DecAnswers *a;
 
     DCHECK(n > 0, "a recipe member's answers were installed with none — a recipe with no forced arm stands on an "
                   "ordinary blob");
+    DCHECK(b != NULL && b->c == 0 && b->mints == 0 && b->owed_n == 0 && b->ans == NULL,
+           "a recipe's forced arms were installed on a decision state that has run or already answers a recipe — "
+           "its met record would start part-way along a path it never asked from the start");
     a = reclaim_malloc(sizeof *a);
     CHECK(a != NULL, "decide: OOM installing a recipe's forced arms");
     a->refcount = 1;
@@ -1109,7 +1112,6 @@ void *decide_blob_answering(const char *const *keys, const int *arms, int n) {
     b->ans_met = reclaim_malloc((size_t)n);
     CHECK(b->ans_met != NULL, "decide: OOM installing a recipe's forced arms");
     memset(b->ans_met, 0, (size_t)n);
-    return b;
 }
 
 /* The running flow's recipe answer to `key` (whose question hash is `asked`), or -1 for none. */

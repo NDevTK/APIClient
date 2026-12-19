@@ -78,6 +78,16 @@ int         solve_refire_named(const char *digest, const char *marker);
 void        solve_refire_name(int refire, const char **digest, const char **marker);
 /* The recipe flow `f` is a re-fire's member of (its `cand_refire`), borrowed for the instance's life, or NULL. */
 const struct Recipe *solve_refire_recipe(const struct Flow *f);
+/* Queued re-fire `refire`'s recipe as its canonical text (recipe_write), malloc'd and `*len` its length: the bytes
+   it was queued from, which a park document holds once for every member that names it. */
+char       *solve_refire_text(int refire, size_t *len);
+/* A park document's re-fire coming back: the one queued for `len` octets of recipe text under `marker`, or one
+   queued now as solve_recipe_member queues it and standing seeded, since its members come back as the document's
+   own records. Answers its Flow.cand_refire, or 0 with `*why` naming solve_recipe_member's refusal. */
+int         solve_refire_resumed(const char *text, size_t len, const char *marker, const char **why);
+/* A re-fire member the cold tier rebuilt (its `cand_refire` read back, its `dec_blob` at its chain's start) answers
+   its recipe's forced arms again (decide_blob_answer). */
+void        solve_refire_rebuilt(struct Flow *f);
 /* The due point of the `i`-th of flow `f`'s recipe acts (recipe.h's `after`), from the replies its path consumed,
    malloc'd: what the person's world states of an act as it is performed (solver/act_record.c). */
 char       *solve_act_after(JSContext *ctx, const struct Flow *f, int i);

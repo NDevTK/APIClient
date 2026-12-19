@@ -3517,23 +3517,86 @@ int solve_refire(const char *src, const char *sink_name, const char *marker)
     return 0;
 }
 
+/* The search re-fire `rf`'s members fire in: this instance's for the recipe's finding, or one the recipe opens,
+   taught the recipe's root, its writes and its root's derived rows. */
+static Cand *refire_search(const Refire *rf)
+{
+    const Recipe *r = rf->r;
+    int created = 0;
+    Cand *e = sink_search(r->src, rf->cls, &created);
+
+    if (created) e->by_recipe = 1;
+    cand_learn_root(e, r->root);
+    for (int i = 0; i < r->nwrite; i++) search_learn_site(e, (SolveWriteSite){ r->write[i].frames, r->write[i].path });
+    if (r->chain) concolic_declare_source_chain(r->chain);
+    return e;
+}
+
+/* The recipe's forced arms answered on `blob`, a member's decision state at cursor 0 (decide_blob_answer); nothing
+   for a recipe with none. */
+static void refire_answer(const Recipe *r, void *blob)
+{
+    const char **keys;
+    int *arms;
+
+    if (!r->nans) return;
+    keys = reclaim_malloc((size_t)r->nans * sizeof *keys);
+    arms = reclaim_malloc((size_t)r->nans * sizeof *arms);
+    CHECK(keys && arms, "solve: OOM answering a re-fire's forced arms");
+    for (int i = 0; i < r->nans; i++) { keys[i] = r->ans[i].key; arms[i] = r->ans[i].arm; }
+    decide_blob_answer(blob, keys, arms, r->nans);
+    free(keys); free(arms);
+}
+
+char *solve_refire_text(int refire, size_t *len)
+{
+    const Refire *rf;
+    char *text, digest[65];
+
+    DCHECKF(refire >= 1 && refire <= g_refires_n, "re-fire %d of the %d queued was written", refire, g_refires_n);
+    rf = &g_refires[refire - 1];
+    text = recipe_write(rf->r, len);
+    recipe_digest_hex(text, *len, digest);
+    DCHECK(!strcmp(digest, rf->digest), "a queued re-fire's recipe wrote other bytes than the text it was read from — "
+                                        "recipe_read and recipe_write are one canonical encoding");
+    return text;
+}
+
+int solve_refire_resumed(const char *text, size_t len, const char *marker, const char **why)
+{
+    char digest[65];
+    int k;
+
+    recipe_digest_hex(text, len, digest);
+    *why = NULL;
+    if ((k = solve_refire_named(digest, marker)) != 0) return k;
+    if (!solve_recipe_member(text, len, marker, why)) return 0;
+    g_refires[g_refires_n - 1].seeded = 1;
+    refire_search(&g_refires[g_refires_n - 1]);
+    return g_refires_n;
+}
+
+void solve_refire_rebuilt(Flow *f)
+{
+    const Refire *rf = refire_of(f);
+
+    DCHECK(rf != NULL && f->started && f->dec_blob != NULL && decide_blob_cursor(f->dec_blob) == 0,
+           "a member rebuilt as a re-fire's is no re-fire's, or stands on no decision state at its chain's start");
+    refire_answer(rf->r, f->dec_blob);
+}
+
 /* Re-fire `rf`'s one frontier member: a from-baseline flow carrying the recipe's payload under its marker, its
    deliveries, its forced arms as answers and its drives, in a family of its own. Its search is this instance's
    for the recipe's finding, or one the recipe opens. */
 static void refire_seed(JSContext *ctx, Refire *rf)
 {
     const Recipe *r = rf->r;
-    int created = 0;
-    Cand *e = sink_search(r->src, rf->cls, &created);
+    Cand *e = refire_search(rf);
     Flow *f;
 
-    if (created) e->by_recipe = 1;
-    cand_learn_root(e, r->root);
-    for (int i = 0; i < r->nwrite; i++) search_learn_site(e, (SolveWriteSite){ r->write[i].frames, r->write[i].path });
     e->tried++;
     e->resumed++;
     g_cands_seeded++;
-    if (r->chain) concolic_declare_source_chain(r->chain);
     f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
     f->cand_src = reclaim_strdup(r->src);
     f->cand_payload = reclaim_strdup(rf->payload);
@@ -3554,13 +3617,8 @@ static void refire_seed(JSContext *ctx, Refire *rf)
            "a freshly added flow already carries decision state");
     /* A fresh member at the frontier's clock, standing on no recorded path: decide_enter takes its answers. */
     if (r->nans) {
-        const char **keys = reclaim_malloc((size_t)r->nans * sizeof *keys);
-        int *arms = reclaim_malloc((size_t)r->nans * sizeof *arms);
-
-        CHECK(keys && arms, "solve: OOM seeding a re-fire's forced arms");
-        for (int i = 0; i < r->nans; i++) { keys[i] = r->ans[i].key; arms[i] = r->ans[i].arm; }
-        f->dec_blob = decide_blob_answering(keys, arms, r->nans);
-        free(keys); free(arms);
+        f->dec_blob = decide_blob_new(NULL);
+        refire_answer(r, f->dec_blob);
     }
     if (r->ndrive) {
         uint64_t *loc = reclaim_malloc((size_t)r->ndrive * sizeof *loc);

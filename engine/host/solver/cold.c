@@ -20,6 +20,7 @@
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "solver/source_cut.h" /* a member's read sources and cuts, the 'z' and 't' records */
 #include "solver/reply_record.h"   /* the reply records a member's register names, the 'R' records */
+#include "solver/recipe.h"   /* the digest a re-fire's 'F' record is named by */
 #include "solver/reply_bytes.h"   /* …and the store a decoding body's reply is read from, the 'Y' record */
 #include "core/crypto/secure_hash.h"   /* …and the digest confirming two bodies' bytes equal, a 'y' record's `=` */
 #include "solver/rest_unit.h"   /* the stint a decoding body is driven in */
@@ -948,6 +949,37 @@ static void park_rec_scalars(const Flow *f)
     g_parked_census.scalars++;
 }
 
+/* The re-fires this document holds an 'F' record for, by Flow.cand_refire. */
+static unsigned char *g_park_refires;
+static int g_park_refires_n;
+
+/* A re-fire a member's 'c' record names, once per document (cold.h's 'F'): `F<marker>,<hex recipe text>`. */
+static void park_rec_refire(int refire)
+{
+    const char *digest, *marker;
+    char *text;
+    size_t len;
+
+    if (refire <= g_park_refires_n && g_park_refires[refire - 1]) return;
+    if (refire > g_park_refires_n) {
+        g_park_refires = realloc(g_park_refires, (size_t)refire);
+        CHECK(g_park_refires != NULL, "cold: OOM noting a park document's re-fires");
+        memset(g_park_refires + g_park_refires_n, 0, (size_t)(refire - g_park_refires_n));
+        g_park_refires_n = refire;
+    }
+    solve_refire_name(refire, &digest, &marker);
+    text = solve_refire_text(refire, &len);
+    DCHECK(strlen(text) == len, "a recipe's text holds a NUL, which its grammar refuses and park_hex would cut at");
+    park_open_rec();
+    park_str("F");
+    park_str(marker);
+    park_str(",");
+    park_hex(text);
+    free(text);
+    g_park_refires[refire - 1] = 1;
+    g_parked_census.refires++;
+}
+
 /* The member's decision state beyond its chain (decide.h's decide_blob_state), one 'x' record after its 'u' when it
    holds a blob: `x<cursor>,<mint history>,<mints>,<owed>`, then each owed arrival slot. The chain is the 's'
    records' and the flow record's ordinal. */
@@ -966,6 +998,11 @@ static void park_rec_decision(const Flow *f)
     const int *owed;
     char *rec;
 
+    /* A recipe's answers are not in it: they are the recipe's 'F' record's, and a re-fire member is a candidate,
+       which always replays (its gap `record candidate`), so its met record is reset at the rebuild. */
+    DCHECK(!decide_blob_answers(f->dec_blob) || (f->cand_refire && f->cand_src),
+           "a decision state answering a recipe was parked for a flow that is no re-fire's candidate — its "
+           "answers are written nowhere, and a restore would resume it without them");
     decide_blob_state(f->dec_blob, &cur, &h, &mints, &owed, &n);
     rec = malloc(park_decision_cap(n));
     CHECK(rec != NULL, "cold: OOM writing a member's decision state");
@@ -1210,13 +1247,13 @@ static void park_doc_agrees(void)
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
                g_parked_census.performed + g_parked_census.joins + g_parked_census.declines +
-               g_parked_census.dom_blocks + g_parked_census.blobs;
+               g_parked_census.dom_blocks + g_parked_census.blobs + g_parked_census.refires;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
             "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld, N %ld, "
-            "B %ld. A record kind was written without counting itself, so every host "
+            "B %ld, F %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1227,7 +1264,8 @@ static void park_doc_agrees(void)
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
             g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
-            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.blobs);
+            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.blobs,
+            g_parked_census.refires);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -3604,10 +3642,6 @@ void cold_park_flow(Flow *f)
 
     DCHECK(f != NULL, "the cold tier was asked to write the recipe of no flow at all");
     DCHECK(!g_park_dry, "a member was written inside a dry walk of the park's writers");
-    /* This document holds no recipe answers, so a recipe member it rebuilt would fork the arms its recipe forced. */
-    if (f->dec_blob && decide_blob_answers(f->dec_blob))
-        DFAIL("a recipe member (solve_recipe_member) was parked to the cold tier, whose park document holds no "
-              "recipe answers; build: the cold tier written in solver/recipe.h's format, as that header maps it");
     /* THE NAMESPACE THE RESIDUE RESUMES INTO IS THE FIRST THING IN IT. Before any segment ordinal and before
        any flow, because both are read back in one forward pass and a flow rebuilt before the generation is
        installed mints under the ended session's names. */
@@ -3719,6 +3753,8 @@ void cold_park_flow(Flow *f)
            "a flow was parked with a reward that is not a number the WFQ can order by — a NaN compares "
            "false in both directions, so the resumed frontier's order would depend on array position, and "
            "an infinity does not survive the round trip as a number at all");
+    /* The re-fire its 'c' record names, before the first such record. */
+    if (f->cand_refire) park_rec_refire(f->cand_refire);
     /* Its gap set before its record, so the resume knows whether it restores when it rebuilds the flow. */
     park_cross_census(f, &p.kinds);
     /* THE SAME TWO-WAY CHOICE THE PREVIEW MAKES, made by the same function — it was an if/else chain here and
@@ -6212,6 +6248,44 @@ static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr
     }
 }
 
+/* The re-fires the document's 'F' records stated, by recipe digest and marker, each with the Flow.cand_refire a
+   'c' record naming it takes: 0 for one solve_refire_resumed refused. */
+typedef struct { char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; int refire; } ParkRefire;
+typedef struct { ParkRefire *r; int n; } ParkRefires;
+
+/* An 'F' record (park_rec_refire): its re-fire queued again, or found queued, or refused. */
+static void park_refire_read(const char *p, const char *end, ParkRefires *in, ColdResumed *c)
+{
+    const char *q = p + 1, *comma = q + SOLVE_WITNESS_MARKER_DIGITS, *why;
+    ParkRefire *e;
+    char *text;
+    size_t len;
+
+    CHECK(end - q > SOLVE_WITNESS_MARKER_DIGITS + 1 && *comma == ',' && *q >= '1' && *q <= '9',
+          "cold: an 'F' record does not begin with a re-fire marker and a comma");
+    for (const char *d = q; d < comma; d++) CHECK(*d >= '0' && *d <= '9', "cold: an 'F' record's marker is not decimal");
+    in->r = realloc(in->r, (size_t)(in->n + 1) * sizeof *in->r);
+    CHECK(in->r != NULL, "cold: OOM reading a park document's re-fires");
+    e = &in->r[in->n++];
+    memcpy(e->marker, q, SOLVE_WITNESS_MARKER_DIGITS);
+    e->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
+    text = park_unhex(comma + 1, end);
+    len = (size_t)(end - comma - 1) / 2;
+    recipe_digest_hex(text, len, e->digest);
+    e->refire = solve_refire_resumed(text, len, e->marker, &why);
+    free(text);
+    c->refires++;
+    if (!e->refire) c->refires_refused++;
+}
+
+/* The re-fire a 'c' record's field names (`digest` and `marker`), as an 'F' record before it stated it. */
+static int park_refire_named(const ParkRefires *in, const char *digest, const char *marker)
+{
+    for (int i = 0; i < in->n; i++)
+        if (!strcmp(in->r[i].digest, digest) && !strcmp(in->r[i].marker, marker)) return in->r[i].refire;
+    CHECK_FAIL("cold: a 'c' record names a re-fire no 'F' record before it states");
+}
+
 /* The records of one park document after its generation record, rebuilt as flows appended to the frontier and
    counted into `c`; answers how many it landed. The namespace they resume into is already installed: cold_resume
    installs a session's from the document's first record before it hands the rest over. */
@@ -6253,6 +6327,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     /* The DOM blocks the 'N' records rebuilt, whose nodes take the born names from the first (dom_seal.h). */
     ParkDomIn dom_in = { 0 };
     const uint32_t dom_born_at = dom_seal_born_count();
+    /* The re-fires the 'F' records stated, which the 'c' records after them name. */
+    ParkRefires refires = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -6696,6 +6772,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             park_rows_read(ctx, p, end, &rows_in, &m, c);
         } else if (kind == 'R') {
             park_reply_read(ctx, p, end, &born, &replies, c);
+        } else if (kind == 'F') {
+            park_refire_read(p, end, &refires, c);
         } else if (kind == 'P') {
             DCHECK(last_flow != NULL, "a park document holds a member's paid parses before any flow record");
             park_paid_read(p, end, &rows_in, &m, c);
@@ -6888,6 +6966,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             char *root;
             char sname[32];
             size_t sl;
+            bool refire_refused = false;
 
             sid = park_ordinal(q, &ep); q = ep;
             q = park_comma(q);
@@ -7025,14 +7104,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 DCHECK(q < end, "a parked @S candidate has no payload after its re-fire field — a residue from a "
                                 "build whose 'c' record carried none; drop it and re-seed");
                 if (!(q - fb == 1 && *fb == '-')) {
-                    /* The park document is this instance's own, and a re-fire instance's is never resumed by
-                       another (its analysis does not persist), so the re-fire is still queued. */
-                    DCHECK(q - fb == 64 + SOLVE_WITNESS_MARKER_DIGITS,
-                           "a parked candidate's re-fire field is not a recipe digest and a marker");
+                    CHECK(q - fb == 64 + SOLVE_WITNESS_MARKER_DIGITS,
+                          "cold: a parked candidate's re-fire field is not a recipe digest and a marker");
                     memcpy(digest, fb, 64); digest[64] = 0;
                     memcpy(marker, fb + 64, SOLVE_WITNESS_MARKER_DIGITS); marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
-                    fl->cand_refire = solve_refire_named(digest, marker);
-                    DCHECK(fl->cand_refire > 0, "a parked candidate names a re-fire this instance has not queued");
+                    /* A re-fire this resume refused leaves its member no recipe to answer from: withdrawn below. */
+                    fl->cand_refire = park_refire_named(&refires, digest, marker);
+                    refire_refused = fl->cand_refire == 0;
                 }
                 q = park_comma(q);
             }
@@ -7057,7 +7135,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                names the delivery rather than the record. Passing them is what lets solve.c refuse the
                record at this door, with the delivery table it asks of a freshly derived escape. */
             {
-                const char *sink = solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload);
+                const char *sink = refire_refused ? NULL
+                                                  : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload);
 
                 if (sink) fire_target_sink_set(&fl->fire, sink);
             }
@@ -7114,6 +7193,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                true), so there is nothing between them to get wrong. */
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
+            /* A re-fire's member answers its recipe's forced arms on the chain it replays from the start. */
+            if (fl->cand_refire) solve_refire_rebuilt(fl);
             /* THE FLOW IS COUNTED HERE AND ITS KIND WAS COUNTED ABOVE, because a 'c' record now lands in one
                of two kinds and only the branch that chose knows which. `flows` is the merge's own total and a
                withdrawn record still produced a member, so it rises either way. It is seeded here, after the
@@ -7137,7 +7218,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), DOM BLOCKS ('N'), "
                   "PROGRAM BODIES AND ROWS ('y', 'Y', 'K', 'l', 'H') "
-                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R') and "
+                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R'), "
+                  "RE-FIRES ('F') and "
                   "GAP SETS ('i'), WORLD CHAINS ('W') and "
                   "nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
@@ -7148,6 +7230,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     }
     park_member_end(ctx, &m, &replies, &renamed, c);   /* the last member, before the tables it names go */
     park_dom_in_free(&dom_in);
+    free(refires.r);
     dom_seal_born_truncate(dom_born_at);   /* a kept member's nodes need no name past its own records */
     CHECK(gaps_next == PARK_GAPS_NONE && world_is_none(world_next),
           "cold: a park document ends with a member's gap set or world chain and no flow record");
@@ -7252,11 +7335,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
                     c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines +
-                    c->dom_blocks + c->blobs,
+                    c->dom_blocks + c->blobs + c->refires,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
             "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
-            "D %ld, N %ld, B %ld. A "
+            "D %ld, N %ld, B %ld, F %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
@@ -7264,12 +7347,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs,
+                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs + c->refires,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
             c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
-            c->performed, c->joins, c->declines, c->dom_blocks, c->blobs);
+            c->performed, c->joins, c->declines, c->dom_blocks, c->blobs, c->refires);
     DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped,
            "an 'N' record was counted with no outcome");
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
@@ -7413,6 +7496,7 @@ void cold_free(void)
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_replies);
+    free(g_park_refires); g_park_refires = NULL; g_park_refires_n = 0;
     park_map_free(&g_park_blobs);
     for (uint32_t i = 0; i < g_park_blob_n; i++) {
         if (g_park_blob[i].key) engine_spill_drop(g_park_blob[i].key, g_park_blob[i].len);
