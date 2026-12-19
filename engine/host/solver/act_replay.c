@@ -116,6 +116,8 @@ int act_replay_next(const Flow *f)
     return n < total ? n : -1;
 }
 
+bool act_replay_follows_person(const Flow *f) { return g_replays && !solve_refire_recipe(f); }
+
 bool act_replay_awaits_person(const Flow *f)
 {
     return act_replay_person_live() && !solve_refire_recipe(f) && act_replay_next(f) < 0;

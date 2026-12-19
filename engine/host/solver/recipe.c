@@ -203,6 +203,7 @@ static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
     { "close-request", "" },
     { "activation", "" },
     { "open", "" },
+    { "unload-prompt", "confirmed:b" },
 };
 
 /* Skips JSON whitespace (RFC 8259 §2 JSON Grammar) at `p`. */

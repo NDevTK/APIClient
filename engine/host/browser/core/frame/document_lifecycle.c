@@ -28,6 +28,10 @@
 #include "core/timing/timer.h"
 #include "core/eventsource/event_source.h"
 #include "core/websockets/web_socket.h"
+#include "solver/act_record.h"   /* the unload prompt's answer, an act */
+#include "solver/act_replay.h"   /* whether a path re-executes the person's world */
+#include "solver/compose.h"
+#include "solver/concolic.h"     /* the victim's answer, unknown external input */
 #include "solver/engine.h"   /* the cross-agent close: a host request and its addressee */
 #include "solver/flow.h"   /* §7.5.10 step 5's OTHER task queue: the running flow's own program sequence */
 #include "solver/world.h"    /* the cross-agent close record's document name and world */
@@ -274,7 +278,9 @@ static bool document_sandboxes_modals(JSContext *ctx)
                  "ACTIVATION — unknown external state, so this is where the flow forks and only one of the " \
                  "two worlds shows an unload prompt)") \
     X(BU_ASK,    "HTML §7.4.2.4 fire beforeunload step 6.4 (ask the user to confirm that they wish to unload the " \
-                 "document, and pause while waiting for the user's response)")
+                 "document, and pause while waiting for the user's response)") \
+    X(BU_VICTIM, "HTML §7.4.2.4 fire beforeunload step 6.4 in a solving world: the victim's response, confirm " \
+                 "or cancel, the tool's act on each of two arms")
 enum { BEFOREUNLOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const BEFOREUNLOAD_STEPS[] = { BEFOREUNLOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -561,6 +567,52 @@ static void js_descend_visit(JSContext *ctx, void *st, JSStepVisit *v)
  * Each is the task §7.4.2.4 step 6 / §7.5.9 step 6 / §7.5.10 step 6 queues for ONE document, and each ends in
  * the report that makes the wait above it terminate. */
 
+/* Whether the person answers the running flow's unload prompt: in the person's world, which forks nothing, and on
+   the path re-executing it that no forced arm, pin or drive has left (the trunk), whose answer the zone relays from
+   the person's world. Every other path's prompt is answered by the tool for the victim. */
+static bool unload_prompt_asks_person(void)
+{
+    Flow *f = flow_running();
+
+    DCHECK(f != NULL, "§7.4.2.4's unload prompt was reached outside a flow");
+    return !engine_session_forks() ||
+           (act_replay_follows_person(f) && !flow_path_forced(f) && !flow_path_pinned(f) && !flow_path_driven(f));
+}
+
+#define BU_ANSWER_SHAPE "{unload prompt confirmed}"
+#define BU_ANSWER_SRC   "window.beforeunload.confirmed"
+#define BU_ANSWER_OP    "HTML §7.4.2.4 unload prompt response"
+
+/* §7.4.2.4 step 6.4's response where the tool answers for the victim: whether the victim confirmed is unknown
+   external input of the document `cctx` (its source named by the document), so the prompt forks; outcome 0, the
+   arm the parent keeps, is Leave, the prompt's default control in Chrome 155. Each arm is the tool's victim act,
+   pushed onto the path so its requests are driven (flow_path_driven) and recorded as an `unload-prompt` act.
+   JS_STEP_FORK while forking, else 0 with `*out` the answer. */
+static int unload_prompt_victim_run(JSContext *cctx, JSStepHdr *h, bool *out)
+{
+    Flow *f = flow_running();
+    char *src = composef("%s@%s", BU_ANSWER_SRC, world_doc_name(document_doc(cctx))), *act;
+    JSValue over;
+    int arm = 0, rc, at;
+
+    CHECK(f != NULL && src != NULL, "§7.4.2.4's victim answer was asked outside a flow, or OOM naming its source");
+    over = concolic_source_wrap(cctx, BU_ANSWER_SHAPE, src, CONCOLIC_TYF_BOOLEAN, JS_TRUE);
+    free(src);
+    DCHECK(concolic_is(over), "§7.4.2.4's victim answer was minted known in a session that forks — the source "
+                              "overlay is installed in every solving session, and a known answer has one arm");
+    rc = step_fork_run(cctx, h, over, BU_ANSWER_OP, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
+    JS_FreeValue(cctx, over);
+    if (rc) return rc;
+    *out = arm == 0;
+    act = composef("{\"kind\":\"unload-prompt\",\"confirmed\":%s}", *out ? "true" : "false");
+    CHECK(act != NULL, "OOM spelling §7.4.2.4's victim answer as an act");
+    at = !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
+    flow_user_act_push(f, act, at);
+    act_record(f, cctx, "tool", "unload-prompt", NULL, "window",
+               *out ? "{\"confirmed\":true}" : "{\"confirmed\":false}");
+    return 0;
+}
+
 static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     BeforeUnloadState *s = st;
@@ -626,20 +678,18 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         r = user_activation_sticky_run(cctx, &s->hdr, &s->ua_phase, &sticky);
         if (r) return r;
         /* The fifth conjunct, the user agent's judgement, is Chrome's: it prompts wherever the other four hold. */
-        if (sticky && engine_session_forks()) {
-            DFAIL("§7.4.2.4 reached the unload prompt in a world that forks — BUILD the person's answer there: in "
-                  "a world re-executing the person's, the answer the person's world took, relayed as the person's "
-                  "act; elsewhere a victim act, both arms. Until then this world's check answers \"continue\"");
-        } else if (sticky) {
-            STEP_GOTO(s->hdr.stage, BU_ASK, &s->fphase, &s->ua_phase, NULL);
-        }
+        if (sticky)
+            STEP_GOTO(s->hdr.stage, unload_prompt_asks_person() ? BU_ASK : BU_VICTIM, &s->fphase, &s->ua_phase,
+                      NULL);
     }
     if (s->hdr.stage == BU_ASK) {
         JSValue confirmed;
         int completion = ENGINE_COMPLETION_NORMAL;
+        bool yes;
 
-        /* The person's world forks nothing, so the person answers it: the zone draws the prompt and answers the
-           rendezvous with whether the person confirmed. A declined ask is one no person confirmed. */
+        /* The person answers: the zone draws the prompt for the person's world and answers the rendezvous with
+           whether the person confirmed, and answers the trunk's with the same answer once the person's world
+           stated it. A declined ask is one no person confirmed. */
         if (s->req == 0) {
             s->req = engine_host_request(ctx, "unload.prompt");
             return JS_STEP_YIELD;
@@ -649,13 +699,21 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         s->req = 0;
         DCHECKF(completion == ENGINE_COMPLETION_DECLINED || JS_IsBool(confirmed),
                 "the zone answered the unload prompt with completion %d and no boolean", completion);
-        unload_check_record(ctx, proxy,
-                            WP_PROMPT_SHOWN | (completion == ENGINE_COMPLETION_NORMAL && JS_ToBool(ctx, confirmed)
-                                                   ? 0
-                                                   : WP_PROMPT_CANCELED));
+        yes = completion == ENGINE_COMPLETION_NORMAL && JS_ToBool(ctx, confirmed);
         JS_FreeValue(ctx, confirmed);
+        if (completion == ENGINE_COMPLETION_NORMAL)
+            act_record(flow_running(), cctx, "person", "unload-prompt", NULL, "window",
+                       yes ? "{\"confirmed\":true}" : "{\"confirmed\":false}");
+        unload_check_record(ctx, proxy, WP_PROMPT_SHOWN | (yes ? 0 : WP_PROMPT_CANCELED));
     }
-    DCHECK(s->hdr.stage == BU_FIRE || s->hdr.stage == BU_PROMPT || s->hdr.stage == BU_ASK,
+    if (s->hdr.stage == BU_VICTIM) {
+        bool yes = false;
+        int r = unload_prompt_victim_run(cctx, &s->hdr, &yes);
+
+        if (r) return r;
+        unload_check_record(ctx, proxy, WP_PROMPT_SHOWN | (yes ? 0 : WP_PROMPT_CANCELED));
+    }
+    DCHECK(s->hdr.stage == BU_FIRE || s->hdr.stage == BU_PROMPT || s->hdr.stage == BU_ASK || s->hdr.stage == BU_VICTIM,
            "§7.4.2.4's beforeunload task resumed at a stage it does not have");
     JS_FreeValue(ctx, cb_result);
     subtree_report(ctx, proxy, LC_BEFOREUNLOAD, after);

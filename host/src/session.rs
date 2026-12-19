@@ -578,6 +578,16 @@ struct Prompt {
     ask: u64,
 }
 
+/// A trunk's unload prompts against the person's answers: the rendezvous it asked that no relayed answer has met yet,
+/// the answers relayed before it asked, each in order, and whether the person's world ended, after which no person
+/// answers one.
+#[derive(Default)]
+struct TrunkPrompts {
+    asked: VecDeque<u32>,
+    answered: VecDeque<bool>,
+    ended: bool,
+}
+
 /// HTML §6.4.2's activation triggering input events one press of the person's dispatches: `pointerdown` with
 /// pointerType "mouse" and `mousedown`, each notified before it is dispatched (mouse_event_manager.c).
 const ACTIVATION_EVENTS_PER_PRESS: u32 = 2;
@@ -882,6 +892,9 @@ pub struct Session {
     /// The solving browsing context group re-executing each person's world that still runs, by that world's
     /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
     replays: BTreeMap<InstanceId, Replay>,
+    /// The unload prompts (HTML §7.4.2.4) of each solving instance that re-executes a person's world, against the
+    /// person's answers relayed to it.
+    trunk_prompts: BTreeMap<InstanceId, TrunkPrompts>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
     unmade: BTreeMap<String, String>,
     /// How many route documents of each address this session has named (`route_name`).
@@ -1331,6 +1344,7 @@ impl Session {
             held: Held::default(),
             instances: Vec::new(),
             replays: BTreeMap::new(),
+            trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
             routes: BTreeMap::new(),
             parked_worlds: Vec::new(),
@@ -2417,12 +2431,17 @@ impl Session {
     /// timeout. After the person's stop no person answers, so it is answered unconfirmed at once ("If the user did
     /// not confirm the page navigation"). Answers whether it was answered now.
     fn unload_prompt(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
+        let at = self.instances[i].id;
+        let replays = self.reg.group(at).is_some_and(|g| self.replays_person(g));
+        if !self.instances[i].observed && (replays || self.trunk_prompts.contains_key(&at)) {
+            return self.trunk_prompt(i, req);
+        }
         refuse_unless(
             self.instances[i].observed && self.view.is_some(),
             "an unload.prompt from an instance outside the person's world".to_owned(),
         )?;
-        let at = self.instances[i].id;
         if self.stopping() {
+            self.handed_person(i, "unload-prompt", None, serde_json::json!({"confirmed": false}));
             Owed::HostAnswer {
                 req,
                 answer: "false".to_owned(),
@@ -2449,6 +2468,61 @@ impl Session {
         Ok(false)
     }
 
+    /// The unload prompt solving instance `i`'s trunk, the path re-executing the person's world, asked as rendezvous
+    /// `req`: the person's answer, which the person's world states as its act and the zone relays to the instance
+    /// holding the document's counterpart (relay_person_act), answers it, now when it was relayed before the ask.
+    /// Answers whether it was answered now.
+    fn trunk_prompt(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
+        let at = self.instances[i].id;
+        let q = self.trunk_prompts.entry(at).or_default();
+        let owed = match q.answered.pop_front() {
+            Some(confirmed) => Owed::HostAnswer {
+                req,
+                answer: confirmed.to_string(),
+            },
+            None if q.ended => Owed::HostDecline {
+                req,
+                reason: "the person's world ended with the prompt unanswered".to_owned(),
+            },
+            None => {
+                q.asked.push_back(req);
+                self.owed_reqs.insert((at, req));
+                return Ok(false);
+            }
+        };
+        owed.write(&mut self.instances[i].process)?;
+        Ok(true)
+    }
+
+    /// The person's act `record` relayed to solving instance `to`, and an unload prompt's answer after it: the oldest
+    /// prompt `to` asked takes it, or it waits for `to`'s next ask.
+    fn deliver_person_act(&mut self, to: InstanceId, record: String) {
+        let confirmed = record.starts_with("unload-prompt\t").then(|| {
+            let detail = record.split('\t').nth(3).expect("an attested act is six fields");
+            serde_json::from_str::<serde_json::Value>(detail).expect("the zone composed the detail")["confirmed"]
+                == serde_json::Value::Bool(true)
+        });
+        self.deliver(to, Delivery::PersonAct(record));
+        let Some(confirmed) = confirmed else {
+            return;
+        };
+        let q = self.trunk_prompts.entry(to).or_default();
+        let Some(req) = q.asked.pop_front() else {
+            q.answered.push_back(confirmed);
+            return;
+        };
+        self.deliver(
+            to,
+            Delivery::Owed {
+                owed: Owed::HostAnswer {
+                    req,
+                    answer: confirmed.to_string(),
+                },
+                clears: Clears::Req(req),
+            },
+        );
+    }
+
     /// The person answered the prompt shown: written into its instance before its next step, and the next prompt
     /// shown.
     fn prompt_answered(&mut self, confirmed: bool) {
@@ -2465,6 +2539,8 @@ impl Session {
             "[host] @UNLOADPROMPT {}",
             serde_json::json!({"instance": p.at.0, "confirmed": confirmed})
         );
+        let i = self.index_of(p.at);
+        self.handed_person(i, "unload-prompt", None, serde_json::json!({"confirmed": confirmed}));
         self.deliver(
             p.at,
             Delivery::Owed {
@@ -2866,7 +2942,7 @@ impl Session {
         .map_err(EngineFailure)?;
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
-            Ok(to) => self.deliver(to, Delivery::PersonAct(record)),
+            Ok(to) => self.deliver_person_act(to, record),
             Err(name) => {
                 let r = self.replays.get_mut(&key).expect("replay_of found it");
                 r.held.entry(name).or_default().push(record);
@@ -2948,6 +3024,21 @@ impl Session {
             .collect();
         for id in ended {
             self.deliver(id, Delivery::PersonEnded);
+            // A prompt the person's world never answered is one no person confirmed.
+            let q = self.trunk_prompts.entry(id).or_default();
+            q.ended = true;
+            for req in std::mem::take(&mut q.asked) {
+                self.deliver(
+                    id,
+                    Delivery::Owed {
+                        owed: Owed::HostDecline {
+                            req,
+                            reason: "the person's world ended with the prompt unanswered".to_owned(),
+                        },
+                        clears: Clears::Req(req),
+                    },
+                );
+            }
         }
     }
 
@@ -2967,7 +3058,7 @@ impl Session {
             .seated_in(group, name)
             .expect("the document was just seated");
         for record in records {
-            self.deliver(to, Delivery::PersonAct(record));
+            self.deliver_person_act(to, record);
         }
     }
 

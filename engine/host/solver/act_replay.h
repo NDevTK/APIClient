@@ -26,6 +26,9 @@ void act_replay_person_ended(void);
 /* Whether this instance re-executes the person's world and that world still runs, so its last timeline may not
    finish (engine.h's engine_held_open). */
 bool act_replay_person_live(void);
+/* Whether path `f` performs the person's acts this instance relayed: it re-executes the person's world and is no
+   re-fire's member. */
+bool act_replay_follows_person(const struct Flow *f);
 /* Whether a path at rest waits on the zone for the person's next act: the person's world still runs, the path is no
    re-fire's member, and it has performed every act relayed. */
 bool act_replay_awaits_person(const struct Flow *f);

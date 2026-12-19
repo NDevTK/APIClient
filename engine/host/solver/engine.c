@@ -10555,6 +10555,9 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     tool = !strcmp(a->by, "tool");
     attacker = !strcmp(a->by, "attacker");
     if (tool && !strcmp(a->kind, "activation")) return STEP_UNIT_NONE;
+    /* An unload prompt's answer is taken at the prompt (core/frame/document_lifecycle.c), the person's from the
+       zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
+    if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
                  : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
