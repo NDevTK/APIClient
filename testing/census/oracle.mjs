@@ -1,13 +1,13 @@
 /* The differential oracle's comparison: what the followed Chrome observed loading each seed (chrome_observe.cjs)
  * against the engine's observed world on the same seed (census.mjs's <id>.engine.json and <id>.result.json.gz).
  *   node testing/census/oracle.mjs <census-out-dir> <chrome-dir>
- * writes <census-out-dir>/oracle.{json,md}. A Chrome load counts when its navigation answered a status and its
- * renderer did not crash; a status the engine's seed reply does not share is itself a divergence, since a site
- * that challenges one client and serves the other is telling them apart. Live pages vary between loads, so each kind compares identities, never bytes: a
- * request is its method and identity.cjs's identity, a page error its message with digit runs folded, and a
- * fact is STABLE when every counted Chrome load observed it and VARYING when only some did. A divergence is
- * stated against the stable set; Chrome's own variance is stated beside it, so an engine difference that falls
- * inside what Chrome itself varies on is read as such.
+ * writes <census-out-dir>/oracle.{json,md}. A Chrome load counts when its navigation answered a status, its
+ * renderer did not crash and it ended at the engine's seed document; a status the engine's seed reply does not
+ * share is a divergence, since a site that challenges one client and serves the other tells them apart. Live
+ * pages vary between loads, so each kind compares identities, never bytes: a request is its method and
+ * identity.cjs's identity, a page error its message with digit runs folded, and a fact is STABLE when every
+ * counted Chrome load observed it and VARYING when only some did. A divergence is stated against the stable set;
+ * Chrome's own variance is stated beside it, so an engine difference inside what Chrome varies on reads as such.
  *
  * The engine's observed world is the unforced run. Its requests are the zone's `@SEND`s: under the egress
  * default only the page's own acts on its unforced run are sent, and a forced world's request is `@DECLINED`
@@ -50,11 +50,22 @@ function compareSeed(id) {
   const dir = join(chromeDir, id);
   const all = existsSync(dir) ? readdirSync(dir).filter((f) => /^chrome-\d+\.json$/.test(f)).sort()
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))) : [];
-  const loads = all.filter((l) => !l.crashed && l.nav && typeof l.nav.status === 'number');
+  const answered = all.filter((l) => !l.crashed && l.nav && typeof l.nav.status === 'number');
+  /* A server can answer identical fresh navigations with different documents (web.whatsapp.com sends a share
+     to /login/), so a seed no load shares a document with states `navigation-url` and compares nothing else.
+     chrome_observe.cjs writes `finalUrl` as identity.cjs's identity; with no seed reply every load counts. */
+  const engDoc = engine.seed && engine.seed.url ? describeUrl(engine.seed.url).identity : null;
+  const loads = engDoc === null ? answered : answered.filter((l) => l.nav.finalUrl === engDoc);
   const out = { id, engineTerminal: (tableTerminal.get(id) || engine.terminal.kind), engineRevision: engine.revision, chromeLoads: all.length,
-                chromeCounted: loads.length, chrome: all[0] ? all[0].chrome : null, divergences: [], variance: {} };
-  if (!loads.length) { out.skipped = all.length ? 'no Chrome load answered a status' : 'no Chrome capture'; return out; }
+                chromeCounted: loads.length, chrome: all[0] ? all[0].chrome : null, divergences: [],
+                variance: { documents: [...new Set(answered.map((l) => l.nav.finalUrl))] } };
   const div = (kind, detail) => out.divergences.push({ kind, ...detail });
+  if (answered.length && !loads.length) {
+    div('navigation-url', { chrome: out.variance.documents, engine: engDoc });
+    out.skipped = `no Chrome load ended at the engine's document ${engDoc} (Chrome's: ${out.variance.documents.join(', ')})`;
+    return out;
+  }
+  if (!loads.length) { out.skipped = all.length ? 'no Chrome load answered a status' : 'no Chrome capture'; return out; }
   const statuses = [...new Set(loads.map((l) => l.nav.status))];
   out.variance.navigation = statuses;
   const engStatus = engine.seed ? engine.seed.status : null;
@@ -170,7 +181,8 @@ for (const s of seeds) {
   L.push(`### ${s.id} (engine ${s.engineTerminal}; Chrome ${s.chrome} ${s.chromeCounted}/${s.chromeLoads} loads counted)`, '');
   if (s.skipped) { L.push(`Skipped: ${s.skipped}.`, ''); continue; }
   const v = s.variance;
-  L.push(`Navigation status: Chrome ${v.navigation.join('/')}, engine ${s.divergences.find((d) => d.kind === 'navigation-status')?.engine ?? 'the same'}. ` +
+  L.push(`Navigation status: Chrome ${v.navigation.join('/')}, engine ${s.divergences.find((d) => d.kind === 'navigation-status')?.engine ?? 'the same'}` +
+         (v.documents.length > 1 ? `; Chrome's documents ${v.documents.join(', ')}, ${s.chromeCounted} of them the engine's` : '') + '. ' +
          `Chrome's own variance: requests ${v.requests.stable} stable / ${v.requests.varying} varying (per load ${v.requests.perLoad.join(', ')}), ` +
          `order ${v.orderStable ? 'stable' : 'varies'}; page errors ${v.pageErrors.stable}/${v.pageErrors.varying}; console ${v.console.stable}/${v.console.varying}; ` +
          `mutations ${v.mutations.totals.join(', ')} (kinds ${v.mutations.stableKinds}/${v.mutations.varyingKinds}); ` +
