@@ -1,22 +1,22 @@
-/* Picks the native fixture documents a commit range runs, by the reach each document was observed to have.
- *   node engine/fixturepick.mjs fold --table <reach-table.json> --rows <dir> --out <map.json>
- *   node engine/fixturepick.mjs <from>..<to> --map <map.json> --sample <n> [--seed <s>] [--json]
- * `fold` reads a directory of one program's row files (<dir>/<doc>.reach, as engine/reach_table.mjs reads them)
- * into one map of what each document entered.
+/* Picks the native fixture documents a commit range runs, by the reach each document was last observed to have.
+ *   node engine/fixturepick.mjs <from>..<to> [--store <reach store>] --sample <n> [--seed <s>] [--json]
+ * The reach store (engine/reach_table.mjs; --store, else APICLIENT_REACH_STORE) holds the rows every exploring
+ * --doc run of a reach program (`node engine/build.mjs native reach`) writes. Each document's newest row is read
+ * through its own program's table, so rows of many revisions combine by function identity, and each row's
+ * revision and its distance from <to> are printed beside what it selects, so a stale row is visible. No sweep is
+ * needed: the reach program's runs that happen anyway keep the rows fresh.
  * The pick puts each TF_DOCS document at <to> in a tier: named (a message or a diff line names it), reach (its
- * mapped reach holds a function the range changed), or sample (drawn from the rest with the printed seed, drawn
- * when none is given). Changed functions the map's table lacks are listed unobserved, and ones no mapped
- * document entered unreached; neither selects anything. */
+ * newest row holds a function the range changed), or sample (drawn from the rest with the printed seed, drawn
+ * when none is given). Changed functions no newest row's table holds are listed unobserved, and ones no document's
+ * newest row entered unreached; neither selects anything. */
 
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readReachRow, readReachTable } from "./reach_table.mjs";
+import { newestReachRows, readReachRow, storedReachTable } from "./reach_table.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const MAP_FORMAT = "apiclient-reach-map/1";
 const DOC_TABLE = "engine/host/test_forced.c";
 const FIXTURE_DIR = "engine/host/fixture/";
 /* The program's C: the directories engine/build.mjs compiles from (its STAMP_CONE). */
@@ -27,46 +27,46 @@ const showAt = (rev, path) => {
   try { return git("show", `${rev}:${path}`); } catch { return null; }
 };
 
-/* ── The map ─────────────────────────────────────────────────────────────────────────────────────────────── */
+/* ── The rows ───────────────────────────────────────────────────────────────────────────────────────────── */
 
-const pack = (set, n) => {
-  const b = Buffer.alloc(Math.ceil(n / 8));
-  for (const i of set) b[i >> 3] |= 1 << (i & 7);
-  return b.toString("base64");
-};
-const unpack = (s) => {
-  const b = Buffer.from(s, "base64"), out = new Set();
-  for (let i = 0; i < b.length * 8; i++) if (b[i >> 3] & (1 << (i & 7))) out.add(i);
-  return out;
-};
-
-function fold(tablePath, rowDir, outPath) {
-  const table = readReachTable(tablePath);
-  const docs = {};
-  for (const f of readdirSync(rowDir).filter((f) => f.endsWith(".reach")).sort()) {
-    const flags = readReachRow(join(rowDir, f), table);
-    const entered = new Set(), inlined = new Set();
-    flags.forEach((v, g) => {
-      if (!v) return;
-      entered.add(table.own[g]);
-      for (const i of table.inlined[g]) inlined.add(i);
-    });
-    for (const i of entered) inlined.delete(i);
-    docs[basename(f, ".reach")] = { entered: pack(entered, table.functions.length),
-                                    inlined: pack(inlined, table.functions.length),
-                                    flags: flags.reduce((n, v) => n + (v ? 1 : 0), 0) };
-  }
-  if (!Object.keys(docs).length) throw new Error(`[fixturepick] ${rowDir} holds no <doc>.reach row file`);
-  writeFileSync(outPath, JSON.stringify({ format: MAP_FORMAT, buildId: table.buildId, head: table.head, dirty: table.dirty,
-                                          guards: table.guards, functions: table.functions, docs }));
-  console.log(`[fixturepick] map -> ${outPath}: ${Object.keys(docs).length} document(s) over ` +
-              `${table.functions.length} functions (${table.guards} flags), build ${table.buildId}, head ${table.head}`);
+/* How far the revision `head` is from `to`: commits it has that `to` lacks (ahead) and commits of `to` it lacks
+   (behind), or unknown for a revision this repository does not hold. */
+function distance(head, to) {
+  if (head === to) return { ahead: 0, behind: 0 };
+  try { git("cat-file", "-e", head + "^{commit}"); } catch { return { unknown: true }; }
+  const [ahead, behind] = git("rev-list", "--left-right", "--count", `${head}...${to}`).trim().split(/\s+/).map(Number);
+  return { ahead, behind };
 }
 
-function readMap(path) {
-  const m = JSON.parse(readFileSync(path, "utf8"));
-  if (m.format !== MAP_FORMAT) throw new Error(`[fixturepick] ${path} is not a ${MAP_FORMAT} map`);
-  return m;
+/* Each document's newest row in the reach store `store`, as doc -> { flags, set, table, buildId, head, dirty,
+   ahead, behind }, and per program table the flags that enter each function identity ("file\0name") and the flags
+   whose function it was inlined into. A function shared by several programs is one identity, so rows of different
+   builds answer one question. */
+function storeReach(store, to) {
+  const tables = new Map(), docs = new Map();
+  for (const [doc, row] of newestReachRows(store)) {
+    if (!tables.has(row.buildId)) {
+      const t = storedReachTable(store, row.buildId), own = new Map(), inl = new Map();
+      const key = (i) => t.functions[i][0] + "\0" + t.functions[i][1];
+      const add = (m, k, g) => { if (!m.has(k)) m.set(k, []); m.get(k).push(g); };
+      for (let g = 0; g < t.guards; g++) {
+        add(own, key(t.own[g]), g);
+        for (const i of t.inlined[g]) add(inl, key(i), g);
+      }
+      tables.set(row.buildId, { t, own, inl, distance: distance(t.head, to) });
+    }
+    const tab = tables.get(row.buildId), flags = readReachRow(row.path, tab.t);
+    docs.set(doc, { flags, set: flags.reduce((n, v) => n + (v ? 1 : 0), 0), table: tab, buildId: row.buildId,
+                    head: tab.t.head, dirty: tab.t.dirty.length, ...tab.distance });
+  }
+  if (!docs.size) throw new Error(`[fixturepick] the reach store ${store} holds no row`);
+  return { docs, tables };
+}
+
+/* How the newest row `r` reached the function identity `key`: entered, inlined into an entered function, or null. */
+function reachOf(r, key) {
+  const any = (gs) => gs !== undefined && gs.some((g) => r.flags[g]);
+  return any(r.table.own.get(key)) ? "entered" : any(r.table.inl.get(key)) ? "inlined into an entered function" : null;
 }
 
 /* ── C structure ─────────────────────────────────────────────────────────────────────────────────────────── */
@@ -313,8 +313,10 @@ function pick(range, opts) {
   const m = /^(.+?)\.\.(.+)$/.exec(range);
   if (!m) throw new Error(`[fixturepick] the range ${JSON.stringify(range)} is not <from>..<to>`);
   const [from, to] = [git("rev-parse", "--verify", m[1] + "^{commit}").trim(), git("rev-parse", "--verify", m[2] + "^{commit}").trim()];
-  const map = readMap(opts.map);
-  const index = new Map(map.functions.map(([f, n], i) => [f + "\0" + n, i]));
+  const store = storeReach(opts.store, to);
+  /* Every function identity a newest row's table holds, as [file, name]. */
+  const known = new Map();
+  for (const { t } of store.tables.values()) for (const [f, n] of t.functions) known.set(f + "\0" + n, [f, n]);
   const docsAt = docTable(showAt(to, DOC_TABLE));
   const names = new Set(docsAt.map((d) => d.name));
   const byMacro = new Map();
@@ -345,12 +347,12 @@ function pick(range, opts) {
     return scans.get(k);
   };
   const fileWide = (file, why) => {
-    for (const [f, n] of map.functions) if (f === file) mark(f + "\0" + n, 2, why);
+    for (const [k, [f]] of known) if (f === file) mark(k, 2, why);
     const sc = scanAt(to, file);
     if (sc) for (const fn of sc.fns) mark(file + "\0" + fn.name, 2, why);
   };
   /* The functions of `files` (at <to>) whose bodies use one of `idents`, closed over the macros of those files
-     whose bodies use one, and every definition of an ident the map holds. */
+     whose bodies use one, and every definition of an ident a table holds. */
   const users = (idents, files, why) => {
     const want = new Set(idents);
     for (let grew = true; grew;) {
@@ -369,7 +371,7 @@ function pick(range, opts) {
       for (const fn of sc.fns)
         if (re.test(lines.slice(fn.start - 1, fn.end).join("\n"))) mark(f + "\0" + fn.name, 1, why);
     }
-    for (const [f, n] of map.functions) if (idents.includes(n)) mark(f + "\0" + n, 1, why);
+    for (const [k, [, n]] of known) if (idents.includes(n)) mark(k, 1, why);
   };
   for (const [path, ch] of changedLines(from, to)) {
     if (!PROGRAM_DIRS.some((d) => path.startsWith(d)) || !/\.[ch]$/.test(path)) { outside.push(path); continue; }
@@ -420,14 +422,12 @@ function pick(range, opts) {
 
   const reached = new Map();    /* doc -> { fn, how } */
   const unobserved = [], unreached = [];
-  const docBits = Object.entries(map.docs).map(([d, r]) => [d, unpack(r.entered), unpack(r.inlined)]);
   for (const [key, { why }] of [...changed].sort((a, b) => a[1].rank - b[1].rank || (a[0] < b[0] ? -1 : 1))) {
-    const i = index.get(key);
     const [file, fname] = key.split("\0");
-    if (i === undefined) { unobserved.push({ file, name: fname, why }); continue; }
+    if (!known.has(key)) { unobserved.push({ file, name: fname, why }); continue; }
     let hit = 0;
-    for (const [d, entered, inlined] of docBits) {
-      const how = entered.has(i) ? "entered" : inlined.has(i) ? "inlined into an entered function" : null;
+    for (const [d, r] of store.docs) {
+      const how = reachOf(r, key);
       if (how === null) continue;
       hit++;
       if (!reached.has(d)) reached.set(d, { fn: `${file}:${fname}`, how });
@@ -451,30 +451,47 @@ function pick(range, opts) {
     [rest[i], rest[j]] = [rest[j], rest[i]];
   }
   for (const n of rest.slice(0, opts.sample)) tier.set(n, { tier: "sample", why: `seed ${seed}` });
-  const unmapped = docsAt.map((d) => d.name).filter((n) => !(n in map.docs));
+  const unmapped = docsAt.map((d) => d.name).filter((n) => !store.docs.has(n));
   const changedReport = [...changed].map(([key, { why }]) => {
-    const [file, name] = key.split("\0"), i = index.get(key);
-    const docs = i === undefined ? null : docBits.filter(([, e]) => e.has(i)).length;
-    const inl = i === undefined ? null : docBits.filter(([, e, n]) => !e.has(i) && n.has(i)).length;
-    return { file, name, why, entered: docs, inlined: inl };
+    const [file, name] = key.split("\0"), hows = [...store.docs.values()].map((r) => reachOf(r, key));
+    return { file, name, why, entered: known.has(key) ? hows.filter((h) => h === "entered").length : null,
+             inlined: known.has(key) ? hows.filter((h) => h !== null && h !== "entered").length : null };
   }).sort((a, b) => (a.file + a.name).localeCompare(b.file + b.name));
-  return { from, to, seed, map: { buildId: map.buildId, head: map.head, docs: Object.keys(map.docs).length },
-           picked: docsAt.filter((d) => tier.has(d.name)).map((d) => ({ doc: d.name, ...tier.get(d.name) })),
+  /* Each newest row's program: its revision, that revision's distance from <to>, and the documents it answers. */
+  const builds = [...store.tables].map(([buildId, { t, distance: dist }]) => ({
+    buildId, head: t.head, dirty: t.dirty.length, ...dist,
+    docs: [...store.docs].filter(([, r]) => r.buildId === buildId).map(([d]) => d).sort() }));
+  const rowOf = (d) => {
+    const r = store.docs.get(d);
+    return r === undefined ? null : { buildId: r.buildId, head: r.head, dirty: r.dirty, flags: r.set,
+                                      ...(r.unknown ? { unknown: true } : { ahead: r.ahead, behind: r.behind }) };
+  };
+  return { from, to, seed, store: opts.store, builds,
+           picked: docsAt.filter((d) => tier.has(d.name))
+                         .map((d) => ({ doc: d.name, ...tier.get(d.name), row: rowOf(d.name) })),
            changed: changedReport, unobserved, unreached, unmapped, outside };
 }
 
+/* A row's revision and its distance from <to>, as printed. */
+const rowText = (r) => `${r.head.slice(0, 9)}` + (r.unknown ? " (not in this repository)"
+  : r.ahead === 0 && r.behind === 0 ? " (at <to>)" : ` (${r.behind} behind, ${r.ahead} ahead of <to>)`) +
+  (r.dirty ? `, ${r.dirty} dirty path(s)` : "");
+
 function printPick(r) {
   const count = (t) => r.picked.filter((p) => p.tier === t).length;
-  console.log(`fixturepick ${r.from.slice(0, 9)}..${r.to.slice(0, 9)}  seed ${r.seed}  map build ${r.map.buildId} ` +
-              `(head ${r.map.head}, ${r.map.docs} documents)`);
+  console.log(`fixturepick ${r.from.slice(0, 9)}..${r.to.slice(0, 9)}  seed ${r.seed}  store ${r.store}`);
+  for (const b of r.builds)
+    console.log(`rows\t${b.docs.length} document(s) from build ${b.buildId.slice(0, 12)} at ${rowText(b)}`);
   console.log(`picked ${r.picked.length}: ${count("named")} named, ${count("reach")} reach, ${count("sample")} sample`);
-  for (const p of r.picked) console.log(`${p.tier}\t${p.doc}\t${p.why}`);
+  for (const p of r.picked)
+    console.log(`${p.tier}\t${p.doc}\t${p.why}` +
+                (p.tier === "reach" ? `\t(row ${rowText(p.row)}, ${p.row.flags} flags)` : ""));
   for (const c of r.changed)
-    console.log(`changed\t${c.file}:${c.name}\t` + (c.entered === null ? "not in the map's table" :
+    console.log(`changed\t${c.file}:${c.name}\t` + (c.entered === null ? "in no newest row's table" :
                 `entered by ${c.entered}, inlined into an entered function in ${c.inlined} more`) + `\t(${c.why})`);
   for (const u of r.unobserved) console.log(`unobserved\t${u.file}:${u.name}\t(${u.why})`);
   for (const u of r.unreached) console.log(`unreached\t${u.file}:${u.name}\t(${u.why})`);
-  if (r.unmapped.length) console.log(`unmapped\t${r.unmapped.length} document(s) with no row in the map: ${r.unmapped.join(" ")}`);
+  if (r.unmapped.length) console.log(`unmapped\t${r.unmapped.length} document(s) with no row: ${r.unmapped.join(" ")}`);
   for (const f of r.outside) console.log(`outside\t${f}\tchanged, and no C source of the program`);
   console.log(`docs ${r.picked.map((p) => p.doc).join(" ")}`);
 }
@@ -482,16 +499,11 @@ function printPick(r) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
   const val = (k) => { const i = argv.indexOf(k); return i < 0 ? undefined : argv[i + 1]; };
-  if (argv[0] === "fold") {
-    const [t, rows, out] = [val("--table"), val("--rows"), val("--out")];
-    if (!t || !rows || !out) throw new Error("usage: node engine/fixturepick.mjs fold --table <t> --rows <dir> --out <map>");
-    fold(t, rows, out);
-  } else {
-    const mapPath = val("--map"), sample = val("--sample"), seed = val("--seed");
-    if (!argv[0] || !mapPath || sample === undefined || !/^\d+$/.test(sample) || (seed !== undefined && !/^\d+$/.test(seed)))
-      throw new Error("usage: node engine/fixturepick.mjs <from>..<to> --map <map.json> --sample <n> [--seed <s>] [--json]");
-    const r = pick(argv[0], { map: mapPath, sample: +sample, seed: seed === undefined ? undefined : +seed });
-    if (argv.includes("--json")) console.log(JSON.stringify(r, null, 1));
-    else printPick(r);
-  }
+  const store = val("--store") ?? process.env.APICLIENT_REACH_STORE, sample = val("--sample"), seed = val("--seed");
+  if (!argv[0] || !store || sample === undefined || !/^\d+$/.test(sample) || (seed !== undefined && !/^\d+$/.test(seed)))
+    throw new Error("usage: node engine/fixturepick.mjs <from>..<to> [--store <reach store>] --sample <n> [--seed <s>] " +
+                    "[--json]; the store is --store or APICLIENT_REACH_STORE");
+  const r = pick(argv[0], { store, sample: +sample, seed: seed === undefined ? undefined : +seed });
+  if (argv.includes("--json")) console.log(JSON.stringify(r, null, 1));
+  else printPick(r);
 }
