@@ -1,18 +1,16 @@
 /* CSS 2.1 §17.2 The CSS table model and §17.2.1 Anonymous table objects: a table box's rows and cells, the
- * operand of every table algorithm in this directory. §17.2.1 is one three-stage algorithm over a vocabulary
- * the section defines once ("row group box", "proper table child", "proper table row parent", "internal table
- * box", "tabular container", "consecutive"); it is exported as predicates over one classification of `display`
- * and one generation, so no consumer re-decides whether white space between two `<tr>`s is a box.
+ * operand of every table algorithm in this directory. §17.2.1's vocabulary ("row group box", "proper table
+ * child", "tabular container", ...) is exported as predicates over one classification of `display`, so no
+ * consumer re-decides whether white space between two `<tr>`s is a box.
  *
  * Nothing is stored (layout is per-flow state solver/dom_cow.h does not swap), so an anonymous box is a range
- * of siblings, like `BlockFlowAnonBox`, and an element's box is the element; `element == NULL` positively says
- * the section generated a box no element names. `[first, end)` is a half-open run over core/layout/box_tree.h's
- * child sequence for the box's container (css-display-3 §2.5 "Box Generation: the none and contents keywords"'
- * splice: "anonymous box generation rules will ignore the elided elements entirely, as if they did not exist in
- * the box tree"), not over a DOM child list. `end` is the next surviving sibling box's node, or NULL. Nodes in
- * the range that generate no box are skipped by the same classification, so a re-walk with
- * `box_tree_next_sibling` reaches exactly these nodes. Every entry taking an element requires a table box
- * (`table_box_kind`) and crashes rather than answering "no rows". */
+ * like `BlockFlowAnonBox`, and an element's box is the element; `element == NULL` says the section generated a
+ * box no element names. `[first, end)` is a half-open run of members of core/layout/box_tree.h's sequence for
+ * the box's container (css-display-3 §2.5's splice applied), so it can open at a generated member: a
+ * ::before's `content` text, or the anonymous table the third stage generates in a row's sequence. `end` is the
+ * next surviving member, or the end. Members in the range that generate no box are skipped by the same
+ * classification, so a re-walk with `box_tree_next_sibling` reaches exactly these members. Every entry taking
+ * an element requires a table box (`table_box_kind`) and crashes rather than answering "no rows". */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BOX_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BOX_H
 
@@ -26,8 +24,8 @@
    row groups and after any top captions", a 'table-footer-group' likewise after, and "If a table contains
    multiple elements with 'display: table-header-group', only the first is rendered as a header; the others are
    treated as if they had 'display: table-row-group'". A row's index is its grid row under §17.5's rule 1.
-   Not here: §17.2.1's third stage, "Generate missing parents" (its subject is a non-table child list, so it is
-   core/layout/box_tree.c's, which yields the anonymous table as one member); §17.5's grid (core/layout/table_grid.h, which reads HTML's spans, per rule 5's
+   Not here: §17.2.1's third stage, "Generate missing parents" (core/layout/box_tree.c's, which yields each
+   anonymous table as one member of the sequence its parts are in, a row's and a row group's included); §17.5's grid (core/layout/table_grid.h, which reads HTML's spans, per rule 5's
    "a user agent may have special knowledge about the source document"); the table wrapper's geometry
    (core/layout/used_value.h, core/layout/block_flow.h; `table_box_captions` lists its captions); and sizes. */
 
@@ -123,8 +121,8 @@ BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child);
    box §17.2.1's second stage generates around content a row did not wrap. */
 typedef struct {
     lxb_dom_element_t *element;
-    lxb_dom_node_t *first;
-    lxb_dom_node_t *end;
+    BoxTreeChild first;
+    BoxTreeChild end;
 } TableBoxCell;
 
 /* One row box, with its cells in child-list order, which is not column order (§17.5's rule 5 placement is
@@ -133,8 +131,8 @@ typedef struct {
 typedef struct {
     lxb_dom_element_t *element;
     lxb_dom_element_t *group;
-    lxb_dom_node_t *first;
-    lxb_dom_node_t *end;
+    BoxTreeChild first;
+    BoxTreeChild end;
     TableBoxCell *cells;
     size_t ncells;
 } TableBoxRow;
@@ -170,9 +168,10 @@ size_t table_box_row_groups(TableRef table, TableBoxRowGroup **out);
 
 /* The table box an internal table box is inside: §17.2.1's box generation read upward over box parents. `internal`
    must satisfy `table_box_kind_is_internal`; a 'table-caption' is not one, since §17.4 puts it in the wrapper
-   beside the table box. Where the climb meets a box that is not a tabular container, the table is the anonymous
-   one §17.2.1's third stage generates in that box's sequence (core/layout/box_tree.h's `BOX_TREE_TABLE`), never
-   the nearest `<table>` further up. Exported so the permitted nesting (a row, a row group) is stated once. */
+   beside the table box. Where the climb meets a box whose sequence wraps the climbed box in an anonymous table
+   (core/layout/box_tree.h's `box_tree_is_table_part`: any box that is not a tabular container, and a row or row
+   group around a misparented proper table child), the table is that one, never the nearest `<table>` further
+   up. Exported so the permitted nesting (a row, a row group) is stated once. */
 TableRef table_box_table_of(lxb_dom_element_t *internal);
 
 /* §17.4's caption boxes of `table`, in document order: "The caption boxes are block-level boxes that retain

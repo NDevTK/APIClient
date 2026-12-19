@@ -153,6 +153,10 @@ bool block_flow_text_sequence_generates_box(lxb_dom_element_t *el);
    is, and the FORM FEED line above is the derivation that would drift. */
 bool block_flow_text_is_all_document_white_space(const lxb_dom_node_t *text);
 
+/* The same character question over a box-tree member that holds characters: a text node, or a text sequence
+   (core/layout/box_tree.h's `box_tree_text`). */
+bool block_flow_member_is_all_document_white_space(BoxTreeChild member);
+
 /* ---- ONE CHILD NODE'S BOX, CLASSIFIED --------------------------------------------------------------------
    CSS 2 §9.2 "Controlling box generation" decides whether a child of a block container generates a box at all,
    §9.3.1 "Choosing a positioning scheme: 'position' property" and §9.5 "Floats" decide whether that box is in

@@ -546,6 +546,16 @@ bool block_flow_text_is_all_document_white_space(const lxb_dom_node_t *n)
     return bf_chars_all_document_white_space(cd->data.data, cd->data.length);
 }
 
+bool block_flow_member_is_all_document_white_space(BoxTreeChild c)
+{
+    const lxb_char_t *d;
+    size_t len = 0;
+
+    if (!box_tree_child_is_text(c)) return block_flow_text_is_all_document_white_space(box_tree_child_node(c));
+    d = box_tree_text(lxb_dom_interface_element(c.node), &len);
+    return bf_chars_all_document_white_space(d, len);
+}
+
 /* CSS 2.2 §9.2.2.1 "Anonymous inline boxes": "White space content that would subsequently be collapsed away
    according to the 'white-space' property does not generate any anonymous inline boxes." So a run of white
    space is a box or is nothing, and which one it is is the INHERITED `white-space` of the element the

@@ -30,9 +30,9 @@
    characters are no DOM Text node's and whose style is `node`, its element's whole content: HTML §15.5.12 "The
    input element as a button"'s label (core/layout/button_label.h), and a generated box's `content` text.
    `BOX_TREE_TABLE` is CSS 2.1 §17.2.1 "Anonymous table objects"' third stage, "Generate missing parents": the
-   anonymous 'table' or 'inline-table' box around a maximal run of misparented 'table-cell' boxes and proper table
-   children in the sequence of a box that is not a tabular container, `node` being the run's first; its own
-   members are `box_tree_table_first_child`'s. `node == NULL` is the end of a sequence. */
+   anonymous 'table' or 'inline-table' box around a maximal run of the parts it finds misparented in one box's
+   sequence (`box_tree_is_table_part`), `node` being the run's first; its own members are
+   `box_tree_table_first_child`'s. `node == NULL` is the end of a sequence. */
 typedef enum { BOX_TREE_NODE = 0, BOX_TREE_MARKER, BOX_TREE_TEXT, BOX_TREE_TABLE } BoxTreeMember;
 
 typedef struct {
@@ -101,20 +101,26 @@ BoxTreeChild box_tree_next_sibling(lxb_dom_element_t *box, BoxTreeChild child);
 BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child);
 
 /* The members of an anonymous table `table` (a `BOX_TREE_TABLE` member of `box`'s sequence): source-document
-   members of `box`'s sequence from `table.node` to the run's last proper table child or cell, including the
+   members of `box`'s sequence from `table.node` to the run's last part, including the
    nodes between them that generate no box and the white space §17.2.1's first stage's fourth rule removes, which
    the table's own walk skips. The first entry answers the first; the second the one after `child`, or the end.
    Stepping `box`'s own sequence from `table` answers the member after the run. */
 BoxTreeChild box_tree_table_first_child(BoxTreeChild table);
 
-/* The anonymous table member of `box`'s sequence whose run holds `part`, a 'table-cell' or proper table child
-   whose box parent is `box`, a box the third stage generates anonymous tables in. */
+/* Whether source-document member `c` of `box`'s sequence is a part of one of its anonymous tables: a box that
+   is not a table box, or is a cell or caption, wraps its 'table-cell' boxes and proper table children; a row its
+   proper table children, which the second stage puts in an anonymous cell; a row group those other than rows,
+   which it puts in an anonymous row's anonymous cell; a table, column or column group none. */
+bool box_tree_is_table_part(lxb_dom_element_t *box, BoxTreeChild c);
+
+/* The anonymous table member of `box`'s sequence whose run holds `part`, a node `box_tree_is_table_part` answers
+   true for. */
 BoxTreeChild box_tree_table_holding(lxb_dom_element_t *box, lxb_dom_node_t *part);
 
 /* The member of its box parent's sequence that position node `n` names: the anonymous table whose run opens at
-   `n` where `n` is a cell or proper table child of a box the third stage generates anonymous tables in, else
-   the source-document member `n`. A walk that records a member by its node (a block-level box, a run bound)
-   recovers it here; a part inside a run past its first names no member and is refused. */
+   `n` where `n` is a part of one (`box_tree_is_table_part`), else the source-document member `n`. A walk that
+   records a member by its node (a block-level box, a run bound) recovers it here; a part inside a run past its
+   first names no member and is refused. */
 BoxTreeChild box_tree_member_at(lxb_dom_node_t *n);
 BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild table, BoxTreeChild child);
 

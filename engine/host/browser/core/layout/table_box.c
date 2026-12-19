@@ -118,97 +118,123 @@ static bool tb_proper_table_descendant(TableBoxKind ancestor, TableBoxKind d)
 /* ---- One parent's child boxes ------------------------------------------------------------------------------ */
 
 typedef struct {
-    lxb_dom_node_t *node;
+    BoxTreeChild m;
     TableBoxKind kind;
     /* "an anonymous inline box that contains only white space" is two facts: the box exists (CSS 2.2
        §9.2.2.1 Anonymous inline boxes, core/layout/block_flow.h) and its data is all white space. A `pre`
        run can be both; a `normal` one generates no box and never reaches this array. */
     bool anon_inline_ws;
+    /* An anonymous table member (core/layout/box_tree.h's `BOX_TREE_TABLE`) stands for the misparented parts
+       the third stage wraps. The first stage runs before the third, so its rules read the member as those
+       parts: 'table-caption' or internal table boxes, none a proper table descendant of this container. */
+    bool wraps_parts;
 } TbChild;
 
-/* The data half: block_flow.c's §9.2.2.1 predicate's four characters, asked of the character data alone. That
-   predicate also reads the inherited `white-space` of the run's own DOM parent, which after css-display-3
-   §2.5's splice need not be the container walked here. */
-static bool tb_text_is_all_whitespace(const lxb_dom_node_t *n)
+/* The first stage's two neighbour tests over one child box, read through an anonymous table's parts. */
+static bool tb_child_caption_or_internal(const TbChild *c)
 {
-    const lxb_dom_character_data_t *cd = lxb_dom_interface_character_data((lxb_dom_node_t *) n);
-    const lxb_char_t *d = cd->data.data;
-    size_t len = cd->data.length, i;
-
-    if (d == NULL) return true;
-    for (i = 0; i < len; i++) {
-        char c = (char) d[i];
-
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') return false;
-    }
-    return true;
+    return c->wraps_parts || tb_caption_or_internal(c->kind);
 }
 
-/* `parent`'s child boxes, in tree order, each classified by its computed `display`. Answers the count and
-   stores a newly allocated array at `*out`, which the caller frees. A child generating no box is absent (CSS 2
-   §9.2): a `display: none` element, a comment, a processing instruction, a doctype, collapsed white space.
-   Children come from core/layout/box_tree.h, per css-display-3 §2.5 "Box Generation: the none and contents
-   keywords" ("the element must be treated as if it had been replaced in the element tree by its contents";
-   its Note names anonymous box generation), so a `display: contents` row's cells are children of the table
-   box and "consecutive siblings" means consecutive in that sequence. The array exists because every §17.2.1
-   rule reads a child's neighbours; callers index it and never step siblings. `none` elements are still yielded
-   by box_tree.h (it pierces only `contents`) and skipped below. Where `table` exists it is an anonymous table
-   member of `parent`'s sequence (box_tree.h's `BOX_TREE_TABLE`) and the walk is over that table's own members. */
+static bool tb_child_proper_table_descendant(TableBoxKind ancestor, const TbChild *c)
+{
+    return !c->wraps_parts && tb_proper_table_descendant(ancestor, c->kind);
+}
+
+/* Member `m` of `parent`'s sequence classified into `*c`; false where it generates no box (CSS 2 §9.2): a
+   `display: none` element, a comment, a processing instruction, a doctype, collapsed white space. A text
+   sequence is an anonymous inline box under §9.2.2.1's rule like a text node, and an anonymous table (in a
+   row's or row group's sequence, whose box is never inline) is a 'table' box. */
+static bool tb_classify(lxb_dom_element_t *parent, BoxTreeChild m, TbChild *c)
+{
+    lxb_dom_node_t *n;
+    char nbuf[160], pbuf[160];
+
+    c->m = m;
+    c->kind = TABLE_BOX_NOT_A_TABLE_BOX;
+    c->anon_inline_ws = false;
+    c->wraps_parts = false;
+    /* A marker opens only a list item's sequence (css-lists-3 §3.1), and css-display-3 §2.3 "Generating Marker
+       Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`, never a table part. */
+    DCHECKF(!box_tree_child_is_marker(m), "%s: a ::marker member in the sequence of %s, which is no list item",
+            box_subject_node(m.node, nbuf, sizeof nbuf), box_subject(parent, pbuf, sizeof pbuf));
+    if (box_tree_child_is_table(m)) {
+        c->kind = TABLE_BOX_TABLE;
+        c->wraps_parts = true;
+        return true;
+    }
+    if (box_tree_child_is_text(m)) {
+        if (!block_flow_text_sequence_generates_box(lxb_dom_interface_element(m.node))) return false;
+        c->anon_inline_ws = block_flow_member_is_all_document_white_space(m);
+        return true;
+    }
+    n = box_tree_child_node(m);
+    switch (n->type) {
+    case LXB_DOM_NODE_TYPE_ELEMENT: {
+        CssDisplay d = css_computed_display(lxb_dom_interface_element(n));
+
+        /* No `contents` arm: box_tree.h replaces such an element by its contents (css-display-3 §2.5) and
+           asserts it never yields one. */
+        if (css_display_spells(d, CSS_KEYWORD_NONE)) return false;
+        c->kind = table_box_kind(d);
+        return true;
+    }
+    case LXB_DOM_NODE_TYPE_TEXT:
+        /* §9.2.2.1's white-space rule reads an inherited property from the run's own DOM parent, not from
+           `parent` (css-display-3 §2.5's Note keeps inheritance on the document tree); the predicate derives
+           it and takes no element (see core/layout/block_flow.h). */
+        if (!block_flow_text_child_generates_box(n)) return false;
+        c->anon_inline_ws = block_flow_member_is_all_document_white_space(m);
+        return true;
+    case LXB_DOM_NODE_TYPE_COMMENT:
+    case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
+    case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
+        return false;
+    default:
+        DFAILF("%s, a child of the table box %s: a node type CSS 2 §9.2 Controlling box generation does not "
+               "describe. The tree this walk iterates holds elements, text, comments, processing instructions "
+               "and a doctype; find the writer that inserted it",
+               box_subject_node(n, nbuf, sizeof nbuf), box_subject(parent, pbuf, sizeof pbuf));
+        return false;
+    }
+}
+
+/* `parent`'s child boxes, in box-tree order, each classified by `tb_classify`. Answers the count and stores a
+   newly allocated array at `*out`, which the caller frees. Children come from core/layout/box_tree.h, per
+   css-display-3 §2.5 "Box Generation: the none and contents keywords" ("the element must be treated as if it
+   had been replaced in the element tree by its contents"; its Note names anonymous box generation), so a
+   `display: contents` row's cells are children of the table box and "consecutive siblings" means consecutive
+   in that sequence. The array exists because every §17.2.1 rule reads a child's neighbours; callers index it
+   and never step siblings. Where `table` exists it is an anonymous table member of `parent`'s sequence
+   (box_tree.h's `BOX_TREE_TABLE`) and the walk is over that table's own members. */
 static size_t tb_children(lxb_dom_element_t *parent, BoxTreeChild table, TbChild **out)
 {
     bool anon = box_tree_child_exists(table);
     BoxTreeChild m;
-    TbChild *v = NULL;
+    TbChild *v = NULL, c;
     size_t cnt = 0, cap = 0;
-    char nbuf[160], pbuf[160];
 
     *out = NULL;
     for (m = anon ? box_tree_table_first_child(table) : box_tree_first_child(parent); box_tree_child_exists(m);
          m = anon ? box_tree_table_next_sibling(parent, table, m) : box_tree_next_sibling(parent, m)) {
-        /* Every member is a node: a table, row group or row is not a list item (css-display-3 §2.3
-           "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`). */
-        lxb_dom_node_t *n = box_tree_child_node(m);
-        TableBoxKind kind = TABLE_BOX_NOT_A_TABLE_BOX;
-        bool ws = false;
-
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            lxb_dom_element_t *el = lxb_dom_interface_element(n);
-            CssDisplay d = css_computed_display(el);
-            bool none = css_display_spells(d, CSS_KEYWORD_NONE);
-
-            kind = table_box_kind(d);
-            if (none) continue;
-            /* No `contents` arm: box_tree.h replaces such an element by its contents (css-display-3 §2.5) and
-               asserts it never yields one. The `none` arm above is CSS 2 §9.2's. */
-        } else if (n->type == LXB_DOM_NODE_TYPE_TEXT) {
-            /* §9.2.2.1's white-space rule reads an inherited property from the run's own DOM parent, not from
-               `parent` (css-display-3 §2.5's Note keeps inheritance on the document tree); the predicate
-               derives it and takes no element (see core/layout/block_flow.h). */
-            if (!block_flow_text_child_generates_box(n)) continue;
-            ws = tb_text_is_all_whitespace(n);
-        } else if (n->type == LXB_DOM_NODE_TYPE_COMMENT ||
-                   n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION ||
-                   n->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE) {
-            /* CSS 2 §9.2 generates boxes for elements and text only. */
-            continue;
-        } else {
-            DFAILF("%s, a child of the table box %s: "
-                   "a node type CSS 2 §9.2 Controlling box generation does not describe is a child of a box "
-                   "CSS 2.1 §17.2.1 Anonymous table objects is classifying. The tree this walk iterates holds "
-                   "elements, text, comments, processing instructions and a doctype; a CDATA section, a "
-                   "document or a document fragment is not a child any parser this engine runs produces there. "
-                   "Find the writer that inserted it",
-                   box_subject_node(n, nbuf, sizeof nbuf), box_subject(parent, pbuf, sizeof pbuf));
-            continue;
-        }
+        if (!tb_classify(parent, m, &c)) continue;
         v = tb_reserve(v, cnt, &cap, sizeof *v);
-        v[cnt].node = n;
-        v[cnt].kind = kind;
-        v[cnt].anon_inline_ws = ws;
-        cnt++;
+        v[cnt++] = c;
     }
     *out = v;
     return cnt;
+}
+
+/* The element a surviving child of a table-box kind is; only a source-document element is classified as one. */
+static lxb_dom_element_t *tb_element(const TbChild *c)
+{
+    return lxb_dom_interface_element(box_tree_child_node(c->m));
+}
+
+/* The member at index `j` of a surviving list of `n`, or the end of the sequence past it: a range's `end`. */
+static BoxTreeChild tb_at(const TbChild *v, size_t n, size_t j)
+{
+    return j < n ? v[j].m : box_tree_child_of_node(NULL);
 }
 
 /* ---- §17.2.1's first stage, "Remove irrelevant boxes" ------------------------------------------------------- */
@@ -230,8 +256,7 @@ static size_t tb_remove_irrelevant(TableBoxKind pk, TbChild *v, size_t n)
           "irrelevant boxes from");
     for (i = 0; i < n; i++) {
         bool have_prev = i > 0, have_next = i + 1 < n;
-        TableBoxKind prev = have_prev ? v[i - 1].kind : TABLE_BOX_NOT_A_TABLE_BOX;
-        TableBoxKind next = have_next ? v[i + 1].kind : TABLE_BOX_NOT_A_TABLE_BOX;
+        const TbChild *prev = have_prev ? &v[i - 1] : NULL, *next = have_next ? &v[i + 1] : NULL;
         bool rule3, rule4;
 
         /* Rule 2: "If a child C of a 'table-column-group' parent is not a 'table-column' box, then it is
@@ -246,13 +271,13 @@ static size_t tb_remove_irrelevant(TableBoxKind pk, TbChild *v, size_t n)
            P and are either 'table-caption' or internal table boxes, then it is treated as if it had
            'display: none'." With "if any", a missing side states no condition. */
         rule3 = table_box_kind_is_tabular_container(pk) &&
-                (!have_prev || (tb_proper_table_descendant(pk, prev) && tb_caption_or_internal(prev))) &&
-                (!have_next || (tb_proper_table_descendant(pk, next) && tb_caption_or_internal(next)));
+                (!have_prev || (tb_child_proper_table_descendant(pk, prev) && tb_child_caption_or_internal(prev))) &&
+                (!have_next || (tb_child_proper_table_descendant(pk, next) && tb_child_caption_or_internal(next)));
         /* Rule 4: "If a box B is an anonymous inline containing only white space, and is between two immediate
            siblings each of which is either an internal table box or a 'table-caption' box then B is treated as
            if it had 'display: none'." Both siblings must exist, and the parent need not be a tabular container
            (§17.2.1's third stage case). */
-        rule4 = have_prev && have_next && tb_caption_or_internal(prev) && tb_caption_or_internal(next);
+        rule4 = have_prev && have_next && tb_child_caption_or_internal(prev) && tb_child_caption_or_internal(next);
         if (rule3 || rule4) drop[i] = true;
     }
     for (i = 0; i < n; i++)
@@ -285,7 +310,7 @@ static void tb_group_push(TbGroupSink *s, lxb_dom_element_t *element, size_t fir
 }
 
 static void tb_row_push(TbRowSink *s, lxb_dom_element_t *element, lxb_dom_element_t *group,
-                        lxb_dom_node_t *first, lxb_dom_node_t *end, TableBoxCell *cells, size_t ncells)
+                        BoxTreeChild first, BoxTreeChild end, TableBoxCell *cells, size_t ncells)
 {
     s->v = (TableBoxRow *) tb_reserve(s->v, s->n, &s->cap, sizeof *s->v);
     s->v[s->n].element = element;
@@ -301,12 +326,11 @@ static void tb_row_push(TbRowSink *s, lxb_dom_element_t *element, lxb_dom_elemen
    of a 'table-row' box is not a 'table-cell', then generate an anonymous 'table-cell' box around C and all
    consecutive siblings of C that are not 'table-cell' boxes."
    `v`/`n` is the whole surviving list and `[from, to)` the row's slice (they differ for an anonymous row,
-   whose children are a run of its parent's list); the node past the slice is what `end` names. */
+   whose children are a run of its parent's list); the member past the slice is what `end` names. */
 static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, TableBoxCell **out)
 {
     TableBoxCell *cells = NULL;
     size_t cap = 0, cnt = 0, i = from;
-    lxb_dom_node_t *range_end = (to < n) ? v[to].node : NULL;
 
     *out = NULL;
     while (i < to) {
@@ -314,15 +338,15 @@ static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, Table
         size_t j;
 
         if (v[i].kind == TABLE_BOX_CELL) {
-            el = lxb_dom_interface_element(v[i].node);
+            el = tb_element(&v[i]);
             j = i + 1;
         } else {
             for (j = i; j < to && v[j].kind != TABLE_BOX_CELL; j++) { }
         }
         cells = (TableBoxCell *) tb_reserve(cells, cnt, &cap, sizeof *cells);
         cells[cnt].element = el;
-        cells[cnt].first = v[i].node;
-        cells[cnt].end = (j < to) ? v[j].node : range_end;
+        cells[cnt].first = v[i].m;
+        cells[cnt].end = tb_at(v, n, j);
         cnt++;
         i = j;
     }
@@ -358,15 +382,15 @@ static void tb_rows_of_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSin
         size_t ncells, j;
 
         if (v[i].kind == TABLE_BOX_ROW) {
-            lxb_dom_element_t *row = lxb_dom_interface_element(v[i].node);
+            lxb_dom_element_t *row = tb_element(&v[i]);
 
             ncells = tb_cells_of_row_element(row, &cells);
             j = i + 1;
-            tb_row_push(sink, row, group, v[i].node, (j < n) ? v[j].node : NULL, cells, ncells);
+            tb_row_push(sink, row, group, v[i].m, tb_at(v, n, j), cells, ncells);
         } else {
             for (j = i; j < n && v[j].kind != TABLE_BOX_ROW; j++) { }
             ncells = tb_cells(v, n, i, j, &cells);
-            tb_row_push(sink, NULL, group, v[i].node, (j < n) ? v[j].node : NULL, cells, ncells);
+            tb_row_push(sink, NULL, group, v[i].m, tb_at(v, n, j), cells, ncells);
         }
         i = j;
     }
@@ -477,7 +501,7 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
     /* "for visual formatting, the row group is always displayed before all other rows and row groups and after
        any top captions": captions are the wrapper's (§17.4), so here only the header's rows come first. */
     if (hdr < n)
-        tb_visit_group(lxb_dom_interface_element(v[hdr].node), TABLE_BOX_HEADER_GROUP, sink, gsink);
+        tb_visit_group(tb_element(&v[hdr]), TABLE_BOX_HEADER_GROUP, sink, gsink);
     i = 0;
     while (i < n) {
         TableBoxCell *cells = NULL;
@@ -488,16 +512,16 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
             continue;
         }
         if (table_box_kind_is_row_group(v[i].kind)) {
-            tb_visit_group(lxb_dom_interface_element(v[i].node), v[i].kind, sink, gsink);
+            tb_visit_group(tb_element(&v[i]), v[i].kind, sink, gsink);
             i++;
             continue;
         }
         if (v[i].kind == TABLE_BOX_ROW) {
-            lxb_dom_element_t *row = lxb_dom_interface_element(v[i].node);
+            lxb_dom_element_t *row = tb_element(&v[i]);
 
             ncells = tb_cells_of_row_element(row, &cells);
             j = i + 1;
-            tb_row_push(sink, row, NULL, v[i].node, (j < n) ? v[j].node : NULL, cells, ncells);
+            tb_row_push(sink, row, NULL, v[i].m, tb_at(v, n, j), cells, ncells);
             i = j;
             continue;
         }
@@ -513,11 +537,11 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
            that are not proper table children." */
         for (j = i; j < n && !table_box_kind_is_proper_table_child(v[j].kind); j++) { }
         ncells = tb_cells(v, n, i, j, &cells);
-        tb_row_push(sink, NULL, NULL, v[i].node, (j < n) ? v[j].node : NULL, cells, ncells);
+        tb_row_push(sink, NULL, NULL, v[i].m, tb_at(v, n, j), cells, ncells);
         i = j;
     }
     if (ftr < n)
-        tb_visit_group(lxb_dom_interface_element(v[ftr].node), TABLE_BOX_FOOTER_GROUP, sink, gsink);
+        tb_visit_group(tb_element(&v[ftr]), TABLE_BOX_FOOTER_GROUP, sink, gsink);
     free(v);
 }
 
@@ -577,12 +601,12 @@ void table_box_rows_free(TableBoxRow *rows, size_t nrows)
 }
 
 /* §17.2's box nesting read upward. Between a cell and its table box stand only a row and a row group (a column
-   only a column group); the climb stops at the first box parent that is not an internal box, which generates the
-   table or holds the anonymous one around the climb's last box. */
+   only a column group); the climb stops at the first box parent that generates the table, or whose sequence
+   wraps the climb's last box in an anonymous table (core/layout/box_tree.h's `box_tree_is_table_part`). */
 TableRef table_box_table_of(lxb_dom_element_t *internal)
 {
     lxb_dom_element_t *cur = internal, *p;
-    char nbuf[160];
+    char nbuf[160], pbuf[160];
 
     DCHECK(internal != NULL, "CSS 2.1 §17.2's box nesting was asked for the table box of no element");
     {
@@ -599,15 +623,22 @@ TableRef table_box_table_of(lxb_dom_element_t *internal)
     for (;;) {
         TableBoxKind k;
 
-        p = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(cur)));
+        BoxTreeChild c = box_tree_child_of_node(lxb_dom_interface_node(cur));
+
+        p = box_tree_parent(c);
         DCHECKF(p != NULL,
                 "%s: CSS 2.1 §17.2's box nesting climbed off the top of the box tree from an internal table box; "
                 "the root element's box is a block container, which holds the anonymous table around its run",
                 box_subject(internal, nbuf, sizeof nbuf));
         k = table_box_kind(css_computed_display(p));
         if (table_box_kind_generates_table_box(k)) return table_ref_of_element(p);
-        if (!table_box_kind_is_internal(k) || k == TABLE_BOX_CELL)
-            return table_ref_of_member(p, box_tree_table_holding(p, lxb_dom_interface_node(cur)));
+        if (box_tree_is_table_part(p, c)) return table_ref_of_member(p, box_tree_table_holding(p, c.node));
+        /* Not wrapped there, so `cur` is properly parented: a row or cell in a row group, a cell in a row, a
+           column in a column group. */
+        DCHECKF(table_box_kind_is_internal(k) && k != TABLE_BOX_CELL,
+                "%s: CSS 2.1 §17.2's box nesting climbed into %s, a box that holds internal table boxes only "
+                "inside an anonymous table, and its sequence did not wrap the climbed box in one",
+                box_subject(internal, nbuf, sizeof nbuf), box_subject(p, pbuf, sizeof pbuf));
         cur = p;
     }
 }
@@ -690,13 +721,14 @@ bool table_box_table_of_ask(lxb_dom_element_t *internal, TableRef *out)
     if (!cssom_style_ask(internal)) return false;
     /* The climb `table_box_table_of` takes, each box parent's sequence asked before its kind is read there. */
     for (;;) {
-        TableBoxKind k;
+        BoxTreeChild c = box_tree_child_of_node(lxb_dom_interface_node(cur));
 
-        p = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(cur)));
+        p = box_tree_parent(c);
         if (p == NULL) break;
         if (!box_tree_children_style_ask(p)) return false;
-        k = table_box_kind(css_computed_display(p));
-        if (table_box_kind_generates_table_box(k) || !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL) break;
+        if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(p))) ||
+            box_tree_is_table_part(p, c))
+            break;
         cur = p;
     }
     *out = table_box_table_of(internal);
@@ -720,7 +752,7 @@ size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)
     for (i = 0; i < n; i++) {
         if (v[i].kind != TABLE_BOX_CAPTION) continue;
         caps = (lxb_dom_element_t **) tb_reserve(caps, cnt, &cap, sizeof *caps);
-        caps[cnt] = lxb_dom_interface_element(v[i].node);
+        caps[cnt] = tb_element(&v[i]);
         cnt++;
     }
     free(v);

@@ -2906,6 +2906,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexautomargin.h"
 #include "fixture/tablerows.h"
 #include "fixture/anontable.h"
+#include "fixture/anonfixup.h"
 #include "fixture/numberform.h"
 #include "fixture/floatshift.h"
 #include "fixture/restwalks.h"
@@ -4033,6 +4034,7 @@ TF_DOCS[] = {
     { "flexautomargin", HTML_FLEXAUTOMARGIN },
     { "tablerows", HTML_TABLEROWS },
     { "anontable", HTML_ANONTABLE },
+    { "anonfixup", HTML_ANONFIXUP },
     { "numberform", HTML_NUMBERFORM },
     { "floatshift", HTML_FLOATSHIFT },
     { "restwalks", HTML_RESTWALKS },
