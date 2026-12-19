@@ -28,7 +28,6 @@ use crate::ssl::key_share::SslKeyShare;
 use crate::ssl::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
 use crate::ssl::ssl_privkey::{ssl_parse_peer_subject_public_key_info, ssl_public_key_verify};
 use crate::ssl::tls_cbc::TlsCbcSha1;
-use crate::ssl::tls13_enc::{hkdf_expand, hkdf_extract};
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");
@@ -375,10 +374,13 @@ fn wycheproof_hmac() {
     hmac("hmac_sha384_test.json", EvpMd::Sha384);
 }
 
-/// HKDF as tls13_enc.rs's key schedule runs it: Extract, then Expand of the PRK.
+/// HKDF as crypto/fipsmodule/hkdf.rs computes it for tls13_enc.rs's key schedule, run as BoringSSL's
+/// hkdf_test.cc runs these files: the one-shot HKDF, which refuses an output longer than 255 hash lengths
+/// (RFC 5869 §2.3), so the "invalid" vectors asking for one must be refused.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_hkdf() {
+    use crate::crypto::fipsmodule::hkdf::hkdf;
     for (file, md) in [
         ("hkdf_sha256_test.json", EvpMd::Sha256),
         ("hkdf_sha384_test.json", EvpMd::Sha384),
@@ -386,16 +388,17 @@ fn wycheproof_hkdf() {
         let mut c = Census::new(file);
         for (_, t) in wycheproof_tests(file) {
             let size = t["size"].as_u64().expect("a size") as usize;
-            if size > 255 * md.size() {
-                c.exclude(
-                    "an output longer than HKDF allows, which TLS never asks for",
-                    1,
-                );
-                continue;
-            }
-            let prk = hkdf_extract(md, &field(&t, "ikm"), &field(&t, "salt"));
-            let okm = hkdf_expand(md, &prk, &field(&t, "info"), size);
-            c.record(&t, okm == field(&t, "okm"));
+            let mut okm = vec![0u8; size];
+            let ok = hkdf(
+                &mut okm,
+                md,
+                &field(&t, "ikm"),
+                &field(&t, "salt"),
+                &field(&t, "info"),
+            )
+            .is_ok()
+                && okm == field(&t, "okm");
+            c.record(&t, ok);
         }
         c.finish();
     }

@@ -185,7 +185,6 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "getrandom",
- "hkdf",
  "icu_normalizer",
  "icu_properties",
  "idna",

@@ -2,48 +2,9 @@
 //! BoringSSL's ssl/tls13_enc.cc runs it: one running secret advanced by HKDF-Extract, and every traffic secret,
 //! key, IV and Finished key drawn from it with HKDF-Expand-Label over a transcript hash.
 
-use hkdf::Hkdf;
-
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::hkdf::{hkdf_expand, hkdf_extract};
 use crate::crypto::fipsmodule::hmac::hmac;
-
-/// RFC 5869 §2.2 HKDF-Extract of `secret` under `salt`.
-pub(crate) fn hkdf_extract(md: EvpMd, secret: &[u8], salt: &[u8]) -> Vec<u8> {
-    match md {
-        EvpMd::Sha1 => Hkdf::<sha1::Sha1>::extract(Some(salt), secret).0.to_vec(),
-        EvpMd::Sha256 => Hkdf::<sha2::Sha256>::extract(Some(salt), secret).0.to_vec(),
-        EvpMd::Sha384 => Hkdf::<sha2::Sha384>::extract(Some(salt), secret).0.to_vec(),
-        EvpMd::Sha512 => Hkdf::<sha2::Sha512>::extract(Some(salt), secret).0.to_vec(),
-    }
-}
-
-/// RFC 5869 §2.3 HKDF-Expand of `prk`, which is always a secret of `md`'s length.
-pub(crate) fn hkdf_expand(md: EvpMd, prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
-    debug_assert_eq!(
-        prk.len(),
-        md.size(),
-        "an HKDF PRK is the running secret, of the digest's length"
-    );
-    let mut okm = vec![0u8; len];
-    let ok = match md {
-        EvpMd::Sha1 => Hkdf::<sha1::Sha1>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok()),
-        EvpMd::Sha256 => {
-            Hkdf::<sha2::Sha256>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
-        }
-        EvpMd::Sha384 => {
-            Hkdf::<sha2::Sha384>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
-        }
-        EvpMd::Sha512 => {
-            Hkdf::<sha2::Sha512>::from_prk(prk).map(|h| h.expand(info, &mut okm).is_ok())
-        }
-    };
-    assert!(
-        matches!(ok, Ok(true)),
-        "HKDF-Expand of {len} bytes from a {}-byte PRK",
-        prk.len()
-    );
-    okm
-}
 
 /// RFC 8446 §7.1 HKDF-Expand-Label: the HkdfLabel of `len`, "tls13 " + `label`, and `context`.
 pub fn hkdf_expand_label(
@@ -64,7 +25,15 @@ pub fn hkdf_expand_label(
     info.extend_from_slice(label.as_bytes());
     info.push(u8::try_from(context.len()).expect("a label's context is a hash"));
     info.extend_from_slice(context);
-    hkdf_expand(digest, secret, &info, len)
+    debug_assert_eq!(
+        secret.len(),
+        digest.size(),
+        "an HKDF-Expand-Label secret is a secret of the suite's hash length"
+    );
+    let mut out = vec![0u8; len];
+    hkdf_expand(&mut out, digest, secret, &info)
+        .expect("a TLS 1.3 label asks for at most a hash length, far below HKDF's 255 of them");
+    out
 }
 
 /// The running secret: Early Secret, then Handshake Secret, then Master Secret (SSL_HANDSHAKE::secret).
