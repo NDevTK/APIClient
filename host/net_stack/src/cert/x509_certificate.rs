@@ -49,6 +49,8 @@ struct ParsedFields {
     issuer: CertPrincipal,
     valid_start: Time,
     valid_expiry: Time,
+    /// The serialNumber INTEGER's contents, a leading 00 included.
+    serial_number: Vec<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +97,7 @@ impl X509Certificate {
             issuer,
             valid_start: to_time(&tbs.validity_not_before)?,
             valid_expiry: to_time(&tbs.validity_not_after)?,
+            serial_number: tbs.serial_number.to_vec(),
         })
     }
 
@@ -135,6 +138,11 @@ impl X509Certificate {
 
     pub fn valid_expiry(&self) -> Time {
         self.parsed.valid_expiry
+    }
+
+    /// serial_number: the serialNumber INTEGER's contents, possibly with a leading 00 byte.
+    pub fn serial_number(&self) -> &[u8] {
+        &self.parsed.serial_number
     }
 
     /// EqualsIncludingChain: the same certificates in the same order.

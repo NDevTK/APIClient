@@ -185,7 +185,12 @@ Each step is a residual at the verifier's entry until built. The entry DFAILs (d
 ### Zone state, carried on the Send and part of the flow's recipe
 - **The verification time.** It is an environment value, recorded by API and call like the clock, so a replayed flow verifies at the time it first did.
 - **The CRLSet** (Chrome's component-updated CRLSet). It is versioned by its sequence number. The zone holds the version a flow saw. The process gets the bytes by content digest, stored once.
-- **The CT log list and its log_list_date**, built in at the tag, so a build constant. IsLogDataTimely compares it with the recorded verification time.
+- **The CT log list and its log_list_date**: zone state the product ships, a build constant as the Chrome Root Store is. IsLogDataTimely compares the date with the recorded verification time.
+  - Where it comes from (fetched): components/certificate_transparency/data/log_list.json at the tag, version 91.11, log_list_timestamp 2026-09-20T13:35:40Z. engine/ct_known_logs_list.mjs fetches its directory pinned by tree id and writes components/certificate_transparency/data/log_list_inc.rs, as Chrome's build runs tools/make_ct_known_logs_list.py into log_list-inc.cc. The zone reads the shipped table and its timestamp.
+  - How it is updated: by regenerating the table from a fetched log_list.json, checked with `--check`.
+  - Decision: no run-time fetch of the PKI Metadata component (pki_metadata_component_installer.cc, fetched), through which Chrome replaces the list. A component update is a request the browser makes, and the unconfigured egress default sends nothing but the page's own acts.
+  - So a stale shipped list answers CT_POLICY_BUILD_NOT_TIMELY, which meets CT requirements, exactly as a Chrome without component updates does. The 70-day rule shows it: the tag's list is timely until 2026-11-29T13:35:40Z.
+  - Chrome enables CT only in Google Chrome-branded builds (kCertificateTransparencyAskBeforeEnabling, fetched), and Chrome for Testing is not one (build/config/chrome_build.gni asserts is_chrome_for_testing excludes is_chrome_branded). A CfT oracle row for CT needs that feature enabled (inferred: CfT reads --enable-features as any build does) and a verification time within the list's 70 days.
 - **The Chrome Root Store table.** A build constant, generated at the tag (section 2).
 
 ### The verify result is returned to the zone on the Reply and cached there

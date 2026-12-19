@@ -238,3 +238,10 @@ path = "fuzz_targets/spdy_alt_svc_wire_format.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sct_list"
+path = "fuzz_targets/sct_list.rs"
+test = false
+doc = false
+bench = false

@@ -3,7 +3,8 @@
 
 use crate::pki::parser::Parser;
 use crate::ssl::bytestring::{
-    CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_INTEGER, CBS_ASN1_SEQUENCE,
+    CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_INTEGER,
+    CBS_ASN1_SEQUENCE,
 };
 
 /// SeekToIssuer: the TBSCertificate's parser positioned at the issuer; nothing may follow the Certificate.
@@ -33,6 +34,17 @@ fn seek_to_spki(input: &[u8]) -> Option<Parser<'_>> {
 /// ExtractSPKIFromDERCert: the element where the subjectPublicKeyInfo is, whatever its tag.
 pub fn extract_spki_from_der_cert(cert: &[u8]) -> Option<&[u8]> {
     seek_to_spki(cert)?.read_raw_tlv()
+}
+
+/// ExtractSubjectPublicKeyFromSPKI: the contents of a SubjectPublicKeyInfo's subjectPublicKey BIT STRING, its
+/// unused-bits octet first, past the algorithm (RFC 5280 §4.1). Bytes after either are not refused.
+pub fn extract_subject_public_key_from_spki(spki: &[u8]) -> Option<&[u8]> {
+    let mut parser = Parser::new(spki);
+    let mut spki_parser = parser.read_sequence()?;
+    if !spki_parser.skip_tag(CBS_ASN1_SEQUENCE) {
+        return None;
+    }
+    spki_parser.read_tag(CBS_ASN1_BITSTRING)
 }
 
 /// ExtractSignatureAlgorithmsFromDERCert: the Certificate's signatureAlgorithm and the TBSCertificate's

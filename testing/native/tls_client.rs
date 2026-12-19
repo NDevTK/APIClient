@@ -30,18 +30,21 @@ use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use apiclient_net_stack::cert::crl_set::CrlSet;
-use apiclient_net_stack::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
-use apiclient_net_stack::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
 use apiclient_net_stack::cert::ev_root_ca_metadata::EvRootCaMetadata;
 use apiclient_net_stack::cert::internal::platform_trust_store::PlatformTrustStore;
 use apiclient_net_stack::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
 use apiclient_net_stack::cert::internal::trust_store_chrome::TrustStoreChrome;
+use apiclient_net_stack::cert::multi_log_ct_verifier::MultiLogCtVerifier;
 use apiclient_net_stack::cert::x509_util::default_parse_certificate_options;
+use apiclient_net_stack::components::certificate_transparency::ct_known_logs::get_log_list_timestamp;
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::pki::cert_errors::CertErrors;
 use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
+use apiclient_net_stack::services::cert_verifier::cert_verifier_service_factory::{
+    get_static_ct_log_list, update_ct_log_list,
+};
 use apiclient_net_stack::socket::ssl_client_socket_impl::{
     Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl, lookup_session,
     new_session_cache_key,
@@ -249,9 +252,12 @@ impl Clock for SystemClock {
 }
 
 /// The verifier a profile with the oracle's root added would have: the Chrome Root Store over a platform holding
-/// no local anchors, and `root` as an additional trust anchor. CT and the CRLSet are not configured
+/// no local anchors, `root` as an additional trust anchor, and CT over Chrome's built-in log list. The CRLSet is not
+/// configured
 /// (docs/net-stack-design.md §4 step 8).
 fn context(root: &[u8]) -> SslClientContext {
+    let (ct_logs, ct_policy_enforcer) =
+        update_ct_log_list(&get_static_ct_log_list(), get_log_list_timestamp());
     let mut errors = CertErrors::new();
     let anchor = ParsedCertificate::create(
         Arc::from(root),
@@ -266,8 +272,8 @@ fn context(root: &[u8]) -> SslClientContext {
         },
         cert_verifier: Rc::new(CertVerifyProcBuiltin::new(
             CrlSet::empty_crl_set_for_testing(),
-            Box::new(DoNothingCtVerifier),
-            Rc::new(DefaultCtPolicyEnforcer),
+            Box::new(MultiLogCtVerifier::new(&ct_logs)),
+            Rc::new(ct_policy_enforcer),
             create_ssl_system_trust_store_chrome_root(
                 TrustStoreChrome::new(),
                 PlatformTrustStore::empty(),

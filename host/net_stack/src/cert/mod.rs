@@ -1,11 +1,11 @@
 //! Chromium //net/cert at 155.0.8059.84: the certificate verifier Chrome runs over pki/, CertVerifyProcBuiltin,
 //! one module per Chromium file and named as it is (docs/net-stack-verify-design.md §3).
 //!
-//! Named residual. Not covered: the production pieces the verifier is given beside the Chrome Root Store, CT
-//! (MultiLogCTVerifier, ChromeCTPolicyEnforcer and the RequireCTDelegate, where DoNothingCTVerifier and
-//! DefaultCTPolicyEnforcer can stand) and the component CRLSet's parse. Next diff: design steps 6 and 7, each
-//! named at its own site. Absence shows as a chain from a known root without compliant SCTs, or one a
-//! component CRLSet revokes, verified where Chrome refuses it.
+//! CT's production pieces are MultiLogCTVerifier and components/certificate_transparency's ChromeCTPolicyEnforcer
+//! over Chrome's built-in log list (services/cert_verifier's update_ct_log_list).
+//!
+//! Named residual. Not covered: the component CRLSet's parse. Next diff: design step 7, named at its own site.
+//! Absence shows as a chain a component CRLSet revokes verified where Chrome refuses it.
 
 pub mod asn1_util;
 pub mod cert_status_flags;
@@ -24,16 +24,35 @@ pub mod chrome_root_store_inc;
 #[rustfmt::skip]
 pub mod chrome_root_store_test_data_inc;
 pub mod crl_set;
+pub mod ct_log_verifier;
+#[cfg(test)]
+mod ct_log_verifier_unittest;
+pub mod ct_log_verifier_util;
+pub mod ct_objects_extractor;
+#[cfg(test)]
+mod ct_objects_extractor_unittest;
 pub mod ct_policy_enforcer;
 pub mod ct_policy_status;
+pub mod ct_serialization;
+#[cfg(test)]
+mod ct_serialization_unittest;
 pub mod ct_verifier;
 pub mod do_nothing_ct_verifier;
 pub mod ev_root_ca_metadata;
 pub mod internal;
+pub mod merkle_audit_proof;
+pub mod merkle_consistency_proof;
+pub mod merkle_tree_leaf;
+#[cfg(test)]
+mod merkle_tree_leaf_unittest;
+pub mod multi_log_ct_verifier;
+#[cfg(test)]
+mod multi_log_ct_verifier_unittest;
 pub mod require_ct_delegate;
 pub mod sct_status_flags;
 pub mod signed_certificate_timestamp;
 pub mod signed_certificate_timestamp_and_status;
+pub mod signed_tree_head;
 pub mod time_conversions;
 pub mod x509_cert_types;
 pub mod x509_certificate;

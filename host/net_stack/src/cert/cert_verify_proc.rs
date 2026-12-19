@@ -71,7 +71,9 @@ pub struct InstanceParams {
     pub additional_untrusted_authorities: ParsedCertificateList,
     /// DER SubjectPublicKeyInfos to distrust.
     pub additional_distrusted_spkis: Vec<Vec<u8>>,
-    /// Decides whether CT is required for each verification; None when CT is not enabled.
+    /// Decides whether CT is required for each verification; None when CT is not enabled. The product leaves
+    /// it None: Chrome's ChromeRequireCTDelegate answers REQUIRED, as None does, without enterprise policy,
+    /// which the product has none of.
     pub require_ct_delegate: Option<Rc<dyn RequireCtDelegate>>,
 }
 

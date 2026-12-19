@@ -67,6 +67,12 @@ impl<'a> Cbs<'a> {
         Some(b.iter().fold(0, |v, &x| (v << 8) | u64::from(x)))
     }
 
+    /// CBS_get_u64: eight big-endian bytes.
+    pub fn get_u64(&mut self) -> Option<u64> {
+        let b = self.get_bytes(8)?;
+        Some(u64::from_be_bytes(b.try_into().expect("eight bytes")))
+    }
+
     fn get_length_prefixed(&mut self, prefix: usize) -> Option<Cbs<'a>> {
         let saved = *self;
         let child = self
