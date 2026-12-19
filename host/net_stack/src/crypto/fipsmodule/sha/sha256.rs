@@ -217,5 +217,10 @@ fn sha256_block_data_order(state: &mut [u32; 8], blocks: &[[u8; SHA256_CBLOCK]])
             return unsafe { asm::sha256_block_data_order_ssse3(state, blocks) };
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    if super::internal::sha256_hw_capable() {
+        // SAFETY: sha256_hw_capable checked the SHA-256 instructions, which Rust's `sha2` feature names.
+        return unsafe { super::asm::sha512_armv8::sha256_block_data_order_hw(state, blocks) };
+    }
     sha256_block_data_order_nohw(state, blocks);
 }

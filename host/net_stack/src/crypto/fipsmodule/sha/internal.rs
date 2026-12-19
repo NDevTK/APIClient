@@ -56,3 +56,21 @@ pub fn sha256_ssse3_capable() -> bool {
 pub fn sha512_avx_capable() -> bool {
     crypto_is_avx_capable() && crypto_is_intel_cpu()
 }
+
+/// sha1_hw_capable on aarch64: CRYPTO_is_ARMv8_SHA1_capable.
+#[cfg(target_arch = "aarch64")]
+pub fn sha1_hw_capable() -> bool {
+    crate::crypto::cpu_aarch64::crypto_is_armv8_sha1_capable()
+}
+
+/// sha256_hw_capable on aarch64: CRYPTO_is_ARMv8_SHA256_capable.
+#[cfg(target_arch = "aarch64")]
+pub fn sha256_hw_capable() -> bool {
+    crate::crypto::cpu_aarch64::crypto_is_armv8_sha256_capable()
+}
+
+/// sha512_hw_capable on aarch64: CRYPTO_is_ARMv8_SHA512_capable.
+#[cfg(target_arch = "aarch64")]
+pub fn sha512_hw_capable() -> bool {
+    crate::crypto::cpu_aarch64::crypto_is_armv8_sha512_capable()
+}

@@ -203,9 +203,11 @@ mod tests {
 
     #[test]
     fn hardware_paths_agree_with_nohw() {
+        #[cfg(target_arch = "aarch64")]
+        use super::asm::{sha1_armv8 as sha1_asm, sha512_armv8 as sha2_asm};
         #[cfg(target_arch = "x86_64")]
         use super::asm::{sha1_x86_64 as sha1_asm, sha512_x86_64 as sha2_asm};
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         use super::internal::*;
         use super::sha1::sha1_block_data_order_nohw;
         use super::sha256::sha256_block_data_order_nohw;
@@ -258,12 +260,24 @@ mod tests {
             sha512_avx_capable(),
             sha2_asm::sha512_block_data_order_avx,
         )];
-        #[cfg(not(target_arch = "x86_64"))]
-        let sha1_paths: &[Entry<u32, 5, 64>] = &[];
-        #[cfg(not(target_arch = "x86_64"))]
-        let sha256_paths: &[Entry<u32, 8, 64>] = &[];
-        #[cfg(not(target_arch = "x86_64"))]
-        let sha512_paths: &[Entry<u64, 8, 128>] = &[];
+        #[cfg(target_arch = "aarch64")]
+        let sha1_paths: &[Entry<u32, 5, 64>] = &[(
+            "sha1 hw",
+            sha1_hw_capable(),
+            sha1_asm::sha1_block_data_order_hw,
+        )];
+        #[cfg(target_arch = "aarch64")]
+        let sha256_paths: &[Entry<u32, 8, 64>] = &[(
+            "sha256 hw",
+            sha256_hw_capable(),
+            sha2_asm::sha256_block_data_order_hw,
+        )];
+        #[cfg(target_arch = "aarch64")]
+        let sha512_paths: &[Entry<u64, 8, 128>] = &[(
+            "sha512 hw",
+            sha512_hw_capable(),
+            sha2_asm::sha512_block_data_order_hw,
+        )];
 
         let s1: [u32; 5] = core::array::from_fn(|i| 0x9e3779b9u32.wrapping_mul(i as u32 + 1));
         let s256: [u32; 8] = core::array::from_fn(|i| 0x7f4a7c15u32.wrapping_mul(i as u32 + 3));

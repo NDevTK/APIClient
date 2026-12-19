@@ -329,5 +329,10 @@ fn sha512_block_data_order(state: &mut [u64; 8], blocks: &[[u8; SHA512_CBLOCK]])
         // SAFETY: sha512_avx_capable checked AVX.
         return unsafe { super::asm::sha512_x86_64::sha512_block_data_order_avx(state, blocks) };
     }
+    #[cfg(target_arch = "aarch64")]
+    if super::internal::sha512_hw_capable() {
+        // SAFETY: sha512_hw_capable checked the SHA-512 instructions, which Rust's `sha3` feature names.
+        return unsafe { super::asm::sha512_armv8::sha512_block_data_order_hw(state, blocks) };
+    }
     sha512_block_data_order_nohw(state, blocks);
 }
