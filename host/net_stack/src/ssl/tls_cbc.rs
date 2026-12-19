@@ -5,13 +5,13 @@
 
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
-use subtle::ConstantTimeEq;
 
 use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::hmac::HmacCtx;
 use crate::crypto::fipsmodule::sha::sha1::{
     SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state,
 };
+use crate::crypto::mem::crypto_memcmp;
 
 /// AES's block length.
 const AES_BLOCK_SIZE: usize = 16;
@@ -352,7 +352,7 @@ impl TlsCbcSha1 {
             return Err(BadDecrypt);
         };
         let record_mac = copy_mac(SHA_DIGEST_LENGTH, trailer, trailer_minus_padding);
-        let good = (bool::from(record_mac.ct_eq(&mac)) as usize).wrapping_neg() & padding_ok;
+        let good = ct_eq(crypto_memcmp(&record_mac, &mac) as usize, 0) & padding_ok;
         if barrier(good) == 0 {
             return Err(BadDecrypt);
         }

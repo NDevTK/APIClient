@@ -2,8 +2,6 @@
 //! server's extensions are checked against, and the parsers of the extensions a server returns (RFC 8446 §4.2
 //! Extensions) in its ServerHello or EncryptedExtensions.
 
-use subtle::ConstantTimeEq;
-
 use super::bytestring::Cbs;
 use super::client_hello::ext;
 use super::handshake::SslHandshake;
@@ -363,7 +361,7 @@ fn parse_serverhello(
                 &s3.previous_server_finished,
             ]
             .concat();
-            if !bool::from(renegotiated.data().ct_eq(&expected)) {
+            if !renegotiated.mem_equal(&expected) {
                 return Err(SslError::alert(
                     Reason::RENEGOTIATION_MISMATCH,
                     SSL_AD_HANDSHAKE_FAILURE,

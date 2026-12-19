@@ -3,7 +3,8 @@
 //! certificate carries it; a node is HASH(0x01 || left || right) and a leaf HASH(0x00 || entry) (RFC 9162 §2.1.1).
 
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
+
+use crate::crypto::mem::crypto_memcmp;
 
 pub const SHA256_DIGEST_LENGTH: usize = 32;
 
@@ -183,7 +184,7 @@ fn evaluate_merkle_subtree_consistency_proof(
     if t != 0 {
         return None;
     }
-    if !bool::from(computed_node_hash.ct_eq(node_hash)) {
+    if crypto_memcmp(&computed_node_hash, node_hash) != 0 {
         return None;
     }
     Some(computed_root_hash)

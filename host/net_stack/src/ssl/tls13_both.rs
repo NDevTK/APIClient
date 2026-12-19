@@ -2,8 +2,6 @@
 //! the server's Certificate (RFC 8446 §4.4.2, or RFC 8879's CompressedCertificate), its CertificateVerify
 //! (§4.4.3), the Finished messages (§4.4.4), and the client's own empty Certificate.
 
-use subtle::ConstantTimeEq;
-
 use super::bytestring::{Cbb, CbbBody, Cbs};
 use super::client_hello::ext;
 use super::extensions::ssl_is_sct_list_valid;
@@ -290,7 +288,7 @@ pub fn tls13_process_finished(hs: &SslHandshake, msg: &SslMessage) -> Result<(),
         &hs.server_handshake_secret,
         &hs.transcript.get_hash(),
     );
-    let ok = msg.body().len() == expected.len() && bool::from(msg.body().ct_eq(&expected));
+    let ok = Cbs::new(msg.body()).mem_equal(&expected);
     if !ok {
         return Err(SslError::alert(
             Reason::DIGEST_CHECK_FAILED,

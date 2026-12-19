@@ -84,7 +84,6 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2",
- "subtle",
  "url",
  "x25519-dalek",
  "yoke",

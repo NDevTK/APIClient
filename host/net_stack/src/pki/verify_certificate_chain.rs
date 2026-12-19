@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 use super::cert_error_params::create_cert_error_params_2_der;
 use super::cert_errors::{CertErrors, CertPathErrors, Severity};
@@ -37,6 +36,7 @@ use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
 };
+use crate::crypto::mem::crypto_memcmp;
 use crate::ssl::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult, Cbs,
@@ -774,7 +774,7 @@ fn verify_mtc(
         ));
     }
     if let Some(trusted_subtree_hash) = trusted_subtree_hash {
-        return if bool::from(expected_subtree_hash.ct_eq(trusted_subtree_hash)) {
+        return if crypto_memcmp(&expected_subtree_hash, trusted_subtree_hash) == 0 {
             VerifyMtcResult::Success
         } else {
             VerifyMtcResult::Failed

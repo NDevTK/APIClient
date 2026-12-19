@@ -9,7 +9,6 @@
 //! resumption, as Chrome's SSL_CTX_set_reverify_on_resume asks.
 
 use sha2::Digest as _;
-use subtle::ConstantTimeEq;
 
 use super::bytestring::{Cbb, Cbs};
 use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};
@@ -705,7 +704,7 @@ fn do_read_server_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<
     ssl_check_message_type(&msg, SSL3_MT_FINISHED)?;
     let expected = tls12_finished_mac(hs, &hs.handshake_session().secret, true);
     hs.transcript.update(&msg.raw);
-    if !bool::from(msg.body().ct_eq(&expected)) {
+    if !Cbs::new(msg.body()).mem_equal(&expected) {
         return Err(SslError::alert(
             Reason::DIGEST_CHECK_FAILED,
             SSL_AD_DECRYPT_ERROR,
