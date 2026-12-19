@@ -3892,7 +3892,6 @@ typedef struct JSFlowMark JSFlowMark;
    this timeline marked at an earlier epoch is a candidate again, since what it reaches is a function of the state
    that code wrote; one taken at this epoch is not, so one boundary hands each body over once. */
 JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch);
-JS_EXTERN void     JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, int64_t epoch);
 JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
@@ -3928,8 +3927,7 @@ typedef struct {
     uint64_t abandoned;        /* walks freed before they ended */
     uint64_t open;             /* walks begun and neither ended nor freed: a gauge, so `walks` is the sum of
                                   `open`, `abandoned` and the walks that ended */
-    uint64_t restarts;         /* walks begun again because the world they read ran (JS_OrphanWalkRestart) */
-    uint64_t reached;          /* objects the walks' reaches of the running world marked, restarts included */
+    uint64_t reached;          /* objects the walks' reaches of the running world marked */
     uint64_t nest_read;        /* constant-pool entries read under a reached enclosing closure that ran */
     uint64_t nest_takes;       /* takes that handed over a body through its enclosing closure (`nest` >= 0) */
 } JSOrphanWalkCost;

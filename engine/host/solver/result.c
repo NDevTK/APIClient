@@ -2584,7 +2584,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 enclosing closures that ran, and the takes that handed a body over through one
                                 (JS_OrphanNestClosure), a subset of `_orphanAskTook`. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
-                             "\"_orphanWalkRestarts\":%llu,\"_orphanWalkReached\":%llu,"
+                             "\"_orphanWalkReached\":%llu,"
                              "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
@@ -2659,7 +2659,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.full_candidates,
                      (unsigned long long)orphanWalk.visible,
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
-                     (unsigned long long)orphanWalk.restarts, (unsigned long long)orphanWalk.reached,
+                     (unsigned long long)orphanWalk.reached,
                      (unsigned long long)orphanWalk.nest_read, (unsigned long long)orphanWalk.nest_takes,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,

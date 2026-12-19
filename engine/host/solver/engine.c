@@ -9479,12 +9479,9 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
 static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     uint32_t gen = JS_OrphanGen(JS_GetRuntime(ctx));
 
-    if (!g_sess_forking) {
-        DCHECK(f->orphan_walk == NULL, "a member of a non-forking session rests inside an orphan take");
-        return 0;
-    }
-    /* A take this flow rests inside continues: it is one ask, whatever the flow ran since its last stint. */
-    if (f->orphan_walk) return engine_orphan_take(ctx, f);
+    DCHECK(f->orphan_walk == NULL, "the seed rung was reached by a flow resting inside an orphan take — flow_step "
+                                   "resumes the take before any rung (engine_orphan_take_resume)");
+    if (!g_sess_forking) return 0;
 
     /* A flow ran out of work and asked whether the page shipped code it never ran: counted here, before the memo,
        because a flow that reaches the memo has asked, and counting past it would make this a fact about the memo.
@@ -9519,7 +9516,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
 }
 
 /* Whether this flow's orphan take is parked between two stints (engine_orphan_take): the seed rung's work in
-   progress at this boundary, which only that rung resumes. */
+   progress at this boundary, which flow_step resumes before any rung (engine_orphan_take_resume). */
 static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != NULL; }
 
 /* The walk of an orphan take, the reach of the flow's world in stints of REST_UNIT_ORPHAN_ENTRIES objects
@@ -9532,8 +9529,9 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    offers the host its turn and spends the open slice (`g_slice_walk`), so the take rests at the quantum keeping
    the reach it has marked so far, and ends when the reach does.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
-   flow's reference keeps alive, so the candidate set is a function of the path. A flow that ran between two stints
-   moved its coordinate and may have changed what it reaches, so the take begins again over a new reach. */
+   flow's reference keeps alive, so the candidate set is a function of the path. The reach holds what it marked
+   across rests, so nothing of the flow runs between two stints: its world is the one the take began over, as it
+   is when the take holds the thread to its end. */
 static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
@@ -9541,11 +9539,10 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
     int took;
 
     DCHECK(flow_running() == f && f->orphan_walk != NULL, "an orphan take's stint ran outside its flow");
-    if (engine_clock_coord() != f->orphan_walk_coord) {
-        JS_OrphanWalkRestart(ctx, f->orphan_walk, engine_world_reach(ctx, f), f->page_epoch);
-        f->orphan_walk_gen = JS_OrphanGen(JS_GetRuntime(ctx));
-        f->orphan_walk_coord = engine_clock_coord();
-    }
+    DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
+            "the flow's path coordinate moved from %lld to %lld while its orphan take rested — flow_step resumes a "
+            "resting take before any rung, so a rung ran on the world the take's reach holds marks in",
+            (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
     for (;;) {
         uint64_t read = 0;
         ThreadWorkSpan span;
@@ -9560,7 +9557,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         thread_work_analysis_end(&search);
         DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
                 "an orphan take's stint moved its flow's path coordinate from %lld to %lld — the stint runs in an "
-                "analysis span, and the take's restart test reads the coordinate as the world's having run",
+                "analysis span, which retires nothing on the flow's clock",
                 (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
         if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
@@ -9583,6 +9580,15 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         t.fn = fn;
     }
     return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
+}
+
+/* Continues the orphan take `f` rests inside: the ask its seed rung made, answered as engine_orphan_take answers.
+   Every precondition of the take's start still holds, since nothing of the flow ran since its last stint. */
+static int engine_orphan_take_resume(JSContext *ctx, Flow *f) {
+    DCHECK(g_sess_forking && f->cur_agent == 0 && f->act_walk == NULL && flow_frame(f) == NULL,
+           "an orphan take rests in a flow that is not at the seed rung's boundary — another agent is selected, a "
+           "listener act walk rests beside it, or a frame stands");
+    return engine_orphan_take(ctx, f);
 }
 
 /* The product's name of a drive of the body whose locator is `hash` (solver/novelty.h's NOVELTY_DRIVE). */
@@ -9788,6 +9794,17 @@ static StepUnit engine_orphan_unit(int r) {
     }
     DFAIL("the orphan step reported an outcome it does not have");
     return STEP_UNIT_NONE;
+}
+
+/* Names the step the seed rung's ask `r` (nonzero, engine_orphan_seed or engine_orphan_take_resume) ended, and stands
+   the seeder. A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
+   seeder stands at the seed rung's act whatever the take answered: whether it seeds, routes or retires reads the
+   record and the product other runs wrote, so a replay meeting its recorded seed (routed) stands where the seed did.
+   A replay that claimed its body is the drive, which the mint stood at its body before its seeder stood at the act,
+   so its path holds no act stand. */
+static void engine_orphan_seed_stand(Flow *f, int r) {
+    g_step_unit = engine_orphan_unit(r);
+    if (r != ORPHAN_STEP_CLAIMED) engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
 }
 
 /* The act of scrolling the target `loc` names into view, malloc'd: what a PoC states and the key its question is
@@ -10617,8 +10634,7 @@ static StepUnit engine_listener_act_resume(JSContext *ctx, Flow *f) {
  * They are not behind the orphan gate (engine_outstanding_runs_page_code), whose claim is a seed's, that nothing
  * called its body: an act claims nothing about other callers, and the boundary it is asked at is a function of the
  * path (replies land at their due points on the flow's own reply clock), so a replay asks it where the recording
- * did. Not while a take is parked between two stints of its walk, which only the seed rung resumes. Returns the
- * step unit of the act asked, or STEP_UNIT_NONE when none was due. */
+ * did. Returns the step unit of the act asked, or STEP_UNIT_NONE when none was due. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     StepUnit unit = STEP_UNIT_NONE;
     JSContext *doc;
@@ -10627,11 +10643,13 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
 
     /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
        no Document to ask a navigable of. */
-    DCHECK(f->act_walk == NULL || (g_sess_forking && !engine_orphan_take_parked(f) && engine_act_realm(ctx)),
+    DCHECK(f->act_walk == NULL || (g_sess_forking && engine_act_realm(ctx)),
            "a listener act walk ended at a boundary whose acts are not offered — its walk began under these gates "
            "and nothing ran on the flow since");
     if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
-    if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
+    DCHECK(!engine_orphan_take_parked(f), "a flow resting inside an orphan take reached the boundary's acts — "
+                                          "flow_step resumes the take before any rung");
+    if (!g_sess_forking) return STEP_UNIT_NONE;
     if ((unit = engine_replayed_act(ctx, f)) != STEP_UNIT_NONE) return unit;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
@@ -13600,6 +13618,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     DCHECK(flow_running() == f,
            "a flow's next unit was read while another flow was switched in — the runtime's parks and the applied "
            "delta it reads would be that flow's");
+    /* A resting orphan take is the next unit whatever the rungs would answer (flow_step resumes it first), and its
+       seed rung is below run-a-task. */
+    if (engine_orphan_take_parked(f)) {
+        nu.due = HOOK_UNDECIDED;
+        return nu;
+    }
     if (entry ? f->n_agents > 1 && (f->cur_agent != 0 || flow_agent_next(ctx, f) != 0) : f->cur_agent != 0) {
         DCHECK(entry, "a continued pass of the window agent's step found another agent selected — only the entry "
                       "selects one");
@@ -13922,6 +13946,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
         StepUnit unit = engine_listener_act_resume(ctx, f);
 
         if (unit != STEP_UNIT_NONE) { g_step_unit = unit; return 0; }
+    }
+    /* An orphan take this flow rests inside goes on next, before an answer lands or a rung runs: the take moves no
+       coordinate, and its reach holds marks in the world it began over, so a rung between two stints would change
+       that world under the marks and make the take's answer depend on where it rested. One that ends empty was the
+       seed rung's ask at this boundary, so the step's ladder skips the seed (`orphan_take_ended`). */
+    bool orphan_take_ended = false;
+    if (engine_orphan_take_parked(f)) {
+        int resumed = engine_orphan_take_resume(ctx, f);
+
+        if (resumed != 0) { engine_orphan_seed_stand(f, resumed); return 0; }
+        orphan_take_ended = true;
     }
     /* The answers whose due points this flow's path has reached arrive first, in due order. */
     if (!act_walk_resumed) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
@@ -14594,15 +14629,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
             else if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
             /* The seed, behind the gate's answer: the act rungs between answered none having only read. */
-            else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
-                g_step_unit = engine_orphan_unit(orphan_step);
-                /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
-                   seeder stands at the seed rung's act whatever the take answered: whether it seeds, routes or
-                   retires reads the record and the product other runs wrote, so a replay meeting its recorded seed
-                   (routed) stands where the seed did. A replay that claimed its body is the drive, which the mint
-                   stood at its body before its seeder stood at the act, so its path holds no act stand. */
-                if (orphan_step != ORPHAN_STEP_CLAIMED)
-                    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
+            else if (gate == GATE_NONE && !orphan_take_ended && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
+                engine_orphan_seed_stand(f, orphan_step);
                 return 0; }
             /* An answer this pass's own work made due: the act and orphan rungs above retire work on the open step,
                so the reply clock can pass a due point after the landing at the pass's start. The answer arrives at

@@ -541,7 +541,6 @@ struct JSRuntime {
     uint64_t orphan_walk_entries;
     uint64_t orphan_walk_visible;   /* …of which the running timeline can see (JSOrphanWalkCost's `visible`) */
     uint64_t orphan_walks_abandoned; /* …freed before they ended (JSOrphanWalkCost's `abandoned`) */
-    uint64_t orphan_walk_restarts;  /* …begun again over a world that ran (JSOrphanWalkCost's `restarts`) */
     uint64_t orphan_walk_reached;   /* objects their reaches marked (JSOrphanWalkCost's `reached`) */
     uint64_t orphan_walk_nest_read; /* constant-pool entries read under an enclosing closure (`nest_read`) */
     uint64_t orphan_nest_takes;     /* takes handed over through an enclosing closure (`nest_takes`) */
@@ -92796,7 +92795,6 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.open = rt->orphan_walks_open;
     c.walks_full = rt->orphan_walks_full;
     c.full_candidates = rt->orphan_walk_full_candidates;
-    c.restarts = rt->orphan_walk_restarts;
     c.reached = rt->orphan_walk_reached;
     c.nest_read = rt->orphan_walk_nest_read;
     c.nest_takes = rt->orphan_nest_takes;
@@ -93122,18 +93120,6 @@ static void orphan_walk_clear(JSRuntime *rt, JSOrphanWalk *w)
     w->takes_n = 0;
     JS_FlowMarkFree(w->reach);
     w->reach = NULL;
-}
-
-void JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, int64_t epoch)
-{
-    JSRuntime *rt = ctx->rt;
-
-    DCHECK(w != NULL && !w->ended && epoch >= w->epoch && epoch < INT64_MAX,
-           "an orphan take was restarted that had ended or never began, or at an epoch below its own");
-    w->epoch = epoch;
-    orphan_walk_clear(rt, w);
-    orphan_walk_read_flow(rt, w, reach);
-    rt->orphan_walk_restarts++;
 }
 
 void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
