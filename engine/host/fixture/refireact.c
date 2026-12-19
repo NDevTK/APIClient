@@ -1,4 +1,65 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "fixture/refireact.h"
+
+/* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
+   solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation and, after
+   it, the person's click among its `A` entries (-1 before it is read). */
+static int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
+
+/* The re-fire-of-recorded-acts document's host act, asked at rest once its search fired in `js`: the recipe's `A`
+   entries read, and one re-fire under a session marker. */
+static void fixture_ask_refireact(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL, *rec, *at;
+    size_t span;
+    Recipe *r;
+
+    if (g_rfa_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    /* The finding's own recipe: its record's, not another finding's that the result states first. */
+    rec = s_record(js, "innerHTML", hs, &span);
+    at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
+    text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
+    r = text ? recipe_read(text, len, &why) : NULL;
+    /* The two acts in order among the path's others: the tool's close requests are offered beside them. */
+    g_rfa_acts = 0;
+    for (int i = 0, act = -1; r && i < r->nact; i++)
+        if (act < 0 && !strcmp(r->act[i].by, "tool") && !strcmp(r->act[i].kind, "activation")) act = i;
+        else if (act >= 0 && !strcmp(r->act[i].by, "person") && !strcmp(r->act[i].kind, "click") &&
+                 !strcmp(r->act[i].target, "parse#4"))
+            g_rfa_acts = 1;
+    recipe_free(r);
+    free(text);
+    g_rfa_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refireact_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (!g_rfa_relayed) {
+        const char *why = engine_person_act_relayed(TF_REFIREACT_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_rfa_relayed = 1;
+    }
+    if (g_rfa_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireact(rj);
+        free(rj);
+    }
+}
+
+/* Its exploring session re-executes a person's presented world. */
+static void person_world_begin(void) {
+    if (tf_exploring()) engine_replays_person();
+}
 
 /* The rows of the `refireact` document (fixture/refireact.h): the finding fires after the tool's activation and the
    person's relayed click, its recipe states both as `A` entries, and a re-fire of it, in this instance and in a
@@ -38,3 +99,4 @@ static void probes_refireact(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireact);
+TF_HOST(refireact, .doc = "refireact", .begin = person_world_begin, .consult = refireact_consult);

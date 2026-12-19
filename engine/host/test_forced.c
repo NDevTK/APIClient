@@ -211,6 +211,7 @@
 #include <unistd.h>
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
 
 /* A FIXTURE UNIT: a selftest, a step of main, or one document's probe rows — called once and kept out of line.
    Inlined into their single caller they made main and probes_eval each one body holding every unit's
@@ -1599,9 +1600,6 @@ static int tf_replytwice_holds(const char *line) {
    created it. Absence shows as: a record of a forced child document's request stating `observed`. */
 #define TF_REPLY_HOW   REPLY_HOW_TOKEN_SENT
 #define TF_REPLY_REACH PENDING_PROVENANCE_OBSERVED
-/* The grants each answer's sends relied on: two lines, so the grants text's join and order cross every seam an
-   `R` recipe entry and a park's 'R' record carry it through. */
-#define TF_REPLY_GRANTS "https://cdn.x.test actor=tool method=GET\nhttps://x.test actor=tool method=GET"
 
 /* Writes the owed answer once it is due, whether or not the pair is on this payment's bill: a zone writes
    what it owes. */
@@ -2219,9 +2217,8 @@ static const char *tf_sale_big_act(const char *urls) {
     return engine_pending_fetches();
 }
 
-/* The result document flattened for a fixture's string reads: an instrument's copy, not the engine's composition,
-   which stays in pages. NULL when the composition at rest was refused. */
-static char *tf_result_text(JSContext *ctx) {
+/* An instrument's copy of the result document, not the engine's composition, which stays in pages. */
+char *tf_result_text(JSContext *ctx) {
     JsonBuf d = { 0 };
 
     result_json_at_rest(&d, ctx, NULL, RESULT_WHOLE);
@@ -4469,6 +4466,40 @@ TF_UNIT const char *tf_doc_named(const char *name) {
         if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].src;
     CHECK_FAILF("`--doc %s` names no document of this fixture; `--list-docs` prints the members", name);
     return NULL;
+}
+
+/* The registered documents' host hooks (TF_HOST), and the ones this run's document registered, or NULL. */
+static const TfHost **g_tf_hosts;
+static size_t g_tf_hosts_n, g_tf_hosts_cap;
+static const TfHost *g_tf_host;
+
+void tf_host_register(const TfHost *h) {
+    DCHECK(h != NULL && h->doc != NULL, "a document's host hooks were registered without the document they serve");
+    for (size_t i = 0; i < g_tf_hosts_n; i++)
+        CHECKF(strcmp(g_tf_hosts[i]->doc, h->doc), "two TF_HOST registrations serve the document `%s`", h->doc);
+    if (g_tf_hosts_n == g_tf_hosts_cap) {
+        g_tf_hosts_cap = g_tf_hosts_cap ? g_tf_hosts_cap * 2 : 32;
+        g_tf_hosts = realloc(g_tf_hosts, g_tf_hosts_cap * sizeof *g_tf_hosts);
+        CHECK(g_tf_hosts != NULL, "test_forced: OOM registering a document's host hooks");
+    }
+    g_tf_hosts[g_tf_hosts_n++] = h;
+}
+
+/* Selects the hooks of the member named `name` (NULL for a document a flag selects, which registers none), and
+   refuses a registration that names no member. */
+static void tf_host_select(const char *name) {
+    for (size_t i = 0; i < g_tf_hosts_n; i++) {
+        (void)tf_doc_named(g_tf_hosts[i]->doc);
+        if (name && !strcmp(g_tf_hosts[i]->doc, name)) g_tf_host = g_tf_hosts[i];
+    }
+}
+
+static void tf_host_begin(void) {
+    if (g_tf_host && g_tf_host->begin) g_tf_host->begin();
+}
+
+static void tf_host_consult(JSContext *ctx) {
+    if (g_tf_host && g_tf_host->consult) g_tf_host->consult(ctx);
 }
 
 /* The opener policy the member named `name` is served with, or §7.1.3's initial value for no member. */
@@ -14251,6 +14282,8 @@ static int probe_gate_at(const Probe *t, int n, const char *gate, unsigned char 
    streamed report reads them from INSIDE the run. */
 static int g_sess = SESS_EXPLORE;
 
+int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
+
 /* The zone's sends of HTML_COLD's `/api/cold/inflight`, whose replies land after the park moment: the park
    session holds each line it is shown and keeps what it still holds at its end beside the store (`<path>.zone`),
    the whole run answers what it holds once its moment is latched, and a resume answers each await from what the
@@ -16335,252 +16368,6 @@ TF_UNIT void probes_modpreload(const char *js, Probe *tab, int *n) {
 }
 #undef RQ_CLICK
 
-/* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
-   the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */
-int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
-int g_rf_canon = -1;
-
-/* The octets of the `recipe` hex string that follows the first `"recipe":"` in `js`, malloc'd with `*n`; NULL for
-   none. */
-static char *rf_recipe_of(const char *js, size_t *n) {
-    const char *at = strstr(js, "\"recipe\":\""), *end;
-    char *out;
-
-    if (!at) return NULL;
-    at += sizeof "\"recipe\":\"" - 1;
-    end = strchr(at, '"');
-    CHECK(end && (end - at) % 2 == 0, "a finding's recipe is not whole octets of hex");
-    *n = (size_t)(end - at) / 2;
-    out = malloc(*n + 1);
-    CHECK(out, "the fixture could not hold a finding's recipe");
-    for (size_t i = 0; i < *n; i++) {
-        unsigned v;
-
-        CHECK(sscanf(at + 2 * i, "%2x", &v) == 1, "a finding's recipe is not hex");
-        out[i] = (char)v;
-    }
-    out[*n] = 0;
-    return out;
-}
-
-/* Whether the recipe in `js` reads back and re-writes to its own bytes, its digest is the one the finding states,
-   and it holds the witness as a slot rather than the analysis marker. */
-static int rf_recipe_canonical(const char *js) {
-    size_t n, m;
-    char *text = rf_recipe_of(js, &n), *again, digest[65], stated[80];
-    const char *why = NULL, *d = strstr(js, "\"recipeDigest\":\"");
-    Recipe *r;
-    int ok;
-
-    if (!text || !d) { free(text); return 0; }
-    r = recipe_read(text, n, &why);
-    if (!r) { free(text); return 0; }
-    again = recipe_write(r, &m);
-    recipe_digest_hex(text, n, digest);
-    snprintf(stated, sizeof stated, "\"recipeDigest\":\"%s\"", digest);
-    ok = m == n && !memcmp(again, text, n) && !strncmp(d, stated, strlen(stated)) &&
-         !memmem(text, n, TF_WITNESS_MARKER, sizeof TF_WITNESS_MARKER - 1) && memmem(text, n, "@w", 2);
-    recipe_free(r);
-    free(again);
-    free(text);
-    return ok;
-}
-
-/* Whether the person's resize was relayed to the exploring session of the `personresize` document. */
-int g_prz_relayed;
-
-/* Whether the person's navigation away was relayed to the exploring session of the `personleave` document. */
-int g_plv_relayed;
-
-/* Whether the person's back button was relayed to the exploring session of the `persontraverse` document. */
-int g_pt_relayed;
-
-/* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
-   solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation and, after
-   it, the person's click among its `A` entries (-1 before it is read). */
-int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
-
-/* The re-fire-of-recorded-acts document's host act, asked at rest once its search fired in `js`: the recipe's `A`
-   entries read, and one re-fire under a session marker. */
-static void fixture_ask_refireact(const char *js) {
-    char hs[1024] = "";
-    size_t len;
-    char *text;
-    const char *why = NULL, *rec, *at;
-    size_t span;
-    Recipe *r;
-
-    if (g_rfa_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    /* The finding's own recipe: its record's, not another finding's that the result states first. */
-    rec = s_record(js, "innerHTML", hs, &span);
-    at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
-    text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
-    r = text ? recipe_read(text, len, &why) : NULL;
-    /* The two acts in order among the path's others: the tool's close requests are offered beside them. */
-    g_rfa_acts = 0;
-    for (int i = 0, act = -1; r && i < r->nact; i++)
-        if (act < 0 && !strcmp(r->act[i].by, "tool") && !strcmp(r->act[i].kind, "activation")) act = i;
-        else if (act >= 0 && !strcmp(r->act[i].by, "person") && !strcmp(r->act[i].kind, "click") &&
-                 !strcmp(r->act[i].target, "parse#4"))
-            g_rfa_acts = 1;
-    recipe_free(r);
-    free(text);
-    g_rfa_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-of-an-open document's ask (fixture_ask_refireopen): solve_refire's answer (-1 before the ask), and
-   whether the finding's recipe holds the attacker's open as its one `A` entry (-1 before it is read). */
-int g_rfo_a = -1, g_rfo_open = -1;
-
-/* The re-fire-of-an-open document's host act, asked at rest once its search fired in `js`: the recipe's `A` entries
-   read, and one re-fire under a session marker. */
-static void fixture_ask_refireopen(const char *js) {
-    char hs[1024] = "";
-    size_t len;
-    char *text;
-    const char *why = NULL, *rec, *at;
-    size_t span;
-    Recipe *r;
-
-    if (g_rfo_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    /* The finding's own recipe: its record's, not another finding's that the result states first. */
-    rec = s_record(js, "innerHTML", hs, &span);
-    at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
-    text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
-    r = text ? recipe_read(text, len, &why) : NULL;
-    g_rfo_open = r && r->nact == 1 && !strcmp(r->act[0].by, "attacker") && !strcmp(r->act[0].kind, "open");
-    recipe_free(r);
-    free(text);
-    g_rfo_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-under-a-drive document's ask (fixture_ask_refiredrive): solve_refire's answer, -1 before the ask, and
-   how many `O` entries the finding's recipe read back with, -1 before it is read. */
-int g_rd_a = -1, g_rd_drives = -1;
-
-/* The re-fire-under-a-drive document's host act, asked at rest once its search fired in `js`: the recipe's `O`
-   entries counted, and one re-fire under a session marker. */
-static void fixture_ask_refiredrive(const char *js) {
-    char hs[1024] = "";
-    size_t len;
-    char *text;
-    const char *why = NULL;
-    Recipe *r;
-
-    if (g_rd_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    text = rf_recipe_of(js, &len);
-    r = text ? recipe_read(text, len, &why) : NULL;
-    g_rd_drives = r ? r->ndrive : 0;
-    recipe_free(r);
-    free(text);
-    g_rd_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-past-an-XHR document's ask (fixture_ask_refirexhr): solve_refire's answer, -1 before the ask, and
-   how many `R` entries of the finding's recipe name the send's address, -1 before it is read. */
-int g_rx_a = -1, g_rx_replies = -1;
-
-/* The re-fire-past-an-XHR document's host act, asked at rest once its search fired in `js`: the recipe's `R`
-   entries for the send's address counted, and one re-fire under a session marker. */
-static void fixture_ask_refirexhr(const char *js) {
-    char hs[1024] = "";
-    size_t len;
-    char *text;
-    const char *why = NULL;
-    Recipe *r;
-
-    if (g_rx_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    text = rf_recipe_of(js, &len);
-    r = text ? recipe_read(text, len, &why) : NULL;
-    g_rx_replies = 0;
-    for (int i = 0; r && i < r->nreply; i++)
-        g_rx_replies += !strcmp(r->reply[i].url, "https://x.test/data/jsonrest-x.json") &&
-                        !strcmp(r->reply[i].method, "GET") && !strcmp(r->reply[i].grants, TF_REPLY_GRANTS);
-    recipe_free(r);
-    free(text);
-    g_rx_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-past-a-frame document's ask (fixture_ask_refireframe): solve_refire's answer, -1 before the ask, and
-   how many `R` entries of the finding's recipe name the frame's document load, -1 before it is read. */
-int g_rff_a = -1, g_rff_replies = -1;
-
-/* The re-fire-past-a-frame document's host act, asked at rest once its search fired in `js`: the recipe's `R`
-   entries for the frame's `navigate` request counted, and one re-fire under a session marker. */
-static void fixture_ask_refireframe(const char *js) {
-    char hs[1024] = "";
-    size_t len;
-    char *text;
-    const char *why = NULL;
-    Recipe *r;
-
-    if (g_rff_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    text = rf_recipe_of(js, &len);
-    r = text ? recipe_read(text, len, &why) : NULL;
-    g_rff_replies = 0;
-    for (int i = 0; r && i < r->nreply; i++)
-        g_rff_replies += !strcmp(r->reply[i].url, "https://x.test/rfframe.html") &&
-                         !strcmp(r->reply[i].mode, "navigate") && r->reply[i].status == 200 &&
-                         !strcmp(r->reply[i].grants, TF_REPLY_GRANTS);
-    recipe_free(r);
-    free(text);
-    g_rff_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-of-a-click-then-message document's ask (fixture_ask_refireclickmsg): solve_refire's answer, -1 before
-   the ask. */
-int g_rc_a = -1;
-
-/* The re-fire-of-a-click-then-message document's host act, asked at rest once its message search fired in `js`:
-   one re-fire under a session marker. */
-static void fixture_ask_refireclickmsg(const char *js) {
-    char ms[1024] = "";
-
-    if (g_rc_a >= 0 || s_stage_prefix(js, "innerHTML", "message.data", ms, sizeof ms) != S_FIRED) return;
-    g_rc_a = solve_refire(ms, "innerHTML", TF_REFIRE_A);
-}
-
-/* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */
-int g_rr_a = -1;
-
-/* The re-fire-of-a-request document's host act, asked at rest once its request search fired in `js`: one re-fire
-   under a session marker. */
-static void fixture_ask_refirereq(const char *js) {
-    char hs[1024] = "";
-
-    if (g_rr_a >= 0 || !s_rooted_source(js, "request", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "request", hs) != S_FIRED)
-        return;
-    g_rr_a = solve_refire(hs, "request", TF_REFIRE_A);
-}
-
-/* The re-fire document's host act, asked at rest once its search fired in `js` (the result document), as live
-   verify asks one: the two session markers, the filtered one, and three that must be refused. */
-static void fixture_ask_refire(const char *js) {
-    char hs[1024] = "";
-
-    if (g_rf_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
-        s_stage(js, "innerHTML", hs) != S_FIRED)
-        return;
-    g_rf_canon = rf_recipe_canonical(js);
-    g_rf_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-    g_rf_b = solve_refire(hs, "innerHTML", TF_REFIRE_B);
-    g_rf_filtered = solve_refire(hs, "innerHTML", TF_REFIRE_FILTERED);
-    g_rf_again = solve_refire(hs, "innerHTML", TF_REFIRE_A);
-    g_rf_analysis = solve_refire(hs, "innerHTML", TF_WITNESS_MARKER);
-    g_rf_unknown = solve_refire("{invented}", "innerHTML", TF_REFIRE_B);
-}
-
 /* The rows of the `cutname`, `cutref` and `cutpeer` documents (fixture/cutname.h, fixture/cutref.h,
    fixture/cutpeer.h): each markup search over its one attacker source fires after the document's long setup,
    from a snapshot taken before that source's first read. Each document reads one source, so its cut census is
@@ -16612,9 +16399,6 @@ TF_UNIT void probes_cutsource(const char *js, Probe *tab, int *n) {
         probes_append(tab, n, rows, (int)COUNTOF(rows));
     }
 }
-
-/* Whether the person's act was relayed to the exploring session of the `personrelay` document. */
-int g_pr_relayed;
 
 /* The rows of the `mrkeys`, `mruid` and `mrconsole` documents (fixture/mrkeys.h, mruid.h, mrconsole.h): each
    Math.random() call is its own unknown, so two calls are two property keys and one value is one, Number's
@@ -18659,114 +18443,12 @@ static int fixture_have_answers(void) {
     char *js;
     int ok;
 
-    /* Before the sampling gate, so the post leaves at the first consultation after the page asked for it. */
+    /* Before the sampling gate, so a post leaves, and a document's host act runs, at the first consultation
+       after the page asked for it. */
     fixture_route_gadget_post(g_probe_ctx);
     fixture_route_routetimer(g_probe_ctx);
-    /* And for the same reason the re-fire document's host act, asked at the first consultation after its fire. */
-    if (g_doc == HTML_REFIRE && g_sess == SESS_EXPLORE && g_rf_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refire(rj);
-        free(rj);
-    }
-    /* The person's world states its click at once and ends: the exploring session performs the click where its due
-       point holds, and no timeline waits on the person after it. */
-    if (g_doc == HTML_PERSONRELAY && g_sess == SESS_EXPLORE && !g_pr_relayed) {
-        const char *why = engine_person_act_relayed(TF_PERSONRELAY_ACT);
-
-        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
-        engine_person_world_ended();
-        g_pr_relayed = 1;
-    }
-    /* The zone relays the reading the person's window stated before the resize act that shows it. */
-    if (g_doc == HTML_PERSONRESIZE && g_sess == SESS_EXPLORE && !g_prz_relayed) {
-        uint32_t call = 0;
-        const char *why;
-
-        /* The display's first reading, which a host states before qjs_init (qjs_adopt_environment) and this
-           instance draws where its page has not read it: a later reading is adopted only after it. */
-        (void)env_record_answer(ENV_VIEWPORT_SIZE, 0);
-        (void)env_record_answer(ENV_WINDOW_RECT, 0);
-        why = env_record_adopt_display_reading(TF_PERSONRESIZE_READING, &call);
-
-        DCHECKF(why == NULL && call == 1, "the fixture's display reading was refused: %s", why ? why : "");
-        why = engine_person_act_relayed(TF_PERSONRESIZE_ACT);
-        DCHECKF(why == NULL, "the fixture's relayed resize was refused: %s", why ? why : "");
-        engine_person_world_ended();
-        g_prz_relayed = 1;
-    }
-    if (g_doc == HTML_PERSONLEAVE && g_sess == SESS_EXPLORE && !g_plv_relayed) {
-        const char *why = engine_person_act_relayed(TF_PERSONLEAVE_ACT);
-
-        DCHECKF(why == NULL, "the fixture's relayed navigation away was refused: %s", why ? why : "");
-        engine_person_world_ended();
-        g_plv_relayed = 1;
-    }
-    if (g_doc == HTML_PERSONTRAVERSE && g_sess == SESS_EXPLORE && !g_pt_relayed) {
-        const char *why = engine_person_act_relayed(TF_PERSONTRAVERSE_ACT);
-
-        DCHECKF(why == NULL, "the fixture's relayed traversal was refused: %s", why ? why : "");
-        engine_person_world_ended();
-        g_pt_relayed = 1;
-    }
-    if (g_doc == HTML_REFIREACT && g_sess == SESS_EXPLORE && !g_rfa_relayed) {
-        const char *why = engine_person_act_relayed(TF_REFIREACT_ACT);
-
-        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
-        engine_person_world_ended();
-        g_rfa_relayed = 1;
-    }
-    if (g_doc == HTML_REFIREOPEN && g_sess == SESS_EXPLORE && g_rfo_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refireopen(rj);
-        free(rj);
-    }
-    if (g_doc == HTML_REFIREACT && g_sess == SESS_EXPLORE && g_rfa_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refireact(rj);
-        free(rj);
-    }
+    tf_host_consult(g_probe_ctx);
     fixture_ask_opdue(g_probe_ctx);
-    if (g_doc == HTML_REFIREDRIVE && g_sess == SESS_EXPLORE && g_rd_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refiredrive(rj);
-        free(rj);
-    }
-    if (g_doc == HTML_REFIREXHR && g_sess == SESS_EXPLORE && g_rx_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refirexhr(rj);
-        free(rj);
-    }
-    if (g_doc == HTML_REFIREFRAME && g_sess == SESS_EXPLORE && g_rff_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refireframe(rj);
-        free(rj);
-    }
-    if (g_doc == HTML_REFIRECLICKMSG && g_sess == SESS_EXPLORE && g_rc_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refireclickmsg(rj);
-        free(rj);
-    }
-    if (g_doc == HTML_REFIREREQ && g_sess == SESS_EXPLORE && g_rr_a < 0) {
-        char *rj = tf_result_text(g_probe_ctx);
-
-        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
-        fixture_ask_refirereq(rj);
-        free(rj);
-    }
     if (engine_sched_events() < next) return 0;
     next = engine_sched_events() + PROBE_SAMPLE_EVERY;
     /* THE RESULT DOCUMENT, RENDERED AT A STEP BOUNDARY WITH NO FLOW SWITCHED IN — which is the position this
@@ -34133,6 +33815,7 @@ int main(int argc, char **argv) {
     /* WHAT THIS INVOCATION IS, stated ONCE and read by the probe table — see it for why the document itself is
        what decides which rows this run carries. */
     g_doc = doc;
+    tf_host_select(doc_name);
     g_probe_ctx = ctx;
     g_sess = cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
            : cold_whole_path ? SESS_WHOLE
@@ -34471,11 +34154,7 @@ int main(int argc, char **argv) {
     else                           engine_set_park_hook(fixture_have_answers);
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
-    /* The person-relay documents' exploring sessions re-execute a person's presented world. */
-    if ((g_doc == HTML_PERSONRELAY || g_doc == HTML_REFIREACT || g_doc == HTML_PERSONTRAVERSE ||
-         g_doc == HTML_PERSONRESIZE || g_doc == HTML_PERSONLEAVE) &&
-        g_sess == SESS_EXPLORE)
-        engine_replays_person();
+    tf_host_begin();
     {
         ThreadWorkCensus at_run;
 

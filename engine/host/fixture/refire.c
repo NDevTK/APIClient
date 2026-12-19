@@ -1,4 +1,63 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
+   the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */
+static int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
+static int g_rf_canon = -1;
+
+/* Whether the recipe in `js` reads back and re-writes to its own bytes, its digest is the one the finding states,
+   and it holds the witness as a slot rather than the analysis marker. */
+static int rf_recipe_canonical(const char *js) {
+    size_t n, m;
+    char *text = rf_recipe_of(js, &n), *again, digest[65], stated[80];
+    const char *why = NULL, *d = strstr(js, "\"recipeDigest\":\"");
+    Recipe *r;
+    int ok;
+
+    if (!text || !d) { free(text); return 0; }
+    r = recipe_read(text, n, &why);
+    if (!r) { free(text); return 0; }
+    again = recipe_write(r, &m);
+    recipe_digest_hex(text, n, digest);
+    snprintf(stated, sizeof stated, "\"recipeDigest\":\"%s\"", digest);
+    ok = m == n && !memcmp(again, text, n) && !strncmp(d, stated, strlen(stated)) &&
+         !memmem(text, n, TF_WITNESS_MARKER, sizeof TF_WITNESS_MARKER - 1) && memmem(text, n, "@w", 2);
+    recipe_free(r);
+    free(again);
+    free(text);
+    return ok;
+}
+
+/* The re-fire document's host act, asked at rest once its search fired in `js` (the result document), as live
+   verify asks one: the two session markers, the filtered one, and three that must be refused. */
+static void fixture_ask_refire(const char *js) {
+    char hs[1024] = "";
+
+    if (g_rf_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    g_rf_canon = rf_recipe_canonical(js);
+    g_rf_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+    g_rf_b = solve_refire(hs, "innerHTML", TF_REFIRE_B);
+    g_rf_filtered = solve_refire(hs, "innerHTML", TF_REFIRE_FILTERED);
+    g_rf_again = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+    g_rf_analysis = solve_refire(hs, "innerHTML", TF_WITNESS_MARKER);
+    g_rf_unknown = solve_refire("{invented}", "innerHTML", TF_REFIRE_B);
+}
+
+/* The document's host act, at each consultation of its exploring session: asked at the first one after its search
+   fired. */
+static void refire_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rf_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refire(rj);
+        free(rj);
+    }
+}
 
 /* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's click at a parsed element, due after a
    reply, and the tool's activation of a child document, due after that click, writes, reads back and re-writes to
@@ -124,3 +183,4 @@ static void probes_refire(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refire);
+TF_HOST(refire, .doc = "refire", .consult = refire_consult);

@@ -805,23 +805,14 @@ extern long g_tf_walk_at_run;
    function the page never calls reaches the sink in fewer drives. */
 #define RQ_CLICK(id) "{\"kind\":\"click\",\"target\":\"#" id "\",\"type\":\"click\"}"
 
-extern int g_prz_relayed;
-extern int g_plv_relayed;
-extern int g_pt_relayed;
-extern int g_rc_a;
-extern int g_rr_a;
-extern int g_pr_relayed;
 
+
+/* The octets of the `recipe` hex string that follows the first `"recipe":"` in `js`, malloc'd with `*n`; NULL
+   for none. */
+char *rf_recipe_of(const char *js, size_t *n);
 
 #define TF_REFIRE_FILTERED "188888888888888"
 
-extern int g_rf_a, g_rf_b, g_rf_filtered, g_rf_again, g_rf_analysis, g_rf_unknown;
-extern int g_rf_canon;
-extern int g_rfa_relayed, g_rfa_a, g_rfa_acts;
-extern int g_rfo_a, g_rfo_open;
-extern int g_rd_a, g_rd_drives;
-extern int g_rx_a, g_rx_replies;
-extern int g_rff_a, g_rff_replies;
 
 /* The four constructs `gapSite` crosses, as the result document's `_instanceGaps` states each: a DFAIL's literal,
    a DFAILF's format, and for a text the site composed, that text as its first reach wrote it. */

@@ -1,4 +1,45 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire-of-an-open document's ask (fixture_ask_refireopen): solve_refire's answer (-1 before the ask), and
+   whether the finding's recipe holds the attacker's open as its one `A` entry (-1 before it is read). */
+static int g_rfo_a = -1, g_rfo_open = -1;
+
+/* The re-fire-of-an-open document's host act, asked at rest once its search fired in `js`: the recipe's `A` entries
+   read, and one re-fire under a session marker. */
+static void fixture_ask_refireopen(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL, *rec, *at;
+    size_t span;
+    Recipe *r;
+
+    if (g_rfo_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    /* The finding's own recipe: its record's, not another finding's that the result states first. */
+    rec = s_record(js, "innerHTML", hs, &span);
+    at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
+    text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rfo_open = r && r->nact == 1 && !strcmp(r->act[0].by, "attacker") && !strcmp(r->act[0].kind, "open");
+    recipe_free(r);
+    free(text);
+    g_rfo_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refireopen_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rfo_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireopen(rj);
+        free(rj);
+    }
+}
 
 /* The rows of the `refireopen` document (fixture/refireopen.h): the finding fires in the window the attacker opened
    again, its recipe states that open as an `A` entry, and a re-fire of it performs the open from the recipe and
@@ -26,3 +67,4 @@ static void probes_refireopen(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireopen);
+TF_HOST(refireopen, .doc = "refireopen", .consult = refireopen_consult);

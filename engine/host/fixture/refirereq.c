@@ -1,4 +1,31 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */
+static int g_rr_a = -1;
+
+/* The re-fire-of-a-request document's host act, asked at rest once its request search fired in `js`: one re-fire
+   under a session marker. */
+static void fixture_ask_refirereq(const char *js) {
+    char hs[1024] = "";
+
+    if (g_rr_a >= 0 || !s_rooted_source(js, "request", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "request", hs) != S_FIRED)
+        return;
+    g_rr_a = solve_refire(hs, "request", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refirereq_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rr_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refirereq(rj);
+        free(rj);
+    }
+}
 
 /* The rows of the `refirereq` document (fixture/refirereq.h): the request class fires on the fragment's address,
    and a re-fire of its recipe under a session marker states that marker's record, though its payload carries no
@@ -28,3 +55,4 @@ static void probes_refirereq(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refirereq);
+TF_HOST(refirereq, .doc = "refirereq", .consult = refirereq_consult);

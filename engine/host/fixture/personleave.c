@@ -1,4 +1,26 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "fixture/personleave.h"
+
+/* Whether the person's navigation away was relayed to the exploring session of the `personleave` document. */
+static int g_plv_relayed;
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void personleave_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (!g_plv_relayed) {
+        const char *why = engine_person_act_relayed(TF_PERSONLEAVE_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed navigation away was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_plv_relayed = 1;
+    }
+}
+
+/* Its exploring session re-executes a person's presented world. */
+static void person_world_begin(void) {
+    if (tf_exploring()) engine_replays_person();
+}
 
 /* The rows of the `personleave` document (fixture/personleave.h): the relayed navigation away unloaded the document,
    whose `pagehide` read the visibility state "visible" and whose `visibilitychange` read "hidden" and `hidden`
@@ -22,3 +44,4 @@ static void probes_personleave(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personleave);
+TF_HOST(personleave, .doc = "personleave", .begin = person_world_begin, .consult = personleave_consult);

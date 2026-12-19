@@ -1,4 +1,30 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire-of-a-click-then-message document's ask (fixture_ask_refireclickmsg): solve_refire's answer, -1 before
+   the ask. */
+static int g_rc_a = -1;
+
+/* The re-fire-of-a-click-then-message document's host act, asked at rest once its message search fired in `js`:
+   one re-fire under a session marker. */
+static void fixture_ask_refireclickmsg(const char *js) {
+    char ms[1024] = "";
+
+    if (g_rc_a >= 0 || s_stage_prefix(js, "innerHTML", "message.data", ms, sizeof ms) != S_FIRED) return;
+    g_rc_a = solve_refire(ms, "innerHTML", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refireclickmsg_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rc_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireclickmsg(rj);
+        free(rj);
+    }
+}
 
 /* The rows of the `refireclickmsg` document (fixture/refireclickmsg.h): the message search fires on a path that
    clicked first, and a re-fire of its recipe under a session marker seats the click's drive, delivers the message
@@ -31,3 +57,4 @@ static void probes_refireclickmsg(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireclickmsg);
+TF_HOST(refireclickmsg, .doc = "refireclickmsg", .consult = refireclickmsg_consult);

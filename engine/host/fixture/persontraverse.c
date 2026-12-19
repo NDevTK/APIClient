@@ -1,4 +1,26 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "fixture/persontraverse.h"
+
+/* Whether the person's back button was relayed to the exploring session of the `persontraverse` document. */
+static int g_pt_relayed;
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void persontraverse_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (!g_pt_relayed) {
+        const char *why = engine_person_act_relayed(TF_PERSONTRAVERSE_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed traversal was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_pt_relayed = 1;
+    }
+}
+
+/* Its exploring session re-executes a person's presented world. */
+static void person_world_begin(void) {
+    if (tf_exploring()) engine_replays_person();
+}
 
 /* The rows of the `persontraverse` document (fixture/persontraverse.h): the relayed traversal reached the forking
    session as the person's act, so the popstate it fires leads to a request that reads undriven and carries the
@@ -24,3 +46,4 @@ static void probes_persontraverse(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_persontraverse);
+TF_HOST(persontraverse, .doc = "persontraverse", .begin = person_world_begin, .consult = persontraverse_consult);

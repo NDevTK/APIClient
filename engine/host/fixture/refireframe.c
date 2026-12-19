@@ -1,4 +1,45 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire-past-a-frame document's ask (fixture_ask_refireframe): solve_refire's answer, -1 before the ask, and
+   how many `R` entries of the finding's recipe name the frame's document load, -1 before it is read. */
+static int g_rff_a = -1, g_rff_replies = -1;
+
+/* The re-fire-past-a-frame document's host act, asked at rest once its search fired in `js`: the recipe's `R`
+   entries for the frame's `navigate` request counted, and one re-fire under a session marker. */
+static void fixture_ask_refireframe(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL;
+    Recipe *r;
+
+    if (g_rff_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    text = rf_recipe_of(js, &len);
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rff_replies = 0;
+    for (int i = 0; r && i < r->nreply; i++)
+        g_rff_replies += !strcmp(r->reply[i].url, "https://x.test/rfframe.html") &&
+                         !strcmp(r->reply[i].mode, "navigate") && r->reply[i].status == 200 &&
+                         !strcmp(r->reply[i].grants, TF_REPLY_GRANTS);
+    recipe_free(r);
+    free(text);
+    g_rff_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refireframe_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rff_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireframe(rj);
+        free(rj);
+    }
+}
 
 /* The rows of the `refireframe` document (fixture/refireframe.h): the finding fires in a same-origin iframe's load
    handler, its recipe names the frame's document load as an `R` entry, and a re-fire of it under a session marker
@@ -28,3 +69,4 @@ static void probes_refireframe(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refireframe);
+TF_HOST(refireframe, .doc = "refireframe", .consult = refireframe_consult);

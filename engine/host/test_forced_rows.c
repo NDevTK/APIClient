@@ -1749,3 +1749,26 @@ void tf_notices_drain(void)
         nz = end + 1;
     }
 }
+
+/* The octets of the `recipe` hex string that follows the first `"recipe":"` in `js`, malloc'd with `*n`; NULL for
+   none. */
+char *rf_recipe_of(const char *js, size_t *n) {
+    const char *at = strstr(js, "\"recipe\":\""), *end;
+    char *out;
+
+    if (!at) return NULL;
+    at += sizeof "\"recipe\":\"" - 1;
+    end = strchr(at, '"');
+    CHECK(end && (end - at) % 2 == 0, "a finding's recipe is not whole octets of hex");
+    *n = (size_t)(end - at) / 2;
+    out = malloc(*n + 1);
+    CHECK(out, "the fixture could not hold a finding's recipe");
+    for (size_t i = 0; i < *n; i++) {
+        unsigned v;
+
+        CHECK(sscanf(at + 2 * i, "%2x", &v) == 1, "a finding's recipe is not hex");
+        out[i] = (char)v;
+    }
+    out[*n] = 0;
+    return out;
+}

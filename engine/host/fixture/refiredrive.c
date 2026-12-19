@@ -1,4 +1,41 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The re-fire-under-a-drive document's ask (fixture_ask_refiredrive): solve_refire's answer, -1 before the ask, and
+   how many `O` entries the finding's recipe read back with, -1 before it is read. */
+static int g_rd_a = -1, g_rd_drives = -1;
+
+/* The re-fire-under-a-drive document's host act, asked at rest once its search fired in `js`: the recipe's `O`
+   entries counted, and one re-fire under a session marker. */
+static void fixture_ask_refiredrive(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL;
+    Recipe *r;
+
+    if (g_rd_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    text = rf_recipe_of(js, &len);
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rd_drives = r ? r->ndrive : 0;
+    recipe_free(r);
+    free(text);
+    g_rd_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void refiredrive_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    if (g_rd_a < 0) {
+        char *rj = tf_result_text(ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refiredrive(rj);
+        free(rj);
+    }
+}
 
 /* The rows of the `refiredrive` document (fixture/refiredrive.h): the finding fires under its click listener's
    drive, its recipe holds that drive as an `O` entry, and a re-fire of it under a session marker seats the drive
@@ -27,3 +64,4 @@ static void probes_refiredrive(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_refiredrive);
+TF_HOST(refiredrive, .doc = "refiredrive", .consult = refiredrive_consult);

@@ -1,4 +1,28 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "fixture/personrelay.h"
+
+/* Whether the person's act was relayed to the exploring session of the `personrelay` document. */
+static int g_pr_relayed;
+
+/* The document's host acts, at each consultation of its exploring session. */
+static void personrelay_consult(JSContext *ctx) {
+    if (!tf_exploring()) return;
+    /* The person's world states its click at once and ends: the exploring session performs the click where its due
+       point holds, and no timeline waits on the person after it. */
+    if (!g_pr_relayed) {
+        const char *why = engine_person_act_relayed(TF_PERSONRELAY_ACT);
+
+        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+        engine_person_world_ended();
+        g_pr_relayed = 1;
+    }
+}
+
+/* Its exploring session re-executes a person's presented world. */
+static void person_world_begin(void) {
+    if (tf_exploring()) engine_replays_person();
+}
 
 /* The rows of the `personrelay` document (fixture/personrelay.h): the relayed click reached the forking session as
    the person's act, so a record of its request reads undriven and carries the recorded point. */
@@ -22,3 +46,4 @@ static void probes_personrelay(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personrelay);
+TF_HOST(personrelay, .doc = "personrelay", .begin = person_world_begin, .consult = personrelay_consult);
