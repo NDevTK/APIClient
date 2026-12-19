@@ -215,8 +215,9 @@ impl SpdyAltSvcWireFormat {
                 if c.is_ascii_alphanumeric() || b"!#$&'*+-.^_`|~".contains(&c) {
                     value.push(c);
                 } else {
-                    // An octet of 0x80 and above is escaped by its unsigned value, where quiche's signed char
-                    // would index the table with a negative nibble.
+                    // An octet of 0x80 and above is escaped by its unsigned value; quiche's
+                    // `value.push_back(kNibbleToHex[c >> 4])` (spdy_alt_svc_wire_format.cc:255) shifts a signed
+                    // char there and reads before the table.
                     value.extend_from_slice(&[
                         b'%',
                         NIBBLE_TO_HEX[usize::from(c >> 4)],
