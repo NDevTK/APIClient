@@ -9,6 +9,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/document.h"
+#include "core/dom/node.h"   /* node_of, for the body element beforeunload is gated on */
 #include "core/dom/page_visibility.h"
 #include "core/events/before_unload_event.h"
 #include "core/events/event.h"
@@ -577,8 +578,13 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         /* A document nothing has ever run in has no listener for this event and no returnValue to set, so the
-           whole of the steps to fire beforeunload is empty for it — see active_realm. */
-        if (cctx)
+           whole of the steps to fire beforeunload is empty for it — see active_realm. Chromium also fires nothing
+           at a Document whose body element (HTML §3.1.7 DOM tree accessors) is null, which step 4 does not say:
+           Blink's Document::DispatchBeforeUnloadEvent returns before its dispatch on `!body()` (155.0.8059.84,
+           third_party/blink/renderer/core/dom/document.cc). Measured in Chrome 155.0.8059.84 closing its only
+           tab, twice each: no beforeunload while the parser waits on a script in the head or after load removed
+           the body, and beforeunload while it waits on a script in the body. */
+        if (cctx && document_body_of(node_of(document_object(cctx))) != NULL)
             s->ev = before_unload_event_new(cctx);   /* steps 1-3, and §7.2.7.7's empty returnValue */
     }
     if (s->hdr.stage == BU_FIRE && cctx && !JS_IsUndefined(s->ev)) {
