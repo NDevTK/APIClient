@@ -50262,6 +50262,10 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
 {
     size_t h;
 
+    DCHECK(JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_SHAPE,
+           "a world reach was handed a shape to hold — a shape moves when its object is reshaped, so the reach "
+           "marks through it to its prototype (flow_mark_edge)");
+
     if (m->set_n * 2 >= m->set_cap) {
         size_t ncap = m->set_cap ? m->set_cap * 2 : 4096;
         const void **ns = js_mallocz_rt(m->rt, ncap * sizeof *ns);
@@ -50309,9 +50313,18 @@ static void flow_mark_push(JSFlowMark *m, JSGCObjectHeader *gp)
     m->stk[m->stk_n++] = gp;
 }
 
+/* A shape is marked through to its prototype and never held: a COW apply or unapply on a baseline object reshapes it
+   in place (resize_properties, compact_properties), and every switch out of the walking flow and back is one, so a
+   shape's address does not outlive the rest a reach holds its marks across. The prototype is the shape's one edge. */
 static void flow_mark_edge(JSRuntime *rt, JSGCObjectHeader *gp)
 {
     DCHECK(g_flow_mark != NULL && g_flow_mark->rt == rt, "a world reach's edge arrived outside its walk");
+    if (JS_GC_TYPE(gp) == JS_GC_OBJ_TYPE_SHAPE) {
+        JSShape *sh = (JSShape *)gp;
+
+        if (sh->proto) flow_mark_push(g_flow_mark, &sh->proto->header);
+        return;
+    }
     flow_mark_push(g_flow_mark, gp);
 }
 
