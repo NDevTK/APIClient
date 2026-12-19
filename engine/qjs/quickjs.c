@@ -50273,14 +50273,17 @@ static void flow_mark_end(void)
 
 #if APICLIENT_DEV
 /* Writes into `buf` the path by which `m` marked `gp`, from the holder of its root to `gp`, each hop as its GC
-   type, its class and the fork generation it was born at. `gp` was marked by `m`. */
+   type, its class and the fork generation it was born at; a run of hops alike in all three is one hop with its
+   count, so the hops nearest `gp` fit a reason. Past 48 hops the root is not reached and the path says so. `gp`
+   was marked by `m`. */
 static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_t cap)
 {
     const void *hops[48];
     const char *root = "(unnamed root)";
     size_t n = 0, at = 0;
+    const void *o;
 
-    for (const void *o = gp; o != NULL && n < countof(hops);) {
+    for (o = gp; o != NULL && n < countof(hops);) {
         size_t h;
 
         for (h = flow_mark_slot(o, m->set_cap); m->set[h] != o; h = (h + 1) & (m->set_cap - 1))
@@ -50289,10 +50292,18 @@ static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_
         if (!m->via[h] && m->root[h]) root = m->root[h];
         o = m->via[h];
     }
-    at += (size_t)snprintf(buf + at, cap - at, "%s", root);
-    while (n-- > 0 && at < cap) {
-        const JSGCObjectHeader *g = hops[n];
+    at += (size_t)snprintf(buf + at, cap - at, "%s", o != NULL ? "(a root more than 48 hops away)" : root);
+    while (n > 0 && at < cap) {
+        const JSGCObjectHeader *g = hops[--n];
+        size_t run = 1;
 
+        while (n > 0 && JS_GC_TYPE((const JSGCObjectHeader *)hops[n - 1]) == JS_GC_TYPE(g) &&
+               (JS_GC_TYPE(g) != JS_GC_OBJ_TYPE_JS_OBJECT ||
+                (((const JSObject *)hops[n - 1])->class_id == ((const JSObject *)g)->class_id &&
+                 ((const JSObject *)hops[n - 1])->flow_gen == ((const JSObject *)g)->flow_gen))) {
+            n--;
+            run++;
+        }
         if (JS_GC_TYPE(g) == JS_GC_OBJ_TYPE_JS_OBJECT) {
             const JSObject *p = (const JSObject *)g;
             char cn[64];
@@ -50305,6 +50316,7 @@ static void flow_mark_path(const JSFlowMark *m, const void *gp, char *buf, size_
                                    p->flow_gen);
         } else
             at += (size_t)snprintf(buf + at, cap - at, " > gc type %u", (unsigned)JS_GC_TYPE(g));
+        if (run > 1 && at < cap) at += (size_t)snprintf(buf + at, cap - at, " x%zu", run);
     }
 }
 #endif
