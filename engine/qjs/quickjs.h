@@ -1867,6 +1867,17 @@ JS_EXTERN bool JS_IsDate(JSValueConst v);
    NaN is a real answer — it is what an invalid Date holds — so the caller tests for it rather than for failure;
    asking this of anything that is not a Date is fatal in dev, since JS_IsDate is how you find out. */
 JS_EXTERN double JS_GetDateValue(JSValueConst v);
+/* ECMAScript §21.4.1.25 LocalTime ( tv )'s calendar fields, as Date's local getters answer them (§21.4.1.7
+   YearFromTime through §21.4.1.16 MillisecondFromTime): for a host algorithm stated "in the user's
+   local time zone", so it reads the one system time zone Date reads. `tv` is a finite time value. */
+typedef struct JSTimeFields {
+    int64_t year;
+    int month;     /* 0-11 */
+    int date;      /* 1-31 */
+    int hours, minutes, seconds, ms;
+    int weekday;   /* 0 is Sunday */
+} JSTimeFields;
+JS_EXTERN void JS_LocalTimeFields(double tv, JSTimeFields *out);
 
 /* THE READER'S OWN CALL SITE TRAVELS WITH THE REQUEST, for the SAME reason the converter's and the byte
    consumer's do above and against the SAME abort. §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ) step 7

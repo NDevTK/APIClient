@@ -19,10 +19,6 @@ workspace = true
 [dev-dependencies]
 apiclient-check.workspace = true
 
-# The C library's gmtime_r, the oracle utc_fields is checked against.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-libc.workspace = true
-
 # Engine processes that break the conversation, against the zone's pump.
 [[test]]
 name = "engine_process_ends"

@@ -108,26 +108,16 @@ static int const month_days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
 static char const month_names[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
 static char const day_names[] = "SunMonTueWedThuFriSat";
 
-static __exception int get_date_fields(JSContext *ctx, JSValueConst obj,
-                                       double fields[minimum_length(9)],
-                                       int is_local, int force)
+/* The fields of the finite time value `dval` (§21.4.1.1 Time Values and Time Range): year, month (0-11), date,
+   hours, minutes, seconds, ms, week day (0 is Sunday) and the minutes local time is ahead of UTC, all read off
+   §21.4.1.25 LocalTime ( tv ) when `is_local` and off `dval` with an offset of 0 otherwise. */
+static void date_fields_of(double dval, double fields[minimum_length(9)], int is_local)
 {
-    double dval;
-    int64_t d, days, wd, y, i, md, h, m, s, ms, tz = 0;
+    int64_t d = dval, days, wd, y, i, md, h, m, s, ms, tz = 0;
 
-    if (JS_ThisTimeValue(ctx, &dval, obj))
-        return -1;
-
-    if (isnan(dval)) {
-        if (!force)
-            return false; /* NaN */
-        d = 0;        /* initialize all fields to 0 */
-    } else {
-        d = dval;     /* assuming -8.64e15 <= dval <= -8.64e15 */
-        if (is_local) {
-            tz = -getTimezoneOffset(d);
-            d += tz * 60000;
-        }
+    if (is_local) {
+        tz = -getTimezoneOffset(d);
+        d += tz * 60000;
     }
 
     /* result is >= 0, we can use % */
@@ -159,6 +149,23 @@ static __exception int get_date_fields(JSContext *ctx, JSValueConst obj,
     fields[6] = ms;
     fields[7] = wd;
     fields[8] = tz;
+}
+
+static __exception int get_date_fields(JSContext *ctx, JSValueConst obj,
+                                       double fields[minimum_length(9)],
+                                       int is_local, int force)
+{
+    double dval;
+
+    if (JS_ThisTimeValue(ctx, &dval, obj))
+        return -1;
+    if (isnan(dval)) {
+        if (!force)
+            return false; /* NaN */
+        dval = 0;     /* every field of the epoch in UTC, which a setter's step overwrites */
+        is_local = 0;
+    }
+    date_fields_of(dval, fields, is_local);
     return true;
 }
 
@@ -1244,6 +1251,23 @@ bool JS_IsDate(JSValueConst v)
     if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return false;
     return JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_DATE;
+}
+
+void JS_LocalTimeFields(double tv, JSTimeFields *out)
+{
+    double f[9];
+
+    DCHECKF(isfinite(tv) && fabs(tv) <= 8.64e15, "a host asked the local time fields of %.17g, which is no time "
+            "value (ECMAScript §21.4.1.1 Time Values and Time Range): a current time is always one", tv);
+    date_fields_of(tv, f, 1);
+    out->year = (int64_t)f[0];
+    out->month = (int)f[1];
+    out->date = (int)f[2];
+    out->hours = (int)f[3];
+    out->minutes = (int)f[4];
+    out->seconds = (int)f[5];
+    out->ms = (int)f[6];
+    out->weekday = (int)f[7];
 }
 
 double JS_GetDateValue(JSValueConst v)

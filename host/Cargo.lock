@@ -126,7 +126,6 @@ version = "0.0.0"
 dependencies = [
  "apiclient-check",
  "apiclient-sandbox",
- "libc",
  "sha2 0.10.9",
  "wasmtime",
 ]

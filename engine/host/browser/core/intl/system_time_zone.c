@@ -13,7 +13,9 @@
    unclipped local value can overshoot the range by under a day before TimeClip, and is asked at the bound. */
 #define LOCAL_TIME_ASK_BOUND_MS 8.64e15
 
-int system_time_zone_offset(int64_t time_ms)
+/* ECMAScript §21.4.1.25 LocalTime ( tv )'s offset at `time_ms`, in minutes of UTC minus local time, as
+   Date.prototype.getTimezoneOffset answers. */
+static int system_time_zone_offset(int64_t time_ms)
 {
     static const char ZONE[] = INTL_SYSTEM_TIME_ZONE;
     double t = (double)time_ms;

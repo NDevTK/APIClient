@@ -298,61 +298,6 @@ fn platform_room(mut caller: Caller<'_, Host>, cap: f64) -> f64 {
     room.min(cap)
 }
 
-/// gmtime(3)'s first eight struct tm fields for the time_t `t` (seconds since the epoch, UTC): tm_sec, tm_min,
-/// tm_hour, tm_mday, tm_mon (0-11), tm_year (since 1900), tm_wday (0 is Sunday) and tm_yday (0-365). The date
-/// is the proleptic Gregorian calendar's, by Howard Hinnant's civil_from_days, which holds for every day JS's
-/// time range reaches.
-fn utc_fields(t: i64) -> [i32; 8] {
-    let days = t.div_euclid(86_400);
-    let secs = t.rem_euclid(86_400);
-    // civil_from_days: eras of 400 years from 0000-03-01.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy_march = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy_march + 2) / 153;
-    let mday = doy_march - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    const BEFORE_MONTH: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    let yday = BEFORE_MONTH[(month - 1) as usize] + mday - 1 + i64::from(leap && month > 2);
-    // 1970-01-01 was a Thursday (4).
-    let wday = (days + 4).rem_euclid(7);
-    let f = |v: i64| i32::try_from(v).expect("a broken-down field in JS's time range fits an int");
-    [
-        f(secs % 60),
-        f(secs / 60 % 60),
-        f(secs / 3600),
-        f(mday),
-        f(month - 1),
-        f(year - 1900),
-        f(wday),
-        f(yday),
-    ]
-}
-
-/// emscripten's _gmtime_js: a time_t's UTC broken-down time into a struct tm's first eight int fields, answering
-/// 1 where JS's Date cannot hold the instant (|ms| > 8.64e15, ECMA-262 §21.4.1.1 Time Values and Time Range).
-fn gmtime_js(mut caller: Caller<'_, Host>, t: i64, tm_at: i64) -> i32 {
-    if !(-8_640_000_000_000..=8_640_000_000_000).contains(&t) {
-        return 1;
-    }
-    let fields = utc_fields(t);
-    let mem = memory(&mut caller);
-    let at = guest_range_mut(
-        mem.data_mut(&mut caller),
-        addr(tm_at, "_gmtime_js tm address"),
-        32,
-        "_gmtime_js's tm",
-    );
-    for (slot, v) in at.chunks_exact_mut(4).zip(fields) {
-        slot.copy_from_slice(&v.to_le_bytes());
-    }
-    0
-}
-
 /// WASI environ_sizes_get over the instance's process environment, which is empty: the engine takes every
 /// environment value it reads (the locale, the time zone, navigator's fields) from its pins and the ABI, so no
 /// variable of the host's own process reaches it. emscripten's libc asks it once to build `environ`; a count and
@@ -386,8 +331,9 @@ fn return_address(caller: Caller<'_, Host>, level: i32) -> i64 {
         })
 }
 
-/// An import the host has not built: a `dfail!` naming it and what replaces it, and a trap as its release arm,
-/// since the engine cannot continue without the answer.
+/// An import the host has not built, or one whose answer is an engine component's, so the engine must not ask
+/// it: a `dfail!` naming it and what replaces it, and a trap as its release arm, since the engine cannot
+/// continue without the answer.
 fn unbuilt<T>(msg: &'static str) -> Result<T> {
     apiclient_check::dfail!(msg);
     Err(trap(msg))
@@ -403,8 +349,12 @@ const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating 
 /// can raise an error; the import exists because jpeg_std_error takes the default's address.
 const EXIT: &str = "exit was called inside the engine: libjpeg-turbo's default error_exit ran, so a decompressor \
                     raised an error before jpeg_image_decoder.c installed its own handler; install it first";
-const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
-                     reads from Date in Chrome";
+/// The C library's tzset, which gmtime_r, localtime_r, mktime and timegm call first and ICU's host zone detection
+/// calls, answers a zone of its own; the engine's one system time zone is Date's, which ICU adopts before any
+/// service opens.
+const TZSET: &str = "_tzset_js was asked: a C caller reached the C library's tzset (its calendar functions call it \
+                     first), whose zone is not the engine's; break a time down through quickjs.h's \
+                     JS_LocalTimeFields, which reads INTL_SYSTEM_TIME_ZONE as Date does";
 
 fn define_or_die(r: Result<&mut Linker<Host>>, m: &str, n: &str) {
     if let Err(e) = r {
@@ -436,7 +386,6 @@ pub const IMPORTS: &[&str] = &[
     "wasi_snapshot_preview1.fd_seek i32(i32,i64,i32,i64)",
     "env.exit (i32)",
     "env._tzset_js (i64,i64,i64,i64)",
-    "env._gmtime_js i32(i64,i64)",
     "env._localtime_js i32(i64,i64)",
     "wasi_snapshot_preview1.environ_sizes_get i32(i64,i64)",
     "wasi_snapshot_preview1.environ_get i32(i64,i64)",
@@ -613,7 +562,6 @@ pub fn define(l: &mut Linker<Host>) {
         ENV,
         "_tzset_js",
     );
-    define_or_die(l.func_wrap(ENV, "_gmtime_js", gmtime_js), ENV, "_gmtime_js");
     define_or_die(
         l.func_wrap(ENV, "_localtime_js", |_: i64, _: i64| {
             unbuilt::<i32>(LOCALTIME)
@@ -666,44 +614,5 @@ mod tests {
         let mut linker = Linker::new(&engine);
         super::define(&mut linker);
         super::assert_entries(&linker, &mut store);
-    }
-
-    /// utc_fields against the C library's gmtime_r, the oracle the import answered from before, over the
-    /// edges of JS's time range, the epoch, leap days and century years, and a spread between.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn utc_fields_agree_with_gmtime_r() {
-        let mut ts: Vec<i64> = vec![
-            -8_640_000_000_000,
-            8_640_000_000_000,
-            0,
-            -1,
-            86_399,
-            86_400,
-            951_782_400,     // 2000-02-29
-            951_868_800,     // 2000-03-01
-            4_107_542_400,   // 2100-03-01
-            -2_208_988_800,  // 1900-01-01
-            -62_135_596_800, // 0001-01-01
-        ];
-        let mut x: i64 = 0x2545_f491_4f6c_dd1d;
-        for _ in 0..200_000 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            ts.push(x.rem_euclid(17_280_000_000_001) - 8_640_000_000_000);
-        }
-        for t in ts {
-            // SAFETY: an all-zero `tm` is a valid value of the C struct.
-            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-            // SAFETY: both pointers name valid locals for the call's duration.
-            let r = unsafe { libc::gmtime_r(&t, &mut tm) };
-            assert!(!r.is_null(), "gmtime_r refused {t}");
-            let want = [
-                tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday, tm.tm_mon, tm.tm_year, tm.tm_wday,
-                tm.tm_yday,
-            ];
-            assert_eq!(super::utc_fields(t), want, "at {t}");
-        }
     }
 }
