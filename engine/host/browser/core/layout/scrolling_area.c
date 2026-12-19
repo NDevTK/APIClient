@@ -10,6 +10,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/dom/element_view.h"
 #include "core/layout/block_flow.h"
@@ -481,6 +482,9 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
 
     DCHECK(n != NULL, "a scrolling area's descendant walk was stepped after it was complete");
     if (w->stage == SA_STAGE_SEED) return sa_walk_seed(w);
+    /* The node's own style, read below; its ancestors' were asked at their own steps, or by the caller above
+       the walk root. */
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && !cssom_style_ask(lxb_dom_interface_element(n))) return false;
     /* css-display-3 §2.5's `none` is the one answer that reaches past this node — see the banner. */
     descend = n->type != LXB_DOM_NODE_TYPE_ELEMENT || element_view_subtree_has_boxes(n);
 
@@ -629,9 +633,11 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                   "that nothing else reaches here, and a fourth arrival is a fourth missing box to name",
                   box_subject(parent, pbuf, sizeof pbuf), box_subject(w->root, wbuf, sizeof wbuf));
     }
+    /* The box tree's pre-order, so a ::before or ::after box folds in where css-pseudo-4 §4.1 generates it. Its
+       generated boxes' styles are asked before the cursor moves, and the retry folds this node again. */
+    if (!box_tree_next_in_ask(n, root, descend)) return false;
     w->stage = SA_STAGE_EDGE;
     w->anon = 0;
-    /* The box tree's pre-order, so a ::before or ::after box folds in where css-pseudo-4 §4.1 generates it. */
     w->n = box_tree_next_in(n, root, descend);
     return true;
 }

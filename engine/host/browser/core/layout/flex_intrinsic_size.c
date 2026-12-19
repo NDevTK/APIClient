@@ -668,10 +668,10 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
        reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
        column container's lines also read every item's block size (`fis_line_items`), asked here too. */
     column_lines = flex_container_main_axis(el) == FLEX_MAIN_AXIS_BLOCK && flex_container_is_multi_line(el);
-    /* Each step's box tree read asks the styles it resolves first (core/layout/box_tree.h), so a cascade the
-       read would otherwise run to completion inside this step is an ask of its own. */
+    /* The walk reads the whole child sequence, a text child's §4 text sequence past its next sibling included,
+       so every style the sequence resolves is asked first (core/layout/box_tree.h). */
+    if (!box_tree_children_style_ask(el)) return false;
     if (!w->begun) {
-        if (!box_tree_first_child_ask(el)) return false;
         w->at = box_tree_child_node(box_tree_first_child(el));
         w->begun = true;
     }
@@ -681,7 +681,6 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         FlexItemChildKind kind;
 
         if (!layout_job_line_items_left()) return false;
-        if (!box_tree_next_sibling_ask(el, box_tree_child_of_node(c))) return false;
         next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
         kind = flex_item_child_kind(el, c);
         if (kind == FLEX_ITEM_CHILD_TEXT) {
