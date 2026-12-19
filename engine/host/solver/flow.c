@@ -4285,6 +4285,10 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     if (f->cold)        { }
     else if (f->ix_in)  flow_ix_remove(f);
     else if (!f->held)  flow_owed_unlink(f);
+    /* An orphan take it rests inside ends unfinished, before anything its reach marked is released; the flow's next
+       ask, if it has one, walks again. */
+    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
+    f->orphan_walk = NULL;
     /* And the parked continuations are released here, because the flow owns them: every park takes a reference that
        only the resume gives back. Each park's disposer rides the park (quickjs.h's JSFlowParkFreeFn), so this calls one
        function over the set. `paged` does not excuse it: flow_release's work-item assert is about a dropped item, while
@@ -4314,10 +4318,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
        strings go with one release. */
     pending_free(ctx, &f->pending);
     cow_release_scope_end();
-    /* An orphan take it rests inside ends unfinished; the flow's next ask, if it has one, walks again. */
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-    f->orphan_walk = NULL;
-    /* So does a listener act walk; the flow's next ask, if it has one, walks again. */
+    /* A listener act walk it rests inside ends unfinished too; the flow's next ask, if it has one, walks again. */
     listener_act_walk_free(f->act_walk);
     f->act_walk = NULL;
     /* A written stub keeps its frozen heap chain, the part of its DOM chain another holder reaches, and its pin
