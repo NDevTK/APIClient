@@ -2,6 +2,8 @@
 //! the hash functions the stack names at run time, and a running hash over one of them. Each EVP_MD_CTX arm
 //! holds the sha1 or sha2 crate's state, the implementation EVP_sha1 and EVP_sha256 to EVP_sha512 call here.
 
+pub mod md32_common;
+
 use sha1::Digest as _;
 
 /// EVP_MAX_MD_SIZE: SHA-512's output is the longest.

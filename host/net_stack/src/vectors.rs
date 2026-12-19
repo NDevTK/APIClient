@@ -3,6 +3,7 @@
 //! AEADs, AES-CBC and HMAC, HKDF, X25519 and ECDH as SslKeyShare, ECDSA, RSA PKCS#1 v1.5 and PSS, and ML-DSA as
 //! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it;
 //! also ML-DSA key generation from a seed, which only the pki tests call.
+//! NIST CAVP's SHAVS vectors (shabytetestvectors) run crypto/fipsmodule/sha's hashes.
 //! testing/net_stack_vectors.sh fetches the files at pinned commits, checks their digests, and runs these
 //! ignored tests with NET_STACK_VECTORS naming the directory.
 //!
@@ -42,6 +43,107 @@ fn field(v: &Value, name: &str) -> Vec<u8> {
     hex(v[name]
         .as_str()
         .unwrap_or_else(|| panic!("{name} is a hex string in {v}")))
+}
+
+/// The (name, value) lines of CAVP's SHAVS response file `file` (NIST's shabytetestvectors), in order, with
+/// comments and section headers skipped.
+fn cavp_sha_records(file: &str) -> Vec<(String, String)> {
+    let root = std::env::var("NET_STACK_VECTORS")
+        .expect("NET_STACK_VECTORS names the directory testing/net_stack_vectors.sh fetched");
+    let path = format!("{root}/cavp/shabytetestvectors/{file}");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('['))
+        .map(|l| {
+            let (name, value) = l.split_once(" = ").unwrap_or_else(|| panic!("{file}: {l}"));
+            (name.to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+/// crypto/fipsmodule/sha's hash `md` over `parts`, one update per part.
+fn sha_parts(md: &str, parts: &[&[u8]]) -> Vec<u8> {
+    use crate::crypto::fipsmodule::sha::{sha1::ShaCtx, sha256::Sha256Ctx, sha512::Sha512Ctx};
+    match md {
+        "SHA1" => {
+            let mut c = ShaCtx::sha1_init();
+            parts.iter().for_each(|p| c.sha1_update(p));
+            c.sha1_final().to_vec()
+        }
+        "SHA256" => {
+            let mut c = Sha256Ctx::sha256_init();
+            parts.iter().for_each(|p| c.sha256_update(p));
+            c.sha256_final().to_vec()
+        }
+        "SHA384" => {
+            let mut c = Sha512Ctx::sha384_init();
+            parts.iter().for_each(|p| c.sha512_update(p));
+            c.sha384_final().to_vec()
+        }
+        "SHA512" => {
+            let mut c = Sha512Ctx::sha512_init();
+            parts.iter().for_each(|p| c.sha512_update(p));
+            c.sha512_final().to_vec()
+        }
+        _ => unreachable!("{md} is not ported"),
+    }
+}
+
+/// SHA-1, SHA-256, SHA-384 and SHA-512 on NIST CAVP's SHAVS vectors. Each ShortMsg and LongMsg message is
+/// hashed whole and in pieces of a length that varies by vector; each Monte file runs SHAVS §6.4's Monte Carlo
+/// test. SHA-224, SHA-512/224 and SHA-512/256, which the stack never names, are not ported.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn cavp_sha() {
+    for md in ["SHA1", "SHA256", "SHA384", "SHA512"] {
+        for kind in ["ShortMsg", "LongMsg"] {
+            let file = format!("{md}{kind}.rsp");
+            let records = cavp_sha_records(&file);
+            let (mut run, mut failed) = (0, Vec::new());
+            for (i, rec) in records.chunks(3).enumerate() {
+                let [(l, len), (m, msg), (d, want)] = rec else {
+                    panic!("{file}: a Len, Msg, MD triple")
+                };
+                assert_eq!((l.as_str(), m.as_str(), d.as_str()), ("Len", "Msg", "MD"));
+                let len: usize = len.parse().expect("a bit length");
+                let msg = &hex(msg)[..len / 8];
+                let want = hex(want);
+                let stride = 1 + i % 131;
+                let pieces: Vec<&[u8]> = msg.chunks(stride).collect();
+                run += 1;
+                if sha_parts(md, &[msg]) != want || sha_parts(md, &pieces) != want {
+                    failed.push(len);
+                }
+            }
+            println!("{file}: {} of {run} pass", run - failed.len());
+            assert!(failed.is_empty(), "{file}: bit lengths {failed:?} fail");
+        }
+        let file = format!("{md}Monte.rsp");
+        let records = cavp_sha_records(&file);
+        let (seed_name, seed) = &records[0];
+        assert_eq!(seed_name, "Seed");
+        let mut seed = hex(seed);
+        let mut run = 0;
+        for (j, rec) in records[1..].chunks(2).enumerate() {
+            let [(c, count), (d, want)] = rec else {
+                panic!("{file}: a COUNT, MD pair")
+            };
+            assert_eq!(
+                (c.as_str(), d.as_str(), count.parse()),
+                ("COUNT", "MD", Ok(j))
+            );
+            let mut md_i = [seed.clone(), seed.clone(), seed.clone()];
+            for _ in 3..=1002 {
+                let next = sha_parts(md, &[&md_i[0], &md_i[1], &md_i[2]]);
+                md_i = [md_i[1].clone(), md_i[2].clone(), next];
+            }
+            seed = md_i[2].clone();
+            assert_eq!(seed, hex(want), "{file}: COUNT = {j}");
+            run += 1;
+        }
+        println!("{file}: {run} of {run} pass");
+    }
 }
 
 /// One file's census: passes and failures by expected result, acceptable vectors by outcome, exclusions by
