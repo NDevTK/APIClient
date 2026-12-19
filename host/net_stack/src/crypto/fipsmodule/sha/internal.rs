@@ -4,8 +4,33 @@
 
 #[cfg(target_arch = "x86_64")]
 use crate::crypto::cpu_intel::{
-    crypto_is_avx_capable, crypto_is_intel_cpu, crypto_is_ssse3_capable, crypto_is_x86_sha_capable,
+    crypto_is_avx_capable, crypto_is_avx2_capable, crypto_is_bmi1_capable, crypto_is_bmi2_capable,
+    crypto_is_intel_cpu, crypto_is_ssse3_capable, crypto_is_x86_sha_capable,
 };
+
+/// sha1_hw_capable on x86_64: the SHA extensions and SSSE3.
+#[cfg(target_arch = "x86_64")]
+pub fn sha1_hw_capable() -> bool {
+    crypto_is_x86_sha_capable() && crypto_is_ssse3_capable()
+}
+
+/// sha1_avx2_capable: AVX2, BMI2 and BMI1.
+#[cfg(target_arch = "x86_64")]
+pub fn sha1_avx2_capable() -> bool {
+    crypto_is_avx2_capable() && crypto_is_bmi2_capable() && crypto_is_bmi1_capable()
+}
+
+/// sha1_avx_capable: AVX on an Intel CPU. Zen added the SHA extensions, so this is moot on newer AMD CPUs.
+#[cfg(target_arch = "x86_64")]
+pub fn sha1_avx_capable() -> bool {
+    crypto_is_avx_capable() && crypto_is_intel_cpu()
+}
+
+/// sha1_ssse3_capable.
+#[cfg(target_arch = "x86_64")]
+pub fn sha1_ssse3_capable() -> bool {
+    crypto_is_ssse3_capable()
+}
 
 /// sha256_hw_capable on x86_64: the SHA extensions and SSSE3, which the original assembly did not check.
 #[cfg(target_arch = "x86_64")]

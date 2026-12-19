@@ -284,7 +284,28 @@ pub fn sha1_block_data_order_nohw(state: &mut [u32; 5], blocks: &[[u8; SHA_CBLOC
     }
 }
 
-/// sha1_block_data_order: the block function the CPU runs best.
+/// sha1_block_data_order: the first block function internal.h's order finds the CPU capable of.
 fn sha1_block_data_order(state: &mut [u32; 5], blocks: &[[u8; SHA_CBLOCK]]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use super::asm::sha1_x86_64 as asm;
+        use super::internal::*;
+        if sha1_hw_capable() {
+            // SAFETY: sha1_hw_capable checked the SHA extensions and SSSE3.
+            return unsafe { asm::sha1_block_data_order_hw(state, blocks) };
+        }
+        if sha1_avx2_capable() {
+            // SAFETY: sha1_avx2_capable checked AVX2, BMI1 and BMI2.
+            return unsafe { asm::sha1_block_data_order_avx2(state, blocks) };
+        }
+        if sha1_avx_capable() {
+            // SAFETY: sha1_avx_capable checked AVX.
+            return unsafe { asm::sha1_block_data_order_avx(state, blocks) };
+        }
+        if sha1_ssse3_capable() {
+            // SAFETY: sha1_ssse3_capable checked SSSE3.
+            return unsafe { asm::sha1_block_data_order_ssse3(state, blocks) };
+        }
+    }
     sha1_block_data_order_nohw(state, blocks);
 }

@@ -204,12 +204,36 @@ mod tests {
     #[test]
     fn hardware_paths_agree_with_nohw() {
         #[cfg(target_arch = "x86_64")]
-        use super::asm::sha512_x86_64 as sha2_asm;
+        use super::asm::{sha1_x86_64 as sha1_asm, sha512_x86_64 as sha2_asm};
         #[cfg(target_arch = "x86_64")]
         use super::internal::*;
+        use super::sha1::sha1_block_data_order_nohw;
         use super::sha256::sha256_block_data_order_nohw;
         use super::sha512::sha512_block_data_order_nohw;
 
+        #[cfg(target_arch = "x86_64")]
+        let sha1_paths: &[Entry<u32, 5, 64>] = &[
+            (
+                "sha1 hw",
+                sha1_hw_capable(),
+                sha1_asm::sha1_block_data_order_hw,
+            ),
+            (
+                "sha1 avx2",
+                sha1_avx2_capable(),
+                sha1_asm::sha1_block_data_order_avx2,
+            ),
+            (
+                "sha1 avx",
+                sha1_avx_capable(),
+                sha1_asm::sha1_block_data_order_avx,
+            ),
+            (
+                "sha1 ssse3",
+                sha1_ssse3_capable(),
+                sha1_asm::sha1_block_data_order_ssse3,
+            ),
+        ];
         #[cfg(target_arch = "x86_64")]
         let sha256_paths: &[Entry<u32, 8, 64>] = &[
             (
@@ -235,14 +259,18 @@ mod tests {
             sha2_asm::sha512_block_data_order_avx,
         )];
         #[cfg(not(target_arch = "x86_64"))]
+        let sha1_paths: &[Entry<u32, 5, 64>] = &[];
+        #[cfg(not(target_arch = "x86_64"))]
         let sha256_paths: &[Entry<u32, 8, 64>] = &[];
         #[cfg(not(target_arch = "x86_64"))]
         let sha512_paths: &[Entry<u64, 8, 128>] = &[];
 
+        let s1: [u32; 5] = core::array::from_fn(|i| 0x9e3779b9u32.wrapping_mul(i as u32 + 1));
         let s256: [u32; 8] = core::array::from_fn(|i| 0x7f4a7c15u32.wrapping_mul(i as u32 + 3));
         let s512: [u64; 8] =
             core::array::from_fn(|i| 0x9e3779b97f4a7c15u64.wrapping_mul(i as u64 + 5));
-        let ran = agrees(sha256_paths, sha256_block_data_order_nohw, s256)
+        let ran = agrees(sha1_paths, sha1_block_data_order_nohw, s1)
+            + agrees(sha256_paths, sha256_block_data_order_nohw, s256)
             + agrees(sha512_paths, sha512_block_data_order_nohw, s512);
         println!("{ran} hardware paths agree with the portable block functions");
     }
