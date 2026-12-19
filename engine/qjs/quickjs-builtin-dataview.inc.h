@@ -339,6 +339,7 @@ static JSValue js_dataview_read(JSContext *ctx, JSTypedArray *ta, uint64_t pos, 
 #define DVGET_STAGES(X) \
     X(DVGET_ENTRY, "25.3.1.5 GetViewValue: RequireInternalSlot(view, [[DataView]])") \
     X(DVGET_INDEX, "25.3.1.5 GetViewValue: getIndex is ToIndex(requestIndex)") \
+    X(DVGET_ENDIAN, "25.3.1.5 GetViewValue step 4 (isLittleEndian is ToBoolean(isLittleEndian))") \
     X(DVGET_RANGE, "25.3.1.5 GetViewValue: getIndex + elementSize > viewSize throws a RangeError, then " \
                    "GetValueFromBuffer")
 enum { DVGET_STAGES(JS_STEP_STAGE_ENUM) };
@@ -375,15 +376,24 @@ static int js_dv_get_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             return -1;
         }
         s->index = d;
+        s->hdr.stage = DVGET_ENDIAN;
+    }
+    if (s->hdr.stage == DVGET_ENDIAN) {
+        /* over unknown input the branch seam's fork, as `if (le)` would ask it */
+        int le = 0;
+
+        if (s->hdr.argc > 1) {
+            r = step_tobool_run(ctx, &s->hdr, step_arg(&s->hdr, 1), "25.3.1.5 GetViewValue step 4", &le);
+            if (r) return r < 0 ? -1 : r;
+        }
+        s->little = le;
         s->hdr.stage = DVGET_RANGE;
     }
     DCHECK(s->hdr.stage == DVGET_RANGE, "a DataView getter resumed in no stage");
     JS_FreeValue(ctx, cb_result);
     ta = JS_GetOpaque(s->hdr.this_val, JS_CLASS_DATAVIEW);
     abuf = ta->buffer->u.array_buffer;
-    DCHECK(s->hdr.argc < 2 || !js_value_is_concolic(step_arg(&s->hdr, 1)),
-           "a DataView getter's littleEndian is unknown input: build its ToBoolean as step_tobool_run's fork");
-    little = s->hdr.argc > 1 && JS_ToBool(ctx, step_arg(&s->hdr, 1));
+    little = s->little;
     if (abuf->detached) {
         JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
         return -1;

@@ -3,7 +3,8 @@
    %TypedArray%.prototype.with (§23.2.3.36 step 10.d) each store an unknown number derived from location.search,
    and so does DataView.prototype.setFloat64 (§25.3.1.6 SetViewValue step 15); each reads the value back and
    branches on it. The store keeps the unknown under a span, so the read answers it and the branch forks;
-   coercing it would decide one arm or abort. One of test_forced.c's exploring documents (its
+   coercing it would decide one arm or abort. A DataView getter's isLittleEndian that is unknown forks
+   §25.3.1.5 GetViewValue step 4's ToBoolean, so the two bytes read as 258 in one world and 513 in the other. One of test_forced.c's exploring documents (its
    TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_TASETUNK_H
 #define ENGINE_HOST_FIXTURE_TASETUNK_H
@@ -21,6 +22,8 @@ static const char HTML_TASETUNK[] =
     "fetch('/api/tu-with?v=' + (tuW[1] > 4 ? 'big' : 'small'));"
     "var tuD = new DataView(new ArrayBuffer(8)); tuD.setFloat64(0, tuU);"
     "fetch('/api/tu-dv?v=' + (tuD.getFloat64(0) > 4 ? 'big' : 'small'));"
+    "var tuE = new DataView(new ArrayBuffer(2)); tuE.setUint16(0, 258);"
+    "fetch('/api/tu-dvle?v=' + tuE.getUint16(0, location.search.length));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

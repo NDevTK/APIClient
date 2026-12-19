@@ -81770,6 +81770,7 @@ typedef struct JSDvGet {
     JSValue result;
     JSValue pred;     /* the in-range test over an unknown view length (owned), held across its fork */
     double index;     /* getIndex, once ToIndex has produced it */
+    bool little;      /* isLittleEndian, once step 4's ToBoolean has produced it */
 } JSDvGet;
 static JSValue js_dataview_setValue(JSContext *ctx, JSValueConst this_obj, int argc, JSValueConst *argv, int class_id);
 static int js_dataview_set_precheck(JSContext *ctx, const JSStepHdr *h);
