@@ -1176,9 +1176,9 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
         o = css_px_add(o, g->tracks[t].base);
         if (!g->tracks[t].collapsed) o = css_px_add(o, css_px_add(g->gap, between));
     }
-    /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none. */
-    for (c = box_tree_first_child(g->container); !g->as_if_empty && box_tree_child_exists(c);
-         c = box_tree_next_sibling(g->container, c)) {
+    /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none and reads no sequence. */
+    for (c = g->as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(g->container);
+         box_tree_child_exists(c); c = box_tree_next_sibling(g->container, c)) {
         lxb_dom_element_t *it = grid_item_of(g->container, c);
         const GridCell *cell;
 
