@@ -828,9 +828,10 @@ enum { ENGINE_ANSWER_HOST, ENGINE_ANSWER_PEER };
    asking flow is gone, which means nobody is waiting. `world` names the timeline that computed the answer in
    world_serialize's grammar: required for ENGINE_ANSWER_PEER, so N true answers are told apart from one answer
    relayed twice, and NULL for ENGINE_ANSWER_HOST, which has no flow to name. `marks` is that timeline's
-   arrival word (engine_arrival_token), present exactly when `world` is; the arm that takes the answer takes it. */
-int      engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                            int completion, int source);
+   arrival word (engine_arrival_token), present exactly when `world` is; the arm that takes the answer takes it.
+   `sent` is the answering timeline's reply clock at its answer, WORLD_AT_NONE exactly when `world` is NULL. */
+int      engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, int64_t sent,
+                            JSValueConst value, int completion, int source);
 /* The trusted zone's answer to a rendezvous that is a network send (XHR §3.5.6's fetch, an `xhr.send` op): its reply
    record `value`, whose body is null for the network error, and the statements engine_provide takes, `how`
    (solver/reply_record.h's words), `grants` (its grants text) and `reach` (a provenance word). Recorded in the reply store under the request's
@@ -908,8 +909,10 @@ void engine_world_gone(JSContext *ctx, const char *world);
    instance (engine.c states the conjunction and crashes on the part not yet built). The frontier is the only
    inbound queue. `due` is the zone's point on this instance's reply clocks (engine_reply_clock) at which the
    record arrives: a timeline delivers it once its own clock has reached that point, as a network answer lands,
-   and may be negative where the sender's post precedes this instance's origin. */
-void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due);
+   and may be negative where the sender's post precedes this instance's origin. `sent` is the sender's own reply
+   clock at the notice, which the zone read off it: the point the record's world vector names (world.h's
+   WORLD_AT_NONE). A record whose vector or point is malformed is refused and counted. */
+void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due, int64_t sent);
 
 /* Put a routed record the cold tier rebuilt back on flow `f`'s delivery queue, registering its arrival on the
    ledger (engine_routed_census's `zero_delivery`, keyed on record text) in the same call. The pair is one entry
@@ -955,8 +958,8 @@ void engine_drive_restored(const struct Flow *f);
    the zone routes back to the asker. `token` is the zone's rendezvous, opaque here, since a request id is
    unique only inside the instance that minted it. `due` is the zone's point on this instance's reply clocks at
    which the question arrives, as engine_route's is: a timeline takes it once its own clock has reached that
-   point. Nothing runs inside this call. */
-void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due);
+   point, and `sent` the asker's own clock at the ask, as engine_route's is. Nothing runs inside this call. */
+void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due, int64_t sent);
 
 /* What the ask side did, as lifetime counts. `asks` is how many cross-agent operations reached this instance,
  * raised before any check can refuse them; `attached` is how many (operation, timeline) pairs engine_perform

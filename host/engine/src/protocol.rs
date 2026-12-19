@@ -128,6 +128,8 @@ pub enum Call {
         record: Vec<u8>,
         sender_origin: Vec<u8>,
         due: i64,
+        /// The sender's own reply clock at the notice.
+        sent: u64,
     },
     /// qjs_world_gone: a world another instance finished with (world_serialize's grammar).
     WorldGone(Vec<u8>),
@@ -138,6 +140,8 @@ pub enum Call {
         token: Vec<u8>,
         record: Vec<u8>,
         due: i64,
+        /// The asker's own reply clock at the ask.
+        sent: u64,
     },
     /// qjs_host_answer_remote: a completion a peer's timeline `world` (with its marks) produced for this
     /// instance's rendezvous `req`, in remote_object.c's grammar; answered by whether a flow took it.
@@ -145,6 +149,8 @@ pub enum Call {
         req: u32,
         world: Vec<u8>,
         marks: Vec<u8>,
+        /// The answering instance's reply clock at the answer in decimal, or `-` with the zone's own answer.
+        sent: Vec<u8>,
         completion: Vec<u8>,
     },
     /// qjs_host_answers_exhausted: no peer timeline will answer this instance's rendezvous `req` again.
@@ -946,11 +952,13 @@ impl Call {
                 record,
                 sender_origin,
                 due,
+                sent,
             } => {
                 let mut w = Writer::new(ROUTE);
                 w.bytes(record);
                 w.bytes(sender_origin);
                 w.u64(*due as u64);
+                w.u64(*sent);
                 w.frame()
             }
             Call::WorldGone(world) => {
@@ -958,23 +966,31 @@ impl Call {
                 w.bytes(world);
                 w.frame()
             }
-            Call::Perform { token, record, due } => {
+            Call::Perform {
+                token,
+                record,
+                due,
+                sent,
+            } => {
                 let mut w = Writer::new(PERFORM);
                 w.bytes(token);
                 w.bytes(record);
                 w.u64(*due as u64);
+                w.u64(*sent);
                 w.frame()
             }
             Call::HostAnswerRemote {
                 req,
                 world,
                 marks,
+                sent,
                 completion,
             } => {
                 let mut w = Writer::new(HOST_ANSWER_REMOTE);
                 w.u64(u64::from(*req));
                 w.bytes(world);
                 w.bytes(marks);
+                w.bytes(sent);
                 w.bytes(completion);
                 w.frame()
             }
@@ -1173,17 +1189,20 @@ impl Call {
                 record: r.bytes()?,
                 sender_origin: r.bytes()?,
                 due: r.u64()? as i64,
+                sent: r.u64()?,
             },
             WORLD_GONE => Call::WorldGone(r.bytes()?),
             PERFORM => Call::Perform {
                 token: r.bytes()?,
                 record: r.bytes()?,
                 due: r.u64()? as i64,
+                sent: r.u64()?,
             },
             HOST_ANSWER_REMOTE => Call::HostAnswerRemote {
                 req: r.req()?,
                 world: r.bytes()?,
                 marks: r.bytes()?,
+                sent: r.bytes()?,
                 completion: r.bytes()?,
             },
             HOST_ANSWERS_EXHAUSTED => Call::HostAnswersExhausted(r.req()?),
@@ -1516,17 +1535,20 @@ mod tests {
                 record: b"windowproxy.post\td1.1-0123456789abcdef".to_vec(),
                 sender_origin: b"https://a.test".to_vec(),
                 due: -5,
+                sent: 9,
             },
             Call::WorldGone(b"d1:3".to_vec()),
             Call::Perform {
                 token: b"2#7".to_vec(),
                 record: b"windowproxy.get\td2\td1:3\tforced=0\t-\tlength".to_vec(),
                 due: -3,
+                sent: 11,
             },
             Call::HostAnswerRemote {
                 req: 7,
                 world: b"d2:1".to_vec(),
                 marks: b"undriven,unpinned".to_vec(),
+                sent: b"12".to_vec(),
                 completion: b"N\tn1".to_vec(),
             },
             Call::HostAnswersExhausted(7),

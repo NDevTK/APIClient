@@ -2477,8 +2477,18 @@ static int host_answer_is_peer(JSContext *ctx, const char *op, JSValueConst valu
 static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                        int completion, int source, const char *how, const char *grants, const char *reach);
 
-int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                       int completion, int source) {
+int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, int64_t sent,
+                       JSValueConst value, int completion, int source) {
+    DCHECK((source == ENGINE_ANSWER_PEER) == (sent != WORLD_AT_NONE),
+           "a cross-instance answer disagrees with its source about whether it carries the answering timeline's "
+           "clock — a peer's answer is emitted at one, and the zone's has none");
+    /* A peer's world vector and clock are input, refused together before anything parses the vector when the
+       vector is not one world_serialize writes or names a point the clock cannot be at; the asker stays parked,
+       as it would on a peer that never answered. */
+    if (source == ENGINE_ANSWER_PEER && !world_vec_point_ok(world, sent)) {
+        g_peer_vectors_refused++;
+        return 0;
+    }
     return host_answer(ctx, req, world, marks, value, completion, source, NULL, NULL, NULL);
 }
 
@@ -2520,12 +2530,6 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
     DCHECK((world != NULL) == (marks != NULL && *marks),
            "a cross-instance answer names its timeline without that timeline's marks, or the reverse — "
            "perform_answer_notify writes both on every answer");
-    /* A peer's world vector is input, refused before anything parses it when it is not one world_serialize
-       writes; the asker stays parked, as it would on a peer that never answered. */
-    if (source == ENGINE_ANSWER_PEER && !world_vec_well_formed(world)) {
-        g_peer_vectors_refused++;
-        return 0;
-    }
     /* Parsed only where the assert is compiled: world_parse interns the document names it reads, a side effect
        that may not sit in a DCHECK's condition, and release has no reader for the result. */
 #if APICLIENT_DEV
@@ -3479,7 +3483,7 @@ long engine_peer_vectors_refused(void) { return g_peer_vectors_refused; }
  * this instance), materialized on first arrival by forking the nearest ancestor this instance holds, which is
  * what the record's ancestry is for. Asking for it now lets a later arrival from a world forked off this one
  * inherit these writes; the registry owns it for the world's life. */
-void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due)
+void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due, int64_t sent)
 {
     char *dup, *doc, *worlds, *tail;
     int n;
@@ -3531,8 +3535,9 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
             return;
         }
     }
-    /* The sending world's vector, refused the same way when it is not one world_serialize writes. */
-    if (!world_vec_well_formed(worlds)) {
+    /* The sending world's vector and the sender's clock, refused the same way when the vector is not one
+       world_serialize writes or names a point the clock cannot be at. */
+    if (!world_vec_point_ok(worlds, sent)) {
         g_peer_vectors_refused++;
         free(dup);
         return;
@@ -4847,7 +4852,7 @@ void engine_perform_census(long *asks, long *attached, long *inherited)
     *asks = g_perform_asks; *attached = g_perform_attached; *inherited = g_perform_inherited;
 }
 
-void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due)
+void engine_perform(JSContext *ctx, const char *token, const char *record, int64_t due, int64_t sent)
 {
     RemoteOp *op;
     char *addressee = NULL;
@@ -4872,9 +4877,9 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
         remote_op_free(op);
         return;
     }
-    /* The asking world's vector and the addressee (a world of this instance as the peer names it), refused the same
-       way when either is not one world_serialize writes. */
-    if (!world_vec_well_formed(remote_op_worlds(op)) ||
+    /* The asking world's vector with the asker's clock, and the addressee (a world of this instance as the peer
+       names it), refused the same way when either is not one world_serialize writes. */
+    if (!world_vec_point_ok(remote_op_worlds(op), sent) ||
         (strcmp(remote_op_addressee(op), ENGINE_ADDRESSEE_NONE) != 0 && !world_vec_well_formed(remote_op_addressee(op)))) {
         g_peer_vectors_refused++;
         remote_op_free(op);
@@ -11961,7 +11966,7 @@ static void flow_emit_dump(JSContext *ctx, Flow *f, JSValueConst cv)
 static void perform_answer_notify(JSContext *ctx, JSContext *ectx, Flow *f, const char *token,
                                   int completion, JSValueConst cv)
 {
-    char world[1024], marks[64];
+    char world[1024], marks[64], clock[ENGINE_CLOCK_TOKEN_CAP];
     char *enc, *rec;
     size_t cap;
 
@@ -11973,13 +11978,17 @@ static void perform_answer_notify(JSContext *ctx, JSContext *ectx, Flow *f, cons
     flow_world_vector(f, world, sizeof world);
     /* The answering timeline's marks, which the asking arm takes with the answer (engine_host_take). */
     flow_marks_token(f, marks, sizeof marks);
-    cap = strlen(token) + strlen(world) + strlen(marks) + strlen(enc) + 24;
+    /* The answering timeline's clock, the point its world vector is read at, as every record's notice carries. */
+    DCHECK(f == flow_running(), "an answer was written for a timeline not running — its notice's clock is the "
+                                "running flow's");
+    engine_notice_clock(clock);
+    cap = strlen(token) + strlen(world) + strlen(marks) + strlen(clock) + strlen(enc) + 24;
     rec = reclaim_malloc(cap);
     CHECK(rec != NULL, "engine: OOM writing a cross-agent operation's answer — a dropped answer parks the "
                        "asking flow on a question nothing will answer again");
     /* The world sits before the completion because the completion is the remainder: a value grammar may contain a
        tab, a world vector may not (its fields are ':' and ','). */
-    snprintf(rec, cap, "remoteop.answer\t%s\t%s\t%s\t%s", token, world, marks, enc);
+    snprintf(rec, cap, "remoteop.answer\t%s\t%s\t%s\t%s\t%s", token, world, marks, clock, enc);
     engine_host_notify(ctx, rec);
     free(rec);
     free(enc);

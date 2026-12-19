@@ -194,12 +194,14 @@ QJS_EXPORT const char *qjs_adopt_environment(const char *lines);
 /* Set-Cookie [URL, field] pairs (JSON) for this agent's jar, stated after qjs_init (main.c). */
 QJS_EXPORT void qjs_receive_cookies(const char *pairs_json);
 QJS_EXPORT int qjs_referenced(void);
-QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due);
+/* `sent`, on the three below, is the peer's own reply clock at the record, read off its notice by the zone. */
+QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due, const char *sent);
 QJS_EXPORT void qjs_world_gone(const char *world);
-QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *due);
-/* A peer timeline's completion for `req`, or with `world` and `marks` both "-" the zone's answer from its record
-   of the person's identical operation, which commits the asker to no timeline (main.c). */
-QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *completion);
+QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *due, const char *sent);
+/* A peer timeline's completion for `req`, or with `world`, `marks` and `sent` all "-" the zone's answer from its
+   record of the person's identical operation, which commits the asker to no timeline (main.c). */
+QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *sent,
+                                     const char *completion);
 QJS_EXPORT void qjs_host_answers_exhausted(unsigned req);
 
 /* Level 1's account of this instance, RAM pressure, and the streamed partial. */

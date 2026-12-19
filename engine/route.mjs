@@ -508,6 +508,8 @@ async function service(e) {
        driver does not place on the performer's path: each is performed due at 0, as each post is routed. */
     const listed = l.slice(t2 + 1), timed = listed.startsWith('windowproxy.') || listed.startsWith('object.');
     const id = +l.slice(0, t1), op = timed ? listed.slice(0, listed.lastIndexOf('\t')) : listed;
+    /* The asking flow's clock, the point its world vector is read at (qjs_perform's `sent`). */
+    const sent = timed ? listed.slice(listed.lastIndexOf('\t') + 1) : '';
     /* A CROSS-AGENT OPERATION IS RECORDED THE FIRST TIME IT IS ASKED and never answered here, because there is
        nothing in the ABI to ask the peer WITH. It is not skipped silently: leaving it out of the accounting is
        how a seam whose read half has never run reports OK. */
@@ -541,7 +543,7 @@ async function service(e) {
         continue;
       }
       unheldReads.delete(key);
-      reads.set(key, { asker: e.tag, engine: e, id, op, world: op.split('\t')[2], holdAfterFirst,
+      reads.set(key, { asker: e.tag, engine: e, id, op, sent, world: op.split('\t')[2], holdAfterFirst,
                        /* WHICH PEER TIMELINES WERE RELAYED AND WHETHER A FLOW TOOK EACH (relayAnswer). A held
                           answer stays only on `answers`. */
                        by: [], taken: [], exhaustedRelayed: false });
@@ -549,7 +551,8 @@ async function service(e) {
       /* THE PEER IS ASKED, AND NOTHING IS ANSWERED INSIDE THAT CALL. It answers by RUNNING A PROGRAM — the IDL
          getter HTML §7.2.1.3.4 CrossOriginGetOwnPropertyHelper ( O, P ) reaches the member through, as a flow
          on its own frontier — once per timeline, on later rounds, through its notices (relayAnswer). */
-      holder.M.ccall('qjs_perform', 'void', ['number','number','number'], [holder.cs(key), holder.cs(op), holder.cs('0')]);
+      holder.M.ccall('qjs_perform', 'void', ['number','number','number','number'],
+                     [holder.cs(key), holder.cs(op), holder.cs('0'), holder.cs(sent)]);
       continue;
     }
     console.log(`  [${e.docId}] request: ${op.slice(0, 90)}`);
@@ -638,8 +641,9 @@ async function runUntil(done) { while (!done()) await round(); }
 function relayAnswer(token, a) {
   const r = reads.get(token);
   if (!r || r.engine.gone || (r.holdAfterFirst && r.by.length)) return;
-  r.taken.push(r.engine.M.ccall('qjs_host_answer_remote', 'number', ['number','number','number','number'],
-                                [r.id, r.engine.cs(a.world), r.engine.cs(a.marks), r.engine.cs(a.completion)]));
+  r.taken.push(r.engine.M.ccall('qjs_host_answer_remote', 'number', ['number','number','number','number','number'],
+                                [r.id, r.engine.cs(a.world), r.engine.cs(a.marks), r.engine.cs(a.sent),
+                                 r.engine.cs(a.completion)]));
   r.by.push(a.world);
   a.relayed = true;
 }
@@ -706,16 +710,15 @@ async function drainNotices(e) {
     else if (f[0] === 'windowproxy.post') {
       if (f.length !== 8 || !/^(0|[1-9][0-9]*)$/.test(f[7]))
         fail(`a windowproxy.post notice is not its eight fields ending in a clock: ${n}`);
-      posts.push({ doc: f[1], world: f[2], record: n.slice(0, n.lastIndexOf('\t')), origin: e.origin });
+      posts.push({ doc: f[1], world: f[2], record: n.slice(0, n.lastIndexOf('\t')), origin: e.origin, sent: f[7] });
     }
     /* A COMPLETION THIS INSTANCE PRODUCED for an operation it was asked to perform, naming the token this zone
        minted. Held rather than delivered here: the asker is another instance and this loop is inside its step. */
-    /* THE WORLD IS FIELD 3, THE ANSWERING TIMELINE'S MARKS FIELD 4, AND THE COMPLETION IS THE REMAINDER, and the
-       split is that way round because only the completion lacks a boundary: a world vector's own separators are
-       ':' and ',' (world_serialize), while a completion is remote_object.c's grammar and may contain a tab. This
-       zone reads none of them. */
+    /* The world is field 3, the answering timeline's marks field 4, its clock field 5, and the completion is the
+       remainder, since only the completion lacks a boundary: a world vector's own separators are ':', ',' and '@'
+       (world_serialize), while a completion is remote_object.c's grammar and may contain a tab. */
     else if (f[0] === 'remoteop.answer') {
-      if (f.length < 5 || !f[1] || !f[2] || !f[3] || !f[4])
+      if (f.length < 6 || !f[1] || !f[2] || !f[3] || !/^(0|[1-9][0-9]*)$/.test(f[4]) || !f[5])
         fail(`a remoteop.answer notice was short of its fields — every answer names the rendezvous token, the ` +
              `TIMELINE of the flow that ran the program, and the completion: ${n}`);
       const list = answersFor(f[1]);
@@ -729,7 +732,7 @@ async function drainNotices(e) {
              `${f[2]}. A document answers a question once per live flow and spends the token off the row as it ` +
              `does, so a repeat is an emission this instance made twice and the arm forked over it would be a ` +
              `second flow exploring a peer timeline that is already an arm`);
-      const entry = { world: f[2], marks: f[3], completion: f.slice(4).join('\t'), relayed: false };
+      const entry = { world: f[2], marks: f[3], sent: f[4], completion: f.slice(5).join('\t'), relayed: false };
       list.push(entry);
       relayAnswer(f[1], entry);
     }
@@ -852,8 +855,8 @@ function routePending() {
     routedTo.set(p.doc, routedTo.get(p.doc) + 1);
     /* Due at 0, which every receiving timeline's clock has reached: this driver delivers each post at once and
        places none on the receiver's path (the zone's PEER_RECORD_LATENCY_WORK due point, host/src/session.rs). */
-    target.M.ccall('qjs_route', 'void', ['number','number','number'],
-                   [target.cs(p.record), target.cs(p.origin), target.cs('0')]);
+    target.M.ccall('qjs_route', 'void', ['number','number','number','number'],
+                   [target.cs(p.record), target.cs(p.origin), target.cs('0'), target.cs(p.sent)]);
     /* Once, a forged copy of the first post whose marks word no engine writes, as a dishonest instance would
        send to clear a forced path: the receiving edge refuses it before any timeline, and the census below
        requires exactly this one refusal. */
@@ -861,8 +864,8 @@ function routePending() {
       const f = p.record.split('\t');
       if (f.length < 5) fail(`a windowproxy.post record has no marks field: ${p.record}`);
       f[3] = 'observed,undriven,unpinned';
-      target.M.ccall('qjs_route', 'void', ['number','number','number'],
-                     [target.cs(f.join('\t')), target.cs(p.origin), target.cs('0')]);
+      target.M.ccall('qjs_route', 'void', ['number','number','number','number'],
+                     [target.cs(f.join('\t')), target.cs(p.origin), target.cs('0'), target.cs(p.sent)]);
     }
   }
 }
@@ -1177,8 +1180,8 @@ if (process.argv[2] === 'park-probe') {
   if (!sample) fail('park-probe: no read in this drive was held by the peer, so there is no record to park it on');
   console.log(`\npark-probe (variant A): routing a record to [${peer.tag}] and parking it WITHOUT a step`);
   console.log(`  record: ${sample.op}`);
-  peer.M.ccall('qjs_perform', 'void', ['number','number','number'],
-               [peer.cs('park-probe'), peer.cs(sample.op), peer.cs('0')]);
+  peer.M.ccall('qjs_perform', 'void', ['number','number','number','number'],
+               [peer.cs('park-probe'), peer.cs(sample.op), peer.cs('0'), peer.cs(sample.sent)]);
   /* NOT PUMPED. The record is in `perform_q` and no flow has stepped it, which is disjunct (1) exactly. */
   peer.M.ccall('qjs_request_park', 'void', [], []);
   const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });

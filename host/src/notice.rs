@@ -290,6 +290,7 @@ pub enum Effect {
         token: String,
         world: String,
         marks: String,
+        clock: u64,
         completion: String,
     },
     /// `remoteop.exhausted`: no timeline of this instance will answer the operation under `token` again.
@@ -1001,13 +1002,17 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         return Ok(Effect::WorldParked(f[1].to_owned()));
     }
     if verb == "remoteop.answer" {
-        // `remoteop.answer <token> <world> <marks> <completion>`: the completion is the remainder, since only the
-        // world has a boundary (remote_object.c's grammar may hold a TAB).
-        let p: Vec<&str> = line.splitn(5, '\t').collect();
-        let marks = (p.len() == 5).then(|| Marks::of_word(p[3])).flatten();
-        let Some(marks) = marks.filter(|_| p[1..].iter().all(|x| !x.is_empty())) else {
+        // `remoteop.answer <token> <world> <marks> <clock> <completion>`: the completion is the remainder, since
+        // only the fields before it have a boundary (remote_object.c's grammar may hold a TAB).
+        let p: Vec<&str> = line.splitn(6, '\t').collect();
+        let marks = (p.len() == 6).then(|| Marks::of_word(p[3])).flatten();
+        let clock = (p.len() == 6).then(|| clock_of(p[4])).flatten();
+        let (Some(marks), Some(clock)) = (
+            marks.filter(|_| p[1..].iter().all(|x| !x.is_empty())),
+            clock,
+        ) else {
             return Err(EngineFailure(format!(
-                "a remoteop.answer notice is not a token, a world, marks and a completion: {line:?}"
+                "a remoteop.answer notice is not a token, a world, marks, a clock and a completion: {line:?}"
             )));
         };
         // The answering timeline's document is the performer's own, which the zone handed the operation to.
@@ -1016,7 +1021,8 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             token: p[1].to_owned(),
             world: p[2].to_owned(),
             marks: p[3].to_owned(),
-            completion: p[4].to_owned(),
+            clock,
+            completion: p[5].to_owned(),
         });
     }
     if verb == "remoteop.exhausted" || verb == "remoteop.retracted" {

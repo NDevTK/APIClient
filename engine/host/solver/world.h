@@ -304,6 +304,10 @@ int world_parse(const char *s, WorldId *out, const WorldId **ancestry, const int
    arrives at, which refuses the record otherwise; every other reader takes text this instance accepted or wrote,
    so world_parse asserts what this checks. It interns nothing. */
 bool world_vec_well_formed(const char *s);
+/* Whether `s` is well formed (world_vec_well_formed) and names a history point a record emitted at reply clock `at`
+   can be at: `at` is at or after every coordinate in it, since a world emits only after the branch that minted it
+   (solver/engine.c's flow_world_vector). The test a peer record's world and its stated clock pass together. */
+bool world_vec_point_ok(const char *s, int64_t at);
 
 /* HOW TWO SENDING TIMELINES ARE RELATED, decided from the two wire vectors alone — the question a RECEIVER of
  * cross-instance work has to answer about every pair that reaches one of its timelines, and the reason it

@@ -1615,7 +1615,7 @@ void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, co
 void tf_opdue_answer(const char *nz, size_t len)
 {
     static const char head[] = "remoteop.answer\t";
-    const char *tok = nz + sizeof head - 1, *f[3];
+    const char *tok = nz + sizeof head - 1, *f[4];
     char *completion;
     size_t tlen;
     int c = -1, now, late, past;
@@ -1626,15 +1626,17 @@ void tf_opdue_answer(const char *nz, size_t len)
     f[0] = memchr(tok, '\t', len - (size_t)(tok - nz));
     f[1] = f[0] ? memchr(f[0] + 1, '\t', len - (size_t)(f[0] + 1 - nz)) : NULL;
     f[2] = f[1] ? memchr(f[1] + 1, '\t', len - (size_t)(f[1] + 1 - nz)) : NULL;
-    DCHECK(f[2] != NULL, "an operation's answer notice is not `remoteop.answer<TAB><token><TAB><world><TAB><marks>"
-                         "<TAB><completion>` — engine.c's perform_answer_notify writes all five with one snprintf");
-    if (f[2] == NULL) return;
+    f[3] = f[2] ? memchr(f[2] + 1, '\t', len - (size_t)(f[2] + 1 - nz)) : NULL;
+    DCHECK(f[3] != NULL, "an operation's answer notice is not `remoteop.answer<TAB><token><TAB><world><TAB><marks>"
+                         "<TAB><clock><TAB><completion>` — engine.c's perform_answer_notify writes all six with one "
+                         "snprintf");
+    if (f[3] == NULL) return;
     tlen = (size_t)(f[0] - tok);
     now = tlen == strlen(TF_OPDUE_NOW) && !memcmp(tok, TF_OPDUE_NOW, tlen);
     late = tlen == strlen(TF_OPDUE_LATE) && !memcmp(tok, TF_OPDUE_LATE, tlen);
     past = tlen == strlen(TF_OPDUE_PAST) && !memcmp(tok, TF_OPDUE_PAST, tlen);
     if (!now && !late && !past) return;
-    completion = strndup(f[2] + 1, len - (size_t)(f[2] + 1 - nz));
+    completion = strndup(f[3] + 1, len - (size_t)(f[3] + 1 - nz));
     CHECK(completion != NULL, "test_forced: OOM reading an operation's answer");
     v = remote_completion_decode(g_probe_ctx, completion, &c);
     free(completion);

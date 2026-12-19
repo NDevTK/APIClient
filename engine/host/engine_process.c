@@ -735,10 +735,11 @@ int engine_process_main(void)
             break;
         case K_ROUTE: {
             char *record = take_str(&c, "routed record"), *sender = take_str(&c, "sender origin");
-            char due[24];
+            char due[24], sent[24];
 
             snprintf(due, sizeof due, "%lld", (long long)(int64_t)take_u64(&c, "due point"));
-            qjs_route(record, sender, due);
+            snprintf(sent, sizeof sent, "%llu", (unsigned long long)take_u64(&c, "sender clock"));
+            qjs_route(record, sender, due, sent);
             answer_unit();
             break;
         }
@@ -749,18 +750,20 @@ int engine_process_main(void)
         case K_LEVEL1_ACCOUNT: answer_string(qjs_level1_account(), "qjs_level1_account"); break;
         case K_PERFORM: {
             char *token = take_str(&c, "rendezvous token"), *record = take_str(&c, "operation record");
-            char due[24];
+            char due[24], sent[24];
 
             snprintf(due, sizeof due, "%lld", (long long)(int64_t)take_u64(&c, "due point"));
-            qjs_perform(token, record, due);
+            snprintf(sent, sizeof sent, "%llu", (unsigned long long)take_u64(&c, "asking clock"));
+            qjs_perform(token, record, due, sent);
             answer_unit();
             break;
         }
         case K_HOST_ANSWER_REMOTE: {
             unsigned req = take_req(&c);
             char *world = take_str(&c, "answering world"), *marks = take_str(&c, "answering marks");
+            char *sent = take_str(&c, "answering clock");
 
-            answer_i32(qjs_host_answer_remote(req, world, marks, take_str(&c, "completion")));
+            answer_i32(qjs_host_answer_remote(req, world, marks, sent, take_str(&c, "completion")));
             break;
         }
         case K_HOST_ANSWERS_EXHAUSTED: qjs_host_answers_exhausted(take_req(&c)); answer_unit(); break;

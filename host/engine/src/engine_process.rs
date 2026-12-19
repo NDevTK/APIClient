@@ -267,24 +267,41 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             record,
             sender_origin,
             due,
+            sent,
         } => {
-            inst.qjs_route(&record, &sender_origin, due.to_string().as_bytes());
+            inst.qjs_route(
+                &record,
+                &sender_origin,
+                due.to_string().as_bytes(),
+                sent.to_string().as_bytes(),
+            );
             Event::Unit
         }
         Call::WorldGone(world) => {
             inst.qjs_world_gone(&world);
             Event::Unit
         }
-        Call::Perform { token, record, due } => {
-            inst.qjs_perform(&token, &record, due.to_string().as_bytes());
+        Call::Perform {
+            token,
+            record,
+            due,
+            sent,
+        } => {
+            inst.qjs_perform(
+                &token,
+                &record,
+                due.to_string().as_bytes(),
+                sent.to_string().as_bytes(),
+            );
             Event::Unit
         }
         Call::HostAnswerRemote {
             req,
             world,
             marks,
+            sent,
             completion,
-        } => Event::I32(inst.qjs_host_answer_remote(req, &world, &marks, &completion)),
+        } => Event::I32(inst.qjs_host_answer_remote(req, &world, &marks, &sent, &completion)),
         Call::HostAnswersExhausted(req) => {
             inst.qjs_host_answers_exhausted(req);
             Event::Unit

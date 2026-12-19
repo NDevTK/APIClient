@@ -46,10 +46,10 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_reply", "(i32,i64,i64,i64,i64,i64,i32)"),
     ("qjs_host_decline", "i32(i32,i64)"),
     ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
-    ("qjs_route", "(i64,i64,i64)"),
+    ("qjs_route", "(i64,i64,i64,i64)"),
     ("qjs_world_gone", "(i64)"),
-    ("qjs_perform", "(i64,i64,i64)"),
-    ("qjs_host_answer_remote", "i32(i32,i64,i64,i64)"),
+    ("qjs_perform", "(i64,i64,i64,i64)"),
+    ("qjs_host_answer_remote", "i32(i32,i64,i64,i64,i64)"),
     ("qjs_host_answers_exhausted", "(i32)"),
     ("qjs_result", "i64()"),
     ("qjs_surface", "i64()"),
@@ -469,12 +469,14 @@ impl EngineInstance {
     }
 
     /// qjs_route: `record`, routed from the instance whose origin the zone stamps as `sender_origin`, due at
-    /// the decimal `due` on this instance's reply clocks. Every operand is copied within the call.
-    pub fn qjs_route(&mut self, record: &[u8], sender_origin: &[u8], due: &[u8]) {
+    /// the decimal `due` on this instance's reply clocks, sent at the decimal `sent` on the sender's own. Every
+    /// operand is copied within the call.
+    pub fn qjs_route(&mut self, record: &[u8], sender_origin: &[u8], due: &[u8], sent: &[u8]) {
         let a = [
             self.str_arg(record),
             self.str_arg(sender_origin),
             self.str_arg(due),
+            self.str_arg(sent),
         ];
         self.call("qjs_route", &a, &mut []);
         self.release_args(&a);
@@ -488,25 +490,33 @@ impl EngineInstance {
     }
 
     /// qjs_perform: the cross-agent operation `record` asked of this instance under the zone's `token`, due at the
-    /// decimal `due` on this instance's reply clocks.
-    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8], due: &[u8]) {
-        let a = [self.str_arg(token), self.str_arg(record), self.str_arg(due)];
+    /// decimal `due` on this instance's reply clocks, asked at the decimal `sent` on the asker's own.
+    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8], due: &[u8], sent: &[u8]) {
+        let a = [
+            self.str_arg(token),
+            self.str_arg(record),
+            self.str_arg(due),
+            self.str_arg(sent),
+        ];
         self.call("qjs_perform", &a, &mut []);
         self.release_args(&a);
     }
 
-    /// qjs_host_answer_remote: a peer timeline's completion for rendezvous `req`; whether a flow took it.
+    /// qjs_host_answer_remote: a peer timeline's completion for rendezvous `req`, answered at the decimal `sent` on
+    /// the answering instance's reply clock (`-` with the zone's own answer); whether a flow took it.
     pub fn qjs_host_answer_remote(
         &mut self,
         req: u32,
         world: &[u8],
         marks: &[u8],
+        sent: &[u8],
         completion: &[u8],
     ) -> i32 {
         let a = [
             Val::I32(req as i32),
             self.str_arg(world),
             self.str_arg(marks),
+            self.str_arg(sent),
             self.str_arg(completion),
         ];
         let mut r = [Val::I32(0)];

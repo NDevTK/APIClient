@@ -8735,6 +8735,10 @@ TF_UNIT void world_registry_selftest(JSContext *ctx)
               !world_vec_well_formed("peer:0:3,peer:1:1@2") && !world_vec_well_formed(""),
           "a vector with a missing or rising coordinate, a zero serial, a mixed chain, a stamped head or an empty "
           "field was accepted at the peer edge");
+    /* A record's stated clock is at or after its vector's nearest coordinate, the largest. */
+    CHECK(world_vec_point_ok("peer:0:3,peer:0:2@9,peer:0:1@5", 9) && world_vec_point_ok("peer:0:3", 0) &&
+              !world_vec_point_ok("peer:0:3,peer:0:2@9,peer:0:1@5", 8) && !world_vec_point_ok("peer:0:3,peer:0:1", 9),
+          "a record's clock was judged against the wrong coordinate of its world vector");
 
     world_release(ctx, child);
     CHECK(!world_has_segment(child), "a released world must no longer hold a segment");
@@ -11606,7 +11610,8 @@ static int hostreq_answer_all(JSContext *ctx)
             if (!strncmp(tab + 1, "xhr.send\t", 9) || !strncmp(tab + 1, "document.fetch\t", 15))
                 n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, v);
             else
-                n += engine_host_answer(ctx, id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
+                n += engine_host_answer(ctx, id, NULL, NULL, WORLD_AT_NONE, v, ENGINE_COMPLETION_NORMAL,
+                                        ENGINE_ANSWER_HOST);
             JS_FreeValue(ctx, v);
         }
         p = end + 1;
@@ -19147,8 +19152,9 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
        name the engine emits. */
     if (data_src) window_message_delivery_sources(rec, NULL, peer_doc, data_src, origin_src, TF_DELIVERY_SRC_CAP);
     /* THE ORIGIN TRAVELS BESIDE THE RECORD AND NEVER INSIDE IT (SECURITY.md): only the trusted zone may stamp
-       one, and this function is standing in for that zone. `due` is on the receiving timelines' reply clocks. */
-    engine_route(ctx, rec, origin, due);
+       one, and this function is standing in for that zone. `due` is on the receiving timelines' reply clocks; the
+       sender's clock is 0, a point its root world can be at. */
+    engine_route(ctx, rec, origin, due, 0);
     free(rec);
     free(b64);
     structured_data_free(ctx, &sd);
@@ -19214,7 +19220,7 @@ static void fixture_ask_opdue(JSContext *ctx) {
         g_od_past_asked = 1;
         snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
                  tf_peer_vector(ctx, "odpeerpast"), marks, ENGINE_ADDRESSEE_NONE);
-        engine_perform(ctx, TF_OPDUE_PAST, rec, g_od_asked_at);
+        engine_perform(ctx, TF_OPDUE_PAST, rec, g_od_asked_at, 0);
         return;
     }
     if (!g_od_ready || g_od_asked) return;
@@ -19224,10 +19230,10 @@ static void fixture_ask_opdue(JSContext *ctx) {
     g_od_asked_at = furthest;
     snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
              tf_peer_vector(ctx, "odpeerlate"), marks, ENGINE_ADDRESSEE_NONE);
-    engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK);
+    engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK, 0);
     snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
              tf_peer_vector(ctx, "odpeernow"), marks, ENGINE_ADDRESSEE_NONE);
-    engine_perform(ctx, TF_OPDUE_NOW, rec, 0);
+    engine_perform(ctx, TF_OPDUE_NOW, rec, 0, 0);
 }
 
 /* THE QUESTION, ASKED ONCE, THROUGH THE PRODUCTION DOOR. `windowproxy.get … window` is HTML §7.2.1.3.1
@@ -19271,7 +19277,7 @@ static void fixture_ask_remote_op(JSContext *ctx) {
     /* THE TOKEN IS THE TRUSTED ZONE'S NAME and this fixture is standing in for the zone, so it mints one. It is
        the thing that may never enter a recipe (solver/engine.h), which is the whole reason the park hands the
        question back instead of carrying it. */
-    engine_perform(ctx, "tf-remoteop", rec, 0);
+    engine_perform(ctx, "tf-remoteop", rec, 0, 0);
 }
 
 /* THE MOMENT IS THE WHOLE PREDICATE, and the second conjunct that stood beside it is deleted rather than
@@ -32065,6 +32071,7 @@ static int abi_pay(void)
                point is the zone's too, on this instance's reply clocks (engine_route). */
             const char *origin = abi_take(&p, "sender origin");
             const char *due = abi_take(&p, "due point");
+            const char *sent = abi_take(&p, "sender clock");
             char *rec_f = abi_take(&p, "routed record");
             size_t rn = 0;
             char *routed;
@@ -32079,7 +32086,7 @@ static int abi_pay(void)
             DCHECK(rn == strlen(routed),
                    "a routed record carries a NUL — it reaches the ABI as a C string, so everything past that "
                    "byte is a field the sending instance wrote and this engine will never be shown");
-            qjs_route(routed, origin, due);
+            qjs_route(routed, origin, due, sent);
             free(routed);
             paid++;
         } else if (!strcmp(verb, "perform")) {
@@ -32091,6 +32098,7 @@ static int abi_pay(void)
                two peers may hold the same number. */
             const char *token = abi_take(&p, "rendezvous token");
             const char *due = abi_take(&p, "due point");
+            const char *sent = abi_take(&p, "asking clock");
             char *rec_f = abi_take(&p, "cross-agent operation");
             size_t rn = 0;
             char *op;
@@ -32104,7 +32112,7 @@ static int abi_pay(void)
             DCHECK(rn == strlen(op),
                    "a cross-agent operation carries a NUL — it reaches the ABI as a C string, so everything "
                    "past that byte is an operand the asking instance wrote and this engine will never see");
-            qjs_perform(token, op, due);
+            qjs_perform(token, op, due, sent);
             free(op);
             paid++;
         } else if (!strcmp(verb, "remote")) {
@@ -32116,6 +32124,7 @@ static int abi_pay(void)
             const char *id_f = abi_take(&p, "request id");
             const char *world = abi_take(&p, "answering timeline");
             const char *marks = abi_take(&p, "answering timeline's marks");
+            const char *sent = abi_take(&p, "answering clock");
             char *comp_f = abi_take(&p, "completion record");
             size_t cn = 0;
             char *comp, *end;
@@ -32139,7 +32148,7 @@ static int abi_pay(void)
                    "a peer's completion carries a NUL — remote_object.c's grammar is a one-letter tag and "
                    "'.'-terminated base64, so a NUL in it is a relay that spliced something else in and the "
                    "decode would answer out of the prefix");
-            qjs_host_answer_remote((unsigned)id, world, marks, comp);
+            qjs_host_answer_remote((unsigned)id, world, marks, sent, comp);
             free(comp);
             paid++;
         } else if (!strcmp(verb, "exhausted")) {

@@ -783,7 +783,8 @@ extern int g_docfetch_cross_site;
 #define FIXTURE_DECLARED_ROUTE "https://x.test/routes/us-west-2/admin"
 
 /* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>
-   <marks><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question expects. */
+   <marks><TAB><clock><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question
+   expects. */
 #define TF_OPDUE_NOW "tf-opdue-now"
 
 #define TF_OPDUE_LATE "tf-opdue-late"

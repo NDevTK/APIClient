@@ -2460,7 +2460,7 @@ QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned complet
         /* Routed to one call site by id, never broadcast as a fetched body is, because the answer was computed
            under the asking flow's world; a zero return means that flow is gone and nobody waits. No timeline is
            named: this zone computed the value itself, so there is one of it. */
-        engine_host_answer(g_ctx, (uint32_t)req, NULL, NULL, v, (int)completion, ENGINE_ANSWER_HOST);
+        engine_host_answer(g_ctx, (uint32_t)req, NULL, NULL, WORLD_AT_NONE, v, (int)completion, ENGINE_ANSWER_HOST);
         JS_FreeValue(g_ctx, v);
     }
 }
@@ -2503,14 +2503,28 @@ QJS_EXPORT int qjs_host_decline(unsigned req, const char *reason)
     return engine_host_decline(g_ctx, (uint32_t)req, reason);
 }
 
+/* A peer's clock as the zone states it beside a record: the decimal it read off the record's notice, which the
+   zone writes for every record, so anything else is the zone's defect. `what` names the operand. */
+static int64_t zone_clock(const char *s, const char *what)
+{
+    char *end = NULL;
+    long long v;
+
+    CHECKF(s != NULL && *s >= '0' && *s <= '9', "the zone stated %s that is not a decimal", what);
+    v = strtoll(s, &end, 10);
+    CHECKF(*end == '\0' && v >= 0, "the zone stated %s that is not a decimal: %s", what, s);
+    return (int64_t)v;
+}
+
 /* The return path for a notice. `record` is the notice verbatim as the emitting instance wrote it
    (`qjs_host_notices`), routed here because this instance holds the document it names; `sender_origin` is that
    instance's serialized origin, which only the trusted zone may state (SECURITY.md), since an engine-supplied
    origin would defeat every `event.origin` check. The delivery becomes a flow on the one frontier, ordered,
    preemptible and parkable; nothing runs inside this call. Its allocations, one queue entry per timeline, sell at
    rest when refused (engine_rest_arm): memory decides where a timeline lives, never whether the message lands.
-   `due` is the zone's decimal due point on this instance's reply clocks (engine_route). */
-QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due)
+   `due` is the zone's decimal due point on this instance's reply clocks and `sent` the sender's decimal clock at
+   the notice (engine_route). */
+QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due, const char *sent)
 {
     char *end = NULL;
     long long at;
@@ -2521,7 +2535,7 @@ QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const c
     at = strtoll(due, &end, 10);
     CHECK(*end == '\0', "a record was routed with a due point that is not a decimal — the zone writes one");
     engine_rest_arm();
-    engine_route(g_ctx, record, sender_origin, (int64_t)at);
+    engine_route(g_ctx, record, sender_origin, (int64_t)at, zone_clock(sent, "a routed record's sender clock"));
     engine_rest_disarm();
 }
 
@@ -2542,9 +2556,9 @@ QJS_EXPORT void qjs_world_gone(const char *world)
  * rendezvous, opaque to both engines, since two peers may hold the same request id.
  * Nothing runs inside this call: a peer answers by running a program, so the operation becomes a program of every
  * live timeline of the named document on the one frontier. Each completion leaves through `qjs_host_notices` as
- * `remoteop.answer<TAB><token><TAB><world><TAB><marks><TAB><completion>`, one per timeline, since that document's
- * state is its flows; `<world>` distinguishes N true answers from one answer relayed N times. */
-QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *due)
+ * `remoteop.answer<TAB><token><TAB><world><TAB><marks><TAB><clock><TAB><completion>`, one per timeline, since that
+ * document's state is its flows; `<world>` distinguishes N true answers from one answer relayed N times. */
+QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *due, const char *sent)
 {
     char *end = NULL;
     long long at;
@@ -2554,7 +2568,7 @@ QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *d
     CHECK(due != NULL && *due, "an operation was handed with no due point — the zone states one for every operation");
     at = strtoll(due, &end, 10);
     CHECK(*end == '\0', "an operation was handed with a due point that is not a decimal — the zone writes one");
-    engine_perform(g_ctx, token, record, (int64_t)at);
+    engine_perform(g_ctx, token, record, (int64_t)at, zone_clock(sent, "an operation's asking clock"));
 }
 
 /* The peer's completion coming back, in remote_object.c's grammar rather than JSON, so it is a second entry beside
@@ -2565,7 +2579,8 @@ QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *d
  * can tell a second timeline (a fork the asking flow owes) from one timeline's answer delivered twice, or
  * ENGINE_ADDRESSEE_NONE for the zone's answer from its record. Returns 1
  * when a flow took the answer and 0 when none did (engine_host_answer). */
-QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *completion)
+QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *sent,
+                                     const char *completion)
 {
     int type = ENGINE_COMPLETION_NORMAL, taken;
     JSValue v;
@@ -2587,11 +2602,13 @@ QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const cha
        of the person's identical operation (host/src/answer_record.rs): no peer timeline computed it, so it is the
        zone's one answer and commits the asker to no timeline it could later address. */
     if (!strcmp(world, ENGINE_ADDRESSEE_NONE)) {
-        DCHECK(!strcmp(marks, ENGINE_ADDRESSEE_NONE),
-               "a recorded completion carries a timeline's marks — the zone's answer rests on no peer timeline");
-        taken = engine_host_answer(g_ctx, (uint32_t)req, NULL, NULL, v, type, ENGINE_ANSWER_HOST);
+        DCHECK(!strcmp(marks, ENGINE_ADDRESSEE_NONE) && sent != NULL && !strcmp(sent, ENGINE_ADDRESSEE_NONE),
+               "a recorded completion carries a timeline's marks or clock — the zone's answer rests on no peer "
+               "timeline");
+        taken = engine_host_answer(g_ctx, (uint32_t)req, NULL, NULL, WORLD_AT_NONE, v, type, ENGINE_ANSWER_HOST);
     } else {
-        taken = engine_host_answer(g_ctx, (uint32_t)req, world, marks, v, type, ENGINE_ANSWER_PEER);
+        taken = engine_host_answer(g_ctx, (uint32_t)req, world, marks, zone_clock(sent, "a peer answer's clock"), v,
+                                   type, ENGINE_ANSWER_PEER);
     }
     JS_FreeValue(g_ctx, v);
     return taken;

@@ -157,10 +157,12 @@ enum Close {
 
 /// A record another instance's notice caused here, written before this instance's next step.
 enum Delivery {
+    /// `sent` is the sender's own reply clock at the notice, the point the record's world vector is read at.
     Route {
         record: String,
         stamp: String,
         due: i64,
+        sent: u64,
     },
     WorldGone(String),
     /// A cross-agent operation the zone hands this instance to perform (qjs_perform), due as a Route is.
@@ -168,12 +170,15 @@ enum Delivery {
         token: String,
         record: String,
         due: i64,
+        sent: u64,
     },
-    /// A peer timeline's completion for this instance's rendezvous `req` (qjs_host_answer_remote).
+    /// A peer timeline's completion for this instance's rendezvous `req` (qjs_host_answer_remote), with the
+    /// answering instance's reply clock at the answer; the zone's own answer has neither a world nor a clock.
     Answer {
         req: u32,
         world: String,
         marks: String,
+        sent: Option<u64>,
         completion: String,
     },
     /// No peer timeline will answer this instance's rendezvous `req` again (qjs_host_answers_exhausted).
@@ -2983,25 +2988,35 @@ impl Session {
         for d in std::mem::take(&mut self.instances[i].inbox) {
             let me = &mut self.instances[i];
             match d {
-                Delivery::Route { record, stamp, due } => {
-                    me.process
-                        .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?
-                }
+                Delivery::Route {
+                    record,
+                    stamp,
+                    due,
+                    sent,
+                } => me
+                    .process
+                    .qjs_route(record.as_bytes(), stamp.as_bytes(), due, sent)?,
                 Delivery::WorldGone(world) => me.process.qjs_world_gone(world.as_bytes())?,
-                Delivery::Perform { token, record, due } => {
-                    me.process
-                        .qjs_perform(token.as_bytes(), record.as_bytes(), due)?
-                }
+                Delivery::Perform {
+                    token,
+                    record,
+                    due,
+                    sent,
+                } => me
+                    .process
+                    .qjs_perform(token.as_bytes(), record.as_bytes(), due, sent)?,
                 Delivery::Answer {
                     req,
                     world,
                     marks,
+                    sent,
                     completion,
                 } => {
                     let taken = me.process.qjs_host_answer_remote(
                         req,
                         world.as_bytes(),
                         marks.as_bytes(),
+                        sent,
                         completion.as_bytes(),
                     )?;
                     eprintln!(
@@ -3337,6 +3352,7 @@ impl Session {
                 token,
                 world,
                 marks,
+                clock,
                 completion,
             } => {
                 let from = self.instances[i].id;
@@ -3373,6 +3389,7 @@ impl Session {
                         req,
                         world,
                         marks,
+                        sent: Some(clock),
                         completion,
                     },
                 );
@@ -3592,6 +3609,7 @@ impl Session {
             record: record.to_owned(),
             stamp: stamp.clone(),
             due,
+            sent: clock,
         });
         if x.state == State::Stalled {
             x.state = State::Running;
@@ -3710,6 +3728,7 @@ impl Session {
                         req,
                         world: ZONE_ANSWER.to_owned(),
                         marks: ZONE_ANSWER.to_owned(),
+                        sent: None,
                         completion,
                     },
                 );
@@ -3763,6 +3782,7 @@ impl Session {
                 token,
                 record: op.to_owned(),
                 due,
+                sent: clock,
             },
         );
         Ok(false)

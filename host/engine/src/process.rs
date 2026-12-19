@@ -640,17 +640,19 @@ impl EngineProcess {
     }
 
     /// qjs_route: `record` routed from the instance of origin `sender_origin` (HTML §7.1.1's serialization, as
-    /// the zone stamps it), due at `due` on this instance's reply clocks.
+    /// the zone stamps it), due at `due` on this instance's reply clocks, sent at `sent` on the sender's own.
     pub fn qjs_route(
         &mut self,
         record: &[u8],
         sender_origin: &[u8],
         due: i64,
+        sent: u64,
     ) -> Result<(), EngineFailure> {
         self.unit_call(Call::Route {
             record: record.to_vec(),
             sender_origin: sender_origin.to_vec(),
             due,
+            sent,
         })
     }
 
@@ -659,34 +661,39 @@ impl EngineProcess {
     }
 
     /// qjs_perform: the cross-agent operation `record` another instance asked of this one, under `token`, due at
-    /// `due` on this instance's reply clocks.
+    /// `due` on this instance's reply clocks, asked at `sent` on the asker's own.
     pub fn qjs_perform(
         &mut self,
         token: &[u8],
         record: &[u8],
         due: i64,
+        sent: u64,
     ) -> Result<(), EngineFailure> {
         self.unit_call(Call::Perform {
             token: token.to_vec(),
             record: record.to_vec(),
             due,
+            sent,
         })
     }
 
     /// qjs_host_answer_remote: whether a flow took the peer timeline `world`'s completion for `req`, or with
     /// `world` and `marks` both `-` the zone's answer from its record; an answer other than 0 or 1 is the engine
     /// failing.
+    /// `sent` is the answering instance's reply clock at the answer, and None with the zone's answer.
     pub fn qjs_host_answer_remote(
         &mut self,
         req: u32,
         world: &[u8],
         marks: &[u8],
+        sent: Option<u64>,
         completion: &[u8],
     ) -> Result<bool, EngineFailure> {
         match self.i32_call(Call::HostAnswerRemote {
             req,
             world: world.to_vec(),
             marks: marks.to_vec(),
+            sent: sent.map_or_else(|| b"-".to_vec(), |c| c.to_string().into_bytes()),
             completion: completion.to_vec(),
         })? {
             0 => Ok(false),

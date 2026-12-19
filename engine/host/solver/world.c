@@ -894,6 +894,21 @@ static bool vec_decimal(const char *q, size_t n, size_t max_digits, unsigned lon
     return v <= max;
 }
 
+/* See world.h. The nearest ancestor's coordinate is the largest, since they fall from near to far. */
+bool world_vec_point_ok(const char *s, int64_t at)
+{
+    const char *first, *stop, *mark = NULL;
+
+    if (!world_vec_well_formed(s) || at < 0) return false;
+    first = strchr(s, ',');
+    if (first == NULL) return true;
+    first++;
+    stop = strchr(first, ',');
+    if (stop == NULL) stop = first + strlen(first);
+    for (const char *c = first; c < stop; c++) if (*c == '@') mark = c;
+    return mark != NULL && strtoll(mark + 1, NULL, 10) <= at;
+}
+
 /* See world.h. A field is `<doc>:<session>:<serial>`, read from its last two colons as world_parse_into reads it;
    an ancestor's adds `@<coordinate>`, read from its last `@`. */
 bool world_vec_well_formed(const char *s)
