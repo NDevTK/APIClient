@@ -12,6 +12,7 @@ pub mod http;
 pub mod pki;
 pub mod quiche;
 pub mod socket;
+pub mod spdy;
 pub mod ssl;
 pub mod url;
 
