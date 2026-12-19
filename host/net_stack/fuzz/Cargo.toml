@@ -226,3 +226,10 @@ path = "fuzz_targets/hpack_decoder.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hpack_round_trip"
+path = "fuzz_targets/hpack_round_trip.rs"
+test = false
+doc = false
+bench = false
