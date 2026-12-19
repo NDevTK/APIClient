@@ -2092,7 +2092,7 @@ void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int
 /* `dst`'s chain becomes the first `n` members of `src`'s: an arm stands in the drives its parent has called. */
 void flow_orphan_chain_copy(Flow *dst, const Flow *src, int n)
 {
-    DCHECK(dst->orphan_chain_n == 0 && n >= 0 && n <= src->orphan_chain_n,
+    DCHECK(dst->orphan_chain_n == 0 && dst->orphan_seat_n == 0 && n >= 0 && n <= src->orphan_chain_n,
            "an arm's chain of drives was copied over one it already had, or from past its parent's");
     for (int i = 0; i < n; i++) {
         char *act = src->orphan_acts[i] ? reclaim_strdup(src->orphan_acts[i]) : NULL;
@@ -2100,6 +2100,7 @@ void flow_orphan_chain_copy(Flow *dst, const Flow *src, int n)
         CHECK(act || !src->orphan_acts[i], "engine: OOM copying a drive's act");
         flow_orphan_chain_push(dst, src->orphan_chain[i], act, src->orphan_chain_doc[i], 1);
     }
+    dst->orphan_seat_n = n < src->orphan_seat_n ? n : src->orphan_seat_n;
 }
 
 static void user_act_append(Flow *f, char *act, int at, int attacker)

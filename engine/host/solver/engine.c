@@ -8882,6 +8882,16 @@ static uint64_t orphan_member_key(uint64_t hash, uint32_t doc) {
     return h;
 }
 
+/* Whether the claimant `fl`, re-executing its recorded path below its parked coordinate, is handed its next chain
+   member by that record and not by a route: a member past the ones a seat opened (`orphan_seat_n`) was minted by a
+   take, which its recording reached holding the closure, and which hands it to the replay where its record holds the
+   take (engine_orphan_seed_taken, engine_listener_act). Only the running member's own births and takes reach it with
+   a closure its own timeline built; any other replaying claimant is offered one another timeline built. */
+static int engine_claim_recorded(const Flow *fl) {
+    if (!flow_in_prefix(fl)) return 0;
+    return fl != flow_running() || fl->orphan_claim_at >= fl->orphan_seat_n;
+}
+
 /* Whether chain member `k` calls a body an earlier member called in the same document: a listener's later event,
    which no birth or take hands over again. */
 static int orphan_member_repeats(const Flow *f, int k) {
@@ -8904,10 +8914,9 @@ static int engine_orphan_claim_open(void) {
     Flow *fl;
     int i;
 
-    /* A stub's claim is its body's to open: a stub runs nothing and takes no function. A member a sale's pick
-       rebuilt is handed its body by its replay's own take (engine_orphan_seed_taken), never by a route. */
+    /* A stub's claim is its body's to open: a stub runs nothing and takes no function. */
     for (i = 0; (fl = flow_at(i)) != NULL; i++)
-        if (!flow_cold(fl) && !fl->rebuilt && fl->orphan_want && JS_IsUndefined(fl->orphan_claim_fn)) return 1;
+        if (!flow_cold(fl) && fl->orphan_want && JS_IsUndefined(fl->orphan_claim_fn)) return 1;
     return 0;
 }
 
@@ -9052,11 +9061,6 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
 
     for (i = 0; (fl = flow_at(i)) != NULL; i++) {
         if (flow_cold(fl) || !fl->orphan_want || !JS_IsUndefined(fl->orphan_claim_fn)) continue;
-        /* A member a sale's pick rebuilt re-executes the path that minted it, so the take its record names hands
-           it the closure that take handed, at that take (engine_orphan_seed_taken). Handed one here, by a birth or
-           by an earlier take of the same body, it would hold a closure its record did not take and build its call
-           at the step after that earlier take. */
-        if (fl->rebuilt) continue;
         open++;
         /* The claim is for the next member of the chain only: the calls are built in the order they were seeded. */
         DCHECK(fl->orphan_claim_at < fl->orphan_chain_n,
@@ -9073,6 +9077,10 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
         /* A claimant in another timeline than the one that built this closure cannot reach it; a compile of the
            same bytes in the claimant's own timeline is the body it waits for. */
         if (!engine_flow_reaches_fn(fl, fn)) continue;
+        /* A replay whose record takes this member is handed it there. Handed it here, by a birth or an earlier
+           take of the same body, it would not hold the closure its recording held (engine_orphan_hold): one birth
+           fewer on its clock, and a walk with another candidate set. */
+        if (engine_claim_recorded(fl)) continue;
         DCHECK(fl->orphan,
                "a flow waits for an orphan's body without being marked as a drive — the mark, the locator and the "
                "wait are written together by the cold tier's rebuild and by engine_orphan_wait_seat");
@@ -9095,6 +9103,7 @@ void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc,
            "builds a waiting drive's call only in a forking session");
     f->orphan = 1;
     f->orphan_seated = 1;
+    f->orphan_seat_n = n;
     flow_observed_class_moved(f);
     f->orphan_hash = 0;
     f->orphan_want = 1;
@@ -9512,14 +9521,14 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
 
     /* A resumed drive that has its function back builds its own call where its record took the seed that minted
      * it: the recorded arms before that slot are its seeder's path, and the call's arms are the next in the same
-     * chain. The body is handed over at its creation (engine_orphan_born), usually before the replay reaches that
-     * slot, which the record may place many task boundaries past this rung's first ask, so the call is held
-     * (`at_record`) while the record takes the seed on this flow's arm past the cursor (decide_arrival_taken_ahead;
-     * a take of the same body at an earlier page epoch, where this path stayed the seeder, is not it): the rungs below
-     * replay the slots in front of it, held arrivals included. Built anyway on the call below the owed rest,
-     * where nothing left to run reaches the recorded slot, and the call leaves the path there
-     * (decide_arrival_taken). It is this flow, not a sibling: the recipe named one flow, whose reward and decision
-     * chain are the drive's. */
+     * chain. A replay is handed such a member at that take (engine_claim_recorded); a listener's later event is
+     * looked up where the replay stands, which the record may place many task boundaries before the slot, so the
+     * call is held (`at_record`) while the record takes the seed on this flow's arm past the cursor
+     * (decide_arrival_taken_ahead; a take of the same body at an earlier page epoch, where this path stayed the
+     * seeder, is not it): the rungs below replay the slots in front of it, held arrivals included. Built anyway on
+     * the call below the owed rest, where nothing left to run reaches the recorded slot, and the call leaves the
+     * path there (decide_arrival_taken). It is this flow, not a sibling: the recipe named one flow, whose reward
+     * and decision chain are the drive's. */
     if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn)) {
         const char *why;
         uint64_t hash;
@@ -18045,10 +18054,11 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     flow_seed(f);
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
-    /* A drive's stub waits for its body (flow_release_bulk). A sale's stub is handed it by its replay's take at its
-       own seed, so the routing latch stays as it stands (engine_orphan_route skips a rebuilt claimant); a resumed
-       stub's claim is inherited, which its replay's compile hands it, so the latch opens. */
-    if (f->orphan_want && !f->rebuilt) g_orphan_claims_closed = 0;
+    /* A drive's stub waits for its body (flow_release_bulk). Its replay's own take hands it each member a take
+       minted, and a route the rest: those a seat opened, at a birth on its own path, and any it waits for past its
+       coordinate (engine_claim_recorded). So the latch opens, and the route counts the claim open while it skips
+       it. */
+    if (f->orphan_want) g_orphan_claims_closed = 0;
     if (f->orphan_want && f->rebuilt) g_orphan_waits_rebuilt += f->orphan_chain_n;
 }
 

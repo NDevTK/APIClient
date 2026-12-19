@@ -1083,8 +1083,9 @@ static void park_rec_assumed(const Flow *f)
 }
 
 /* One 'o' record per member of `f`'s chain of drives, oldest first, which is the order a resumed claimant builds
-   their calls in: `o<locator>,<document name hex>,<act hex, or - for none>` (flow.h's `orphan_chain`,
-   `orphan_chain_doc`, `orphan_acts`). A replay reads the act from the body it is handed; a restore keeps it. */
+   their calls in: `o<locator>,<r or t>,<document name hex>,<act hex, or - for none>` (flow.h's `orphan_chain`,
+   `orphan_seat_n`, `orphan_chain_doc`, `orphan_acts`), `r` for a member a seat opened, which a route handed the
+   recording, and `t` for one a take minted. A replay reads the act from the body it is handed; a restore keeps it. */
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -1102,7 +1103,7 @@ static void park_rec_orphan(const Flow *f)
         park_open_rec();
         park_str("o");
         park_str(rec);
-        park_str(",");
+        park_str(k < f->orphan_seat_n ? ",r," : ",t,");
         park_hex(world_doc_name(f->orphan_chain_doc[k]));   /* the document the member's body belongs to */
         park_str(",");
         if (f->orphan_acts[k]) park_hex(f->orphan_acts[k]);   /* the act that calls it, which a restore keeps */
@@ -6801,9 +6802,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                A replaying member is not driving it yet, and cannot be: its document's scripts have not run, so the
                closure does not exist in this heap at all. What is installed is the WAIT. The flow replays the
                document exactly as an 'f' does — which is what re-creates the closure and what consumes its
-               recorded arms — and at the point its work runs out, which is the point the drive stood at in the
-               session that recorded it, engine_orphan_seed's ROUTE hands it the body this locator names and
-               engine_orphan_resume builds its own call on its next turn. That ordering is the whole reason this is a wait and not a call: adopting earlier
+               recorded arms — and is handed the body this locator names where its recording was: by the take its
+               record holds for a member a take minted, by a route at the body's birth for one a seat opened
+               (engine.c's engine_claim_recorded). engine_orphan_resume then builds its own call where its record
+               took the seed. That ordering is the whole reason this is a wait and not a call: adopting earlier
                would put the call in front of programs the replay still owes and consume their arms with it.
                NOTHING HERE MAKES THE FUNCTION APPEAR, and that is the honest part. A bundle that changed under
                the residue no longer contains this body, the claim is never met, and the flow finishes having
@@ -6820,14 +6822,17 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             char *name, *act = NULL;
             const char *comma;
             uint32_t doc;
+            bool seat;
 
-            DCHECK(end - q > 17 && q[16] == ',',
-                   "a parked orphan locator is not sixteen hex digits and a document name — the name is fixed "
-                   "width so a short one cannot be read as a valid name, so this document was not written by "
-                   "this engine's park");
-            comma = memchr(q + 17, ',', (size_t)(end - (q + 17)));
+            DCHECK(end - q > 19 && q[16] == ',' && (q[17] == 'r' || q[17] == 't') && q[18] == ',',
+                   "a parked orphan locator is not sixteen hex digits, how the member was handed and a document "
+                   "name — the name is fixed width so a short one cannot be read as a valid name, so this document "
+                   "was not written by this engine's park, or by a build whose 'o' record stated no hand-over; drop "
+                   "the residue and let the frontier re-seed");
+            seat = q[17] == 'r';
+            comma = memchr(q + 19, ',', (size_t)(end - (q + 19)));
             CHECK(comma != NULL && comma + 1 < end, "cold: an 'o' record states no act field after its document");
-            name = park_unhex(q + 17, comma);
+            name = park_unhex(q + 19, comma);
             doc = world_doc_intern(name);
             free(name);
             if (!(comma + 2 == end && comma[1] == '-')) act = park_unhex(comma + 1, end);
@@ -6859,7 +6864,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 free(act);
                 act = NULL;
             }
+            /* A seat opens the chain's leading members (engine_orphan_wait_seat), so they come first. */
+            DCHECK(!seat || last_flow->orphan_seat_n == last_flow->orphan_chain_n,
+                   "a parked chain member a seat opened follows one a take minted — a seat opens a chain before "
+                   "any take extends it, and park_rec_orphan writes the chain oldest first");
             flow_orphan_chain_push(last_flow, hash, act, doc, 1);
+            last_flow->orphan_seat_n += seat;
             c->orphans++;
         } else if (kind == 'j') {
             park_program(ctx, q, end, &programs, c);

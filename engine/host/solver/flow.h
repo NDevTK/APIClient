@@ -585,6 +585,12 @@ typedef struct Flow {
        from a park record. The act's record: a re-fire's member carries its payload on the flow
        (`cand_resumed`) and is seated all the same. */
     int orphan_seated;
+    /* How many leading chain members a seat opened (engine_orphan_wait_seat), on this flow or the seated flow its
+       chain was copied from. A route handed each to the path's recording, at its body's birth or take on that path;
+       each later member was minted by the take that handed it (engine_drive_mint), which the recording reached
+       holding the closure. A replay is handed each member the same way (engine.c's engine_claim_recorded). Copied
+       with the chain and written per member by the 'o' record. */
+    int orphan_seat_n;
     /* The callee's declared formal parameter count, handed over by the take beside the function. Live state, not
        part of the recipe, since it is a fact about the body this session compiled. Meaningful while `orphan_want`
        is set (the call still to build). */
