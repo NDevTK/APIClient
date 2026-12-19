@@ -19,11 +19,11 @@ struct SourceCut {
 };
 
 /* A delivery log: records in delivery order, each with the sender origin the trusted zone stamped on it, its due
-   point on the receiving flow's reply clock and its occurrence, how many deliveries of the same record from the same
-   origin the path made before it. */
+   point on the receiving flow's reply clock, its sender's point (the clock the edge accepted it at) and its
+   occurrence, how many deliveries of the same record from the same origin the path made before it. */
 struct SourceCutLog {
     char **rec, **org;
-    int64_t *due;
+    int64_t *due, *sent;
     int *occ;
     int n;
 };
@@ -65,14 +65,15 @@ static struct SourceCutLog *log_new(void) {
     return l;
 }
 
-static void log_push(struct SourceCutLog *l, const char *rec, const char *org, int64_t due, int occ) {
+static void log_push(struct SourceCutLog *l, const char *rec, const char *org, int64_t due, int64_t sent, int occ) {
     char **r = reclaim_realloc(l->rec, (size_t)(l->n + 1) * sizeof *r);
     char **o;
-    int64_t *d;
+    int64_t *d, *p;
     int *c;
 
-    DCHECK(rec != NULL && *rec && org != NULL && *org && due >= 0 && occ >= 0,
-           "a delivery log entry was pushed with no record, no sender origin, or a negative due point or occurrence");
+    DCHECK(rec != NULL && *rec && org != NULL && *org && due >= 0 && sent >= 0 && occ >= 0,
+           "a delivery log entry was pushed with no record, no sender origin, or a negative due point, sender point "
+           "or occurrence");
     CHECK(r != NULL, "source_cut: OOM growing a delivery log");
     l->rec = r;
     o = reclaim_realloc(l->org, (size_t)(l->n + 1) * sizeof *o);
@@ -81,6 +82,9 @@ static void log_push(struct SourceCutLog *l, const char *rec, const char *org, i
     d = reclaim_realloc(l->due, (size_t)(l->n + 1) * sizeof *d);
     CHECK(d != NULL, "source_cut: OOM growing a delivery log");
     l->due = d;
+    p = reclaim_realloc(l->sent, (size_t)(l->n + 1) * sizeof *p);
+    CHECK(p != NULL, "source_cut: OOM growing a delivery log");
+    l->sent = p;
     c = reclaim_realloc(l->occ, (size_t)(l->n + 1) * sizeof *c);
     CHECK(c != NULL, "source_cut: OOM growing a delivery log");
     l->occ = c;
@@ -88,6 +92,7 @@ static void log_push(struct SourceCutLog *l, const char *rec, const char *org, i
     l->org[l->n] = reclaim_strdup(org);
     CHECK(l->rec[l->n] != NULL && l->org[l->n] != NULL, "source_cut: OOM recording a delivery");
     l->due[l->n] = due;
+    l->sent[l->n] = sent;
     l->occ[l->n] = occ;
     l->n++;
 }
@@ -95,7 +100,7 @@ static void log_push(struct SourceCutLog *l, const char *rec, const char *org, i
 static struct SourceCutLog *log_copy(const struct SourceCutLog *src, int from) {
     struct SourceCutLog *l = log_new();
 
-    for (int i = from; src && i < src->n; i++) log_push(l, src->rec[i], src->org[i], src->due[i], src->occ[i]);
+    for (int i = from; src && i < src->n; i++) log_push(l, src->rec[i], src->org[i], src->due[i], src->sent[i], src->occ[i]);
     return l;
 }
 
@@ -105,6 +110,7 @@ void source_cut_log_free(struct SourceCutLog *l) {
     free(l->rec);
     free(l->org);
     free(l->due);
+    free(l->sent);
     free(l->occ);
     free(l);
 }
@@ -135,14 +141,14 @@ uint64_t source_cut_routed_key(const Flow *f, const char *record, const char *or
     return routed_what(origin, record, log_occurrences(f->deliv_log, record, origin));
 }
 
-void source_cut_note_delivery(const char *record, const char *origin, int64_t due) {
+void source_cut_note_delivery(const char *record, const char *origin, int64_t due, int64_t sent) {
     Flow *f = flow_running();
     int occ;
 
     DCHECK(f != NULL && record != NULL && *record, "a routed delivery was noted with no flow running or no record");
     occ = log_occurrences(f->deliv_log, record, origin);
     if (!f->deliv_log) f->deliv_log = log_new();
-    log_push(f->deliv_log, record, origin, due, occ);
+    log_push(f->deliv_log, record, origin, due, sent, occ);
     decide_arrival_landed(ROUTED_TAKEN, routed_what(origin, record, occ));
     /* A held record is delivered once: its entry is spent, and the rest keep delivery order. */
     for (int i = 0; f->hold_on && f->hold && i < f->hold->n; i++)
@@ -153,7 +159,7 @@ void source_cut_note_delivery(const char *record, const char *origin, int64_t du
             free(h->org[i]);
             for (int k = i + 1; k < h->n; k++) {
                 h->rec[k - 1] = h->rec[k]; h->org[k - 1] = h->org[k];
-                h->due[k - 1] = h->due[k]; h->occ[k - 1] = h->occ[k];
+                h->due[k - 1] = h->due[k]; h->sent[k - 1] = h->sent[k]; h->occ[k - 1] = h->occ[k];
             }
             h->n--;
             g_census.holds_met++;
@@ -355,7 +361,8 @@ struct SourceCutLog *source_cut_rebuild_hold(Flow *f, int path_len) {
     f->deliv_log = NULL;
     /* The history's deliveries first, then what an arm's hold already waited for: the queue's own order. */
     held = log_copy(log, 0);
-    for (int i = 0; f->hold && i < f->hold->n; i++) log_push(held, f->hold->rec[i], f->hold->org[i], f->hold->due[i], f->hold->occ[i]);
+    for (int i = 0; f->hold && i < f->hold->n; i++) log_push(held, f->hold->rec[i], f->hold->org[i], f->hold->due[i], f->hold->sent[i],
+                                                         f->hold->occ[i]);
     source_cut_log_free(f->hold);
     f->hold = held;
     if (!f->hold_on || f->hold_end < path_len) f->hold_end = path_len;
@@ -424,8 +431,9 @@ SourceCut *source_cut_rebuilt(char *const *srcs, int n, int served) {
 
 void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cuts, int nc, char *const *due, int nd,
                         const char *const *log, const char *const *log_org, const int64_t *log_due,
-                        const int *log_occ, int nl, int hold_on, int hold_end, const char *const *held,
-                        const char *const *held_org, const int64_t *held_due, const int *held_occ, int nh) {
+                        const int64_t *log_sent, const int *log_occ, int nl, int hold_on, int hold_end,
+                        const char *const *held, const char *const *held_org, const int64_t *held_due,
+                        const int64_t *held_sent, const int *held_occ, int nh) {
     DCHECK(f->src_read_n == 0 && f->cuts_n == 0 && f->cut_due_n == 0 && f->deliv_log == NULL && f->hold == NULL &&
                !f->hold_on && f->standby_of == NULL,
            "a member's sources were restored over sources it already holds");
@@ -441,11 +449,11 @@ void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cu
     }
     for (int i = 0; i < nd; i++) strv_push(&f->cut_due, &f->cut_due_n, due[i]);
     if (nl) f->deliv_log = log_new();
-    for (int i = 0; i < nl; i++) log_push(f->deliv_log, log[i], log_org[i], log_due[i], log_occ[i]);
+    for (int i = 0; i < nl; i++) log_push(f->deliv_log, log[i], log_org[i], log_due[i], log_sent[i], log_occ[i]);
     f->hold_on = hold_on;
     f->hold_end = hold_end;
     if (nh) f->hold = log_new();
-    for (int i = 0; i < nh; i++) log_push(f->hold, held[i], held_org[i], held_due[i], held_occ[i]);
+    for (int i = 0; i < nh; i++) log_push(f->hold, held[i], held_org[i], held_due[i], held_sent[i], held_occ[i]);
 }
 
 Flow *source_cut_next_shed(int all, const Flow *keep) {
@@ -479,6 +487,11 @@ int64_t source_cut_log_due(const struct SourceCutLog *l, int i)
 {
     DCHECK(l != NULL && i >= 0 && i < l->n, "a delivery log entry was read outside the log");
     return l->due[i];
+}
+int64_t source_cut_log_sent(const struct SourceCutLog *l, int i)
+{
+    DCHECK(l != NULL && i >= 0 && i < l->n, "a delivery log entry was read outside the log");
+    return l->sent[i];
 }
 
 void source_cut_count_arm(void) { g_census.arms++; }

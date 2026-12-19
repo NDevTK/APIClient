@@ -2010,17 +2010,24 @@ JSValue engine_host_take(JSContext *ctx, uint32_t req, int *pcompletion) {
                engine_host_answer asserts the missing name agrees with the answer's source. */
             {
                 JSValue wv = pending_get(e, PEND_ANSWER_WORLD), mv = pending_get(e, PEND_ANSWER_MARKS);
+                JSValue av = pending_get(e, PEND_ANSWER_AT);
 
-                DCHECK(JS_IsString(wv) == JS_IsString(mv),
-                       "a taken answer names its timeline without that timeline's marks, or the reverse — "
-                       "engine_host_answer and flow_answer_fork write the two together");
+                DCHECK(JS_IsString(wv) == JS_IsString(mv) && JS_IsString(wv) == JS_IsNumber(av),
+                       "a taken answer names its timeline without that timeline's marks or point, or the reverse — "
+                       "engine_host_answer and flow_answer_fork write the three together");
                 if (JS_IsString(wv)) {
                     const char *w = JS_ToCString(ctx, wv), *m = JS_ToCString(ctx, mv);
+                    int64_t at = -1;
 
-                    CHECK(w != NULL && m != NULL,
+                    CHECK(w != NULL && m != NULL && JS_ToInt64(ctx, &at, av) == 0,
                           "engine: OOM recording which peer timeline answered a cross-instance request — "
                           "without the commitment this timeline would accept a message from a peer arm it "
                           "never took");
+                    /* The point rides the register unchanged from the edge that accepted it with this vector. */
+                    DCHECKF(world_vec_point_ok(w, at),
+                            "a peer answer is taken at point %lld, which its answering vector <%s> cannot name — "
+                            "engine_host_answer accepted the pair, so the register carries another point",
+                            (long long)at, w);
                     answer_commit_taken(ctx, f, w);
                     /* The answer rests on the answering timeline's path, as a delivery rests on its sender's. */
                     deliver_take_marks(f, engine_arrival_of_token(m));
@@ -2029,6 +2036,7 @@ JSValue engine_host_take(JSContext *ctx, uint32_t req, int *pcompletion) {
                 }
                 JS_FreeValue(ctx, wv);
                 JS_FreeValue(ctx, mv);
+                JS_FreeValue(ctx, av);
             }
             v = pending_get(e, PEND_VALUE);   /* the caller's reference; the register's goes with the entry */
             JS_FreeValue(ctx, e);
@@ -2474,8 +2482,9 @@ static int host_answer_is_peer(JSContext *ctx, const char *op, JSValueConst valu
 }
 #endif
 
-static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                       int completion, int source, const char *how, const char *grants, const char *reach);
+static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, int64_t sent,
+                       JSValueConst value, int completion, int source, const char *how, const char *grants,
+                       const char *reach);
 
 int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, int64_t sent,
                        JSValueConst value, int completion, int source) {
@@ -2489,7 +2498,7 @@ int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
         g_peer_vectors_refused++;
         return 0;
     }
-    return host_answer(ctx, req, world, marks, value, completion, source, NULL, NULL, NULL);
+    return host_answer(ctx, req, world, marks, sent, value, completion, source, NULL, NULL, NULL);
 }
 
 int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *grants, const char *reach,
@@ -2505,12 +2514,13 @@ int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char 
     rb = JS_GetPropertyStr(ctx, value, "body");
     network_error = JS_IsNull(rb) || JS_IsUndefined(rb);
     JS_FreeValue(ctx, rb);
-    return host_answer(ctx, req, NULL, NULL, network_error ? JS_NULL : value, ENGINE_COMPLETION_NORMAL,
+    return host_answer(ctx, req, NULL, NULL, WORLD_AT_NONE, network_error ? JS_NULL : value, ENGINE_COMPLETION_NORMAL,
                        ENGINE_ANSWER_HOST, how, grants, reach);
 }
 
-static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
-                       int completion, int source, const char *how, const char *grants, const char *reach) {
+static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, int64_t at,
+                       JSValueConst value, int completion, int source, const char *how, const char *grants,
+                       const char *reach) {
     int extra = 0, fixed = 0, refused = 0;
     StepUnit verdict;
     /* The record of the network send this answer was written onto, once it has been (a pointer, compared only). */
@@ -2622,6 +2632,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                    operation to that timeline and refuse the same one arriving again. */
                 pending_set(p, PEND_ANSWER_WORLD, world ? JS_NewString(ctx, world) : JS_NULL);
                 pending_set(p, PEND_ANSWER_MARKS, marks ? JS_NewString(ctx, marks) : JS_NULL);
+                pending_set(p, PEND_ANSWER_AT, world ? JS_NewInt64(ctx, at) : JS_NULL);
                 /* `haveValue` last and through the register, because it is the write that unblocks the flow.
                    The register carries the count `pending_blocked` answers from, and a record cannot find the
                    registers naming it, so the walk that found the register states it. The generic `pending_set`
@@ -2677,7 +2688,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                draining its own list, so the record is unshared here per flow, as a branch fork does. */
             JS_FreeValue(ctx, p);
             p = pending_unshare(f->pending, i);
-            pending_extra_add(p, completion, JS_DupValue(ctx, value), world, marks);
+            pending_extra_add(p, completion, JS_DupValue(ctx, value), world, marks, at);
             JS_FreeValue(ctx, p);
             flow_clear_host_owed(f);
             /* Not a payment: the first answer settled the ask, and this is another peer timeline answering. */
@@ -3599,7 +3610,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
            which admits or refuses it at its own delivery step, once its replay reaches where the path it replays
            delivered it (flow_deliver_head_ready). Arms already forked are live and take it below. */
         if (flow_held(f)) {
-            flow_deliver_push(ctx, f, record, sender_origin, due);
+            flow_deliver_push(ctx, f, record, sender_origin, due, sent);
             continue;
         }
         /* Appended, because two messages from one world are sequential: HTML §9.3.3 Posting messages ends the
@@ -3609,7 +3620,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
            scheduler steps and can neither fork nor read a timeline, so each timeline decides at its own delivery
            step (flow_deliver) which arm is its own and mints the sibling that takes the other, reading what it
            has received off the timeline (flow.h's `deliver_world_q`). */
-        flow_deliver_push(ctx, f, record, sender_origin, due);
+        flow_deliver_push(ctx, f, record, sender_origin, due, sent);
         /* And it is askable again: a host-owed flow is out of the pick until the host does something for it,
            and this record is that (flow.h). A delivery attached to a flow the scheduler will not pick is a
            message the document never receives. */
@@ -3620,7 +3631,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
 /* The cold tier's half of that; engine.h says why registration and push are one entry. The order is
    engine_route's, for engine_route's reason. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
-                           int64_t due)
+                           int64_t due, int64_t sent)
 {
     DCHECK(f != NULL, "a parked routed delivery was rebuilt onto no flow — an 'm' record belongs to the flow written "
                       "immediately before it");
@@ -3628,7 +3639,7 @@ void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, c
            "a parked routed delivery was rebuilt missing its record or its stamped sender origin — both cross the "
            "tier as text, and the reader may not invent either");
     routed_rec_arrived(record);
-    flow_deliver_push(ctx, (Flow *)f, record, sender_origin, due);
+    flow_deliver_push(ctx, (Flow *)f, record, sender_origin, due, sent);
 }
 
 /* Which realm of this agent answers for a document a peer names. An instance is an origin-keyed agent cluster
@@ -4097,7 +4108,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CowDelta *seg;
     JSContext *rctx;
     EngineArrival marks;
-    int64_t due;
+    int64_t due, sent;
 
     /* Asserted before the queue is touched, because the take mutates: an abort after it would consume a peer's
        message and leave the residue missing the work item the crash is about. */
@@ -4111,9 +4122,15 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CHECK(record != NULL, "engine: OOM reading a routed delivery's record — a record that cannot be read is a "
                           "peer's message this document never receives");
     vec = record_worlds_dup(record);
+    sent = flow_queue_entry_sent(entry);
     JS_FreeCString(ctx, record);
     JS_FreeValue(ctx, rv);
     JS_FreeValue(ctx, entry);
+    /* The point rides the entry unchanged from the edge that accepted it with this vector, through every re-queue
+       (a rebuild's log, the cold tier's 'm' and 't' records). world_vec_point_ok interns nothing. */
+    DCHECKF(world_vec_point_ok(vec, sent),
+            "a routed delivery is taken at sender point %lld, which its world vector <%s> cannot name — engine_route "
+            "accepted the pair, so a re-queue carried a different point than the edge accepted", (long long)sent, vec);
     verdict = deliver_admits(ctx, f, vec);
     if (verdict != STEP_UNIT_ROUTED_DELIVERY) {
         /* Not this timeline's message, and not a dropped work item: it belongs to the other side of a sender
@@ -4168,7 +4185,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
        waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
     if (f->hold_on && due > engine_reply_clock(f)) engine_reply_wait(f, due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
-    source_cut_note_delivery(record, origin, due);
+    source_cut_note_delivery(record, origin, due, sent);
     dup = reclaim_strdup(record);
     CHECK(dup != NULL, "engine: OOM splitting a routed delivery's transport fields");
     doc = strchr(dup, '\t');    *doc++ = 0;
@@ -4306,7 +4323,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
 
 /* ---- Asked to perform one: the half with an answer --------------------------------------------------- */
 
-/* The unstarted-operation queue (flow.h's perform_q): a JS Array of immutable [record, token, due] Arrays, ordered by
+/* The unstarted-operation queue (flow.h's perform_q): a JS Array of immutable [record, token, due, sent] Arrays, ordered by
  * due point (flow_queue_insert_due). Three operations only, since an entry is never edited after its push: insert at
  * arrival, take from the front at the start, and give a fork's arm its own Array naming the same entries. Every mutation runs inside
  * cow_engine_write_begin/end for pending.h's reason: this is the scheduler's record about a flow, the host
@@ -4320,14 +4337,18 @@ static void perform_q_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue
     CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "engine: OOM writing an operation queue");
 }
 
-static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token, int64_t due) {
+static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token, int64_t due,
+                           int64_t sent) {
     JSValue e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "engine: OOM allocating a cross-agent operation record — a dropped record is a "
                               "peer's flow suspended at the read that asked, for the rest of its process");
+    DCHECKF(sent >= 0, "a cross-agent operation was queued at asker point %lld — engine_perform refuses a negative "
+                       "clock", (long long)sent);
     cow_engine_write_begin();
     perform_q_put(ctx, e, 0, JS_NewString(ctx, record));
     perform_q_put(ctx, e, 1, JS_NewString(ctx, token));
     perform_q_put(ctx, e, 2, JS_NewInt64(ctx, due));
+    perform_q_put(ctx, e, 3, JS_NewInt64(ctx, sent));
     flow_queue_insert_due(ctx, &f->perform_q, flow_perform_pending(f), e);
     cow_engine_write_end();
 }
@@ -4491,15 +4512,17 @@ void engine_peer_arrival_hold(Flow *f, const char *name, double at)
 }
 
 /* `f`'s path took `record` with its reply clock at `at` (flow.h's `op_log`, `op_at`). */
-static void perform_log_push(Flow *f, const char *record, int64_t at)
+static void perform_log_push(Flow *f, const char *record, int64_t at, int64_t sent)
 {
     char **grown = reclaim_realloc(f->op_log, (size_t)(f->op_log_n + 1) * sizeof *grown);
     unsigned char *state;
     char **tokens;
-    int64_t *ats;
+    int64_t *ats, *sents;
 
     DCHECKF(at >= 0, "a cross-agent operation's take was logged at reply clock %lld — the clock only climbs from 0",
             (long long)at);
+    DCHECKF(sent >= 0, "a cross-agent operation's take was logged at asker point %lld — engine_perform refuses a "
+                       "negative clock, and the log carries the point it accepted", (long long)sent);
     CHECK(grown != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log = grown;
     state = reclaim_realloc(f->op_state, (size_t)(f->op_log_n + 1));
@@ -4514,6 +4537,10 @@ static void perform_log_push(Flow *f, const char *record, int64_t at)
     CHECK(ats != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_at = ats;
     f->op_at[f->op_log_n] = at;
+    sents = reclaim_realloc(f->op_sent, (size_t)(f->op_log_n + 1) * sizeof *sents);
+    CHECK(sents != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_sent = sents;
+    f->op_sent[f->op_log_n] = sent;
     f->op_log[f->op_log_n] = reclaim_strdup(record);
     CHECK(f->op_log[f->op_log_n] != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log_n++;
@@ -4554,7 +4581,7 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
     DCHECK(sib->op_log == NULL && sib->op_log_n == 0, "a fork's arm already held a log of operations taken");
     for (int i = 0; i < parent->op_log_n; i++)
         if (parent != g_perform_taker || i != g_perform_at) {
-            perform_log_push(sib, parent->op_log[i], parent->op_at[i]);
+            perform_log_push(sib, parent->op_log[i], parent->op_at[i], parent->op_sent[i]);
             sib->op_state[sib->op_log_n - 1] = parent->op_state[i];
             /* A re-ask's token rides the entry as a queued question rides perform_q_fork: each arm answers it. */
             if (parent->op_token[i]) {
@@ -4613,11 +4640,11 @@ static int perform_log_attach(Flow *f, const char *record, const char *token)
     return 0;
 }
 
-/* The running flow `f` takes `record` here: its log holds it as performed, and the take lands its arrival slot
-   (decide_arrival_landed), which flow_perform_due held it for. After the fork that mints the arm never asked. A
-   re-execution below a rebuild's recorded coordinate is its parked path byte for byte, so it takes an owed entry at
-   the reply clock that path took it at. */
-static void perform_taken(Flow *f, const char *record)
+/* The running flow `f` takes `record`, asked at the asker's point `sent`, here: its log holds it as performed, and
+   the take lands its arrival slot (decide_arrival_landed), which flow_perform_due held it for. After the fork that
+   mints the arm never asked. A re-execution below a rebuild's recorded coordinate is its parked path byte for byte,
+   so it takes an owed entry at the reply clock that path took it at. */
+static void perform_taken(Flow *f, const char *record, int64_t sent)
 {
     const int64_t now = engine_reply_clock(f);
 
@@ -4629,7 +4656,10 @@ static void perform_taken(Flow *f, const char *record)
             "a rebuilt member re-performed the operation its path took at reply clock %lld at %lld — its replay met "
             "a peer's question at another boundary than its parked path did",
             (long long)(g_perform_at < 0 ? -1 : f->op_at[g_perform_at]), (long long)now);
-    if (g_perform_at < 0) perform_log_push(f, record, now);
+    DCHECKF(g_perform_at < 0 || f->op_sent[g_perform_at] == sent,
+            "an owed operation was re-taken at asker point %lld where its path logged %lld — flow_perform reads the "
+            "point off the entry it takes", (long long)sent, (long long)(g_perform_at < 0 ? -1 : f->op_sent[g_perform_at]));
+    if (g_perform_at < 0) perform_log_push(f, record, now, sent);
     DCHECK(f->op_token[f->op_done] == NULL, "an operation was taken with a re-ask's token still on its entry — "
                                             "flow_perform moves the token onto the take");
     /* Settled until its program route opens it: a re-take of a handed-back entry owes its asker only through the
@@ -4641,7 +4671,7 @@ static void perform_taken(Flow *f, const char *record)
 }
 
 /* See engine.h. The performed entries are a prefix of the log, since a run re-performs its owed ones in order. */
-void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool performed, bool handed_back)
+void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, int64_t sent, bool performed, bool handed_back)
 {
     DCHECK(f != NULL && record != NULL && *record, "an operation the cold tier read names no flow or no record");
     DCHECK(!performed || f->op_done == f->op_log_n,
@@ -4652,7 +4682,7 @@ void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool perfor
     DCHECKF(f->op_log_n == 0 || f->op_at[f->op_log_n - 1] <= at,
             "a rebuilt member's log takes an operation at reply clock %lld after one at %lld — takes are logged in "
             "path order and the clock only climbs", (long long)at, (long long)f->op_at[f->op_log_n - 1]);
-    perform_log_push(f, record, at);
+    perform_log_push(f, record, at, sent);
     if (performed) f->op_done = f->op_log_n;
     if (handed_back) f->op_state[f->op_log_n - 1] = FLOW_OP_HANDED_BACK;
 }
@@ -4665,14 +4695,14 @@ void engine_perform_back_rebuilt(Flow *f, const char *record)
 
 /* See engine.h. A snapshot cut from a flow replaying its prefix still owes that replay's takes past its cursor, so
    an arm of it does too: its whole log, owed tail included, is a prefix of the route's. */
-void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, int n)
+void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, const int64_t *sent, int n)
 {
     DCHECK(f != NULL && f->op_log_n <= n, "a candidate holds more operations taken than its route took");
     for (int i = 0; i < f->op_log_n; i++)
-        DCHECK(!strcmp(f->op_log[i], log[i]) && f->op_at[i] == at[i],
+        DCHECK(!strcmp(f->op_log[i], log[i]) && f->op_at[i] == at[i] && f->op_sent[i] == sent[i],
                "a cut arm's operations taken are not a prefix of its route's — the route's path extends the "
                "snapshot's history");
-    for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i], at[i]);
+    for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i], at[i], sent[i]);
 }
 
 /* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, once its reply clock has
@@ -4964,7 +4994,7 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
            handed back is that take's, not a new question, and a re-ask of one it held queued is queued again. */
         if (!perform_log_attach(f, record, token)) {
             if (reask && !perform_back_take(f, record)) continue;
-            perform_q_push(ctx, f, record, token, due);
+            perform_q_push(ctx, f, record, token, due, sent);
         }
         g_perform_attached++;
         /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
@@ -7938,6 +7968,7 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
         int in_program, in_job;
         Flow *sib;
         int completion;
+        int64_t aat = WORLD_AT_NONE;
 
         DCHECK(pending_extra_count(e) != 0,
                "an answer fork was performed over an entry holding no answer beyond its own — flow_answer_fork_at "
@@ -7966,7 +7997,7 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
            timeline continued, has its own copy. */
         /* Taken from the parent first, so the parent cannot fork over this answer again; the arm's inherited
            copy of the list is cleared below. */
-        completion = pending_extra_pop(e, &av, &aw, &am);
+        completion = pending_extra_pop(e, &av, &aw, &am, &aat);
         JS_FreeValue(ctx, e);
 
         /* The arm is a clone of whichever home holds the suspension (the asserts above established exactly one). */
@@ -7998,6 +8029,7 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
            operation is addressed with this (engine_flow_addressee). */
         pending_set(se, PEND_ANSWER_WORLD, aw);
         pending_set(se, PEND_ANSWER_MARKS, am);
+        pending_set(se, PEND_ANSWER_AT, JS_NewInt64(ctx, aat));
         /* No answers beyond its own, both ways: the inherited remaining list would make the arm fork over answers
            the parent will fork over, and its answer is fixed, so a later answer belongs to the issuer. Together
            these make a peer with N timelines cost exactly N-1 arms. */
@@ -11785,6 +11817,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
     uint32_t doc;
     const char *member;
     JSValue answer;
+    int64_t sent;
 
     DCHECK(flow_running() == f, "a cross-agent operation was performed while another flow was switched in — its "
                                 "operands and program would use that flow's delta and document");
@@ -11796,6 +11829,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
     if (f->op_done < f->op_log_n) {
         g_perform_at = f->op_done;
         record = f->op_log[f->op_done];
+        sent = f->op_sent[f->op_done];
         token = reasked = f->op_token[f->op_done];
         f->op_token[f->op_done] = NULL;
     } else {
@@ -11812,8 +11846,14 @@ static void flow_perform(JSContext *ctx, Flow *f)
         CHECK(record != NULL && token != NULL,
               "engine: OOM reading a queued cross-agent operation — a record this instance cannot read is a peer's "
               "flow suspended at the read that asked, with nothing left that knows what it asked");
+        sent = flow_queue_entry_sent(e);
     }
     op = remote_op_parse(record);
+    /* The point rides the entry or the log unchanged from the edge that accepted it with this vector. */
+    DCHECKF(world_vec_point_ok(remote_op_worlds(op), sent),
+            "a cross-agent operation is taken at asker point %lld, which its asking vector <%s> cannot name — "
+            "engine_perform accepted the pair, so a re-queue or a log carried a different point",
+            (long long)sent, remote_op_worlds(op));
     doc = world_doc_intern(remote_op_doc(op));
     n_anc = world_parse(remote_op_worlds(op), &w, &anc, &at);
     /* Asked again when it runs, for flow_deliver's reason: other flows have run since the record arrived. */
@@ -11846,7 +11886,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
                "a §7.2.1 member answered from the §7.2.3 record is neither a number nor a boolean — this route "
                "converts in this instance's root realm, which is sound only for values that read no realm; route an "
                "object-valued member through the program route below");
-        perform_taken(f, record);
+        perform_taken(f, record, sent);
         if (token) {
             perform_answer_notify(ctx, ctx, f, token, ENGINE_COMPLETION_NORMAL, answer);
             perform_token_spent(ctx, token);
@@ -11857,7 +11897,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
            neither runs the program nor answers; the timeline on the other side of that commitment holds its own
            copy of the entry (perform_q_fork) and answers. */
         g_step_unit = STEP_UNIT_CROSS_AGENT_OP_NOT_MINE;
-        perform_taken(f, record);
+        perform_taken(f, record, sent);
         if (token) perform_token_spent(ctx, token);
     } else {
         /* The entry is spent and the token survives it: the record has become a program, and the token is copied
@@ -11875,7 +11915,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
         arm = deliver_fork_arm(ctx, f, remote_op_worlds(op), marks,
                                "(a cross-agent operation arrived from a marked or branched asker — no predicate "
                                "was asked)", g_perform_at < 0);
-        perform_taken(f, record);
+        perform_taken(f, record, sent);
         /* The row owes its peer the answer until its program completes (flow_answer_perform). */
         if (token) f->op_state[g_perform_at] = FLOW_OP_OPEN;
         deliver_commit_taken(ctx, f, remote_op_worlds(op), arm);
@@ -12205,6 +12245,7 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
                 pending_set(e, PEND_COMPLETION, JS_NewInt32(ctx, ENGINE_COMPLETION_NORMAL));
                 pending_set(e, PEND_ANSWER_WORLD, JS_NULL);
                 pending_set(e, PEND_ANSWER_MARKS, JS_NULL);
+                pending_set(e, PEND_ANSWER_AT, JS_NULL);
             }
             reply_arrived(f, e);
             flow_clear_host_owed(f);
@@ -17893,14 +17934,15 @@ static void engine_deliveries_requeue(JSContext *ctx, Flow *f, const struct Sour
     }
     for (int i = 0; i < k; i++) {
         routed_rec_arrived(source_cut_log_rec(log, i));
-        flow_deliver_push(ctx, f, source_cut_log_rec(log, i), source_cut_log_org(log, i), source_cut_log_due(log, i));
+        flow_deliver_push(ctx, f, source_cut_log_rec(log, i), source_cut_log_org(log, i), source_cut_log_due(log, i),
+                          source_cut_log_sent(log, i));
     }
     for (int i = 0; i < n; i++) {
         JSValue rv = JS_GetPropertyUint32(ctx, queued[i], 0), ov = JS_GetPropertyUint32(ctx, queued[i], 1);
         const char *record = JS_ToCString(ctx, rv), *origin = JS_ToCString(ctx, ov);
 
         CHECK(record != NULL && origin != NULL, "engine: OOM reading a rebuilt stub's undelivered message");
-        flow_deliver_push(ctx, f, record, origin, due[i]);
+        flow_deliver_push(ctx, f, record, origin, due[i], flow_queue_entry_sent(queued[i]));
         JS_FreeCString(ctx, record);
         JS_FreeCString(ctx, origin);
         JS_FreeValue(ctx, rv);

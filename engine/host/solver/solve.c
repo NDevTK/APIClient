@@ -316,11 +316,11 @@ typedef struct {
     /* The routed records the detecting flow's history delivered, with the cursor of each (source_cut_log_freeze),
        taken and released with `reinject`: an arm of `cut` waits for each until its replay reaches that cursor. */
     struct SourceCutLog *deliv_log;
-    /* The cross-agent operations the detecting flow's path took and the reply clocks it took them at (flow.h's
-       `op_log`, `op_at`), taken and released with `reinject`, which each candidate replaying the path owes
-       (engine_perform_route_owed). */
+    /* The cross-agent operations the detecting flow's path took, the reply clocks it took them at and the askers'
+       points (flow.h's `op_log`, `op_at`, `op_sent`), taken and released with `reinject`, which each candidate
+       replaying the path owes (engine_perform_route_owed). */
     char **op_log;
-    int64_t *op_at;
+    int64_t *op_at, *op_sent;
     int op_n;
     /* …and the documents it joined with their take clocks (flow.h's `join_log`, `join_at`), taken and released with
        them (engine_join_route_owed). */
@@ -1596,8 +1596,10 @@ static void cand_route_logs_free(Cand *e) {
     for (int i = 0; i < e->op_n; i++) free(e->op_log[i]);
     free(e->op_log);
     free(e->op_at);
+    free(e->op_sent);
     e->op_log = NULL;
     e->op_at = NULL;
+    e->op_sent = NULL;
     e->op_n = 0;
     free(e->join_log);
     free(e->join_at);
@@ -1691,14 +1693,17 @@ static void cand_learn_path(Cand *e) {
         if (e->cut) source_cut_hold_search(e->cut);
         DCHECK(e->deliv_log == NULL, "a search's delivery log was taken twice for one route");
         e->deliv_log = f ? source_cut_log_freeze(f) : NULL;
-        DCHECK(e->op_log == NULL && e->op_at == NULL && e->op_n == 0,
+        DCHECK(e->op_log == NULL && e->op_at == NULL && e->op_sent == NULL && e->op_n == 0,
                "a search's operation log was taken twice for one route");
         if (f && f->op_log_n) {
             e->op_log = reclaim_calloc((size_t)f->op_log_n, sizeof *e->op_log);
             e->op_at = reclaim_calloc((size_t)f->op_log_n, sizeof *e->op_at);
-            CHECK(e->op_log != NULL && e->op_at != NULL, "solve: OOM freezing a route's operation log");
+            e->op_sent = reclaim_calloc((size_t)f->op_log_n, sizeof *e->op_sent);
+            CHECK(e->op_log != NULL && e->op_at != NULL && e->op_sent != NULL,
+                  "solve: OOM freezing a route's operation log");
             for (e->op_n = 0; e->op_n < f->op_log_n; e->op_n++) {
                 e->op_at[e->op_n] = f->op_at[e->op_n];
+                e->op_sent[e->op_n] = f->op_sent[e->op_n];
                 e->op_log[e->op_n] = reclaim_strdup(f->op_log[e->op_n]);
                 CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
             }
@@ -3864,7 +3869,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     why = cut_refusal(e, dl, compose);
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
-        engine_perform_route_owed(f, e->op_log, e->op_at, e->op_n);
+        engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
         engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
@@ -3881,7 +3886,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     }
     e->cut_why = why;
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
-    engine_perform_route_owed(f, e->op_log, e->op_at, e->op_n);
+    engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
     engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);

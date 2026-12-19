@@ -1417,7 +1417,8 @@ void pending_list_add_header(JSValueConst list, const char *name, const char *va
    container of needs no second copier — and a second copier is exactly where a container that must diverge
    quietly stays shared. */
 
-void pending_extra_add(JSValueConst e, int completion, JSValue value, const char *world, const char *marks)
+void pending_extra_add(JSValueConst e, int completion, JSValue value, const char *world, const char *marks,
+                       int64_t at)
 {
     JSValue list, pair;
 
@@ -1430,6 +1431,8 @@ void pending_extra_add(JSValueConst e, int completion, JSValue value, const char
            "twice, and the arm forked over it would belong to no timeline of the answering document");
     DCHECK(marks != NULL && *marks, "a peer's further answer was recorded without its timeline's marks — the arm "
                                     "forked over it would take the answer and none of the path it rests on");
+    DCHECKF(at >= 0, "a peer's further answer was recorded at point %lld — engine_host_answer refuses a negative "
+                     "clock", (long long)at);
     pend_atoms();
     list = pend_own(e, g_field[PEND_EXTRA]);
     cow_engine_write_begin();
@@ -1450,6 +1453,7 @@ void pending_extra_add(JSValueConst e, int completion, JSValue value, const char
     /* …AND SO IS THE TIMELINE, for the same reason and in the same bracket. */
     pend_list_put(pair, 2, JS_NewString(pend_ctx(), world));
     pend_list_put(pair, 3, JS_NewString(pend_ctx(), marks));
+    pend_list_put(pair, 4, JS_NewInt64(pend_ctx(), at));
     pend_list_put(list, (uint32_t)pend_len(list), pair);
     cow_engine_write_end();
     JS_FreeValue(pend_ctx(), list);
@@ -1471,6 +1475,7 @@ JSValue pending_answer_standby(JSValueConst reg, int i)
     pend_set_field(dst, PEND_COMPLETION, JS_UNDEFINED);
     pend_set_field(dst, PEND_ANSWER_WORLD, JS_NULL);
     pend_set_field(dst, PEND_ANSWER_MARKS, JS_NULL);
+    pend_set_field(dst, PEND_ANSWER_AT, JS_NULL);
     pend_set_field(dst, PEND_EXTRA, JS_NULL);
     pend_set_field(dst, PEND_ANSWER_STANDBY, JS_TRUE);
     pend_set_field(dst, PEND_STANDBY_LEFT, JS_FALSE);
@@ -1533,9 +1538,9 @@ int pending_extra_count(JSValueConst e)
     return n;
 }
 
-int pending_extra_pop(JSValueConst e, JSValue *pvalue, JSValue *pworld, JSValue *pmarks)
+int pending_extra_pop(JSValueConst e, JSValue *pvalue, JSValue *pworld, JSValue *pmarks, int64_t *pat)
 {
-    JSValue list, pair, c;
+    JSValue list, pair, c, av;
     int n;
     int32_t completion = 0;
 
@@ -1568,6 +1573,11 @@ int pending_extra_pop(JSValueConst e, JSValue *pvalue, JSValue *pworld, JSValue 
     DCHECK(JS_IsString(*pworld),
            "a recorded peer answer carries no timeline — the completion, the value and the world are one write "
            "(pending_extra_add), so a triple missing the third is a record written outside this file");
+    DCHECK(pat != NULL, "a peer timeline's answer was taken with nowhere to put that timeline's point");
+    av = JS_GetPropertyUint32(pend_ctx(), pair, 4);
+    DCHECK(JS_IsNumber(av), "a recorded peer answer carries no point — pending_extra_add writes it with the world");
+    CHECK(JS_ToInt64(pend_ctx(), pat, av) == 0, "engine: a recorded peer answer's point could not be read");
+    JS_FreeValue(pend_ctx(), av);
     JS_FreeValue(pend_ctx(), pair);
     cow_engine_write_begin();
     JS_SetProperty(pend_ctx(), list, g_len_atom, JS_NewInt32(pend_ctx(), n - 1));

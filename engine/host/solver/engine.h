@@ -921,11 +921,13 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
    and never delivered is a loss this census states. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
-                           int64_t due);
-/* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`), taken at reply clock `at`:
-   `performed` when the member is restored and its parked run had performed it, so its delta holds what the program
-   did, and `handed_back` (only with `performed`) when its program had not answered at the park; owed otherwise. */
-void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, bool performed, bool handed_back);
+                           int64_t due, int64_t sent);
+/* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`), taken at reply clock `at`
+   and asked at the asker's point `sent`: `performed` when the member is restored and its parked run had performed
+   it, so its delta holds what the program did, and `handed_back` (only with `performed`) when its program had not
+   answered at the park; owed otherwise. */
+void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, int64_t sent, bool performed,
+                            bool handed_back);
 /* Append a question `f`'s path held queued when its park handed it back (flow.h's `op_back`), as the cold tier read
    it, in queue order. */
 void engine_perform_back_rebuilt(struct Flow *f, const char *record);
@@ -936,10 +938,11 @@ void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool take
 /* A refusal the cold tier read off `f`'s recipe: its path took the trusted zone's refusal `why` of its park at slot
    `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`). Read in the order the park wrote them. */
 void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why);
-/* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at` (`n` of them,
-   its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix,
-   whose entries past `op_done` its snapshot's replay still owed) are owed to its replay. */
-void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, int n);
+/* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at`, asked at the
+   points `sent` (`n` of them, its flow.h `op_log`, `op_at` and `op_sent`): those past what `f` already holds (a cut
+   arm holds its snapshot's, a prefix, whose entries past `op_done` its snapshot's replay still owed) are owed to its
+   replay. */
+void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, const int64_t *sent, int n);
 /* …and the joins that route's path took (`n` documents `docs` at reply clocks `at`, its flow.h `join_log` and
    `join_at`): those past what `f` already holds leave its queue and are owed to its replay at the route's clock. */
 void engine_join_route_owed(struct Flow *f, const uint32_t *docs, const int64_t *at, int n);

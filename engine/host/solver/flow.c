@@ -4406,6 +4406,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_state); f->op_state = NULL;
     free(f->op_token); f->op_token = NULL;
     free(f->op_at); f->op_at = NULL;
+    free(f->op_sent); f->op_sent = NULL;
     for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
     free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
     free(f->arrival_key); f->arrival_key = NULL;
@@ -5202,6 +5203,21 @@ static int64_t flow_entry_due(JSValueConst e)
     return due;
 }
 
+/* See flow.h. A point is never WORLD_AT_NONE: the edge refused a record whose clock is negative. */
+int64_t flow_queue_entry_sent(JSValueConst e)
+{
+    JSValue sv = JS_GetPropertyUint32(pending_ctx(), e, 3);
+    int64_t sent = -1;
+
+    DCHECK(JS_IsNumber(sv), "a queued delivery or operation holds no sender's point — its push writes one on every "
+                            "entry");
+    CHECK(JS_ToInt64(pending_ctx(), &sent, sv) == 0, "flow: a queued entry's sender point could not be read");
+    JS_FreeValue(pending_ctx(), sv);
+    DCHECKF(sent >= 0, "a queued delivery or operation holds sender point %lld — the edge refuses a negative clock",
+            (long long)sent);
+    return sent;
+}
+
 static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
 
 /* See flow.h. The position is a binary search over the due points (an upper bound); the shift is the take's. */
@@ -5244,15 +5260,18 @@ static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue
 }
 
 /* The unmade-delivery queue (flow.h has the shape, and why all three mutators live beside the field). An entry is an
-   immutable three-element [record, senderOrigin, due] Array, so insert by due point, take-from-the-front and fork
-   are the whole of it. */
-void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due) {
+   immutable four-element [record, senderOrigin, due, sent] Array, so insert by due point, take-from-the-front and
+   fork are the whole of it. */
+void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due,
+                       int64_t sent) {
     JSValue e;
 
     DCHECK(record != NULL && *record, "a routed delivery was queued with no record");
     DCHECK(sender_origin != NULL && *sender_origin,
            "a routed delivery was queued with no sender origin — only the trusted zone stamps one, and every "
            "`event.origin` check reads it");
+    DCHECKF(sent >= 0, "a routed delivery was queued at sender point %lld — engine_route refuses a negative clock, "
+                       "and every re-queue carries the point it accepted", (long long)sent);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "flow: OOM allocating a routed delivery — a dropped record is a message a peer "
                               "sent and this document never received, which the page cannot tell from having "
@@ -5261,6 +5280,7 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     flow_list_put(ctx, e, 0, JS_NewString(ctx, record));
     flow_list_put(ctx, e, 1, JS_NewString(ctx, sender_origin));
     flow_list_put(ctx, e, 2, JS_NewInt64(ctx, due));
+    flow_list_put(ctx, e, 3, JS_NewInt64(ctx, sent));
     flow_queue_insert_due(ctx, &f->deliver_q, flow_deliver_pending(f), e);
     cow_engine_write_end();
 }
@@ -5293,7 +5313,7 @@ JSValue flow_deliver_entry(const Flow *f, int i) {
     DCHECK(i >= 0 && i < flow_deliver_pending(f),
            "a flow's delivery queue was read past its end — the caller asked it for its length to get here");
     e = JS_GetPropertyUint32(pending_ctx(), f->deliver_q, (uint32_t)i);
-    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a [record, senderOrigin, due] "
+    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a [record, senderOrigin, due, sent] "
                            "entry — it is this engine's own Array and nothing outside flow_deliver_push appends");
     return e;
 }
@@ -5304,6 +5324,14 @@ int64_t flow_deliver_due(const Flow *f, int i) {
 
     JS_FreeValue(pending_ctx(), e);
     return due;
+}
+
+int64_t flow_deliver_sent(const Flow *f, int i) {
+    JSValue e = flow_deliver_entry(f, i);
+    int64_t sent = flow_queue_entry_sent(e);
+
+    JS_FreeValue(pending_ctx(), e);
+    return sent;
 }
 
 /* The arm's own queue: a new Array naming the parent's entries. The arm is that timeline continued, so a message

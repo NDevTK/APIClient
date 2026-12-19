@@ -1002,7 +1002,7 @@ typedef struct Flow {
        the asking side parks on each operation in turn, so a second arriving before the first started is an
        ordinary second question, and an operation arrives at its due point.
        An entry is consumed when the flow turns it into a program: the token moves to that row (`dyn_token`) and
-       the document is the row's `dyn_doc`. A JS Array of immutable [record, token, due] entries, per flow because each
+       the document is the row's `dyn_doc`. A JS Array of immutable [record, token, due, sent] entries, per flow because each
        arm answers its own copy. JS_UNDEFINED on a flow with nothing outstanding. */
     JSValue perform_q;
     /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
@@ -1013,11 +1013,12 @@ typedef struct Flow {
        and a same-session re-ask of its record attaches its token there (`op_token`, owned, NULL otherwise), which
        the replay's re-take answers under. `op_at` is the reply clock each take stood at (engine_reply_clock), the
        arrival's point on the path: a replay takes the entry once its clock has reached it, since question order
-       alone does not separate two boundaries no question stands between. Owned, copied at a fork. */
+       alone does not separate two boundaries no question stands between. `op_sent` is the asker's point each was
+       accepted at (engine_perform), which a re-take commits this timeline to. Owned, copied at a fork. */
     char **op_log;
     unsigned char *op_state;
     char **op_token;
-    int64_t *op_at;
+    int64_t *op_at, *op_sent;
     int op_log_n, op_done;
     /* The questions this path held queued, untaken, when a park handed them back (engine_retract_span), by record and
        in queue order: the zone's re-ask of one is this path's own question again, which engine_perform queues here
@@ -1275,7 +1276,7 @@ int flow_stack_empty(const Flow *f);
    `perform_q`), inside the caller's engine write bracket; at 0 the Array is released and `*q` holds JS_UNDEFINED,
    the empty queue's one representation. */
 void flow_queue_shrink(JSContext *ctx, JSValue *q, int n);
-/* Inserts entry `e` (taken; its element 2 is its due point) into a due-ordered queue `*q` of `n` entries
+/* Inserts entry `e` (taken; its element 2 is its due point, its element 3 the sender's point) into a due-ordered queue `*q` of `n` entries
    (`deliver_q`, `perform_q`), after every entry due at or before it: the head is the earliest due point, and
    entries due at one point keep their arrival order, which a replay re-derives. Mints the Array for an empty
    queue. Inside the caller's engine write bracket. */
@@ -1291,11 +1292,17 @@ int flow_deliver_pending(const Flow *f);
  * inside cow_engine_write_begin/end: this is the scheduler's record about a flow, written from outside any
  * flow's delta (engine_route walks every flow), and a delta that captured it would restore a delivered message
  * when a sibling switched in. flow_deliver_take and flow_deliver_entry return an entry the caller owns. */
-void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due);
+void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due,
+                          int64_t sent);
 JSValue flow_deliver_take(JSContext *ctx, Flow *f);
 JSValue flow_deliver_entry(const Flow *f, int i);
 /* Entry `i`'s due point on the flow's reply clock (engine.h's engine_route). */
 int64_t flow_deliver_due(const Flow *f, int i);
+/* Entry `i`'s point: the sender's own reply clock at the record's emission, which the receiving edge accepted with
+   the record's world vector (world.h's world_vec_point_ok). */
+int64_t flow_deliver_sent(const Flow *f, int i);
+/* Element 3 of a delivery's or an operation's queue entry, the point its push wrote. */
+int64_t flow_queue_entry_sent(JSValueConst e);
 JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent);
 
 /* The same operations over the commitment record `deliver_world_q`, a separate list because it outlives every
