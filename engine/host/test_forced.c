@@ -2929,6 +2929,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexpctratio.h"
 #include "fixture/ioclip.h"
 #include "fixture/ioask.h"
+#include "fixture/iothreshold.h"
 #include "fixture/nomodule.h"
 #include "fixture/floatlogical.h"
 #include "fixture/floatkeywords.h"
@@ -4060,6 +4061,7 @@ TF_DOCS[] = {
     { "flexpctratio", HTML_FLEXPCTRATIO },
     { "ioclip", HTML_IOCLIP },
     { "ioask", HTML_IOASK },
+    { "iothreshold", HTML_IOTHRESHOLD },
     { "nomodule", HTML_NOMODULE },
     { "floatlogical", HTML_FLOATLOGICAL },
     { "floatkeywords", HTML_FLOATKEYWORDS },

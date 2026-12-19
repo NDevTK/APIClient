@@ -955,7 +955,7 @@ static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst s
        on `intersectionRect.width` forking an arm wider than the target. Time, boundingClientRect and isVisible
        are this agent's own and stay concrete. */
     if (unknown) {
-        DCHECK(is_intersecting && root == NULL,
+        DCHECK(unknown->shows && root == NULL,
                "an entry's intersection was made unknown on an arm where the peer shows nothing, or for a root "
                "this agent computed");
         inter_v = dom_rect_readonly_new_values(rctx,
@@ -1094,7 +1094,7 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     CssPx target_area, inter_area, ratio;
     double prev_index;
     uint32_t nth, threshold_index = 0;
-    bool is_intersecting = false, is_visible = false, prev_intersecting, prev_visible, skipped = false;
+    bool is_intersecting = false, reported, is_visible = false, prev_intersecting, prev_visible, skipped = false;
     int holds = 0, r;
     JSValue v;
 
@@ -1197,6 +1197,13 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
         if (holds) { threshold_index = w->k; break; }
     }
     JS_FreeValue(ctx, thresholds);
+    /* Step 2.2.11's isIntersecting as Chrome 155 reports it: also gated on step 2.2.13's index, so a target that
+       meets the root with a ratio below the first threshold is not intersecting. Measured in Chrome for Testing
+       155.0.8059.84: threshold 0.5 at ratio 0.2 reports false, threshold 1.1754943508222875e-38 over an
+       edge-adjacent target reports false, and threshold 0 over the same target reports true (no threshold is
+       greater than its ratio of 0, so the index is 1). The geometric answer still decides step 2.2.12's ratio and
+       whether the entry carries a declined peer's unknowns. */
+    reported = is_intersecting && threshold_index > 0;
 
     is_visible = io_compute_visibility(ctx, state);                       /* step 2.2.14 */
     prev_index = io_num_at(ctx, reg, IOR_PREV_THRESHOLD);                 /* step 2.2.15 */
@@ -1206,13 +1213,13 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     v = JS_GetPropertyUint32(ctx, reg, IOR_PREV_VISIBLE);                 /* step 2.2.17 */
     prev_visible = JS_ToBool(ctx, v) > 0;
     JS_FreeValue(ctx, v);
-    if ((double)threshold_index != prev_index || is_intersecting != prev_intersecting ||
+    if ((double)threshold_index != prev_index || reported != prev_intersecting ||
         is_visible != prev_visible)                                       /* step 2.2.18 */
         io_queue_entry(ctx, observer, state, frame_ts, root.peer ? NULL : &root_bounds, target_rect, inter,
-                       is_intersecting, is_visible, ratio, target, root.unknown && is_intersecting ? w : NULL);
+                       reported, is_visible, ratio, target, root.unknown && is_intersecting ? w : NULL);
     JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index),
                                  JS_PROP_C_W_E); /* 2.2.19 */
-    JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, is_intersecting),
+    JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, reported),
                                  JS_PROP_C_W_E);         /* 2.2.20 */
     JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_VISIBLE, JS_NewBool(ctx, is_visible),
                                  JS_PROP_C_W_E);                   /* 2.2.21 */
