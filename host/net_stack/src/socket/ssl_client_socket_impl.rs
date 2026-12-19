@@ -17,15 +17,18 @@ use std::sync::Arc;
 
 use rand_core::CryptoRng;
 
+use crate::base::ip_address::IpAddress;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
 use crate::base::time::Time;
 use crate::cert::cert_verify_proc::{CertVerifyProc, VerifyFlags};
 use crate::cert::cert_verify_result::CertVerifyResult;
 use crate::cert::x509_certificate::X509Certificate;
+use crate::ssl::cipher_suites::{KeyExchange, tls12_cipher};
 use crate::ssl::client_hello::Platform;
 use crate::ssl::handshake::CertVerifyResult as SslVerifyResult;
 use crate::ssl::openssl_ssl_util::{ACCESS_DENIED, map_openssl_error_with_details};
+use crate::ssl::ssl_client_session_cache::{Key as SessionCacheKey, SslClientSessionCache};
 use crate::ssl::ssl_config::{
     NextProto, SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION,
 };
@@ -838,6 +841,45 @@ impl StreamSocket for SslClientSocketImpl {
 
     fn confirm_handshake(&mut self) -> NetError {
         SslClientSocketImpl::confirm_handshake(self)
+    }
+}
+
+/// Init's lookup in SSLClientSessionCache, which the zone makes when it hands a connection over: the session
+/// under `key` (GetSessionCacheKey with no destination address), else the one an RSA key exchange keyed by the
+/// connected `peer`'s address. `key` holds no address.
+pub fn lookup_session(
+    cache: &mut SslClientSessionCache,
+    key: &SessionCacheKey,
+    peer: &IpAddress,
+) -> Option<SslSession> {
+    assert!(
+        key.dest_ip_addr.is_none(),
+        "Init looks a session up by its key without a destination address first"
+    );
+    cache.lookup(key).or_else(|| {
+        cache.lookup(&SessionCacheKey {
+            dest_ip_addr: Some(peer.clone()),
+            ..key.clone()
+        })
+    })
+}
+
+/// NewSessionCallback's key for `session`, made on a connection to `peer` whose sessions are kept under `key`:
+/// with the peer's address where the key exchange was RSA, so the session resumes only to the address that
+/// decrypted its premaster secret.
+pub fn new_session_cache_key(
+    key: &SessionCacheKey,
+    session: &SslSession,
+    peer: &IpAddress,
+) -> SessionCacheKey {
+    assert!(
+        key.dest_ip_addr.is_none(),
+        "a connection's key holds no destination address"
+    );
+    let rsa = tls12_cipher(session.cipher).is_some_and(|c| c.mkey == KeyExchange::Rsa);
+    SessionCacheKey {
+        dest_ip_addr: rsa.then(|| peer.clone()),
+        ..key.clone()
     }
 }
 

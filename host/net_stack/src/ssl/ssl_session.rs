@@ -80,6 +80,12 @@ impl SslSession {
     pub fn is_resumable(&self) -> bool {
         !self.session_id.is_empty() || !self.ticket.is_empty()
     }
+
+    /// SSL_SESSION_should_be_single_use: a TLS 1.3 session, whose ticket a client offers on one connection only
+    /// (RFC 8446 §C.4 Client Tracking Prevention).
+    pub fn should_be_single_use(&self) -> bool {
+        self.ssl_version >= super::ssl_config::TLS1_3_VERSION
+    }
 }
 
 /// ssl_session_rebase_time: `time` moves to `now` and the timeouts shrink by the time elapsed, clamped at zero;

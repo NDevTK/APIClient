@@ -12,6 +12,7 @@ pub mod s3_both;
 pub mod s3_pkt;
 pub mod ssl_aead_ctx;
 pub mod ssl_cert;
+pub mod ssl_client_session_cache;
 pub mod ssl_config;
 pub mod ssl_connection_status_flags;
 pub mod ssl_info;
@@ -25,6 +26,9 @@ pub mod tls13_client;
 pub mod tls13_enc;
 pub mod tls_cbc;
 pub mod tls_record;
+
+#[cfg(test)]
+mod ssl_client_session_cache_unittest;
 
 /// The clock tests read: BoGo's shim starts its clock at 1234 seconds, since some code treats zero specially.
 #[cfg(test)]

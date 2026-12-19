@@ -1,0 +1,37 @@
+//! Chromium net/base/proxy_chain.h at 155.0.8059.84: the proxies a connection tunnels through in order, none for
+//! a direct connection.
+//!
+//! The chain holds no IP Protection chain ID: only IP Protection sets one, and it is disabled by default, so
+//! every chain the followed Chrome keys by has kNotIpProtectionChainId.
+
+use super::proxy_server::ProxyServer;
+
+/// ProxyChain, always valid (the C++ class's invalid chain, a missing list, is never a key).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProxyChain {
+    proxy_server_list: Vec<ProxyServer>,
+}
+
+impl ProxyChain {
+    /// Direct: no proxy.
+    pub fn direct() -> Self {
+        Self {
+            proxy_server_list: Vec::new(),
+        }
+    }
+
+    /// A chain of one proxy.
+    pub fn single(proxy_server: ProxyServer) -> Self {
+        Self {
+            proxy_server_list: vec![proxy_server],
+        }
+    }
+
+    pub fn length(&self) -> usize {
+        self.proxy_server_list.len()
+    }
+
+    pub fn is_direct(&self) -> bool {
+        self.proxy_server_list.is_empty()
+    }
+}
