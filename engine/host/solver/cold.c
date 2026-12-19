@@ -6096,6 +6096,17 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     if (owed) flow_set_host_owed(f);
 }
 
+/* The reply trail `m`'s 'T' record read (park_trail_read), pushed onto its flow `f`, which holds none: the record of
+   the replies its path took, which its replay's parks are answered from (engine.c's reply_trail_recorded). */
+static void park_trail_install(Flow *f, const ParkMember *m)
+{
+    DCHECK(f == m->f && f->trail == NULL && f->trail_seen == 0,
+           "a resumed member's flow already holds a reply trail, or the trail is another member's");
+    for (int k = 0; k < m->trail_n; k++)
+        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k], m->trail_due[k]);
+    f->trail_seen = m->trail_seen;
+}
+
 /* A restoring member's kept records installed on its flow, which then stands where its parked path stood with its
    parked counters, armed as restored (flow_resume_arm). A part no record holds is asserted absent, so the member
    holds nothing its records did not state. Its register, scalars and priced decisions are the ones
@@ -6175,10 +6186,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     for (int k = 0; k < m->nested_n; k++) flow_hold_nested_body(f, m->nested[k]);
     for (int k = 0; k < m->paid_n; k++)
         flow_paid_put(f, (FlowPaidKind)m->paid_kind[k], m->paid_key[k], m->paid_len[k], m->paid_amount[k]);
-    DCHECK(f->trail == NULL && f->trail_seen == 0, "a restored member's flow already holds a reply trail");
-    for (int k = 0; k < m->trail_n; k++)
-        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k], m->trail_due[k]);
-    f->trail_seen = m->trail_seen;
+    park_trail_install(f, m);
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
                            (const char *const *)m->src_text, (const char *const *)m->src_org, m->src_at, m->src_sent,
@@ -6244,6 +6252,10 @@ static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr
                                m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
                                (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
                                m->src_sent + m->src_nl, m->src_occ + m->src_nl, m->src_nh);
+        /* …and the replies its path took, which its replay is answered from where its recording took them, as a
+           sale's rebuild keeps its member's trail (flow_rebuild_begin). Under another build no 'R' record rebuilt
+           the records its rows name, and the replay's parks are asked by the request's identity. */
+        if (c->same_build) park_trail_install(m->f, m);
         park_member_free(ctx, m);
     }
 }
