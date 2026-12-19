@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sha2::{Digest, Sha256};
-
 use super::cert_error_params::create_cert_error_params_2_der;
 use super::cert_errors::{CertErrors, CertPathErrors, Severity};
 use super::certificate_policies::{
@@ -36,6 +34,7 @@ use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
 };
+use crate::crypto::fipsmodule::digest::{EvpMd, EvpMdCtx};
 use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::crypto::mem::crypto_memcmp;
 use crate::ssl::bytestring::{
@@ -681,14 +680,14 @@ fn parse_mtc_proof<'b>(signature_value: &BitString<'b>) -> Option<MtcProof<'b>> 
 /// and the version, issuer, validity and subject fields its correction writes.
 fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHash> {
     let tbs = cert.tbs();
-    let mut entry_hash_ctx = Sha256::new();
-    entry_hash_ctx.update([0x00]);
+    let mut entry_hash_ctx = EvpMdCtx::new(EvpMd::Sha256);
+    entry_hash_ctx.update(&[0x00]);
     // The MTCProof's extensions field, with its u16 length.
     let extensions_length = u16::try_from(extensions.len()).expect("read under a u16 prefix");
-    entry_hash_ctx.update(extensions_length.to_be_bytes());
+    entry_hash_ctx.update(&extensions_length.to_be_bytes());
     entry_hash_ctx.update(extensions);
     // tbs_cert_entry, 1.
-    entry_hash_ctx.update([0, 1]);
+    entry_hash_ctx.update(&[0, 1]);
     if tbs.version != CertificateVersion::V1 {
         let mut version_outer = Cbb::new();
         version_outer
@@ -699,7 +698,7 @@ fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHas
                 },
             )
             .expect("a version fits a one-octet length");
-        entry_hash_ctx.update(version_outer.into_bytes());
+        entry_hash_ctx.update(&version_outer.into_bytes());
     }
     entry_hash_ctx.update(tbs.issuer_tlv);
     entry_hash_ctx.update(tbs.validity_tlv);
@@ -709,11 +708,13 @@ fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHas
     let mut spki_sequence = spki.get_asn1(CBS_ASN1_SEQUENCE)?;
     let spki_algorithm_tlv = spki_sequence.get_asn1_element(CBS_ASN1_SEQUENCE)?;
     entry_hash_ctx.update(spki_algorithm_tlv.data());
-    entry_hash_ctx.update([CBS_ASN1_OCTETSTRING as u8, 32]);
-    entry_hash_ctx.update(sha256(tbs.spki_tlv));
+    entry_hash_ctx.update(&[CBS_ASN1_OCTETSTRING as u8, 32]);
+    entry_hash_ctx.update(&sha256(tbs.spki_tlv));
     // The rest of the TBSCertificate's contents.
     entry_hash_ctx.update(tbs.bytes_after_spki);
-    Some(entry_hash_ctx.finalize().into())
+    let mut entry_hash = TreeHash::default();
+    entry_hash_ctx.final_into(&mut entry_hash);
+    Some(entry_hash)
 }
 
 /// VerifyMTC: draft-ietf-plants-merkle-tree-certs-04 §7.2 Verifying Certificate Signatures, for `cert`

@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use sha2::Digest as _;
 
 use super::cert_errors::CertErrors;
 use super::extended_key_usage::OCSP_SIGNING;
@@ -21,6 +20,7 @@ use super::signature_algorithm::{
 };
 use super::verify_name_match::verify_name_match;
 use super::verify_signed_data::verify_signed_data;
+use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_ENUMERATED,
     CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
@@ -440,17 +440,18 @@ pub fn parse_ocsp_response(raw_tlv: &[u8]) -> Option<OcspResponse<'_>> {
     (!parser.has_more()).then_some(OcspResponse { status, basic })
 }
 
-/// EVP_Digest of `value` with one of the SHA digests a CertID may name.
+/// EVP_Digest of `value` with the EVP_MD of one of the SHA digests a CertID may name.
 fn digest(algorithm: DigestAlgorithm, value: &[u8]) -> Vec<u8> {
-    match algorithm {
-        DigestAlgorithm::Sha1 => sha1::Sha1::digest(value).to_vec(),
-        DigestAlgorithm::Sha256 => sha2::Sha256::digest(value).to_vec(),
-        DigestAlgorithm::Sha384 => sha2::Sha384::digest(value).to_vec(),
-        DigestAlgorithm::Sha512 => sha2::Sha512::digest(value).to_vec(),
+    let md = match algorithm {
+        DigestAlgorithm::Sha1 => EvpMd::Sha1,
+        DigestAlgorithm::Sha256 => EvpMd::Sha256,
+        DigestAlgorithm::Sha384 => EvpMd::Sha384,
+        DigestAlgorithm::Sha512 => EvpMd::Sha512,
         DigestAlgorithm::Md2 | DigestAlgorithm::Md4 | DigestAlgorithm::Md5 => {
             unreachable!("callers refuse {algorithm:?} before hashing")
         }
-    }
+    };
+    md.digest(value)
 }
 
 /// GetSubjectPublicKeyBytes: the subjectPublicKey BIT STRING's bytes from a SubjectPublicKeyInfo TLV (RFC 5280
@@ -770,7 +771,7 @@ pub fn check_ocsp_der(
 /// AppendHashAsOctetString: the SHA-1 of `value` as an OCTET STRING.
 fn append_sha1_as_octet_string(cbb: &mut Cbb, value: &[u8]) -> CbbResult {
     cbb.add_asn1(CBS_ASN1_OCTETSTRING, |octet_string| {
-        octet_string.add_bytes(&sha1::Sha1::digest(value));
+        octet_string.add_bytes(&EvpMd::Sha1.digest(value));
     })
 }
 
