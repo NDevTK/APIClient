@@ -1,0 +1,1590 @@
+/* The probe rows' shared half (test_forced_rows.h). */
+#include "test_forced_rows.h"
+
+/* The registered rows functions, sorted by their file; registration order breaks a tie. */
+static struct { TfRowsFn fn; const char *file; } *g_tf_rows;
+static size_t g_tf_rows_n, g_tf_rows_cap;
+
+void tf_rows_register(TfRowsFn fn, const char *file) {
+    size_t at;
+
+    DCHECK(fn != NULL && file != NULL, "a rows function was registered without its function or its file");
+    if (g_tf_rows_n == g_tf_rows_cap) {
+        g_tf_rows_cap = g_tf_rows_cap ? g_tf_rows_cap * 2 : 64;
+        g_tf_rows = realloc(g_tf_rows, g_tf_rows_cap * sizeof *g_tf_rows);
+        CHECK(g_tf_rows != NULL, "test_forced: OOM registering a document's rows");
+    }
+    for (at = g_tf_rows_n; at > 0 && strcmp(g_tf_rows[at - 1].file, file) > 0; at--)
+        g_tf_rows[at] = g_tf_rows[at - 1];
+    g_tf_rows[at].fn = fn;
+    g_tf_rows[at].file = file;
+    g_tf_rows_n++;
+}
+
+size_t tf_rows_count(void) { return g_tf_rows_n; }
+
+TfRowsFn tf_rows_at(size_t i) {
+    DCHECK(i < g_tf_rows_n, "a rows function was asked for past the registered count");
+    return g_tf_rows[i].fn;
+}
+
+
+
+/* Whether a line whose address begins with `prefix` was shown with witness mark `pinned` and, unless `prov` is
+   NULL, provenance `prov`. */
+int tf_seen_line(const char *prefix, const char *pinned, const char *prov) {
+    for (int i = 0; i < g_tf_seen_n; i++)
+        if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && !strcmp(g_tf_seen[i].pinned, pinned) &&
+            (!prov || !strcmp(g_tf_seen[i].prov, prov)))
+            return 1;
+    return 0;
+}
+
+
+
+/* Whether some request content the zone was shown holds both `address` and `entry`. */
+int tf_seen_content(const char *address, const char *entry) {
+    for (int i = 0; i < g_tf_content_n; i++)
+        if (strstr(g_tf_content[i], address) && strstr(g_tf_content[i], entry)) return 1;
+    return 0;
+}
+
+
+
+/* THE FOLD, WITH THE NAME KEPT. `ok` is the assertion, `what` is what it is about, and the FIRST failure is the
+   one kept: a fold is a conjunction, so the first 0 is where the run stopped being right and everything after
+   it is unconditioned on that. `why` is a LOCAL of the caller and not a static, because probes_eval runs at
+   every sample of a live run — a static would pin the first sample's failure forever, and report a statement
+   that had since become true. */
+void fold_row(int *row, const char **why, int ok, const char *what) {
+    /* A ROW THAT IS 0 AND CARRIES NO TEXT IS THE COUNT-WITH-NO-NAME-IN-IT THIS WHOLE MECHANISM EXISTS TO
+       REFUSE, so it is caught at the fold rather than discovered as a blank column in a report. It matters
+       most for a NESTED fold — a row whose clause is another row's boolean passes that row's OWN `why` up as
+       the text, which is only sound because a 0 row always has one; this is where that is asserted. */
+    DCHECK(ok || what != NULL,
+           "a probe clause failed with no diagnostic: either a caller passed NULL for `what`, or it forwarded "
+           "an inner row's `why` for an inner row that is 0 without having recorded one");
+    if (ok) return;
+    *row = 0;
+    if (!*why) *why = what;
+}
+
+
+
+/* ─── ONE PARAM OF ONE ENDPOINT, READ OFF endpoint_json_array's OWN SHAPE ──────────────────────────────────
+ *
+ * A `strstr` over the whole result document cannot state a COUNT, and it cannot state WHICH endpoint carries
+ * the byte it found, so a row written with one is a term that cannot fail. That is the objection these helpers
+ * were written for, and THE MIRROR OF IT PUT THREE ROWS AT 0 FOR EVERY RUN THERE HAS EVER BEEN: a term that
+ * cannot PASS. `hdr-seq`, `hdr-record` and `mp-escape` each spelled the assertion by hand as
+ *     strstr(js, "\"bad\",\"validValues\":[\"threw\"]")
+ * and endpoint_json_array writes `{"name":"bad","location":"query","validValues":["threw"]}` — the LOCATION
+ * field sits between the two halves, so those six clauses matched nothing that file has ever emitted. Two of
+ * the three rows name Web IDL conversions (§3.2.21 sequence<T>, §3.2.23 record<K, V>) that this engine builds
+ * and drives (core/idl_iter.c, core/fetch/headers.c), so the 0 was read as an unbuilt capability and is not
+ * about the engine at all.
+ *
+ * SO THE LAYOUT IS KNOWN IN EXACTLY ONE PLACE — here — AND THIS ASSERTS THAT IT STILL IS. A probe term that
+ * silently stops matching is invisible: it reads 0, which is the same 0 as a real gap. The DCHECK below tells
+ * the two apart at the origin, because a param whose `"name"` is present WITHOUT the `,"location":` that must
+ * follow it is the emitter having moved under this reader and nothing else. */
+
+/* ONE ENTRY of a validValues array, quote-aware — an escaped quote is a value's byte, not the entry's end, and
+   a `]` inside a value is not the array's end either. `v` is a position inside the array; returns the position
+   past the entry with [*pb, *pb + *pn) its raw JSON bytes, or NULL at the closing bracket. */
+const char *param_value_next(const char *v, const char **pb, size_t *pn) {
+    const char *b;
+
+    while (*v == ',' || *v == ' ') v++;
+    if (*v != '"') return NULL;          /* the ']' — or a shape endpoint_json_array does not write */
+    b = ++v;
+    for (; *v && *v != '"'; v++)
+        if (*v == '\\' && v[1]) v++;
+    if (*v != '"') return NULL;
+    *pb = b;
+    *pn = (size_t)(v - b);
+    return v + 1;
+}
+
+
+
+/* ─── ONE RECORD'S OWN LAST BYTE — A NESTING SCAN, BECAUSE THE NEXT RECORD'S FIRST BYTES ARE NOT THIS ONE'S EDGE
+ *
+ * Locating a record's far edge by SEARCHING FOR THE NEXT ONE is wrong in two directions at once, and only the
+ * first of them has an answer of that shape at all. Forwards, the span swallowed the next record's
+ * `},{"method":"…",` preamble — bytes belonging to a different request. Backwards, THE LAST RECORD HAS NO NEXT
+ * RECORD TO FIND, so its span was the whole remainder of the document: through the array's `]` and into
+ * `securitySinks`, `pageErrors`, `pageErrorsRetracted` and every `_`-prefixed counter this document carries.
+ * A row asking ONE endpoint whether it carries `64` (`/api/serdeep`), `121` (`/api/insertsteps`) or `448`
+ * (`/api/bigparse`) is then answered by any counter whose decimal happens to contain those digits — and WHICH
+ * record is last is the order the scheduler recorded them in, so the same row can pass on one schedule and
+ * fail on another. That is a row that can pass WHILE THE ENGINE IS WRONG, which is worse than a row that
+ * fails, and it is the one thing this file may never be: it is the only instrument that says whether the
+ * solver found what it should.
+ *
+ * ONE SCAN FOR BOTH ARRAYS, BECAUSE THE DOCUMENT HAS TWO AND THEY HAD THE SAME DEFECT. `s_record` located an
+ * @S entry's edge with `strstr(e + 1, ",{\"sink\":")` and fell back to `strlen` for the last entry, which is
+ * this bug spelled a second time over a different producer. A private copy of a thing with exactly one correct
+ * behaviour is one copy too many — the argument solve.c's own json_buf consolidation already made — so the
+ * surface's NAME and the bytes that follow its array are PARAMETERS, and the crash below has an object rather
+ * than a remedy with no site (CLAUDE.md §AN-ASSERT-THAT-NAMES-A-REMEDY: a shared helper reports its own line
+ * for every caller, so what the caller is asking about has to travel with the call).
+ *
+ * THE EDGE IS A FACT ABOUT THIS RECORD AND IS READ OFF ITS OWN NESTING. `in` is a position INSIDE the record
+ * and outside any string — the `"` of a key — and what the producer writes after it closes every bracket it
+ * opens (endpoint_json_array: `"url":"…","provenance":"…","params":[…]`, then `,"headers":{…}` where there is
+ * one, then `}`; solve_json_array: the sink's own fields, its `payloads`/`survivedBy`/`withdrawn` arrays and
+ * its delivery object, then `}`). So the FIRST closer this scan meets at record depth IS the record's own
+ * brace, whatever any value inside it spells.
+ *
+ * IT CANNOT BE FOOLED BY A VALUE, AND THAT IS A PROPERTY OF THE FORMAT RATHER THAN OF THIS FIXTURE. RFC 8259
+ * §7 "Strings": "A string begins and ends with quotation marks. All Unicode characters may be placed within
+ * the quotation marks, except for the characters that MUST be escaped: quotation mark, reverse solidus, and
+ * the control characters (U+0000 through U+001F)." core/json_buf.c's json_buf_str writes exactly that, so a
+ * `"` inside a value is always `\"`: the string state tracked here can never fall out of step with the
+ * document's, and a `{`, `}`, `[` or `]` inside a value is never counted. That matters for an @S entry, whose
+ * `poc` is an ATTACKER PAYLOAD this engine derived and may legitimately contain every one of them.
+ * WHAT THE OLD SEARCHES WERE WRONG ABOUT WAS THE BOUND AND NOT THE MATCH, and saying otherwise would be an
+ * over-claim: by that same escaping rule `"url":"` and `,{"sink":` carry unescaped quotes and so cannot occur
+ * inside any VALUE either, which is the argument the readers below already make for their own needles. They
+ * were wrong because a record's edge is not the next record's beginning — measured, not argued: run against a
+ * two-record document, the endpoint search answers 1 for "/api/serdeep carries GET" when the only GET in the
+ * document is the NEXT record's method, and the @S search answers 1 for "this parked sink carries
+ * `\"resumed\":9`" when that 9 is result_cold_json's. The ONE thing a producer can still write that spells a
+ * locator's pattern is a HEADER NAME, which endpoint_json_array passes through json_buf_str as a KEY — so an
+ * endpoint carrying a header literally named `url` emits an unescaped `"url":"` inside its own record. That is
+ * an exposure of the LOCATOR's pattern and not of this scan, which looks for no key at all.
+ *
+ * WHERE AN ARRAY ENDS IS ASSERTED FROM THE TWO PRODUCERS AND NOT PATTERN-MATCHED OFF THE OUTPUT. Each array's
+ * own composer separates its records with a bare `,` and closes with `]`; solver/result.c's result_json then
+ * composes the document as `{"fetchCallSites":<eps>,"securitySinks":<sinks>,"securityRefires":…`. So a record's `}`
+ * is followed by `,{` or by `]` plus the key `after_array` names, and by nothing else. That is the fact a span
+ * may not reach past, it is stated nowhere else in this file, and a producer that changes either half crashes
+ * HERE instead of silently handing every row below a span that is not a record. */
+const char *emitted_rec_end(const char *in, const char *surface, const char *after_array) {
+    const char *p = in;
+    int depth = 0, instr = 0;
+
+    DCHECK(surface != NULL && after_array != NULL,
+           "a record edge was scanned without naming the surface it belongs to or the key that follows its "
+           "array — both are what turn the asserts below into a crash somebody can act on");
+    for (; *p; p++) {
+        if (instr) {
+            if (*p == '\\') {
+                CHECKF(p[1] != '\0',
+                       "a %s record's string value ends the result document on a reverse solidus — the escape "
+                       "has no escapee, so this scan cannot know whether the next byte closes the string, and "
+                       "every span it went on to hand out would be a guess", surface);
+                p++;
+                continue;
+            }
+            if (*p == '"') instr = 0;
+            continue;
+        }
+        if (*p == '"') { instr = 1; continue; }
+        if (*p == '{' || *p == '[') { depth++; continue; }
+        if (*p != '}' && *p != ']') continue;
+        if (depth > 0) { depth--; continue; }
+        CHECKF(*p == '}',
+               "a %s record closed with `]` at its own nesting depth — its composer writes every record as an "
+               "OBJECT, so this scan is not standing where it believes it is and the span it would return "
+               "begins inside one record and ends inside another", surface);
+        break;
+    }
+    CHECKF(*p == '}',
+           "a %s record is never closed anywhere in the result document — its composer writes a `}` for every "
+           "record it opens, so a scan that walked to the end of the string would give this row a span running "
+           "through the array's `]` and into whatever surfaces result_json composed after it, and the row "
+           "would then be answerable by bytes belonging to none of its own", surface);
+    DCHECKF(p[1] == ',' || p[1] == ']',
+            "a %s record's closing `}` is followed by byte %d — its composer writes a bare `,` between records "
+            "and a `]` after the last one, and nothing else, so this is not a record's edge and the span "
+            "returned from here is not this record's",
+            surface, (int)(unsigned char)p[1]);
+    DCHECKF(p[1] != ',' || p[2] == '{',
+            "a %s record is followed by a `,` that opens no further record — its composer writes that comma "
+            "immediately before the next record's `{`, so a scan standing here has stopped inside some nested "
+            "object and every span below it would begin in one record and end in another", surface);
+    DCHECKF(p[1] != ']' || strncmp(p + 2, after_array, strlen(after_array)) == 0,
+            "THE %s ARRAY DOES NOT END WHERE THIS READER BELIEVES IT DOES: its `]` is not followed by `%s`. "
+            "solver/result.c's result_json composes the document as "
+            "`{\"fetchCallSites\":<eps>,\"securitySinks\":<sinks>,\"securityRefires\":…`, so each array's close is "
+            "followed by the next surface's key and by nothing else. THIS IS THE ASSERT THAT BOUNDS THE LAST "
+            "RECORD: every other record is bounded by the one after it, and the last one is bounded only by "
+            "where the array stops — which is why a far edge SEARCHED for rather than scanned ran off the end "
+            "of the array and made a question about one record answerable by another surface's bytes",
+            surface, after_array);
+    return p;
+}
+
+
+
+/* EVERY MATCH OF ONE PATTERN, IN DOCUMENT ORDER. The pattern already carries `"url":"` and whatever the caller
+   named after it, so this holds no opinion about whole-versus-prefix; `k` is its length, which is where each
+   record's readable span begins. */
+int emitted_records_by(const char *js, const char *pat, size_t k, EmittedRec *out, int cap) {
+    const char *e = js, *end;
+    int n = 0;
+
+    DCHECK(out != NULL && cap > 0, "an endpoint statement was located with nowhere to put its records");
+    while ((e = strstr(e, pat)) != NULL) {
+        CHECKF(n < cap,
+               "the address pattern `%s` matched more endpoint records than there are (grade, drive mark) pairs for "
+               "one statement to be evidence at, so this walk would write past the caller's array. The "
+               "surplus records differ by METHOD or by PARAM SET and are OTHER REQUESTS, which no row asking "
+               "this address may be answered by — ask them apart", pat);
+        out[n].at = e;
+        out[n].b  = e + k;
+        /* THIS record's own closing brace — never the next record's first bytes. `e` is the `"` opening this
+           record's `"url"` key, which is inside the record and outside any string, and the endpoints array is
+           what result_json writes `,"securitySinks":` immediately after. */
+        end = emitted_rec_end(e, "endpoint", ",\"securitySinks\":");
+        CHECKF(end > out[n].b,
+               "the address pattern `%s` located an endpoint record whose closing brace stands at or before "
+               "its own `url` — the span every reader below is asked inside would be empty or inverted, and "
+               "an inverted one is a length no bound in this file can refuse", pat);
+        out[n].n  = (size_t)(end - out[n].b);
+        e = end;
+        n++;
+    }
+    return n;
+}
+
+
+
+/* THE GRADE ONE RECORD IS EVIDENCE AT, read off the field endpoint_json_array writes IMMEDIATELY after the
+   address and inside this record's own span. A url cannot contain the key's bytes unescaped — json_buf_str
+   escapes an embedded quote — so the first occurrence at or after this record's `"url":"` is this record's.
+   A CHECK because the field is written unconditionally (solver/endpoint.c) and because the grade is the whole
+   of what tells two records of one address apart: a reader that cannot find it cannot say whether an address
+   names one statement's arms or two different requests, which is the question every row below rests on. */
+const char *emitted_rec_grade(const EmittedRec *r, size_t *n) {
+    static const char key[] = ",\"provenance\":\"";
+    const char *g = strstr(r->at, key), *q;
+
+    CHECK(g != NULL && g < r->b + r->n,
+          "an endpoint record carries no `provenance` inside its OWN extent — the span ends at this record's "
+          "closing brace (emitted_rec_end), so a grade found past it belongs to another record or to another "
+          "surface entirely. endpoint_json_array writes that field unconditionally and immediately after the "
+          "url, and it is what tells one statement's arms apart from two different requests at one address");
+    g += sizeof key - 1;
+    q = memchr(g, '"', (size_t)(r->b + r->n - g));
+    CHECK(q != NULL, "an endpoint record's `provenance` string is not terminated inside the record");
+    *n = (size_t)(q - g);
+    return g;
+}
+
+
+
+/* …and whose act the record is, the `driven` boolean endpoint_json_array writes right after the grade: 1 or 0.
+   The second half of what tells one statement's records apart (a drive and the page reach one statement). */
+int emitted_rec_driven(const EmittedRec *r) {
+    static const char key[] = ",\"driven\":";
+    const char *d = strstr(r->at, key);
+
+    CHECK(d != NULL && d < r->b + r->n,
+          "an endpoint record carries no `driven` inside its OWN extent — endpoint_json_array writes it "
+          "unconditionally after the provenance");
+    d += sizeof key - 1;
+    CHECK(!strncmp(d, "true", 4) || !strncmp(d, "false", 5),
+          "an endpoint record's `driven` is not a JSON boolean");
+    return *d == 't';
+}
+
+
+
+/* THESE RECORDS ARE ONE STATEMENT'S ARMS AND NOT SEVERAL REQUESTS — the assert that makes a set answerable.
+   `what` is the address or prefix the row named, so the crash has an object rather than a remedy with none. */
+void emitted_recs_one_statement(const EmittedRec *r, int n, const char *what) {
+    int i, j;
+
+    for (i = 1; i < n; i++)
+        for (j = 0; j < i; j++) {
+            size_t an, bn;
+            const char *ga = emitted_rec_grade(&r[i], &an), *gb = emitted_rec_grade(&r[j], &bn);
+
+            DCHECKF(an != bn || memcmp(ga, gb, an) != 0 || emitted_rec_driven(&r[i]) != emitted_rec_driven(&r[j]),
+                    "two endpoint records at `%s` carry the SAME provenance grade `%.*s` and the same drive mark, "
+                    "so that address names a SET OF REQUESTS rather than one statement's arms — every question "
+                    "asked through it would be answered by whichever member carries the bytes. "
+                    "solver/endpoint.c's same_identity tells one statement's records apart BY GRADE AND DRIVE "
+                    "MARK, so a repeat means these two differ by METHOD or by PARAM SET: ask them apart", what,
+                    (int)an, ga);
+        }
+}
+
+
+
+/* EVERY RECORD OF THE STATEMENT AT `url`. */
+int emitted_records(const char *js, const char *url, EmittedRec *out, int cap) {
+    char pat[160];
+    int k = snprintf(pat, sizeof pat, "\"url\":\"%s\"", url), n;
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "an endpoint row's url pattern did not fit its buffer — a truncated pattern matches a PREFIX of the "
+          "address, so the row would read a field out of some other endpoint's record");
+    n = emitted_records_by(js, pat, (size_t)k, out, cap);
+    emitted_recs_one_statement(out, n, url);
+    return n;
+}
+
+
+
+/* EVERY RECORD OF THE ONE STATEMENT WHOSE ADDRESS BEGINS WITH `prefix` — for the statement whose LAST SEGMENT
+   is the thing under test, so the row cannot name the whole address without writing the answer into the
+   question. `/api/addnum/v1000000` and `/api/addnum/v19200998080` are the two spellings §13.15.3 step 1.c
+   decides between, and path_scan re-spells whichever one it got into a template whose hole it NAMES out of the
+   concolic's display shape — a name nothing outside a run can predict. So the prefix is the only part of the
+   address a row may state.
+   THE ONE-ADDRESS CHECK IS THE WHOLE OF WHAT MAKES THIS A LOCATOR AND NOT A `strstr`, AND IT IS OVER THE
+   ADDRESS RATHER THAN OVER THE COUNT. Two matches are two ARMS when their addresses agree and two STATEMENTS
+   when they do not, and only the second is a set a row must stop answering — an earlier form of this check
+   counted records instead, so it refused the arms and offered two remedies neither of which exists for them:
+   two records of one address cannot be named apart by any fixture edit (they are one `fetch`), and asking the
+   whole address reaches both exactly as the prefix does. It is asserted here rather than declared at the call,
+   for the reason the `probegate:prefix` marker is CHECKED rather than obeyed: the day a second STATEMENT
+   shares the prefix, the row must stop answering instead of quietly widening. */
+int emitted_records_prefixed(const char *js, const char *prefix, EmittedRec *out, int cap) {
+    char pat[160];
+    int k = snprintf(pat, sizeof pat, "\"url\":\"%s", prefix), n, i;
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "an endpoint row's url PREFIX pattern did not fit its buffer — a truncated prefix matches a shorter "
+          "address than the row named, which is a wider set and not a smaller one");
+    n = emitted_records_by(js, pat, (size_t)k, out, cap);
+    for (i = 1; i < n; i++) {
+        /* `at + 7` is the address's first byte, past `"url":"`, and it runs to the quote that closes it —
+           which json_buf_str never writes unescaped inside a string, so that quote is the address's end. */
+        const char *a = out[0].at + 7, *b = out[i].at + 7;
+        const char *ea = strchr(a, '"'), *eb = strchr(b, '"');
+
+        CHECK(ea != NULL && eb != NULL, "an endpoint record's url string is not terminated");
+        DCHECKF((size_t)(ea - a) == (size_t)(eb - b) && memcmp(a, b, (size_t)(ea - a)) == 0,
+                "an address PREFIX matched two DIFFERENT endpoint addresses, `%.*s` and `%.*s`, so the row "
+                "asking through it names a SET OF STATEMENTS rather than one — every question below it would "
+                "be answered by whichever statement carries the bytes. Extend the prefix until it names one "
+                "address; naming the RECORDS apart is not the remedy here, because two records of ONE address "
+                "are one fetch's derived and forced arms and no fixture edit separates them",
+                (int)(ea - a), a, (int)(eb - b), b);
+    }
+    emitted_recs_one_statement(out, n, prefix);
+    return n;
+}
+
+
+
+/* DOES ANY RECORD OF THE STATEMENT AT `url` CARRY `needle` — the scope a row whose claim is (this endpoint,
+   this token) and no finer. It is what the two-column probe table needs and the whole-document `strstr` it
+   replaced could not give: the cross-STATEMENT axis is gone by construction, because no byte of another
+   statement's record is in the range. It remains a substring test WITHIN this statement, so a row that can say
+   WHICH PARAM carries the value says so through param_value_is instead — a claim about a value is not a claim
+   about a record. */
+int emitted_record_has(const char *js, const char *url, const char *needle) {
+    EmittedRec r[EMITTED_REC_MAX];
+    size_t m = strlen(needle);
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+    const char *p;
+
+    for (i = 0; i < n; i++)
+        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
+            if (memcmp(p, needle, m) == 0) return 1;
+    return 0;
+}
+
+
+
+/* Does the statement at `url` have a record at the provenance `grade` that carries `needle` — a claim about one
+   arm's record, for a row whose subject is the grade itself (a page only a forced arm reaches is `forced`, and
+   the same address at another grade is the defect). */
+int emitted_record_graded_has(const char *js, const char *url, const char *grade, const char *needle) {
+    EmittedRec r[EMITTED_REC_MAX];
+    size_t m = strlen(needle), gm = strlen(grade), gn;
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+    const char *p, *g;
+
+    for (i = 0; i < n; i++) {
+        g = emitted_rec_grade(&r[i], &gn);
+        if (gn != gm || memcmp(g, grade, gm) != 0) continue;
+        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
+            if (memcmp(p, needle, m) == 0) return 1;
+    }
+    return 0;
+}
+
+
+
+/* Does ONE record of the statement at `url` carry both `a` and `b` — a claim joining two of one arm's facts
+   (a value and the timeline kind that produced it), which two separate scoped tests cannot make. */
+int emitted_record_has_both(const char *js, const char *url, const char *a, const char *b) {
+    EmittedRec r[EMITTED_REC_MAX];
+    size_t am = strlen(a), bm = strlen(b);
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+    const char *p;
+
+    for (i = 0; i < n; i++) {
+        int ha = 0, hb = 0;
+
+        for (p = r[i].b; p + am <= r[i].b + r[i].n && !ha; p++) ha = memcmp(p, a, am) == 0;
+        for (p = r[i].b; p + bm <= r[i].b + r[i].n && !hb; p++) hb = memcmp(p, b, bm) == 0;
+        if (ha && hb) return 1;
+    }
+    return 0;
+}
+
+
+
+/* The method of the record whose `"url"` key begins at `u`, its length into `*len`: the record opens at the
+   nearest `{"identity":"` before `u`, never at the nearest brace, since a method that is a shape spells its
+   holes in braces; an identity is novelty_id_spell's text, which holds no quote. */
+const char *emitted_record_method_at(const char *js, const char *u, size_t *len) {
+    const char *o, *m;
+
+    for (o = u; o > js && strncmp(o, "{\"identity\":\"", 13) != 0; o--) { }
+    m = strncmp(o, "{\"identity\":\"", 13) == 0 ? strchr(o + 13, '"') : NULL;
+    DCHECK(m && strncmp(m, "\",\"method\":\"", 12) == 0 && u >= m + 14 && u[-1] == ',' && u[-2] == '"',
+           "endpoint_row_json writes a record whose `\"url\"` is not immediately preceded by `\"identity\"` "
+           "and then `\"method\"`, the fields this reader reads, so every method probe reads 0 for a reason "
+           "that is not about what the engine recorded");
+    *len = (size_t)(u - 2 - (m + 12));
+    return m + 12;
+}
+
+
+
+/* ONE ENDPOINT'S REQUEST METHOD — the one field of a record that no reader above can reach, because it is the
+   one field that sits BEFORE the address. endpoint_row_json writes `{"identity":..,"method":..,"url":..`
+   (solver/endpoint.c), and an `EmittedRec`'s readable span deliberately begins PAST the url because an address
+   is not an observation — so the method is outside every scope this file could state, and a row about it had
+   no spelling but a whole-document one.
+   THAT WHOLE-DOCUMENT SPELLING IS A COLLISION THE WHOLE-JSON RULE CANNOT SEE, WHICH IS WHY THIS IS A READER AND
+   NOT A LONGER `strstr`. `strstr(js, "\"POST\"")` is a needle whose own two quote bytes are token boundaries,
+   so the containment axis rules it safe and is right to: nothing CONTAINS it. It is answered instead by
+   EQUALITY, from every other POST record in the document — and this fixture emits several — so the clause that
+   read "this request was recorded as a POST" was satisfied by any POST anywhere, whatever method this one
+   carried. A token that many records emit is a join defect and not a containment one.
+   THE WALK BACK IS WHAT MAKES IT AN ASSERTION RATHER THAN A LONGER PATTERN. Spelling the pair as one
+   `snprintf("\"method\":\"%s\",\"url\":\"%s\"")` matches exactly and says nothing when it does not: a wrong
+   method and an emitter that moved the field read the same 0. Locating the record by its address and then
+   requiring the field to be there is what tells those apart at the origin.
+   ASKED OF EVERY ARM OF THE STATEMENT, for the reason the banner above gives: a verb is a fact about what the
+   `fetch` IS, and which of its arms happened to be emitted first is not a fact about the verb. */
+int emitted_record_method(const char *js, const char *url, const char *method) {
+    EmittedRec r[EMITTED_REC_MAX];
+    size_t n = strlen(method);
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+
+    for (i = 0; i < cnt; i++) {
+        size_t vn;
+        const char *v = emitted_record_method_at(js, r[i].at, &vn);
+
+        if (vn == n && memcmp(v, method, n) == 0) return 1;
+    }
+    return 0;
+}
+
+
+
+/* The first byte INSIDE one param's validValues array WITHIN ONE RECORD, or NULL when that record does not
+   carry the param. The record is the CALLER'S because a statement has several and each reader below walks
+   them: a param whose value one arm computed is on that arm's record and on no other. */
+const char *param_values_in(const EmittedRec *r, const char *pname) {
+    char pat[160];
+    const char *e = r->b, *end = r->b + r->n, *p, *v;
+
+    snprintf(pat, sizeof pat, "\"name\":\"%s\",\"location\":", pname);
+    p = strstr(e, pat);
+    if (!p || p >= end) {
+        snprintf(pat, sizeof pat, "\"name\":\"%s\"", pname);
+        p = strstr(e, pat);
+        DCHECK(!p || p >= end,
+               "endpoint_json_array writes a param object this reader cannot parse: the `\"name\"` is there and "
+               "the `,\"location\":` that must follow it is not, so every probe term over this param's values "
+               "reads 0 for a reason that is not about the engine");
+        return NULL;
+    }
+    v = strstr(p, "\"validValues\":[");
+    DCHECK(v != NULL && v < end,
+           "a param object carried a name and a location and no validValues array — endpoint_json_array emits "
+           "all three of them unconditionally");
+    if (!v || v >= end) return NULL;
+    return v + strlen("\"validValues\":[");
+}
+
+
+
+/* HOW MANY VALUES ONE PARAM OF ONE STATEMENT CARRIES — for a row whose claim is about one ("this param carries
+   more than one value, therefore the walk forked instead of deciding a bound"). 0 = no such endpoint, or no
+   such param on it. Summed over the statement's records, because a second value reached by a second ARM is
+   exactly the fork such a row is about and a per-record count could not see it. */
+int param_value_count(const char *js, const char *url, const char *pname) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n;
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i, k = 0;
+
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; ) k++;
+    return k;
+}
+
+
+
+/* ONE PARAM OF ONE STATEMENT CARRIES `val` AS ONE OF ITS VALUES, MATCHED WHOLE — the primitive a MERGED param
+   needs and the one this file did not have. `_only` is the wrong instrument wherever the fixture SAYS the
+   param carries several values (a fork's two arms reaching the sink is the headline claim of this document,
+   not a finding against it) — and whether those arms land in ONE record or in one per provenance grade is
+   solver/endpoint.c's business and not a row's, which is why this asks the STATEMENT and not a record.
+   Whole-entry equality is what "this arm emitted" means, and it is the
+   ONLY primitive over a param's values here: the containment twin that used to stand beside it is gone,
+   because a containment test cannot fail for exactly the two things a probe most needs to refuse. An arm that
+   emitted `adminX` satisfies a claim about `admin`; and — the one that is not obvious and is why every
+   surviving caller is an equality — a DERIVED unknown's display shape is composed OVER its operand's
+   (`"%s.%s()"` and `"%s.%s"`, solver/concolic.c), so a claim about a SOURCE is satisfied by any value derived
+   from that source, and the control asking for the bare source and the row asking for what a member did to it
+   read the same 1. A row whose claim really is about a substring of a RECORD says so through emitted_record_has,
+   which names the scope it is asking in; there is no substring reader over a VALUE.
+   The escape check is `param_value_only_all`'s and is here for the same reason — a `val` needing a JSON escape is
+   being compared against a spelling json_buf_str never writes, which reads as a row stuck at 0.
+   IT IS A QUESTION ASKED OF THE COUNTER BELOW AND NOT A SECOND WALK, because "is this value here" and "how
+   many times is it here" over one array is one question with two answers, and two right answers to one
+   question is the shape that drifts. */
+
+int param_value_is(const char *js, const char *url, const char *pname, const char *val) {
+    return param_value_count_of(js, url, pname, val) > 0;
+}
+
+
+
+/* HOW MANY OF ONE PARAM'S VALUE ENTRIES ARE `val` — summed over the statement's records for the reason
+   `param_value_count` is, that an arm told apart by its provenance grade lands on its OWN record.
+   WHAT THE COUNT BUYS THAT THE BOOLEAN CANNOT IS THE THIRD STATE, and it is the state a two-armed claim is
+   most often actually in. A param carrying one arm's literal ALONE and one carrying that literal ALONGSIDE
+   something else read the same 1 from `param_value_is` and the same 0 from a `both arms` conjunction — so a
+   ladder built out of those two primitives prints "only one arm reached the sink" for both, and they take
+   OPPOSITE work: one is a gate that was DECIDED (a branch that never forked, which is what §Solver-half
+   forbids for server-injected absent state) and the other is a gate that FORKED whose sibling's value never
+   became a literal (a concretization failure, one mechanism further on, with the fork working). Neither the
+   total nor the membership test can separate them; the difference is entries that are NEITHER literal, which
+   is this count subtracted from `param_value_count` and has no other spelling in this file. */
+int param_value_count_of(const char *js, const char *url, const char *pname, const char *val) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b, *c;
+    size_t n, m = strlen(val);
+    int cnt, i, k = 0, plain = 1;
+
+    for (c = val; *c; c++)
+        if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) plain = 0;
+    DCHECK(plain, "a probe's expected param value carries a byte json_buf_str escapes, so it is being compared "
+                  "against a spelling the emitter never writes");
+    cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; )
+            if (n == m && memcmp(b, val, m) == 0) k++;
+    return k;
+}
+
+
+
+/* MEMBERSHIP IN ONE OF THE RESULT DOCUMENT'S TWO DISJOINT PAGE-ERROR ARRAYS, SCOPED TO THE ARRAY — because
+   the two carry OPPOSITE claims about the same message and a whole-document `strstr` cannot tell them apart.
+   solver/result.c composes `pageErrors` from the messages with a STANDING occurrence and `pageErrorsRetracted`
+   from the ones with none and at least one retracted, and their disjointness is the whole reason an empty one
+   is readable — so a probe that asked the document rather than the array would read the same 1 for "the page
+   raised this" and "this engine named it and took it back".
+   IT WALKS THE JSON RATHER THAN LOOKING FOR THE CLOSING BRACKET, and that is not fastidiousness: a page-error
+   message is a description plus §8.1.4.6 "Runtime script errors"' first two backtrace frames, which
+   result_error_text appends inside `[` and `]` — so the `]` a naive scan would stop at is INSIDE the first
+   element of the array, and every message after it would read absent. The scan tracks the string state and
+   its escapes and stops at the first `]` outside one, which is the array's own end.
+   THE FIELD'S ABSENCE IS ASSERTED AND NOT RETURNED AS A 0. result_json writes both keys unconditionally, so a
+   missing one is a producer contract that has changed under a reader that would otherwise report every one of
+   these rows as a fact about the page. */
+int tf_err_listed(const char *js, const char *field, const char *tok) {
+    char pat[64];
+    const char *p;
+    size_t tn = strlen(tok);
+    int instr = 0;
+    int k = snprintf(pat, sizeof pat, "\"%s\":[", field);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "a page-error array's key did not fit this reader's buffer — a truncated pattern matches a PREFIX of "
+          "the key, and `pageErrors` is a prefix of `pageErrorsRetracted`, so the row would read the wrong "
+          "array and report the opposite claim");
+    p = strstr(js, pat);
+    DCHECKF(p != NULL, "the result document carries no `%s` array — solver/result.c writes it unconditionally "
+                       "beside its sibling, so a reader that answered 0 here would be reporting its own "
+                       "absence as a statement about the page", field);
+    if (!p) return 0;
+    for (p += k; *p; p++) {
+        if (!instr) {
+            if (*p == ']') return 0;   /* the array's own end: the token is not in it */
+            if (*p == '"') instr = 1;
+            continue;
+        }
+        if (*p == '\\' && p[1]) { p++; continue; }
+        if (*p == '"') { instr = 0; continue; }
+        if (!strncmp(p, tok, tn)) return 1;
+    }
+    return 0;
+}
+
+
+
+/* 0 = the frontier has DRAINED (no member left to run); 1 = live, and some member has never been handed the
+   thread; 2 = live, and every member has been handed it at least once.
+   `vis_max` RIDES ALONG AND IS A DIFFERENT QUESTION FROM THE STATE, which is why it is an out-param rather
+   than folded into the return: the state is about who has been SERVED, and `visits` is about who has
+   FINISHED something (flow.h — "a count of COMPLETED UNITS OF WORK AND NOT A CLOCK"). A frontier can be
+   entirely served and finish nothing, and those take opposite work. */
+int probe_frontier_state(long *never, long *members, long long *vis_max) {
+    DCHECK(g_probe_frontier_gen != 0,
+           "a probe row asked how much of the frontier has never been handed the thread before any table had "
+           "taken that reading — the answer would be a zeroed struct, which reads as `the frontier drained "
+           "and nobody was starved` and is the strongest of the three verdicts this rung exists to withhold");
+    *never = g_probe_frontier.never_picked;
+    *members = g_probe_frontier.members;
+    *vis_max = (long long)g_probe_frontier.vis_max;
+    if (g_probe_frontier.members == 0) return 0;
+    return g_probe_frontier.never_picked > 0 ? 1 : 2;
+}
+
+
+
+void fork_row_impl(const char *js, int *row, const char **why,
+                          const char *url, const char *pname, const char *subject,
+                          const char *const *worlds, int nworlds, char *buf, size_t bufsz)
+{
+    char q[128];
+    long never = 0, members = 0;
+    long long vis_max = 0;
+    int state = probe_frontier_state(&never, &members, &vis_max);
+    int i;
+
+    DCHECK(nworlds >= 2, "a fork row was declared with fewer than two worlds — a row naming one world makes no "
+                         "two-world claim and cannot say that a sibling was lost, so it must not be spelled as "
+                         "one; give it the worlds it asserts or use fold_row directly");
+    DCHECK(strlen(url) + 3 <= sizeof q,
+           "a fork row's endpoint does not fit the quoted-URL needle buffer — raise q[] here rather than "
+           "shortening the endpoint, which is what the emitted record is keyed by");
+    snprintf(q, sizeof q, "\"%s\"", url);
+    if (!strstr(js, q)) {
+        *row = 0;
+        if (!*why) {
+            /* A DIAGNOSTIC CUT IN HALF IS THE FOLDED ANSWER THIS TABLE EXISTS TO REFUSE, one level below
+               probes_report's own room CHECK — and it is a DCHECK rather than a CHECK because `snprintf`
+               bounds the write, so a release build loses a clause where the caller's buffer there would lose
+               bytes it does not own. Nothing announces a cut: the row still prints, still names the endpoint,
+               and drops whichever clause ran past the end. On THIS message the clause that runs past the end
+               is the LAST one, and the last clause is the whole of how a reader tells "this run never got
+               here" from "this world was lost" — so a silent cut deletes exactly the distinction the row
+               exists to make, which is three states behind one answer arriving through the sentence written
+               to separate them.
+               THE RETURN VALUE IS THE LENGTH THE MESSAGE WANTED, so the assert is about the DECLARATION and
+               not about the text: a `subject` too long for fr_why_[] is either a subject to shorten or a
+               buffer to raise, and the abort stands at the row that asked. */
+            /* …AND THE SCHEDULE IS NOW MEASURED RATHER THAN INFERRED. The tail of this message used to tell
+               the reader to compare this row against the other multi-world rows and decide by eye whether the
+               run had stopped — an inference over a table, held in a file that cannot check it, when the
+               frontier's own standing is one call away. */
+            int k = snprintf(buf, bufsz,
+                     "NOT REACHED: there is no %s record at all, so this run did not answer the statement. "
+                     "That is the SCHEDULE and says nothing about %s — and the schedule is measured here "
+                     "rather than inferred from the other rows: %ld of this frontier's %ld members have never "
+                     "once been handed the thread",
+                     url, subject, never, members);
+
+            DCHECK(k > 0 && (size_t)k < bufsz,
+                   "a fork row's NOT-REACHED diagnostic did not fit its buffer and was CUT — the tail of this "
+                   "message is what says how to read the 0, so what survived is a row naming an endpoint and "
+                   "no longer naming the two states it separates; shorten the row's `subject` or raise "
+                   "fr_why_[] in FORK_ROW");
+            *why = buf;
+        }
+        return;
+    }
+    for (i = 0; i < nworlds; i++) {
+        if (param_value_is(js, url, pname, worlds[i])) continue;
+        *row = 0;
+        if (!*why) {
+            /* The same assert, for the same reason, over the message whose last clause is the SUBJECT itself:
+               a cut here leaves a row saying a world was lost and no longer saying lost from WHAT.
+               THREE MESSAGES FOR THE THREE STATES, and the SUBJECT is the object of exactly one of them —
+               see probe_frontier_state for why naming it in the other two was a diagnosis the run could not
+               make. The strongest sentence is the DRAINED one and it is the only one that says LOST. */
+            int k = state == 0
+                ? snprintf(buf, bufsz,
+                     "the statement RAN and %s's `%s` never carried `%s`: THAT WORLD WAS LOST — this frontier "
+                     "has DRAINED, so nothing is left that could still produce it and the sibling ran without "
+                     "surviving %s", url, pname, worlds[i], subject)
+                : state == 1
+                ? snprintf(buf, bufsz,
+                     "the statement RAN and %s's `%s` never carried `%s` — AND THIS RUN CANNOT SAY WHY: %ld of "
+                     "this frontier's %ld members have never once been handed the thread (the furthest member "
+                     "has completed %lld units of work), so the flow carrying that world may be one of them. "
+                     "This is NOT evidence about %s, which is named only where the never-picked count is 0",
+                     url, pname, worlds[i], never, members, vis_max, subject)
+                : snprintf(buf, bufsz,
+                     "the statement RAN and %s's `%s` never carried `%s` — and this frontier is STILL LIVE: "
+                     "each of its %ld members has been handed the thread at least once, so nothing is starved, "
+                     "but the furthest of them has completed only %lld units of work, so the arm carrying that "
+                     "world may be short of its own sink. It becomes a statement about %s when the frontier "
+                     "drains", url, pname, worlds[i], members, vis_max, subject);
+
+            DCHECK(k > 0 && (size_t)k < bufsz,
+                   "a fork row's LOST-WORLD diagnostic did not fit its buffer and was CUT — the `subject` is "
+                   "the tail of this message, so what survived names the world that is missing and not the "
+                   "statement it is missing from; shorten the row's `subject` or raise fr_why_[] in FORK_ROW");
+            *why = buf;
+        }
+    }
+}
+
+
+
+/* EVERY VALUE ENTRY OF ONE PARAM OF ONE STATEMENT IS `val` — the claim the three rows above were trying to
+   make, and the one an `strstr` up to a literal `]` was standing in for. One value is the whole assertion for
+   a statement whose value the code DETERMINED: an entry that is NOT `val` means the flow forked where the
+   fixture says it cannot, which is a finding and not a match.
+   IT IS A QUESTION ABOUT THE VALUE SET AND NOT ABOUT THE NUMBER OF ENTRIES, AND THAT IS A CORRECTION. What
+   stood here counted ENTRIES over the statement's records and returned 0 at the second one WHATEVER IT
+   CARRIED. Its argument is rewritten rather than deleted, because a reader who re-derives it will re-introduce
+   it: "a fork whose arms are told apart by their provenance grade puts each arm's value on its OWN record
+   (solver/endpoint.c's same_identity), so a per-record count reads exactly-one for precisely the split this
+   row exists to refuse — the second value is not missing, it is one record along". THE PREMISE IS EXACTLY
+   RIGHT AND IS WHY THIS STILL WALKS EVERY RECORD; the conclusion does not follow from it, because it assumes
+   the second record carries a DIFFERENT value, and nothing makes it.
+   A STATEMENT DOWNSTREAM OF A VALUED BRANCH IS REACHED BY BOTH ARMS AND ONE OF THEM IS FORCED. The arm that
+   contradicts its operand's example is marked by solver/decide.c, and that mark is monotone and
+   fork-inherited (solver/flow.h's flow_mark_forced_arm), so every request the arm builds afterwards is graded
+   FORCED and same_identity files it as its OWN record. Where the value depends on nothing that branch decided,
+   the two records carry the SAME one — param_add_val dedups WITHIN a record and emitted_recs_one_statement
+   refuses two records at one grade, so N identical entries is exactly N GRADES AGREEING. That is the engine
+   being RIGHT, and the old spelling read it as a fork.
+   THE MECHANISM IS STRUCTURAL AND ITS FIRST CANDIDATE INSTANCE WAS REFUTED, AND THE SECOND HALF IS THE ONE A
+   READER WOULD OTHERWISE INHERIT. `/api/bodybytes` stands in the same <script> as `if (addn > 0)`, whose
+   operand is minted carrying the example 1920, and all four of its values are read off one reply and depend on
+   nothing that branch decides — so it read as the worked example, and `add-fork` at 1 in the same census IS
+   that forced arm emitting at its own next statement. IT DOES NOT EXPLAIN THAT ROW. Five `_only` rows over
+   SYNCHRONOUS statements of the same <script> and the same stretch — `hdrs`, `hdr-proxy`, `hdr-iter`,
+   `hdr-seq`, `hdr-record`, at document lines that BRACKET this one — all read 1 in the same terminal census,
+   and this mechanism would have turned every one of them 0 with it; `clone-body`, which asks
+   `param_value_is` and is immune to entry counting, reads 0 in the same shape beside them. So the forced arm
+   is starved between its own branch and this stretch, and what those two rows share is the REPLY path and not
+   this predicate. THE REPAIR STANDS ON THE READING AND NOT ON THAT CENSUS — same_identity, the grade stamped
+   on every request an arm builds, param_add_val's dedup, and the one-grade-per-record refusal — and the day a
+   forced arm is served past its own branch is the day the old spelling would have reddened all five at once.
+   The addnum rows already record this mechanism one level up — a check counting RECORDS refused the statement
+   it was written to read — and it survived here because that repair was made where it was found rather than at
+   every site asking the same question the same wrong way.
+   ASKED AS THE TWO COUNTS ABOVE RATHER THAN AS A THIRD WALK, which is param_value_count_of's own instruction:
+   the entries that are NEITHER literal are that count subtracted from param_value_count, and have no other
+   spelling in this file. The escape assertion rides in with it instead of being restated here.
+   A 0 here is TWO findings that take different work: the param carries no `val` at all, so the value came out
+   WRONG; or it carries `val` ALONGSIDE something else, so the flow forked where the statement says it cannot.
+   fold_value_only folds them as two rungs, so a row keeps whichever happened.
+   Named residual. Not covered: a row that combines several of these answers with `&&` before folding still reads
+   one 0 for both states. Next diff builds: those rows folded one value per rung through fold_value_only. Absence
+   shows as: such a row's reason naming a wrong value where another value arrived beside the right one. */
+/* Over every record: the page's own run, its forced worlds and its driven calls. */
+int param_value_only_all(const char *js, const char *url, const char *pname, const char *val) {
+    const int mine = param_value_count_of(js, url, pname, val);
+
+    return mine > 0 && mine == param_value_count(js, url, pname);
+}
+
+
+
+/* param_value_only_all as two rungs of `row`: `missing` (the caller's text) when no record of `url` carries `val`
+   for `pname`, and the fork's own text when some carry it beside another value. */
+void fold_value_only(int *row, const char **why, const char *js, const char *url, const char *pname,
+                            const char *val, const char *missing) {
+    const int mine = param_value_count_of(js, url, pname, val);
+
+    fold_row(row, why, mine > 0, missing);
+    fold_row(row, why, mine == param_value_count(js, url, pname),
+             "the param carries the expected value and another beside it: the run forked where the statement "
+             "is determined (param_values_other names the others)");
+}
+
+
+
+/* The values of one param of one statement that are not `val`, spelled into `buf` (at most `cap` bytes,
+   comma-separated, truncated), for a row's reason to name what arrived in the expected value's place. Answers
+   how many there were. */
+int param_values_other(const char *js, const char *url, const char *pname, const char *val,
+                              char *buf, size_t cap)
+{
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n, m = strlen(val), at = 0;
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i, k = 0;
+
+    DCHECK(cap > 0, "a value list was asked into no buffer");
+    buf[0] = '\0';
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; ) {
+            if (n == m && memcmp(b, val, m) == 0) continue;
+            if (at + n + 2 < cap) {
+                if (at) buf[at++] = ',';
+                memcpy(buf + at, b, n);
+                at += n;
+                buf[at] = '\0';
+            }
+            k++;
+        }
+    return k;
+}
+
+
+/* The count below, over every undriven record or (`skip_forced`) over those no forced world made. */
+int param_undriven_count_of(const char *js, const char *url, const char *pname, const char *val,
+                                   bool skip_forced) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n, m = val ? strlen(val) : 0;
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i, k = 0;
+
+    for (i = 0; i < cnt; i++) {
+        if (!memmem(r[i].b, r[i].n, "\"driven\":false", 14)) {
+            DCHECK(memmem(r[i].b, r[i].n, "\"driven\":true", 13) != NULL,
+                   "endpoint_json_array writes a record with no `driven` field — it emits one on every record");
+            continue;
+        }
+        if (skip_forced && memmem(r[i].b, r[i].n, FORCED_PROV, strlen(FORCED_PROV))) continue;
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; )
+            if (!val || (n == m && memcmp(b, val, m) == 0)) k++;
+    }
+    return k;
+}
+
+
+
+int param_undriven_count(const char *js, const char *url, const char *pname, const char *val) {
+    return param_undriven_count_of(js, url, pname, val, false);
+}
+
+
+
+/* The values of one param over the undriven records, comma-separated into `buf` (at most `cap` bytes,
+   truncated); answers how many there were. */
+int param_undriven_values(const char *js, const char *url, const char *pname, char *buf, size_t cap) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n, at = 0;
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX), i, k = 0;
+
+    DCHECK(cap > 0, "a value list was asked into no buffer");
+    buf[0] = '\0';
+    for (i = 0; i < cnt; i++) {
+        if (!memmem(r[i].b, r[i].n, "\"driven\":false", 14)) continue;
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; k++) {
+            if (at + n + 2 >= cap) continue;
+            if (at) buf[at++] = ',';
+            memcpy(buf + at, b, n);
+            at += n;
+            buf[at] = '\0';
+        }
+    }
+    return k;
+}
+
+
+
+/* `param_value_only_all` over the undriven records no forced world made, of which there is at least one: the
+   observed run's answer, which is the one Chrome's is compared with. A forced world reads its own delivery. */
+int param_value_only_observed(const char *js, const char *url, const char *pname, const char *val) {
+    const int mine = param_undriven_count_of(js, url, pname, val, true);
+
+    return mine > 0 && mine == param_undriven_count_of(js, url, pname, NULL, true);
+}
+
+
+
+/* `param_value_only_all` over the undriven records, of which there is at least one. */
+int param_value_only_undriven(const char *js, const char *url, const char *pname, const char *val) {
+    const int mine = param_undriven_count(js, url, pname, val);
+
+    return mine > 0 && mine == param_undriven_count(js, url, pname, NULL);
+}
+
+
+
+/* THE NEXT @S ENTRY FOR `sink` AT OR AFTER `from` (NULL: the array's start) whose source is `src` (`exact`) or
+ * begins with it: its opening brace, with `*key` at its `"sink"` key, or NULL. A fired entry opens with its
+ * `identity` (solve.c's finding_row_json) and a parked one with its sink, so the key is searched and the brace
+ * found behind it. The search stops at the securitySinks array's end, where the re-fire records, which state
+ * the same two keys, begin. */
+const char *s_entry(const char *js, const char *from, const char *sink, const char *src, int exact,
+                           const char **key) {
+    static const char ARRAY[] = "\"securitySinks\":[", AFTER[] = ",\"securityRefires\":";
+    const char *b = strstr(js, ARRAY), *end, *p;
+    char pat[1024];
+    int k = snprintf(pat, sizeof pat, "\"sink\":\"%s\",\"source\":\"%s%s", sink, src, exact ? "\"" : "");
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "an @S entry pattern did not fit its buffer — a truncated pattern matches a PREFIX of the record key, "
+          "so the row would read a field out of some other sink's entry");
+    DCHECK(b != NULL, "an @S entry was looked for in a result document that carries no securitySinks array");
+    if (!b) return NULL;
+    end = strstr(b, AFTER);
+    CHECK(end != NULL, "the result document's securitySinks array is not followed by securityRefires — "
+                       "result_json writes the two adjacent, so this is not a result document");
+    for (p = from && from > b ? from : b; p < end && (p = memmem(p, (size_t)(end - p), pat, (size_t)k)); p++) {
+        const char *open = p - 1;
+
+        if (*open == ',')
+            while (open > b && *open != '{') open--;
+        if (*open != '{') continue;   /* the key text inside another value: json_buf_str escapes its quotes */
+        DCHECK(open == p - 1 || !strncmp(open, "{\"identity\":\"", 13),
+               "an @S entry's `sink` key follows a field other than its `identity` — finding_row_json writes "
+               "identity first and the parked composer writes sink first, and nothing else");
+        *key = p;
+        return open;
+    }
+    return NULL;
+}
+
+
+
+/* ONE @S RECORD'S OWN BOUNDS, which every reader below is a question asked INSIDE. An entry runs from its
+ * opening brace (s_entry) to its own closing brace, and that is the whole of what makes an answer a measurement rather than
+ * a match: a loose `strstr` over the array reaches a field from ANY record, which is exactly how the URL row
+ * came to be satisfied out of a different search's candidate list. Answers the record's start and writes its
+ * span, or NULL when this (sink, source) has no entry at all.
+ * THE EDGE IS SCANNED AND NOT SEARCHED FOR, WHICH IS THE ENDPOINT SPAN'S FIX ARRIVING AT ITS TWIN. This read
+ * `strstr(e + 1, ",{\"sink\":")` and fell back to `strlen(e)`, so THE LAST @S ENTRY'S SPAN RAN TO THE END OF
+ * THE WHOLE DOCUMENT — through `pageErrors`, `pageErrorsRetracted` and every `_`-prefixed counter — and every
+ * reader here is a substring or `,"key":` test inside that span. It was latent and not live (none of the six
+ * keys s_num and s_arraylen ask for, and none of the four needles s_field carries, is emitted by any surface
+ * result_json composes after this array), but latency here is luck rather than design: the four `s_field`
+ * needles are `"key":"value"` pairs and the next census field to collide with one would answer a security
+ * question out of a scheduler counter. Measured on a two-entry document: the old edge answers 1 for "this
+ * parked sink carries `\"resumed\":9`" when that 9 is result_cold_json's, one surface along.
+ * IT WAS NOT ALSO A MATCHING DEFECT, and claiming so would be the over-claim a grep refutes: `,{"sink":`
+ * carries unescaped quotes, and json_buf_str escapes every quote inside a value, so no `poc` this search ever
+ * derives can spell it. The edge was wrong about WHERE a record ends, not about what a value may say. */
+const char *s_record(const char *js, const char *sink, const char *src, size_t *span) {
+    const char *e, *key, *end;
+
+    DCHECK(span != NULL, "an @S record was located with nowhere to put its bounds");
+    if (!(e = s_entry(js, NULL, sink, src, 1, &key))) return NULL;
+    /* `key` is the `"` opening this entry's `"sink"` key — inside the record and outside any string, which is
+       what the scan's own contract asks for. The span is INCLUSIVE of the closing brace. */
+    end = emitted_rec_end(key, "@S sink", ",\"securityRefires\":");
+    *span = (size_t)(end - e) + 1;
+    return e;
+}
+
+
+
+/* A NUMERIC FIELD OF ONE RECORD. THE ABSENT KEY IS A CRASH AND NOT A ZERO, which is the whole reason this is a
+ * function: `atoi` of a pointer nobody found is 0, and a 0 here is a REAL value every one of these fields must
+ * be able to say — `turns:0` is "the WFQ has never scheduled this search" and is precisely the reading this
+ * fixture exists to take. A default would make the row report the producer's silence as the producer's answer,
+ * which is the defect CLAUDE.md §Architecture names and which put seven live product bugs behind plausible
+ * data. Asked only of a PARKED entry: the fired shape carries `searched` in place of these, so the caller
+ * establishes the shape first (s_stage does, and the rows read it through s_stage's own ladder). */
+int s_num(const char *js, const char *sink, const char *src, const char *key) {
+    char k[64];
+    const char *e, *p;
+    size_t span;
+    int w = snprintf(k, sizeof k, ",\"%s\":", key);
+
+    CHECK(w > 0 && (size_t)w < sizeof k, "an @S numeric field's key did not fit its buffer");
+    /* CHECK and not DCHECK, for the reason solve.c states about its own two: `span` is written by the call and
+       both are read immediately below, so a DCHECK alone turns a dev-mode abort into a release walk over an
+       uninitialised length. */
+    e = s_record(js, sink, src, &span);
+    CHECK(e != NULL, "a numeric field was read from an @S record this document does not carry — the caller "
+                     "establishes the record exists before asking it anything");
+    for (p = e; p + (size_t)w <= e + span; p++)
+        if (!memcmp(p, k, (size_t)w)) return atoi(p + w);
+    /* THE RECORD IS NAMED, NOT ONLY THE KEY. This reader has one line and, since the middle rungs are read for
+       every derived search rather than for one of them, many callers — so a message naming only the field says
+       "some @S entry lost a count" and leaves the reader to open all of them. `witnessed` is emitted only where
+       the search holds a probe (solve.c reads `cand_probes`), so the FIRST way this fires is a caller asking it
+       of a single-context class or of a search no detection has opened, identified by exactly this pair. */
+    DFAILF("the parked @S entry %s <- %s carries no `%s` — solve.h declares the parked shape and every count in "
+           "it is emitted unconditionally for the classes that have it, so an absent one is either the "
+           "producer's shape having moved under this reader or this key being asked of a class that does not "
+           "emit it, and reading it as 0 would state a measurement the run never took", sink, src, key);
+    return 0;
+}
+
+
+int s_stage(const char *js, const char *sink, const char *src) {
+    static const char PARKED[] = ",\"search\":\"parked\",\"tried\":";
+    const char *e;
+
+    if (!s_entry(js, NULL, sink, src, 1, &e)) return S_UNSEEN;
+    e += strlen("\"sink\":\"\",\"source\":\"\"") + strlen(sink) + strlen(src);
+    if (!strncmp(e, ",\"poc\":", 7)) return S_FIRED;
+    DCHECK(!strncmp(e, PARKED, sizeof PARKED - 1),
+           "an @S entry is neither of the two shapes solve.h declares — it carries no `poc` and no parked "
+           "search, so the report has a third state this row would silently score as never having run");
+    if (s_num(js, sink, src, "escaped") > 0) return S_ESCAPED;
+    if (s_num(js, sink, src, "reached") > 0) return S_ARRIVED;
+    if (s_num(js, sink, src, "turns")   > 0) return S_RAN;
+    return atoi(e + sizeof PARKED - 1) > 0 ? S_SEEDED : S_SEEN;
+}
+
+
+
+/* A FIRE-VERIFIED PoC IS A FIELD OF ITS OWN RECORD, NEVER A SUBSTRING OF THE DOCUMENT — and reading it the
+ * other way made the fixture's ONE passing @S row a false green, in a run that had fired nothing at all.
+ *
+ * THE CONTRADICTION IS IN THE SMOKE LINE ITSELF AND NEEDS NO NEW MEASUREMENT: `s-url=1` stood beside
+ * `s-url-atsink=0`, and `s_stage` returns S_FIRED — which is >= S_ARRIVED — for exactly the records that carry
+ * a `poc`. So `s-url-atsink=0` says that record has none, while `s-url=1` said a URL breakout was fire-verified.
+ * Both rows were computed from the same bytes by the same function call, and they cannot both be true.
+ * WHAT SATISFIED THE OLD ROW was three loose `strstr`s over the WHOLE @S array — the class name, the source,
+ * and the payload text — and solve_json_array prints a parked search's OWN CANDIDATE LIST (`payloads`, which
+ * for SINK_URL is `javascript:W` and `javascript:W//`, its two written-down vectors). So a search that
+ * had never once arrived at its sink satisfied every conjunct out of its own to-do list. That is the exact
+ * defect CLAUDE.md §Architecture names: a plausible datum is indistinguishable from a measurement, and this
+ * one was worse than a 0 row because it was the only @S row reading green.
+ * The pattern below is the record shape solve.h declares, in order, with the PoC anchored to its own key — so
+ * a payload can only satisfy it from the `poc` of the (sink, source) record it belongs to. It is a PREFIX
+ * match on the payload because a class with several vectors may fire any of them, and prefixing is what lets
+ * the row name the vector without claiming which one. */
+/* A FIELD OF ONE @S RECORD, NEVER A SUBSTRING OF THE DOCUMENT — the rule s_poc states, applied to a field that
+ * is not the record's first. `sourceEncodes` and `sourceDelivers` sit at the TAIL of an entry, past a variable
+ * number of counts, so no single anchored pattern reaches them from the record's head; a loose `strstr` over the
+ * whole array reaches them from ANY record, which is exactly how the URL row came to be satisfied out of a
+ * different search's candidate list. The record's own bounds are what makes the answer a measurement: an entry
+ * runs from its `{"sink":` to the next one. */
+int s_field(const char *js, const char *sink, const char *src, const char *needle) {
+    const char *e, *p;
+    size_t nl = strlen(needle), span;
+
+    if (!(e = s_record(js, sink, src, &span))) return 0;
+    if (span < nl) return 0;
+    for (p = e; p + nl <= e + span; p++) if (!memcmp(p, needle, nl)) return 1;
+    return 0;
+}
+
+
+
+int s_poc(const char *js, const char *sink, const char *src, const char *poc) {
+    char pat[1024];
+    const char *key;
+    int k = snprintf(pat, sizeof pat, "\"sink\":\"%s\",\"source\":\"%s\",\"poc\":\"%s", sink, src, poc);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat,
+          "an @S PoC row's expected record did not fit its buffer — a truncated pattern matches a PREFIX of "
+          "the record, so the row would assert less than it names and report green for a payload it never saw");
+    return s_entry(js, NULL, sink, src, 1, &key) && !strncmp(key, pat, (size_t)k);
+}
+
+
+
+/* The highest @S stage any record for `sink` whose source begins with `prefix` reached, with that record's
+   source copied into `src` (empty where none matched). A delivery source carries a per-record id and a member
+   read a derivation after its root, neither of which a row can spell before the run. */
+int s_stage_prefix(const char *js, const char *sink, const char *prefix, char *src, size_t cap) {
+    const char *e = NULL, *key;
+    int best = S_UNSEEN;
+
+    *src = 0;
+    while (s_entry(js, e, sink, prefix, 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink), *q;
+        char one[1024];
+        int st;
+
+        /* The source as the document spells it, to its closing quote: a `\"` inside is part of it. */
+        for (q = b; *q && *q != '"'; q++)
+            if (*q == '\\' && q[1]) q++;
+        if (!*q) break;
+        CHECK((size_t)(q - b) < sizeof one, "an @S source under a stage prefix is longer than the walk's buffer");
+        {
+            memcpy(one, b, (size_t)(q - b));
+            one[q - b] = 0;
+            st = s_stage(js, sink, one);
+            if (st > best) { best = st; snprintf(src, cap, "%s", one); }
+        }
+        e = q;
+    }
+    return best;
+}
+
+
+
+/* THE PROBE ROWS, ONE FUNCTION PER FIXTURE DOCUMENT. Each computes its document's rows from `js` and
+   appends their table entries to probes_eval's table; documents whose rows share a computation share one.
+   They are separate functions, and kept out of line, because a single body holding every row's locals was
+   most of this translation unit's compile memory: clang's debug-variable passes run per function and grow
+   with its variables times its blocks. Each entry and the statements that compute it are unchanged. */
+void probes_append(Probe *tab, int *n, const Probe *rows, int k) {
+    /* THE TABLE FITS probes_report's Probe rows[PROBE_MAX]. Every function appends every one of its rows
+       on every call, so this fires on the first table that outgrows the cap, in dev and release alike. */
+    CHECK(*n + k <= PROBE_MAX,
+          "the probe table declares more rows than PROBE_MAX, which is the room probes_report's stack array "
+          "gives them — a run selecting them all would write past the end of that array. Raise PROBE_MAX");
+    memcpy(tab + *n, rows, (size_t)k * sizeof *rows);
+    *n += k;
+}
+
+
+
+/* The rows of the CSS parse twin document (fixture/cssparsetwin.h). css-parse-twin-armed: a flow was charged a
+   sheet parse unit as the parse table recorded it, another flow having run it (`_cssParseUnitsReplayed`).
+   css-parse-twin-equal: each arm reported on a record of its own, with the sheet's color resolved, and the two
+   durations (in tenths of a millisecond) are within one grid step of each other, so the arm that found the parse
+   held was charged what the arm that ran it was. */
+int tf_cpt_value(const EmittedRec *r, const char *pname, char *out, size_t cap) {
+    const char *v = param_values_in(r, pname), *b;
+    size_t m;
+
+    if (v == NULL || (v = param_value_next(v, &b, &m)) == NULL || m + 1 > cap) return 0;
+    memcpy(out, b, m);
+    out[m] = '\0';
+    return param_value_next(v, &b, &m) == NULL;   /* exactly one value */
+}
+
+
+
+/* The rows of the `actsheld` document (fixture/actsheld.h): a click reached a button's request, the final census
+   holds minted drives not yet dispatched (the armed control), and none of them holds a call frame, so an act's
+   arm costs what its fork costs until a pick reaches it. */
+long tf_json_long(const char *js, const char *key) {
+    const char *at = strstr(js, key);
+
+    return at ? strtol(at + strlen(key), NULL, 10) : -1;
+}
+
+
+long kdw_census(const char *js, const char *key) {
+    char pat[64];
+    const char *p;
+    int k = snprintf(pat, sizeof pat, "\"%s\":", key);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat, "a census key did not fit its pattern buffer");
+    p = strstr(js, pat);
+    return p ? strtol(p + k, NULL, 10) : -1;
+}
+
+
+
+/* The forks the result document's `_forkAt` census counts under predicate rows whose key holds `a` and, where
+   `b` is not NULL, `b` (`at_end`: whose key ends with `a`, b NULL); -1 when the document carries no census. A key
+   is the predicate's identity. */
+long tf_fork_walk(const char *js, const char *a, const char *b, int at_end) {
+    const char *p = strstr(js, "\"_forkAt\":{");
+    long sum = 0;
+
+    if (p == NULL) return -1;
+    p += strlen("\"_forkAt\":{");
+    while (*p == '"') {
+        const char *k = ++p, *e;
+        size_t kn;
+        int hit;
+
+        while (*p != '"') p += *p == '\\' ? 2 : 1;
+        kn = (size_t)(p - k);
+        hit = at_end ? kn >= strlen(a) && memcmp(k + kn - strlen(a), a, strlen(a)) == 0
+                     : kn >= strlen(a) && memmem(k, kn, a, strlen(a)) != NULL &&
+                           (b == NULL || memmem(k, kn, b, strlen(b)) != NULL);
+        DCHECK(p[1] == ':', "a `_forkAt` member is not a key and a count");
+        e = p + 2;
+        if (hit) sum += strtol(e, NULL, 10);
+        p = e + strspn(e, "-0123456789");
+        if (*p == ',') p++;
+    }
+    return sum;
+}
+
+
+
+/* How many steps took step unit `unit`, read off the result document's last `stepUnitRuns` object, or -1 where
+   the document has none. Other census objects are keyed by the same unit names, so the read stays inside it. */
+long tf_step_unit_runs(const char *js, const char *unit) {
+    static const char OBJ[] = "\"stepUnitRuns\":{";
+    char pat[96];
+    const char *p, *last = NULL, *end, *hit;
+    int k = snprintf(pat, sizeof pat, "\"%s\":", unit);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat, "a step unit's name did not fit its pattern buffer");
+    for (p = strstr(js, OBJ); p; p = strstr(p + 1, OBJ)) last = p;
+    if (last == NULL) return -1;
+    end = strchr(last, '}');
+    hit = strstr(last, pat);
+    return hit && end && hit < end ? strtol(hit + k, NULL, 10) : -1;
+}
+
+
+
+/* The source identity of the first @S record at `sink` whose source contains `root`, copied as the result
+   document spells it (JSON-escaped) into `out`, or 0 when no such record exists. A derived source's identity
+   is composed by solver/concolic.c, so a row names its root and reads the composition off the run. */
+int s_rooted_source(const char *js, const char *sink, const char *root, char *out, size_t cap) {
+    const char *e = NULL, *q, *key;
+
+    while (s_entry(js, e, sink, "", 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink);
+
+        e = key + 1;
+        for (q = b; *q && *q != '"'; q++)
+            if (*q == '\\' && q[1]) q++;
+        CHECK(*q == '"', "an @S record's source string is not terminated");
+        if (memmem(b, (size_t)(q - b), root, strlen(root))) {
+            CHECK((size_t)(q - b) < cap, "an @S record rooted where the row asks has a source longer than the row's "
+                                        "buffer — skipping it would read as NOT REACHED; size the buffer");
+            memcpy(out, b, (size_t)(q - b));
+            out[q - b] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+
+
+/* Whether the @S record at (`sink`, `src`) names `first` and, after it, `second`: the acts a reproduction must
+   perform in order, read by the handlers' own names because the record spells no step list of its own. */
+int s_names_in_order(const char *js, const char *sink, const char *src, const char *first,
+                            const char *second) {
+    size_t span;
+    const char *e = s_record(js, sink, src, &span), *a;
+
+    if (!e) return 0;
+    a = memmem(e, span, first, strlen(first));
+    return a && memmem(a + strlen(first), span - (size_t)(a + strlen(first) - e), second, strlen(second));
+}
+
+
+
+/* Whether some fired @S record of `sink` holds every one of `needles` and, where `first` is given, `first` and
+   after it `second`: the record the run composed, found by what its PoC states rather than by the identity the
+   search was keyed at, since a joined value is searched at whichever member owns its identity. */
+int s_fired_stating(const char *js, const char *sink, const char *const *needles, int nn, const char *first,
+                           const char *second) {
+    const char *at = NULL, *key;
+
+    while (s_entry(js, at, sink, "", 0, &key)) {
+        const char *b = key + strlen("\"sink\":\"\",\"source\":\"") + strlen(sink), *q, *a;
+        char one[1024];
+        size_t span;
+        int all = 1;
+
+        at = key + 1;
+        for (q = b; *q && *q != '"'; q++)
+            if (*q == '\\' && q[1]) q++;
+        CHECK(*q == '"' && (size_t)(q - b) < sizeof one, "an @S record's source is unterminated or too long");
+        memcpy(one, b, (size_t)(q - b));
+        one[q - b] = 0;
+        if (s_stage(js, sink, one) != S_FIRED) continue;
+        const char *e = s_record(js, sink, one, &span);
+        for (int i = 0; i < nn && all; i++) all = memmem(e, span, needles[i], strlen(needles[i])) != NULL;
+        if (all && first) {
+            a = memmem(e, span, first, strlen(first));
+            all = a && memmem(a + strlen(first), span - (size_t)(a + strlen(first) - e), second, strlen(second));
+        }
+        if (all) return 1;
+    }
+    return 0;
+}
+
+
+
+/* How the records of the one address beginning `prefix` state `attackerRooted`: `*seen` is the record count,
+   `*marked` how many carry the mark, `*plain` how many state `false`. */
+void rq_marks(const char *js, const char *prefix, int *seen, int *marked, int *plain) {
+    EmittedRec r[EMITTED_REC_MAX];
+    static const char mk[] = "\"attackerRooted\":{", pl[] = "\"attackerRooted\":false";
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i;
+
+    *seen = n; *marked = 0; *plain = 0;
+    for (i = 0; i < n; i++) {
+        *marked += memmem(r[i].b, r[i].n, mk, sizeof mk - 1) != NULL;
+        *plain += memmem(r[i].b, r[i].n, pl, sizeof pl - 1) != NULL;
+    }
+}
+
+
+
+/* Whether some record of the address beginning `prefix` carries `piece` inside its mark. */
+int rq_mark_has(const char *js, const char *prefix, const char *piece) {
+    static const char mk[] = "\"attackerRooted\":{";
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i;
+
+    for (i = 0; i < n; i++) {
+        const char *m = memmem(r[i].b, r[i].n, mk, sizeof mk - 1), *end;
+
+        if (!m) continue;
+        end = memmem(m, (size_t)(r[i].b + r[i].n - m), "\"victimAct\":", 12);
+        if (end && memmem(m, (size_t)(end - m), piece, strlen(piece))) return 1;
+    }
+    return 0;
+}
+
+
+
+/* Whether some record of the address beginning `prefix` is marked with `victimAct` as `want` states it. */
+int rq_victim_act(const char *js, const char *prefix, int want) {
+    EmittedRec r[EMITTED_REC_MAX];
+    static const char yes[] = "\"victimAct\":true}", no[] = "\"victimAct\":false}";
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i;
+
+    for (i = 0; i < n; i++)
+        if (memmem(r[i].b, r[i].n, want ? yes : no, want ? sizeof yes - 1 : sizeof no - 1)) return 1;
+    return 0;
+}
+
+
+
+/* Whether some record of the address beginning `prefix` holds a witness whose own object carries `with` and,
+   where `also` is not NULL, `also`: one sighting's statement, so two sightings' facts never combine. */
+int sq_witness_has(const char *js, const char *prefix, const char *with, const char *also) {
+    static const char W[] = "{\"verification\":";
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i;
+
+    for (i = 0; i < n; i++) {
+        const char *end = r[i].b + r[i].n, *w = memmem(r[i].b, r[i].n, W, sizeof W - 1);
+        while (w) {
+            const char *next = memmem(w + 1, (size_t)(end - w - 1), W, sizeof W - 1), *stop = next ? next : end;
+            size_t len = (size_t)(stop - w);
+            if (memmem(w, len, with, strlen(with)) && (!also || memmem(w, len, also, strlen(also)))) return 1;
+            w = next;
+        }
+    }
+    return 0;
+}
+
+
+
+/* Whether some record of the address beginning `prefix` holds every one of `needles` (NULL-terminated), a needle
+   written `!x` holding where `x` is absent from that record. */
+int rr_has(const char *js, const char *prefix, const char *const *needles) {
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i, k;
+
+    for (i = 0; i < n; i++) {
+        for (k = 0; needles[k]; k++) {
+            int neg = needles[k][0] == '!';
+            const char *x = needles[k] + neg;
+            if ((memmem(r[i].b, r[i].n, x, strlen(x)) == NULL) != neg) break;
+        }
+        if (!needles[k]) return 1;
+    }
+    return 0;
+}
+
+
+
+/* `why` followed by what the first record of `prefix` states from its mark through its assumptions, into `buf`, so
+   a red row says what the record does say. */
+const char *rr_why(const char *js, const char *prefix, const char *why, char *buf, size_t cap) {
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX);
+    const char *a = n ? memmem(r[0].b, r[0].n, "\"attackerRooted\"", 16) : NULL;
+    const char *z = a ? memmem(a, (size_t)(r[0].b + r[0].n - a), "\"params\"", 8) : NULL;
+
+    snprintf(buf, cap, "%s; the record states %.*s", why, a && z ? (int)(z - a) : 9, a && z ? a : "no record");
+    return buf;
+}
+
+
+
+/* Whether some witness of the record at `url` names `with` and not `without`: one world's assumptions, read
+   inside that witness's own object, so two worlds' facts never combine into one answer. */
+int cl_witness_without(const char *js, const char *url, const char *with, const char *without)
+{
+    static const char W[] = "{\"verification\":";
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+
+    for (i = 0; i < n; i++) {
+        const char *end = r[i].b + r[i].n, *w = memmem(r[i].b, r[i].n, W, sizeof W - 1);
+        while (w) {
+            const char *next = memmem(w + 1, (size_t)(end - w - 1), W, sizeof W - 1), *stop = next ? next : end;
+            size_t len = (size_t)(stop - w);
+            if (memmem(w, len, with, strlen(with)) && !memmem(w, len, without, strlen(without))) return 1;
+            w = next;
+        }
+    }
+    return 0;
+}
+
+
+
+/* A census count of the result document, or -1 where the document states none. */
+long sr_census(const char *js, const char *key) {
+    char pat[64];
+    const char *p;
+    int k = snprintf(pat, sizeof pat, "\"%s\":", key);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat, "a census key did not fit its pattern buffer");
+    p = strstr(js, pat);
+    return p ? strtol(p + k, NULL, 10) : -1;
+}
+
+
+
+/* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
+   (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
+   attack ends at the first `}]}` after the key. */
+int rf_record_has(const char *js, const char *marker, int in_attack, const char *needle) {
+    char key[64];
+    const char *at, *attack, *end, *from, *to;
+
+    snprintf(key, sizeof key, "{\"marker\":\"%s\"", marker);
+    if (!(at = strstr(js, key)) || !(attack = strstr(at, "\"attack\":[")) || !(end = strstr(attack, "}]}")))
+        return -1;
+    from = in_attack ? attack : at;
+    to = in_attack ? end : attack;
+    return memmem(from, (size_t)(to - from), needle, strlen(needle)) != NULL;
+}
+
+
+
+/* How many of `url`'s `pname` values list one `-`-separated key twice: a value is one world's accumulator, and
+   §14.7.5.9 returns a name at most once per enumeration. *nvals receives the number of values read. */
+int param_values_repeating(const char *js, const char *url, const char *pname, int *nvals) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t n;
+    int cnt, i, reps = 0;
+
+    *nvals = 0;
+    cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &n)) != NULL; ) {
+            const char *t[64];
+            size_t tl[64];
+            int nt = 0, dup = 0, x, y;
+            size_t at = 0;
+
+            (*nvals)++;
+            while (at <= n && nt < 64) {
+                size_t e = at;
+
+                while (e < n && b[e] != '-') e++;
+                t[nt] = b + at; tl[nt] = e - at; nt++;
+                at = e + 1;
+            }
+            DCHECK(at > n, "a probed accumulator held more than 64 keys, past what this check splits");
+            for (x = 0; x < nt && !dup; x++)
+                for (y = x + 1; y < nt && !dup; y++)
+                    dup = tl[x] == tl[y] && memcmp(t[x], t[y], tl[x]) == 0;
+            reps += dup;
+        }
+    return reps;
+}
+
+
+
+/* How many of `url`'s `pname` values are none of the `n` strings in `allowed`; *nvals receives the number read. */
+int param_values_outside(const char *js, const char *url, const char *pname, const char *const *allowed,
+                                int n, int *nvals) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t len;
+    int cnt, i, k, out = 0;
+
+    *nvals = 0;
+    cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+    for (i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &len)) != NULL; ) {
+            int hit = 0;
+
+            (*nvals)++;
+            for (k = 0; k < n && !hit; k++)
+                hit = strlen(allowed[k]) == len && memcmp(allowed[k], b, len) == 0;
+            out += !hit;
+        }
+    return out;
+}
+
+
+
+/* The row of a key-order document (fixture/cowkeyorder.h) reporting at `url`, both static strings: each world
+   reads each shared object's keys in the order its own writes created them, whichever world the scheduler ran in
+   between. */
+void cowkeyorder_rows(const char *js, Probe *tab, int *n, const char *url, const char *name) {
+    static const char *const pn[3] = { "o", "q", "r" };
+    static const char *const ok[3][2] = { { "a-b", "b" }, { "x", "x-y-z" }, { "a-b", "b-c-a" } };
+    const char *why = NULL;
+    int tt = 1, i, nv, outside = 0;
+    Probe rows[1];
+
+    for (i = 0; i < 3; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
+    fold_row(&tt, &why, param_value_is(js, url, "o", "a-b") && param_value_is(js, url, "o", "b"),
+             "NOT REACHED: the two worlds did not both read o");
+    fold_row(&tt, &why, outside == 0, "a world read a shared object's keys in an order its own writes did not make");
+    rows[0] = (Probe){ name, tt, url, SESS_EXPLORE, why };
+    probes_append(tab, n, rows, 1);
+}
+
+
+
+/* The rows of a keyed-capture document (fixture/domundo.h) reporting at `url`, named from `names`, all static:
+   each world reads its own values of the state both arms share, and the observed arm's 5000 writes to each shared
+   key took one entry while its writes to its own element took none. */
+void domundo_rows(const char *js, Probe *tab, int *n, const char *url, const char *const names[3]) {
+    static const char *const pn[6] = { "a", "t", "l", "d", "m", "n" };
+    static const char *const ok[6][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
+                                          { "none", "u4999" }, { "m0", "null" }, { "null", "m0" } };
+    const int reached = param_value_is(js, url, "a", "t0") && param_value_is(js, url, "a", "v4999");
+    const char *iso_why = NULL, *held_why = NULL, *own_why = NULL;
+    int iso_tt = 1, held_tt = 1, own_tt = 1, i, nv, outside = 0;
+
+    for (i = 0; i < 6; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
+    fold_row(&iso_tt, &iso_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&iso_tt, &iso_why, outside == 0, "a world read a shared value its own writes did not leave");
+    fold_row(&held_tt, &held_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&held_tt, &held_why, tf_census_row(js, "_swap", "domAttrHeld") >= 2 * 5000 - 2,
+             "`_swap.domAttrHeld` is under the arm's repeat writes to `title` and `lang`: a write to an "
+             "attribute the head already holds pushed another entry");
+    fold_row(&held_tt, &held_why, tf_census_row(js, "_swap", "domTextHeld") >= 5000 - 1,
+             "`_swap.domTextHeld` is under the arm's repeat writes to the text node: a write to text the head "
+             "already holds pushed another entry");
+    fold_row(&own_tt, &own_why, reached, "NOT REACHED: the two worlds did not both read `a`");
+    fold_row(&own_tt, &own_why, tf_census_row(js, "_swap", "domAttrOwn") >= 5000,
+             "`_swap.domAttrOwn` is under the arm's writes to the element it created: a write to the flow's own "
+             "element pushed an entry");
+    fold_row(&own_tt, &own_why, tf_census_row(js, "_swap", "domAttrNodeOwn") >= 5000 - 1,
+             "`_swap.domAttrNodeOwn` is under the arm's removals of a `lang` it had set: the detach of an "
+             "attribute the flow created pushed an entry");
+    const Probe rows[] = {
+        { names[0], iso_tt, url, SESS_EXPLORE, iso_why },
+        { names[1], held_tt, url, SESS_EXPLORE, held_why },
+        { names[2], own_tt, url, SESS_EXPLORE, own_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+
+
+/* The row `key` of the result document's census object `census` (`_heap`, `_cold`), or -2 when the document
+   carries none. */
+long tf_census_row(const char *js, const char *census, const char *key) {
+    const char *h, *p;
+    char k[64];
+
+    snprintf(k, sizeof k, "\"%s\":{", census);
+    h = strstr(js, k);
+    if (h == NULL) return -2;
+    snprintf(k, sizeof k, "\"%s\":", key);
+    p = strstr(h, k);
+    return p != NULL ? strtol(p + strlen(k), NULL, 10) : -2;
+}
+
+
+
+/* Whether some fired @S record of `sink` (one carrying a `poc`) holds every one of `needles`, read within that
+   record's own object. */
+int s_fired_with(const char *js, const char *sink, const char *const *needles, int n)
+{
+    const char *at, *key = NULL;
+
+    while ((at = s_entry(js, key ? key + 1 : NULL, sink, "", 0, &key))) {
+        size_t len = (size_t)(emitted_rec_end(key, "@S sink", ",\"securityRefires\":") - at) + 1;
+        int all = memmem(at, len, "\"poc\":", 6) != NULL;
+
+        for (int i = 0; i < n && all; i++) all = memmem(at, len, needles[i], strlen(needles[i])) != NULL;
+        if (all) return 1;
+    }
+    return 0;
+}

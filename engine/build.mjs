@@ -281,7 +281,7 @@ function refuseStraySources(roots) {
    number belonging to a revision under ANY verb, so there is no mode of this script for which the answer is
    allowed to differ. The roots are spelled here rather than derived because the walkers spell them too; the
    retirement condition at `refuseStraySources` is about exactly that duplication. */
-refuseStraySources([join(HOST, "solver"), join(HOST, "browser"), join(LEXBOR_SRC, "lexbor")]);
+refuseStraySources([join(HOST, "solver"), join(HOST, "browser"), join(HOST, "fixture"), join(LEXBOR_SRC, "lexbor")]);
 
 
 // The solver core and the browser half are both in the program, and both entries are built: link() emits
@@ -306,6 +306,9 @@ const SOLVER = (f) => join(HOST, "solver", f);     // the Time-Travel Solver (th
    programs: MIME Sniffing §7, the CORB gate and the renderer registry are the trusted zone's (host/), since
    none is what a flow needs mid-execution and the registry arbitrates between renderers of different origins. */
 const ENTRY_SMOKE = join(HOST, "test_forced.c");
+/* The smoke entry's own units: the rows' shared half and each document's rows (fixture/<doc>.c), which register
+   themselves with test_forced.c's table, so they link into the smoke program and never into the ABI program. */
+const SMOKE_UNITS = [join(HOST, "test_forced_rows.c"), ...walkC(join(HOST, "fixture"))];
 const ENTRY_ABI   = join(HOST, "main.c");
 /* The native program's engine process for the native host (`--type=engine`); it compiles to nothing in WASM. */
 const ENTRY_ENGINE_PROCESS = join(HOST, "engine_process.c");
@@ -352,7 +355,7 @@ const STAMP_CONE = ["engine/host", "engine/qjs", "engine/lexbor"];
    analysed twice. The `new Set` earned itself when core/mime/mime_type.c was in two programs and one
    file; it stays because the property it guarantees is about this list and not about how many programs
    happen to exist. */
-const sources = [...new Set(SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI, ENTRY_ENGINE_PROCESS]))];
+const sources = [...new Set(SHARED_SOURCES.concat([ENTRY_SMOKE, ...SMOKE_UNITS, ENTRY_ABI, ENTRY_ENGINE_PROCESS]))];
 
 /* WHAT THE PROGRAM IS, asked rather than copied: a consumer that kept its own copy of this list would drift
    from what compiles, and a checker that covers a fraction of the program is believed when it reads zero. */
@@ -754,7 +757,7 @@ function recordedDeps(tc, src) {
 }
 
 /* Both entries are compiled every time, because both are LINKED every time. */
-const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI, ENTRY_ENGINE_PROCESS]);
+const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ...SMOKE_UNITS, ENTRY_ABI, ENTRY_ENGINE_PROCESS]);
 /* The reach program (`node engine/build.mjs native reach`): SanitizerCoverage's per-function entry flag with
    its PC table, whose runtime is the recorder. `func` places a flag at each function that survives inlining;
    engine/reach_table.mjs credits an inlined function to the functions DWARF says it was inlined into. */
@@ -1935,7 +1938,7 @@ function link(what, entryObjs, ldflags, out, hostContract = false) {
   return { label: what + " link", verdict: "PASS", code: 0, kind: null };
 }
 unstampArtifact(SMOKE_JS);
-const SMOKE_LINK = link("smoke", [mustObj(OBJ_OF, ENTRY_SMOKE), mustObj(OBJ_OF, ENTRY_ABI)], LDFLAGS_SMOKE,
+const SMOKE_LINK = link("smoke", [ENTRY_SMOKE, ...SMOKE_UNITS, ENTRY_ABI].map((src) => mustObj(OBJ_OF, src)), LDFLAGS_SMOKE,
                          SMOKE_JS);
 /* The smoke program states the revision it was built from, as the production artifact does, so the stage runner
    can tell this tree's smoke from one a previous build left. */
