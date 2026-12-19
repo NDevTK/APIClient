@@ -110,6 +110,7 @@
 #include "browser/core/timing/thread_work.h"   /* the charge a document load's fills retire, which qjs_load meters */
 #include "solver/world.h"
 #include "solver/result.h"
+#include "solver/observed_world.h"   /* the person's world's facts for the oracle */
 #include "solver/cold.h"
 #include "solver/solve.h"
 /* The entries below are declared in qjs_abi.h and defined here, so the compiler checks the two against each
@@ -830,6 +831,9 @@ static void qjs_init_install(QjsPendingDocument *p)
         document_set_encoding(g_ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
+        /* The person's world states its top-level traversable's document, which the oracle's Chrome half observes,
+           before any timeline builds its tree (solver/observed_world.h). */
+        if (g_observed_world && window_proxy_is_top_level(root_proxy)) observed_world_begin(lxb_dom_interface_document(g_dom));
         {
             /* HTML §7.5's parser, created over the Document that now has its realm, encoding and navigable: its
                scripts run at their end tags and its inserts run their insertion steps. The open is the baseline's;
@@ -2311,6 +2315,7 @@ QJS_EXPORT void qjs_teardown(void)
     g_begun = 0;
     g_done = 0;
     g_observed_world = 0;
+    observed_world_end();
     navigable_set_popup_blocker(true);
 #if defined(__EMSCRIPTEN__)
     spill_js_suspend_leave();

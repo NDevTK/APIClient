@@ -32,6 +32,7 @@
 #include "core/html/html_link.h"
 #include "core/svg/svg_uri_reference.h"
 #include "core/timing/thread_work.h"
+#include "solver/observed_world.h"
 
 void node_insert_start(JSStepHdr *hdr, NodeInsertState *s, lxb_dom_node_t *node, lxb_dom_node_t *parent,
                        lxb_dom_node_t *child, bool suppress_observers, int base, int after)
@@ -266,9 +267,13 @@ int node_insert_run(JSContext *ctx, JSStepHdr *hdr, NodeInsertState *s, int base
         if (!s->suppress_observers) {                                           /* STEP 8 */
             if (!s->frag)
                 mutation_observer_insertion_record(ctx, s->node, s->parent, s->prev, s->child);
-            else if (s->observed)
-                mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, s->parent, NULL, NULL, NULL, 0,
-                                               s->nodes_js, JS_UNDEFINED, s->prev, s->child);
+            else {
+                observed_world_mutation(MR_TYPE_CHILD_LIST, s->parent, NULL, (const lxb_dom_node_t *const *)s->nodes,
+                                        s->count, NULL, 0);
+                if (s->observed)
+                    mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, s->parent, NULL, NULL, NULL, 0,
+                                                   s->nodes_js, JS_UNDEFINED, s->prev, s->child);
+            }
         }
         hdr->stage = base + NODE_INSERT_PHASE_CHANGED;
         return JS_STEP_YIELD;

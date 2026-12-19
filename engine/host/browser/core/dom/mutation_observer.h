@@ -23,11 +23,13 @@ void mutation_observer_free(JSRuntime *rt);
  * `added`/`removed` are BORROWED arrays of node wrappers, or JS_UNDEFINED for the spec's « » — one record is
  * built per interested observer, each with its own copy, because §4.3.3 declares the two NodeLists
  * [SameObject] and two records sharing one list would answer `a.addedNodes === b.addedNodes` true.
- * `prev`/`next` may be NULL. */
-void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *target,
-                                    const char *name, const char *ns, const char *old, size_t old_len,
-                                    JSValueConst added, JSValueConst removed,
-                                    lxb_dom_node_t *prev, lxb_dom_node_t *next);
+ * `prev`/`next` may be NULL. A record for a node of the person's top-level document was first handed to the
+ * observed world's log (solver/observed_world.h) by the queueing site, whose file and line the macro passes. */
+#define mutation_observer_queue_record(...) mutation_observer_queue_record_at(__FILE__, __LINE__, __VA_ARGS__)
+void mutation_observer_queue_record_at(const char *file, int line, JSContext *ctx, int type, lxb_dom_node_t *target,
+                                       const char *name, const char *ns, const char *old, size_t old_len,
+                                       JSValueConst added, JSValueConst removed,
+                                       lxb_dom_node_t *prev, lxb_dom_node_t *next);
 
 /* §4.2.3's REMOVE step 15 — "for each inclusive ancestor of parent, and then for each registered of that
    node's registered observer list, if registered's options["subtree"] is true, append a new TRANSIENT

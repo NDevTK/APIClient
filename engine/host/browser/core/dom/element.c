@@ -106,6 +106,7 @@ static const IdlArgType ADJ_HTML[2] = { IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE }
 #include "core/dom/document.h"
 #include "core/dom/render_blocking.h"
 #include "core/frame/view_state.h"
+#include "solver/observed_world.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -3134,6 +3135,7 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
        THE OLD VALUE IS THE ONE THE CHOKEPOINT CARRIED ACROSS THE WRITE. This hook fires AFTER the write —
        §9.4.6 stores the value and then handles the change — so the element no longer has it, and reading it
        back off the element would report the NEW value as the old one for every mutation record. */
+    observed_world_mutation(MR_TYPE_ATTRIBUTES, lxb_dom_interface_node(el), local, NULL, 0, NULL, 0);
     mutation_observer_queue_record(rctx, MR_TYPE_ATTRIBUTES, lxb_dom_interface_node(el), local, ns,
                                    old_val, old_len, JS_UNDEFINED, JS_UNDEFINED, NULL, NULL);
     custom_elements_attribute_changed(rctx, el, ns, local, old_val, old_len, val, val_len);

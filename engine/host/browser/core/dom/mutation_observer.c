@@ -47,6 +47,7 @@
 #include "core/dom/mutation_observer.h"
 #include "core/dom/slot.h"
 #include "core/events/report_exception.h"
+#include "solver/observed_world.h"
 
 /* ---- the shapes ------------------------------------------------------------------------------------------
  *
@@ -450,10 +451,10 @@ static bool mo_filter_rejects(JSContext *ctx, JSValueConst options, const char *
     return !found;
 }
 
-void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *target,
-                                    const char *name, const char *ns, const char *old, size_t old_len,
-                                    JSValueConst added, JSValueConst removed,
-                                    lxb_dom_node_t *prev, lxb_dom_node_t *next)
+void mutation_observer_queue_record_at(const char *file, int line, JSContext *ctx, int type, lxb_dom_node_t *target,
+                                       const char *name, const char *ns, const char *old, size_t old_len,
+                                       JSValueConst added, JSValueConst removed,
+                                       lxb_dom_node_t *prev, lxb_dom_node_t *next)
 {
     /* THE RECORD BELONGS TO THE TARGET'S DOCUMENT'S REALM, for the same reason §4.13.3's reaction does: the
        prototype a MutationRecord wears is that realm's, so building it in whichever realm happened to perform
@@ -464,6 +465,7 @@ void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *ta
     uint32_t k, count;
 
     DCHECK(target != NULL, "§4.3.2 was entered with no target");
+    observed_world_check_noted(type, target, file, line);
     if (!mutation_observer_observed(target)) return;
     DCHECK(rctx != NULL, "a node in a document no realm was installed for was mutated — §4.3.2 builds the "
                          "record in that document's realm, so build its realm");
@@ -629,6 +631,7 @@ void mutation_observer_removal_record(JSContext *ctx, lxb_dom_node_t *node, lxb_
 
     DCHECK(node != NULL && parent != NULL && node->parent == NULL,
            "§4.2.3 remove step 16 was reached for no node, no parent, or a node still attached");
+    observed_world_mutation(MR_TYPE_CHILD_LIST, parent, NULL, NULL, 0, (const lxb_dom_node_t *const[]){ node }, 1);
     if (!mutation_observer_observed(parent)) return;
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
@@ -647,6 +650,7 @@ void mutation_observer_insertion_record(JSContext *ctx, lxb_dom_node_t *node, lx
 
     DCHECK(node != NULL && parent != NULL && node->parent == parent,
            "§4.2.3 insert step 8 was reached for no node, no parent, or a node that is not parent's child");
+    observed_world_mutation(MR_TYPE_CHILD_LIST, parent, NULL, (const lxb_dom_node_t *const[]){ node }, 1, NULL, 0);
     if (!mutation_observer_observed(parent)) return;
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
@@ -667,7 +671,13 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
     DCHECK(node && old_parent && new_parent,
            "§4.2.3's move queued its records without one of the three nodes they are about — steps 25 and 26 "
            "name oldParent, newParent and node, and step 8 asserts oldParent is non-null");
-    if (!mutation_observer_observed(old_parent) && !mutation_observer_observed(new_parent)) return;
+    if (!mutation_observer_observed(old_parent) && !mutation_observer_observed(new_parent)) {
+        observed_world_mutation(MR_TYPE_CHILD_LIST, old_parent, NULL, NULL, 0,
+                                (const lxb_dom_node_t *const[]){ node }, 1);
+        observed_world_mutation(MR_TYPE_CHILD_LIST, new_parent, NULL, (const lxb_dom_node_t *const[]){ node }, 1,
+                                NULL, 0);
+        return;
+    }
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     one = JS_NewArray(ctx);
@@ -676,12 +686,14 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
     /* STEP 25 — "queue a tree mutation record for oldParent with « », « node », oldPreviousSibling, and
        oldNextSibling". The siblings are the ones step 11-12 bound BEFORE the detach, so they arrive as
        arguments rather than being read back off a node that has since been re-parented. */
+    observed_world_mutation(MR_TYPE_CHILD_LIST, old_parent, NULL, NULL, 0, (const lxb_dom_node_t *const[]){ node }, 1);
     mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, old_parent, NULL, NULL, NULL, 0,
                                    JS_UNDEFINED, one, old_prev, old_next);
     /* STEP 26 — "queue a tree mutation record for newParent with « node », « », newPreviousSibling, and
        child". `child` is the member's own reference child and not `node`'s current next sibling: they are the
        same node here, but the standard names the argument, and a re-derivation would answer differently the
        moment `child` is null (an append, whose nextSibling is null either way) or the tree moves under it. */
+    observed_world_mutation(MR_TYPE_CHILD_LIST, new_parent, NULL, (const lxb_dom_node_t *const[]){ node }, 1, NULL, 0);
     mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, new_parent, NULL, NULL, NULL, 0,
                                    one, JS_UNDEFINED, new_prev, child);
     JS_FreeValue(ctx, one);
@@ -690,6 +702,7 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
 void mutation_observer_character_data(JSContext *ctx, lxb_dom_node_t *node, const char *old, size_t old_len)
 {
     if (!node) return;
+    observed_world_mutation(MR_TYPE_CHARACTER_DATA, node, NULL, NULL, 0, NULL, 0);
     mutation_observer_queue_record(ctx, MR_TYPE_CHARACTER_DATA, node, NULL, NULL, old, old_len,
                                    JS_UNDEFINED, JS_UNDEFINED, NULL, NULL);
 }

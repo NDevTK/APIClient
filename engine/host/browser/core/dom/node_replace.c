@@ -10,6 +10,7 @@
 #include "core/dom/mutation_observer.h"
 #include "core/dom/mutation_record.h"
 #include "core/dom/node.h"
+#include "solver/observed_world.h"
 
 /* Parent's node document: a Document is its own. */
 static lxb_dom_document_t *node_replace_document(lxb_dom_node_t *parent)
@@ -92,7 +93,16 @@ int node_replace_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceState *s, int ba
         node_insert_keep_nodes(&s->in);
         return JS_STEP_YIELD;
 
-    case NODE_REPLACE_PHASE_RECORD:                                            /* STEP 10 */
+    case NODE_REPLACE_PHASE_RECORD: {                                          /* STEP 10 */
+        /* The record's nodes: a fragment's children, linked between previousSibling and referenceChild, or node,
+           which may itself be previousSibling. Step 7 removed child unless child is node, which step 6's adopt took
+           out and steps 8-9 put back. */
+        const lxb_dom_node_t *logged[OBSERVED_WORLD_RECORD_NODES] = { s->node };
+        size_t n_logged = node_is_document_fragment(s->node) ? observed_world_between(s->parent, s->prev, s->ref, logged)
+                                                             : 1;
+
+        observed_world_mutation(MR_TYPE_CHILD_LIST, s->parent, NULL, logged, n_logged,
+                                (const lxb_dom_node_t *const[]){ s->child }, s->child != s->node);
         if (s->observed) {
             JSValue added = node_replace_added(ctx, &s->in, s->node);
 
@@ -104,6 +114,7 @@ int node_replace_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceState *s, int ba
         s->removed = JS_UNDEFINED;
         hdr->stage = s->after;
         return JS_STEP_YIELD;
+    }
 
     default:
         DFAILF("§4.2.3 replace was resumed at phase %d, outside the block its caller declared for it", phase);
@@ -153,6 +164,8 @@ int node_replace_all_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s,
         lxb_dom_node_t *c = s->parent->first_child;
 
         if (c) {                                                               /* STEPS 1 and 5 */
+            if (s->logged_n < OBSERVED_WORLD_RECORD_NODES) s->logged[s->logged_n] = c;
+            s->logged_n++;
             if (s->observed) {
                 if (JS_IsUndefined(s->removed)) {
                     s->removed = JS_NewArray(ctx);
@@ -178,7 +191,12 @@ int node_replace_all_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s,
         /* Steps 2-4's addedNodes are the fragment's children as insert took them, which step 5 cannot change:
            parent is not node, since validity refuses a node into its own inclusive descendant. */
         JSValue added = s->node && s->observed ? node_replace_added(ctx, &s->in, s->node) : JS_UNDEFINED;
+        const lxb_dom_node_t *logged_added[OBSERVED_WORLD_RECORD_NODES];
+        size_t n_logged_added = s->node ? observed_world_between(s->parent, NULL, NULL, logged_added) : 0;
 
+        if (n_logged_added || s->logged_n)
+            observed_world_mutation(MR_TYPE_CHILD_LIST, s->parent, NULL, logged_added, n_logged_added, s->logged,
+                                    s->logged_n);
         if (JS_IsObject(added) || s->nremoved)                                 /* STEP 7 */
             mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, s->parent, NULL, NULL, NULL, 0, added,
                                            s->removed, NULL, NULL);

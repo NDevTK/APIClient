@@ -101,6 +101,7 @@
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
+#include "solver/observed_world.h"   /* the person's timeline read back as it leaves the thread */
 #include "solver/stretch_census.h"  /* the work between two suspend-point offers, by the pass that retired it */
 #include "solver/static_guard.h"    /* the browser statics are read-only while a step is open */
 #include <math.h>
@@ -16172,6 +16173,9 @@ long engine_sched_events(void) {
 }
 
 static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot its solver state, restore baseline */
+    /* The person's one timeline leaving the thread with its deltas applied, so the last switch-out or finish reads
+       its last moment (solver/observed_world.h); a solving instance stated no document and reads nothing. */
+    observed_world_read_back("switch-out");
     DCHECKF(JS_HandOffHeld(JS_GetRuntime(ctx)) == NULL,
             "a flow was switched out holding %s — those slots are realm and runtime C state no COW delta captures, "
             "so the next flow would drain this one's", JS_HandOffHeld(JS_GetRuntime(ctx)));
@@ -16324,6 +16328,7 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
        whose head and base chain come back onto the flow so the release frees the live buffers rather than stale
        pointers the run may have realloc'd away from. */
     engine_entry_paths(ctx, f);   /* while its constraint is installed */
+    observed_world_read_back("finish");   /* as at a switch-out, before the deltas go */
     decide_leave(ctx);
     cow_unapply(ctx, (CowDelta *)f->delta); cow_set_current(NULL);
     dom_unapply();

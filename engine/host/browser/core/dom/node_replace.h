@@ -19,6 +19,7 @@
 #include "core/dom/node_insert.h"
 #include "core/dom/node_adopt.h"
 #include "core/dom/node_remove.h"
+#include "solver/observed_world.h"   /* OBSERVED_WORLD_RECORD_NODES */
 
 #define NODE_REPLACE_ALGO_STAGES(X, P, W) \
     NODE_REMOVE_ALGO_STAGES(X, P##_RM, W " → DOM §4.2.3 replace step 6 (DOM §4.5 adopt step 2), or step 7.2 " \
@@ -68,6 +69,9 @@ typedef struct NodeReplaceAllState {
     NodeInsertState in;
     JSValue removed;                /* step 1's removedNodes as wrappers while an observer exists; owned */
     uint32_t nremoved;
+    /* step 1's removedNodes for the observed world's log (solver/observed_world.h): the first named, all counted */
+    const lxb_dom_node_t *logged[OBSERVED_WORLD_RECORD_NODES];
+    uint32_t logged_n;
     int after;
     uint8_t observed;
 } NodeReplaceAllState;
