@@ -820,6 +820,17 @@ static char *registry_key(JSContext *ctx, JSValueConst v)
    the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`, `xo@`, `pl@`), so this file keeps no list of
    classes. NULL where the engine has no creation name: a class with no site composer, a session that mints no
    ordinals, and a value made at host time. */
+/* Whether `s` spells a creation name: one or more printable ASCII bytes other than space, which every spelling
+   above is (a class tag, hex, `#`, decimal, `@`, `%`). An identity's fields are length-prefixed bytes the
+   host reads back as UTF-8, so a name that is not this was never composed by a speller. */
+static bool creation_name_spelled(const char *s)
+{
+    if (!*s) return false;
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x21 || (unsigned char)*s > 0x7e) return false;
+    return true;
+}
+
 static char *creation_name(JSContext *ctx, JSValueConst v)
 {
     char buf[JS_CREATION_NAME_MAX];
@@ -829,13 +840,18 @@ static char *creation_name(JSContext *ctx, JSValueConst v)
     /* A platform object the host names (an element by its creation, a realm's singleton by its slot) takes that
        name over its wrapper's creation, which a collected and remade wrapper does not keep; the spellings (`el@`,
        `parse#`, `%document%`) share no prefix with the engine's. */
-    if (r) return r;
+    if (r) {
+        DCHECKF(creation_name_spelled(r), "a platform object's name `%s` is not a creation name's spelling", r);
+        return r;
+    }
     n = JS_CreationName(ctx, v, buf, sizeof buf);
+    if (n < 0) return NULL;   /* no creation name: JS_CreationName wrote nothing into `buf` */
     DCHECK(n < (int)sizeof buf,
            "a creation name did not fit the buffer quickjs.h's own bound sizes for it — the two are tied by "
            "an assert at the composition there, so this fires only if that bound was widened past this "
            "buffer, and a TRUNCATED name is two page-created values under one constraint key and one "
            "property atom");
+    DCHECK(creation_name_spelled(buf), "JS_CreationName answered a length over a buffer that holds no name");
     r = reclaim_strdup(buf);
     CHECK(r, "concolic: OOM copying a creation name");
     return r;
