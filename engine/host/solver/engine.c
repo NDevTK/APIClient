@@ -4037,8 +4037,9 @@ static void flow_marks_token(const Flow *f, char *buf, size_t cap)
    emits only at or after the branch that minted it (world.h's WORLD_AT_NONE). */
 static void flow_world_vector(const Flow *f, char *dst, size_t cap)
 {
-    DCHECKF(world_branch_at(f->world) == WORLD_AT_NONE || engine_reply_clock(f) >= world_branch_at(f->world),
-            "a flow emitted a record at reply clock %lld from a world branched at %lld — every arm stands at its "
+    /* The world a record names is the one its flow held at the record's point (world_at). */
+    DCHECKF(world_eq(world_at(f->world, engine_reply_clock(f)), f->world),
+            "a flow emitted a record at reply clock %lld from a world entered at %lld — every arm stands at its "
             "branch or later, so a step re-ran an emission its parent made before the fork",
             (long long)engine_reply_clock(f), (long long)world_branch_at(f->world));
     /* world_serialize crashes on truncation rather than sending a prefix. */
@@ -7387,6 +7388,7 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_fr
                sib->born_work == sib->pc.path_work,
            "an arm re-reaching its ask from a step's top was assembled outside its running parent's step, holds a "
            "frame it would resume before its ask, or has moved since its assembly");
+    sib->pc.rereach_path = sib->pc.path_work;   /* the parent's path work at the branch, where its world is entered */
     sib->pc.path_work = parent->pc.path_work + g_pass_open_ran;
     sib->born_work = sib->pc.path_work;
     sib->pc.framed_work = parent->pc.framed_work + g_pass_open_framed;
@@ -7624,6 +7626,9 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
         sib->pc.path_work += engine_step_ran();
         sib->pc.framed_work += engine_step_framed();
     }
+    /* Both children are entered at the branch, so neither stands below its world's entry whatever re-reach the
+       parent owed; engine_arm_rereaches lays one on an arm that runs back to the branch from its step's top. */
+    parent->pc.rereach_path = sib->pc.rereach_path = 0;
     if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
     g_fork_ask.armed = 0;
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */

@@ -184,9 +184,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    reask_slot: one past the decision slot the arm re-asks (the decision cursor there), 0 for a member owing none.
    reask_path, reask_framed, reask_share: its parent's path work, framed work and birth share at the fork's ask.
    reask_agent: its parent's running agent's work there, with what it had retired and not banked.
-   A replay asks no question twice, so a path it re-executes holds 0 in all five. */
+   rereach_path: an arm re-reaching its ask from a step's top (engine.c's engine_arm_rereaches): its parent's path
+     work at the branch, which its own climbs back to; 0 once reached (flow.c's step charge) or for any other member.
+   A replay asks no question twice, so a path it re-executes holds 0 in all six. */
 #define FLOW_REASK_COUNTERS(X) X(int64_t, reask_slot) X(int64_t, reask_path) X(int64_t, reask_framed) \
-    X(int64_t, reask_share) X(int64_t, reask_agent)
+    X(int64_t, reask_share) X(int64_t, reask_agent) X(int64_t, rereach_path)
 /* The counters a path carries, each a function of the path, so a replay reaches each value where its recording
    did: inherited whole at a fork and at an arrival on a snapshot, and written whole by cold.c's 'k' record.
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running).
@@ -1302,6 +1304,13 @@ int64_t flow_deliver_due(const Flow *f, int i);
 /* Entry `i`'s point: the sender's own reply clock at the record's emission, which the receiving edge accepted with
    the record's world vector (world.h's world_vec_point_ok). */
 int64_t flow_deliver_sent(const Flow *f, int i);
+/* Whether `f` stands below the ask its world was entered at, re-running toward it: an arm owing its re-ask or its
+   re-reach (FLOW_REASK_COUNTERS). Its world's entry is then that ask's reply clock, flow_ask_clock(f). */
+static inline int flow_ask_owed(const Flow *f) { return f->pc.reask_slot != 0 || f->pc.rereach_path != 0; }
+static inline int64_t flow_ask_clock(const Flow *f)
+{
+    return (f->pc.reask_slot != 0 ? f->pc.reask_path : f->pc.rereach_path) + f->pc.reply_skip;
+}
 /* Element 3 of a delivery's or an operation's queue entry, the point its push wrote. */
 int64_t flow_queue_entry_sent(JSValueConst e);
 JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent);

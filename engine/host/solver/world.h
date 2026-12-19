@@ -232,11 +232,21 @@ WorldId world_mint_child(WorldId parent, int64_t at);
  * mint). A history point is a world and a reply clock: a record its world emitted at point e is in a descendant's
  * history iff e is at or before the coordinate at which the descendant's chain left that world. */
 #define WORLD_AT_NONE ((int64_t)-1)
-/* The coordinate `w`, minted here in this session, was branched at (WORLD_AT_NONE for a root or a resumed one). */
+/* The coordinate `w`, minted here in this session, was entered at (WORLD_AT_NONE for a root). */
 int64_t world_branch_at(WorldId w);
 /* MINT the world of a member a resume restores, below `parked` (world_mint_parked's row of the same member). It
- * continues the parked timeline rather than branching it, so its edge has no coordinate. */
+ * continues the parked timeline rather than branching it, so it is entered where the parked world was. */
 WorldId world_mint_resumed(WorldId parked);
+
+/* The world the flow holding `w` held at its reply clock `p`: the deepest of `w` and its ancestors entered at or
+ * before `p`, a row being entered at its edge's coordinate and a root before every clock. This is a flow's log of
+ * (reply clock, world), and it is the minted chain itself rather than a list beside it: a flow's world changes only
+ * where a branch mints its child (and where a resume continues a parked one), each row is shared by every flow below
+ * it, so a flow pays one handle and the session one row per arm of each fork, where a per-flow copy would cost each
+ * flow its whole depth. Coordinates climb along a chain (asserted at the mint), so the climb takes the skew-binary
+ * jumps and answers in O(log depth), asserted. A sale keeps the flow's world, and a park writes each row's
+ * coordinate in its 'W' record (solver/cold.c), so the log survives both. */
+WorldId world_at(WorldId w, int64_t p);
 
 /* MINT AGAIN a world of the session a park document came from, under `parent` (WORLD_NONE or an earlier parked
  * one), so a member the resume restores continues the timeline it parked in: its flow's world is minted below the
@@ -244,8 +254,9 @@ WorldId world_mint_resumed(WorldId parked);
  * Every world of a parked session's chains had been retired, at a branch or at the park, so the row is born
  * retired (it names no flow) and unborn: it is no live descendant of its parent until a flow is minted at or below
  * it, and a parked world no restored member stands below stays unborn and is reached by no timeline. Never sent:
- * only a held world crosses as a head. */
-WorldId world_mint_parked(WorldId parent);
+ * only a held world crosses as a head. `at` is the coordinate its parked edge was entered at, WORLD_AT_NONE for a
+ * root. */
+WorldId world_mint_parked(WorldId parent, int64_t at);
 /* Whether `w`, minted here in this session, was minted by world_mint_parked. */
 bool world_is_parked(WorldId w);
 

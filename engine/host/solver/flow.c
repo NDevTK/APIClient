@@ -3323,6 +3323,8 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
                 "a re-execution step banked %lld units to sites of the %lld it ran",
                 (long long)g_running->site_banked, (long long)us);
         g_running->pc.path_work += ran;
+        if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
+            g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
@@ -3353,6 +3355,8 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
        ran and no compile: a replay that finds the body's parse held compiles nothing, and its coordinate
        must still equal the original's. */
     g_running->pc.path_work += ran;
+    if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
+        g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
     /* And the one transition a charge can make: `work` only rises here and the normalise fires only where
        flow_own_silence already answered zero, so base to away is the only direction and a member already away
        stays away. A zero-unit charge against a member at base moves nothing, and the test says so rather

@@ -1982,8 +1982,10 @@ static void park_born_free(ParkBorn *b)
    the next name (1 + ordinal in written order), so a closure's timeline stamp crosses as the name of the world it
    was built in (JSFlowGraphCross.timeline_name), and a stamp no written chain holds as JS_TIMELINE_UNPLACED, which
    no timeline continues. A member's 'W' record, before its shared records, names the worlds of its chain no
-   earlier one named, `W<parent|->,<n>`: n names, the first a child of the named world `parent` (or a root), each
-   next a child of the one before, the last the member's own world. */
+   earlier one named, `W<parent|->,<n>,<at>...,<clock>,<owed>`: n names, the first a child of the named world `parent`
+   (or a root), each next a child of the one before, the last the member's own world; each name's edge coordinate
+   (-1 for a root); the member's reply clock at the park; and 1 when it stands below its world's entry, re-running
+   toward the ask the world was entered at (flow.h's flow_ask_owed), else 0. */
 static ParkPtrMap g_park_worlds;
 static uint32_t g_park_world_n;
 static uint32_t park_timeline_name(uint32_t handle, void *opaque)
@@ -1998,6 +2000,8 @@ static void park_rec_worlds(const Flow *f)
     const uint32_t *chain;
     uint32_t n = world_chain(f->world, &chain), k = 0, parent;
     char rec[40];
+    const int64_t clock = engine_reply_clock(f), entry = world_branch_at(f->world);
+    const int owed = flow_ask_owed(f);
 
     while (k < n && !park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k]))) k++;
     /* A live member's world is a leaf (a fork retires the point it branched at), so no earlier chain holds it. */
@@ -2008,6 +2012,20 @@ static void park_rec_worlds(const Flow *f)
     if (parent) snprintf(rec, sizeof rec, "W%u,%u", parent, k);
     else snprintf(rec, sizeof rec, "W-,%u", k);
     park_open_rec();
+    park_str(rec);
+    for (uint32_t i = k; i-- > 0;) {
+        snprintf(rec, sizeof rec, ",%lld", (long long)world_branch_at((WorldId){ world_local_doc(), chain[i],
+                                                                                 world_session() }));
+        park_str(rec);
+    }
+    /* A member stands at or past its world's entry, or below it re-running toward the ask the world was entered
+       at; both sides read the member's own arm state. */
+    DCHECKF(owed ? clock <= entry && entry == flow_ask_clock(f) : clock >= entry,
+            "a member parked at reply clock %lld holds a world entered at %lld, %s (its ask's clock %lld) — a member "
+            "below its world's entry is an arm re-running toward the ask that world was entered at",
+            (long long)clock, (long long)entry, owed ? "re-running toward an ask" : "owing no ask",
+            (long long)(owed ? flow_ask_clock(f) : -1));
+    snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, owed);
     park_str(rec);
     g_parked_census.chains++;
     g_parked_census.worlds_named += k;
@@ -5095,14 +5113,17 @@ static int64_t park_field_i64(const char **q, const char *end, int64_t lo, int64
     *q = ep;
     return v;
 }
-/* A 'W' record (park_rec_worlds), read with CHECK: its worlds minted again, each below the one before it, the first
-   below the named `parent` (a root for `-`), which an earlier record named as an ancestor. Answers the last, the
-   member's own parked world, which its flow record's member is minted below when it restores. */
+static int64_t park_next_i64(const char **q, const char *end, int64_t lo, int64_t hi);
+/* A 'W' record (park_rec_worlds), read with CHECK: its worlds minted again at their coordinates, each below the one
+   before it, the first below the named `parent` (a root for `-`), which an earlier record named as an ancestor.
+   Answers the last, the member's own parked world, which its flow record's member is minted below when it
+   restores. */
 static WorldId park_worlds_read(const char *p, const char *end, ParkWorldsIn *wi, ColdResumed *c)
 {
     const char *q = p + 1;
     WorldId at = WORLD_NONE;
     long parent = 0, n;
+    const char *nums;
 
     if (q < end && *q == '-') q++;
     else parent = (long)park_field_i64(&q, end, 1, INT32_MAX);
@@ -5111,7 +5132,8 @@ static WorldId park_worlds_read(const char *p, const char *end, ParkWorldsIn *wi
     CHECK(q < end && *q == ',', "cold: a 'W' record has no count after its parent");
     q++;
     n = (long)park_field_i64(&q, end, 1, INT32_MAX);
-    CHECK(q == end && n <= (long)(JS_TIMELINE_UNPLACED - 1 - wi->n), "cold: a 'W' record holds more than its fields");
+    CHECK(n <= (long)(JS_TIMELINE_UNPLACED - 1 - wi->n), "cold: a 'W' record holds more than its fields");
+    nums = q;
     if (parent) at = wi->w[parent - 1];
     if (wi->n + (uint32_t)n > wi->cap) {
         while (wi->n + (uint32_t)n > wi->cap) wi->cap = wi->cap ? wi->cap * 2 : 64;
@@ -5120,10 +5142,20 @@ static WorldId park_worlds_read(const char *p, const char *end, ParkWorldsIn *wi
         CHECK(wi->w != NULL && wi->own != NULL, "cold: OOM growing the parked worlds table");
     }
     for (long i = 0; i < n; i++) {
-        at = world_mint_parked(at);
+        at = world_mint_parked(at, park_next_i64(&nums, end, -1, INT64_MAX));
         wi->w[wi->n] = at;
         wi->own[wi->n] = i == n - 1;
         park_map_put(&wi->by_serial, PARK_SERIAL_KEY(at.serial), ++wi->n);
+    }
+    {
+        const int64_t clock = park_next_i64(&nums, end, 0, INT64_MAX), owed = park_next_i64(&nums, end, 0, 1);
+
+        CHECK(nums == end, "cold: a 'W' record holds more than its coordinates");
+        /* The park's own split, read back: the member stands at or past its world's entry unless it was re-running
+           toward it. */
+        DCHECKF(owed ? clock <= world_branch_at(at) : clock >= world_branch_at(at),
+                "a park document's member at reply clock %lld holds a world entered at %lld with its ask %s",
+                (long long)clock, (long long)world_branch_at(at), owed ? "owed" : "not owed");
     }
     c->chains++;
     c->worlds_parked += n;

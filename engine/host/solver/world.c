@@ -444,6 +444,13 @@ static WorldId mint(WorldId parent, bool parked, int64_t at)
           "world registry: OOM recording a world — a world whose ancestry is lost can never be materialized by a "
           "peer, which silently drops that flow's writes in another document");
     memset(&MINTED_AT(g_minted_n), 0, sizeof MINTED_AT(g_minted_n));
+    /* A reply clock only climbs along the chain that holds it, so an edge's coordinate is at or after its parent's
+       (a root's, WORLD_AT_NONE, being before every clock); world_at's climb relies on it. Only a root, or the
+       continuation of one (world_mint_resumed), has none. */
+    DCHECKF(at >= WORLD_AT_NONE && (world_is_none(parent) || at >= MINTED_AT(parent.serial - 1).branch_at),
+            "a world was minted at coordinate %lld below a world entered at %lld — an edge's coordinate is the "
+            "reply clock its chain left the parent at, which climbs along the chain", (long long)at,
+            (long long)(world_is_none(parent) ? WORLD_AT_NONE : MINTED_AT(parent.serial - 1).branch_at));
     MINTED_AT(g_minted_n).parent = parent;
     MINTED_AT(g_minted_n).branch_at = at;
     /* The jump pointer of Myers' skew-binary random-access list ("An applicative random-access stack", 1983):
@@ -521,12 +528,12 @@ uint32_t world_local_doc(void)
 
 WorldId world_mint(void) { return mint(WORLD_NONE, false, WORLD_AT_NONE); }
 
-WorldId world_mint_parked(WorldId parent)
+WorldId world_mint_parked(WorldId parent, int64_t at)
 {
     DCHECK(world_is_none(parent) || (parent.doc == g_doc && parent.session == g_session && parent.serial != 0 &&
                                      parent.serial <= g_minted_n),
            "a parked world was minted below a name this session did not mint");
-    return mint(parent, true, WORLD_AT_NONE);
+    return mint(parent, true, at);
 }
 
 bool world_is_parked(WorldId w)
@@ -546,15 +553,9 @@ WorldId world_mint_child(WorldId parent, int64_t at)
            "timeline that ended with its session, and a peer still keys a segment on it, so the child would "
            "inherit a dead flow's writes at every peer that has one");
     DCHECK(parent.serial != 0 && parent.serial <= g_minted_n, "a world was forked from a name never minted here");
-    /* The parent was held by the branching flow or its ancestor from its own branch on, and a reply clock only
-       climbs, so a branch below it is at or after it. A peer reads a record of the parent as in the child's
-       history iff the record's point is at or before the child's coordinate, which this order keeps true of
-       every ancestor above the parent. */
-    DCHECKF(at >= 0 && (MINTED_AT(parent.serial - 1).branch_at == WORLD_AT_NONE ||
-                        at >= MINTED_AT(parent.serial - 1).branch_at),
-            "a world was branched at reply clock %lld below a world minted at %lld — a branch coordinate is the "
-            "branching flow's reply clock, which climbs along its chain",
-            (long long)at, (long long)MINTED_AT(parent.serial - 1).branch_at);
+    /* A peer reads a record of the parent as in the child's history iff the record's point is at or before the
+       child's coordinate, which mint's climb keeps true of every ancestor above the parent. */
+    DCHECKF(at >= 0, "a world was branched at reply clock %lld — a branch is at a clock", (long long)at);
     return mint(parent, false, at);
 }
 
@@ -563,7 +564,7 @@ WorldId world_mint_resumed(WorldId parked)
     DCHECK(parked.doc == g_doc && parked.session == g_session && parked.serial != 0 && parked.serial <= g_minted_n &&
                MINTED_AT(parked.serial - 1).parked,
            "a restored member's world was minted below a world this session did not mint as a parked one");
-    return mint(parked, false, WORLD_AT_NONE);
+    return mint(parked, false, MINTED_AT(parked.serial - 1).branch_at);
 }
 
 int64_t world_branch_at(WorldId w)
@@ -1036,6 +1037,41 @@ bool world_descends_from(WorldId w, WorldId a)
     g_ancestry.asks++;
     return MINTED_AT(a.serial - 1).depth <= MINTED_AT(w.serial - 1).depth &&
            world_level_ancestor(w.serial, MINTED_AT(a.serial - 1).depth) == a.serial;
+}
+
+/* See world.h. Coordinates climb along a chain (mint), so the rows entered after `p` are a prefix of the climb from
+   `w`, and a jump is taken exactly when the row it lands on is still entered after `p`: the level-ancestor climb to
+   one below the answer, then a parent step, bounded as world_level_ancestor's is. It writes nothing, so a DCHECK may
+   ask it. */
+WorldId world_at(WorldId w, int64_t p)
+{
+    const uint32_t d0 = (w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n)
+                            ? MINTED_AT(w.serial - 1).depth : 0;
+    uint32_t v = w.serial, steps = 0;
+
+    DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
+           "the world a flow held at a reply clock was asked of a world this session did not mint");
+    DCHECKF(p >= 0, "the world a flow held was asked at reply clock %lld — a clock is never negative", (long long)p);
+    while (MINTED_AT(v - 1).branch_at > p) {
+        const MintedWorld *m = &MINTED_AT(v - 1);
+
+        DCHECK(!world_is_none(m->parent) && m->jump != 0 && m->jump < v,
+               "a row entered after a reply clock has no parent — a root is entered before every clock");
+        v = MINTED_AT(m->jump - 1).branch_at > p ? m->jump : m->parent.serial;
+        steps++;
+    }
+#if APICLIENT_DEV
+    {
+        uint32_t lg = 0;
+
+        while ((1ull << lg) < (uint64_t)d0 + 1) lg++;
+        DCHECKF(steps <= 3 * lg + 1, "the world held at reply clock %lld was found in %u steps from depth %u, over "
+                "3 ceil(log2(%u + 1)) + 1 = %u: a jump pointer is off the skew-binary rule or the coordinates do not "
+                "climb", (long long)p, steps, d0, d0, 3 * lg + 1);
+    }
+#endif
+    (void)d0;
+    return (WorldId){ g_doc, v, g_session };
 }
 
 WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
