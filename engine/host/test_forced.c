@@ -8739,6 +8739,30 @@ TF_UNIT void world_registry_selftest(JSContext *ctx)
     CHECK(world_vec_point_ok("peer:0:3,peer:0:2@9,peer:0:1@5", 9) && world_vec_point_ok("peer:0:3", 0) &&
               !world_vec_point_ok("peer:0:3,peer:0:2@9,peer:0:1@5", 8) && !world_vec_point_ok("peer:0:3,peer:0:1", 9),
           "a record's clock was judged against the wrong coordinate of its world vector");
+    /* The relation reads the points: world 2's record is in world 3's history iff it was emitted at or before 9,
+       where 3's chain left 2, in either argument order; one world at two points is one timeline. */
+    CHECK(world_vec_relate("peer:0:2,peer:0:1@5", 9, "peer:0:3,peer:0:2@9,peer:0:1@5", 12) == WORLD_REL_ANCESTOR &&
+              world_vec_relate("peer:0:2,peer:0:1@5", 10, "peer:0:3,peer:0:2@9,peer:0:1@5", 12) == WORLD_REL_CONTRADICT &&
+              world_vec_relate("peer:0:3,peer:0:2@9,peer:0:1@5", 12, "peer:0:2,peer:0:1@5", 9) == WORLD_REL_DESCENDANT &&
+              world_vec_relate("peer:0:3,peer:0:2@9,peer:0:1@5", 12, "peer:0:2,peer:0:1@5", 10) ==
+                  WORLD_REL_CONTRADICT &&
+              world_vec_relate("peer:0:2,peer:0:1@5", 5, "peer:0:2,peer:0:1@5", 30) == WORLD_REL_SAME,
+          "a history point after the coordinate at which a descendant's chain left its world was read as in that "
+          "descendant's history, or one at or before it was not");
+    /* A history point on the wire: the point, `@`, and a vector that can be at it. */
+    {
+        int64_t pat = -1;
+        const char *pvec = NULL;
+        char *w = world_point_write("peer:0:3,peer:0:2@9", 9);
+
+        CHECK(!strcmp(w, "9@peer:0:3,peer:0:2@9") && world_point_parse(w, &pat, &pvec) && pat == 9 &&
+                  !strcmp(pvec, "peer:0:3,peer:0:2@9") && world_point_parse("0@a@b:c:0:3", &pat, &pvec) &&
+                  !strcmp(pvec, "a@b:c:0:3") && !world_point_parse("8@peer:0:3,peer:0:2@9", &pat, &pvec) &&
+                  !world_point_parse("peer:0:3", &pat, &pvec) && !world_point_parse("x@peer:0:3", &pat, &pvec) &&
+                  !world_point_parse("@peer:0:3", &pat, &pvec),
+              "a history point did not round-trip, or one whose vector cannot be at its point was accepted");
+        free(w);
+    }
 
     world_release(ctx, child);
     CHECK(!world_has_segment(child), "a released world must no longer hold a segment");

@@ -980,17 +980,18 @@ typedef struct Flow {
        message task source, so two posts are two tasks observed in arrival order, and a record arrives at its due
        point (flow_queue_insert_due). Senders whose worlds contradict may not
        share a timeline; that is a fork, asserted at the arrival (engine_route).
-       A JS Array of immutable [record, senderOrigin, due] entries, so it parks (cold.c writes 'm' records) and a
+       A JS Array of immutable [record, senderOrigin, due, sent] entries, so it parks (cold.c writes 'm' records) and a
        fork shares the entries at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
     JSValue deliver_q;
     /* Which sending timelines this receiving timeline is in. A cross-document message carries the sending flow's
        world, and two arms of one sender branch carry contradicting vectors (world_vec_relate), so a timeline
        that received both would be one neither sender was in. Recording it on the timeline makes the verdict
        independent of whether the two arrive together or one after the other.
-       Each entry is an immutable [vector, taken, arm] triple:
-         - taken = 1: a world this timeline received; nothing contradicting it may be received here.
+       Each entry is an immutable [vector, taken, arm, at] row, `at` being the point the record was emitted at, in
+       the sender's clock (world.h's world_vec_relate):
+         - taken = 1: a world this timeline received at `at`; nothing contradicting that point may be received here.
          - taken = 0: a world subtree this timeline foreclosed: it is the sibling minted where its parent took
-           `vector`, so a message at or under `vector` is the parent's.
+           `vector` at `at`, so a message at or under that point is the parent's.
        `arm` (FlowCommitArm) says which mechanism minted the flow on the other side, which is what makes either
        refusal safe; only the producer knows it, at the push. Not a work item: it is this flow's identity as a
        receiver, carried by a fork and by the cold tier ('r' records). JS_UNDEFINED until a message arrives. */
@@ -1307,9 +1308,10 @@ JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent);
 
 /* The same operations over the commitment record `deliver_world_q`, a separate list because it outlives every
  * queue entry: the queue is what this timeline still has to do, this is what it has become. Each entry is
- * [vector, taken, arm]: the sending world's wire vector, whether this timeline received (1) or foreclosed (0)
- * it, and the FlowCommitArm below. Entries are never edited, so a fork shares them; the Array is per flow.
- * flow_world_commit_at returns an entry the caller owns. What a commitment means is engine.c's. */
+ * [vector, taken, arm, at]: the sending world's wire vector, whether this timeline received (1) or foreclosed (0)
+ * it, the FlowCommitArm below, and the received record's point. Entries are never edited, so a fork shares them;
+ * the Array is per flow, so a slot may be replaced. flow_world_commit_at returns an entry the caller owns. What a
+ * commitment means is engine.c's. */
 /* Which mechanism minted the flow on the other side of the branch a commitment names. Both refusal kinds defer:
  * a received row leaves a contradicting record to the sibling arm minted where this timeline took that world,
  * and a foreclosed row leaves one at or under its subtree to the flow that took that world (the parent, or for
@@ -1351,14 +1353,20 @@ static inline int flow_commit_arm_is_member(FlowCommitArm a) {
 
 int     flow_world_commits(const Flow *f);
 JSValue flow_world_commit_at(const Flow *f, int i);
-/* Append a commitment. The macro captures the caller's __FILE__/__LINE__ and threads it to the coherence check
-   inside, so a failure names the producer rather than one line of flow.c; it expands at each call site, so a
-   new producer cannot omit its address. The spelling `flow_world_commit_push(` is kept because the abort and
-   solver/cold.c's row census cite it. */
-void    flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int taken, FlowCommitArm arm,
-                                  const char *file, int line);
-#define flow_world_commit_push(ctx, f, vector, taken, arm) \
-    flow_world_commit_push_at((ctx), (f), (vector), (taken), (arm), __FILE__, __LINE__)
+/* Append a commitment at point `at`, or with `slot` >= 0 replace received row `slot` of the same world and arm at an
+   earlier point, which the new row dominates: it refuses every record the old one did, by the same arm. The macros
+   capture the caller's __FILE__/__LINE__ and thread it to the coherence check inside, so a failure names the
+   producer rather than one line of flow.c; they expand at each call site, so a new producer cannot omit its
+   address. The spelling `flow_world_commit_push(` is kept because the abort and solver/cold.c's row census cite
+   it. */
+void    flow_world_commit_push_at(JSContext *ctx, Flow *f, int slot, const char *vector, int taken,
+                                  FlowCommitArm arm, int64_t at, const char *file, int line);
+#define flow_world_commit_push(ctx, f, vector, taken, arm, at) \
+    flow_world_commit_push_at((ctx), (f), -1, (vector), (taken), (arm), (at), __FILE__, __LINE__)
+#define flow_world_commit_advance(ctx, f, slot, vector, arm, at) \
+    flow_world_commit_push_at((ctx), (f), (slot), (vector), 1, (arm), (at), __FILE__, __LINE__)
+/* Row `i`'s point (its element 3). */
+int64_t flow_world_commit_point(JSValueConst row);
 JSValue flow_world_commit_fork(JSContext *ctx, const Flow *parent);
 
 /* Lifetime count of rows appended to any flow's commitment record since the frontier came up; it cannot fall,

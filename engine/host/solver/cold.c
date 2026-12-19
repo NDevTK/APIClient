@@ -257,7 +257,7 @@ bool cold_census(ColdCensus *out)
         if (f->cand_src) out->misc_bytes += (long)strlen(f->cand_src) + 1;
         if (f->cand_payload) out->misc_bytes += (long)strlen(f->cand_payload) + 1;
         /* THE ROUTED DELIVERIES ARE NOT COUNTED HERE, and the two `strlen` rows that were are gone with the
-           two `char *` they measured. The queue is a JS Array of [record, senderOrigin, due] entries now, so its
+           two `char *` they measured. The queue is a JS Array of [record, senderOrigin, due, sent] entries now, so its
            bytes are quickjs's and its strings are shared with everything else that names them — the same
            reason the unstarted-operation queue beside it contributes nothing to this walk, and the same rule
            the pending register keeps by asking ITSELF (pending_bytes) rather than restating its shape here.
@@ -1075,7 +1075,7 @@ static void park_rec_orphan(const Flow *f)
 }
 
 
-/* An unmade routed delivery: one record per [record, senderOrigin, due] entry still on the flow's queue, written
+/* An unmade routed delivery: one record per [record, senderOrigin, due, sent] entry still on the flow's queue, written
    immediately AFTER the 'f' or 'c' record of the flow that holds it and belonging to it. A message a peer sent
    is the one work item on this frontier that NO REPLAY can re-derive: the asking side of a host request
    re-issues it and a reaction is re-enqueued by the code that queued it, but nothing in the receiving document
@@ -1091,7 +1091,7 @@ static void park_rec_orphan(const Flow *f)
    BOTH FIELDS CROSS AS HEX for park_hex's own reason: a routed record holds the TABs of its own transport
    fields and a base64 payload, and a serialized origin is whatever origin_serialize wrote — neither is a
    charset this grammar can state, and a ';' in either would split the record in two on the way back. */
-/* WHICH SENDING TIMELINE A RECEIVING ONE IS IN — one record per [vector, taken, arm] row of the flow's
+/* Which sending timeline a receiving one is in: one record per [vector, taken, arm, at] row of the flow's
    commitment record (solver/flow.h), written immediately AFTER the 'f' or 'c' record of the flow it belongs to
    and bound to it by POSITION, exactly as the orphan locator and the unmade delivery are.
    IT IS NOT DERIVABLE FROM THE 'm' RECORDS BESIDE IT and that is the whole reason it crosses. Those are the
@@ -1109,8 +1109,9 @@ static void park_rec_orphan(const Flow *f)
    row that lost it would be read as FLOW_COMMIT_ARM_NONE — the member that ABORTS — so the distinction is
    carried rather than defaulted, which is also why a two-field 'r' is refused by NAME on the way back in.
    It is one digit for the FLAG's reason, and asserted to be one here: the reader splits on commas, so a
-   member that needed two characters would come back as a value this vocabulary has no member for. */
-static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm)
+   member that needed two characters would come back as a value this vocabulary has no member for. The row's
+   point follows as a decimal, the sender's clock the relation reads (world.h's world_vec_relate). */
+static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm, int64_t at)
 {
     DCHECK(vector != NULL && *vector,
            "a receiving timeline's commitment was written to the park document with no world vector — the "
@@ -1131,6 +1132,12 @@ static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm)
         char f[3];
         f[0] = ','; f[1] = (char)('0' + (int)arm); f[2] = '\0';
         park_str(f);
+    }
+    {
+        char p[24];
+
+        snprintf(p, sizeof p, ",%lld", (long long)at);
+        park_str(p);
     }
 }
 
@@ -1377,11 +1384,12 @@ static char *park_rows_text(const Flow *f)
         JSValue e = flow_world_commit_at(f, k), vv = JS_GetPropertyUint32(qctx, e, 0);
         JSValue tv = JS_GetPropertyUint32(qctx, e, 1), av = JS_GetPropertyUint32(qctx, e, 2);
         const char *vec = JS_ToCString(qctx, vv);
-        char flags[32];
+        char flags[48];
         size_t l = 0;
 
         CHECK(vec != NULL, "the cold tier could not read a commitment to compare two recipes");
-        snprintf(flags, sizeof flags, "%d,%d", JS_VALUE_GET_INT(tv), JS_VALUE_GET_INT(av));
+        snprintf(flags, sizeof flags, "%d,%d,%lld", JS_VALUE_GET_INT(tv), JS_VALUE_GET_INT(av),
+                 (long long)flow_world_commit_point(e));
         park_rows_put(&rows[k], &l, 'r', vec, flags);
         JS_FreeCString(qctx, vec);
         JS_FreeValue(qctx, vv); JS_FreeValue(qctx, tv); JS_FreeValue(qctx, av); JS_FreeValue(qctx, e);
@@ -3648,7 +3656,7 @@ void cold_park_flow(Flow *f)
     /* And the queued jobs: the head writes the ones the member's code caused (park_heap_slots), and a replay
        re-causes them. A routed delivery's §9.3.3 task is the one job this flow's code did not cause, and its
        arguments are a live MessageEvent init with no identity outside this session; both parks hand it back to
-       `deliver_q` as the [record, senderOrigin, due] entry it was made from before they reach here
+       `deliver_q` as the [record, senderOrigin, due, sent] entry it was made from before they reach here
        (flow_job_retract_external), so it is written as an 'm' record and delivered again on resume. */
     DCHECK(flow_job_external(f) == 0,
            "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_frontier and the pager hand "
@@ -3790,7 +3798,7 @@ void cold_park_flow(Flow *f)
                    "states which mechanism minted the flow on the other side of its branch (flow.h's "
                    "FlowCommitArm) and this tier may not invent one, so a row without it would be written "
                    "out as FLOW_COMMIT_ARM_NONE and come back as a refusal that defers to nobody");
-            park_rec_commit(vec, JS_VALUE_GET_INT(tv), (FlowCommitArm)JS_VALUE_GET_INT(av));
+            park_rec_commit(vec, JS_VALUE_GET_INT(tv), (FlowCommitArm)JS_VALUE_GET_INT(av), flow_world_commit_point(e));
             g_parked_census.commits++;
             JS_FreeCString(qctx, vec);
             JS_FreeValue(qctx, vv);
@@ -6401,7 +6409,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                order against the 'm' records does not either for the same reason: nothing is delivered until
                the flow is stepped, and by then the whole record is rebuilt. */
             const char *comma;
-            char *vec;
+            char *vec, *at_end;
+            long long at;
 
             DCHECK(last_flow != NULL,
                    "a park document holds a receiving timeline's commitment before any flow — an 'r' record "
@@ -6430,17 +6439,21 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "defaulted: absent reads as FLOW_COMMIT_ARM_NONE, which is the member deliver_admits "
                    "aborts on, so every refusal this resumed timeline made would be reported as a delivery "
                    "seam defect. Drop the residue and let the frontier re-derive these flows");
-            DCHECK(end - comma == 4 && comma[2] == ',' && comma[3] >= '0' && comma[3] <= '9',
-                   "a parked commitment's minting mechanism is not a single digit after its flag — this "
-                   "grammar splits on commas and writes the mechanism as one, so anything else was not "
-                   "written by this engine's park and would be read as a member FlowCommitArm does not have");
+            DCHECK(end - comma > 4 && comma[2] == ',' && comma[3] >= '0' && comma[3] <= '9' && comma[4] == ',',
+                   "a parked commitment's minting mechanism is not a single digit after its flag, followed by the "
+                   "record's point — this grammar splits on commas and writes the mechanism as one, so anything "
+                   "else was not written by this engine's park and would be read as a member FlowCommitArm does "
+                   "not have. A record ending at its mechanism is a residue from a build whose 'r' carried no "
+                   "point, which no relation can default: drop it and let the frontier re-derive");
+            at = strtoll(comma + 5, &at_end, 10);
+            CHECK(at_end == end && at_end > comma + 5 && at >= 0, "cold: a parked commitment's point is not a decimal");
             vec = park_unhex(q, comma);
             /* THE VOCABULARY IS NOT CHECKED HERE, DELIBERATELY: flow_world_commit_push owns which values are
                members, and a second reader of that list is always the one that drifts from it. What this line
                owes is that the FIELD is there and is a digit — its MEANING is the push's, and a digit naming
                no member aborts there, at the one place the vocabulary is written down. */
-            flow_world_commit_push(ctx, last_flow, vec, comma[1] == '1',
-                                   (FlowCommitArm)(comma[3] - '0'));
+            flow_world_commit_push(ctx, last_flow, vec, comma[1] == '1', (FlowCommitArm)(comma[3] - '0'),
+                                   (int64_t)at);
             free(vec);
             /* COUNTED AFTER THE PUSH AND NOT BEFORE IT, which is the same placement every other kind here
                uses and matters for one reason: the push owns the vocabulary check, so a record naming a

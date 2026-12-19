@@ -308,6 +308,13 @@ bool world_vec_well_formed(const char *s);
    can be at: `at` is at or after every coordinate in it, since a world emits only after the branch that minted it
    (solver/engine.c's flow_world_vector). The test a peer record's world and its stated clock pass together. */
 bool world_vec_point_ok(const char *s, int64_t at);
+/* A history point on the wire, `<at>@<vector>`: a world and the clock a record of it was emitted at, as a peer names
+   a timeline of ours it heard from (engine.c's engine_flow_addressee). Heap; the caller frees. `at` and `vec` are a
+   pair world_vec_point_ok accepts. */
+char *world_point_write(const char *vec, int64_t at);
+/* Whether `s` is a history point in that grammar whose pair world_vec_point_ok accepts: the test a peer's point
+   passes at the edge. On true, `*at` is the point and `*vec` the vector, borrowed from `s`. Interns nothing. */
+bool world_point_parse(const char *s, int64_t *at, const char **vec);
 
 /* HOW TWO SENDING TIMELINES ARE RELATED, decided from the two wire vectors alone — the question a RECEIVER of
  * cross-instance work has to answer about every pair that reaches one of its timelines, and the reason it
@@ -339,7 +346,10 @@ typedef enum {
     WORLD_REL_INDEPENDENT,   /* two forests: different documents, or different sessions of one */
     WORLD_REL_CONTRADICT     /* one forest, neither above the other: two arms of one branch */
 } WorldRel;
-WorldRel world_vec_relate(const char *a, const char *b);
+/* The relation between two history points, `a` emitted at `a_at` and `b` at `b_at` (world_point_write's pair). An
+   ancestor's point after the coordinate at which the other's chain left it names that world's other child, so
+   ANCESTOR and DESCENDANT read CONTRADICT there; SAME is SAME at any points. */
+WorldRel world_vec_relate(const char *a, int64_t a_at, const char *b, int64_t b_at);
 
 /* …AND THE SAME QUESTION ASKED OF A WORLD THIS INSTANCE STILL HOLDS, against a timeline some peer NAMED back
  * at it. The relation is the one above and the answers are the same five; what differs is that only ONE side
@@ -368,7 +378,9 @@ WorldRel world_vec_relate(const char *a, const char *b);
  * table is a forgery, and the release build would index past the table rather than answer a different
  * question — which is why that one is a CHECK. A head naming another document or another generation needs no
  * such test: it is answered INDEPENDENT before any table is touched, exactly as two foreign vectors are. */
-WorldRel world_vec_relate_held(const char *vec, WorldId w);
+/* `at` is the point the peer heard `vec` at: an ancestor of `w` addressed at a point after the coordinate at which
+   `w`'s chain left it is CONTRADICT, as world_vec_relate reads it. */
+WorldRel world_vec_relate_held(const char *vec, int64_t at, WorldId w);
 
 /* THE NEAREST FORK POINT A VECTOR NAMES — its first ancestor, as a vector of its own (a head with no ancestry,
    which is all the relation above needs of it). Heap; the caller frees. NULL when the vector names no ancestor.

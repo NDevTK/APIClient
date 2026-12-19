@@ -4396,7 +4396,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     }
     /* Its read sources, its references on the snapshots of its history, and, for a snapshot, the cut's hold on it. */
     source_cut_flow_release(f);
-    /* The unstarted operations: one release for the array and every [record, token] pair. That they are gone is
+    /* The unstarted operations: one release for the array and every [record, token, due, sent] entry. That they are gone is
        asserted by the caller (flow_finish, the pager), since a dropped record is a peer suspended for ever; this is
        the release, not the check. */
     JS_FreeValue(ctx, f->perform_q); f->perform_q = JS_UNDEFINED;
@@ -4421,10 +4421,10 @@ void flow_release(JSContext *ctx, Flow *f) {
     for (int i = 0; i < f->decl_log_n; i++) { free(f->decl_req[i]); free(f->decl_why[i]); }
     free(f->decl_slot); free(f->decl_req); free(f->decl_why);
     f->decl_slot = NULL; f->decl_req = f->decl_why = NULL; f->decl_log_n = 0;
-    /* And the routed deliveries, one release for the array and every [record, senderOrigin, due] entry; that they
+    /* And the routed deliveries, one release for the array and every [record, senderOrigin, due, sent] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;
-    /* And which sending timelines it was in, one release for the array and every [vector, taken, arm] row. Not on
+    /* And which sending timelines it was in, one release for the array and every [vector, taken, arm, at] row. Not on
        the work-item list above: a commitment is not work owed to anybody but what this timeline was, and a flow
        that has ended has no timeline left to be wrong about. */
     JS_FreeValue(ctx, f->deliver_world_q); f->deliver_world_q = JS_UNDEFINED;
@@ -5381,17 +5381,28 @@ JSValue flow_world_commit_at(const Flow *f, int i) {
            "a flow's delivery-world record was read past its end — the caller asked it for its length to get "
            "here");
     e = JS_GetPropertyUint32(pending_ctx(), f->deliver_world_q, (uint32_t)i);
-    DCHECK(JS_IsObject(e), "a flow's delivery-world record held something that is not a [vector, taken, arm] "
-                           "triple — it is this engine's own Array and nothing outside flow_world_commit_push "
+    DCHECK(JS_IsObject(e), "a flow's delivery-world record held something that is not a [vector, taken, arm, at] "
+                           "row — it is this engine's own Array and nothing outside flow_world_commit_push "
                            "appends");
     return e;
+}
+
+int64_t flow_world_commit_point(JSValueConst row) {
+    JSValue av = JS_GetPropertyUint32(pending_ctx(), row, 3);
+    int64_t at = -1;
+
+    DCHECK(JS_IsNumber(av), "a commitment row carries no point — flow_world_commit_push writes one on every row");
+    CHECK(JS_ToInt64(pending_ctx(), &at, av) == 0, "flow: a commitment row's point could not be read");
+    JS_FreeValue(pending_ctx(), av);
+    DCHECKF(at >= 0, "a commitment row carries point %lld — a row's point is one an edge accepted", (long long)at);
+    return at;
 }
 
 /* Append one, inside cow_engine_write_begin/end for the queue's reason: this is the scheduler's record about a
    flow, written from outside any flow's delta, and a delta that captured it would un-commit a timeline the moment a
    sibling switched in. */
-void flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int taken, FlowCommitArm arm,
-                               const char *file, int line) {
+void flow_world_commit_push_at(JSContext *ctx, Flow *f, int slot, const char *vector, int taken,
+                               FlowCommitArm arm, int64_t at, const char *file, int line) {
     JSValue e;
 
     /* The address is the abort's, and the abort is compiled out in release, so it is discarded here. It is not
@@ -5423,6 +5434,31 @@ void flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int 
     DCHECK(taken == 0 || arm != FLOW_COMMIT_ARM_ANSWER_TAKEN,
            "a receiving timeline recorded a world it received under FLOW_COMMIT_ARM_ANSWER_TAKEN, the member that "
            "says another member of its family took that world's answer");
+    /* A row's point is the received record's, which its edge accepted with this vector; world_vec_point_ok interns
+       nothing. */
+    DCHECKF(world_vec_point_ok(vector, at),
+            "a receiving timeline recorded <%s> at point %lld, which that vector cannot name — the producer at %s:%d "
+            "passed a point other than the one the record's edge accepted", vector, (long long)at, file, line);
+    /* A replaced slot is a received row of the same world and arm at an earlier point (flow.h). */
+#if APICLIENT_DEV
+    if (slot >= 0) {
+        JSValue old = flow_world_commit_at(f, slot);
+        JSValue ov = JS_GetPropertyUint32(ctx, old, 0), tv = JS_GetPropertyUint32(ctx, old, 1);
+        JSValue av = JS_GetPropertyUint32(ctx, old, 2);
+        const char *ovec = JS_ToCString(ctx, ov);
+        int64_t oat = flow_world_commit_point(old);
+
+        CHECK(ovec != NULL, "flow: OOM reading the commitment row a later point replaces");
+        DCHECKF(taken == 1 && JS_VALUE_GET_TAG(tv) == JS_TAG_INT && JS_VALUE_GET_INT(tv) == 1 &&
+                    JS_VALUE_GET_TAG(av) == JS_TAG_INT && JS_VALUE_GET_INT(av) == (int)arm && oat < at &&
+                    world_vec_relate(vector, at, ovec, oat) == WORLD_REL_SAME,
+                "a commitment from %s:%d replaced row %d (<%s> at %lld) with <%s> at %lld — only a received row of the "
+                "same world and arm at an earlier point is dominated", file, line, slot, ovec, (long long)oat, vector,
+                (long long)at);
+        JS_FreeCString(ctx, ovec);
+        JS_FreeValue(ctx, ov); JS_FreeValue(ctx, tv); JS_FreeValue(ctx, av); JS_FreeValue(ctx, old);
+    }
+#endif
     /* And the received rows stay pairwise consistent, the one claim this list makes that no row makes, asked at the
        append where a producer hands one over. Two received worlds that contradict are two sending timelines neither
        of which is the other continued, so no timeline of that document is in both (solver/engine.c's
@@ -5455,7 +5491,7 @@ void flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int 
                 CHECK(held != NULL, "flow: OOM reading which sending timeline a receiving flow is already in — "
                                     "a commitment that cannot be read leaves the one pair this list can be "
                                     "wrong about unchecked");
-                rel = world_vec_relate(vector, held);
+                rel = world_vec_relate(vector, at, held, flow_world_commit_point(row));
                 /* The held row's own producer, the half a threaded site cannot reach: the arriving row names its
                    pusher by the macro's address, while the held row was pushed at an earlier step and states only
                    the minting mechanism it wrote down, which is read here. */
@@ -5483,12 +5519,13 @@ void flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int 
     flow_list_put(ctx, e, 0, JS_NewString(ctx, vector));
     flow_list_put(ctx, e, 1, JS_NewInt32(ctx, taken));
     flow_list_put(ctx, e, 2, JS_NewInt32(ctx, (int)arm));
+    flow_list_put(ctx, e, 3, JS_NewInt64(ctx, at));
     if (!JS_IsObject(f->deliver_world_q)) {
         JS_FreeValue(ctx, f->deliver_world_q);
         f->deliver_world_q = JS_NewArray(ctx);
         CHECK(!JS_IsException(f->deliver_world_q), "flow: OOM allocating a flow's delivery-world record");
     }
-    flow_list_put(ctx, f->deliver_world_q, (uint32_t)flow_world_commits(f), e);
+    flow_list_put(ctx, f->deliver_world_q, (uint32_t)(slot >= 0 ? slot : flow_world_commits(f)), e);
     cow_engine_write_end();
     /* And the ledger's own count, raised on the line that performs the append. This is the only site that appends
        (the fork shares its parent's entries and states nothing), so a row on a flow that was never counted here is
@@ -9587,7 +9624,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
        nobody's work item), with the same structural half: a JSValue field added to Flow gets a line here. */
     DCHECK(JS_IsUndefined(f->deliver_world_q),
            "a flow was removed still holding the record of which sending timelines it was in — flow_release "
-           "frees that Array and every [vector, taken, arm] row it names, so a flow reaching here with one was "
+           "frees that Array and every [vector, taken, arm, at] row it names, so a flow reaching here with one was "
            "removed without being released");
     DCHECK(f->dyn == NULL && f->dyn_cand == NULL && f->dyn_type == NULL && f->dyn_url == NULL &&
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&

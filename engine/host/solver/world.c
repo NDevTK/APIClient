@@ -909,6 +909,36 @@ bool world_vec_point_ok(const char *s, int64_t at)
     return mark != NULL && strtoll(mark + 1, NULL, 10) <= at;
 }
 
+/* See world.h. */
+char *world_point_write(const char *vec, int64_t at)
+{
+    size_t cap = strlen(vec) + 22;
+    char *s = reclaim_malloc(cap);
+    int n;
+
+    DCHECKF(at >= 0 && world_vec_point_ok(vec, at),
+            "a history point was written at %lld for <%s>, which it cannot name", (long long)at, vec);
+    CHECK(s != NULL, "world registry: OOM naming a history point");
+    n = snprintf(s, cap, "%lld@%s", (long long)at, vec);
+    CHECK(n > 0 && (size_t)n < cap, "a history point did not fit its buffer");
+    return s;
+}
+
+/* See world.h. The point is the digits before the first `@`, so a document name holding one is read as the
+   vector's. */
+bool world_point_parse(const char *s, int64_t *at, const char **vec)
+{
+    const char *mark;
+
+    if (s == NULL) return false;
+    for (mark = s; *mark >= '0' && *mark <= '9'; mark++)
+        ;
+    if (*mark != '@' || !vec_decimal(s, (size_t)(mark - s), 19, INT64_MAX)) return false;
+    *at = strtoll(s, NULL, 10);
+    *vec = mark + 1;
+    return world_vec_point_ok(*vec, *at);
+}
+
 /* See world.h. A field is `<doc>:<session>:<serial>`, read from its last two colons as world_parse_into reads it;
    an ancestor's adds `@<coordinate>`, read from its last `@`. */
 bool world_vec_well_formed(const char *s)
@@ -954,14 +984,14 @@ bool world_vec_well_formed(const char *s)
     }
 }
 
-/* IS `needle` ONE OF `anc`? The ancestry is a chain of names and this is the only test taken over it, written
-   once so the two directions below cannot spell it differently. */
-static bool world_anc_holds(const WorldId *anc, int n, WorldId needle)
+/* Where `needle` stands in `anc`, or -1. The ancestry is a chain of names and this is the only test taken over it,
+   written once so the two directions below cannot spell it differently. */
+static int world_anc_index(const WorldId *anc, int n, WorldId needle)
 {
     int k;
 
-    for (k = 0; k < n; k++) if (world_eq(anc[k], needle)) return true;
-    return false;
+    for (k = 0; k < n; k++) if (world_eq(anc[k], needle)) return k;
+    return -1;
 }
 
 /* The serial of the ancestor-or-self of the world at serial `v` that stands at depth `d`, which is at most v's
@@ -1036,12 +1066,12 @@ uint32_t world_chain(WorldId w, const uint32_t **serials)
     return n;
 }
 
-WorldRel world_vec_relate(const char *a, const char *b)
+WorldRel world_vec_relate(const char *a, int64_t a_at, const char *b, int64_t b_at)
 {
     const WorldId *anc_a, *anc_b;
     const int64_t *at_a, *at_b;
     WorldId wa, wb;
-    int na, nb;
+    int na, nb, k;
 
     DCHECK(a != NULL && *a && b != NULL && *b,
            "two sending timelines were compared and one of them named no world — the answer would decide "
@@ -1050,14 +1080,17 @@ WorldRel world_vec_relate(const char *a, const char *b)
                           (WorldAtBuf){ &g_rel_a_at, &g_rel_a_at_cap, &at_a });
     nb = world_parse_into(b, &wb, &g_rel_b, &g_rel_b_cap, &anc_b,
                           (WorldAtBuf){ &g_rel_b_at, &g_rel_b_at_cap, &at_b });
-    (void)at_a; (void)at_b;
+    DCHECKF(a_at >= 0 && b_at >= 0, "two history points were compared at %lld and %lld — a point is a reply clock "
+            "the edge accepted, never WORLD_AT_NONE", (long long)a_at, (long long)b_at);
     /* TWO FORESTS, ASKED FIRST, because everything below it is a statement about ONE. `mint` stamps `g_doc`
        and `g_session` on every world an instance makes, so a pair that disagrees about either was never one
        tree and neither of them is the other's arm. */
     if (wa.doc != wb.doc || wa.session != wb.session) return WORLD_REL_INDEPENDENT;
     if (world_eq(wa, wb)) return WORLD_REL_SAME;
-    if (world_anc_holds(anc_b, nb, wa)) return WORLD_REL_ANCESTOR;
-    if (world_anc_holds(anc_a, na, wb)) return WORLD_REL_DESCENDANT;
+    /* An ancestor's record is in the descendant's history iff its point is at or before the coordinate at which the
+       descendant's chain left it; one emitted after is the other child's, which is a different arm of that world. */
+    if ((k = world_anc_index(anc_b, nb, wa)) >= 0) return a_at <= at_b[k] ? WORLD_REL_ANCESTOR : WORLD_REL_CONTRADICT;
+    if ((k = world_anc_index(anc_a, na, wb)) >= 0) return b_at <= at_a[k] ? WORLD_REL_DESCENDANT : WORLD_REL_CONTRADICT;
     /* NEITHER IS ABOVE THE OTHER IN ONE FOREST, WHICH IS THE WHOLE OF WHAT "CONTRADICT" MEANS HERE. A fork
        retires the point it branched at and mints a child for BOTH arms, so a live world's chain names every
        branch it came through; two live worlds that name each other nowhere came through different arms of
@@ -1069,7 +1102,7 @@ WorldRel world_vec_relate(const char *a, const char *b)
    not reached, which is what keeps this free of the `sent` mark that entry exists to record, and it is also
    what makes the two directions below exact where a filtered chain would answer CONTRADICT for an ancestor
    that never crossed. */
-WorldRel world_vec_relate_held(const char *vec, WorldId w)
+WorldRel world_vec_relate_held(const char *vec, int64_t at, WorldId w)
 {
     const WorldId *anc;
     WorldId a;
@@ -1114,8 +1147,14 @@ WorldRel world_vec_relate_held(const char *vec, WorldId w)
     /* IS THE ADDRESSEE ABOVE THIS FLOW — the COMMON case and the whole reason the criterion is not identity.
        A fork retires the point it branched at and mints a child for both arms, so the world a peer answered
        from stops naming any flow the first time that timeline branches; its descendants are that answering
-       timeline CONTINUED and are exactly the flows the addressee still speaks for. */
-    if (world_descends_from(w, a)) return WORLD_REL_ANCESTOR;
+       timeline CONTINUED and are exactly the flows the addressee still speaks for, up to the coordinate at which
+       this flow's chain left it: the edge of `w`'s ancestor one level below `a`. A point after that edge names
+       the addressee's other child. An edge with no coordinate (a resumed member's) is no branch. */
+    if (world_descends_from(w, a)) {
+        const int64_t left = MINTED_AT(world_level_ancestor(w.serial, MINTED_AT(a.serial - 1).depth + 1) - 1).branch_at;
+
+        return left == WORLD_AT_NONE || at <= left ? WORLD_REL_ANCESTOR : WORLD_REL_CONTRADICT;
+    }
     /* AND THE OTHER DIRECTION, ANSWERED RATHER THAN ASSUMED AWAY. A live world is a LEAF — an ancestor is a
        retired fork point by construction — so this is expected to answer false, and it is asked anyway
        because "expected to find nothing" is a claim about the caller's operand and not about this table: a

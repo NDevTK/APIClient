@@ -711,7 +711,7 @@ typedef struct {
        no forced invocation at all, so the next session inherits the document's explored paths and none of its
        uncalled code. */
     long orphans;
-    /* 'r': WHICH SENDING TIMELINES the parked flows are in — one per [vector, taken, arm] row of a flow's
+    /* 'r': WHICH SENDING TIMELINES the parked flows are in — one per [vector, taken, arm, at] row of a flow's
        commitment record (solver/flow.h). A positional field of the record before it exactly as 'o' is, never
        an alternative to being a flow or a candidate, so not a summand of flows+cands.
        ZERO IS A REAL ANSWER AND IT IS WHAT THIS ROW IS FOR. No counter anywhere held an 'r', so a residue

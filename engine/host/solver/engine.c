@@ -1963,7 +1963,7 @@ int engine_host_answered(uint32_t req, JSValueConst *out) {
  * the standby flow_answer_standby left before this resume, not on this entry. */
 /* The row a taken cross-instance answer owes, defined with the other commitment writer because what a receiving
    timeline has heard from is one question with one set of rules. */
-static void answer_commit_taken(JSContext *ctx, Flow *f, const char *world);
+static void answer_commit_taken(JSContext *ctx, Flow *f, const char *world, int64_t at);
 static void deliver_take_marks(Flow *f, EngineArrival m);   /* defined with the delivery, below */
 
 JSValue engine_host_take(JSContext *ctx, uint32_t req, int *pcompletion) {
@@ -2028,7 +2028,7 @@ JSValue engine_host_take(JSContext *ctx, uint32_t req, int *pcompletion) {
                             "a peer answer is taken at point %lld, which its answering vector <%s> cannot name — "
                             "engine_host_answer accepted the pair, so the register carries another point",
                             (long long)at, w);
-                    answer_commit_taken(ctx, f, w);
+                    answer_commit_taken(ctx, f, w, at);
                     /* The answer rests on the answering timeline's path, as a delivery rests on its sender's. */
                     deliver_take_marks(f, engine_arrival_of_token(m));
                     JS_FreeCString(ctx, w);
@@ -2334,7 +2334,7 @@ void engine_host_terminate(JSContext *ctx, uint32_t req) {
  * Returns 1 when the answer was written onto an entry of a flow that can still consume it, 0 when it was not
  * delivered. After a park the flows are still allocated (cold_park writes recipes; teardown frees them), so the
  * session-live test below is what keeps a found entry from counting as a delivery. */
-static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec);
+static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec, int64_t at);
 /* Defined with engine_route, the first edge that reads a peer's marks; counts every record refused for them. */
 static int peer_marks_word_ok(const char *word, size_t len);
 static long g_peer_marks_refused;
@@ -2599,7 +2599,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                    (engine_flow_addressee) narrows to the received rows on the peer's side; a foreclosed row
                    cannot be addressed, so a standby's refusal is made only here. */
                 if (source == ENGINE_ANSWER_PEER &&
-                    (verdict = deliver_admits(ctx, f, world)) != STEP_UNIT_ROUTED_DELIVERY) {
+                    (verdict = deliver_admits(ctx, f, world, at)) != STEP_UNIT_ROUTED_DELIVERY) {
                     if (verdict == STEP_UNIT_ROUTED_PARENT_TOOK) g_host_answers_foreclosed++;
                     refused++;
                     JS_FreeValue(ctx, p);
@@ -2670,7 +2670,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
             /* An entry that has left a standby hands every later answer to it: recording one here as well would
                deliver one peer timeline to two asking timelines. */
             if (pending_get_int(p, PEND_STANDBY_LEFT)) { fixed++; JS_FreeValue(ctx, p); continue; }
-            if ((verdict = deliver_admits(ctx, f, world)) != STEP_UNIT_ROUTED_DELIVERY) {
+            if ((verdict = deliver_admits(ctx, f, world, at)) != STEP_UNIT_ROUTED_DELIVERY) {
                 if (verdict == STEP_UNIT_ROUTED_PARENT_TOOK) g_host_answers_foreclosed++;
                 refused++;
                 JS_FreeValue(ctx, p);
@@ -3299,7 +3299,7 @@ static char *record_worlds_dup(const char *record) {
  * deliver_fork_arm minted; the parent that took the subtree) and only the first can be absent. The row is the
  * arm flow_deliver leaves through (solver/step_unit.h names every arm); `STEP_UNIT_ROUTED_DELIVERY` is the
  * admitting answer and a real row. */
-static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec)
+static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec, int64_t at)
 {
     int n = flow_world_commits(f), i;
     StepUnit verdict = STEP_UNIT_ROUTED_DELIVERY;
@@ -3326,7 +3326,7 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec)
                "a delivery-world commitment carried no small-integer minting mechanism (flow.h's FlowCommitArm) — "
                "the flow_world_commit_push that wrote this row omitted it");
         arm = (FlowCommitArm)JS_VALUE_GET_INT(av);
-        rel = world_vec_relate(vec, c);
+        rel = world_vec_relate(vec, at, c, flow_world_commit_point(e));
         if (JS_VALUE_GET_INT(tv)) {
             if (rel == WORLD_REL_CONTRADICT) {
                 /* The arm that should take a refused record exists: asserted here, the one line that knows the
@@ -3380,12 +3380,12 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec)
     return verdict;
 }
 
-/* Is a commitment to receiving `vec` already implied by this timeline's record? The arm a delivery forecloses
- * and the commitment it records share this answer, so they are minted together or not at all. A world's
- * ancestors are totally ordered, so a received commitment at or above `vec` refuses all `vec` would, and its arm
- * forecloses a subtree holding `vec`; foreclosed rows are not read. The test is not "any commitment below the
- * nearest named ancestor": world_ancestry keeps only worlds that crossed as a head, so that ancestor is the
- * nearest sender, not a fork point, and suppressing on it retires an arm on the receiver's own record.
+/* Has this timeline an arm for a record of `vec` at `at`, minted where it took that world or a deeper one? A
+ * received row at or above `vec` has one, at any point of the same world: an arm forecloses a sending world's
+ * branch, not a record (deliver_commit_slot places the row by its point). Foreclosed rows are not read. The test
+ * is not "any commitment below the nearest named ancestor": world_ancestry keeps only worlds that crossed as a
+ * head, so that ancestor is the nearest sender, not a fork point, and suppressing on it retires an arm on the
+ * receiver's own record.
  *
  * Named residual. Not covered: k mutually contradicting worlds under one named ancestor yield k+1 arms, one a
  * timeline no sender was in. Next diff builds: a vector naming a retired fork point once its other subtree has
@@ -3395,7 +3395,7 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec)
  * `covering`, when non-NULL and the answer is 1, gets the weakest covering row's arm (answer commitments too),
  * never the first match. Under `need_arm` an arm-free row (a root world heard while unmarked) covers nothing:
  * that flow can take a mark without forking, and its marked delivery owes the timeline that never received it. */
-static int deliver_commit_implied(JSContext *ctx, const Flow *f, const char *vec, bool need_arm,
+static int deliver_commit_implied(JSContext *ctx, const Flow *f, const char *vec, int64_t at, bool need_arm,
                                   FlowCommitArm *covering)
 {
     int n = flow_world_commits(f), i, implied = 0;
@@ -3413,7 +3413,7 @@ static int deliver_commit_implied(JSContext *ctx, const Flow *f, const char *vec
         DCHECK(JS_VALUE_GET_TAG(tv) == JS_TAG_INT,
                "a delivery-world commitment carried no small-integer received/foreclosed flag — a foreclosed row "
                "read as received would suppress the arm for a world this timeline never heard from");
-        rel = world_vec_relate(vec, c);
+        rel = world_vec_relate(vec, at, c, flow_world_commit_point(e));
         if (JS_VALUE_GET_INT(tv) && (rel == WORLD_REL_SAME || rel == WORLD_REL_ANCESTOR)) {
             JSValue av = JS_GetPropertyUint32(ctx, e, 2);
             FlowCommitArm row_arm;
@@ -3805,8 +3805,8 @@ static StepUnit g_step_unit;
    fork run" and "does this vector name a branch" agree for this producer but are different questions. With
    `mint` 0 (a replay re-taking what its path took) the arm is the one the recording run minted, which is a member
    of its own, so none is minted again. */
-static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, EngineArrival m, const char *why,
-                                      int mint)
+static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, int64_t at, EngineArrival m,
+                                      const char *why, int mint)
 {
     char *fork_point = world_vec_fork_point(vec);
     FlowCommitArm covering;
@@ -3825,7 +3825,7 @@ static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, 
        An implied commitment is covered by the deeper one's arm, whose foreclosure is a subtree containing this
        world, and which mechanism minted that arm is the covering row's statement, not a constant: a
        cross-instance answer also pushes received rows (answer_commit_taken), and its arm is owed, not minted. */
-    if (deliver_commit_implied(ctx, f, vec, true, &covering)) return covering;
+    if (deliver_commit_implied(ctx, f, vec, at, true, &covering)) return covering;
     DCHECK(flow_frame(f) == NULL,
            "a delivery-time fork was taken by a flow inside a program — flow_step makes deliveries only with no "
            "frame");
@@ -3839,23 +3839,61 @@ static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, 
     /* The one thing that makes the arm a different timeline, written after assembly so the arm's inherited
        record is the parent's as of before this delivery. Its other side is `f`, so the arm value is this same
        mechanism: a foreclosed row defers to the parent, and the parent is here. */
-    flow_world_commit_push(ctx, sib, vec, 0, FLOW_COMMIT_ARM_DELIVERY_FORK);
+    flow_world_commit_push(ctx, sib, vec, 0, FLOW_COMMIT_ARM_DELIVERY_FORK, at);
     return FLOW_COMMIT_ARM_DELIVERY_FORK;
 }
 
-/* This timeline's own half: from here on it is in the world it is about to hear from. A commitment already at or
-   below this world makes the push redundant (worlds comparable with a chain's deepest member are comparable with
-   all of it), which keeps the record O(the sender's distinct worlds) rather than O(its messages). It is not a
-   seen-set: a world arriving again is admitted as the first was; only a duplicate row is skipped. A deeper
-   world arriving after a shallower entry leaves that entry standing, because both are true and removing one
-   would mutate an Array the arms of this flow share. */
-static void deliver_commit_taken(JSContext *ctx, Flow *f, const char *vec, FlowCommitArm arm)
+/* Where this timeline's received row [vec, 1, arm, at] goes: -2 when a received row already refuses everything it
+ * would, -1 to append, or the slot of a received row it dominates. A deeper world covers it, as does the same world
+ * at a point at or after `at`; under `need_arm` an arm-free row (a root world heard while unmarked) covers nothing,
+ * as in deliver_commit_implied. The same world and arm at an earlier point is dominated, so it is replaced: the
+ * record stays O(the sender's distinct worlds and arms) rather than O(its messages). A row of the same world under
+ * another arm stays, since its refusals defer to another mechanism. It is not a seen-set: a world arriving again is
+ * admitted as the first was. A deeper world arriving after a shallower row leaves that row standing, as both are
+ * true. */
+static int deliver_commit_slot(JSContext *ctx, const Flow *f, const char *vec, int64_t at, FlowCommitArm arm,
+                               bool need_arm)
 {
-    /* The same predicate the arm above is minted on, so the row and the arm cannot drift apart: they are the two
-       halves of "this timeline has heard from `vec`". `arm` is what the fork above observed about its own run,
-       passed down, never re-derived here. */
-    if (!deliver_commit_implied(ctx, f, vec, arm != FLOW_COMMIT_ARM_NONE, NULL))
-        flow_world_commit_push(ctx, f, vec, 1, arm);
+    int n = flow_world_commits(f), i, slot = -1;
+
+    for (i = 0; i < n; i++) {
+        JSValue e = flow_world_commit_at(f, i);
+        JSValue cv = JS_GetPropertyUint32(ctx, e, 0);
+        JSValue tv = JS_GetPropertyUint32(ctx, e, 1);
+        JSValue av = JS_GetPropertyUint32(ctx, e, 2);
+        const char *c = JS_ToCString(ctx, cv);
+        const int64_t c_at = flow_world_commit_point(e);
+        FlowCommitArm row_arm;
+        WorldRel rel;
+
+        CHECK(c != NULL, "engine: OOM reading a receiving timeline's commitment while placing a new one");
+        DCHECK(JS_VALUE_GET_TAG(tv) == JS_TAG_INT && JS_VALUE_GET_TAG(av) == JS_TAG_INT,
+               "a delivery-world commitment carried no small-integer flag or minting mechanism");
+        row_arm = (FlowCommitArm)JS_VALUE_GET_INT(av);
+        rel = world_vec_relate(vec, at, c, c_at);
+        if (JS_VALUE_GET_INT(tv) && !(need_arm && row_arm == FLOW_COMMIT_ARM_NONE) &&
+            (rel == WORLD_REL_ANCESTOR || (rel == WORLD_REL_SAME && c_at >= at)))
+            slot = -2;
+        else if (slot == -1 && JS_VALUE_GET_INT(tv) && rel == WORLD_REL_SAME && row_arm == arm)
+            slot = i;
+        JS_FreeCString(ctx, c);
+        JS_FreeValue(ctx, cv);
+        JS_FreeValue(ctx, tv);
+        JS_FreeValue(ctx, av);
+        JS_FreeValue(ctx, e);
+        if (slot == -2) break;
+    }
+    return slot;
+}
+
+/* This timeline's own half: from here on it is in the world it is about to hear from, at `at`. `arm` is what the
+   fork above observed about its own run, passed down, never re-derived here. */
+static void deliver_commit_taken(JSContext *ctx, Flow *f, const char *vec, FlowCommitArm arm, int64_t at)
+{
+    const int slot = deliver_commit_slot(ctx, f, vec, at, arm, arm != FLOW_COMMIT_ARM_NONE);
+
+    if (slot == -1) flow_world_commit_push(ctx, f, vec, 1, arm, at);
+    else if (slot >= 0) flow_world_commit_advance(ctx, f, slot, vec, arm, at);
 }
 
 /* The same half for a cross-instance answer: the second producer of a received row, and why flow.h's vocabulary
@@ -3871,14 +3909,17 @@ static void deliver_commit_taken(JSContext *ctx, Flow *f, const char *vec, FlowC
  * recorded extra into an arm before resuming the consuming frame (engine_host_take asserts it). So when
  * flow_answer_fork clones the parent, the parent has no row for its own answer, the arm inherits nothing false,
  * and each side pushes its own row at its own take. A push at the answer would put the issuer's world on the
- * arm's list, contradicting the world the arm took. The suppression is the delivery path's predicate. */
-static void answer_commit_taken(JSContext *ctx, Flow *f, const char *world)
+ * arm's list, contradicting the world the arm took. The placement is the delivery path's. */
+static void answer_commit_taken(JSContext *ctx, Flow *f, const char *world, int64_t at)
 {
+    int slot;
+
     DCHECK(world != NULL && *world,
            "a cross-instance answer was recorded as a commitment with no answering timeline — a peer's answer names "
            "the world of the flow that ran it");
-    if (!deliver_commit_implied(ctx, f, world, false, NULL))
-        flow_world_commit_push(ctx, f, world, 1, FLOW_COMMIT_ARM_ANSWER_OWED);
+    slot = deliver_commit_slot(ctx, f, world, at, FLOW_COMMIT_ARM_ANSWER_OWED, false);
+    if (slot == -1) flow_world_commit_push(ctx, f, world, 1, FLOW_COMMIT_ARM_ANSWER_OWED, at);
+    else if (slot >= 0) flow_world_commit_advance(ctx, f, slot, world, FLOW_COMMIT_ARM_ANSWER_OWED, at);
 }
 
 /* The delivery itself, made by the receiving flow's own step: it runs with that flow switched in, under its
@@ -4131,7 +4172,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     DCHECKF(world_vec_point_ok(vec, sent),
             "a routed delivery is taken at sender point %lld, which its world vector <%s> cannot name — engine_route "
             "accepted the pair, so a re-queue carried a different point than the edge accepted", (long long)sent, vec);
-    verdict = deliver_admits(ctx, f, vec);
+    verdict = deliver_admits(ctx, f, vec, sent);
     if (verdict != STEP_UNIT_ROUTED_DELIVERY) {
         /* Not this timeline's message, and not a dropped work item: it belongs to the other side of a sender
            branch this timeline took a side at, and the flow there holds its own copy (engine_route attaches to
@@ -4162,10 +4203,10 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
         JS_FreeCString(ctx, record);
         JS_FreeValue(ctx, rv);
         JS_FreeValue(ctx, entry);
-        arm = deliver_fork_arm(ctx, f, vec, marks,
+        arm = deliver_fork_arm(ctx, f, vec, sent, marks,
                                "(a cross-document message arrived from one arm of a sender's branch — no "
                                "predicate was asked)", 1);
-        deliver_commit_taken(ctx, f, vec, arm);
+        deliver_commit_taken(ctx, f, vec, arm, sent);
         deliver_take_marks(f, marks);
     }
     free(vec);
@@ -4364,7 +4405,7 @@ static JSValue perform_q_take(JSContext *ctx, Flow *f) {
     DCHECK(n > 0, "an operation was taken from a flow whose queue is empty — the caller tested the queue to "
                   "get here, so the two reads have come apart");
     e = JS_GetPropertyUint32(ctx, f->perform_q, 0);
-    DCHECK(JS_IsObject(e), "a flow's operation queue held something that is not a [record, token] pair");
+    DCHECK(JS_IsObject(e), "a flow's operation queue held something that is not a [record, token, due, sent] entry");
     cow_engine_write_begin();
     for (i = 1; i < n; i++)
         perform_q_put(ctx, f->perform_q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, f->perform_q, (uint32_t)i));
@@ -4799,7 +4840,8 @@ static int flow_perform_due(JSContext *ctx, const Flow *f)
 char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
 {
     int n, i, ambiguous = 0;
-    char *best = NULL;
+    char *best = NULL, *out;
+    int64_t best_at = -1;
 
     DCHECK(f != NULL, "the addressee of a cross-instance operation was asked of no flow");
     DCHECK(doc_name != NULL && *doc_name,
@@ -4820,36 +4862,33 @@ char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
            to hear from. Only a received row says where this flow is. */
         if (JS_VALUE_GET_TAG(tv) == JS_TAG_INT && JS_VALUE_GET_INT(tv)) {
             const WorldId *anc;
+            const int64_t c_at = flow_world_commit_point(e);
             WorldId w;
 
             world_parse(c, &w, &anc, NULL);
             (void)anc;
             if (!strcmp(world_doc_name(w.doc), doc_name)) {
-                if (best == NULL) {
-                    best = reclaim_strdup(c);
-                    CHECK(best != NULL, "engine: OOM naming the peer timeline a cross-instance operation is "
-                                        "addressed to");
-                } else {
-                    WorldRel rel = world_vec_relate(c, best);
+                WorldRel rel = best == NULL ? WORLD_REL_DESCENDANT : world_vec_relate(c, c_at, best, best_at);
 
-                    DCHECK(rel != WORLD_REL_CONTRADICT,
-                           "two received commitments to one sending document contradict on a flow addressing its "
-                           "next operation — flow_world_commit_push refuses that pair at the append, so a row "
-                           "reached the list another way (the cold tier's replay can)");
-                    /* Deepest wins: world_vec_relate(a, b) answers DESCENDANT when `b` is an ancestor of `a`, so
-                       the candidate speaks for a strictly narrower subtree. SAME and ANCESTOR keep the
-                       incumbent. */
-                    if (rel == WORLD_REL_DESCENDANT) {
-                        char *d = reclaim_strdup(c);
-                        CHECK(d != NULL, "engine: OOM naming the peer timeline a cross-instance operation is "
-                                         "addressed to");
-                        free(best);
-                        best = d;
-                    } else if (rel == WORLD_REL_INDEPENDENT) {
-                        /* Two generations of one document, which no order resolves (engine.h). Recorded and read
-                           after the walk, so a later deeper row cannot un-ambiguate it. */
-                        ambiguous = 1;
-                    }
+                DCHECK(rel != WORLD_REL_CONTRADICT,
+                       "two received commitments to one sending document contradict on a flow addressing its "
+                       "next operation — flow_world_commit_push refuses that pair at the append, so a row "
+                       "reached the list another way (the cold tier's replay can)");
+                /* Deepest wins, and of one world the latest point: world_vec_relate(a, b) answers DESCENDANT when
+                   `b` is an ancestor of `a`, so the candidate speaks for a strictly narrower subtree, and a later
+                   point of the same world refuses every timeline an earlier one does. ANCESTOR keeps the
+                   incumbent. */
+                if (rel == WORLD_REL_DESCENDANT || (rel == WORLD_REL_SAME && c_at > best_at)) {
+                    char *d = reclaim_strdup(c);
+                    CHECK(d != NULL, "engine: OOM naming the peer timeline a cross-instance operation is "
+                                     "addressed to");
+                    free(best);
+                    best = d;
+                    best_at = c_at;
+                } else if (rel == WORLD_REL_INDEPENDENT) {
+                    /* Two generations of one document, which no order resolves (engine.h). Recorded and read
+                       after the walk, so a later deeper row cannot un-ambiguate it. */
+                    ambiguous = 1;
                 }
             }
         }
@@ -4858,8 +4897,11 @@ char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
         JS_FreeValue(ctx, tv);
         JS_FreeValue(ctx, e);
     }
-    if (ambiguous) { free(best); best = NULL; }
-    return best;
+    if (ambiguous || best == NULL) { free(best); return NULL; }
+    /* The history point, so the peer refuses its own timelines that left the addressee before this flow heard it. */
+    out = world_point_write(best, best_at);
+    free(best);
+    return out;
 }
 
 /* What the ask side did, as two lifetime counts over this process: `asks`, the cross-agent operations that
@@ -4886,6 +4928,8 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
 {
     RemoteOp *op;
     char *addressee = NULL;
+    const char *addressee_vec = NULL;
+    int64_t addressee_at = -1;
     int n, attached = 0, reask = 0;
 
     /* The ask, raised before anything can decline: a malformed arrival is still an arrival. */
@@ -4907,10 +4951,12 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
         remote_op_free(op);
         return;
     }
-    /* The asking world's vector with the asker's clock, and the addressee (a world of this instance as the peer
-       names it), refused the same way when either is not one world_serialize writes. */
+    /* The asking world's vector with the asker's clock, and the addressee (a history point of this instance as the
+       peer names it, world_point_write's grammar), refused the same way when either is not one this grammar
+       writes or names a point its vector cannot be at. */
     if (!world_vec_point_ok(remote_op_worlds(op), sent) ||
-        (strcmp(remote_op_addressee(op), ENGINE_ADDRESSEE_NONE) != 0 && !world_vec_well_formed(remote_op_addressee(op)))) {
+        (strcmp(remote_op_addressee(op), ENGINE_ADDRESSEE_NONE) != 0 &&
+         !world_point_parse(remote_op_addressee(op), &addressee_at, &addressee_vec))) {
         g_peer_vectors_refused++;
         remote_op_free(op);
         return;
@@ -4954,7 +5000,7 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
                "a cross-agent operation arrived with an empty addressee field — the grammar spells the unaddressed "
                "case as the ENGINE_ADDRESSEE_NONE token (solver/engine.h), so the two ends of the wire disagree");
         if (strcmp(addr, ENGINE_ADDRESSEE_NONE) != 0) {
-            addressee = reclaim_strdup(addr);
+            addressee = reclaim_strdup(addressee_vec);
             CHECK(addressee != NULL, "engine: OOM copying the timeline a peer addressed a cross-agent operation to — "
                                      "without it every timeline here would perform the operation, including ones the "
                                      "peer refuses to hear from");
@@ -4987,7 +5033,8 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
            flow the first time that timeline branches; its descendants are that timeline continued. Independent
            is not a refusal either (two forests, or a generation a park ended): uncertainty keeps the arm, so a
            wrong-agent addressee narrows nothing. */
-        if (addressee != NULL && world_vec_relate_held(addressee, f->world) == WORLD_REL_CONTRADICT) continue;
+        if (addressee != NULL && world_vec_relate_held(addressee, addressee_at, f->world) == WORLD_REL_CONTRADICT)
+            continue;
         /* Appended, because successive operations are sequential: the asking side parks on each in turn, and
            each is answered under its own token, which rides the program's row from the moment the operation
            starts (flow.h). Two questions from one peer in turn are not a fork. A re-ask of a take this path
@@ -7759,7 +7806,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->deliver_q = flow_deliver_fork(ctx, parent);
     /* Which sending timelines the arm is in, which is what makes sharing the queue above safe: an arm with the
        queue but not the commitments would re-admit a message its timeline foreclosed and deliver both arms of
-       one sender branch. Same split: each arm commits on its own from here; a [vector, taken, arm] row is never
+       one sender branch. Same split: each arm commits on its own from here; a [vector, taken, arm, at] row is never
        edited, and `arm` is a per-row fact, so copying entries carries it. A per-arm field added to the row would
        be an obligation here and at flow_release. */
     sib->deliver_world_q = flow_world_commit_fork(ctx, parent);
@@ -8016,7 +8063,7 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
             const char *w = JS_ToCString(ctx, aw);
 
             CHECK(w != NULL, "engine: OOM recording the peer timeline an answer arm takes");
-            flow_world_commit_push(ctx, f, w, 0, FLOW_COMMIT_ARM_ANSWER_TAKEN);
+            flow_world_commit_push(ctx, f, w, 0, FLOW_COMMIT_ARM_ANSWER_TAKEN, aat);
             JS_FreeCString(ctx, w);
         }
         /* The arm's own answer, the one record it cannot share: pending_fork shares an answered entry (an answer
@@ -8085,10 +8132,19 @@ static void flow_answer_standby(JSContext *ctx, Flow *f, int i) {
         void *parked;
         int in_program, in_job;
         const char *w;
+        int64_t wat = -1;
         Flow *sib;
 
         wv = pending_get(e, PEND_ANSWER_WORLD);
         DCHECK(JS_IsString(wv), "a standby was performed over an entry flow_answer_standby_at did not name");
+        {
+            JSValue av = pending_get(e, PEND_ANSWER_AT);
+
+            DCHECK(JS_IsNumber(av), "a standby's parent took an answer with no point — engine_host_answer writes the "
+                                    "point with the world");
+            CHECK(JS_ToInt64(ctx, &wat, av) == 0, "engine: a taken answer's point could not be read");
+            JS_FreeValue(ctx, av);
+        }
         DCHECK(pending_extra_count(e) == 0,
                "a standby was about to be left while answers beyond the first wait for arms — flow_answer_fork runs "
                "first in flow_step, so the arms and the standby would split one timeline between them");
@@ -8111,7 +8167,7 @@ static void flow_answer_standby(JSContext *ctx, Flow *f, int i) {
         se = pending_answer_standby(sib->pending, i);
         JS_FreeValue(ctx, se);
         /* The parent takes `w`, so the standby is the far side of it. */
-        flow_world_commit_push(ctx, sib, w, 0, FLOW_COMMIT_ARM_ANSWER_TAKEN);
+        flow_world_commit_push(ctx, sib, w, 0, FLOW_COMMIT_ARM_ANSWER_TAKEN, wat);
         /* It waits for the zone, as its parent did before the first answer. */
         flow_set_host_owed(sib);
         pending_set(e, PEND_STANDBY_LEFT, JS_TRUE);
@@ -11892,7 +11948,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
             perform_token_spent(ctx, token);
         }
         JS_FreeValue(ctx, answer);
-    } else if (deliver_admits(ctx, f, remote_op_worlds(op)) != STEP_UNIT_ROUTED_DELIVERY) {
+    } else if (deliver_admits(ctx, f, remote_op_worlds(op), sent) != STEP_UNIT_ROUTED_DELIVERY) {
         /* The program route receives the asking world as a delivery does, so a timeline committed against it
            neither runs the program nor answers; the timeline on the other side of that commitment holds its own
            copy of the entry (perform_q_fork) and answers. */
@@ -11912,13 +11968,13 @@ static void flow_perform(JSContext *ctx, Flow *f)
            the asked timeline takes the asker's marks; the arm forked first is the timeline never asked, which
            holds no program row and so answers nothing under the asker's rendezvous. A re-take mints none: the
            recording run's take minted it. */
-        arm = deliver_fork_arm(ctx, f, remote_op_worlds(op), marks,
+        arm = deliver_fork_arm(ctx, f, remote_op_worlds(op), sent, marks,
                                "(a cross-agent operation arrived from a marked or branched asker — no predicate "
                                "was asked)", g_perform_at < 0);
         perform_taken(f, record, sent);
         /* The row owes its peer the answer until its program completes (flow_answer_perform). */
         if (token) f->op_state[g_perform_at] = FLOW_OP_OPEN;
-        deliver_commit_taken(ctx, f, remote_op_worlds(op), arm);
+        deliver_commit_taken(ctx, f, remote_op_worlds(op), arm, sent);
         deliver_take_marks(f, marks);
         own = token ? reclaim_strdup(token) : NULL;
         /* The program is read before the row is made, because reading it sets the operation's operands on the
