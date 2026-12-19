@@ -4702,6 +4702,12 @@ void flow_registry_free(JSContext *ctx) {
     int rel_i = 0, culprit = -1, culprit_frame = 0, culprit_park = 0, culprit_paged = 0, culprit_started = 0;
     JSRuntime *rrt = JS_GetRuntime(ctx);
 #endif
+    /* Every take a survivor rests inside ends unfinished before any survivor is released: a release frees the DOM
+       nodes its flow created, whose wrappers another survivor's resting reach can hold marks on. */
+    for (int i = 0; i < g_flows_n; i++) {
+        JS_OrphanWalkFree(JS_GetRuntime(ctx), FLOW_AT(i)->orphan_walk);
+        FLOW_AT(i)->orphan_walk = NULL;
+    }
     while (g_flows_n) {
         /* And which arm of `g_departures` this one is, raised on the line that performs it and above the
            dev/release split because the departure happens in both. See g_departures_teardown. */
