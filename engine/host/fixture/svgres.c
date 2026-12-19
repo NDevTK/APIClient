@@ -1,4 +1,31 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
+   on its pending line and not in the result document. */
+typedef struct { char *url, *destination, *mode; } TfSeenRequest;
+static TfSeenRequest *g_tf_seen_req;
+static int g_tf_seen_req_n, g_tf_seen_req_cap;
+
+static void tf_seen_request_note(const char *url, const char *destination, const char *mode) {
+    for (int i = 0; i < g_tf_seen_req_n; i++)
+        if (!strcmp(g_tf_seen_req[i].url, url) && !strcmp(g_tf_seen_req[i].destination, destination) &&
+            !strcmp(g_tf_seen_req[i].mode, mode))
+            return;
+    if (g_tf_seen_req_n == g_tf_seen_req_cap) {
+        g_tf_seen_req_cap = g_tf_seen_req_cap ? 2 * g_tf_seen_req_cap : 64;
+        g_tf_seen_req = realloc(g_tf_seen_req, (size_t)g_tf_seen_req_cap * sizeof *g_tf_seen_req);
+        CHECK(g_tf_seen_req != NULL, "the fixture could not grow its record of the requests it was shown");
+    }
+    g_tf_seen_req[g_tf_seen_req_n].url = strdup(url);
+    g_tf_seen_req[g_tf_seen_req_n].destination = strdup(destination);
+    g_tf_seen_req[g_tf_seen_req_n].mode = strdup(mode);
+    CHECK(g_tf_seen_req[g_tf_seen_req_n].url && g_tf_seen_req[g_tf_seen_req_n].destination &&
+          g_tf_seen_req[g_tf_seen_req_n].mode, "the fixture could not record a request it was shown");
+    g_tf_seen_req_n++;
+}
+
+static void svgres_asked(const TfAsk *a) { tf_seen_request_note(a->abs, a->destination, a->mode); }
 
 /* Whether a request whose address begins with `prefix` was shown, and, unless `destination` is NULL, with that
    destination and mode. */
@@ -49,3 +76,4 @@ static void probes_svgres(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_svgres);
+TF_HOST(svgres, .docs = TF_HOST_DOCS("svgres"), .asked = svgres_asked);

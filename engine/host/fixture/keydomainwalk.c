@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
 
 /* The row of the `keydomainwalk` document (fixture/keydomainwalk.h): 200 unknown-key reads of a Document and a
    WindowProxy over 2,000 unnamed elements charge no walk of them, read as the run's share of `twDomWalkInput`. */

@@ -1,4 +1,28 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The cross-origin peer post: the host raises the latch when the page asks `/api/xdmready`, after its handlers are listening,
+   and routes the post once. The peer is cross-origin and is not the origin either handler gates on, so the
+   stamped origin is the example and both arms of each `event.origin ===` fork; the pinned arms are what the rows
+   read. */
+static char g_xdm1_dsrc[TF_DELIVERY_SRC_CAP], g_xdm1_osrc[TF_DELIVERY_SRC_CAP];
+static char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
+static int g_xdm_ready, g_xdm_routed;
+
+static void xdmulti_asked(const TfAsk *a) {
+    if (!strcmp(a->abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
+}
+
+/* At each consultation; the post is routed once the page asked /api/xdmready. */
+static void xdmulti_consult(JSContext *ctx) {
+    if (g_xdm_ready && !g_xdm_routed) {
+        g_xdm_routed = 1;
+        /* Two records in one consultation, so every timeline appends them in post order (engine_route). */
+        fixture_post_from_peer(ctx, "xmpeer", "xdmone", "https://peer.example", g_xdm1_dsrc, g_xdm1_osrc, 0);
+        fixture_post_from_peer(ctx, "xmpeer", "<b>xdmtwo</b>", "https://peer.example", g_xdm2_dsrc, g_xdm2_osrc,
+                               0);
+    }
+}
 
 /* The rows of the `xdmulti` document. */
 static void probes_xdmulti(const char *js, Probe *tab, int *n) {
@@ -37,3 +61,4 @@ static void probes_xdmulti(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_xdmulti);
+TF_HOST(xdmulti, .docs = TF_HOST_DOCS("xdmulti"), .asked = xdmulti_asked, .consult = xdmulti_consult);

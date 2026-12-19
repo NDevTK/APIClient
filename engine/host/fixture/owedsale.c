@@ -1,4 +1,16 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* Whether `/api/osdue` was asked: until then hostreq_answer_all holds every `held.` host read. */
+static int g_tf_held_due;
+
+/* Whether a host request's operation is one this host holds: the page's `held.` reads, until `/api/osdue` was
+   asked. */
+static int tf_host_holds_op(const char *op) { return !strncmp(op, "held.", 5) && !g_tf_held_due; }
+
+static void owedsale_asked(const TfAsk *a) {
+    if (!strncmp(a->abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
+}
 
 /* The rows of the `owedsale` document (fixture/owedsale.h): a flow sold while the host owes it an answer
    leaves the scheduler's owed set. */
@@ -15,3 +27,4 @@ static void probes_owedsale(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_owedsale);
+TF_HOST(owedsale, .docs = TF_HOST_DOCS("owedsale"), .asked = owedsale_asked, .holds_host_request = tf_host_holds_op);

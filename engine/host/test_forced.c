@@ -881,27 +881,8 @@ static int tf_cold_late_hold(const char *abs, const char *line);
 static int tf_cold_late_holds(const char *line);
 static int tf_cold_late_pay(JSContext *ctx);
 static int tf_cold_late_awaits(JSContext *ctx);
-/* The cross-origin peer posts of the messaging, two-message and held-delivery documents: fixture_provide raises a
-   latch when the page asks `/api/xdready`, `/api/xdmready` or `/api/chready`, after its handlers are listening,
-   and the exploring session's hook routes each document's posts once. */
-static int  g_xd_ready, g_xd_routed, g_xdm_ready, g_xdm_routed, g_ch_ready, g_ch_routed;
-/* Whether `/api/osdue` was asked: until then hostreq_answer_all holds every `held.` host read (HTML_OWEDSALE). */
-static int  g_tf_held_due;
-/* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
-   asked, and per question the answers that came back and how many read each count (0 before the timer, 1 after). */
-int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
-/* …and the third question, asked once the timer has run (`/api/od-grown`), due at `g_od_asked_at`, the furthest
-   reply clock when the first two were asked. */
-int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
-static int64_t g_od_asked_at;
-static void fixture_ask_opdue(JSContext *ctx);
 /* The fixture's realm, set in main before the scheduler is seeded. */
 JSContext *g_probe_ctx;
-char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
-static char g_xdm1_dsrc[TF_DELIVERY_SRC_CAP], g_xdm1_osrc[TF_DELIVERY_SRC_CAP];
-char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
-static char g_ch_dsrc[TF_DELIVERY_SRC_CAP], g_ch_osrc[TF_DELIVERY_SRC_CAP];
-static void fixture_route_gadget_post(JSContext *ctx);
 
 /* ─── THE ADDRESSES THIS HOST SERVES AS SOMETHING OTHER THAN JSON: A PAIR, AND A THIRD AT ANOTHER DOOR ───
  *
@@ -1491,26 +1472,6 @@ static void tf_seen_note(const char *url, const char *pinned, const char *prov, 
           "the fixture could not record a pending line it was shown");
     g_tf_seen_n++;
 }
-TfSeenRequest *g_tf_seen_req;
-int g_tf_seen_req_n, g_tf_seen_req_cap;
-
-static void tf_seen_request_note(const char *url, const char *destination, const char *mode) {
-    for (int i = 0; i < g_tf_seen_req_n; i++)
-        if (!strcmp(g_tf_seen_req[i].url, url) && !strcmp(g_tf_seen_req[i].destination, destination) &&
-            !strcmp(g_tf_seen_req[i].mode, mode))
-            return;
-    if (g_tf_seen_req_n == g_tf_seen_req_cap) {
-        g_tf_seen_req_cap = g_tf_seen_req_cap ? 2 * g_tf_seen_req_cap : 64;
-        g_tf_seen_req = realloc(g_tf_seen_req, (size_t)g_tf_seen_req_cap * sizeof *g_tf_seen_req);
-        CHECK(g_tf_seen_req != NULL, "the fixture could not grow its record of the requests it was shown");
-    }
-    g_tf_seen_req[g_tf_seen_req_n].url = strdup(url);
-    g_tf_seen_req[g_tf_seen_req_n].destination = strdup(destination);
-    g_tf_seen_req[g_tf_seen_req_n].mode = strdup(mode);
-    CHECK(g_tf_seen_req[g_tf_seen_req_n].url && g_tf_seen_req[g_tf_seen_req_n].destination &&
-          g_tf_seen_req[g_tf_seen_req_n].mode, "the fixture could not record a request it was shown");
-    g_tf_seen_req_n++;
-}
 
 /* The request content the zone was shown, deduplicated: a fetch()'s content read (engine_pending_request's
    text) after its absolute address and a space, and an `xhr.send` record whole. A row about a header value's
@@ -1536,22 +1497,6 @@ static void tf_seen_content_note(const char *address, const char *text, size_t l
     g_tf_content[g_tf_content_n++] = one;
 }
 
-/* The WebSocket handshakes the zone was shown (a pending line in mode `websocket`), each with the request
-   facts WebSockets §2.2 "Opening handshake" step 2 states, joined as
-   `METHOD|destination|credentials|referrer|<h or ->`, the last saying whether it carries a header list. */
-TfWsState g_tf_ws[8];
-int g_tf_ws_n;
-
-static void tf_ws_note(const char *url, const char *method, const char *destination, const char *credentials,
-                       const char *referrer, const char *headers_key) {
-    int has_headers = strcmp(headers_key, "-") != 0;   /* "-" is an empty list's digest word */
-
-    if (g_tf_ws_n == (int)COUNTOF(g_tf_ws)) return;
-    snprintf(g_tf_ws[g_tf_ws_n].url, sizeof g_tf_ws[0].url, "%s", url);
-    snprintf(g_tf_ws[g_tf_ws_n].facts, sizeof g_tf_ws[0].facts, "%s|%s|%s|%s|%s", method, destination,
-             credentials, referrer, has_headers ? "h" : "-");
-    g_tf_ws_n++;
-}
 
 static int g_tf_payments;
 
@@ -1788,6 +1733,90 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 }
 
 
+/* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
+   a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
+void tf_notices_drain(void)
+{
+    const char *nz;
+
+    /* NOTICES ARE ONE-WAY. `navigable.create` announces a document the engine named itself, so there is nothing
+       to answer; draining it is the whole of this fixture's obligation, and a read that needs the child's
+       ACTIVE DOCUMENT still comes through as a request above.
+       ONE OF THEM IS READ, AND THE READ IS ALSO A GRAMMAR CHECK. `document.seed` is the record a `route-seed`
+       row is about, and the same walk asserts what every reader of this record asserts — an address, and a
+       provenance that is one of the two words a declaration can carry. A host that merely counted them would
+       be the reader that cannot tell a shifted field from a real one. */
+    for (nz = engine_host_notices(); *nz; ) {
+        const char *end = strchr(nz, '\n');
+        size_t len = end ? (size_t)(end - nz) : strlen(nz);
+
+        if (len > sizeof(ROUTE_SEED_NOTICE) &&
+            !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
+            const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
+            const char *tab = memchr(addr, '\t', len - sizeof(ROUTE_SEED_NOTICE));
+            const char *dtab, *wtab, *itab;
+            size_t alen;
+            size_t plen;
+            size_t dlen;
+            size_t wlen;
+
+            DCHECK(tab != NULL,
+                   "a route declaration carried no PROVENANCE after its address — solver/route_seed.c writes "
+                   "both fields with one snprintf, so a record with one of them is that writer and this reader "
+                   "having parted, and the field this host would read as an address is the whole record");
+            if (!tab) { nz = end ? end + 1 : nz + len; continue; }
+            alen = (size_t)(tab - addr);
+            /* …and the drive mark after the provenance, the witness mark, and the declaring document last. */
+            dtab = memchr(tab + 1, '\t', len - (size_t)(tab + 1 - nz));
+            wtab = dtab ? memchr(dtab + 1, '\t', len - (size_t)(dtab + 1 - nz)) : NULL;
+            itab = wtab ? memchr(wtab + 1, '\t', len - (size_t)(wtab + 1 - nz)) : NULL;
+            DCHECK(dtab != NULL && wtab != NULL && itab != NULL && itab + 1 < nz + len,
+                   "a route declaration carried no DRIVE MARK, WITNESS MARK or declaring document after its "
+                   "provenance — solver/route_seed.c writes `document.seed<TAB><address><TAB><provenance><TAB>"
+                   "<driven><TAB><pinned><TAB><issuer>` with one snprintf");
+            if (!dtab || !wtab || !itab) { nz = end ? end + 1 : nz + len; continue; }
+            plen = (size_t)(dtab - (tab + 1));
+            dlen = (size_t)(wtab - (dtab + 1));
+            wlen = (size_t)(itab - (wtab + 1));
+            DCHECK((dlen == strlen(PENDING_DRIVEN_YES) && !memcmp(dtab + 1, PENDING_DRIVEN_YES, dlen)) ||
+                   (dlen == strlen(PENDING_DRIVEN_NO) && !memcmp(dtab + 1, PENDING_DRIVEN_NO, dlen)),
+                   "a route declaration stated a drive mark that is neither token engine.h declares");
+            DCHECK((wlen == strlen(PENDING_PINNED_YES) && !memcmp(wtab + 1, PENDING_PINNED_YES, wlen)) ||
+                   (wlen == strlen(PENDING_PINNED_NO) && !memcmp(wtab + 1, PENDING_PINNED_NO, wlen)),
+                   "a route declaration stated a witness mark that is neither token engine.h declares");
+            DCHECK(alen > 0, "a route declaration named no address — the emitter refuses an empty one, so an "
+                             "empty field here is a record split at the wrong tab");
+            /* TWO RUNGS, because they are two different failures. The first is the one this record can be
+               WRONG about while looking right: `observed` is a real member of the vocabulary and means "a real
+               load of this document makes exactly this request", which is false of every declaration by
+               construction — §7.4.4 is reached only by running the page's code — so a declaration carrying it
+               would be navigated freely by a zone that had no reason to doubt it. The second is the ordinary
+               grammar check, which a field read at the wrong offset fails. */
+            DCHECK(plen != strlen(PENDING_PROVENANCE_OBSERVED) ||
+                   memcmp(tab + 1, PENDING_PROVENANCE_OBSERVED, plen) != 0,
+                   "a route declaration stated `observed`, which no declaration can be: a real load of this "
+                   "document makes no pushState, so nothing it names is a request a real client makes, and a "
+                   "zone reading that word would navigate a derived address as though a session had asked for "
+                   "it");
+            DCHECK((plen == strlen(PENDING_PROVENANCE_DERIVED) &&
+                    !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen)) ||
+                   (plen == strlen(PENDING_PROVENANCE_FORCED) &&
+                    !memcmp(tab + 1, PENDING_PROVENANCE_FORCED, plen)),
+                   "a route declaration stated a provenance that is neither `derived` nor `forced` — the only "
+                   "two words a declaration can carry, so any other is a field read at the wrong offset");
+            g_seed_declarations++;
+            if (alen == strlen(FIXTURE_DECLARED_ROUTE) &&
+                !memcmp(addr, FIXTURE_DECLARED_ROUTE, alen) &&
+                plen == strlen(PENDING_PROVENANCE_DERIVED) &&
+                !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
+                g_seed_route_derived = 1;
+        }
+        if (g_tf_host && g_tf_host->notice) g_tf_host->notice(nz, len);
+        if (!end) break;
+        nz = end + 1;
+    }
+}
+
 static int fixture_provide(JSContext *ctx) {
     const char *urls;
     int filled = 0;
@@ -1857,11 +1886,10 @@ static int fixture_provide(JSContext *ctx) {
         abs = ok ? url_serialize(&rec, /*exclude_fragment*/ false) : NULL;
         url_record_free(&rec);
         CHECK(abs, "the fixture could not serialize the URL it is answering");
-        ask = (TfAsk){ abs, whole, method, destination, provenance, driven, mode, occurrence,
+        ask = (TfAsk){ abs, whole, method, destination, provenance, driven, credentials, mode, occurrence,
                        { method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url } };
         if (g_tf_host && g_tf_host->asked) g_tf_host->asked(&ask);
         tf_seen_note(abs, pinned, provenance, driven, address);
-        tf_seen_request_note(abs, destination, mode);
         if (strcmp(headers_key, "-")) {
             char *content = engine_pending_request(ctx, &key);
 
@@ -1869,7 +1897,6 @@ static int fixture_provide(JSContext *ctx) {
             tf_seen_content_note(abs, content, strlen(content));
             free(content);
         }
-        if (!strcmp(mode, "websocket")) tf_ws_note(abs, method, destination, credentials, referrer, headers_key);
         /* THE ONE REPLY RECORD every host delivers — the same shape the trusted zone stringifies as JSON. */
         /* `application/json` is what this fixture SERVES, stated by the host that serves it — the same
            position the trusted zone is in when it stamps `computedType` on a real reply (fetch.h). */
@@ -1903,12 +1930,6 @@ static int fixture_provide(JSContext *ctx) {
            here: `engine_pending_fetches` skips a refused entry, so the address is never joined again and
            this branch is never reached a second time. A fixture-side `once` flag would be a second answer
            to that question and free to disagree with it. */
-        if (!strcmp(abs, "https://x.test/api/xdready")) g_xd_ready = 1;
-        if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
-        if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
-        if (!strcmp(abs, "https://x.test/api/od-ready")) g_od_ready = 1;
-        if (!strcmp(abs, "https://x.test/api/od-grown")) g_od_grown = 1;
-        if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
         if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -10740,9 +10761,6 @@ static int tf_xhr_declined(const char *op, size_t len) {
     return at_url && !is_get;
 }
 
-/* Whether a host request's operation is one this fixture holds (HTML_OWEDSALE's `held.` reads, until
-   `/api/osdue` was asked). */
-static int tf_host_holds_op(const char *op) { return !strncmp(op, "held.", 5) && !g_tf_held_due; }
 
 /* The provider's statement of which host requests it holds (engine_set_provider_host_holds), over one
    `id<TAB>asker<TAB>op` record. */
@@ -10750,7 +10768,7 @@ static int tf_host_holds(const char *record) {
     const char *t1 = strchr(record, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
 
     DCHECK(t2 != NULL, "an outstanding host request did not arrive as `id<TAB>asker<TAB>op`");
-    return t2 != NULL && tf_host_holds_op(t2 + 1);
+    return t2 != NULL && g_tf_host && g_tf_host->holds_host_request && g_tf_host->holds_host_request(t2 + 1);
 }
 
 /* Child document ids this fixture has handed out. Starts above the fixture's own document (1). */
@@ -10783,7 +10801,7 @@ static int hostreq_answer_all(JSContext *ctx)
         if (!tab || !end) break;
         id = (uint32_t)strtoul(p, NULL, 10);
         /* A held read stays owed, as a zone with latency leaves it, until its due request was asked. */
-        if (tf_host_holds_op(tab + 1)) {
+        if (g_tf_host && g_tf_host->holds_host_request && g_tf_host->holds_host_request(tab + 1)) {
             p = end + 1;
             continue;
         }
@@ -17765,9 +17783,7 @@ static int fixture_have_answers(void) {
 
     /* Before the sampling gate, so a post leaves, and a document's host act runs, at the first consultation
        after the page asked for it. */
-    fixture_route_gadget_post(g_probe_ctx);
     tf_host_consult(g_probe_ctx);
-    fixture_ask_opdue(g_probe_ctx);
     if (engine_sched_events() < next) return 0;
     next = engine_sched_events() + PROBE_SAMPLE_EVERY;
     /* THE RESULT DOCUMENT, RENDERED AT A STEP BOUNDARY WITH NO FLOW SWITCHED IN — which is the position this
@@ -18092,7 +18108,7 @@ static int fixture_op_asked(void) { return g_op_asked; }
    instance materialized it into. `world_serialize` refuses a world this instance did not mint (only the minting
    instance holds the fork edges), so a fixture standing in for a peer performs the arrival first, as a real one
    does, and reads the text its own writer produced. Owned by the segment table. */
-static const char *tf_peer_vector(JSContext *ctx, const char *peer_doc)
+const char *tf_peer_vector(JSContext *ctx, const char *peer_doc)
 {
     WorldId peer = { world_doc_intern(peer_doc), 1, 0 };
     const char *const *carried;
@@ -18200,61 +18216,8 @@ static void fixture_route_peer_post(JSContext *ctx) {
     fixture_post_from_peer(ctx, "mpeer", "tf-peer-post", "https://peer.example", NULL, NULL, 0);
 }
 
-/* The peer is cross-origin and is not the origin either handler gates on, so the stamped origin is the
-   example and both arms of each `event.origin ===` fork; the pinned arms are what the rows read. */
-static void fixture_route_gadget_post(JSContext *ctx) {
-    if (g_xd_ready && !g_xd_routed) {
-        g_xd_routed = 1;
-        fixture_post_from_peer(ctx, "xpeer", "<b>xdpost</b>", "https://peer.example", g_xd_dsrc, g_xd_osrc, 0);
-    }
-    /* Two records in one consultation, so every timeline appends them in post order (engine_route). */
-    if (g_xdm_ready && !g_xdm_routed) {
-        g_xdm_routed = 1;
-        fixture_post_from_peer(ctx, "xmpeer", "xdmone", "https://peer.example", g_xdm1_dsrc, g_xdm1_osrc, 0);
-        fixture_post_from_peer(ctx, "xmpeer", "<b>xdmtwo</b>", "https://peer.example", g_xdm2_dsrc, g_xdm2_osrc,
-                               0);
-    }
-    if (g_ch_ready && !g_ch_routed) {
-        g_ch_routed = 1;
-        fixture_post_from_peer(ctx, "chpeer", "chgo", "https://peer.example", g_ch_dsrc, g_ch_osrc, 0);
-    }
-}
 
 
-/* The operation-due document's two questions (fixture/opdue.h), asked once the page has armed its timer, each by
-   its own peer so their records differ: `length` due TF_OPDUE_LEAD_WORK past the furthest timeline's reply clock,
-   which the timer's deadline precedes, then `length` due at 0. The second is asked last and due first, so a
-   timeline takes it ahead of the first only because its queue is ordered by due point (flow_queue_insert_due).
-   `length` is answered from §7.2.3's record when a timeline takes the question (flow_perform), so the count each
-   answer reads is the count at its take. Once the timer has run, a third peer asks `length` due at the furthest
-   clock the first two were asked at, which the timer's deadline follows. */
-static void fixture_ask_opdue(JSContext *ctx) {
-    char marks[64], rec[512];
-    EngineArrival clear = { PROV_DERIVED, 0, 0 };
-    int64_t furthest = 0;
-    Flow *f;
-
-    if (g_doc != HTML_OPDUE || g_sess != SESS_EXPLORE) return;
-    engine_arrival_token(clear, marks, sizeof marks);
-    if (g_od_grown && g_od_asked && !g_od_past_asked) {
-        g_od_past_asked = 1;
-        snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
-                 tf_peer_vector(ctx, "odpeerpast"), marks, ENGINE_ADDRESSEE_NONE);
-        engine_perform(ctx, TF_OPDUE_PAST, rec, g_od_asked_at, 0);
-        return;
-    }
-    if (!g_od_ready || g_od_asked) return;
-    g_od_asked = 1;
-    for (int i = 0; (f = flow_at(i)) != NULL; i++)
-        if (engine_reply_clock(f) > furthest) furthest = engine_reply_clock(f);
-    g_od_asked_at = furthest;
-    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
-             tf_peer_vector(ctx, "odpeerlate"), marks, ENGINE_ADDRESSEE_NONE);
-    engine_perform(ctx, TF_OPDUE_LATE, rec, furthest + TF_OPDUE_LEAD_WORK, 0);
-    snprintf(rec, sizeof rec, "windowproxy.get\t%s\t%s\t%s\t%s\tlength", world_doc_name(world_local_doc()),
-             tf_peer_vector(ctx, "odpeernow"), marks, ENGINE_ADDRESSEE_NONE);
-    engine_perform(ctx, TF_OPDUE_NOW, rec, 0, 0);
-}
 
 /* THE QUESTION, ASKED ONCE, THROUGH THE PRODUCTION DOOR. `windowproxy.get … window` is HTML §7.2.1.3.1
    "CrossOriginProperties ( O )"'s `{ [[Property]]: "window", [[NeedsGetter]]: true }`, a member a cross-origin

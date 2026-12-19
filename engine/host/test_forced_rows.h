@@ -686,49 +686,21 @@ void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, co
 
 #define TF_REFIRE_B "300000000000003"
 
-extern int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
-extern int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
 extern JSContext *g_probe_ctx;
 
-/* The sources each routed post mints, written when it is routed and read by the rows; empty before. */
-#define TF_DELIVERY_SRC_CAP 64
-
-extern char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
-extern char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
-
-/* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
-   on its pending line and not in the result document. */
-typedef struct { char *url, *destination, *mode; } TfSeenRequest;
-
-extern TfSeenRequest *g_tf_seen_req;
-extern int g_tf_seen_req_n, g_tf_seen_req_cap;
-typedef struct { char url[96], facts[96]; } TfWsState;
-extern TfWsState g_tf_ws[8];
-extern int g_tf_ws_n;
 
 
 
-extern int g_seed_route_derived;
-extern int g_seed_declarations;
-extern int g_docfetch_cross_site;
+
+
+
 
 /* The address the fixture's own statement composes out of the region its own host serves — see the statement.
    Stated here as the whole serialized URL because that is what the notice carries: §7.2.5 step 5's
    encoding-parse resolves the argument against the document's address before §7.4.4 ever sees it. */
 #define FIXTURE_DECLARED_ROUTE "https://x.test/routes/us-west-2/admin"
 
-/* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>
-   <marks><TAB><clock><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question
-   expects. */
-#define TF_OPDUE_NOW "tf-opdue-now"
 
-#define TF_OPDUE_LATE "tf-opdue-late"
-
-#define TF_OPDUE_PAST "tf-opdue-past"
-
-void tf_opdue_answer(const char *nz, size_t len);
-void tf_notices_drain(void);
-extern long g_tf_walk_at_run;
 
 /* The rows of the `requestroute` and `requestredrive` documents (fixture/requestroute.h): each click-sent request
    whose host a query value decides fires with its clicks as its whole route; in `requestroute` a chain driving a

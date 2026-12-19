@@ -12,7 +12,7 @@
    delivered under, in PendRequestKey's order (method, mode, referrer policy, referrer, headers, body, occurrence,
    URL as listed). */
 typedef struct TfAsk {
-    const char *abs, *line, *method, *destination, *provenance, *driven, *mode, *occurrence;
+    const char *abs, *line, *method, *destination, *provenance, *driven, *credentials, *mode, *occurrence;
     const char *key[8];
 } TfAsk;
 
@@ -33,6 +33,9 @@ typedef struct TfHost {
     int (*holds)(const char *line);     /* whether a bill line names a request the document's host owes */
     void (*host_request)(const char *op, size_t len);   /* each host request answered, by its `op` field and
                                                            what follows it in the record (`len` bytes) */
+    int (*holds_host_request)(const char *op);   /* whether the document's host holds a host request rather than
+                                                    answering it now, by its `op` field onwards */
+    void (*notice)(const char *nz, size_t len);  /* each engine notice the host drains (`len` bytes) */
     void (*consult)(JSContext *ctx);    /* each consultation of the park hook that answers the document's
                                            statements, before its sampling gate; `ctx` is the fixture's realm */
 } TfHost;
@@ -90,6 +93,21 @@ const char *tf_sale_at(TfSaleState *s, const char *owed, unsigned how, void (*fi
 /* `sellInStep()`'s record (fixture/sale.h's salestep); the global is installed in every realm. */
 typedef struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } TfStepState;
 extern TfStepState g_tf_step;
+/* The host's records the navigation document's rows read: route declarations (`document.seed` notices) drained,
+   and whether one named FIXTURE_DECLARED_ROUTE stating `derived`; and document loads asked for a cross-site
+   address. Kept for every document, since the drain asserts each declaration's grammar. */
+extern int g_seed_route_derived;
+extern int g_seed_declarations;
+extern int g_docfetch_cross_site;
+/* The DOM walk charged when the engine run began (THREAD_WORK_DOM_WALK). */
+extern long g_tf_walk_at_run;
+/* The sources each routed post mints, written when it is routed and read by the rows; empty before. */
+#define TF_DELIVERY_SRC_CAP 64
+/* Drains the engine's notices, each shown to the document's `notice` hook; rows that count notices drain
+   before reading. */
+void tf_notices_drain(void);
+/* The segment table's vector for the peer document `peer_doc`. */
+const char *tf_peer_vector(JSContext *ctx, const char *peer_doc);
 /* Routes a post from the peer document `peer_doc` to this instance, due at `due` (0: now); `data_src` and
    `origin_src`, when given, receive the delivery's attacker sources. */
 void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const char *message, const char *origin,

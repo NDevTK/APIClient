@@ -1,4 +1,26 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The WebSocket handshakes the zone was shown (a pending line in mode `websocket`), each with the request
+   facts WebSockets §2.2 "Opening handshake" step 2 states, joined as
+   `METHOD|destination|credentials|referrer|<h or ->`, the last saying whether it carries a header list. */
+static struct { char url[96], facts[96]; } g_tf_ws[8];
+static int g_tf_ws_n;
+
+static void tf_ws_note(const char *url, const char *method, const char *destination, const char *credentials,
+                       const char *referrer, const char *headers_key) {
+    int has_headers = strcmp(headers_key, "-") != 0;   /* "-" is an empty list's digest word */
+
+    if (g_tf_ws_n == (int)COUNTOF(g_tf_ws)) return;
+    snprintf(g_tf_ws[g_tf_ws_n].url, sizeof g_tf_ws[0].url, "%s", url);
+    snprintf(g_tf_ws[g_tf_ws_n].facts, sizeof g_tf_ws[0].facts, "%s|%s|%s|%s|%s", method, destination,
+             credentials, referrer, has_headers ? "h" : "-");
+    g_tf_ws_n++;
+}
+
+static void websocket_asked(const TfAsk *a) {
+    if (!strcmp(a->mode, "websocket")) tf_ws_note(a->abs, a->method, a->destination, a->credentials, a->key[3], a->key[4]);
+}
 
 /* Whether a handshake to `url` was shown with exactly `facts`. */
 static int tf_ws_line(const char *url, const char *facts) {
@@ -104,3 +126,4 @@ static void probes_websocket(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_websocket);
+TF_HOST(websocket, .docs = TF_HOST_DOCS("websocket"), .asked = websocket_asked);

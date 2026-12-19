@@ -1,4 +1,24 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The cross-origin peer post: the host raises the latch when the page asks `/api/chready`, after its handlers are listening,
+   and routes the post once. The peer is cross-origin and is not the origin either handler gates on, so the
+   stamped origin is the example and both arms of each `event.origin ===` fork; the pinned arms are what the rows
+   read. */
+static char g_ch_dsrc[TF_DELIVERY_SRC_CAP], g_ch_osrc[TF_DELIVERY_SRC_CAP];
+static int g_ch_ready, g_ch_routed;
+
+static void cuthold_asked(const TfAsk *a) {
+    if (!strcmp(a->abs, "https://x.test/api/chready")) g_ch_ready = 1;
+}
+
+/* At each consultation; the post is routed once the page asked /api/chready. */
+static void cuthold_consult(JSContext *ctx) {
+    if (g_ch_ready && !g_ch_routed) {
+        g_ch_routed = 1;
+        fixture_post_from_peer(ctx, "chpeer", "chgo", "https://peer.example", g_ch_dsrc, g_ch_osrc, 0);
+    }
+}
 
 /* The rows of the `cuthold` document (fixture/cuthold.h): the markup search over the fragment fires, which from an
    arm of the fragment's snapshot needs the peer's post held until the replay passed the timer's branch that marks
@@ -28,3 +48,4 @@ static void probes_cuthold(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_cuthold);
+TF_HOST(cuthold, .docs = TF_HOST_DOCS("cuthold"), .asked = cuthold_asked, .consult = cuthold_consult);

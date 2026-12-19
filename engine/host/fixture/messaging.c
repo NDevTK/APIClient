@@ -1,4 +1,24 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The cross-origin peer post: the host raises the latch when the page asks `/api/xdready`, after its handlers are listening,
+   and routes the post once. The peer is cross-origin and is not the origin either handler gates on, so the
+   stamped origin is the example and both arms of each `event.origin ===` fork; the pinned arms are what the rows
+   read. */
+static char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
+static int g_xd_ready, g_xd_routed;
+
+static void messaging_asked(const TfAsk *a) {
+    if (!strcmp(a->abs, "https://x.test/api/xdready")) g_xd_ready = 1;
+}
+
+/* At each consultation; the post is routed once the page asked /api/xdready. */
+static void messaging_consult(JSContext *ctx) {
+    if (g_xd_ready && !g_xd_routed) {
+        g_xd_routed = 1;
+        fixture_post_from_peer(ctx, "xpeer", "<b>xdpost</b>", "https://peer.example", g_xd_dsrc, g_xd_osrc, 0);
+    }
+}
 
 static void probes_messaging(const char *js, Probe *tab, int *n) {
     const char *sc_msg_ran_why = NULL;
@@ -85,3 +105,4 @@ static void probes_messaging(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_messaging);
+TF_HOST(messaging, .docs = TF_HOST_DOCS("messaging"), .asked = messaging_asked, .consult = messaging_consult);

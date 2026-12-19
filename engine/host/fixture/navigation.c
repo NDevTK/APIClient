@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
 
 /* The rows of the `navigation` document. */
 static void probes_navigation(const char *js, Probe *tab, int *n) {
