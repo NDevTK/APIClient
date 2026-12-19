@@ -39,17 +39,6 @@ impl SimplePathBuilderDelegate {
     }
 }
 
-/// EVP_PKEY_bits of an RSA key: the bit length of its modulus.
-fn rsa_modulus_bits(rsa: &rsa::PublicKey) -> usize {
-    use rsa::traits::PublicKeyParts;
-    let n = rsa.n_bytes();
-    let first = n
-        .iter()
-        .position(|&b| b != 0)
-        .expect("a parsed modulus is not zero");
-    (n.len() - first) * 8 - n[first].leading_zeros() as usize
-}
-
 impl VerifyCertificateChainDelegate for SimplePathBuilderDelegate {
     fn is_signature_algorithm_acceptable(
         &mut self,
@@ -85,7 +74,7 @@ impl VerifyCertificateChainDelegate for SimplePathBuilderDelegate {
     ) -> bool {
         match public_key.peer_key() {
             PeerKey::Rsa(rsa) => {
-                let modulus_length_bits = rsa_modulus_bits(rsa);
+                let modulus_length_bits = rsa.bits();
                 if modulus_length_bits < self.min_rsa_modulus_length_bits {
                     errors.add_warning_with(
                         &RSA_MODULUS_TOO_SMALL,

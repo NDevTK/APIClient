@@ -4,3 +4,4 @@
 pub mod fipsmodule;
 pub mod internal;
 pub mod mem;
+pub mod rsa;

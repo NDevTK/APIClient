@@ -42,6 +42,7 @@ use super::tls13_both::{
 };
 use super::tls13_client::tls13_client_handshake;
 use super::tls13_enc::Direction;
+use crate::crypto::rsa::rsa_crypt::rsa_encrypt_pkcs1;
 
 /// RFC 8446 §4 HandshakeType server_hello, and TLS 1.2's own types (RFC 5246 §7.4).
 pub const SSL3_MT_SERVER_HELLO: u8 = 2;
@@ -574,8 +575,7 @@ fn do_send_client_key_exchange(
             // hs->client_version: TLS 1.2 whenever TLS 1.2 is offered.
             pms[..2].copy_from_slice(&TLS1_2_VERSION.to_be_bytes());
             hs.rng.fill_bytes(&mut pms[2..]);
-            let encrypted = rsa
-                .encrypt(&mut *hs.rng, rsa::Pkcs1v15Encrypt, &pms)
+            let encrypted = rsa_encrypt_pkcs1(rsa, &mut *hs.rng, &pms)
                 .expect("a key of 512 bits or more holds a 48-byte PKCS#1 v1.5 message");
             body.add_u16_length_prefixed(|c| c.add_bytes(&encrypted))
                 .expect("a ciphertext under a modulus of at most 16384 bits, the key parser's bound, fits a u16 prefix");
@@ -926,6 +926,7 @@ mod tests {
 #[cfg(test)]
 mod tls12_tests {
     use super::*;
+    use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::client_hello::{Platform, client_hello};
     use crate::ssl::handshake::CertVerifyResult;
     use crate::ssl::ssl_aead_ctx::SslAeadContext;
@@ -936,8 +937,8 @@ mod tls12_tests {
         SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
     };
     use crate::ssl::{ParsedClientHello, test_vector};
+    use crate::test::rsa_private::RsaPrivateKey;
     use rand_core::CryptoRng;
-    use rsa::BoxedUint;
     use x25519_dalek::{PublicKey, StaticSecret};
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
@@ -976,15 +977,13 @@ mod tls12_tests {
     }
 
     /// RFC 8448 §2's server RSA key.
-    fn rsa_key() -> rsa::PrivateKey {
-        let n = |name| BoxedUint::from_be_slice_vartime(&test_vector(MESSAGES, name));
-        rsa::PrivateKey::from_components(
-            n("server_rsa_modulus"),
-            n("server_rsa_public_exponent"),
-            n("server_rsa_private_exponent"),
-            vec![n("server_rsa_prime1"), n("server_rsa_prime2")],
+    fn rsa_key() -> RsaPrivateKey {
+        let n = |name| test_vector(MESSAGES, name);
+        RsaPrivateKey::new(
+            &n("server_rsa_modulus"),
+            &n("server_rsa_public_exponent"),
+            &n("server_rsa_private_exponent"),
         )
-        .unwrap()
     }
 
     fn rsa_spki() -> Vec<u8> {
@@ -1169,10 +1168,7 @@ mod tls12_tests {
             let signed = [&self.client_random[..], &self.server_random, &params].concat();
             let mut signature = match key {
                 ServerKey::Rsa => {
-                    let hashed = sha2::Sha256::digest(&signed);
-                    rsa_key()
-                        .sign(rsa::Pkcs1v15Sign::new::<sha2::Sha256>(), &hashed)
-                        .unwrap()
+                    rsa_key().sign_pkcs1(EvpMd::Sha256, &EvpMd::Sha256.digest(&signed))
                 }
                 ServerKey::P256 => {
                     use ecdsa::signature::Signer;
@@ -2328,7 +2324,7 @@ mod tls12_tests {
         assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
         let out = p.ssl.take_output();
         let cke = &out[5..5 + usize::from(u16::from_be_bytes([out[3], out[4]]))];
-        let pms = rsa_key().decrypt(rsa::Pkcs1v15Encrypt, &cke[6..]).unwrap();
+        let pms = rsa_key().decrypt_pkcs1(&cke[6..]);
         assert_eq!((pms.len(), &pms[..2]), (48, &[3u8, 3][..]));
 
         // KeyUsage { digitalSignature }: an RSA key that may not encipher.

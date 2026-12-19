@@ -4,7 +4,6 @@
 //! verification itself (ssl_public_key_verify).
 
 use ml_dsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaParams};
-use rsa::BoxedUint;
 
 use super::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
@@ -13,6 +12,8 @@ use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
+use crate::crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
 
 /// secp521r1's TLS group codepoint (RFC 8422 §5.1.1), which no Chrome configuration lists.
 const SSL_GROUP_SECP521R1: u16 = 25;
@@ -66,7 +67,7 @@ pub enum PointConversion {
 /// A peer's public key, by the key types ssl_parse_peer_subject_public_key_info accepts (EVP_PKEY).
 #[derive(Clone, Debug)]
 pub enum PeerKey {
-    Rsa(Box<rsa::PublicKey>),
+    Rsa(Box<Rsa>),
     EcP256(p256::ecdsa::VerifyingKey, PointConversion),
     EcP384(p384::ecdsa::VerifyingKey, PointConversion),
     EcP521(Box<p521::ecdsa::VerifyingKey>, PointConversion),
@@ -87,12 +88,6 @@ enum KeyType {
     MlDsa65,
     MlDsa87,
 }
-
-/// RFC 8017 §9.2 note 1's DigestInfo prefix for SHA-1, as BoringSSL's RSA_add_pkcs1_prefix writes it (with the
-/// NULL parameters); sha1 is built without its OID table, so the prefix is spelled here.
-const SHA1_DIGEST_INFO_PREFIX: [u8; 15] = [
-    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
-];
 
 /// SSL_SIGNATURE_ALGORITHM.
 struct SignatureAlgorithm {
@@ -218,39 +213,6 @@ const OID_ML_DSA_44: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0
 const OID_ML_DSA_65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
 const OID_ML_DSA_87: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
 
-/// RSA_parse_public_key and rsa_check_public_key: RSAPublicKey { modulus, publicExponent } (RFC 8017 §A.1.1)
-/// with a modulus of 512 to 16384 bits (OPENSSL_RSA_MIN/MAX_MODULUS_BITS) that is odd, and an odd exponent of 2
-/// to 33 bits. A peer's key is input, so every bound is a refusal.
-fn rsa_public_key_from_bytes(key: &[u8]) -> Option<rsa::PublicKey> {
-    let mut cbs = Cbs::new(key);
-    let mut seq = cbs.get_asn1(CBS_ASN1_SEQUENCE)?;
-    let mut integer = || {
-        let i = seq.get_asn1(super::bytestring::CBS_ASN1_INTEGER)?;
-        i.is_unsigned_asn1_integer().then_some(i.data())
-    };
-    let (n, e) = (integer()?, integer()?);
-    if !seq.is_empty() || !cbs.is_empty() {
-        return None;
-    }
-    let bits = |v: &[u8]| {
-        let v = &v[v.iter().position(|&b| b != 0).unwrap_or(v.len())..];
-        v.first()
-            .map_or(0, |&b| 8 * v.len() - b.leading_zeros() as usize)
-    };
-    let odd = |v: &[u8]| v.last().is_some_and(|b| b & 1 == 1);
-    let (n_bits, e_bits) = (bits(n), bits(e));
-    if !(512..=16384).contains(&n_bits) || !odd(n) || !(2..=33).contains(&e_bits) || !odd(e) {
-        return None;
-    }
-    let n = BoxedUint::from_be_slice_vartime(n);
-    let e = BoxedUint::from_be_slice_vartime(e);
-    // The bounds above are BoringSSL's, which the crate's own checks (e < n, both odd, e within 33 bits) admit.
-    Some(
-        rsa::PublicKey::new_with_size_limits(n, e, 512..=16384)
-            .expect("a key within BoringSSL's bounds is within the crate's"),
-    )
-}
-
 /// EC_POINT_oct2point's encodings (X9.62 §4.3.6): uncompressed (04, x, y) or compressed (02 or 03, x), each
 /// field element the curve's field length, on the curve; no point at infinity.
 fn ec_key_from_bytes(curve: Curve, key: &[u8]) -> Option<PeerKey> {
@@ -332,7 +294,9 @@ pub fn ssl_parse_peer_subject_public_key_info(spki: &[u8]) -> Result<PeerKey, Re
             if !null.is_empty() || !params.is_empty() {
                 return Err(EVP_DECODE_ERROR);
             }
-            rsa_public_key_from_bytes(key).map(|k| PeerKey::Rsa(Box::new(k)))
+            rsa_public_key_from_bytes(key)
+                .ok()
+                .map(|k| PeerKey::Rsa(Box::new(k)))
         }
         // RFC 5480 §2.1.1: the namedCurve form only; a curve outside the list is EC_R_UNKNOWN_GROUP, which
         // eckey_pub_decode turns into an unsupported algorithm.
@@ -420,11 +384,10 @@ pub fn ssl_pkey_supports_algorithm(key: &PeerKey, sigalg: u16, version: u16) -> 
     if key.key_type() != Some(alg.pkey_type) {
         return false;
     }
-    if let (true, PeerKey::Rsa(rsa), Some(md)) = (alg.is_rsa_pss, key, alg.digest) {
-        use rsa::traits::PublicKeyParts;
-        if rsa.size() < 2 * md.size() + 2 {
-            return false;
-        }
+    if let (true, PeerKey::Rsa(rsa), Some(md)) = (alg.is_rsa_pss, key, alg.digest)
+        && rsa.size() < 2 * md.size() + 2
+    {
+        return false;
     }
     if version >= TLS1_3_VERSION {
         alg.tls13_ok && (alg.pkey_type != KeyType::Ec || key.curve() == alg.curve)
@@ -513,42 +476,12 @@ pub fn evp_digest_verify(
 ) -> bool {
     let digest = md.map(|md| md.digest(input));
     match (key, md, digest.as_deref()) {
-        (PeerKey::Rsa(rsa), Some(md), Some(hashed)) => {
-            let ok = if is_rsa_pss {
-                match md {
-                    EvpMd::Sha1 => {
-                        rsa.verify(rsa::Pss::<sha1::Sha1>::new_with_salt(20), hashed, signature)
-                    }
-                    EvpMd::Sha256 => rsa.verify(
-                        rsa::Pss::<sha2::Sha256>::new_with_salt(32),
-                        hashed,
-                        signature,
-                    ),
-                    EvpMd::Sha384 => rsa.verify(
-                        rsa::Pss::<sha2::Sha384>::new_with_salt(48),
-                        hashed,
-                        signature,
-                    ),
-                    EvpMd::Sha512 => rsa.verify(
-                        rsa::Pss::<sha2::Sha512>::new_with_salt(64),
-                        hashed,
-                        signature,
-                    ),
-                }
-            } else {
-                let scheme = match md {
-                    EvpMd::Sha1 => rsa::Pkcs1v15Sign {
-                        hash_len: Some(md.size()),
-                        prefix: SHA1_DIGEST_INFO_PREFIX.into(),
-                    },
-                    EvpMd::Sha256 => rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
-                    EvpMd::Sha384 => rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
-                    EvpMd::Sha512 => rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
-                };
-                rsa.verify(scheme, hashed, signature)
-            };
-            ok.is_ok()
+        (PeerKey::Rsa(rsa), Some(md), Some(hashed)) => if is_rsa_pss {
+            rsa_verify_pss_mgf1(rsa, hashed, md, None, PssSaltLen::Digest, signature)
+        } else {
+            rsa_verify(md, hashed, signature, rsa)
         }
+        .is_ok(),
         (
             PeerKey::EcP256(..) | PeerKey::EcP384(..) | PeerKey::EcP521(..),
             Some(_),
@@ -635,7 +568,7 @@ mod tests {
         assert_eq!(certificate[4..11], [0, 0, 1, 0xb5, 0, 1, 0xb0]);
         let leaf = &certificate[11..11 + 0x1b0];
         let key = ssl_cert_parse_pubkey(leaf).expect("the RFC's leaf parses");
-        assert!(matches!(&key, PeerKey::Rsa(k) if rsa::traits::PublicKeyParts::size(&**k) == 128));
+        assert!(matches!(&key, PeerKey::Rsa(k) if k.size() == 128));
         assert_eq!(
             ssl_cert_check_key_usage(leaf, KeyUsage::DigitalSignature),
             Ok(())

@@ -67,7 +67,6 @@ fn add_unsigned_integer(cbb: &mut Cbb, v: &[u8]) -> CbbResult {
 /// EVP_marshal_public_key: the key as a DER SubjectPublicKeyInfo, an EC point in the form it was parsed in.
 /// parse_public_key accepts only this encoding of each key, so this returns the bytes the key was parsed from.
 pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
-    use rsa::traits::PublicKeyParts;
     const OID_RSA_ENCRYPTION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
     const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
     const OID_PRIME256V1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
@@ -82,8 +81,8 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
             let mut rsa_public_key = Cbb::new();
             rsa_public_key
                 .add_asn1(CBS_ASN1_SEQUENCE, |seq| {
-                    add_unsigned_integer(seq, &rsa.n_bytes())?;
-                    add_unsigned_integer(seq, &rsa.e_bytes())
+                    add_unsigned_integer(seq, &rsa.n().bn2bin())?;
+                    add_unsigned_integer(seq, &rsa.e().bn2bin())
                 })
                 .expect("a parsed RSA key re-marshals within ASN.1's four-octet lengths");
             (OID_RSA_ENCRYPTION, None, rsa_public_key.into_bytes())

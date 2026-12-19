@@ -300,15 +300,7 @@ impl X509Certificate {
             return (0, PublicKeyType::Unknown);
         };
         match ssl_parse_peer_subject_public_key_info(spki) {
-            Ok(PeerKey::Rsa(key)) => {
-                use rsa::traits::PublicKeyParts;
-                let n = key.n_bytes();
-                let n = &n[n.iter().position(|&b| b != 0).unwrap_or(n.len())..];
-                let bits = n
-                    .first()
-                    .map_or(0, |&b| 8 * n.len() - b.leading_zeros() as usize);
-                (bits, PublicKeyType::Rsa)
-            }
+            Ok(PeerKey::Rsa(key)) => (key.bits(), PublicKeyType::Rsa),
             Ok(PeerKey::EcP256(..)) => (256, PublicKeyType::Ecdsa),
             Ok(PeerKey::EcP384(..)) => (384, PublicKeyType::Ecdsa),
             Ok(PeerKey::EcP521(..)) => (521, PublicKeyType::Ecdsa),
