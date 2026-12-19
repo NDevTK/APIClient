@@ -707,36 +707,6 @@ extern int g_tf_seen_req_n, g_tf_seen_req_cap;
 typedef struct { char url[96], facts[96]; } TfWsState;
 extern TfWsState g_tf_ws[8];
 extern int g_tf_ws_n;
-typedef struct {
-    int answered;     /* answers written for the pair */
-    int held;         /* parks whose answer was owed rather than written at once */
-    int owed_at;      /* the payment that showed the owed park, or -1 */
-    int due;          /* the payment that answered TF_REPLYTWICE_DUE, or -1 */
-    int owed_filled;  /* records the owed answer filled when it was written */
-    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order */
-} TfR2State;
-extern TfR2State g_tf_r2;
-typedef struct { int occurrence_max, answered; } TfCcState;
-extern TfCcState g_tf_cc;
-typedef struct {
-    char *refused;      /* the judged line whose refusal is owed, or NULL */
-    char *rework;       /* the refused line, kept from the refusal's write to the next bill, which works the pair
-                           again as the zones do once the answer is written; or NULL */
-    int refusal_due;    /* a bill showed the pair since with a vector other than `forced` */
-    int refusals;       /* refusals written for the pair */
-    int unforced_shown; /* bills that showed the pair with a vector other than `forced` */
-    int answered;       /* replies written for a TF_DK_URL line not stating `forced` */
-    char *replied;      /* the line whose reply is owed for TF_DKREV_URL, or NULL */
-    int rev_pre_at;     /* the payment that answered TF_DKREV_PRE_URL, or -1 */
-    int rev_answered;   /* replies written for TF_DKREV_URL */
-} TfDkState;
-extern TfDkState g_tf_dk;
-typedef struct {
-    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order, or NULL */
-    int busy;         /* /api/rpathbusy was answered */
-    int held, paid;   /* bills that showed the owed pair, and answers written for it */
-} TfRpState;
-extern TfRpState g_tf_rp;
 
 #define TF_RT_PAIRS_MAX 16
 

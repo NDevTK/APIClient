@@ -1393,6 +1393,8 @@ static const TfServed TF_SERVED[] = {
    relative reference the page wrote would be matching a spelling no park has ever held. */
 /* The invocation's document (defined with the facts that say what this run is, below). */
 static const char *g_doc;
+/* The host hooks this run's document registered (TF_HOST), or NULL; selected in main. */
+static const TfHost *g_tf_host;
 static const char *g_tf_doc_url;
 
 /* Is `asked` (`n` bytes) this run's own page: the zone serves the page's bytes for a document load of it, as it
@@ -1551,254 +1553,25 @@ static void tf_ws_note(const char *url, const char *method, const char *destinat
     g_tf_ws_n++;
 }
 
-/* The zone's latency, modelled for one address. The trusted zone owes an answer from the bill that showed it
-   and writes it at a later read, a request it was shown being its to answer whatever the engine's flows do
-   since; this fixture answers every other address at the payment that shows it. `/api/replytwice`'s first park is answered at once and a later one is
-   owed until the payment that answers the growing arm's last request (`/api/replytwice-other-done`), after
-   which nothing runs; so the owed answer is for a fresh park of a pair already answered, owed across the
-   growth. */
-#define TF_REPLYTWICE_URL "https://x.test/api/replytwice"
-#define TF_REPLYTWICE_DUE "https://x.test/api/replytwice-other-done"
-TfR2State g_tf_r2 = { 0, 0, -1, -1, 0, { NULL } };
 static int g_tf_payments;
 
-/* Whether the bill's line for `abs` is held as an owed answer rather than answered now. */
-static int tf_replytwice_hold(const char *abs, const char *const pair[8]) {
-    if (strcmp(abs, TF_REPLYTWICE_URL) || g_tf_r2.answered == 0) return 0;
-    if (g_tf_r2.owed_at >= 0) return 1;
-    g_tf_r2.owed_at = g_tf_payments;
-    g_tf_r2.held++;
-    for (int k = 0; k < 8; k++) {
-        g_tf_r2.pair[k] = strdup(pair[k]);
-        CHECK(g_tf_r2.pair[k] != NULL, "the fixture could not record the request it owes an answer for");
-    }
-    return 1;
-}
+int tf_payments(void) { return g_tf_payments; }
 
-/* The provider's statement of what it holds (engine_set_provider): a bill line naming the owed pair. */
-static int tf_replytwice_holds(const char *line) {
-    const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
-    char *one = strdup(line);
-    int held;
 
-    CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
-    engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
-    held = g_tf_r2.owed_at >= 0 && !strcmp(method, g_tf_r2.pair[0]) && !strcmp(mode, g_tf_r2.pair[1]) &&
-           !strcmp(referrer_policy, g_tf_r2.pair[2]) && !strcmp(referrer, g_tf_r2.pair[3]) &&
-           !strcmp(headers_key, g_tf_r2.pair[4]) && !strcmp(body_key, g_tf_r2.pair[5]) &&
-           !strcmp(occurrence, g_tf_r2.pair[6]) && !strcmp(url, g_tf_r2.pair[7]);
-    free(one);
-    return held;
-}
 
-/* What this provider states about each answer (solver/engine.h's engine_provide): it is the server every
-   request reaches, so an answer is a send's.
-   Named residual. Not covered: the provider keeps no record of how a document was reached, so it states the
-   root document's reach for every asker. Next diff builds: the reach of a child document off the notice that
-   created it. Absence shows as: a record of a forced child document's request stating `observed`. */
-#define TF_REPLY_HOW   REPLY_HOW_TOKEN_SENT
-#define TF_REPLY_REACH PENDING_PROVENANCE_OBSERVED
 
-/* Writes the owed answer once it is due, whether or not the pair is on this payment's bill: a zone writes
-   what it owes. */
-static int tf_replytwice_pay(JSContext *ctx) {
-    int filled = 0;
 
-    if (g_tf_r2.owed_at < 0) return 0;
-    if (g_tf_r2.due >= 0) {
-        static const char rbody[] = "{\"region\":\"us-west-2\"}";
-        const char *const list[1] = { TF_REPLYTWICE_URL };
-        HeaderList eh = { 0 };
-        JSValue reply;
 
-        header_list_append(&eh, "x-echo-method", g_tf_r2.pair[0]);
-        reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
-        header_list_free(&eh);
-        {
-            PendRequestKey key = { g_tf_r2.pair[0], g_tf_r2.pair[1], g_tf_r2.pair[2], g_tf_r2.pair[3],
-                                   g_tf_r2.pair[4], g_tf_r2.pair[5], g_tf_r2.pair[6], g_tf_r2.pair[7] };
 
-            filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
-        }
-        JS_FreeValue(ctx, reply);
-        g_tf_r2.answered++;
-        g_tf_r2.owed_filled += filled;
-    } else {
-        return 0;
-    }
-    for (int k = 0; k < 8; k++) { free(g_tf_r2.pair[k]); g_tf_r2.pair[k] = NULL; }
-    g_tf_r2.owed_at = -1;
-    return filled;
-}
 
-/* The concacts document's request (fixture/concacts.h): the highest occurrence a bill listed it at, and the
-   replies written for it. */
-#define TF_CONC_URL "https://x.test/api/concacts"
-TfCcState g_tf_cc = { -1, 0 };
 
-/* The zone's latency on one refusal and one reply, for the declinekey document (fixture/declinekey.h), as
-   the trusted zone behaves: an answer is composed from the line that was in the bill
-   when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
-   it, and the answer is written at a later read. `/api/dkey`'s first line states `forced` and is refused, the
-   refusal written at the payment whose bill first shows the pair with an unforced vector; `/api/dkrev`'s first
-   line is answered, the reply written once the members that waited on `/api/dkrev-pre` park on `/api/dkrev`
-   (tf_dkrev_joined), whichever slices run them. */
-#define TF_DK_URL "https://x.test/api/dkey"
-#define TF_DKREV_URL "https://x.test/api/dkrev"
-#define TF_DKREV_PRE_URL "https://x.test/api/dkrev-pre"
-TfDkState g_tf_dk = { NULL, NULL, 0, 0, 0, 0, NULL, -1, 0 };
 
-/* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */
-static int tf_line_same_request(const char *a, const char *b) {
-    const char *f[2][17];
-    char *c[2] = { strdup(a), strdup(b) };
-    int same = 1;
 
-    CHECK(c[0] != NULL && c[1] != NULL, "the fixture could not read two bill lines it compares");
-    for (int k = 0; k < 2; k++)
-        engine_pending_split(c[k], &f[k][0], &f[k][1], &f[k][2], &f[k][3], &f[k][4], &f[k][5], &f[k][6],
-                             &f[k][7], &f[k][8], &f[k][9], &f[k][10], &f[k][11], &f[k][12], &f[k][13], &f[k][14],
-                             &f[k][15], &f[k][16]);
-    /* METHOD, MODE, REFERRER_POLICY, REFERRER, HEADERS, BODY, OCCURRENCE, URL. */
-    for (int i = 0; i < 8 && same; i++) {
-        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 16 };
-        same = !strcmp(f[0][at[i]], f[1][at[i]]);
-    }
-    free(c[0]);
-    free(c[1]);
-    return same;
-}
 
-/* Whether the bill line `line` for `abs`, of provenance `provenance`, is owed rather than answered now. */
-static int tf_dk_hold(const char *abs, const char *line, const char *provenance) {
-    if (!strcmp(abs, TF_DK_URL)) {
-        free(g_tf_dk.rework);
-        g_tf_dk.rework = NULL;
-        if (strcmp(provenance, PENDING_PROVENANCE_FORCED)) g_tf_dk.unforced_shown++;
-        if (g_tf_dk.refused) {
-            if (strcmp(provenance, PENDING_PROVENANCE_FORCED)) g_tf_dk.refusal_due = 1;
-            return 1;
-        }
-        if (g_tf_dk.refusals || strcmp(provenance, PENDING_PROVENANCE_FORCED)) return 0;
-        g_tf_dk.refused = strdup(line);
-        CHECK(g_tf_dk.refused != NULL, "the fixture could not record the line it refuses");
-        return 1;
-    }
-    if (!strcmp(abs, TF_DKREV_URL) && g_tf_dk.rev_answered == 0) {
-        if (!g_tf_dk.replied) {
-            g_tf_dk.replied = strdup(line);
-            CHECK(g_tf_dk.replied != NULL, "the fixture could not record the line it owes a reply for");
-        }
-        return 1;
-    }
-    return 0;
-}
 
-/* Whether the resident member `f`'s register holds a park on exactly `url`. */
-static int tf_dk_parked_on(const Flow *f, const char *url) {
-    int hit = 0;
 
-    for (int i = 0, n = pending_count(f->pending); i < n && !hit; i++) {
-        JSValue e = pending_entry(f->pending, i), u = pending_get(e, PEND_URL);
-        const char *us = JS_IsString(u) ? JS_ToCString(pending_ctx(), u) : NULL;
 
-        hit = us != NULL && !strcmp(us, url);
-        if (us) JS_FreeCString(pending_ctx(), us);
-        JS_FreeValue(pending_ctx(), u);
-        JS_FreeValue(pending_ctx(), e);
-    }
-    return hit;
-}
 
-/* The members parked on /api/dkrev-pre when it was answered: the assumed arm's timelines, which park on /api/dkrev
-   next (the /api/dkey listener's fork makes several). */
-static struct { const Flow *f[16]; int n; } g_tf_dkrev_pre;
-
-static void tf_dkrev_pre_note(void) {
-    for (int i = 0; flow_at(i); i++)
-        if (!flow_cold(flow_at(i)) && tf_dk_parked_on(flow_at(i), TF_DKREV_PRE_URL)) {
-            CHECK(g_tf_dkrev_pre.n < 16, "the fixture found more /api/dkrev-pre waiters than it records");
-            g_tf_dkrev_pre.f[g_tf_dkrev_pre.n++] = flow_at(i);
-        }
-}
-
-/* Whether every member that waited on /api/dkrev-pre and is still a member now parks on /api/dkrev beside the own
-   run's park in flight, so the one reply fills them all. A member out of residence is not yet known to. */
-static int tf_dkrev_joined(void) {
-    int joined = 0;
-
-    for (int i = 0; flow_at(i); i++)
-        for (int k = 0; k < g_tf_dkrev_pre.n; k++) {
-            if (flow_at(i) != g_tf_dkrev_pre.f[k]) continue;
-            if (flow_cold(flow_at(i)) || !tf_dk_parked_on(flow_at(i), TF_DKREV_URL)) return 0;
-            joined = 1;
-        }
-    return joined;
-}
-
-/* The provider's statement of what it holds (engine_set_provider). */
-static int tf_dk_holds(const char *line) {
-    return (g_tf_dk.refused && tf_line_same_request(line, g_tf_dk.refused)) ||
-           (g_tf_dk.rework && tf_line_same_request(line, g_tf_dk.rework)) ||
-           (g_tf_dk.replied && tf_line_same_request(line, g_tf_dk.replied));
-}
-/* The zone's lag for the replypath document (fixture/replypath.h): the `late` arm's answer is owed from the bill
-   that shows it until /api/rpathbusy, the busy sibling's last request, has been answered. */
-#define TF_RPLATE_URL "https://x.test/api/rpathlate"
-#define TF_RPBUSY_URL "https://x.test/api/rpathbusy"
-TfRpState g_tf_rp = { { NULL }, 0, 0, 0 };
-
-static int tf_rp_hold(const char *abs, const char *const pair[8]) {
-    if (strcmp(abs, TF_RPLATE_URL)) return 0;
-    g_tf_rp.held++;
-    if (g_tf_rp.pair[0] != NULL) return 1;
-    for (int k = 0; k < 8; k++) {
-        g_tf_rp.pair[k] = strdup(pair[k]);
-        CHECK(g_tf_rp.pair[k] != NULL, "the fixture could not record the request it owes an answer for");
-    }
-    return 1;
-}
-
-static int tf_rp_holds(const char *line) {
-    const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
-    char *one = strdup(line);
-    int held;
-
-    CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
-    engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
-    held = g_tf_rp.pair[0] != NULL && !strcmp(method, g_tf_rp.pair[0]) && !strcmp(occurrence, g_tf_rp.pair[6]) &&
-           !strcmp(url, g_tf_rp.pair[7]);
-    free(one);
-    return held;
-}
-
-/* Writes the owed answer once the busy sibling's last request has been answered. */
-static int tf_rp_pay(JSContext *ctx) {
-    static const char rbody[] = "{\"region\":\"us-west-2\"}";
-    const char *const list[1] = { TF_RPLATE_URL };
-    HeaderList eh = { 0 };
-    JSValue reply;
-    int filled;
-
-    if (g_tf_rp.pair[0] == NULL || !g_tf_rp.busy) return 0;
-    header_list_append(&eh, "x-echo-method", g_tf_rp.pair[0]);
-    reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
-    header_list_free(&eh);
-    {
-        PendRequestKey key = { g_tf_rp.pair[0], g_tf_rp.pair[1], g_tf_rp.pair[2], g_tf_rp.pair[3],
-                               g_tf_rp.pair[4], g_tf_rp.pair[5], g_tf_rp.pair[6], g_tf_rp.pair[7] };
-
-        filled = engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
-    }
-    JS_FreeValue(ctx, reply);
-    g_tf_rp.paid++;
-    for (int k = 0; k < 8; k++) { free(g_tf_rp.pair[k]); g_tf_rp.pair[k] = NULL; }
-    return filled;
-}
 
 /* The zone's lag for the replytimer, replywake and routetimer documents (fixture/replyrecord.h): /api/rr-tm-owed and
    /api/rr-wk-owed are owed from the bill that shows them until no member can run without them, and are written
@@ -1926,47 +1699,31 @@ static int tf_rw_pay(JSContext *ctx) {
     return filled;
 }
 
+int tf_line_same_request(const char *a, const char *b) {
+    const char *f[2][17];
+    char *c[2] = { strdup(a), strdup(b) };
+    int same = 1;
+
+    CHECK(c[0] != NULL && c[1] != NULL, "the fixture could not read two bill lines it compares");
+    for (int k = 0; k < 2; k++)
+        engine_pending_split(c[k], &f[k][0], &f[k][1], &f[k][2], &f[k][3], &f[k][4], &f[k][5], &f[k][6],
+                             &f[k][7], &f[k][8], &f[k][9], &f[k][10], &f[k][11], &f[k][12], &f[k][13], &f[k][14],
+                             &f[k][15], &f[k][16]);
+    /* METHOD, MODE, REFERRER_POLICY, REFERRER, HEADERS, BODY, OCCURRENCE, URL. */
+    for (int i = 0; i < 8 && same; i++) {
+        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 16 };
+        same = !strcmp(f[0][at[i]], f[1][at[i]]);
+    }
+    free(c[0]);
+    free(c[1]);
+    return same;
+}
+
 static int tf_provider_holds(const char *line) {
-    return tf_replytwice_holds(line) || tf_dk_holds(line) || tf_rp_holds(line) || tf_rt_holds(line) ||
-           tf_rw_holds(line) || tf_cold_late_holds(line);
+    return (g_tf_host && g_tf_host->holds && g_tf_host->holds(line)) || tf_rt_holds(line) || tf_rw_holds(line) ||
+           tf_cold_late_holds(line);
 }
 
-/* Writes the owed refusal and the owed reply once each is due. */
-static int tf_dk_pay(JSContext *ctx) {
-    int filled = 0;
-
-    if (g_tf_dk.refused && g_tf_dk.refusal_due) {
-        filled += engine_decline(ctx, g_tf_dk.refused, "blocked-signal:provenance=forced");
-        g_tf_dk.refusals++;
-        g_tf_dk.rework = g_tf_dk.refused;
-        g_tf_dk.refused = NULL;
-        g_tf_dk.refusal_due = 0;
-    }
-    if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined()) {
-        static const char rbody[] = "{\"region\":\"us-west-2\"}";
-        const char *const list[1] = { TF_DKREV_URL };
-        const char *f[17];
-        char *one = g_tf_dk.replied;
-        HeaderList eh = { 0 };
-        JSValue reply;
-
-        engine_pending_split(one, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10],
-                             &f[11], &f[12], &f[13], &f[14], &f[15], &f[16]);
-        header_list_append(&eh, "x-echo-method", f[0]);
-        reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
-        header_list_free(&eh);
-        {
-            PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[16] };
-
-            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
-        }
-        JS_FreeValue(ctx, reply);
-        g_tf_dk.rev_answered++;
-        free(one);
-        g_tf_dk.replied = NULL;
-    }
-    return filled;
-}
 
 /* The sale documents' act (fixture/sale.h): `listed` once a bill has named an owed request, `gave` the members
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
@@ -2473,6 +2230,7 @@ static int fixture_provide(JSContext *ctx) {
         const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
         PendRequestKey key;
         UrlRecord rec;
+        TfAsk ask;
         char *abs;
         JSValue reply;
         bool ok;
@@ -2513,6 +2271,9 @@ static int fixture_provide(JSContext *ctx) {
         abs = ok ? url_serialize(&rec, /*exclude_fragment*/ false) : NULL;
         url_record_free(&rec);
         CHECK(abs, "the fixture could not serialize the URL it is answering");
+        ask = (TfAsk){ abs, whole, method, destination, provenance, driven, mode, occurrence,
+                       { method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url } };
+        if (g_tf_host && g_tf_host->asked) g_tf_host->asked(&ask);
         tf_seen_note(abs, pinned, provenance, driven, address);
         tf_seen_request_note(abs, destination, mode);
         if (strcmp(headers_key, "-")) {
@@ -2567,20 +2328,14 @@ static int fixture_provide(JSContext *ctx) {
         if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
-        } else if (tf_replytwice_hold(abs, (const char *const[8]){ method, mode, referrer_policy, referrer, headers_key,
-                                                             body_key, occurrence, url })) {
-            /* Owed, and written by tf_replytwice_pay below once its lag has passed. */
-        } else if (tf_rp_hold(abs, (const char *const[8]){ method, mode, referrer_policy, referrer, headers_key,
-                                                          body_key, occurrence, url })) {
-            /* Owed, and written by tf_rp_pay below once the busy sibling has run. */
+        } else if (g_tf_host && g_tf_host->hold && g_tf_host->hold(&ask)) {
+            /* Owed, and written by the document's `pay` below once it is due. */
         } else if (tf_rt_hold(abs, (const char *const[8]){ method, mode, referrer_policy, referrer, headers_key,
                                                           body_key, occurrence, url })) {
             /* Owed, and written by tf_rt_pay below once the frontier waiting on it is sold. */
         } else if (tf_rw_hold(abs, (const char *const[8]){ method, mode, referrer_policy, referrer, headers_key,
                                                           body_key, occurrence, url })) {
             /* Owed, and written by tf_rw_pay below. */
-        } else if (tf_dk_hold(abs, whole, provenance)) {
-            /* Owed, and written by tf_dk_pay below once it is due. */
         } else if (tf_cold_late_hold(abs, whole)) {
             /* In flight, and written by tf_cold_late_pay below in the run that never parks. */
         } else if (!strcmp(abs, "https://x.test/api/cold/held.js")) {
@@ -2638,19 +2393,9 @@ static int fixture_provide(JSContext *ctx) {
                                       sv && sv->status ? "Not Found" : "OK", &eh, rbody, rlen,
                                       (const char *const *)&abs, 1, rtype, "basic");
             header_list_free(&eh);
-            if (!strcmp(abs, TF_DKREV_PRE_URL)) tf_dkrev_pre_note();
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
-            if (!strcmp(abs, TF_REPLYTWICE_URL)) g_tf_r2.answered++;
-            if (!strncmp(abs, TF_REPLYTWICE_DUE, strlen(TF_REPLYTWICE_DUE))) g_tf_r2.due = g_tf_payments;
-            if (!strcmp(abs, TF_DK_URL) && strcmp(provenance, PENDING_PROVENANCE_FORCED)) g_tf_dk.answered++;
-            if (!strcmp(abs, TF_CONC_URL)) {
-                if (atoi(occurrence) > g_tf_cc.occurrence_max) g_tf_cc.occurrence_max = atoi(occurrence);
-                g_tf_cc.answered++;
-            }
-            if (!strcmp(abs, TF_DKREV_URL)) g_tf_dk.rev_answered++;
-            if (!strcmp(abs, TF_DKREV_PRE_URL)) g_tf_dk.rev_pre_at = g_tf_payments;
-            if (!strcmp(abs, TF_RPBUSY_URL)) g_tf_rp.busy = 1;
+            if (g_tf_host && g_tf_host->answered) g_tf_host->answered(&ask);
         }
         free(abs);
         free(whole);
@@ -2659,9 +2404,7 @@ static int fixture_provide(JSContext *ctx) {
         urls = nl + 1;
     }
     url_record_free(&base);
-    filled += tf_replytwice_pay(ctx);
-    filled += tf_dk_pay(ctx);
-    filled += tf_rp_pay(ctx);
+    if (g_tf_host && g_tf_host->pay) filled += g_tf_host->pay(ctx);
     filled += tf_rt_pay(ctx);
     filled += tf_rw_pay(ctx);
     filled += tf_cold_late_pay(ctx);
@@ -4468,10 +4211,9 @@ TF_UNIT const char *tf_doc_named(const char *name) {
     return NULL;
 }
 
-/* The registered documents' host hooks (TF_HOST), and the ones this run's document registered, or NULL. */
+/* The registered documents' host hooks (TF_HOST). */
 static const TfHost **g_tf_hosts;
 static size_t g_tf_hosts_n, g_tf_hosts_cap;
-static const TfHost *g_tf_host;
 
 void tf_host_register(const TfHost *h) {
     DCHECK(h != NULL && h->doc != NULL, "a document's host hooks were registered without the document they serve");

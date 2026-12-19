@@ -1,4 +1,18 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+
+/* The concacts document's request (fixture/concacts.h): the highest occurrence a bill listed it at, and the
+   replies written for it. */
+#define TF_CONC_URL "https://x.test/api/concacts"
+typedef struct { int occurrence_max, answered; } TfCcState;
+static TfCcState g_tf_cc = { -1, 0 };
+
+static void concacts_answered(const TfAsk *a) {
+    if (!strcmp(a->abs, TF_CONC_URL)) {
+        if (atoi(a->occurrence) > g_tf_cc.occurrence_max) g_tf_cc.occurrence_max = atoi(a->occurrence);
+        g_tf_cc.answered++;
+    }
+}
 
 /* The rows of the `concacts` document (fixture/concacts.h). concurrent-acts: two outstanding fetch() calls of
    one path are listed at two occurrences and each is answered, and the page's Promise.all settles. */
@@ -20,3 +34,4 @@ static void probes_concacts(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_concacts);
+TF_HOST(concacts, .doc = "concacts", .answered = concacts_answered);
