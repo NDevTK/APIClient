@@ -1,4 +1,4 @@
-/* The nomodule document (`nomodule`): HTML §4.12.1.1 "Processing model"'s "If element has a nomodule content
+/* The nomodule document (`nomodule`): HTML §4.12.1.1 "Processing model"'s "If el has a nomodule content
  * attribute and its type is "classic", then return." A parser-inserted classic script with `src` and one inline,
  * both `nomodule`, run nothing and fetch nothing; a module script with `nomodule` runs, and so does a plain classic
  * script beside them. A script appended by the page with `noModule` set is the same element, prepared through the

@@ -1002,7 +1002,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                "its `src` against another document's base URL. Derive it at the call site with "
                "document_realm_of(el), never from the member's own ctx");
     }
-    /* HTML §4.12.1.1 "Processing model", the step after the scripting-disabled test: "If element has a nomodule
+    /* HTML §4.12.1.1 "Processing model", the step after the scripting-disabled test: "If el has a nomodule
        content attribute and its type is "classic", then return." The element stays already started, so it is
        inert and its src is never fetched; a module script ignores the attribute. */
     if (st == SCRIPT_TYPE_CLASSIC && lxb_dom_element_has_attribute(el, (const lxb_char_t *)"nomodule", 8)) return;
