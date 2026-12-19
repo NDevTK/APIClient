@@ -1610,3 +1610,126 @@ void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, co
     const Probe rows[] = { { row, tt, url, SESS_EXPLORE, why } };
     probes_append(tab, n, rows, 1);
 }
+
+
+void tf_opdue_answer(const char *nz, size_t len)
+{
+    static const char head[] = "remoteop.answer\t";
+    const char *tok = nz + sizeof head - 1, *f[3];
+    char *completion;
+    size_t tlen;
+    int c = -1, now, late, past;
+    int32_t count = -1;
+    JSValue v;
+
+    if (len < sizeof head || memcmp(nz, head, sizeof head - 1)) return;
+    f[0] = memchr(tok, '\t', len - (size_t)(tok - nz));
+    f[1] = f[0] ? memchr(f[0] + 1, '\t', len - (size_t)(f[0] + 1 - nz)) : NULL;
+    f[2] = f[1] ? memchr(f[1] + 1, '\t', len - (size_t)(f[1] + 1 - nz)) : NULL;
+    DCHECK(f[2] != NULL, "an operation's answer notice is not `remoteop.answer<TAB><token><TAB><world><TAB><marks>"
+                         "<TAB><completion>` — engine.c's perform_answer_notify writes all five with one snprintf");
+    if (f[2] == NULL) return;
+    tlen = (size_t)(f[0] - tok);
+    now = tlen == strlen(TF_OPDUE_NOW) && !memcmp(tok, TF_OPDUE_NOW, tlen);
+    late = tlen == strlen(TF_OPDUE_LATE) && !memcmp(tok, TF_OPDUE_LATE, tlen);
+    past = tlen == strlen(TF_OPDUE_PAST) && !memcmp(tok, TF_OPDUE_PAST, tlen);
+    if (!now && !late && !past) return;
+    completion = strndup(f[2] + 1, len - (size_t)(f[2] + 1 - nz));
+    CHECK(completion != NULL, "test_forced: OOM reading an operation's answer");
+    v = remote_completion_decode(g_probe_ctx, completion, &c);
+    free(completion);
+    DCHECK(c == ENGINE_COMPLETION_NORMAL && JS_IsNumber(v),
+           "the read of `length` answered a throw or a value that is not a number — window.c's getter returns "
+           "the count of child navigables");
+    if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
+    JS_FreeValue(g_probe_ctx, v);
+    if (now) { g_od_now_n++; g_od_now_zero += count == 0; g_od_now_one += count == 1; }
+    else if (late) { g_od_late_n++; g_od_late_one += count == 1; g_od_late_zero += count == 0; }
+    else { g_od_past_n++; g_od_past_zero += count == 0; g_od_past_one += count == 1; }
+}
+
+
+
+/* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
+   a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
+void tf_notices_drain(void)
+{
+    const char *nz;
+
+    /* NOTICES ARE ONE-WAY. `navigable.create` announces a document the engine named itself, so there is nothing
+       to answer; draining it is the whole of this fixture's obligation, and a read that needs the child's
+       ACTIVE DOCUMENT still comes through as a request above.
+       ONE OF THEM IS READ, AND THE READ IS ALSO A GRAMMAR CHECK. `document.seed` is the record a `route-seed`
+       row is about, and the same walk asserts what every reader of this record asserts — an address, and a
+       provenance that is one of the two words a declaration can carry. A host that merely counted them would
+       be the reader that cannot tell a shifted field from a real one. */
+    for (nz = engine_host_notices(); *nz; ) {
+        const char *end = strchr(nz, '\n');
+        size_t len = end ? (size_t)(end - nz) : strlen(nz);
+
+        if (len > sizeof(ROUTE_SEED_NOTICE) &&
+            !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
+            const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
+            const char *tab = memchr(addr, '\t', len - sizeof(ROUTE_SEED_NOTICE));
+            const char *dtab, *wtab, *itab;
+            size_t alen;
+            size_t plen;
+            size_t dlen;
+            size_t wlen;
+
+            DCHECK(tab != NULL,
+                   "a route declaration carried no PROVENANCE after its address — solver/route_seed.c writes "
+                   "both fields with one snprintf, so a record with one of them is that writer and this reader "
+                   "having parted, and the field this host would read as an address is the whole record");
+            if (!tab) { nz = end ? end + 1 : nz + len; continue; }
+            alen = (size_t)(tab - addr);
+            /* …and the drive mark after the provenance, the witness mark, and the declaring document last. */
+            dtab = memchr(tab + 1, '\t', len - (size_t)(tab + 1 - nz));
+            wtab = dtab ? memchr(dtab + 1, '\t', len - (size_t)(dtab + 1 - nz)) : NULL;
+            itab = wtab ? memchr(wtab + 1, '\t', len - (size_t)(wtab + 1 - nz)) : NULL;
+            DCHECK(dtab != NULL && wtab != NULL && itab != NULL && itab + 1 < nz + len,
+                   "a route declaration carried no DRIVE MARK, WITNESS MARK or declaring document after its "
+                   "provenance — solver/route_seed.c writes `document.seed<TAB><address><TAB><provenance><TAB>"
+                   "<driven><TAB><pinned><TAB><issuer>` with one snprintf");
+            if (!dtab || !wtab || !itab) { nz = end ? end + 1 : nz + len; continue; }
+            plen = (size_t)(dtab - (tab + 1));
+            dlen = (size_t)(wtab - (dtab + 1));
+            wlen = (size_t)(itab - (wtab + 1));
+            DCHECK((dlen == strlen(PENDING_DRIVEN_YES) && !memcmp(dtab + 1, PENDING_DRIVEN_YES, dlen)) ||
+                   (dlen == strlen(PENDING_DRIVEN_NO) && !memcmp(dtab + 1, PENDING_DRIVEN_NO, dlen)),
+                   "a route declaration stated a drive mark that is neither token engine.h declares");
+            DCHECK((wlen == strlen(PENDING_PINNED_YES) && !memcmp(wtab + 1, PENDING_PINNED_YES, wlen)) ||
+                   (wlen == strlen(PENDING_PINNED_NO) && !memcmp(wtab + 1, PENDING_PINNED_NO, wlen)),
+                   "a route declaration stated a witness mark that is neither token engine.h declares");
+            DCHECK(alen > 0, "a route declaration named no address — the emitter refuses an empty one, so an "
+                             "empty field here is a record split at the wrong tab");
+            /* TWO RUNGS, because they are two different failures. The first is the one this record can be
+               WRONG about while looking right: `observed` is a real member of the vocabulary and means "a real
+               load of this document makes exactly this request", which is false of every declaration by
+               construction — §7.4.4 is reached only by running the page's code — so a declaration carrying it
+               would be navigated freely by a zone that had no reason to doubt it. The second is the ordinary
+               grammar check, which a field read at the wrong offset fails. */
+            DCHECK(plen != strlen(PENDING_PROVENANCE_OBSERVED) ||
+                   memcmp(tab + 1, PENDING_PROVENANCE_OBSERVED, plen) != 0,
+                   "a route declaration stated `observed`, which no declaration can be: a real load of this "
+                   "document makes no pushState, so nothing it names is a request a real client makes, and a "
+                   "zone reading that word would navigate a derived address as though a session had asked for "
+                   "it");
+            DCHECK((plen == strlen(PENDING_PROVENANCE_DERIVED) &&
+                    !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen)) ||
+                   (plen == strlen(PENDING_PROVENANCE_FORCED) &&
+                    !memcmp(tab + 1, PENDING_PROVENANCE_FORCED, plen)),
+                   "a route declaration stated a provenance that is neither `derived` nor `forced` — the only "
+                   "two words a declaration can carry, so any other is a field read at the wrong offset");
+            g_seed_declarations++;
+            if (alen == strlen(FIXTURE_DECLARED_ROUTE) &&
+                !memcmp(addr, FIXTURE_DECLARED_ROUTE, alen) &&
+                plen == strlen(PENDING_PROVENANCE_DERIVED) &&
+                !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
+                g_seed_route_derived = 1;
+        }
+        tf_opdue_answer(nz, len);
+        if (!end) break;
+        nz = end + 1;
+    }
+}

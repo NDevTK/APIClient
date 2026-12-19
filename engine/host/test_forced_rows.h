@@ -676,4 +676,134 @@ TfRowsFn tf_rows_at(size_t i);
 void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, const char *url, const char *key,
                          const char *val, const char *gapwhy);
 
+
+/* The re-fire document's session markers (fixture/refire.h): two outside its filter, one holding `88`. */
+#define TF_REFIRE_A "200000000000002"
+
+#define TF_REFIRE_B "300000000000003"
+
+extern int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
+extern int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
+extern JSContext *g_probe_ctx;
+
+/* The sources each routed post mints, written when it is routed and read by the rows; empty before. */
+#define TF_DELIVERY_SRC_CAP 64
+
+extern char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
+extern char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
+extern int  g_rtm_ready, g_rtm_routed;
+
+/* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
+   on its pending line and not in the result document. */
+typedef struct { char *url, *destination, *mode; } TfSeenRequest;
+
+extern TfSeenRequest *g_tf_seen_req;
+extern int g_tf_seen_req_n, g_tf_seen_req_cap;
+typedef struct { char url[96], facts[96]; } TfWsState;
+extern TfWsState g_tf_ws[8];
+extern int g_tf_ws_n;
+typedef struct {
+    int answered;     /* answers written for the pair */
+    int held;         /* parks whose answer was owed rather than written at once */
+    int owed_at;      /* the payment that showed the owed park, or -1 */
+    int due;          /* the payment that answered TF_REPLYTWICE_DUE, or -1 */
+    int owed_filled;  /* records the owed answer filled when it was written */
+    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order */
+} TfR2State;
+extern TfR2State g_tf_r2;
+typedef struct { int occurrence_max, answered; } TfCcState;
+extern TfCcState g_tf_cc;
+typedef struct {
+    char *refused;      /* the judged line whose refusal is owed, or NULL */
+    char *rework;       /* the refused line, kept from the refusal's write to the next bill, which works the pair
+                           again as the zones do once the answer is written; or NULL */
+    int refusal_due;    /* a bill showed the pair since with a vector other than `forced` */
+    int refusals;       /* refusals written for the pair */
+    int unforced_shown; /* bills that showed the pair with a vector other than `forced` */
+    int answered;       /* replies written for a TF_DK_URL line not stating `forced` */
+    char *replied;      /* the line whose reply is owed for TF_DKREV_URL, or NULL */
+    int rev_pre_at;     /* the payment that answered TF_DKREV_PRE_URL, or -1 */
+    int rev_answered;   /* replies written for TF_DKREV_URL */
+} TfDkState;
+extern TfDkState g_tf_dk;
+typedef struct {
+    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order, or NULL */
+    int busy;         /* /api/rpathbusy was answered */
+    int held, paid;   /* bills that showed the owed pair, and answers written for it */
+} TfRpState;
+extern TfRpState g_tf_rp;
+
+#define TF_RT_PAIRS_MAX 16
+
+typedef struct {
+    char *pair[TF_RT_PAIRS_MAX][8];  /* each owed request's identity, in PendRequestKey's order */
+    int n;                           /* how many are recorded */
+    const char *abs;  /* which of the two URLs it is */
+    int fired;        /* tf_sale_act sold the frontier waiting on it */
+    int held, paid;   /* bills that showed an owed pair, and answers written */
+} TfRtState;
+extern TfRtState g_tf_rt;
+typedef struct { char *pair[8]; int paid, a_done, s_before_x; } TfRwState;
+extern TfRwState g_tf_rw;
+typedef struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded;
+                uint64_t unfunded_vars; } TfSaleState;
+extern TfSaleState g_tf_sale;
+
+#define TF_BODY_FLOOR_BYTES (64 * 1024)
+
+typedef struct { int floor, sold; size_t bytes; unsigned builds; } TfBodyState;
+extern TfBodyState g_tf_body;
+typedef struct { JSValue rec; Flow *member; int held, answered, split; } TfKeepState;
+extern TfKeepState g_tf_keep;
+typedef struct { long payments, gave, moved, chained, shed; } TfManyState;
+extern TfManyState g_tf_many;
+typedef struct { long payments, gave; long long grew; size_t stub_max; } TfBigState;
+extern TfBigState g_tf_big;
+typedef struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } TfRestState;
+extern TfRestState g_tf_rest;
+typedef struct { int done; long entries, gave, chained; size_t block; EngineFrontierCensus before, after; } TfHeadState;
+extern TfHeadState g_tf_head;
+typedef struct {
+    long members, segs;
+    size_t block, realm_block, doc_bytes, doc_block;
+    int realm_taken;
+} TfCblockState;
+extern TfCblockState g_tf_cblock;
+typedef struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } TfStepState;
+extern TfStepState g_tf_step;
+typedef struct { long turns, sold; } TfCpsState;
+extern TfCpsState g_tf_cps;
+extern int g_seed_route_derived;
+extern int g_seed_declarations;
+extern int g_docfetch_cross_site;
+
+/* The address the fixture's own statement composes out of the region its own host serves — see the statement.
+   Stated here as the whole serialized URL because that is what the notice carries: §7.2.5 step 5's
+   encoding-parse resolves the argument against the document's address before §7.4.4 ever sees it. */
+#define FIXTURE_DECLARED_ROUTE "https://x.test/routes/us-west-2/admin"
+
+/* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>
+   <marks><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question expects. */
+#define TF_OPDUE_NOW "tf-opdue-now"
+
+#define TF_OPDUE_LATE "tf-opdue-late"
+
+#define TF_OPDUE_PAST "tf-opdue-past"
+
+void tf_opdue_answer(const char *nz, size_t len);
+void tf_notices_drain(void);
+extern long g_tf_walk_at_run;
+
+/* The rows of the `requestroute` and `requestredrive` documents (fixture/requestroute.h): each click-sent request
+   whose host a query value decides fires with its clicks as its whole route; in `requestroute` a chain driving a
+   function the page never calls reaches the sink in fewer drives. */
+#define RQ_CLICK(id) "{\"kind\":\"click\",\"target\":\"#" id "\",\"type\":\"click\"}"
+
+extern int g_prz_relayed;
+extern int g_plv_relayed;
+extern int g_pt_relayed;
+extern int g_rc_a;
+extern int g_rr_a;
+extern int g_pr_relayed;
+
 #endif /* ENGINE_HOST_TEST_FORCED_ROWS_H */

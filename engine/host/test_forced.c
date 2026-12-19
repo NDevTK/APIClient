@@ -217,9 +217,6 @@
    variables, and clang's per-function debug-variable passes (assignment tracking, live debug values) grow with
    variables times blocks: that was most of this translation unit's compile memory and time. */
 #define TF_UNIT static __attribute__((noinline))
-/* The re-fire document's session markers (fixture/refire.h): two outside its filter, one holding `88`. */
-#define TF_REFIRE_A "200000000000002"
-#define TF_REFIRE_B "300000000000003"
 #define TF_REFIRE_FILTERED "188888888888888"
 
 /* THERE IS NO `eval` STAND-IN HERE, AND ITS ABSENCE IS THE POINT. This fixture used to install a C function
@@ -848,8 +845,6 @@ static JSValue js_last_child_mark(JSContext *ctx, JSValueConst this_val, int arg
    the live harness's business. The two exceptions are the addresses whose TYPE is the thing under test — see
    TF_SERVED below, which is the whole of what this host serves as anything other than JSON. */
 static int hostreq_answer_all(JSContext *ctx);   /* the SYNCHRONOUS half — see the machine below */
-static void tf_notices_drain(void);
-static int tf_shown(const char *path);
 
 /* THE PEER THIS FIXTURE STANDS IN FOR — declared here and defined beside the park moment it belongs to, which
    is the one thing that decides when the question is asked.
@@ -901,24 +896,22 @@ static int  g_xd_ready, g_xd_routed, g_xdm_ready, g_xdm_routed, g_ch_ready, g_ch
 static int  g_tf_held_due;
 /* The operation-due document (fixture/opdue.h): whether the page asked `/api/od-ready`, whether its two peers have
    asked, and per question the answers that came back and how many read each count (0 before the timer, 1 after). */
-static int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
+int  g_od_ready, g_od_asked, g_od_now_n, g_od_now_zero, g_od_now_one, g_od_late_n, g_od_late_one, g_od_late_zero;
 /* …and the third question, asked once the timer has run (`/api/od-grown`), due at `g_od_asked_at`, the furthest
    reply clock when the first two were asked. */
-static int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
+int  g_od_grown, g_od_past_asked, g_od_past_n, g_od_past_zero, g_od_past_one;
 static int64_t g_od_asked_at;
 static void fixture_ask_opdue(JSContext *ctx);
 /* The fixture's realm, set in main before the scheduler is seeded. */
-static JSContext *g_probe_ctx;
-/* The sources each routed post mints, written when it is routed and read by the rows; empty before. */
-#define TF_DELIVERY_SRC_CAP 64
-static char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
+JSContext *g_probe_ctx;
+char g_xd_dsrc[TF_DELIVERY_SRC_CAP], g_xd_osrc[TF_DELIVERY_SRC_CAP];
 static char g_xdm1_dsrc[TF_DELIVERY_SRC_CAP], g_xdm1_osrc[TF_DELIVERY_SRC_CAP];
-static char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
+char g_xdm2_dsrc[TF_DELIVERY_SRC_CAP], g_xdm2_osrc[TF_DELIVERY_SRC_CAP];
 static char g_ch_dsrc[TF_DELIVERY_SRC_CAP], g_ch_osrc[TF_DELIVERY_SRC_CAP];
 static void fixture_route_gadget_post(JSContext *ctx);
 /* The routetimer document (fixture/replyrecord.h): whether the page asked `/api/rr-rtm-ready`, and whether its
    peer's post has been routed. */
-static int  g_rtm_ready, g_rtm_routed;
+int  g_rtm_ready, g_rtm_routed;
 static void fixture_route_routetimer(JSContext *ctx);
 
 /* ─── THE ADDRESSES THIS HOST SERVES AS SOMETHING OTHER THAN JSON: A PAIR, AND A THIRD AT ANOTHER DOOR ───
@@ -1500,12 +1493,8 @@ static void tf_seen_note(const char *url, const char *pinned, const char *prov, 
           "the fixture could not record a pending line it was shown");
     g_tf_seen_n++;
 }
-
-/* The (address, destination, mode) triples the zone was shown: a request's Fetch §2.2.5 destination and mode are
-   on its pending line and not in the result document. */
-typedef struct { char *url, *destination, *mode; } TfSeenRequest;
-static TfSeenRequest *g_tf_seen_req;
-static int g_tf_seen_req_n, g_tf_seen_req_cap;
+TfSeenRequest *g_tf_seen_req;
+int g_tf_seen_req_n, g_tf_seen_req_cap;
 
 static void tf_seen_request_note(const char *url, const char *destination, const char *mode) {
     for (int i = 0; i < g_tf_seen_req_n; i++)
@@ -1523,17 +1512,6 @@ static void tf_seen_request_note(const char *url, const char *destination, const
     CHECK(g_tf_seen_req[g_tf_seen_req_n].url && g_tf_seen_req[g_tf_seen_req_n].destination &&
           g_tf_seen_req[g_tf_seen_req_n].mode, "the fixture could not record a request it was shown");
     g_tf_seen_req_n++;
-}
-
-/* Whether a request whose address begins with `prefix` was shown, and, unless `destination` is NULL, with that
-   destination and mode. */
-static int tf_seen_request(const char *prefix, const char *destination, const char *mode) {
-    for (int i = 0; i < g_tf_seen_req_n; i++)
-        if (!strncmp(g_tf_seen_req[i].url, prefix, strlen(prefix)) &&
-            (!destination || (!strcmp(g_tf_seen_req[i].destination, destination) &&
-                              !strcmp(g_tf_seen_req[i].mode, mode))))
-            return 1;
-    return 0;
 }
 
 /* The request content the zone was shown, deduplicated: a fetch()'s content read (engine_pending_request's
@@ -1563,8 +1541,8 @@ static void tf_seen_content_note(const char *address, const char *text, size_t l
 /* The WebSocket handshakes the zone was shown (a pending line in mode `websocket`), each with the request
    facts WebSockets §2.2 "Opening handshake" step 2 states, joined as
    `METHOD|destination|credentials|referrer|<h or ->`, the last saying whether it carries a header list. */
-static struct { char url[96], facts[96]; } g_tf_ws[8];
-static int g_tf_ws_n;
+TfWsState g_tf_ws[8];
+int g_tf_ws_n;
 
 static void tf_ws_note(const char *url, const char *method, const char *destination, const char *credentials,
                        const char *referrer, const char *headers_key) {
@@ -1577,13 +1555,6 @@ static void tf_ws_note(const char *url, const char *method, const char *destinat
     g_tf_ws_n++;
 }
 
-/* Whether a handshake to `url` was shown with exactly `facts`. */
-static int tf_ws_line(const char *url, const char *facts) {
-    for (int i = 0; i < g_tf_ws_n; i++)
-        if (!strcmp(g_tf_ws[i].url, url) && !strcmp(g_tf_ws[i].facts, facts)) return 1;
-    return 0;
-}
-
 /* The zone's latency, modelled for one address. The trusted zone owes an answer from the bill that showed it
    and writes it at a later read, a request it was shown being its to answer whatever the engine's flows do
    since; this fixture answers every other address at the payment that shows it. `/api/replytwice`'s first park is answered at once and a later one is
@@ -1592,14 +1563,7 @@ static int tf_ws_line(const char *url, const char *facts) {
    growth. */
 #define TF_REPLYTWICE_URL "https://x.test/api/replytwice"
 #define TF_REPLYTWICE_DUE "https://x.test/api/replytwice-other-done"
-static struct {
-    int answered;     /* answers written for the pair */
-    int held;         /* parks whose answer was owed rather than written at once */
-    int owed_at;      /* the payment that showed the owed park, or -1 */
-    int due;          /* the payment that answered TF_REPLYTWICE_DUE, or -1 */
-    int owed_filled;  /* records the owed answer filled when it was written */
-    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order */
-} g_tf_r2 = { 0, 0, -1, -1, 0, { NULL } };
+TfR2State g_tf_r2 = { 0, 0, -1, -1, 0, { NULL } };
 static int g_tf_payments;
 
 /* Whether the bill's line for `abs` is held as an owed answer rather than answered now. */
@@ -1679,7 +1643,7 @@ static int tf_replytwice_pay(JSContext *ctx) {
 /* The concacts document's request (fixture/concacts.h): the highest occurrence a bill listed it at, and the
    replies written for it. */
 #define TF_CONC_URL "https://x.test/api/concacts"
-static struct { int occurrence_max, answered; } g_tf_cc = { -1, 0 };
+TfCcState g_tf_cc = { -1, 0 };
 
 /* The zone's latency on one refusal and one reply, for the declinekey document (fixture/declinekey.h), as
    the trusted zone behaves: an answer is composed from the line that was in the bill
@@ -1691,18 +1655,7 @@ static struct { int occurrence_max, answered; } g_tf_cc = { -1, 0 };
 #define TF_DK_URL "https://x.test/api/dkey"
 #define TF_DKREV_URL "https://x.test/api/dkrev"
 #define TF_DKREV_PRE_URL "https://x.test/api/dkrev-pre"
-static struct {
-    char *refused;      /* the judged line whose refusal is owed, or NULL */
-    char *rework;       /* the refused line, kept from the refusal's write to the next bill, which works the pair
-                           again as the zones do once the answer is written; or NULL */
-    int refusal_due;    /* a bill showed the pair since with a vector other than `forced` */
-    int refusals;       /* refusals written for the pair */
-    int unforced_shown; /* bills that showed the pair with a vector other than `forced` */
-    int answered;       /* replies written for a TF_DK_URL line not stating `forced` */
-    char *replied;      /* the line whose reply is owed for TF_DKREV_URL, or NULL */
-    int rev_pre_at;     /* the payment that answered TF_DKREV_PRE_URL, or -1 */
-    int rev_answered;   /* replies written for TF_DKREV_URL */
-} g_tf_dk = { NULL, NULL, 0, 0, 0, 0, NULL, -1, 0 };
+TfDkState g_tf_dk = { NULL, NULL, 0, 0, 0, 0, NULL, -1, 0 };
 
 /* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */
 static int tf_line_same_request(const char *a, const char *b) {
@@ -1802,11 +1755,7 @@ static int tf_dk_holds(const char *line) {
    that shows it until /api/rpathbusy, the busy sibling's last request, has been answered. */
 #define TF_RPLATE_URL "https://x.test/api/rpathlate"
 #define TF_RPBUSY_URL "https://x.test/api/rpathbusy"
-static struct {
-    char *pair[8];    /* the identity the owed answer is written under, in PendRequestKey's order, or NULL */
-    int busy;         /* /api/rpathbusy was answered */
-    int held, paid;   /* bills that showed the owed pair, and answers written for it */
-} g_tf_rp = { { NULL }, 0, 0, 0 };
+TfRpState g_tf_rp = { { NULL }, 0, 0, 0 };
 
 static int tf_rp_hold(const char *abs, const char *const pair[8]) {
     if (strcmp(abs, TF_RPLATE_URL)) return 0;
@@ -1865,14 +1814,7 @@ static int tf_rp_pay(JSContext *ctx) {
    occurrences 0 and 1. A run explores one document, so one record serves all three. */
 #define TF_RTOWED_URL "https://x.test/api/rr-tm-owed"
 #define TF_RWOWED_URL "https://x.test/api/rr-wk-owed"
-#define TF_RT_PAIRS_MAX 16
-static struct {
-    char *pair[TF_RT_PAIRS_MAX][8];  /* each owed request's identity, in PendRequestKey's order */
-    int n;                           /* how many are recorded */
-    const char *abs;  /* which of the two URLs it is */
-    int fired;        /* tf_sale_act sold the frontier waiting on it */
-    int held, paid;   /* bills that showed an owed pair, and answers written */
-} g_tf_rt = { { { NULL } }, 0, NULL, 0, 0, 0 };
+TfRtState g_tf_rt = { { { NULL } }, 0, NULL, 0, 0, 0 };
 
 /* Whether `pair` names recorded request `i`: its method, occurrence and URL. */
 static int tf_rt_same(int i, const char *method, const char *occurrence, const char *url) {
@@ -1940,7 +1882,7 @@ static int tf_rt_pay(JSContext *ctx) {
    `s_before_x` records that the send was answered while /api/rr-wk-x was not. */
 #define TF_RWX_URL "https://x.test/api/rr-wk-x"
 #define TF_RWA_DONE_URL "https://x.test/api/rr-wk-a-done"
-static struct { char *pair[8]; int paid, a_done, s_before_x; } g_tf_rw;
+TfRwState g_tf_rw;
 
 static int tf_rw_hold(const char *abs, const char *const pair[8]) {
     if (strcmp(abs, TF_RWX_URL) || g_tf_rw.paid) return 0;
@@ -2040,8 +1982,7 @@ static int tf_dk_pay(JSContext *ctx) {
    sale's block), `wide` that `salewide`'s act ran, `unfunded` that `saleunfunded`'s did, `unfunded_vars` the
    compiles that act's releases dropped with pass 2 parked part-way (JS_FlowCodegenVarsAbandonedLife), counted from
    the floor's placing to its lift. */
-static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded;
-                uint64_t unfunded_vars; } g_tf_sale;
+TfSaleState g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -2137,8 +2078,7 @@ static int tf_sellable(void) {
    record was built, `bytes` the record's body length. Each build's body ends in its own serial, so the instance's
    body store (solver/reply_bytes.h) holds no copy of it and the record's buffer is a fresh allocation at the floor. */
 #define TF_BODY_FLOOR_URL "https://x.test/api/sl-body-owed"
-#define TF_BODY_FLOOR_BYTES (64 * 1024)
-static struct { int floor, sold; size_t bytes; unsigned builds; } g_tf_body;
+TfBodyState g_tf_body;
 static JSValue tf_body_floor(JSContext *ctx) {
     static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
                                "\"urlList\":[\"" TF_BODY_FLOOR_URL "\"],\"computedType\":\"text/plain\","
@@ -2177,7 +2117,7 @@ static JSValue tf_proto_body(JSContext *ctx) {
    reply reached the held record, which is what the restored member's own record receives only when its
    restore gave the held one back; `split`: the member stood resident again, the held record unanswered and
    its register not naming it, so its bytes rebuilt a copy beside the one held. */
-static struct { JSValue rec; Flow *member; int held, answered, split; } g_tf_keep = { .rec = JS_UNDEFINED };
+TfKeepState g_tf_keep = { .rec = JS_UNDEFINED };
 
 /* The record a member's register holds for `url`, owned, or JS_UNDEFINED. */
 static JSValue tf_keep_record(const Flow *f, const char *url) {
@@ -2249,7 +2189,7 @@ static int tf_bytes_resident(void) {
    entries here, each answer a move of one to the disk tier, then, until one has answered, asks once more, which
    sheds the lowest written stub's snapshot; `payments` such bills, `gave` the members given back, `moved` and
    `chained` the answers after them, `shed` that last ask's. */
-static struct { long payments, gave, moved, chained, shed; } g_tf_many;
+TfManyState g_tf_many;
 static const char *tf_sale_many_act(const char *urls) {
     if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
     g_tf_many.payments++;
@@ -2263,7 +2203,7 @@ static const char *tf_sale_many_act(const char *urls) {
 /* `salebig`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-big-owed, sells every member but the
    one switched in, as tf_sale_many_act does. `gave` the members given back; `grew` the most the C heap's live bytes
    rose across one payment's sales; `stub_max` the largest written stub's graph bytes standing after them. */
-static struct { long payments, gave; long long grew; size_t stub_max; } g_tf_big;
+TfBigState g_tf_big;
 static const char *tf_sale_big_act(const char *urls) {
     long long live0;
 
@@ -2308,7 +2248,7 @@ static char *tf_take(int (*compose)(JsonBuf *)) {
    that leaves no free chunk (tf_floor_place) it is refused by construction; the funding the rows read follows from
    there. `floor` is tf_floor_place's answer, `composed` whether the composition at the floor answered a document,
    and `before`, `at_floor` and `lifted` the frontier census before it, after it and after the second. */
-static struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } g_tf_rest;
+TfRestState g_tf_rest;
 typedef struct { JSContext *ctx; JsonBuf *doc; } TfRestCompose;
 static int tf_rest_compose(void *arg) {
     TfRestCompose *r = arg;
@@ -2340,7 +2280,7 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
    holds (`block`), then sells every member but the one switched in and moves their bytes and the segments only they
    stand on to the disk tier, as tf_sale_many_act does; `gave` the members given back and `chained` the segment moves.
    `before` and `after` are the frontier census around the moves. */
-static struct { int done; long entries, gave, chained; size_t block; EngineFrontierCensus before, after; } g_tf_head;
+TfHeadState g_tf_head;
 static void tf_sale_head_act(void) {
     const char *urls = engine_pending_fetches();
 
@@ -2371,11 +2311,7 @@ static void tf_sale_head_act(void) {
    census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
    realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered over a live
    child realm (RealmHolders' `max` is -1 when none is live, and the census then walks nothing). */
-static struct {
-    long members, segs;
-    size_t block, realm_block, doc_bytes, doc_block;
-    int realm_taken;
-} g_tf_cblock;
+TfCblockState g_tf_cblock;
 static void tf_census_block_act(JSContext *ctx, const char *urls) {
     static WfqCensus w;
     RealmHolders hold;
@@ -2475,7 +2411,7 @@ static const char *tf_sale_act(const char *urls) {
    edge (JS_ReclaimMemory, the edge every refused allocation takes) until no other member is resident or the edge
    has nothing to give, and answers how many members it sold. `head` and `dom` are the caller's heap and DOM head
    entry counts before and after, `gen` its generation stamp before and after. A fixture's own surface. */
-static struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } g_tf_step;
+TfStepState g_tf_step;
 static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     const Flow *f = flow_running();
     const int before = tf_sellable();
@@ -2498,7 +2434,7 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 /* `strdomrest`'s act (fixture/strdomrest.h): at every host turn where the verification of /api/sdr-gate composes
    its delivery and another member holds the thread, sells members through the allocator's refusal edge until the
    composing one is sold. `turns` such turns, `sold` the members given back. */
-static struct { long turns, sold; } g_tf_cps;
+TfCpsState g_tf_cps;
 static void tf_compose_sale_act(void) {
     const Flow *f = NULL;
 
@@ -11372,17 +11308,13 @@ static const IdlStepDecl HOSTREQ_DECL = { hostreq_step, sizeof(HostReqState), ho
    the statement declares TWICE per flow (the route, then the address it puts back). "Some declaration named the
    computed route and stated `derived`" is the fact the row is about; "the last one did" would be a fact about
    the interleaving. */
-static int g_seed_route_derived;
-static int g_seed_declarations;
+int g_seed_route_derived;
+int g_seed_declarations;
 /* Document loads this host was asked to perform for a cross-site address. A navigable created at another
    agent's address is announced on a `navigable.create` notice and its load is the peer's, so the navigation
    document's two cross-site `open()`s ask for none and the `nav-door` row reads this as zero. */
-static int g_docfetch_cross_site;
+int g_docfetch_cross_site;
 #define FIXTURE_CROSS_SITE "https://other.test/"
-/* The address the fixture's own statement composes out of the region its own host serves — see the statement.
-   Stated here as the whole serialized URL because that is what the notice carries: §7.2.5 step 5's
-   encoding-parse resolves the argument against the document's address before §7.4.4 ever sees it. */
-#define FIXTURE_DECLARED_ROUTE "https://x.test/routes/us-west-2/admin"
 
 /* THE HOST'S SIDE, driven from the fixture's step loop: answer everything outstanding. A real host routes each
    record to the instance holding that document; here the answer is the request text turned back, which is
@@ -11399,144 +11331,6 @@ static int tf_xhr_declined(const char *op, size_t len) {
         if (len - i >= sizeof GET - 1 && !memcmp(op + i, GET, sizeof GET - 1)) is_get = 1;
     }
     return at_url && !is_get;
-}
-
-/* How many distinct pending lines this host was shown for an address ending in `path`. */
-static int tf_shown(const char *path)
-{
-    size_t pl = strlen(path);
-    int c = 0;
-
-    for (int i = 0; i < g_tf_seen_n; i++) {
-        size_t ul = strlen(g_tf_seen[i].url);
-        c += ul >= pl && !strcmp(g_tf_seen[i].url + ul - pl, path);
-    }
-    return c;
-}
-
-/* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>
-   <marks><TAB><completion>`, engine.c's perform_answer_notify), counted against the count its question expects. */
-#define TF_OPDUE_NOW "tf-opdue-now"
-#define TF_OPDUE_LATE "tf-opdue-late"
-#define TF_OPDUE_PAST "tf-opdue-past"
-static void tf_opdue_answer(const char *nz, size_t len)
-{
-    static const char head[] = "remoteop.answer\t";
-    const char *tok = nz + sizeof head - 1, *f[3];
-    char *completion;
-    size_t tlen;
-    int c = -1, now, late, past;
-    int32_t count = -1;
-    JSValue v;
-
-    if (len < sizeof head || memcmp(nz, head, sizeof head - 1)) return;
-    f[0] = memchr(tok, '\t', len - (size_t)(tok - nz));
-    f[1] = f[0] ? memchr(f[0] + 1, '\t', len - (size_t)(f[0] + 1 - nz)) : NULL;
-    f[2] = f[1] ? memchr(f[1] + 1, '\t', len - (size_t)(f[1] + 1 - nz)) : NULL;
-    DCHECK(f[2] != NULL, "an operation's answer notice is not `remoteop.answer<TAB><token><TAB><world><TAB><marks>"
-                         "<TAB><completion>` — engine.c's perform_answer_notify writes all five with one snprintf");
-    if (f[2] == NULL) return;
-    tlen = (size_t)(f[0] - tok);
-    now = tlen == strlen(TF_OPDUE_NOW) && !memcmp(tok, TF_OPDUE_NOW, tlen);
-    late = tlen == strlen(TF_OPDUE_LATE) && !memcmp(tok, TF_OPDUE_LATE, tlen);
-    past = tlen == strlen(TF_OPDUE_PAST) && !memcmp(tok, TF_OPDUE_PAST, tlen);
-    if (!now && !late && !past) return;
-    completion = strndup(f[2] + 1, len - (size_t)(f[2] + 1 - nz));
-    CHECK(completion != NULL, "test_forced: OOM reading an operation's answer");
-    v = remote_completion_decode(g_probe_ctx, completion, &c);
-    free(completion);
-    DCHECK(c == ENGINE_COMPLETION_NORMAL && JS_IsNumber(v),
-           "the read of `length` answered a throw or a value that is not a number — window.c's getter returns "
-           "the count of child navigables");
-    if (JS_IsNumber(v)) JS_ToInt32(g_probe_ctx, &count, v);
-    JS_FreeValue(g_probe_ctx, v);
-    if (now) { g_od_now_n++; g_od_now_zero += count == 0; g_od_now_one += count == 1; }
-    else if (late) { g_od_late_n++; g_od_late_one += count == 1; g_od_late_zero += count == 0; }
-    else { g_od_past_n++; g_od_past_zero += count == 0; g_od_past_one += count == 1; }
-}
-
-/* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
-   a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
-static void tf_notices_drain(void)
-{
-    const char *nz;
-
-    /* NOTICES ARE ONE-WAY. `navigable.create` announces a document the engine named itself, so there is nothing
-       to answer; draining it is the whole of this fixture's obligation, and a read that needs the child's
-       ACTIVE DOCUMENT still comes through as a request above.
-       ONE OF THEM IS READ, AND THE READ IS ALSO A GRAMMAR CHECK. `document.seed` is the record a `route-seed`
-       row is about, and the same walk asserts what every reader of this record asserts — an address, and a
-       provenance that is one of the two words a declaration can carry. A host that merely counted them would
-       be the reader that cannot tell a shifted field from a real one. */
-    for (nz = engine_host_notices(); *nz; ) {
-        const char *end = strchr(nz, '\n');
-        size_t len = end ? (size_t)(end - nz) : strlen(nz);
-
-        if (len > sizeof(ROUTE_SEED_NOTICE) &&
-            !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
-            const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
-            const char *tab = memchr(addr, '\t', len - sizeof(ROUTE_SEED_NOTICE));
-            const char *dtab, *wtab, *itab;
-            size_t alen;
-            size_t plen;
-            size_t dlen;
-            size_t wlen;
-
-            DCHECK(tab != NULL,
-                   "a route declaration carried no PROVENANCE after its address — solver/route_seed.c writes "
-                   "both fields with one snprintf, so a record with one of them is that writer and this reader "
-                   "having parted, and the field this host would read as an address is the whole record");
-            if (!tab) { nz = end ? end + 1 : nz + len; continue; }
-            alen = (size_t)(tab - addr);
-            /* …and the drive mark after the provenance, the witness mark, and the declaring document last. */
-            dtab = memchr(tab + 1, '\t', len - (size_t)(tab + 1 - nz));
-            wtab = dtab ? memchr(dtab + 1, '\t', len - (size_t)(dtab + 1 - nz)) : NULL;
-            itab = wtab ? memchr(wtab + 1, '\t', len - (size_t)(wtab + 1 - nz)) : NULL;
-            DCHECK(dtab != NULL && wtab != NULL && itab != NULL && itab + 1 < nz + len,
-                   "a route declaration carried no DRIVE MARK, WITNESS MARK or declaring document after its "
-                   "provenance — solver/route_seed.c writes `document.seed<TAB><address><TAB><provenance><TAB>"
-                   "<driven><TAB><pinned><TAB><issuer>` with one snprintf");
-            if (!dtab || !wtab || !itab) { nz = end ? end + 1 : nz + len; continue; }
-            plen = (size_t)(dtab - (tab + 1));
-            dlen = (size_t)(wtab - (dtab + 1));
-            wlen = (size_t)(itab - (wtab + 1));
-            DCHECK((dlen == strlen(PENDING_DRIVEN_YES) && !memcmp(dtab + 1, PENDING_DRIVEN_YES, dlen)) ||
-                   (dlen == strlen(PENDING_DRIVEN_NO) && !memcmp(dtab + 1, PENDING_DRIVEN_NO, dlen)),
-                   "a route declaration stated a drive mark that is neither token engine.h declares");
-            DCHECK((wlen == strlen(PENDING_PINNED_YES) && !memcmp(wtab + 1, PENDING_PINNED_YES, wlen)) ||
-                   (wlen == strlen(PENDING_PINNED_NO) && !memcmp(wtab + 1, PENDING_PINNED_NO, wlen)),
-                   "a route declaration stated a witness mark that is neither token engine.h declares");
-            DCHECK(alen > 0, "a route declaration named no address — the emitter refuses an empty one, so an "
-                             "empty field here is a record split at the wrong tab");
-            /* TWO RUNGS, because they are two different failures. The first is the one this record can be
-               WRONG about while looking right: `observed` is a real member of the vocabulary and means "a real
-               load of this document makes exactly this request", which is false of every declaration by
-               construction — §7.4.4 is reached only by running the page's code — so a declaration carrying it
-               would be navigated freely by a zone that had no reason to doubt it. The second is the ordinary
-               grammar check, which a field read at the wrong offset fails. */
-            DCHECK(plen != strlen(PENDING_PROVENANCE_OBSERVED) ||
-                   memcmp(tab + 1, PENDING_PROVENANCE_OBSERVED, plen) != 0,
-                   "a route declaration stated `observed`, which no declaration can be: a real load of this "
-                   "document makes no pushState, so nothing it names is a request a real client makes, and a "
-                   "zone reading that word would navigate a derived address as though a session had asked for "
-                   "it");
-            DCHECK((plen == strlen(PENDING_PROVENANCE_DERIVED) &&
-                    !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen)) ||
-                   (plen == strlen(PENDING_PROVENANCE_FORCED) &&
-                    !memcmp(tab + 1, PENDING_PROVENANCE_FORCED, plen)),
-                   "a route declaration stated a provenance that is neither `derived` nor `forced` — the only "
-                   "two words a declaration can carry, so any other is a field read at the wrong offset");
-            g_seed_declarations++;
-            if (alen == strlen(FIXTURE_DECLARED_ROUTE) &&
-                !memcmp(addr, FIXTURE_DECLARED_ROUTE, alen) &&
-                plen == strlen(PENDING_PROVENANCE_DERIVED) &&
-                !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
-                g_seed_route_derived = 1;
-        }
-        tf_opdue_answer(nz, len);
-        if (!end) break;
-        nz = end + 1;
-    }
 }
 
 /* Whether a host request's operation is one this fixture holds (HTML_OWEDSALE's `held.` reads, until
@@ -16314,126 +16108,6 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-TF_UNIT void probes_messaging(const char *js, Probe *tab, int *n) {
-    const char *sc_msg_ran_why = NULL;
- int sc_msg_ran = 1;
-    fold_row(&sc_msg_ran, &sc_msg_ran_why, param_value_is(js, "/api/scmsg", "v", "scENTER"),
-             "NOT REACHED: there is no /api/scmsg record, so §9.3.3 step 8's delivery task never ran its "
-             "handler's FIRST and unconditional emission. That is the SCHEDULE and not the serializer — the "
-             "row gated on this one is unaskable until it answers");
-    const char *sc_msg_fork_why = NULL;
- int sc_msg_fork = 1;
-    fold_row(&sc_msg_fork, &sc_msg_fork_why,
-             param_value_is(js, "/api/scfork", "w", "scADMIN") &&
-             param_value_is(js, "/api/scfork", "w", "scPUBLIC"),
-             "the handler ran and only ONE arm of `e.data === 'adminpanel'` is in this document: the posted "
-             "`location.hash` arrived as its EXAMPLE and not as the triple, so the comparison was DECIDED "
-             "where a concolic forks. The record's `symbols` is what carries the triple across the turn "
-             "boundary — a live JSValue crosses neither a park, a session nor an instance — so a single arm "
-             "says either that the array was not written, or that it was dropped between the enqueue and the "
-             "delivery (PQ_SYMBOLS in core/frame/window_message.c is the one slot that carries it)");
-    /* An exact origin check in front of a sink: the routed peer post takes each handler's pinned arm, and the
-       markup sink behind `https://a.example` must report a parked search whose sender demand is that origin. */
-    const char *xd_pin_a_why = NULL;
- int xd_pin_a = 1;
-    fold_row(&xd_pin_a, &xd_pin_a_why, param_value_is(js, "/api/xdgate", "v", "xdA"),
-             "NOT REACHED: the `https://a.example` arm never ran, so the routed peer post was not delivered or "
-             "its origin arrived concrete and decided the check");
-    const char *xd_pin_b_why = NULL;
- int xd_pin_b = 1;
-    fold_row(&xd_pin_b, &xd_pin_b_why, param_value_is(js, "/api/xdgate", "v", "xdB"),
-             "NOT REACHED: the `https://b.example` arm never ran, so the negative row beside it is unarmed");
-    const char *xd_sender_why = NULL;
- int xd_sender = 1;
-    {
-        char need[160];
-
-        snprintf(need, sizeof need, "\"senderDemand\":[{\"principal\":\"%s\",\"equals\":\"https://a.example\"",
-                 g_xd_osrc);
-        fold_row(&xd_sender, &xd_sender_why,
-                 *g_xd_dsrc && s_field(js, "innerHTML", g_xd_dsrc, "\"search\":\"parked\""),
-                 "the pinned arm ran and the markup sink behind it has no parked search under this delivery's "
-                 "data source: a finding behind an exact origin check was dropped rather than parked on a sender");
-        fold_row(&xd_sender, &xd_sender_why, *g_xd_dsrc && s_field(js, "innerHTML", g_xd_dsrc, need),
-                 "the parked search does not name `https://a.example` as the sender it waits on, through this "
-                 "delivery's origin source, so a gadget search has no origin to look for");
-    }
-    const char *xd_nosink_why = NULL;
- int xd_nosink = 1;
-    fold_row(&xd_nosink, &xd_nosink_why, !strstr(js, "\"equals\":\"https://b.example\""),
-             "a sender demand names `https://b.example`, whose handler reaches no sink: a pin is recorded as a "
-             "demand only where an attacker value arrives at a sink");
-    const char *bc_msg_ran_why = NULL;
- int bc_msg_ran = 1;
-    fold_row(&bc_msg_ran, &bc_msg_ran_why, param_value_is(js, "/api/bcmsg", "v", "bcENTER"),
-             "NOT REACHED: there is no /api/bcmsg record, so §9.5 postMessage step 9's delivery task never ran "
-             "its handler's FIRST and unconditional emission. Three things ahead of the serializer answer for "
-             "that and the row below cannot tell them apart, which is why it is gated on this one: the two "
-             "channels were never constructed, the registry never matched them by name, or the task was "
-             "queued and the destination's closed flag was up when it ran");
-    const char *bc_msg_fork_why = NULL;
- int bc_msg_fork = 1;
-    fold_row(&bc_msg_fork, &bc_msg_fork_why,
-             param_value_is(js, "/api/bcfork", "w", "bcADMIN") &&
-             param_value_is(js, "/api/bcfork", "w", "bcPUBLIC"),
-             "the handler ran and only ONE arm of `e.data === 'adminpanel'` is in this document: the posted "
-             "`location.hash` arrived as its EXAMPLE and not as the triple, so the comparison was DECIDED "
-             "where a concolic forks. §9.5's post carries the triples on its delivery task beside the bytes "
-             "(index 2 of the task's arguments, written by js_chan_post and read at BD_DESERIALIZE), so a "
-             "single arm says either that the record was serialized through the entry that has no `symbols` "
-             "field — in which case the write hook would have ABORTED rather than delivered one arm, and this "
-             "row would be unreachable along with every other — or that the array was dropped between the "
-             "enqueue and the delivery. Compare with `sc-msg-fork`: the two reading differently localises the "
-             "defect to §9.5's own carrier rather than to the serializer both posts share");
-    const Probe rows[] = {
-        { "sc-msg-ran", sc_msg_ran, "/api/scmsg", SESS_EXPLORE, sc_msg_ran_why },
-        { "sc-msg-fork", sc_msg_fork, "/api/scfork", SESS_EXPLORE, sc_msg_fork_why, .gate = "sc-msg-ran" },
-        { "xd-pin-a", xd_pin_a, "/api/xdgate", SESS_EXPLORE, xd_pin_a_why },
-        { "xd-pin-b", xd_pin_b, "/api/xdgate", SESS_EXPLORE, xd_pin_b_why },
-        { "xd-sender", xd_sender, "_xdSinkEl.innerHTML", SESS_EXPLORE, xd_sender_why, .gate = "xd-pin-a" },
-        { "xd-nosink", xd_nosink, "_xdSinkEl", SESS_EXPLORE, xd_nosink_why, .reach = "xd-pin-b" },
-        { "bc-msg-ran", bc_msg_ran, "/api/bcmsg", SESS_EXPLORE, bc_msg_ran_why },
-        { "bc-msg-fork", bc_msg_fork, "/api/bcfork", SESS_EXPLORE, bc_msg_fork_why, .gate = "bc-msg-ran" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `xdmulti` document. */
-TF_UNIT void probes_xdmulti(const char *js, Probe *tab, int *n) {
-    /* Two deliveries, one handler: the first's pinned arm opens the state the second's sink is behind, and the
-       second delivery's bytes must arrive at that sink as attacker input of their own. */
-    const char *xdm_set_why = NULL;
- int xdm_set = 1;
-    fold_row(&xdm_set, &xdm_set_why, param_value_is(js, "/api/xdmset", "v", "xdmSet"),
-             "NOT REACHED: the first delivery's `e.data === 'xdmstep'` arm never ran, so the routed posts were "
-             "not delivered or arrived concrete");
-    const char *xdm_second_why = NULL;
- int xdm_second = 1;
-    fold_row(&xdm_second, &xdm_second_why, param_value_is(js, "/api/xdmsecond", "v", "xdmSecond"),
-             "NOT REACHED: no timeline that set `_xdmOk` received the second delivery");
-    const char *xdm_sink_why = NULL;
- int xdm_sink = 1;
-    {
-        size_t span;
-        fold_row(&xdm_sink, &xdm_sink_why, *g_xdm2_dsrc && s_record(js, "innerHTML", g_xdm2_dsrc, &span) != NULL,
-                 "the second delivery reached the markup sink and no @S record names its data source there: its "
-                 "`e.data` read back the first delivery's pinned bytes, so one message's pin decided another's "
-                 "input");
-    }
-    const char *xdm_own_why = NULL;
- int xdm_own = 1;
-    fold_row(&xdm_own, &xdm_own_why, !param_value_is(js, "/api/xdmsecond", "d", "xdmstep"),
-             "the second delivery's `e.data` read as `xdmstep`, the value the FIRST delivery's equality pinned: "
-             "two messages shared one source identity, so one message's pin decided another's input");
-    const Probe rows[] = {
-        { "xdm-set", xdm_set, "/api/xdmset", SESS_EXPLORE, xdm_set_why },
-        { "xdm-second", xdm_second, "/api/xdmsecond", SESS_EXPLORE, xdm_second_why, .gate = "xdm-set" },
-        { "xdm-sink", xdm_sink, "_xdmSinkEl.innerHTML", SESS_EXPLORE, xdm_sink_why, .gate = "xdm-second" },
-        { "xdm-own", xdm_own, "_xdmSinkEl", SESS_EXPLORE, xdm_own_why, .reach = "xdm-second" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
 /* The rows of the `min` document. */
 TF_UNIT void probes_min(const char *js, Probe *tab, int *n) {
     /* OPAQUE ITERATION over unknown injected state. `state.items` has no length, so LengthOfArrayLike has no
@@ -16498,1726 +16172,9 @@ TF_UNIT void probes_min(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `navigation` document. */
-TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
-    /* THE SYNCHRONOUS HOST READ resumed at its own call site, three times in a loop, each answer landing in
-       the call that asked for it — hr0hr1hr2 in order, never interleaved or reused. */
-    const char *hostreq_why = NULL;
- int hostreq_tt = 1;
-    fold_row(&hostreq_tt, &hostreq_why, !!strstr(js, "\"/api/hostreq\""),
-             "NOT REACHED: there is no /api/hostreq record at all, so the three synchronous host reads never "
-             "reached their fetch. That is the SCHEDULE");
-    fold_value_only(&hostreq_tt, &hostreq_why, js, "/api/hostreq", "v", "hr0hr1hr2",
-                    "the loop RAN and /api/hostreq's `v` is not exactly `hr0hr1hr2` — an answer landed in a call "
-                    "that did not ask for it, was reused across iterations, or arrived out of order. Asked as "
-                    "`_only` because the concatenation is a value the code DETERMINED: a second DISTINCT "
-                    "VALUE means the flow forked where this statement cannot");
-    /* AND ACROSS A FORK: each arm re-issued its own request under its own world, so BOTH answers exist. */
-    const char *hostreqfork_why = NULL;
- int hostreqfork_tt = 1;
-    FORK_ROW(js, &hostreqfork_tt, &hostreqfork_why, "/api/hostreqfork", "v",
-             "the per-flow re-issue of a suspended host read, which is what gives each arm the answer to its "
-             "own question instead of one arm's answer to both",
-             "hrA", "hrP");
-    /* §7.4 returned a WindowProxy for a child document the host minted, after suspending for it.
-       SCOPED BECAUSE `proxy` IS A SUBSTRING OF `/api/hdrproxy`, which this same document learns from the
-       §5 Headers proxy statement — so the old term read 1 whenever THAT endpoint existed, including on the
-       run where `open()` answered nothing and this statement emitted `v=null`. The failing spelling is a
-       value of this param, so asking for the value whole is what makes the row able to fail. */
-    const char *navopen_why = NULL;
- int navopen_tt = 1;
-    fold_row(&navopen_tt, &navopen_why, !!strstr(js, "\"/api/navopen\""),
-             "NOT REACHED: there is no /api/navopen record at all, so this run did not answer the statement");
-    fold_row(&navopen_tt, &navopen_why, param_value_is(js, "/api/navopen", "v", "proxy"),
-             "§7.4 open() handed back no WindowProxy — this statement's `v` is `null`");
-    /* HTML §7.4.2.2's destination is an @H row through the `navigation` door, graded by the path that named it:
-       a page only a forced arm opens is `forced` and is never the page's own act at another grade, the page's
-       own unforked `open()` is `derived`, and a cross-site destination is recorded and announced to a peer
-       rather than loaded here. Each rung asks the page's own act (`driven` false): a drive of the `.then`
-       callback over a symbolic reply forces nothing, so its row is `derived` and driven, which is the tool's
-       act and a different fact. */
-#define NAV_DOOR_OWN "\"driven\":false,\"door\":\"navigation\""
-    const char *navdoor_why = NULL;
- int navdoor_tt = 1;
-    fold_row(&navdoor_tt, &navdoor_why,
-             emitted_record_graded_has(js, "https://x.test/navpage", "derived", NAV_DOOR_OWN),
-             "NOT REACHED or not recorded: no `derived` `navigation` record for the unforked `open('/navpage')`, so "
-             "core/frame/navigable.c's destination row did not run for the control and the rungs below say "
-             "nothing about grading");
-    fold_row(&navdoor_tt, &navdoor_why,
-             emitted_record_graded_has(js, "https://x.test/navhidden", "forced", NAV_DOOR_OWN),
-             "no `forced` `navigation` record for `/navhidden`, which only the arm contradicting the reply "
-             "opens — the hidden page's address is not on the surface at the grade of the fork that reached it");
-    fold_row(&navdoor_tt, &navdoor_why,
-             !emitted_record_graded_has(js, "https://x.test/navhidden", "derived", NAV_DOOR_OWN) &&
-             !emitted_record_graded_has(js, "https://x.test/navhidden", "observed", NAV_DOOR_OWN),
-             "`/navhidden` has a `navigation` record graded as the page's own, though no unforked path opens it — "
-             "the default egress arm would then load a page only this engine reached");
-    fold_row(&navdoor_tt, &navdoor_why,
-             emitted_record_graded_has(js, "https://other.test/navxsite", "derived", NAV_DOOR_OWN),
-             "no `navigation` record for the cross-site `open()` — the row is written before the agent split, "
-             "so a missing one means the cross-agent arm was reached without it");
-    fold_row(&navdoor_tt, &navdoor_why, g_docfetch_cross_site == 0,
-             "this instance was asked to load a cross-site document — a navigable created at another agent's "
-             "address is the peer's to load, and loading it here builds it in the wrong heap");
-    /* A navigation response's Set-Cookie lands in the asking flow's jar: the Document it loaded reads the
-       readable cookie and not the HttpOnly one, and the sibling arm, after three host round trips, reads none. */
-    const char *flowjar_why = NULL;
- int flowjar_tt = 1;
-    fold_row(&flowjar_tt, &flowjar_why, !!strstr(js, "\"/api/cookieload\""),
-             "NOT REACHED: no /api/cookieload record, so the arm that opens /cookieload never ran its Document");
-    /* The value is recorded as the page sent it, encodeURIComponent'd. Every record must carry it: each flow
-       that loads /cookieload reads its own response's cookie, so one other value is a flow whose jar did not
-       receive it or received another flow's, and the reason names what it read. */
-    static char flowjar_other[512], flowjar_msg[768];
-    if (param_values_other(js, "/api/cookieload", "c", "flowc%3D1", flowjar_other, sizeof flowjar_other)) {
-        snprintf(flowjar_msg, sizeof flowjar_msg,
-                 "a loaded /cookieload Document's document.cookie is not `flowc=1` (it read `%s`): that flow's "
-                 "answer's Set-Cookie was not received into its jar (core/frame/navigable.c's "
-                 "cookie_jar_receive_http_pairs) or another flow's was, the HttpOnly `hoc` was read by a "
-                 "non-HTTP API, or the root's Path=/p `rootc` was", flowjar_other);
-        fold_row(&flowjar_tt, &flowjar_why, 0, flowjar_msg);
-    }
-    fold_value_only(&flowjar_tt, &flowjar_why, js, "/api/cookieload", "c", "flowc%3D1",
-                    "no loaded /cookieload Document's document.cookie is `flowc=1`");
-    fold_row(&flowjar_tt, &flowjar_why, !!strstr(js, "\"/api/cookiesib\""),
-             "NOT REACHED: no /api/cookiesib record, so the sibling arm's read is unscored");
-    static char cookiesib_other[512], cookiesib_msg[768];
-    if (param_values_other(js, "/api/cookiesib", "c", "rootc%3D1", cookiesib_other, sizeof cookiesib_other)) {
-        snprintf(cookiesib_msg, sizeof cookiesib_msg,
-                 "the sibling arm's document.cookie is not the root's `rootc=1` alone (it read `%s`) — a cookie only "
-                 "the other arm's navigation set leaked out of that flow's COW delta, or the root's own field is "
-                 "missing", cookiesib_other);
-        fold_row(&flowjar_tt, &flowjar_why, 0, cookiesib_msg);
-    }
-    fold_value_only(&flowjar_tt, &flowjar_why, js, "/api/cookiesib", "c", "rootc%3D1",
-                    "no sibling arm's document.cookie is the root's `rootc=1`");
-    /* The negative control for the flow-jar row's length facet: `document.cookie.slice(7)` drops the seven
-       units the jar's `flowc=1` fixes, so its bound is 0 and `|| 'none'` must still fork both arms. */
-    const char *ckslice_why = NULL; int ckslice_tt = 1;
-    fold_row(&ckslice_tt, &ckslice_why, !!strstr(js, "\"/api/cookieslice"),
-             "NOT REACHED: no /api/cookieslice record, so the loaded /cookieload Document's second read never ran");
-    fold_row(&ckslice_tt, &ckslice_why, param_value_is(js, "/api/cookieslice", "c", "none"),
-             "no /api/cookieslice record reads `none`: a String whose length facet states nothing took only its "
-             "true arm, so ToBoolean was decided by something other than the facet");
-    /* A realm built in one arm is no environment of its sibling: the `/rejload` Document's rejection is
-       notified only in the arm that navigated (opener's cfg.arm 'A'), while the other arm checkpoints. */
-    const char *rtime_why = NULL; int rtime_tt = 1;
-    fold_row(&rtime_tt, &rtime_why, !!strstr(js, "\"/api/rejnote"),
-             "NOT REACHED: no /api/rejnote record, so the navigated Document's own rejection was never notified");
-    fold_row(&rtime_tt, &rtime_why, param_value_is(js, "/api/rejsib", "a", "P"),
-             "NOT REACHED: no /api/rejsib record from arm P, so the sibling's checkpoints are unscored");
-    fold_value_only(&rtime_tt, &rtime_why, js, "/api/rejnote", "a", "A",
-             "a /rejload Document's unhandledrejection reported an opener arm other than `A`: a checkpoint of the "
-                    "arm that never built that Document notified its rejection (core/realm.c realm_next_environment)");
-    /* The root document's own response's Set-Cookie is in the jar before its first script runs. */
-    const char *rootjar_why = NULL; int rootjar_tt = 1;
-    fold_row(&rootjar_tt, &rootjar_why, !!strstr(js, "\"/api/rootjar\""),
-             "NOT REACHED: no /api/rootjar record, so the root's boot-time read is unscored");
-    fold_row(&rootjar_tt, &rootjar_why, param_value_is(js, "/api/rootjar", "c", "rootc%3D1"),
-             "the root document's first script read no `rootc=1` — the fields its own response set were not in the "
-             "agent's jar before its scripts ran (cookie_jar_receive_http_pairs at the baseline)");
-    /* A request from an about:blank child's realm carries its flow's witness mark: the arm that pinned
-       `region` against the reply is `pinned` (which the egress policy's default arms refuse), and the
-       unpinned control is `unpinned` (which they fire). */
-    const char *blankpin_why = NULL; int blankpin_tt = 1;
-    fold_row(&blankpin_tt, &blankpin_why,
-             tf_seen_line("https://x.test/api/blankobs?r=us-west-2", PENDING_PINNED_NO, NULL),
-             "NOT REACHED or not unpinned: no `unpinned` pending line for the about:blank child's control request, "
-             "so the child realm's fetch never parked from the arm that agrees with the reply");
-    fold_row(&blankpin_tt, &blankpin_why,
-             tf_seen_line("https://x.test/api/blankpin?r=eu-west-9", PENDING_PINNED_YES, PENDING_PROVENANCE_FORCED),
-             "no `pinned` `forced` pending line for the about:blank child's request on the arm that pinned "
-             "`region` against the reply — the child realm's request did not carry its flow's marks");
-    fold_row(&blankpin_tt, &blankpin_why,
-             !tf_seen_line("https://x.test/api/blankpin", PENDING_PINNED_NO, NULL),
-             "the about:blank child's request on the pinning arm was shown `unpinned`, so the egress default would "
-             "fire a value the fork chose as the page's own request");
-    /* §7.2.2.1 step 15: the popup holds its initial about:blank on the line after `open()`. Asked of this
-       record's `v`, not of the whole document, so a neighbouring record's bytes say nothing about THIS proxy. */
-    const char *sop_why = NULL;
- int sop_tt = 1;
-    fold_row(&sop_tt, &sop_why, !!strstr(js, "\"/api/sop\""),
-             "NOT REACHED: there is no /api/sop record at all, so the cross-origin read statement never ran. "
-             "That is the SCHEDULE");
-    fold_row(&sop_tt, &sop_why, param_value_is(js, "/api/sop", "v", "name=:closedok"),
-             "§7.2.2.1 step 15 navigates the new traversable after `open()` returns, so on the next line it holds "
-             "its initial about:blank, SAME origin: /api/sop's `v` is not `name=:closedok`, so either `name` threw "
-             "(the destination answered before its navigation) or `closed` did not answer false");
-    /* A cross-document read suspended and resumed with the peer's answer. */
-    const char *xdocread_why = NULL;
- int xdocread_tt = 1;
-    fold_row(&xdocread_tt, &xdocread_why, !!strstr(js, "\"/api/xdocread\""),
-             "NOT REACHED: there is no /api/xdocread record at all, so the cross-document read never "
-             "returned. That is the SCHEDULE");
-    fold_row(&xdocread_tt, &xdocread_why, param_value_is(js, "/api/xdocread", "v", "xread"),
-             "the read RETURNED and /api/xdocread's `v` is not `xread` — the flow resumed at the call site "
-             "with something other than the peer's answer, so one of `closed`/`length` came back undefined "
-             "or the wrong type");
-    /* The same cross-document read reached from inside a QUEUED JOB, which parks the flow at a job root. */
-    const char *xdocjob_why = NULL;
- int xdocjob_tt = 1;
-    fold_row(&xdocjob_tt, &xdocjob_why, !!strstr(js, "\"/api/xdocjob\""),
-             "NOT REACHED: there is no /api/xdocjob record at all, so the flow parked at a job root and "
-             "never resumed. That is the SCHEDULE");
-    fold_row(&xdocjob_tt, &xdocjob_why, param_value_is(js, "/api/xdocjob", "v", "jobread"),
-             "the job RESUMED and /api/xdocjob's `v` is not `jobread` — a cross-document read reached from "
-             "inside a queued job answered something other than the peer's `closed`");
-    /* §4.8.5: an inserted iframe got a child navigable, its proxy is STABLE across reads, and a read through it
-       resolved to the peer's answer. */
-    const char *ifnav_why = NULL;
- int ifnav_tt = 1;
-    fold_row(&ifnav_tt, &ifnav_why, !!strstr(js, "\"/api/iframenav\""),
-             "NOT REACHED: there is no /api/iframenav record at all, so the inserted iframe statement never "
-             "reached its fetch. That is the SCHEDULE");
-    fold_row(&ifnav_tt, &ifnav_why, param_value_is(js, "/api/iframenav", "v", "ifnav"),
-             "the statement RAN and /api/iframenav's `v` is not `ifnav`: it is `claims` and one character per "
-             "claim of the statement in its order (1 held, 0 did not, E threw), so the first non-1 names the "
-             "§4.8.5 child navigable, proxy or §7.5.10 destroy claim that failed");
-    /* AND THE REALM THE ROW ABOVE BUILT CAME BACK — §A-CAPABILITY-MATERIALIZED-PER-FLOW's ceiling, asked as a
-       measurement instead of read off a line by hand.
-       WHAT WAS HERE BEFORE WAS A SENTENCE ADDRESSED TO A PERSON. The iframe statement's own note said "READ
-       `childRealms` ON THE @HEAP LINE: it must track the flows that are currently BETWEEN the read and the
-       removal, not the flows that have ever run. A count equal to the flow count says a world is still holding
-       one" — an instruction to perform a comparison NOTHING EMITTED THE OTHER HALF OF, since `childRealms` is
-       the LIVE count and the flow count is not a realm count. So the invariant the whole reclamation exists to
-       produce was documented and unchecked, which is a comment standing where an assertion belongs.
-       IT IS A FIXTURE ROW AND NOT A DCHECK, and that is a statement about the CLAIM rather than a preference.
-       "A realm has been reclaimed" is a fact about a RUN — there is no instant at which it is an invariant, so
-       a should-never-happen would fire on a run that had simply not reached its first collection. What IS an
-       invariant is the three-number law, and that is asserted in C at both sites that move the numbers
-       (core/frame/navigable.c).
-       IT ASSERTS THE ASK AND REPORTS THE OUTCOME, AND IT USED TO ASSERT THE OUTCOME. The clause that stood
-       here was `navigable_realm_made() > navigable_realm_peak()` under the text "child realms were built and
-       NOT ONE was reclaimed … the ceiling is real in this build". That is a census of the RESULT of an
-       operation whose gate MAY DECLINE FOR A GOOD REASON, which CLAUDE.md
-       §AN-INVARIANT-OVER-A-GATED-OPERATION forbids: a realm is given back only once nothing holds it, and on
-       THIS row's session something legitimately does. `window` is on window_proxy.c's PROXY_VALS, so
-       cow_capture_host_record DUPS the child's Window into the delta of every flow that reached that proxy
-       while the slot was still set, and §NO BOUNDS never terminates those flows — a parked arm is a timeline
-       in which the frame still exists and is RIGHT to hold it. So `made == peak` is the EXPECTED steady state
-       on a forking document until the frontier drains, and this row is registered at SESS_EXPLORE, which
-       forks, on a run the CPU budget ends before any drain. The row was therefore red for a correct refusal,
-       and core/frame/navigable.h had already written that down — "the `realm-reclaim` row reads it as a
-       defect, which is a question about that row's session rather than about this file" — while the row went
-       on saying the ceiling was real. A verdict that is red on every run becomes furniture, and this one was:
-       it is what a coordinator reads when dispatching somebody to build a reclamation that is already built.
-       WHAT IT ASSERTS NOW IS INDEPENDENT OF EVERY ARM THE GATE HAS. HTML §7.5.10 "Destroying documents" step
-       7 ("Set document's node navigable's active session history entry's document state's document to null")
-       is the one release — the fixture's `document.body.removeChild(_if)` reaches it and
-       core/frame/window_proxy.c's window_proxy_set_destroyed performs it — and whether it RAN is a fact about
-       this codebase's own components, which is the only kind an assert may stand on. A 0 there is a defect
-       with ONE localisation, where the outcome's 0 folded three together and could name none of them.
-       THE OUTCOME IS NOT LOST, IT IS UNASSERTED AND PUBLISHED. `childRealmsMade`, `childRealmsPeak` and now
-       `destroyStep9Releases` ride solver/result.c's `_heap` on every host, so a reader gets the comparison
-       AND the discriminator that says which of its two readings applies — which is the repair for a METRIC,
-       where relocating the number would have changed what it means and left the old meaning unread.
-       WHAT WOULD MAKE THE OUTCOME ASSERTABLE AGAIN is navigable.h's named residual: take-site attribution
-       over a GC object, so a host record holding another realm's WINDOW is nameable the way JS_DupContext's
-       callers already are. Until then this row can say the release ran and cannot say who kept the realm. */
-    const char *realmback_why = NULL;
- int realmback_tt = 1;
-    fold_row(&realmback_tt, &realmback_why, navigable_realm_made() > 0,
-             "NOT REACHED: this run recorded no child realm at all, so the removal had nothing to give back "
-             "and this row says nothing about reclamation. The iframe statement's read THROUGH the proxy "
-             "(`_cw.document`) is what materializes the initial about:blank; without it every member above it "
-             "is answered from the navigable's own record and no realm is ever built. That is the SCHEDULE "
-             "reaching the statement, not the reclamation");
-    fold_row(&realmback_tt, &realmback_why, window_proxy_destroy_releases() > 0,
-             "child realms were built and §7.5.10 step 7's RELEASE NEVER RAN — not once in this whole run did "
-             "a navigable stop naming its Document, so nothing downstream of it can have run either and the "
-             "ceiling is real for a reason this row CAN name. The removal reached neither "
-             "core/frame/document_lifecycle.c's destroy job nor window_proxy_set_destroyed: read "
-             "`_heap.destroyStep9Releases` against `childRealmsMade` over the run. This is the ASK and not "
-             "the outcome, deliberately — a realm still standing AFTER the release is a flow legitimately "
-             "holding its Window and is not this row's to accuse");
-    /* §7.4.4 step 8 moved this Document's address to a route the run COMPUTED out of a reply, and the notice
-       that carries that address off this instance said `derived`. FOUR CONDITIONS AND NOT ONE, folded so the
-       row NAMES the one that failed: they fail for four different reasons, three of them in different
-       components, and a single marker would report all four as one silence.
-       THE LAST TWO ARE THE HALF NO RESULT DOCUMENT CAN SPEAK FOR. `location.pathname` proves the address moved
-       inside this instance; whether the ADDRESS and its PROVENANCE reached the WIRE is a fact about the notice,
-       and those two fields are the whole of what the trusted zone's decision to load the page is made from. A
-       declaration count of zero and a declaration that named the wrong address are also two different defects —
-       one is §7.4.4 never reaching solver/route_seed.c, the other is it reaching it with the wrong string — so
-       they are two rungs. */
-    int routeseed_tt = 1;
-    const char *routeseed_why = NULL;
-    fold_row(&routeseed_tt, &routeseed_why, !!strstr(js, "\"/api/routeseed\""),
-             "the fixture's §7.2.5 pushState statement did not run at all");
-    fold_row(&routeseed_tt, &routeseed_why, !!strstr(js, "seeded"),
-             "§7.4.4 step 8 did not move this Document's address to the computed route");
-    fold_row(&routeseed_tt, &routeseed_why, g_seed_declarations > 0,
-             "§7.4.4 ran and NO route declaration reached the wire — the address moved and nothing told the "
-             "zone that decides whether to explore it");
-    fold_row(&routeseed_tt, &routeseed_why, g_seed_route_derived,
-             "a route was declared, and none of the declarations carried the computed address with the "
-             "provenance `derived`");
-    /* §7.2.5's pushState and §7.2.6.6's updateCurrentEntry over a value that contains an unknown. TWO ROWS AND
-       NOT ONE, because the two state slots are unrelated stores -- §7.2.6.5 says so and session_history.c's
-       §7.4.4 writer says it in its own words -- so one of them surviving the round trip and the other losing
-       its table are two different defects in two different writers.
-       EACH LADDER'S FIRST RUNG IS THE ARMED CONTROL AND THE SECOND IS THE SUBJECT, which is the whole point of
-       the two arms: `?v=other` is learned whether the arriving value forked or was decided, so its absence is
-       a statement about REACH, and `?v=fork` is learned only if the comparison had both arms, which requires
-       the triple to have arrived as data. Reading the subject alone would confirm a lost table and an unreached
-       statement with the same zero. */
-    int hstate_tt = 1;
-    const char *hstate_why = NULL;
-    fold_row(&hstate_tt, &hstate_why, param_value_is(js, "/api/hstate", "v", "other"),
-             "NOT REACHED: the §7.2.5 statement emitted neither arm, so this row says nothing about the "
-             "classic history API state's symbol table. Either `history.pushState` threw -- the async form "
-             "contains it, so the program below survived and only this row is silent -- or `history.state` "
-             "was null, which is §7.4.4 step 7's restore not having run at all");
-    fold_row(&hstate_tt, &hstate_why, param_value_is(js, "/api/hstate", "v", "fork"),
-             "§7.2.5's pushState ran and the round trip LOST THE TRIPLE: the arriving `history.state.t` stood "
-             "for its example alone, so `=== 'admin'` was DECIDED where this flow forked. The bytes came back "
-             "and the table did not -- §7.4.1.1's classic slot pair is the entry's `classicStateSymbols` "
-             "beside its `classicHistoryAPIState`, and the writer and the reader must take both from ONE "
-             "record (core/frame/history.c step 3 and session_history.c's §7.4.6.2 restore)");
-    int navstate_tt = 1;
-    const char *navstate_why = NULL;
-    fold_row(&navstate_tt, &navstate_why, param_value_is(js, "/api/navstate", "v", "other"),
-             "NOT REACHED: the §7.2.6.6 statement emitted neither arm, so this row says nothing about the "
-             "navigation API state's symbol table. `navigation.currentEntry` is null while §7.2.6.3's entries "
-             "and events are disabled -- not fully active, the initial about:blank, or an opaque origin -- and "
-             "this document is none of those, so a null here is about that predicate and not about this row");
-    fold_row(&navstate_tt, &navstate_why, param_value_is(js, "/api/navstate", "v", "fork"),
-             "§7.2.6.6's updateCurrentEntry ran and the round trip LOST THE TRIPLE: `getState()` answered a "
-             "value standing for its example alone, so `=== 'admin'` was DECIDED where this flow forked. The "
-             "pair is the entry's `navigationStateSymbols` beside its `navigationAPIState`, and §7.2.6.5's "
-             "getState is a METHOD precisely because it deserializes afresh -- so this reads the table on "
-             "every call and a one-shot loss is not a shape it can have");
-    /* A fetch taken from a removed iframe's window and bound to this one is this window's request, as in
-       Chrome 155; the same function called on the removed window rejects. */
-    const char *sbx_why = NULL;
-    int sbx_tt = 1;
-    fold_row(&sbx_tt, &sbx_why, !!strstr(js, "\"/api/sbxbound\""),
-             "NOT REACHED: there is no /api/sbxbound record, so the bound sandbox fetch or its control never "
-             "settled");
-    fold_row(&sbx_tt, &sbx_why, param_value_only_all(js, "/api/sbxbound", "v", "same") &&
-                                param_value_only_all(js, "/api/sbxbound", "m", "POST") &&
-                                param_value_only_all(js, "/api/sbxbound", "realm", "this"),
-             "a fetch taken from a removed iframe's window and bound to this window was not this window's "
-             "request: its referrer differs from this document's own fetch (`v`), its method is not POST "
-             "(`m`), or its Response is not this realm's (`realm`, Fetch §5.6's relevantRealm)");
-    const char *sbxdead_why = NULL;
-    int sbxdead_tt = 1;
-    fold_value_only(&sbxdead_tt, &sbxdead_why, js, "/api/sbxdetached", "v", "TypeError",
-                    "a fetch called with a removed iframe's window as its receiver did not reject with a TypeError, "
-                    "which Chrome 155 does");
-    /* HR-TIME §4 over a deferred about:blank (fixture/navigation.h): the child's time origin is its navigable's
-       creation moment, earlier than the creator's later read. */
-    const char *torigin_why = NULL;
-    int torigin_tt = 1;
-    fold_row(&torigin_tt, &torigin_why, !!strstr(js, "\"/api/timeorigin"),
-             "NOT REACHED: there is no /api/timeorigin record, so the deferred child's time origin was never read");
-    fold_value_only(&torigin_tt, &torigin_why, js, "/api/timeorigin", "v", "earlier",
-             "the deferred about:blank child's performance.timeOrigin is not earlier than its creator's read made "
-                    "after creating it: its realm's time origin is the moment the realm was built, not HTML §7.3.2.1's "
-                    "unsafeContextCreationTime of its navigable");
-    const Probe rows[] = {
-        { "sandbox-fetch", sbx_tt, "/api/sbxbound", SESS_EXPLORE, sbx_why },
-        { "sandbox-fetch-detached", sbxdead_tt, "/api/sbxdetached", SESS_EXPLORE, sbxdead_why },
-        { "hostreq", hostreq_tt, "/api/hostreq?", SESS_EXPLORE, hostreq_why },
-        { "hostreq-fork", hostreqfork_tt, "/api/hostreqfork", SESS_EXPLORE, hostreqfork_why },
-        { "nav-open", navopen_tt, "/api/navopen", SESS_EXPLORE, navopen_why },
-        { "nav-door", navdoor_tt, "/navhidden", SESS_EXPLORE, navdoor_why },
-        { "flow-jar", flowjar_tt, "/api/ckgate", SESS_EXPLORE, flowjar_why },
-        { "realm-timeline", rtime_tt, "/api/rejwait", SESS_EXPLORE, rtime_why },
-        { "flow-jar-fork", ckslice_tt, "/api/ckgate", SESS_EXPLORE, ckslice_why },
-        { "time-origin-deferred", torigin_tt, "/api/timeorigin", SESS_EXPLORE, torigin_why },
-        { "root-jar", rootjar_tt, "/api/rootjar", SESS_EXPLORE, rootjar_why },
-        { "blank-pin", blankpin_tt, "/api/blankgate", SESS_EXPLORE, blankpin_why },
-        { "proxy-sop", sop_tt, "/api/sop?", SESS_EXPLORE, sop_why },
-        { "xdoc-read", xdocread_tt, "/api/xdocread", SESS_EXPLORE, xdocread_why },
-        { "xdoc-job", xdocjob_tt, "/api/xdocjob", SESS_EXPLORE, xdocjob_why },
-        { "iframe-nav", ifnav_tt, "/api/iframenav", SESS_EXPLORE, ifnav_why },
-        /* KEYED ON THE REMOVAL rather than on an endpoint, because this row is about a statement that emits
-           nothing: §7.5.10's release is observable as a COUNT and not as a fetch. */
-        { "realm-reclaim", realmback_tt, "document.body.removeChild(_if)", SESS_EXPLORE, realmback_why },
-        { "route-seed", routeseed_tt, "/api/routeseed", SESS_EXPLORE, routeseed_why },
-        /* THE TWO ARMS OF ONE COMPARISON, keyed on the control arm rather than on the subject: the key names
-           the endpoint whose absence means the statement did not run, and the ladder's second rung is what
-           says the triple was lost. */
-        { "hist-state-symbols", hstate_tt, "hstate?v=other", SESS_EXPLORE, hstate_why },
-        { "nav-state-symbols", navstate_tt, "navstate?v=other", SESS_EXPLORE, navstate_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `websocket` document (fixture/websocket.h). */
-TF_UNIT void probes_websocket(const char *js, Probe *tab, int *n) {
-    static const struct { const char *row, *url, *param, *want, *why; } V[] = {
-        { "ws-constants", "/api/wsconst", "v", "c012303functionIn",
-          "WebSockets §3.1: the four ready-state constants are not 0-3 on the interface object and its "
-          "prototype, or `WebSocket` is not a function the global has" },
-        { "ws-constructor-errors", "/api/wserr", "v",
-          "SyntaxErrorD.SyntaxErrorD.SyntaxErrorD.SyntaxErrorD.SyntaxErrorD.TypeErrorJ",
-          "WebSockets §3.1 `new WebSocket(url, protocols)`: a scheme that is not ws, wss, http or https, a "
-          "fragment, an unparsable URL, a repeated subprotocol and one that is not a token are each a "
-          "SyntaxError DOMException, and a call without `new` a TypeError" },
-        { "ws-connecting-state", "/api/wsstate", "v",
-          "url-0-0-true-true-blob-InvalidStateErrorD-InvalidAccessErrorD-SyntaxErrorD-InvalidAccessErrorD-"
-          "arraybuffer-arraybuffer-true-true",
-          "WebSockets §3.1: a CONNECTING socket's url, readyState, bufferedAmount, extensions, protocol and "
-          "binaryType, send()'s InvalidStateError, close()'s code and reason refusals (70000 clamps to 65535), "
-          "the binaryType setter, or the four null handler attributes read wrong" },
-        { "ws-subclass", "/api/wssub", "v", "subtruetrue0",
-          "Web IDL §3.7.1: `class extends WebSocket` did not construct an object with the subclass's prototype" },
-        { "ws-module-toplevel", "/api/wsmodule", "v", "m03",
-          "a module whose top level reads `WebSocket.CONNECTING` did not run to its fetch" },
-        { "ws-host-fails", "/api/wsfail", "v", "error3.close3c1006wfalsertrueitrue",
-          "WebSockets §4: a handshake answered with a status other than 101 did not fire `error` and then "
-          "`close` (CloseEvent, code 1006, not clean, empty reason) with readyState CLOSED and no `open`" },
-        { "ws-close-connecting", "/api/wsclosing", "v", "state2.error3.close3c1006wfalse",
-          "WebSockets §3.1 close(): closing a CONNECTING socket did not set CLOSING at once and then fail the "
-          "connection (`error`, then `close` with 1006)" },
-        { "ws-closing-buffered", "/api/wsclosing", "b", "9",
-          "WebSockets §3.1 send(): two sends on a CLOSING socket did not add their 6 and 3 bytes to "
-          "bufferedAmount" },
-    };
-    Probe rows[COUNTOF(V) + 4];
-    const char *why[COUNTOF(V) + 4] = { NULL };
-    int tt[COUNTOF(V) + 4], reached = !!strstr(js, "\"/api/wsconst\""), i, k = (int)COUNTOF(V);
-
-    for (i = 0; i < (int)COUNTOF(V); i++) {
-        tt[i] = 1;
-        fold_row(&tt[i], &why[i], reached,
-                 "NOT REACHED: there is no /api/wsconst record, so the document's first script aborted");
-        fold_row(&tt[i], &why[i], param_value_is(js, V[i].url, V[i].param, V[i].want), V[i].why);
-        rows[i] = (Probe){ V[i].row, tt[i], V[i].url, SESS_EXPLORE, why[i] };
-    }
-    /* The handshake as the zone was shown it: WebSockets §2.2 step 1's http(s) address and step 2's request. */
-    tt[k] = 1;
-    fold_row(&tt[k], &why[k], reached, "NOT REACHED: there is no /api/wsconst record");
-    fold_row(&tt[k], &why[k],
-             tf_ws_line("https://x.test/api/ws/fail?x=1", "GET||include|no-referrer|h") &&
-                 tf_ws_line("https://x.test/api/ws/sub", "GET||include|no-referrer|-"),
-             "WebSockets §2.2: the zone was not shown the handshake as a GET to the https form of the address in "
-             "mode `websocket`, destination \"\", credentials mode `include`, referrer `no-referrer`, with a "
-             "header list exactly where subprotocols were asked for");
-    fold_row(&tt[k], &why[k],
-             tf_seen_line("https://x.test/api/ws/fail", PENDING_PINNED_NO, PENDING_PROVENANCE_OBSERVED) ||
-                 tf_seen_line("https://x.test/api/ws/fail", PENDING_PINNED_NO, PENDING_PROVENANCE_DERIVED),
-             "the page's own handshake was not listed unpinned and observed or derived, so the default arm for "
-             "the page's unforced run would not admit it");
-    rows[k] = (Probe){ "ws-handshake-line", tt[k], "/api/wsfail", SESS_EXPLORE, why[k] };
-    k++;
-    /* WebSockets §3.1 "Interface definition"'s constructor establishes the connection in parallel, so the
-       handshake of a socket close() fails in the task that built it was handed to the zone already
-       (solver/engine.c's host_send_hand) and is shown; the failure is the page's answer. */
-    tt[k] = 1;
-    fold_row(&tt[k], &why[k], param_value_is(js, "/api/wsclosing", "b", "9"),
-             "NOT REACHED: no /api/wsclosing record, so the closed socket's events did not fire");
-    fold_row(&tt[k], &why[k],
-             tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_NO, NULL) ||
-                 tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_YES, NULL),
-             "the handshake of a socket closed in the task that built it was never shown to the zone — the "
-             "close took back a request the constructor had already handed over in parallel");
-    rows[k] = (Probe){ "ws-close-withdraws", tt[k], "/api/wsclosing", SESS_EXPLORE, why[k] };
-    k++;
-    /* A handshake on a forced path is listed forced, refused by this fixture's zone, and both arms run: the
-       failure arm reaches its close event, on a path graded forced. */
-    tt[k] = 1;
-    fold_row(&tt[k], &why[k],
-             tf_seen_line("https://x.test/api/decl/wsforced", PENDING_PINNED_NO, PENDING_PROVENANCE_FORCED) ||
-                 tf_seen_line("https://x.test/api/decl/wsforced", PENDING_PINNED_YES, PENDING_PROVENANCE_FORCED),
-             "NOT REACHED: the zone was shown no handshake to /api/decl/wsforced graded forced, so the arm taking "
-             "the absent `wsInjected` as present did not construct its socket");
-    fold_row(&tt[k], &why[k], emitted_record_graded_has(js, "/api/wsrefused", "forced", "c1006s3"),
-             "the refused handshake's failure arm did not fire `close` with 1006 on a path graded forced");
-    fold_row(&tt[k], &why[k], !emitted_record_graded_has(js, "/api/wsrefused", "derived", "c1006s3") &&
-                                  !emitted_record_graded_has(js, "/api/wsrefused", "observed", "c1006s3"),
-             "a refused handshake's failure is recorded as the page's own observation");
-    rows[k] = (Probe){ "ws-refused-forced", tt[k], "/api/wsrefused", SESS_EXPLORE, why[k] };
-    k++;
-    /* The socket's address on the endpoint surface, through its own door. */
-    tt[k] = 1;
-    fold_row(&tt[k], &why[k], reached, "NOT REACHED: there is no /api/wsconst record");
-    fold_row(&tt[k], &why[k], emitted_record_has(js, "wss://x.test/api/ws/fail", "\"door\":\"websocket\""),
-             "the @H surface has no record of the socket's address with the door `websocket`");
-    rows[k] = (Probe){ "ws-endpoint-record", tt[k], "/api/ws/fail", SESS_EXPLORE, why[k] };
-    k++;
-    probes_append(tab, n, rows, k);
-}
-
-/* Whether [from, to) holds `needle`. */
-static int tf_span_has(const char *from, const char *to, const char *needle) {
-    size_t n = strlen(needle);
-    for (const char *p = from; p + n <= to; p++) if (!memcmp(p, needle, n)) return 1;
-    return 0;
-}
-
-/* The sum of a census histogram `key` (its name, colon and bracket) from bucket `from` on; -1 when absent. */
-static long tf_hist_above(const char *js, const char *key, int from) {
-    const char *at = strstr(js, key);
-    long sum = 0;
-    char *end;
-
-    if (!at) return -1;
-    at += strlen(key);
-    for (int i = 0; *at && *at != ']'; i++) {
-        long v = strtol(at, &end, 10);
-        if (end == at) return -1;
-        if (i >= from) sum += v;
-        at = *end == ',' ? end + 1 : end;
-    }
-    return sum;
-}
-
-/* The rows of the sale documents (fixture/sale.h). sale-forced-returns, sale-own-returns: the member owing the
-   request was sold at the act, written (`soldRestores`), restored (`restored`), and its report is in the result.
-   sale-forced-stays-listed, sale-own-stays-listed: the bill after the sale still lists what the sold member
-   owes. sale-control-reaches: the shape with no act reports with nothing sold. sale-floor-sells: with every
-   allocation refused at the act, the members were sold, a sale's census ran on storage it funded, and the bill
-   after still lists the owed request. sale-async-returns: as sale-forced-returns, for a member whose delta holds
-   a pre-fork promise's settlement, its report reading the restored value. sale-keep-same-record: a record a
-   holder outside the member names (g_tf_keep) comes back as itself (`soldNamed`), answered.
-   sale-ctor-busy-returns, sale-catch-busy-returns, sale-pexec-*, sale-asyncfn-*, sale-apply-returns,
-   sale-find-*: a member sold in a constructor's body, inside a `try`, in a promise executor two
-   Reflect.construct calls reached, in an async body before its first await, in a frame apply pushed
-   with no arguments, or in a find predicate a some callback called, waits on no gap of the kinds each row
-   names, returns and reports. sale-root-surveyed: a member resting in a machine a reaction called was sold, and
-   the census's survey of its parked ring named the machine. sale-anchor-written: in `sale`, no sale waited on a
-   keyed read's anchor. */
-/* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the disk
-   tier, then shed the written stubs' snapshots before it answered, and the owing member reported. sale-cell-*: as sale-forced-returns, for a member
-   whose head holds a closure cell made before its fork, its report reading the cell back. sale-asyncres-written:
-   the census's survey of a sold member's parked reaction met no await continuation's resume frame or resolving
-   function without a writer. sale-asyncres-returns: as sale-forced-returns, for the member sold in that parked
-   reaction, its report reading the count the resumed body computed. sale-swap-*: as sale-forced-returns, for a
-   member whose head holds an await continuation's activation swap, its report reading the resumed body's write.
-   sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called. sale-usp-*:
-   as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed from the query,
-   its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member sold in a Proxy's
-   getOwnPropertyDescriptor trap an object spread called. */
-/* sale-cdp-*: as sale-find-*, for a member sold in a keyed read an object spread's machine requested, the machine's
-   read in flight. sale-rf-*: as sale-find-*, for a member sold in the `then` getter a promise resolving function's
-   machine reads.
-   sale-store-*: as sale-forced-returns, for a member holding a Storage object born in its own flow.
-   sale-take-world: a member sold resting in Iterator.prototype.take's limit coercion closed nothing in any world of
-   the member owing the reply, which reported after a throw of its own. sale-await-*: as sale-find-*, for a member
-   sold holding an activation suspended at its await that only the await continuation's closures name.
-   sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
-   Web IDL pair iterator's next. sale-pairsof-*: as sale-pairs-*, for that next called by a for-of loop. */
-/* sale-dom-*: as sale-store-*, for a member whose DOM head holds a created element's link and an attribute it set
-   on a baseline element. sale-tokens-*: the same for a member holding the DOMTokenList its own read built and the
-   class attribute the list wrote. sale-mark-*: the same for a member holding a PerformanceMark it minted.
-   sale-awaitrej-*: as sale-await-*, for a member holding the queued job of a rejection its activation awaits. */
-/* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a member
-   was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
-   length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
-   was refused (`saleRefused`) and withdrawn with the member resident (`pagedWithdrawn`) rather than stopping the
-   run. sale-wide-floor-sized: that refusal's need sized the next block above the first (`saleNeedMaxKiB`).
-   sale-unfunded-releases: in saleunfunded, a sale ran without its block (`saleUnfunded`) at the floor.
-   sale-unfunded-returns: a member holding the created elements reported them after those sales.
-   sale-unfunded-compile: a release in that act, at the floor, dropped a module compile parked part-way through
-   pass 2, whose abandon must free what the pass holds without asking the allocator. sale-unfunded-compile-returns:
-   the member holding the module ran it to its report after that act.
-   sale-step-sells: in salestep, the `#sell` arm's own code asked the refusal edge from inside its step and it sold
-   a member. sale-step-head-kept: that arm's heap and DOM heads held as many entries after the sales as before, and
-   its generation stamp was its own again. sale-step-returns: both arms reported, the sold one after its pick. */
-/* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
-   index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
-   stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
-   read off an index. sale-many-chain-index: the chain spill's pick stood over a thousand written stubs, set stubs
-   aside and had cow.c wake some. sale-many-chain-oracle: the dev oracle compared the chain spill's answers with a
-   walk of the written list. The two oracle rows are unaskable in a release build, which compiles neither oracle
-   (solver/flow.c's flow_pick_oracle and flow_sx_oracle) and states their census rows as 0.
-   sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
-   stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). sale-many-shed: past the moves,
-   the floor's next ask shed a written stub's snapshot (`snapsShed`). */
-/* The salehead rows. sale-head-pages: the act read a delta holding at least half the arm's entries in its head or one
-   segment, and no block a member's delta held was over a page. sale-head-returns: a member was sold, a segment moved
-   to the disk tier and a restore read one back, and a member reported every property its arm wrote. */
-/* The salerest rows. sale-rest-refusal-read: the result document composed between steps at the floor met a refused
-   attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-funded:
-   the composition at the floor answered a document, or was refused only once the refusal edge had moved every
-   written member's bytes and met its floor.
-   sale-rest-one-round: its refused attempts numbered at most two past the bit length of its last refused ask. */
-/* sale-drive-restored: in saledrive, no sale waited for the reason "drive" and a pick restored a written stub
-   (`restored`). sale-drive-returns: the drive owing the request reported within the session. */
-
-/* The `_cold` census's owner object `obj` (`floorOwnersKiB` or `liveOwnersKiB`): answers its row count (0 when
-   absent) and sets the rows' sum and the `unnamed`, `js` and `flows` rows (-1 where absent). */
-static int tf_floor_owners(const char *js, const char *obj, long *sum, long *unnamed, long *rt, long *flows) {
-    const char *h = strstr(js, "\"_cold\":{"), *p;
-    char k0[48];
-    int rows = 0;
-
-    *sum = 0; *unnamed = *rt = *flows = -1;
-    snprintf(k0, sizeof k0, "\"%s\":{", obj);
-    p = h ? strstr(h, k0) : NULL;
-    if (!p) return 0;
-    p += strlen(k0);
-    while (*p == '"') {
-        const char *k = p + 1, *q = strchr(k, '"');
-        long v;
-
-        if (!q || q[1] != ':') return 0;
-        v = strtol(q + 2, (char **)&p, 10);
-        if (!strncmp(k, "unnamed\"", 8)) *unnamed = v;
-        if (!strncmp(k, "js\"", 3)) *rt = v;
-        if (!strncmp(k, "flows\"", 6)) *flows = v;
-        *sum += v;
-        rows++;
-        if (*p == ',') p++;
-    }
-    return *p == '}' ? rows : 0;
-}
-/* The `_cold` census's member object `obj` (`memberSnapBits`, `memberBorn`, `memberReworkBits`), each row
-   `"k":[members,snapshotKiB,recipeKiB]`:
-   answers its row count (0 when absent or malformed), sets the members' sum and the members of row `key`
-   (-1 where absent). */
-static int tf_member_rows(const char *js, const char *obj, const char *key, long *members, long *at_key) {
-    const char *h = strstr(js, "\"_cold\":{"), *p;
-    char k0[48];
-    size_t kl = strlen(key);
-    int rows = 0;
-
-    *members = 0; *at_key = -1;
-    snprintf(k0, sizeof k0, "\"%s\":{", obj);
-    p = h ? strstr(h, k0) : NULL;
-    if (!p) return 0;
-    p += strlen(k0);
-    while (*p == '"') {
-        const char *k = p + 1, *q = strchr(k, '"');
-        long m;
-
-        if (!q || q[1] != ':' || q[2] != '[') return 0;
-        m = strtol(q + 3, (char **)&p, 10);
-        for (int f = 0; f < 2; f++) {
-            if (*p != ',') return 0;
-            strtol(p + 1, (char **)&p, 10);
-        }
-        if (*p++ != ']') return 0;
-        if ((size_t)(q - k) == kl && !strncmp(k, key, kl)) *at_key = m;
-        *members += m;
-        rows++;
-        if (*p == ',') p++;
-    }
-    return *p == '}' ? rows : 0;
-}
-TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
-    const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
-    const char *cat = strstr(js, "\"saleCensus\":{\"n\":");
-    long censused = cat ? strtol(cat + strlen("\"saleCensus\":{\"n\":"), NULL, 10) : -1;
-    int xt = 1;
-    long sold = at ? strtol(at + strlen("\"sold\":"), NULL, 10) : -1;
-    const char *wat = strstr(js, "\"soldRestores\":"), *rat = strstr(js, "\"restored\":");
-    long wrote = wat ? strtol(wat + strlen("\"soldRestores\":"), NULL, 10) : -1;
-    long restored = rat ? strtol(rat + strlen("\"restored\":"), NULL, 10) : -1;
-    const char *nat = strstr(js, "\"soldNamed\":");
-    long named = nat ? strtol(nat + strlen("\"soldNamed\":"), NULL, 10) : -1;
-    int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
-    const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
-    const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
-    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
-    int dw = 1, dr = 1, mi = 1, ms = 1, mc = 1, uw = 1, ur = 1, pw = 1, pq = 1;
-    const char *uwwhy = NULL, *urwhy = NULL, *pwwhy = NULL, *pqwhy = NULL;
-    const char *cdwwhy = NULL, *cdrwhy = NULL;
-    int cdw = 1, cdr = 1;
-    int rfw = 1, rfr = 1;
-    const char *rfwwhy = NULL, *rfrwhy = NULL;
-    const char *stwwhy = NULL, *strwhy = NULL;
-    int stw = 1, str = 1;
-    int tkw = 1;
-    const char *tkwwhy = NULL;
-    int aww = 1, awr = 1;
-    const char *awwwhy = NULL, *awrwhy = NULL;
-    int ixw = 1, ixr = 1, prw = 1, prr = 1;
-    const char *ixwwhy = NULL, *ixrwhy = NULL, *prwwhy = NULL, *prrwhy = NULL;
-    int pfw = 1, pfr = 1;
-    const char *pfwwhy = NULL, *pfrwhy = NULL;
-    const char *bfwhy = NULL, *brwhy = NULL;
-    int bf = 1, br = 1;
-    const char *wfwhy = NULL, *wswhy = NULL;
-    int wf = 1, ws = 1;
-    int dmw = 1, dmr = 1, tlw = 1, tlr = 1, pmw = 1, pmr = 1, ajw = 1, ajr = 1;
-    const char *dmwwhy = NULL, *dmrwhy = NULL, *tlwwhy = NULL, *tlrwhy = NULL, *pmwwhy = NULL, *pmrwhy = NULL;
-    const char *ajwwhy = NULL, *ajrwhy = NULL;
-    int wpw = 1, wpr = 1;
-    const char *wpwwhy = NULL, *wprwhy = NULL;
-    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
-    const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL, *mowhy = NULL, *mshwhy = NULL;
-    int mp = 1, mo = 1, msh = 1;
-    const char *gk_end = gk ? strchr(gk, '}') : NULL;
-
-    fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "the act sold nothing: no bill listed the owed request with a member to sell beside the one switched "
-             "in, so the row's premise did not arise");
-    fold_row(&lt, &lwhy, g_tf_sale.relisted,
-             "the bill taken after the sale no longer lists the owed request, so the sale withdrew a request its "
-             "sold member still owes");
-
-    fold_row(&ft, &fwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "the act sold nothing: no bill listed /api/sl-forced-owed with a member to sell beside the one "
-             "switched in, so the row's premise did not arise");
-    fold_row(&ft, &fwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
-             "nothing a pick could rehydrate, or no pick reached a written stub");
-    fold_row(&ft, &fwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
-             "NOT REACHED: no /api/sl-forced-done?b=22 record, so the member sold while it owed "
-             "/api/sl-forced-owed did not return within the session");
-    fold_row(&ot, &owhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "the act sold nothing: no bill listed /api/sl-own-owed with a member to sell beside the one "
-             "switched in, so the row's premise did not arise");
-    fold_row(&ot, &owhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
-             "nothing a pick could rehydrate, or no pick reached a written stub");
-    fold_row(&yt, &awhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "the act sold nothing: no bill listed /api/sl-async-owed with a member to sell beside the one "
-             "switched in, so the row's premise did not arise");
-    fold_row(&yt, &awhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&yt, &awhy, param_value_is(js, "/api/sl-async-done", "b", "22"),
-             "NOT REACHED: no /api/sl-async-done?b=22 record, so the member sold while it owed /api/sl-async-owed "
-             "did not return within the session");
-    fold_row(&yt, &awhy, param_value_is(js, "/api/sl-async-done", "v", "7"),
-             "the returned member read its pre-fork promise as other than fulfilled with 7: its delta's settlement "
-             "did not come back with it");
-    fold_row(&kt, &kwhy, g_tf_keep.held && g_tf_sale.gave > 0 && sold > 0,
-             "NOT ARMED: the act held no record of /api/sl-keep-owed or sold nothing, so no member was sold while "
-             "a holder outside it named its record");
-    fold_row(&kt, &kwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&kt, &kwhy, named > 0,
-             "no sale read anything back as itself (`soldNamed`): the held record was written by content although "
-             "a holder outside the sold member still named it");
-    fold_row(&kt, &kwhy, !g_tf_keep.split,
-             "the restored member's register names another record for /api/sl-keep-owed than the one held: its "
-             "bytes rebuilt a copy of an object a holder outside them still named");
-    fold_row(&kt, &kwhy, g_tf_keep.answered,
-             "the held record of /api/sl-keep-owed was never answered: the reply went to a record other than the "
-             "one its holder names");
-    fold_row(&kt, &kwhy, param_value_is(js, "/api/sl-keep-done", "b", "22"),
-             "NOT REACHED: no /api/sl-keep-done?b=22 record, so the member sold while it owed /api/sl-keep-owed did "
-             "not return within the session");
-    fold_row(&rt, &rwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "NOT ARMED: the act sold nothing, so no member parked in a constructor's body was sold");
-    fold_row(&rt, &rwhy, tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0,
-             "NOT ARMED: no sale's member held a heap frame (`hFrameHeap`), so none was sold in the constructor's "
-             "body");
-    fold_row(&rt, &rwhy, gk != NULL && gk_end != NULL,
-             "the result carries no sale census `waitsGapKinds`, so what the sales waited on is unread");
-    fold_row(&rt, &rwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame call\"") &&
-                         !tf_span_has(gk, gk_end, "\"cont CONSTRUCT\""),
-             "a sale waited on `frame call` or `cont CONSTRUCT`: a member parked in a constructor's body was not "
-             "written");
-    fold_row(&rt, &rwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&rt, &rwhy, param_value_is(js, "/api/sl-ctor-busy", "n", "100000"),
-             "NOT REACHED: no /api/sl-ctor-busy?n=100000 record, so the member sold in the constructor's body did "
-             "not return within the session with the count its body computed");
-    fold_row(&ht, &hwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "NOT ARMED: the act sold nothing, so no member holding a catch offset was sold");
-    fold_row(&ht, &hwhy, gk_end && !tf_span_has(gk, gk_end, "\"tag 5\""),
-             "a sale waited on `tag 5`: a member holding a catch offset among its frame's values was not written, "
-             "or the result carries no `waitsGapKinds`");
-    fold_row(&ht, &hwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&ht, &hwhy, param_value_is(js, "/api/sl-catch-busy", "n", "100000"),
-             "NOT REACHED: no /api/sl-catch-busy?n=100000 record, so the member sold inside the `try` did not return "
-             "within the session with its count");
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the executor";
-
-        fold_row(&pr, &prwhy, armed, unarmed);
-        fold_row(&pr, &prwhy, gk_end && !tf_span_has(gk, gk_end, "\"cont PROMISE_EXEC\""),
-                 "a sale waited on `cont PROMISE_EXEC`, or the result carries no `waitsGapKinds`: the executor's "
-                 "record was not written");
-        fold_row(&pm, &pmwhy, armed, unarmed);
-        fold_row(&pm, &pmwhy, gk_end && !tf_span_has(gk, gk_end, "\"step 28.1.2 Reflect.construct\"") &&
-                              !tf_span_has(gk, gk_end, "\"stepField array\""),
-                 "a sale waited on the Reflect.construct machine or its `array` field, or the result carries no "
-                 "`waitsGapKinds`: the machine that requested a construct was not written");
-        fold_row(&pl, &plwhy, armed, unarmed);
-        fold_row(&pl, &plwhy, gk_end && !tf_span_has(gk, gk_end, "\"cont CONSTRUCT\""),
-                 "a sale waited on `cont CONSTRUCT`, or the result carries no `waitsGapKinds`: a constructor body a "
-                 "machine requested was not written with its requester link");
-        fold_row(&pt, &ptwhy, armed, unarmed);
-        fold_row(&pt, &ptwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&pt, &ptwhy, param_value_is(js, "/api/sl-pexec-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-pexec-busy?n=100000 record, so the member sold in the executor did not "
-                 "return within the session with its count");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the async body";
-
-        fold_row(&aw, &awwhy, armed, unarmed);
-        fold_row(&aw, &awwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame async\"")
-                                  && !tf_span_has(gk, gk_end, "\"frame asyncHeld\""),
-                 "a sale waited on `frame async` or `frame asyncHeld`, or the result carries no `waitsGapKinds`: an "
-                 "async function's heap frame was not written");
-        fold_row(&ar, &arwhy, armed, unarmed);
-        fold_row(&ar, &arwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&ar, &arwhy, param_value_is(js, "/api/sl-asyncfn-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-asyncfn-busy?n=100000 record, so the member sold in the async body did "
-                 "not return within the session with its count");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
-
-        const char *gs = strstr(js, "\"graphGapSales\":{"), *gs_end = gs ? strchr(gs, '}') : NULL;
-
-        fold_row(&rs, &rswhy, armed, "NOT ARMED: the act sold nothing");
-        fold_row(&rs, &rswhy, gs_end && tf_span_has(gs, gs_end, "JSON.parse"),
-                 "no sale's census named JSON.parse's machine in `graphGapSales`, so no member was sold resting in "
-                 "the machine the reaction called, or its parked ring was not surveyed");
-    }
-    fold_row(&ap, &apwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                              tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0,
-             "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`)");
-    fold_row(&ap, &apwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&ap, &apwhy, param_value_is(js, "/api/sl-apply-busy", "n", "100000"),
-             "NOT REACHED: no /api/sl-apply-busy?n=100000 record, so the member sold in the frame the apply "
-             "pushed did not return within the session with its count");
-    {
-        const char *gg = strstr(js, "\"graphGapSales\":{"), *gg_end = gg ? strchr(gg, '}') : NULL;
-        const char *pk = cat ? strstr(cat, "\"parks\":") : NULL;
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && gg_end && pk &&
-                          strtol(pk + strlen("\"parks\":"), NULL, 10) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sale's census reached a parked base (`parks` "
-                              "in `saleCensus`), so no member was sold in a parked reaction";
-
-        fold_row(&rw, &rwwhy, armed, unarmed);
-        fold_row(&rw, &rwwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame asyncResume\"")
-                                  && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe")
-                                  && !tf_span_has(gg, gg_end, "\"frame asyncResume\"")
-                                  && !tf_span_has(gg, gg_end, "\"class AsyncFunctionRe"),
-                 "a sale or its census's survey of its parked ring met `frame asyncResume` or an await "
-                 "continuation's resolving function's class: the frame an await continuation pushed was not written");
-        fold_row(&rr, &rrwhy, armed, unarmed);
-        fold_row(&rr, &rrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&rr, &rrwhy, param_value_is(js, "/api/sl-asyncres-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-asyncres-busy?n=100000 record, so the member sold in the parked reaction "
-                 "did not return within the session with its count");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the find predicate";
-
-        fold_row(&fw, &fwwhy, armed, unarmed);
-        fold_row(&fw, &fwwhy, gk_end && !tf_span_has(gk, gk_end, "Array.prototype.find\"")
-                                  && !tf_span_has(gk, gk_end, "Array.prototype.some\""),
-                 "a sale waited on the find or the some machine, or the result carries no `waitsGapKinds`: a "
-                 "machine the predicate's frame waits on was not written");
-        fold_row(&fr, &frwhy, armed, unarmed);
-        fold_row(&fr, &frwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&fr, &frwhy, param_value_is(js, "/api/sl-find-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-find-busy?n=100000 record, so the member sold in the find predicate did not "
-                 "return within the session with its count");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the listener";
-
-        fold_row(&dw, &dwwhy, armed, unarmed);
-        fold_row(&dw, &dwwhy, gk_end && !tf_span_has(gk, gk_end, "DOM §2.9 dispatch\"")
-                                  && !tf_span_has(gk, gk_end, "\"stepField cache\""),
-                 "a sale waited on the dispatch machine or a `cache` field, or the result carries no `waitsGapKinds`: "
-                 "the machine the listener's frame waits on was not written");
-        fold_row(&dr, &drwhy, armed, unarmed);
-        fold_row(&dr, &drwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&dr, &drwhy, param_value_is(js, "/api/sl-dispatch-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-dispatch-busy?n=100000 record, so the member sold in the listener did not "
-                 "return within the session with its count");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold resting in the get/has machine's anchor";
-
-        fold_row(&uw, &uwwhy, armed, unarmed);
-        fold_row(&uw, &uwwhy, gk_end && !tf_span_has(gk, gk_end, "URLSearchParams class the get(name)")
-                                  && !tf_span_has(gk, gk_end, "\"stepField buf\"")
-                                  && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on the get/has machine, a `buf` field or an unaudited state (`views`), or the "
-                 "result carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
-        fold_row(&ur, &urwhy, armed, unarmed);
-        fold_row(&ur, &urwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&ur, &urwhy, param_value_is(js, "/api/sl-usp-busy", "n", "100000")
-                                  && param_value_is(js, "/api/sl-usp-busy", "g", "1"),
-                 "NOT REACHED: no /api/sl-usp-busy record with n=100000 and g=1, so the member sold at the ask "
-                 "did not return within the session on the arm whose query holds the tuple");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the trap";
-
-        fold_row(&pw, &pwwhy, armed, unarmed);
-        fold_row(&pw, &pwwhy, gk_end && !tf_span_has(gk, gk_end, "CopyDataProperties, the object spread\"")
-                                  && !tf_span_has(gk, gk_end, "\"stepField props\"")
-                                  && !tf_span_has(gk, gk_end, "\"stepField array\"")
-                                  && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on the spread's machine, a `props` or `array` field or an unaudited state (`views`), "
-                 "or the result carries no `waitsGapKinds`: the machine the trap's frame waits on was not written");
-        fold_row(&pq, &pqwhy, armed, unarmed);
-        fold_row(&pq, &pqwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&pq, &pqwhy, param_value_is(js, "/api/sl-spread-busy", "n", "100000")
-                                  && param_value_is(js, "/api/sl-spread-busy", "a", "5"),
-                 "NOT REACHED: no /api/sl-spread-busy?n=100000&a=5 record, so the member sold in the trap did not "
-                 "return within the session with its count and the copied property");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold resting in the spread's machine";
-
-        fold_row(&cdw, &cdwwhy, armed, unarmed);
-        fold_row(&cdw, &cdwwhy, gk_end && !tf_span_has(gk, gk_end, "CopyDataProperties, the object spread\"")
-                                    && !tf_span_has(gk, gk_end, "\"frame anchor\"")
-                                    && !tf_span_has(gk, gk_end, "\"stepField subSequence\""),
-                 "a sale waited on the spread's machine, on an anchor or on a sub-sequence of its header in flight "
-                 "(`subSequence`), or the result carries no `waitsGapKinds`: the machine waiting on its keyed read "
-                 "was not written");
-        fold_row(&cdr, &cdrwhy, armed, unarmed);
-        fold_row(&cdr, &cdrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&cdr, &cdrwhy, param_value_is(js, "/api/sl-cdp-busy", "a", "1")
-                                    && param_value_is(js, "/api/sl-cdp-busy", "b", "0"),
-                 "NOT REACHED: no /api/sl-cdp-busy?a=1&b=0 record, so the member sold in the spread's machine did "
-                 "not return within the session with the copied properties");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold resting in a resolving function's machine";
-
-        fold_row(&rfw, &rfwwhy, armed, unarmed);
-        fold_row(&rfw, &rfwwhy, gk_end && !tf_span_has(gk, gk_end, "27.5.1.3 CreateResolvingFunctions")
-                                    && !tf_span_has(gk, gk_end, "\"frame anchor\"")
-                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on a resolving function's machine, on an anchor or on an unaudited state (`views`), "
-                 "or the result carries no `waitsGapKinds`: the machine resting at its `then` read was not written");
-        fold_row(&rfr, &rfrwhy, armed, unarmed);
-        fold_row(&rfr, &rfrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&rfr, &rfrwhy, param_value_is(js, "/api/sl-rf-busy", "v", "true")
-                                    && param_value_is(js, "/api/sl-rf-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-rf-busy?v=true&n=100000 record, so the member sold in the resolving "
-                 "function's `then` read did not return within the session and fulfil the promise with its object");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing";
-
-        fold_row(&stw, &stwwhy, armed, unarmed);
-        fold_row(&stw, &stwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class Storage #"),
-                 "a sale waited on a Storage object (`class Storage`), or the result carries no `waitsGapKinds`: the "
-                 "member's own Storage was not written");
-        fold_row(&str, &strwhy, armed, unarmed);
-        fold_row(&str, &strwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&str, &strwhy, param_value_is(js, "/api/sl-store-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-store-busy", "v", "slv")
-                                    && param_value_is(js, "/api/sl-store-busy", "c", "1"),
-                 "NOT REACHED: no /api/sl-store-busy?n=100000&v=slv&c=1 record, so the member holding its own Storage "
-                 "did not return within the session reading the item it stored");
-    }
-    fold_row(&wf, &wfwhy, g_tf_sale.wide && g_tf_sale.floor == 1,
-             "NOT ARMED: no bill listed /api/sl-wide-owed, or an allocation still succeeded with the floor placed");
-    fold_row(&wf, &wfwhy, tf_census_row(js, "_cold", "saleRefused") > 0,
-             "no sale at the floor was refused (`saleRefused`): the wide member's storage fit the block it gave back, "
-             "so the row did not ask a sale for more than it was funded");
-    fold_row(&wf, &wfwhy, tf_census_row(js, "_cold", "pagedWithdrawn") > 0,
-             "no refused sale was withdrawn before its hand-backs (`pagedWithdrawn`), so the member did not stay "
-             "resident through the refusal");
-    ws = wf;
-    wswhy = wfwhy;
-    fold_row(&ws, &wswhy, tf_census_row(js, "_cold", "saleNeedMaxKiB") > 4096,
-             "the refused sale's need did not size the block above the first one (`saleNeedMaxKiB` at most 4096)");
-    /* In saleunfunded a sale ran without its block over a member holding created elements and attributes; the dev
-       build's watch in engine_sale_release asserts its release asked the allocator for nothing. */
-    const char *unwhy = NULL, *urnwhy = NULL;
-    int un = 1, urn = 1;
-
-    fold_row(&un, &unwhy, g_tf_sale.unfunded && g_tf_sale.floor == 1,
-             "NOT ARMED: no bill listed /api/sl-unfunded-owed, or an allocation still succeeded with the floor placed");
-    fold_row(&un, &unwhy, tf_census_row(js, "_cold", "saleUnfunded") > 0,
-             "no sale ran unfunded (`saleUnfunded`): the block was held again after the freed memory was taken");
-    urn = un;
-    urnwhy = unwhy;
-    fold_row(&urn, &urnwhy, param_value_is(js, "/api/sl-unfunded-built", "n", "3000"),
-             "NOT REACHED: no /api/sl-unfunded-built?n=3000 record, so no member holding the created elements "
-             "reported them within the session after the unfunded sales");
-    const char *ucwhy = unwhy, *ucrwhy;
-    int uc = un, ucr;
-
-    fold_row(&uc, &ucwhy, g_tf_sale.unfunded_vars > 0,
-             "NOT ARMED: no release at the floor dropped a compile with pass 2 parked part-way, so the module arm's "
-             "compile was in another pass (or done) when the act released it");
-    ucr = uc;
-    ucrwhy = ucwhy;
-    fold_row(&ucr, &ucrwhy, param_value_is(js, "/api/sl-unfunded-mod", "q", SALE_UNF_STMTS),
-             "NOT REACHED: no /api/sl-unfunded-mod?q=" SALE_UNF_STMTS " record, so the member whose compile the "
-             "act dropped did not run its module to the report afterwards");
-    const char *sstwhy = NULL, *sshwhy, *ssrwhy;
-    int sst = 1, ssh, ssr;
-
-    fold_row(&sst, &sstwhy, g_tf_step.calls > 0 && g_tf_step.sold > 0,
-             "NOT ARMED: sellInStep was not called, or the refusal edge it asked sold no member");
-    ssh = sst;
-    sshwhy = sstwhy;
-    fold_row(&ssh, &sshwhy, g_tf_step.head1 == g_tf_step.head0 && g_tf_step.dom1 == g_tf_step.dom0,
-             "the in-step sales changed the selling arm's own heap or DOM head, so another member's sale was "
-             "recorded as that arm's write");
-    fold_row(&ssh, &sshwhy, g_tf_step.gen0 != 0 && g_tf_step.gen1 == g_tf_step.gen0,
-             "the selling arm's generation stamp was not its own after the sales");
-    ssr = sst;
-    ssrwhy = sstwhy;
-    fold_row(&ssr, &ssrwhy, param_value_is(js, "/api/sl-step-sold", "s", "1") &&
-                                param_value_is(js, "/api/sl-step-other", "n", "100000"),
-             "NOT REACHED: no /api/sl-step-sold?s=1 or /api/sl-step-other?n=100000 record, so an arm did not report "
-             "after the in-step sales");
-    fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
-             "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
-             "the reply's record was not built at the floor");
-    fold_row(&bf, &bfwhy, g_tf_body.sold > 0,
-             "no member was sold while the reply's record was built at the floor: its allocations were refused "
-             "without the pager being asked, or nothing beside the running member was resident");
-    fold_row(&bf, &bfwhy, g_tf_body.bytes == TF_BODY_FLOOR_BYTES,
-             "the record built at the floor does not hold the whole body the zone delivered");
-    {
-        char want[32];
-
-        snprintf(want, sizeof want, "%d", TF_BODY_FLOOR_BYTES);
-        fold_row(&br, &brwhy, param_value_is(js, "/api/sl-body-done", "b", want),
-                 "NOT REACHED: no /api/sl-body-done?b=65536 record, so the member owing the reply built at the "
-                 "floor did not report its length within the session");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing";
-
-        fold_row(&ixw, &ixwwhy, armed, unarmed);
-        fold_row(&ixw, &ixwwhy, gk_end && !tf_span_has(gk, gk_end, "23.1.3.17 Array.prototype.indexOf")
-                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on Array.prototype.indexOf's machine or an unaudited state (`views`), or the result "
-                 "carries no `waitsGapKinds`: the search waiting on its element's getter was not written");
-        fold_row(&ixr, &ixrwhy, armed, unarmed);
-        fold_row(&ixr, &ixrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&ixr, &ixrwhy, param_value_is(js, "/api/sl-indexof-busy", "r", "1")
-                                    && param_value_is(js, "/api/sl-indexof-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-indexof-busy?r=1&n=100000 record, so the member sold in the getter did not "
-                 "return within the session and finish the search");
-        fold_row(&prw, &prwwhy, armed, unarmed);
-        fold_row(&prw, &prwwhy, gk_end && !tf_span_has(gk, gk_end, "Iterator prototype object nextSteps")
-                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on the pair iterator's nextSteps or an unaudited state (`views`), or the result "
-                 "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
-        fold_row(&prr, &prrwhy, armed, unarmed);
-        fold_row(&prr, &prrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&prr, &prrwhy, param_value_is(js, "/api/sl-pairs-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-pairs-busy", "g", "1"),
-                 "NOT REACHED: no /api/sl-pairs-busy record with n=100000 and g=1, so the member sold at the ask did "
-                 "not return within the session on the arm whose query holds a pair");
-        fold_row(&pfw, &pfwwhy, armed, unarmed);
-        fold_row(&pfw, &pfwwhy, gk_end && !tf_span_has(gk, gk_end, "Iterator prototype object nextSteps")
-                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on the pair iterator's nextSteps or an unaudited state (`views`), or the result "
-                 "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
-        fold_row(&pfr, &pfrwhy, armed, unarmed);
-        fold_row(&pfr, &pfrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&pfr, &pfrwhy, param_value_is(js, "/api/sl-pairsof-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-pairsof-busy", "g", "1"),
-                 "NOT REACHED: no /api/sl-pairsof-busy record with n=100000 and g=1, so the member sold at the ask "
-                 "did not return within the session through the loop's [value, done] delivery");
-        fold_row(&aww, &awwwhy, armed, unarmed);
-        fold_row(&aww, &awwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
-                 "a sale waited on an await continuation's closure (`class AsyncFunctionResolve` or `Reject`), or "
-                 "the result carries no `waitsGapKinds`: the activation suspended at its await was not written");
-        fold_row(&awr, &awrwhy, armed, unarmed);
-        fold_row(&awr, &awrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&awr, &awrwhy, param_value_is(js, "/api/sl-await-busy", "v", "7")
-                                    && param_value_is(js, "/api/sl-await-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-await-busy?v=7&n=100000 record, so the member holding the suspended "
-                 "activation did not return within the session and resume it with the promise's value");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing";
-
-        fold_row(&dmw, &dmwwhy, armed, unarmed);
-        fold_row(&dmw, &dmwwhy, gk_end && !tf_span_has(gk, gk_end, "\"dom head\""),
-                 "a sale waited on a DOM head (`dom head`), or the result carries no `waitsGapKinds`: the member's "
-                 "document writes were not kept for its restore");
-        fold_row(&dmr, &dmrwhy, armed, unarmed);
-        fold_row(&dmr, &dmrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&dmr, &dmrwhy, param_value_is(js, "/api/sl-dom-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-dom-busy", "a", "dv")
-                                    && param_value_is(js, "/api/sl-dom-busy", "c", "1"),
-                 "NOT REACHED: no /api/sl-dom-busy?n=100000&a=dv&c=1 record, so the member sold holding document "
-                 "writes did not return within the session reading its attribute and its appended element");
-        fold_row(&tlw, &tlwwhy, armed, unarmed);
-        fold_row(&tlw, &tlwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class IndexedProperties #")
-                                    && !tf_span_has(gk, gk_end, "\"dom head\""),
-                 "a sale waited on an indexed-property object (`class IndexedProperties`) or a DOM head, or the "
-                 "result carries no `waitsGapKinds`: the member's own DOMTokenList was not written");
-        fold_row(&tlr, &tlrwhy, armed, unarmed);
-        fold_row(&tlr, &tlrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&tlr, &tlrwhy, param_value_is(js, "/api/sl-tokens-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-tokens-busy", "l", "1")
-                                    && param_value_is(js, "/api/sl-tokens-busy", "v", "slt")
-                                    && param_value_is(js, "/api/sl-tokens-busy", "s", "1"),
-                 "NOT REACHED: no /api/sl-tokens-busy?n=100000&l=1&v=slt&s=1 record, so the member holding its "
-                 "own DOMTokenList did not return within the session reading the token it added");
-        fold_row(&pmw, &pmwwhy, armed, unarmed);
-        fold_row(&pmw, &pmwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class PerformanceEntry #"),
-                 "a sale waited on a performance entry (`class PerformanceEntry`), or the result carries no "
-                 "`waitsGapKinds`: the member's own PerformanceMark was not written");
-        fold_row(&pmr, &pmrwhy, armed, unarmed);
-        fold_row(&pmr, &pmrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&pmr, &pmrwhy, param_value_is(js, "/api/sl-mark-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-mark-busy", "m", "slpm")
-                                    && param_value_is(js, "/api/sl-mark-busy", "d", "3")
-                                    && param_value_is(js, "/api/sl-mark-busy", "k", "1"),
-                 "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1 record, so the member holding its own "
-                 "PerformanceMark did not return within the session reading its name, detail and brand");
-        fold_row(&wpw, &wpwwhy, armed, unarmed);
-        fold_row(&wpw, &wpwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class WindowProxy #"),
-                 "a sale waited on a navigable's proxy (`class WindowProxy`), or the result carries no "
-                 "`waitsGapKinds`: the member's own popup was not written");
-        fold_row(&wpr, &wprwhy, armed, unarmed);
-        fold_row(&wpr, &wprwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&wpr, &wprwhy, param_value_is(js, "/api/sl-wproxy-busy", "n", "100000")
-                                    && param_value_is(js, "/api/sl-wproxy-busy", "c", "0")
-                                    && param_value_is(js, "/api/sl-wproxy-busy", "m", "slwp")
-                                    && param_value_is(js, "/api/sl-wproxy-busy", "o", "1")
-                                    && param_value_is(js, "/api/sl-wproxy-busy", "s", "1"),
-                 "NOT REACHED: no /api/sl-wproxy-busy?n=100000&c=0&m=slwp&o=1&s=1 record, so the member holding its "
-                 "own popup did not return within the session reading the popup's state and choosing it by name");
-        fold_row(&ajw, &ajwwhy, armed, unarmed);
-        fold_row(&ajw, &ajwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
-                 "a sale waited on an await continuation's closure (`class AsyncFunctionReject`), or the result "
-                 "carries no `waitsGapKinds`: the rejection's queued job over the suspended activation was not "
-                 "written");
-        fold_row(&ajr, &ajrwhy, armed, unarmed);
-        fold_row(&ajr, &ajrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&ajr, &ajrwhy, param_value_is(js, "/api/sl-awaitrej-busy", "v", "7")
-                                    && param_value_is(js, "/api/sl-awaitrej-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-awaitrej-busy?v=7&n=100000 record, so the member holding the rejection's "
-                 "job did not return within the session and resume the activation with the reason");
-    }
-    {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          param_value_is(js, "/api/sl-take-done", "b", "22");
-        const char *unarmed = "NOT ARMED: the act sold nothing, or the member owing /api/sl-take-owed did not report "
-                              "with its reply (/api/sl-take-done?b=22)";
-
-        fold_row(&tkw, &tkwwhy, armed, unarmed);
-        fold_value_only(&tkw, &tkwwhy, js, "/api/sl-take-done", "c", "0",
-                        "a world of the member owing the reply counted a close of the iterator made before the fork: a "
-                 "member sold inside take's limit coercion ran the IteratorClose its abrupt completion owes, and "
-                        "the close ran in another member's world");
-    }
-    {
-        const char *scc = cat ? strstr(cat, "\"cells\":") : NULL;
-
-        fold_row(&cw, &cwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scc &&
-                                  strtol(scc + strlen("\"cells\":"), NULL, 10) > 0,
-                 "NOT ARMED: the act sold nothing, or no sold member's delta held a closure cell's entry "
-                 "(`saleCensus.cells`)");
-    }
-    fold_row(&cw, &cwwhy, gk_end && !tf_span_has(gk, gk_end, "\"delta cell\""),
-             "a sale waited on `delta cell`, or the result carries no `waitsGapKinds`: a closure cell's entry in "
-             "a sold member's head was not written");
-    fold_row(&cr, &crwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
-    fold_row(&cr, &crwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&cr, &crwhy, param_value_is(js, "/api/sl-cell-busy", "n", "100000") &&
-                              param_value_is(js, "/api/sl-cell-busy", "c", "2"),
-             "NOT REACHED: no /api/sl-cell-busy?n=100000&c=2 record, so the member sold holding the cell did not "
-             "return within the session, or read the cell back as other than its own second write");
-    {
-        const char *scs = cat ? strstr(cat, "\"coro\":") : NULL;
-
-        fold_row(&sw, &swwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scs &&
-                                  strtol(scs + strlen("\"coro\":"), NULL, 10) > 0,
-                 "NOT ARMED: the act sold nothing, or no sold member's delta held a coroutine swap "
-                 "(`saleCensus.coro`)");
-    }
-    fold_row(&sw, &swwhy, gk_end && !tf_span_has(gk, gk_end, "\"delta coroutine\"")
-                              && !tf_span_has(gk, gk_end, "\"activation unframed\""),
-             "a sale waited on `delta coroutine` or `activation unframed`, or the result carries no `waitsGapKinds`: "
-             "an await continuation's activation swap in a sold member's head was not written");
-    fold_row(&sr, &srwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
-    fold_row(&sr, &srwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-    fold_row(&sr, &srwhy, param_value_is(js, "/api/sl-swap-busy", "n", "100000") &&
-                              param_value_is(js, "/api/sl-swap-busy", "s", "1"),
-             "NOT REACHED: no /api/sl-swap-busy?n=100000&s=1 record, so the member sold holding the swap did not "
-             "return within the session, or read the resumed body's write as other than its own");
-    {
-        const long asks = tf_census_row(js, "_wfq", "pickOracleAsks");
-        const long stubs = tf_census_row(js, "_wfq", "pickOracleStubsMax");
-
-        fold_row(&mi, &miwhy, g_tf_many.gave > 0 && stubs >= 1000 && asks > 0,
-                 "NOT ARMED: the act sold nothing, or no pick the dev oracle compared stood over a thousand written "
-                 "stubs (`pickOracleStubsMax`, `pickOracleAsks`)");
-        fold_row(&mi, &miwhy, tf_census_row(js, "_wfq", "pickOracleIndexDigest") ==
-                                  tf_census_row(js, "_wfq", "pickOracleWalkDigest"),
-                 "the index's answers to the compared asks digest differently from a walk of the order's members, "
-                 "written stubs included: the index and the linear pick disagree on some ask");
-    }
-    {
-        const long asks = tf_census_row(js, "_cold", "soldPickAsks");
-        const long reads = tf_census_row(js, "_cold", "soldPickReads");
-        const long fams = tf_census_row(js, "_cold", "soldPickFamilies");
-
-        fold_row(&ms, &mswhy, g_tf_many.moved > 0 && asks > 0 &&
-                                  tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000,
-                 "NOT ARMED: the act moved no written stub's bytes, or no pick of one stood over a thousand written "
-                 "stubs (`soldPickAsks`, `soldPickStandingMax`)");
-        fold_row(&ms, &mswhy, reads <= 4 * fams,
-                 "the pager's pick of the stub whose bytes go to the disk tier read more than four written stubs "
-                 "per family it read off an index (`soldPickReads`, `soldPickFamilies`): it walks the written list");
-    }
-    fold_row(&mc, &mcwhy, g_tf_many.chained > 0 && tf_census_row(js, "_cold", "chainPickReads") > 0 &&
-                              tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000 &&
-                              tf_census_row(js, "_cold", "chainPickSlept") > 0 &&
-                              tf_census_row(js, "_cold", "chainPickWoken") > 0,
-             "NOT ARMED: the act moved no frozen segment, or the chain spill's pick set no stub aside or cow.c woke "
-             "none, over a thousand written stubs (`chainPickReads`, `soldPickStandingMax`, `chainPickSlept`, "
-             "`chainPickWoken`)");
-    fold_row(&mo, &mowhy, mc && tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
-             "NOT ARMED: sale-many-chain-index did not arm, or no chain spill pick the dev oracle compared "
-             "(`chainPickOracleAsks`)");
-    fold_row(&mp, &mpwhy, g_tf_many.moved > 0 && tf_census_row(js, "_cold", "pinSegSpilled") > 0,
-             "the act moved written stubs' bytes to the disk tier and no frozen path-constraint segment went with "
-             "them (`pinSegSpilled`): the constraint chain only stubs stand on stays resident at the floor");
-    fold_row(&mp, &mpwhy, tf_census_row(js, "_cold", "pinSegFilled") > 0,
-             "no restore read a moved path-constraint segment back (`pinSegFilled`)");
-    fold_row(&msh, &mshwhy, g_tf_many.chained > 0 && g_tf_many.shed > 0,
-             "NOT ARMED: the act moved no frozen segment, or its ask past the moves sold or moved nothing");
-    fold_row(&msh, &mshwhy, tf_census_row(js, "_cold", "snapsShed") > 0,
-             "the floor's ask past the moves shed no written stub's snapshot (`snapsShed`)");
-
-    /* salebig: a string every member shares is no member's to give back, so a sale neither copies it into the
-       stub it writes nor grows the heap by it, and the members still read it back whole. */
-    const char *bgwwhy = NULL, *bgrwhy = NULL;
-    int bgw = 1, bgr = 1;
-    const size_t big_bytes = (size_t)TF_SALE_BIG_UNITS * 2;
-
-    fold_row(&bgw, &bgwwhy, g_tf_big.gave > 0 && wrote > 0,
-             "NOT ARMED: the act sold nothing, or no member it sold was written (`soldRestores`)");
-    fold_row(&bgw, &bgwwhy, g_tf_big.stub_max < big_bytes,
-             "a written stub's graph holds a copy of the string every member shares: the write took a shared "
-             "string's units rather than naming the string");
-    fold_row(&bgw, &bgwwhy, g_tf_big.grew < (long long)big_bytes,
-             "one payment's sales grew the C heap's live bytes by a copy of the shared string or more: a sale "
-             "gave back less than it took");
-    fold_row(&bgw, &bgwwhy, tf_census_row(js, "saleCensus", "graphSales") > 0 &&
-                                tf_census_row(js, "saleCensus", "graphBytes") < (long)big_bytes,
-             "the sale census's surveys together measured a copy of the shared string or more (`graphBytes`): a "
-             "survey of a member read the units of a string every other member holds");
-    fold_row(&bgr, &bgrwhy, g_tf_big.gave > 0 && restored > 0,
-             "NOT ARMED: the act sold nothing, or no sold member was restored from its written bytes (`restored`)");
-    fold_row(&bgr, &bgrwhy, param_value_is(js, "/api/sl-big-done", "n", TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS)),
-             "NOT REACHED: no /api/sl-big-done?n=" TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS) " record, so no member "
-             "sold holding the shared string returned within the session reading it back whole");
-    /* salerest: a composition between steps at the allocator's floor is refused, read against the sizes the
-       platform states, and funded at rest by the members the act wrote; with the floor lifted none is refused. */
-    const char *rrwhy2 = NULL, *rcwhy = NULL;
-    int rrd = 1, rcm = 1;
-    const EngineFrontierCensus *rb = &g_tf_rest.before, *ra = &g_tf_rest.at_floor, *rl = &g_tf_rest.lifted;
-
-    fold_row(&rrd, &rrwhy2, g_tf_rest.done && g_tf_rest.gave > 0 && g_tf_rest.floor == 1,
-             "NOT ARMED: the act sold nothing, or the floor was not placed (tf_floor_place)");
-    fold_row(&rrd, &rrwhy2, ra->rest_refusals > rb->rest_refusals,
-             "the composition at the floor met no refused attempt (`restRefusals`): the floor refused nothing it "
-             "asked, or the refusal was not counted");
-    fold_row(&rrd, &rrwhy2, ra->rest_refused_mapped_kib > 0 && ra->rest_refused_ceiling_kib > 0,
-             "a refused attempt was counted without the address space mapped and the ceiling it was refused at");
-    fold_row(&rrd, &rrwhy2, rl->rest_refusals == ra->rest_refusals,
-             "the composition with the floor lifted counted a refused attempt: the count is not of refusals");
-    fold_row(&rcm, &rcwhy, g_tf_rest.done && g_tf_rest.floor == 1, "NOT ARMED: the floor was not placed");
-    fold_row(&rcm, &rcwhy, g_tf_rest.composed ||
-                               (ra->paged_floor > rb->paged_floor && ra->sold_spilled == ra->sold_restores),
-             "the composition at the floor answered no document while written members' bytes were still here for "
-             "the refusal edge to move, or before the edge met its floor (`pagedFloor`)");
-    /* A funding round per refused attempt, its target doubling, so the refused attempts are bounded by the bit
-       length of the last refused ask whatever the number of units the rounds moved. */
-    const char *rowhy = NULL;
-    int row1 = 1, ask_bits = 0;
-    const long refused_at_floor = ra->rest_refusals - rb->rest_refusals;
-
-    while (ask_bits < 63 && ((unsigned long long)ra->rest_refused_ask_kib * 1024ull >> ask_bits) != 0) ask_bits++;
-    fold_row(&row1, &rowhy, g_tf_rest.done && g_tf_rest.floor == 1 && refused_at_floor > 0,
-             "NOT ARMED: the floor was not placed, or the composition at it met no refused attempt");
-    fold_row(&row1, &rowhy, refused_at_floor <= 2 + ask_bits,
-             "the composition at the floor was refused more times than the bit length of its ask allows: a refused "
-             "attempt was retried after moving one unit rather than after funding a doubled target");
-    /* salehead: a delta whose head and segment hold more entries than a page holds keeps them in pages, and a
-       member sold standing on that segment, with the segment moved to the disk tier, reads every entry back. */
-    const char *hpwhy = NULL, *hrwhy = NULL;
-    int hpg = 1, hrt = 1;
-
-    fold_row(&hpg, &hpwhy, g_tf_head.done && g_tf_head.entries >= TF_SALE_HEAD_SLOTS / 2,
-             "NOT ARMED: no act read a member's delta holding half the entries the arm writes in its head or in one "
-             "segment of its chain");
-    fold_row(&hpg, &hpwhy, g_tf_head.block <= BUCKET_PAGE_BYTES,
-             "a member's delta held one block over a page: its entries or their index are one array sized by what "
-             "the flow wrote, which at the RAM floor only new address space can answer");
-    fold_row(&hrt, &hrwhy, g_tf_head.done && g_tf_head.gave > 0 && g_tf_head.chained > 0 &&
-                               tf_census_row(js, "_cold", "chainFilled") > 0,
-             "NOT ARMED: the act sold nothing, moved no segment to the disk tier, or no restore read one back "
-             "(`chainFilled`)");
-    fold_row(&hrt, &hrwhy, param_value_is(js, "/api/sl-head-done", "n", TF_SALE_BIG_DIGITS(TF_SALE_HEAD_SLOTS)),
-             "NOT REACHED: no /api/sl-head-done?n=" TF_SALE_BIG_DIGITS(TF_SALE_HEAD_SLOTS) " record, so no member "
-             "standing on the moved segment read back every property its arm wrote");
-    /* censusblock: the order's census over a frontier past a page of member pointers asks no block over a page,
-       so the free chunks a sale gives back can answer everything it asks. */
-    const char *cbwhy = NULL;
-    int cbk = 1;
-
-    fold_row(&cbk, &cbwhy, c_alloc_span_measured() && g_tf_cblock.members * (long)sizeof(void *) > 4096,
-             "NOT ARMED: no census was taken over a frontier holding more member pointers than fit a page, or this "
-             "build does not watch the allocator");
-    fold_row(&cbk, &cbwhy, g_tf_cblock.block <= 4096,
-             "the census asked the allocator for one block over a page: an array, table or buffer sized by the "
-             "frontier, which at the RAM floor only new address space can answer");
-    /* And the heap census's realm-holder walk over a live child realm and more frozen segments than fit a page of
-       segment pointers. */
-    const char *cbrwhy = NULL;
-    int cbr = 1;
-
-    fold_row(&cbr, &cbrwhy, c_alloc_span_measured() && g_tf_cblock.segs > 4096 / 32 && g_tf_cblock.realm_taken,
-             "NOT ARMED: the realm-holder census never answered over a live child realm and more than 128 frozen "
-             "segments, or this build does not watch the allocator");
-    fold_row(&cbr, &cbrwhy, g_tf_cblock.realm_block <= 4096,
-             "the realm-holder census asked the allocator for one block over a page: a per-realm array or its "
-             "per-segment memo is sized by the frontier, which at the RAM floor only new address space can answer");
-    /* And the result document over the same frontier, longer than a page: composed in pages, it asks no block
-       over one. */
-    const char *cbdwhy = NULL;
-    int cbd = 1;
-
-    fold_row(&cbd, &cbdwhy, c_alloc_span_measured() && g_tf_cblock.doc_bytes > 4096,
-             "NOT ARMED: no result document longer than a page was composed at rest, or this build does not watch "
-             "the allocator");
-    fold_row(&cbd, &cbdwhy, g_tf_cblock.doc_block <= 4096,
-             "composing the result document at rest asked the allocator for one block over a page: a member or the "
-             "document itself was flattened, which at the RAM floor only new address space can answer");
-    fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
-    fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
-                              && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
-             "a sale waited on `frame anchor` or `cont GETPROP_YIELD`, or the result carries no `waitsGapKinds`: "
-             "the keyed read's anchor at the top of the sold member's chain was not written");
-    const char *dvwhy = NULL, *drwhy2 = NULL, *wor = strstr(js, "\"waitsOtherReasons\":{");
-    int dv = 1, dr2 = 1;
-    fold_row(&dv, &dvwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "NOT ARMED: the act sold nothing: no bill listed /api/sl-drive-owed with a member to sell beside the "
-             "one switched in");
-    fold_row(&dv, &dvwhy, wor && strchr(wor, '}') && !tf_span_has(wor, strchr(wor, '}'), "\"drive\""),
-             "a sale waited for the reason \"drive\" (`waitsOtherReasons`), or the result carries none: a drive "
-             "was sold unwritten");
-    fold_row(&dv, &dvwhy, tf_census_row(js, "_cold", "restored") > 0,
-             "no pick restored a written stub (`restored`): the sold drive did not return within the session");
-    fold_row(&dr2, &drwhy2, dv, "NOT ARMED: sale-drive-restored did not hold");
-    fold_row(&dr2, &drwhy2, param_value_is(js, "/api/sl-drive-done", "b", "22"),
-             "NOT REACHED: no /api/sl-drive-done?b=22 record, so the drive sold unwritten while it owed "
-             "/api/sl-drive-owed did not report after its rebuild");
-    fold_row(&ot, &owhy, param_value_is(js, "/api/sl-own-done", "b", "22"),
-             "NOT REACHED: no /api/sl-own-done?b=22 record, so the page's own run, sold while it owed "
-             "/api/sl-own-owed, did not return within the session");
-    fold_row(&ct, &cwhy, !g_tf_sale.listed && sold == 0,
-             "the control document sold a member: it has no act, so a sale here is pressure from outside the row");
-    fold_row(&ct, &cwhy, param_value_is(js, "/api/sl-ctl-done", "b", "22"),
-             "NOT REACHED: no /api/sl-ctl-done?b=22 record with no member sold, so the shape itself does not "
-             "report and the armed rows say nothing about a sale");
-    fold_row(&xt, &xwhy, g_tf_sale.floor != 0,
-             "NOT ARMED: an allocation still succeeded with the floor placed, or the act did not place it, so the "
-             "sale was not asked to fund its own storage");
-    fold_row(&xt, &xwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
-             "the act sold nothing with the allocator at its floor");
-    fold_row(&xt, &xwhy, censused > 0,
-             "no sale took its census: every sale at the floor ran unfunded, so the sale's storage was not held "
-             "before the pressure that refused it");
-    fold_row(&xt, &xwhy, g_tf_sale.relisted,
-             "the bill taken after the sale at the floor no longer lists the owed request, so the sale withdrew a "
-             "request its sold member still owes");
-    /* A written stub standing below the resident tail has its bytes moved to the disk tier before that member is
-       sold, and they come back at its pick within the session. */
-    const char *stwhy = NULL;
-    int st = 1;
-    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "soldSpilled") >= 1,
-             "NOT ARMED: no reclaim moved a written stub's bytes to the disk tier (`soldSpilled`)");
-    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "restoredSpilled") >= 1,
-             "the spilled stub was not read back from the disk tier within the session (`restoredSpilled`)");
-    fold_row(&st, &stwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
-             "NOT REACHED: the owing member did not report within the session after a written stub's bytes went "
-             "to the disk tier");
-    /* At the floor a frozen segment only written stubs stand on moves to the disk tier and comes back at the
-       restore of a stub standing on it. */
-    const char *cswhy = NULL;
-    int cs = 1;
-    fold_row(&cs, &cswhy, g_tf_sale.floor == 1 && g_tf_sale.moved > 0 && tf_census_row(js, "_cold", "chainSpilled") > 0,
-             "NOT ARMED: with the floor placed, no ask after the sales moved a frozen segment to the disk tier "
-             "(`chainSpilled`)");
-    fold_row(&cs, &cswhy, g_tf_sale.shed > 0 && tf_census_row(js, "_cold", "snapsShed") > 0,
-             "past the moves, the floor shed no written stub's snapshot (`snapsShed`) before it answered");
-    fold_row(&cs, &cswhy, param_value_is(js, "/api/sl-floor-done", "b", "22"),
-             "NOT REACHED: the member owing /api/sl-floor-owed did not report within the session after frozen "
-             "segments of its chain went to the disk tier");
-    /* At the floor two sales in sequence are both funded: the block the first gave back is taken again after it. */
-    const char *fnwhy = NULL;
-    int fn = 1;
-    fold_row(&fn, &fnwhy, g_tf_sale.floor == 1 && g_tf_sale.gave >= 2,
-             "NOT ARMED: with the floor placed, fewer than two members were sold, so no sale followed another there");
-    fold_row(&fn, &fnwhy, censused >= 2,
-             "fewer than two sales took their census: the block the first sale at the floor gave back was not "
-             "taken again for the next (`saleUnfunded`)");
-    /* At the floor's answer, and at the census itself, the census names the live bytes by owner, its rows summing
-       to the live total. */
-    const char *owwhy = NULL;
-    int ow = 1;
-    long ow_sum, ow_unnamed, ow_js, ow_flows, ow_live = tf_census_row(js, "_cold", "floorLiveKiB");
-    long nw_sum, nw_unnamed, nw_js, nw_flows, nw_live = tf_census_row(js, "_cold", "liveKiB");
-    int ow_rows = tf_floor_owners(js, "floorOwnersKiB", &ow_sum, &ow_unnamed, &ow_js, &ow_flows);
-    int nw_rows = tf_floor_owners(js, "liveOwnersKiB", &nw_sum, &nw_unnamed, &nw_js, &nw_flows);
-    fold_row(&ow, &owwhy, g_tf_sale.floor == 1 && ow_live > 0,
-             "NOT ARMED: with the floor placed, the floor's census never answered (`floorLiveKiB`)");
-    fold_row(&ow, &owwhy, ow_rows > 0,
-             "the `_cold` census carries no `floorOwnersKiB` object: no owner partition names the floor's live bytes");
-    fold_row(&ow, &owwhy, ow_rows > 0 && ow_sum == ow_live && ow_unnamed >= 0,
-             "the floor's owner rows do not sum to `floorLiveKiB`, or leave a negative remainder");
-    fold_row(&ow, &owwhy, ow_js > 0 && ow_flows > 0,
-             "the runtime's backing or the members' own blocks were named 0 at a floor that holds both");
-    fold_row(&ow, &owwhy, nw_rows > 0 && nw_live > 0 && nw_sum == nw_live && nw_unnamed >= 0 && nw_js > 0,
-             "the census's own `liveOwnersKiB` is absent, does not sum to `liveKiB`, or names no runtime backing");
-    /* The census buckets the members by snapshot bytes, by birth and by re-execution work, each partitioning
-       `membersCounted`, at every result; where members stand, the arms the script forked were born with programs
-       still to run; and the values' records, which the page's read of location.hash minted, lie within
-       `jsRecords`. The final result has no member left, so it reads the partitions at zero. */
-    const char *mhwhy = NULL;
-    int mh = 1;
-    long mh_n = tf_census_row(js, "_cold", "membersCounted"), mh_bits, mh_b0, mh_born, mh_in, mh_rw, mh_rw0;
-    int mh_bits_rows = tf_member_rows(js, "memberSnapBits", "0", &mh_bits, &mh_b0);
-    int mh_born_rows = tf_member_rows(js, "memberBorn", "inPrograms", &mh_born, &mh_in);
-    int mh_rw_rows = tf_member_rows(js, "memberReworkBits", "0", &mh_rw, &mh_rw0);
-    long cr_n = tf_census_row(js, "_cold", "concolicRecords"), cr_shape = tf_census_row(js, "concolicKiB", "shape");
-    fold_row(&mh, &mhwhy, nw_rows > 0 && mh_n >= 0,
-             "NOT ARMED: the census's own owner partition is absent, or it carries no `membersCounted`");
-    fold_row(&mh, &mhwhy, mh_bits_rows > 0 && mh_bits == mh_n && mh_born_rows == 3 && mh_born == mh_n &&
-                              mh_rw_rows > 0 && mh_rw == mh_n,
-             "`memberSnapBits`, `memberBorn` or `memberReworkBits` is absent or does not partition `membersCounted`");
-    /* …and the arms the script forked, which wrote no program row since, name their parent's table. */
-    const char *rtwhy = NULL;
-    int rt1 = 1;
-    long rt_n = tf_census_row(js, "_cold", "rowTables"), rt_h = tf_census_row(js, "_cold", "rowTableHolders");
-    fold_row(&rt1, &rtwhy, rt_h >= 0 && rt_n >= 0, "the census carries no `rowTables` or `rowTableHolders`");
-    fold_row(&rt1, &rtwhy, rt_h < 2 || (rt_n >= 1 && rt_n < rt_h),
-             "every member holding a program row holds a table of its own (`rowTables` against `rowTableHolders`): "
-             "a fork copied its parent's rows though neither arm wrote one since");
-    /* …and the paid parses of the script's compile, which no arm has paid for again, are one list its arms name. */
-    const char *pdwhy = NULL;
-    int pd = 1;
-    long pd_n = tf_census_row(js, "_cold", "paidLists"), pd_h = tf_census_row(js, "_cold", "paidListHolders");
-    fold_row(&pd, &pdwhy, pd_h >= 0 && pd_n >= 0, "the census carries no `paidLists` or `paidListHolders`");
-    fold_row(&pd, &pdwhy, pd_h < 2 || (pd_n >= 1 && pd_n < pd_h),
-             "every member holding a paid parse holds a list of its own (`paidLists` against `paidListHolders`): a "
-             "fork copied its parent's paid parses though neither arm paid for one since");
-    /* …and the member a sale wrote and a restore read back is credited with what it reports after its return. */
-    const char *rcwhy3 = NULL;
-    int rc3 = 1;
-    fold_row(&rc3, &rcwhy3, restored > 0 && param_value_is(js, "/api/sl-forced-done", "b", "22"),
-             "NOT ARMED: no sold member was restored, or the restored member did not report");
-    fold_row(&rc3, &rcwhy3, tf_census_row(js, "_cold", "restoredCredits") > 0,
-             "the restored member's report was credited to no member the census counts as restored "
-             "(`restoredCredits`)");
-    fold_row(&mh, &mhwhy, mh_n == 0 || mh_in > 0,
-             "no member was born while its parent still had programs to run (`memberBorn.inPrograms`), though the "
-             "page's one script forks on location.hash");
-    fold_row(&mh, &mhwhy, cr_n > 0 && cr_shape >= 0,
-             "the census counted no value's record (`concolicRecords`), or `concolicKiB` names no `shape` row, "
-             "though the page read location.hash");
-    const Probe rows[] = {
-        { "census-member-heads", mh, "slFloor", SESS_EXPLORE, mhwhy },
-        { "rows-shared", rt1, "slFloor", SESS_EXPLORE, rtwhy },
-        { "paid-shared", pd, "slFloor", SESS_EXPLORE, pdwhy },
-        { "sale-restored-credited", rc3, "slForced", SESS_EXPLORE, rcwhy3 },
-        { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
-        { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },
-        { "sale-floor-funds-next", fn, "slFloor", SESS_EXPLORE, fnwhy },
-        { "sale-chain-spill-returns", cs, "slFloor", SESS_EXPLORE, cswhy },
-        { "sale-spill-returns", st, "slForced", SESS_EXPLORE, stwhy },
-        { "sale-forced-returns", ft, "slForced", SESS_EXPLORE, fwhy },
-        { "sale-own-returns", ot, "slOwn", SESS_EXPLORE, owhy },
-        { "sale-drive-restored", dv, "slDrive", SESS_EXPLORE, dvwhy },
-        { "sale-drive-returns", dr2, "slDrive", SESS_EXPLORE, drwhy2 },
-        { "sale-async-returns", yt, "slAsync", SESS_EXPLORE, awhy },
-        { "sale-keep-same-record", kt, "slKeep", SESS_EXPLORE, kwhy },
-        { "sale-ctor-busy-returns", rt, "slCtorOwe", SESS_EXPLORE, rwhy },
-        { "sale-catch-busy-returns", ht, "slCatchOwe", SESS_EXPLORE, hwhy },
-        { "sale-pexec-record", pr, "slPexecOwe", SESS_EXPLORE, prwhy },
-        { "sale-pexec-machine", pm, "slPexecOwe", SESS_EXPLORE, pmwhy },
-        { "sale-pexec-link", pl, "slPexecOwe", SESS_EXPLORE, plwhy },
-        { "sale-pexec-returns", pt, "slPexecOwe", SESS_EXPLORE, ptwhy },
-        { "sale-asyncfn-written", aw, "slAfOwe", SESS_EXPLORE, awwhy },
-        { "sale-asyncfn-returns", ar, "slAfOwe", SESS_EXPLORE, arwhy },
-        { "sale-root-surveyed", rs, "slRtOwe", SESS_EXPLORE, rswhy },
-        { "sale-anchor-written", an, "slForced", SESS_EXPLORE, anwhy },
-        { "sale-apply-returns", ap, "slApOwe", SESS_EXPLORE, apwhy },
-        { "sale-asyncres-written", rw, "slArOwe", SESS_EXPLORE, rwwhy },
-        { "sale-asyncres-returns", rr, "slArOwe", SESS_EXPLORE, rrwhy },
-        { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
-        { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
-        { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy, .unaskable = !APICLIENT_DEV },
-        { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
-        { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
-        { "sale-many-chain-oracle", mo, "slManyB", SESS_EXPLORE, mowhy, .unaskable = !APICLIENT_DEV },
-        { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
-        { "sale-many-shed", msh, "slManyB", SESS_EXPLORE, mshwhy },
-        { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
-        { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
-        { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
-        { "sale-rest-funded", rcm, "slRestB", SESS_EXPLORE, rcwhy },
-        { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
-        { "sale-head-pages", hpg, "slHdO", SESS_EXPLORE, hpwhy },
-        { "sale-head-returns", hrt, "slHdO", SESS_EXPLORE, hrwhy },
-        { "census-block-page", cbk, "cbB", SESS_EXPLORE, cbwhy },
-        { "census-block-realms", cbr, "cbB", SESS_EXPLORE, cbrwhy },
-        { "census-block-document", cbd, "cbB", SESS_EXPLORE, cbdwhy },
-        { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
-        { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
-        { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
-        { "sale-swap-returns", sr, "slSwOwe", SESS_EXPLORE, srwhy },
-        { "sale-dispatch-written", dw, "slDpOwe", SESS_EXPLORE, dwwhy },
-        { "sale-dispatch-returns", dr, "slDpOwe", SESS_EXPLORE, drwhy },
-        { "sale-usp-written", uw, "slUsOwe", SESS_EXPLORE, uwwhy },
-        { "sale-usp-returns", ur, "slUsOwe", SESS_EXPLORE, urwhy },
-        { "sale-spread-written", pw, "slSpOwe", SESS_EXPLORE, pwwhy },
-        { "sale-spread-returns", pq, "slSpOwe", SESS_EXPLORE, pqwhy },
-        { "sale-cdp-written", cdw, "slCdOwe", SESS_EXPLORE, cdwwhy },
-        { "sale-cdp-returns", cdr, "slCdOwe", SESS_EXPLORE, cdrwhy },
-        { "sale-rf-written", rfw, "slRfOwe", SESS_EXPLORE, rfwwhy },
-        { "sale-rf-returns", rfr, "slRfOwe", SESS_EXPLORE, rfrwhy },
-        { "sale-store-written", stw, "slStOwe", SESS_EXPLORE, stwwhy },
-        { "sale-store-returns", str, "slStOwe", SESS_EXPLORE, strwhy },
-        { "sale-take-world", tkw, "slTkOwe", SESS_EXPLORE, tkwwhy },
-        { "sale-await-written", aww, "slAwOwe", SESS_EXPLORE, awwwhy },
-        { "sale-await-returns", awr, "slAwOwe", SESS_EXPLORE, awrwhy },
-        { "sale-indexof-written", ixw, "slIxOwe", SESS_EXPLORE, ixwwhy },
-        { "sale-indexof-returns", ixr, "slIxOwe", SESS_EXPLORE, ixrwhy },
-        { "sale-pairs-written", prw, "slPrOwe", SESS_EXPLORE, prwwhy },
-        { "sale-pairs-returns", prr, "slPrOwe", SESS_EXPLORE, prrwhy },
-        { "sale-pairsof-written", pfw, "slPoOwe", SESS_EXPLORE, pfwwhy },
-        { "sale-pairsof-returns", pfr, "slPoOwe", SESS_EXPLORE, pfrwhy },
-        { "sale-body-floor-funded", bf, "slBdOwe", SESS_EXPLORE, bfwhy },
-        { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
-        { "sale-wide-floor-refused", wf, "slWdOwe", SESS_EXPLORE, wfwhy },
-        { "sale-wide-floor-sized", ws, "slWdOwe", SESS_EXPLORE, wswhy },
-        { "sale-unfunded-releases", un, "slUnfBox", SESS_EXPLORE, unwhy },
-        { "sale-unfunded-returns", urn, "slUnfBox", SESS_EXPLORE, urnwhy },
-        { "sale-unfunded-compile", uc, "slUnfM", SESS_EXPLORE, ucwhy },
-        { "sale-unfunded-compile-returns", ucr, "slUnfM", SESS_EXPLORE, ucrwhy },
-        { "sale-step-sells", sst, "slStp", SESS_EXPLORE, sstwhy },
-        { "sale-step-head-kept", ssh, "slStp", SESS_EXPLORE, sshwhy },
-        { "sale-step-returns", ssr, "slStp", SESS_EXPLORE, ssrwhy },
-        { "sale-dom-written", dmw, "slDmOwe", SESS_EXPLORE, dmwwhy },
-        { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
-        { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },
-        { "sale-tokens-returns", tlr, "slTlOwe", SESS_EXPLORE, tlrwhy },
-        { "sale-mark-written", pmw, "slPmOwe", SESS_EXPLORE, pmwwhy },
-        { "sale-mark-returns", pmr, "slPmOwe", SESS_EXPLORE, pmrwhy },
-        { "sale-wproxy-written", wpw, "slWpOwe", SESS_EXPLORE, wpwwhy },
-        { "sale-wproxy-returns", wpr, "slWpOwe", SESS_EXPLORE, wprwhy },
-        { "sale-awaitrej-written", ajw, "slAjOwe", SESS_EXPLORE, ajwwhy },
-        { "sale-awaitrej-returns", ajr, "slAjOwe", SESS_EXPLORE, ajrwhy },
-        { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
-        { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
-        { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the four reply-record documents (fixture/replyrecord.h), read off the census's `replyRecords` and
-   `replyTrailRows`. reply-record-trailed: both of the page's requests were recorded and the flow's trail took a
-   row. reply-record-none, the control: a document that asks for nothing records nothing, read once its
-   script has run (`_unitsDone`), so the row is not answered before the run starts. reply-record-replay-referrer:
-   in replyreferrer a member sold at the floor was rebuilt (`rebuilt`), so its replay re-made the head script's
-   park its trail answers, and the owing member reported with the script's global. reply-record-replay-csp: the
-   same in replycsp, whose head script is fetched before the meta policy that would block it.
-   reply-timer-rebuilt: in replytimer the members waiting on /api/rr-tm-owed were sold at the floor with it in
-   flight, it was answered while they were cold, and a sold member was rebuilt. reply-timer-reports: both owing
-   arms reported the reply after that, the timer-first one (`f=1`) and the reply-first one (`f=0`).
-   reply-wake-rebuilt: in replywake the synchronous send was answered before /api/rr-wk-x, and after
-   /api/rr-wk-x's callback the members waiting on /api/rr-wk-owed were sold at the floor and one was rebuilt, so
-   its replay waited where its path was woken by one record and took the other later. reply-wake-reports: both
-   arms (`s=true`, `s=false`) reported the owed reply after that. */
-TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
-    const char *twhy = NULL, *nwhy = NULL, *pwhy = NULL, *cwhy = NULL;
-    int pt = 1, ct = 1;
-    const char *ra = strstr(js, "\"replyRecords\":"), *ta = strstr(js, "\"replyTrailRows\":");
-    long recs = ra ? strtol(ra + strlen("\"replyRecords\":"), NULL, 10) : -1;
-    long rows = ta ? strtol(ta + strlen("\"replyTrailRows\":"), NULL, 10) : -1;
-    const char *ua = strstr(js, "\"_unitsDone\":");
-    long units = ua ? strtol(ua + strlen("\"_unitsDone\":"), NULL, 10) : -1;
-    int tt = 1, nt = 1;
-
-    fold_row(&tt, &twhy, param_value_is(js, "/api/rr-done", "b", "22"),
-             "NOT REACHED: no /api/rr-done?b=22 record, so the page never held the reply the row is about");
-    fold_row(&tt, &twhy, recs >= 2,
-             "the census counts fewer than the two answered sends the page made as reply records");
-    fold_row(&tt, &twhy, rows >= 1,
-             "the census counts no reply trail row, so the flow that took /api/rr-owed's reply did not trail it");
-    fold_row(&nt, &nwhy, units >= 1,
-             "NOT REACHED: the document has completed no unit of work, so its script has not run");
-    fold_row(&nt, &nwhy, recs == 0 && rows == 0,
-             "a document that asks for nothing has a reply record or a trail row");
-    fold_row(&pt, &pwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0,
-             "NOT ARMED: no bill listed /api/rr-rp-owed with a member to sell at the floor");
-    fold_row(&pt, &pwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
-             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`), so no replay re-made the script's park");
-    fold_row(&pt, &pwhy, param_value_is(js, "/api/rr-rp-done", "b", "22") &&
-                         param_value_is(js, "/api/rr-rp-done", "i", "1"),
-             "NOT REACHED: no /api/rr-rp-done?b=22&i=1 record, so the member owing /api/rr-rp-owed did not report "
-             "after its rebuild");
-    fold_row(&ct, &cwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0,
-             "NOT ARMED: no bill listed /api/rr-csp-owed with a member to sell at the floor");
-    fold_row(&ct, &cwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
-             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`), so no replay re-made the script's fetch");
-    fold_row(&ct, &cwhy, param_value_is(js, "/api/rr-csp-done", "b", "22"),
-             "NOT REACHED: no /api/rr-csp-done?b=22 record, so the member owing /api/rr-csp-owed did not report "
-             "after its rebuild");
-    fold_row(&ct, &cwhy, param_value_is(js, "/api/rr-csp-done", "i", "1") &&
-                         !param_value_is(js, "/api/rr-csp-done", "i", "none"),
-             "a member reported without the head script's global, so a replay judged the script's fetch under a "
-             "meta policy the parser had not yet reached on its path");
-    const char *mwhy = NULL, *mrwhy;
-    int mt = 1, mr;
-
-    fold_row(&mt, &mwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
-             "NOT ARMED: the frontier waiting on /api/rr-tm-owed was not sold at the floor, or the reply was not "
-             "answered after the sale");
-    fold_row(&mt, &mwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
-             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`)");
-    mr = mt;
-    mrwhy = mwhy;
-    fold_row(&mr, &mrwhy, param_value_is(js, "/api/rr-tm-done", "f", "1") &&
-                          param_value_is(js, "/api/rr-tm-done", "f", "0"),
-             "NOT REACHED: no /api/rr-tm-done record for each of f=1 and f=0, so an owing arm did not report the "
-             "reply after its rebuild");
-    const char *wwhy = NULL, *wrwhy;
-    int wt = 1, wr;
-
-    fold_row(&wt, &wwhy, g_tf_rw.s_before_x && g_tf_rw.paid > 0,
-             "NOT ARMED: the synchronous send to /data/rwk.txt was not answered before /api/rr-wk-x, or /api/rr-wk-x "
-             "was never written");
-    fold_row(&wt, &wwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
-             "NOT ARMED: the frontier waiting on /api/rr-wk-owed was not sold at the floor, or the reply was not "
-             "answered after the sale");
-    fold_row(&wt, &wwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
-             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`)");
-    wr = wt;
-    wrwhy = wwhy;
-    fold_row(&wr, &wrwhy, param_value_is(js, "/api/rr-wk-done", "s", "true") &&
-                          param_value_is(js, "/api/rr-wk-done", "s", "false"),
-             "NOT REACHED: no /api/rr-wk-done record for each of s=true and s=false, so an owing arm did not "
-             "report the reply after its rebuild");
-    /* route-timer-rebuilt: in routetimer the members waiting on /api/rr-tm-owed after the post's take were sold at
-       the floor, and a sold member was rebuilt, so its replay held the post and asked the deadline race where its
-       recording did. Every rebuilt member that reached its parked stand series did so on the same series and work
-       series (flow_resume_stand's left count 0), the path events a replay that took other pass boundaries or
-       other arms would change. route-timer-reports: both race arms reported, timer first (`f=1`) and post first
-       (`f=0`). */
-    const char *rwhy = NULL, *rrwhy;
-    int rt = 1, rr;
-    long st_armed = 0, st_met = 0, st_left = 0;
-
-    flow_resume_stand(&st_armed, &st_met, &st_left);
-    fold_row(&rt, &rwhy, g_rtm_routed, "NOT REACHED: the page never asked /api/rr-rtm-ready, so no post was routed");
-    fold_row(&rt, &rwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
-             "NOT ARMED: the frontier waiting on /api/rr-tm-owed was not sold at the floor, or the reply was not "
-             "answered after the sale");
-    fold_row(&rt, &rwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
-             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`)");
-    fold_row(&rt, &rwhy, st_met > 0, "NOT ARMED: no rebuilt member reached its parked stand series' move count");
-    fold_row(&rt, &rwhy, st_left == 0,
-             "a rebuilt member reached its parked stand series' move count on another series: its replay across "
-             "the held post's deadline race took other pass boundaries or arms than its recording");
-    rr = rt;
-    rrwhy = rwhy;
-    fold_row(&rr, &rrwhy, param_value_is(js, "/api/rr-rtm-done", "f", "1") &&
-                          param_value_is(js, "/api/rr-rtm-done", "f", "0"),
-             "NOT REACHED: no /api/rr-rtm-done record for each of f=1 and f=0, so a race arm did not report the "
-             "reply after its rebuild");
-    const Probe rows_[] = {
-        { "route-timer-rebuilt", rt, "rtmFired", SESS_EXPLORE, rwhy },
-        { "route-timer-reports", rr, "rtmFired", SESS_EXPLORE, rrwhy },
-        { "reply-record-trailed", tt, "rrTrail", SESS_EXPLORE, twhy },
-        { "reply-wake-rebuilt", wt, "rrWake", SESS_EXPLORE, wwhy },
-        { "reply-wake-reports", wr, "rrWake", SESS_EXPLORE, wrwhy },
-        { "reply-timer-rebuilt", mt, "rrTimer", SESS_EXPLORE, mwhy },
-        { "reply-timer-reports", mr, "rrTimer", SESS_EXPLORE, mrwhy },
-        { "reply-record-none", nt, "rrNone", SESS_EXPLORE, nwhy },
-        { "reply-record-replay-referrer", pt, "rrReferrer", SESS_EXPLORE, pwhy },
-        { "reply-record-replay-csp", ct, "rrCsp", SESS_EXPLORE, cwhy },
-    };
-    probes_append(tab, n, rows_, (int)COUNTOF(rows_));
-}
-
 /* `twDomWalkInput` when this process began its document (main's engine_run): the census is the process's lifetime,
    and the self-tests main runs first walk trees of their own. -1 until then. */
-static long g_tf_walk_at_run = -1;
-
-/* The row of the `keydomainwalk` document (fixture/keydomainwalk.h): 200 unknown-key reads of a Document and a
-   WindowProxy over 2,000 unnamed elements charge no walk of them, read as the run's share of `twDomWalkInput`. */
-
-TF_UNIT void probes_keydomainwalk(const char *js, Probe *tab, int *n) {
-    const char *why = NULL;
-    int tt = 1;
-    long walked = kdw_census(js, "twDomWalkInput");
-
-    DCHECK(g_tf_walk_at_run >= 0, "a document's rows were read before main recorded the walk census at its run");
-    fold_row(&tt, &why, emitted_record_has(js, "/api/kdw-done", "\"door\":\"fetch\""),
-             "NOT REACHED: no /api/kdw-done record, so the reads did not finish");
-    fold_row(&tt, &why, walked >= g_tf_walk_at_run, "the result document carries no `twDomWalkInput` row, or one "
-                                                    "below the census when the run began");
-    walked -= g_tf_walk_at_run;
-    fold_row(&tt, &why, walked >= 0 && walked < 100000,
-             "the run charged 100,000 or more DOM-walk elements: an unknown-key read of a Document or a WindowProxy "
-             "walked the 2,000 unnamed elements instead of asking the name index's values");
-    const Probe rows[] = {
-        { "keydomain-walk", tt, "kdwKey", SESS_EXPLORE, why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+long g_tf_walk_at_run = -1;
 
 /* The rows of the nested flex and grid documents (fixture/flexnest.h, fixture/gridnest.h), one per document. */
 TF_UNIT void probes_layoutnest(const char *js, Probe *tab, int *n) {
@@ -18438,34 +16395,6 @@ TF_UNIT void probes_modpreload(const char *js, Probe *tab, int *n) {
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
-
-/* The rows of the `requestroute` and `requestredrive` documents (fixture/requestroute.h): each click-sent request
-   whose host a query value decides fires with its clicks as its whole route; in `requestroute` a chain driving a
-   function the page never calls reaches the sink in fewer drives. */
-#define RQ_CLICK(id) "{\"kind\":\"click\",\"target\":\"#" id "\",\"type\":\"click\"}"
-TF_UNIT void probes_requestroute(const char *js, Probe *tab, int *n) {
-    static const char *const acts[2] = {
-        "\"acts\":[" RQ_CLICK("rrGoBtn") "," RQ_CLICK("rrGoBtn") "," RQ_CLICK("rrGoBtn") "," RQ_CLICK("rrGoBtn") "]",
-        "\"acts\":[" RQ_CLICK("rdGoBtn") "," RQ_CLICK("rdGoBtn") "," RQ_CLICK("rdGoBtn") "," RQ_CLICK("rdGoBtn") "]",
-    };
-    const char *why[2] = { NULL, NULL };
-    int tt[2] = { 1, 1 };
-
-    for (int i = 0; i < 2; i++) {
-        char src[1024] = "";
-        int has = s_rooted_source(js, "request", "[go]", src, sizeof src);
-
-        fold_row(&tt[i], &why[i], has && s_stage(js, "request", src) == S_FIRED,
-                 "the click-sent request whose host a query value decides did not fire");
-        fold_row(&tt[i], &why[i], has && s_field(js, "request", src, acts[i]),
-                 "the click-sent request's finding does not state its clicks as its whole route");
-    }
-    const Probe rows[] = {
-        { "rr-go-fired-with-acts", tt[0], "rrGoBtn", SESS_EXPLORE, why[0] },
-        { "rd-go-fired-with-acts", tt[1], "rdGoBtn", SESS_EXPLORE, why[1] },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
 #undef RQ_CLICK
 
 /* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
@@ -18571,52 +16500,6 @@ static int rf_act_grammar(void) {
     return ok;
 }
 
-/* The rows of the `strdomrest` document (fixture/strdomrest.h). sdr-verified: the gate's request is reached and a
-   witness of it verified by the delivery the string domain proposes. sdr-compose-rested: that composition rested
-   between its units more than once, so its search was the verification flow's own work over several quanta, and
-   no turn held the thread for a quantum between two offers. sdr-compose-sold: the composing member was sold while
-   it rested and its composition resumed, from the bytes it was parked as (a dev build asserts they read back to
-   the same bytes) or from its recipe, and the verified delivery is the one an unsold run composes. */
-TF_UNIT void probes_strdomrest(const char *js, Probe *tab, int *n) {
-    static const char verified[] = "{\"verification\":\"verified\"";
-    static const char pre[] = "\"address\":\"https://x.test/p#";
-    static char addr[sizeof pre + TF_STRDOMREST_UNITS + 1];
-    const char *vwhy = NULL, *rwhy = NULL, *swhy = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long rested = tf_step_unit_runs(js, "compose-a-delivery-rested");
-    long composed = tf_step_unit_runs(js, "compose-a-delivery");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1, parks, unparks, restarts;
-    int vtt = 1, rtt = 1, stt = 1;
-    EmittedRec r[EMITTED_REC_MAX];
-
-    memcpy(addr, pre, sizeof pre - 1);
-    memset(addr + sizeof pre - 1, 'a', TF_STRDOMREST_UNITS);
-    memcpy(addr + sizeof pre - 1 + TF_STRDOMREST_UNITS, "\"", 2);
-    delivery_compose_census(&parks, &unparks, &restarts);
-    fold_row(&vtt, &vwhy, emitted_records_prefixed(js, "/api/sdr-gate", r, EMITTED_REC_MAX) > 0,
-             "NOT REACHED: there is no record of the request the gate's true arm sends");
-    fold_row(&vtt, &vwhy, sq_witness_has(js, "/api/sdr-gate", verified, addr),
-             "no witness of the gate's request is verified by opening the address with the delivery the string "
-             "domain's shortest witness spells");
-    fold_row(&rtt, &rwhy, composed >= 1 && rested >= 2,
-             "the verification's composition did not rest at least twice before it composed: its search ran as "
-             "one unit, or no verification composed a delivery at all");
-    fold_row(&rtt, &rwhy, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
-             "a turn held the thread for a quantum or more between two offers");
-    fold_row(&stt, &swhy, g_tf_pressure_none || (g_tf_cps.turns > 0 && g_tf_cps.sold > 0),
-             "NOT REACHED: no host turn found the composing member resting while another held the thread, or no "
-             "sale gave a member back there");
-    fold_row(&stt, &swhy, g_tf_pressure_none || (parks > 0 && unparks + restarts > 0),
-             "the composing member was sold and its composition was neither parked and read back nor restarted "
-             "from its recipe");
-    fold_row(&stt, &swhy, vtt, "the delivery composed across the sale is not the one the string domain proposes");
-    const Probe rows[] = {
-        { "sdr-verified", vtt, "/api/sdr-gate", SESS_EXPLORE, vwhy },
-        { "sdr-compose-rested", rtt, "/api/sdr-gate", SESS_EXPLORE, rwhy },
-        { "sdr-compose-sold", stt, "/api/sdr-gate", SESS_EXPLORE, swhy },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
 /* The rows of the `refire` document (fixture/refire.h): a fired finding re-fired under two session markers states
    each session's bytes beside the finding's, and a session marker its filter refuses states none. */
 TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
@@ -18689,83 +16572,13 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
 }
 
 /* Whether the person's resize was relayed to the exploring session of the `personresize` document. */
-static int g_prz_relayed;
-
-/* The rows of the `personresize` document (fixture/personresize.h): the relayed resize reached the forking session
-   as the person's act, so the resize event it leads to fetches undriven with the second reading's width. */
-TF_UNIT void probes_personresize(const char *js, Probe *tab, int *n) {
-    EmittedRec rec[4];
-    int nrec = emitted_records(js, "/api/prz-resized", rec, (int)COUNTOF(rec)), page = 0;
-
-    for (int i = 0; i < nrec; i++) page |= !emitted_rec_driven(&rec[i]);
-    const char *why = NULL; int tt = 1;
-    fold_row(&tt, &why, g_prz_relayed, "the person's resize was never relayed to the exploring session");
-    fold_row(&tt, &why, nrec > 0, "NOT REACHED: there is no /api/prz-resized record, so no resize event reached the "
-                                  "listener");
-    fold_row(&tt, &why, page,
-             "every /api/prz-resized record reads driven, so only the tool's listener act called the listener: the "
-             "relayed resize was never performed by the forking session");
-    fold_row(&tt, &why, param_value_is(js, "/api/prz-resized", "w", "777"),
-             "no /api/prz-resized record carries w=777, the width of the reading the relayed resize shows");
-    fold_row(&tt, &why, param_value_is(js, "/api/prz-loaded", "m", "false") &&
-                            param_value_is(js, "/api/prz-resized", "m", "true"),
-             "`(max-width: 800px)` did not answer false at the first reading and true at the second: one identity "
-             "named both, or the query read no display reading");
-    const Probe rows[] = {
-        { "prz-person-resize", tt, "/api/prz-resized", SESS_EXPLORE, why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_prz_relayed;
 
 /* Whether the person's navigation away was relayed to the exploring session of the `personleave` document. */
-static int g_plv_relayed;
-
-/* The rows of the `personleave` document (fixture/personleave.h): the relayed navigation away unloaded the document,
-   whose `pagehide` read the visibility state "visible" and whose `visibilitychange` read "hidden" and `hidden`
-   true, each read its own identity (one identity naming both values stops the run in mint_examples). */
-TF_UNIT void probes_personleave(const char *js, Probe *tab, int *n) {
-    const char *why = NULL; int tt = 1;
-
-    fold_row(&tt, &why, g_plv_relayed, "the person's navigation away was never relayed to the exploring session");
-    fold_row(&tt, &why, strstr(js, "/api/plv-hide") != NULL,
-             "NOT REACHED: there is no /api/plv-hide record, so the unload's pagehide never ran");
-    fold_row(&tt, &why, param_value_is(js, "/api/plv-hide", "v", "visible"),
-             "no /api/plv-hide record carries v=visible, the state HTML §7.5.9's pagehide reads");
-    fold_row(&tt, &why, param_value_is(js, "/api/plv-change", "v", "hidden"),
-             "no /api/plv-change record carries v=hidden, the state §6.2's update moved the document to");
-    fold_row(&tt, &why, param_value_is(js, "/api/plv-change", "h", "true"),
-             "no /api/plv-change record carries h=true, `document.hidden` over the hidden state");
-    const Probe rows[] = {
-        { "plv-visibility", tt, "/api/plv-change", SESS_EXPLORE, why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_plv_relayed;
 
 /* Whether the person's back button was relayed to the exploring session of the `persontraverse` document. */
-static int g_pt_relayed;
-
-/* The rows of the `persontraverse` document (fixture/persontraverse.h): the relayed traversal reached the forking
-   session as the person's act, so the popstate it fires leads to a request that reads undriven and carries the
-   first entry's state. */
-TF_UNIT void probes_persontraverse(const char *js, Probe *tab, int *n) {
-    EmittedRec rec[4];
-    int nrec = emitted_records(js, "/api/pt-popped", rec, (int)COUNTOF(rec)), page = 0;
-
-    for (int i = 0; i < nrec; i++) page |= !emitted_rec_driven(&rec[i]);
-    const char *why = NULL; int tt = 1;
-    fold_row(&tt, &why, g_pt_relayed, "the person's traversal was never relayed to the exploring session");
-    fold_row(&tt, &why, nrec > 0,
-             "NOT REACHED: there is no /api/pt-popped record, so no popstate reached the listener");
-    fold_row(&tt, &why, page,
-             "every /api/pt-popped record reads driven, so only the tool's listener act called the listener: the "
-             "relayed traversal was never performed by the forking session");
-    fold_row(&tt, &why, param_value_is(js, "/api/pt-popped", "at", "first"),
-             "no /api/pt-popped record carries at=first, the state of the entry the traversal went back to");
-    const Probe rows[] = {
-        { "pt-person-traverse", tt, "/api/pt-popped", SESS_EXPLORE, why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_pt_relayed;
 
 /* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
    solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation and, after
@@ -19053,37 +16866,7 @@ static void fixture_ask_refireframe(const char *js) {
 
 /* The re-fire-of-a-click-then-message document's ask (fixture_ask_refireclickmsg): solve_refire's answer, -1 before
    the ask. */
-static int g_rc_a = -1;
-
-/* The rows of the `refireclickmsg` document (fixture/refireclickmsg.h): the message search fires on a path that
-   clicked first, and a re-fire of its recipe under a session marker seats the click's drive, delivers the message
-   after it and fires on the recipe's path. The invented control is a marker no ask named, which no record may
-   carry. */
-TF_UNIT void probes_refireclickmsg(const char *js, Probe *tab, int *n) {
-    char ms[1024] = "";
-    int st = s_stage_prefix(js, "innerHTML", "message.data", ms, sizeof ms);
-    const char *f_why = NULL, *r_why = NULL, *x_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
-    int f_tt = 1, r_tt = 1, x_tt = 1;
-
-    fold_row(&f_tt, &f_why, st == S_FIRED && s_field(js, "innerHTML", ms, "\"kind\":\"click\""),
-             "NOT REACHED: no fired innerHTML PoC rooted in a message's data states the click act it needs");
-    fold_row(&r_tt, &r_why, g_rc_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
-             "the re-fire of a recipe with a click's drive and a message delivery states no poc carrying its own "
-             "marker's witness");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"),
-             "the re-fire of a recipe with a click's drive and a message delivery diverged");
-    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_A, 0, "\"poc\":\"") == 1,
-             "NOT REACHED: the asked re-fire states no record, so the unasked marker's absence says nothing");
-    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_B, 0, "\"poc\":") == -1,
-             "a re-fire record carries a marker no ask named");
-    const Probe rows[] = {
-        { "rc-fired", f_tt, "rcOut", SESS_EXPLORE, f_why },
-        { "rc-refired", r_tt, "rcOut", SESS_EXPLORE, r_why, .gate = "rc-fired" },
-        { "rc-unasked", x_tt, "rcOut", SESS_EXPLORE, x_why, .gate = "rc-refired" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rc_a = -1;
 
 /* The re-fire-of-a-click-then-message document's host act, asked at rest once its message search fired in `js`:
    one re-fire under a session marker. */
@@ -19095,34 +16878,7 @@ static void fixture_ask_refireclickmsg(const char *js) {
 }
 
 /* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */
-static int g_rr_a = -1;
-
-/* The rows of the `refirereq` document (fixture/refirereq.h): the request class fires on the fragment's address,
-   and a re-fire of its recipe under a session marker states that marker's record, though its payload carries no
-   witness. The invented control is a marker no ask named, which no record may carry. */
-TF_UNIT void probes_refirereq(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "request", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *r_why = NULL, *x_why = NULL;
-    int f_tt = 1, r_tt = 1, x_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "request", hs) == S_FIRED,
-             "NOT REACHED: no fired request-class PoC is rooted in location.hash");
-    fold_row(&r_tt, &r_why, g_rr_a == 1, "a re-fire of the request finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, "\"poc\":\"") == 1,
-             "the re-fire of a request finding states no record under its session marker");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a request finding diverged");
-    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_A, 0, "\"poc\":\"") == 1,
-             "NOT REACHED: the asked re-fire states no record, so the unasked marker's absence says nothing");
-    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_B, 0, "\"poc\":") == -1,
-             "a re-fire record carries a marker no ask named");
-    const Probe rows[] = {
-        { "rr-fired", f_tt, "rrOut", SESS_EXPLORE, f_why },
-        { "rr-refired", r_tt, "rrOut", SESS_EXPLORE, r_why, .gate = "rr-fired" },
-        { "rr-unasked", x_tt, "rrOut", SESS_EXPLORE, x_why, .gate = "rr-refired" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rr_a = -1;
 
 /* The re-fire-of-a-request document's host act, asked at rest once its request search fired in `js`: one re-fire
    under a session marker. */
@@ -19185,128 +16941,7 @@ TF_UNIT void probes_cutsource(const char *js, Probe *tab, int *n) {
 }
 
 /* Whether the person's act was relayed to the exploring session of the `personrelay` document. */
-static int g_pr_relayed;
-
-/* The rows of the `personrelay` document (fixture/personrelay.h): the relayed click reached the forking session as
-   the person's act, so a record of its request reads undriven and carries the recorded point. */
-TF_UNIT void probes_personrelay(const char *js, Probe *tab, int *n) {
-    EmittedRec rec[4];
-    int nrec = emitted_records(js, "/api/pr-clicked", rec, (int)COUNTOF(rec)), page = 0;
-
-    for (int i = 0; i < nrec; i++) page |= !emitted_rec_driven(&rec[i]);
-    const char *why = NULL; int tt = 1;
-    fold_row(&tt, &why, g_pr_relayed, "the person's click was never relayed to the exploring session");
-    fold_row(&tt, &why, nrec > 0, "NOT REACHED: there is no /api/pr-clicked record, so no click reached the button");
-    fold_row(&tt, &why, page,
-             "every /api/pr-clicked record reads driven, so only the tool's listener act clicked: the relayed "
-             "person's click was never performed by the forking session");
-    fold_row(&tt, &why, param_value_is(js, "/api/pr-clicked", "x", "7"),
-             "no /api/pr-clicked record carries x=7, the relayed click's clientX");
-    const Probe rows[] = {
-        { "pr-person-click", tt, "/api/pr-clicked", SESS_EXPLORE, why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `opdue` document (fixture/opdue.h): a timeline takes a peer's question once its reply clock has
-   reached the question's due point. The question due at 0 is the control: it reads the count before the timer
-   ran. The order of a peer's question and the timer is the deadline race (core/timing/event_loop.h's
-   event_loop_deadline_first): the due point is the example, so the example-consistent arm answers the count on
-   its side of the timer and the other arm the count on the other side, and both answering shows the race is
-   explored rather than collapsed. opdue-past is design (b)'s witness: the state at a past due point receives the
-   question, so its example-consistent arm answers 0. */
-/* A failed opdue row's reason with the answers it was folded from: how many timelines answered, and how many read
-   each count. `which` picks the row's buffer, since the three rows' reasons stand together in the table. */
-static const char *od_counted(int tt, const char *why, int n, int zero, int one, int which) {
-    static char buf[3][640];
-
-    if (tt) return why;
-    snprintf(buf[which], sizeof buf[which], "%s (answers %d: %d read 0, %d read 1, %d another count)", why, n, zero,
-             one, n - zero - one);
-    return buf[which];
-}
-
-TF_UNIT void probes_opdue(const char *js, Probe *tab, int *n) {
-    (void)js;
-    tf_notices_drain();
-    const char *now_why = NULL, *late_why = NULL; int now_tt = 1, late_tt = 1;
-    fold_row(&now_tt, &now_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
-    fold_row(&now_tt, &now_why, g_od_now_n > 0, "no timeline answered the question due at 0");
-    fold_row(&now_tt, &now_why, g_od_now_zero == g_od_now_n,
-             "a timeline answered the question due at 0 with a count other than 0: the timer had grown the "
-             "child navigable before a question every clock had reached was taken, as when it waits behind the "
-             "later-due question asked before it");
-    fold_row(&late_tt, &late_why, g_od_asked, "NOT REACHED: the page never asked /api/od-ready, so no peer asked");
-    fold_row(&late_tt, &late_why, g_od_late_n > 0,
-             "no timeline answered the question due ahead of its clock: no flow moved its clock to the due point");
-    fold_row(&late_tt, &late_why, g_od_late_one > 0,
-             "no timeline answered the question due past the timer's deadline with 1: the example-consistent arm, "
-             "timer first, did not take it at its due point");
-    fold_row(&late_tt, &late_why, g_od_late_zero > 0,
-             "no timeline answered the question due past the timer's deadline with 0: the race's arrival-first arm "
-             "was not explored, so a queued question did not stop the clock's jump to the timer");
-    fold_row(&late_tt, &late_why, g_od_late_one + g_od_late_zero == g_od_late_n,
-             "a timeline answered the question due past the timer's deadline with a count other than 0 or 1");
-    const char *past_why = NULL; int past_tt = 1;
-    fold_row(&past_tt, &past_why, g_od_past_asked,
-             "NOT REACHED: the page never asked /api/od-grown, so the timer never ran and no peer asked past due");
-    fold_row(&past_tt, &past_why, g_od_past_n > 0, "no timeline answered the question due behind its clock");
-    fold_row(&past_tt, &past_why, g_od_past_zero > 0,
-             "no timeline answered the question due before the timer's deadline with 0: every timeline whose clock "
-             "had passed the due point took it late, after the timer, where the state at the due point "
-             "(re-executed to it) receives it on the example-consistent arm");
-    fold_row(&past_tt, &past_why, g_od_past_one > 0,
-             "no timeline answered the question due before the timer's deadline with 1: the race's timer-first "
-             "arm was not explored");
-    fold_row(&past_tt, &past_why, g_od_past_zero + g_od_past_one == g_od_past_n,
-             "a timeline answered the question due before the timer's deadline with a count other than 0 or 1");
-    now_why = od_counted(now_tt, now_why, g_od_now_n, g_od_now_zero, g_od_now_one, 0);
-    late_why = od_counted(late_tt, late_why, g_od_late_n, g_od_late_zero, g_od_late_one, 1);
-    past_why = od_counted(past_tt, past_why, g_od_past_n, g_od_past_zero, g_od_past_one, 2);
-    const Probe rows[] = {
-        { "opdue-now", now_tt, "function odGrow", SESS_EXPLORE, now_why },
-        { "opdue-late", late_tt, "function odGrow", SESS_EXPLORE, late_why },
-        { "opdue-past", past_tt, "function odGrow", SESS_EXPLORE, past_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `svgres` document (fixture/svgres.h): a `use` element's resource document is requested as
-   Chrome 155 requests it and holds the load event, a paint server's template into another document is not
-   requested, and the cells paint as Chrome 155 paints them. */
-TF_UNIT void probes_svgres(const char *js, Probe *tab, int *n) {
-    static const char *const CELL[][3] = {
-        { "a", "0000ff", "the use of the sprite's rect does not paint its #0000ff (§16.1.7.3's parse, then "
-                         "§16.1.7.4 in the parsed document)" },
-        { "b", "00ff00", "the use of a text/plain reply painted something; Chrome 155 parses none" },
-        { "c", "00ff00", "the use of an empty reply painted something; §16.1.7.2 makes it an invalid reference" },
-        { "d", "00ff00", "the use of an ID the sprite lacks painted something" },
-        { "e", "ff00ff", "the rect filled with the sprite's gradient does not paint its #ff00ff" },
-    };
-    const char *why = NULL, *cwhy = NULL; int tt = 1, ct = 1;
-
-    fold_row(&tt, &why, tf_seen_request("https://x.test/svgres/sprite.svg?v=1", NULL, NULL),
-             "NOT REACHED: the use element's resource document was never requested (SVG 2 §16.1.7's processing "
-             "time at its insertion steps, core/svg/svg_uri_reference.c)");
-    fold_row(&tt, &why, tf_seen_request("https://x.test/svgres/sprite.svg?v=1", "image", "same-origin"),
-             "the use element's resource document is not requested with destination `image` and mode "
-             "`same-origin`, which Chrome 155 sends (Sec-Fetch-Dest image, Sec-Fetch-Mode same-origin)");
-    fold_row(&tt, &why, param_value_only_undriven(js, "/api/svgres", "s", "loaded"),
-             "at `load` the sprite's resource document is not loaded in some world: the use element's fetch "
-             "did not delay its document's load event (SVG 2 §16.1.7's unresolved references of a "
-             "structurally external element; Chrome 155 waits for it)");
-    fold_row(&tt, &why, !tf_seen_request("https://x.test/svgres/template.svg", NULL, NULL),
-             "a gradient's href template into another document was requested; Chrome 155 requests none");
-    fold_row(&ct, &cwhy, param_undriven_count(js, "/api/svgres", "a", NULL) > 0,
-             "NOT REACHED: no undriven /api/svgres record, so no frame painted after `load`");
-    for (size_t i = 0; i < COUNTOF(CELL); i++)
-        fold_row(&ct, &cwhy, param_value_only_undriven(js, "/api/svgres", CELL[i][0], CELL[i][1]), CELL[i][2]);
-    const Probe rows[] = {
-        { "svg-use-resource-document", tt, "/api/svgres", SESS_EXPLORE, why },
-        { "svg-resource-document-paint", ct, "/api/svgres", SESS_EXPLORE, cwhy },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_pr_relayed;
 
 /* The rows of the `mrkeys`, `mruid` and `mrconsole` documents (fixture/mrkeys.h, mruid.h, mrconsole.h): each
    Math.random() call is its own unknown, so two calls are two property keys and one value is one, Number's
@@ -19339,295 +16974,6 @@ TF_UNIT void probes_cowkeyordersale(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_domundosale(const char *js, Probe *tab, int *n) {
     static const char *const names[3] = { "domundosale-iso", "domundosale-held", "domundosale-own" };
     domundo_rows(js, tab, n, "/api/domundosale-k", names);
-}
-
-/* The rows of the `replytwice` document. RAM pressure sells the one arm parked on a fresh park of a pair the
-   zone answered once, while the zone still owes that park's answer: the request was handed to the zone at the
-   park, so the sale does not take it back, and the owed answer is written onto the records still keyed under
-   the pair. Ladder: the answer was owed, pressure sold a flow, and the owed answer filled a record. */
-TF_UNIT void probes_replytwice(const char *js, Probe *tab, int *n) {
-    const char *r2_why = NULL;
-    int r2_tt = 1;
-    fold_row(&r2_tt, &r2_why, g_tf_r2.held >= 1,
-             "NOT REACHED: no second park of /api/replytwice was shown while the first had been answered, so "
-             "the holder arm never parked again on the pair and nothing was owed");
-    fold_row(&r2_tt, &r2_why, tf_census_row(js, "_cold", "soldFlows") >= 1,
-             "the answer was owed and RAM pressure sold no flow, so the holder's park was never dropped");
-    fold_row(&r2_tt, &r2_why, g_tf_r2.owed_filled >= 1,
-             "pressure sold a flow and the owed answer filled no record: the sale took back a request the zone "
-             "was handed, or the answer never fell due");
-    const Probe rows[] = {
-        { "reply-twice", r2_tt, "/api/replytwice", SESS_EXPLORE, r2_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `concacts` document (fixture/concacts.h). concurrent-acts: two outstanding fetch() calls of
-   one path are listed at two occurrences and each is answered, and the page's Promise.all settles. */
-TF_UNIT void probes_concacts(const char *js, Probe *tab, int *n) {
-    const char *cc_why = NULL;
-    int cc_tt = 1;
-    (void)js;
-    fold_row(&cc_tt, &cc_why, g_tf_cc.answered >= 1,
-             "NOT REACHED: no line for /api/concacts was answered, so the page's two calls never parked");
-    fold_row(&cc_tt, &cc_why, g_tf_cc.occurrence_max >= 1 && g_tf_cc.answered >= 2,
-             "the two outstanding calls were listed as one request: no line stated a second occurrence, so one "
-             "reply answered both acts");
-    fold_row(&cc_tt, &cc_why, tf_seen_line("https://x.test/api/concacts-done", PENDING_PINNED_NO, NULL),
-             "both occurrences were answered and the page's Promise.all never settled");
-    const Probe rows[] = {
-        { "concurrent-acts", cc_tt, "/api/concacts", SESS_EXPLORE, cc_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `declinekey` document (fixture/declinekey.h). decline-key-own-sent: a refusal judged on the
-   assumed arm's `forced` line, written after the page's own run parked on the same request, leaves the own
-   run's park outstanding, so it is sent and the own run resumes on the reply unforced.
-   decline-key-forced-fork: the assumed arm's park is refused and its failure arm runs, marked forced.
-   decline-key-reverse-joins: an assumed arm parking on a request whose own-run send is in flight is answered
-   by that one reply. */
-TF_UNIT void probes_declinekey(const char *js, Probe *tab, int *n) {
-    const char *own_why = NULL, *forced_why = NULL, *rev_why = NULL;
-    int own_tt = 1, forced_tt = 1, rev_tt = 1;
-
-    fold_row(&own_tt, &own_why, g_tf_dk.refusals == 1 && g_tf_dk.unforced_shown >= 1,
-             "NOT REACHED: the refusal of /api/dkey's forced line was not written after a bill showed the pair "
-             "with an unforced vector, so the own run's park did not join before the refusal landed");
-    fold_row(&own_tt, &own_why,
-             emitted_record_graded_has(js, "/api/dkey-own-got", "derived", "") ||
-                 emitted_record_graded_has(js, "/api/dkey-own-got", "observed", ""),
-             "no unforced /api/dkey-own-got: the refusal judged on the forced line was written onto the own "
-             "run's park, whose vector that line never stated, so the own run became a forced failure arm and "
-             "a waiting arm");
-    fold_row(&own_tt, &own_why, g_tf_dk.answered == 1,
-             "the own run's /api/dkey park was not listed again on an unforced line of its own and sent exactly "
-             "once after the refusal");
-    fold_row(&forced_tt, &forced_why, emitted_record_graded_has(js, "/api/dkey-forced-fail", "forced", ""),
-             "no forced /api/dkey-forced-fail: the assumed arm's refused park forked no failure arm");
-    fold_row(&forced_tt, &forced_why,
-             !emitted_record_graded_has(js, "/api/dkey-own-fail", "derived", "") &&
-                 !emitted_record_graded_has(js, "/api/dkey-own-fail", "observed", ""),
-             "an unforced /api/dkey-own-fail: the own run's fetch rejected on a path nothing forced");
-    fold_row(&rev_tt, &rev_why, g_tf_dk.rev_answered == 1 && g_tf_dk.rev_pre_at >= 0,
-             "NOT REACHED: /api/dkrev was not answered exactly once with /api/dkrev-pre answered before, so the "
-             "assumed arm's park did not join the own run's send while it was in flight");
-    fold_row(&rev_tt, &rev_why,
-             emitted_record_graded_has(js, "/api/dkrev-forced-got", "forced", "") &&
-                 (emitted_record_graded_has(js, "/api/dkrev-own-got", "derived", "") ||
-                  emitted_record_graded_has(js, "/api/dkrev-own-got", "observed", "")),
-             "the one reply to /api/dkrev did not resume both the own run (unforced) and the assumed arm "
-             "(forced)");
-    const Probe rows[] = {
-        { "decline-key-own-sent", own_tt, "/api/dkey", SESS_EXPLORE, own_why },
-        { "decline-key-forced-fork", forced_tt, "/api/dkey", SESS_EXPLORE, forced_why },
-        { "decline-key-reverse-joins", rev_tt, "/api/dkrev", SESS_EXPLORE, rev_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `abort` document. */
-TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
-    /* the controller's `abort` listener actually ran.
-       SCOPED: `fired` is a substring of `/api/unkdelay/fired`, the endpoint the §8.7 unknown-timeout statement
-       learns from its own timer callback — so a bare `fired` term reads 1 out of THAT record's url and cannot
-       tell a listener that ran from one that never did. */
-    const char *abortfire_why = NULL;
- int abortfire_tt = 1;
-    fold_row(&abortfire_tt, &abortfire_why, !!strstr(js, "\"/api/aborted\""),
-             "NOT REACHED: there is no /api/aborted record at all, so this run did not answer the statement");
-    fold_row(&abortfire_tt, &abortfire_why, param_value_is(js, "/api/aborted", "v", "fired"),
-             "the AbortSignal's `abort` listener did not run as a real event on this flow — `v` is not `fired`");
-    /* a DOMString argument coerced through the PAGE's toString (with a loop in it), then used as the real
-       event type — the listener firing proves the coerced value was the one it registered under */
-    const char *idlcoerce_why = NULL;
- int idlcoerce_tt = 1;
-    fold_row(&idlcoerce_tt, &idlcoerce_why, !!strstr(js, "\"/api/idlcoerce\""),
-             "NOT REACHED: there is no /api/idlcoerce record at all, so the listener registered under the "
-             "coerced type never fired. That is the SCHEDULE");
-    fold_row(&idlcoerce_tt, &idlcoerce_why, param_value_is(js, "/api/idlcoerce", "v", "coerced"),
-             "the listener FIRED and /api/idlcoerce's `v` is not `coerced` — the DOMString argument was "
-             "registered under something other than what the page's own toString returned, so the machine "
-             "did not park on step_tostring_run and resume at the exact stage");
-    /* DOM §3.2's timeout signal, read in the task that built it, directly, through AbortSignal.any over a
-       parking iterator, and through Fetch §5.4 step 30's dependent signal: live every time, because the abort
-       happens in a task AbortSignal.timeout step 3 queues. `live` is scoped by its endpoint: it is a substring
-       of other statements' values and param names. */
-    const char *deadline_why = NULL;
-    int deadline_tt = 1;
-    fold_value_only(&deadline_tt, &deadline_why, js, "/api/deadline", "v", "live",
-                    "NOT REACHED or wrong: a timeout signal read in the task that built it was not live (`v` is not "
-                    "only `live`)");
-    fold_value_only(&deadline_tt, &deadline_why, js, "/api/anyiter", "v", "itercold",
-                    "NOT REACHED or wrong: AbortSignal.any over a parking iterator yielding a live timeout signal did "
-                    "not answer a live dependent signal (`v` is not only `itercold`)");
-    fold_value_only(&deadline_tt, &deadline_why, js, "/api/reqsigfork", "v", "reqcold",
-                    "NOT REACHED or wrong: Fetch §5.4 step 30's dependent signal over a live timeout signal was not "
-                    "live (`v` is not only `reqcold`)");
-    /* A timeout signal the page outlives: AbortSignal.timeout step 3's task signals abort with a TimeoutError,
-       the dependent signal is aborted before the listener runs, and a later timer reads all of it. */
-    const char *tsout_why = NULL;
-    int tsout_tt = 1;
-    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "before", "cold.undefined"),
-             "NOT REACHED or wrong: a timeout signal was not live with an undefined reason before its task ran");
-    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "ab", "true") &&
-                                    param_value_only_undriven(js, "/api/tsout", "rn", "TimeoutError") &&
-                                    param_value_only_undriven(js, "/api/tsout", "th", "reason"),
-             "a timer queued after a timeout signal's own did not read it aborted with a TimeoutError reason "
-             "that throwIfAborted() throws");
-    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "ev", "abort.true.true.true") &&
-                                    param_value_only_undriven(js, "/api/tsout", "dep", "true"),
-             "the timeout signal's `abort` event did not fire once as a trusted event at the signal with its "
-             "dependent signal already aborted, or the dependent did not take the signal's reason");
-    /* fetch() with a timeout signal: the deadline raced against the reply in flight, both orders. */
-    const char *tsfetch_why = NULL;
-    int tsfetch_tt = 1;
-    const int tsf_r = param_undriven_count(js, "/api/tsfetched", "v", "reply");
-    const int tsf_t = param_undriven_count(js, "/api/tsfetched", "v", "TimeoutError");
-    fold_row(&tsfetch_tt, &tsfetch_why,
-             tsf_r > 0 && tsf_t > 0 && tsf_r + tsf_t == param_undriven_count(js, "/api/tsfetched", "v", NULL),
-             "NOT REACHED or wrong: a fetch() with a 50 ms timeout signal did not both answer (`reply`) and reject "
-             "with the signal's TimeoutError in the arm whose deadline came first, or an arm answered otherwise");
-    /* A signal the page aborts after its response arrived: both requests stay recorded, a body read before
-       the abort keeps its bytes and one read after it rejects with the signal's reason, as in Chrome 155. */
-    const char *apabort_why = NULL;
-    int apabort_tt = 1;
-    fold_row(&apabort_tt, &apabort_why, !!strstr(js, "\"/api/apread\"") && !!strstr(js, "\"/api/apunread\""),
-             "a request whose signal the page aborted after its response arrived is missing from the record");
-    fold_row(&apabort_tt, &apabort_why, param_value_only_all(js, "/api/apabort", "own", "read") &&
-                                        param_value_only_all(js, "/api/apabort", "late", "AbortError"),
-             "the page's own reads around an abort differ from Chrome 155's: a body read before the abort "
-             "must keep its bytes (`own`), and one read after it must reject with an AbortError (`late`)");
-    /* A clone teed before the abort reads every byte: §5.6's abort errors only the response's own body, and
-       the tee forwards only its source's error to the clone's branch (Streams §4.9.1 ReadableByteStreamTee).
-       Chrome 155 rejects the first clone; this row states the spec. */
-    fold_value_only(&apabort_tt, &apabort_why, js, "/api/apabort", "clone", "read",
-                    "a clone teed before the abort, from a response read to its end, did not read its bytes — Fetch "
-                    "§5.6's abort errors only the response's own body, which was closed");
-    fold_row(&apabort_tt, &apabort_why, param_value_only_all(js, "/api/apteedab", "own", "AbortError") &&
-                                        param_value_only_all(js, "/api/apteedab", "clone", "read"),
-             "an abort over a response unread since its clone did not error that response alone — its own "
-             "branch must reject with an AbortError (`own`) and the clone's branch must read (`clone`)");
-    /* Fetch §5.6 "Fetch methods"' abort steps, as the engine's cancel edge: §4.1 "Main fetch" runs in parallel
-       from the call, so a fetch aborted in the task that made it was still handed to the zone, which answers it,
-       and the answer reaches no flow that aborted. */
-    const char *apcancel_why = NULL;
-    int apcancel_tt = 1;
-    fold_value_only(&apcancel_tt, &apcancel_why, js, "/api/apcancelled", "v", "AbortError",
-                    "NOT REACHED or wrong: a fetch whose signal was aborted while its reply was owed did not reject "
-                    "with an AbortError");
-    fold_row(&apcancel_tt, &apcancel_why, tf_shown("/api/apcancel") >= 1,
-             "a fetch aborted in the task that made it was never shown to the zone — the abort took back a request "
-             "the call had already handed over (solver/pending_index.c's pending_index_unref)");
-    /* XHR §3.5.6's asynchronous send() fetches in parallel: a zero-delay timer queued after it runs before
-       its `load`. */
-    const char *xatimer_why = NULL;
-    int xatimer_tt = 1;
-    fold_row(&xatimer_tt, &xatimer_why, param_value_only_undriven(js, "/api/xaorder", "v", "timer-load"),
-             "NOT REACHED or wrong: a zero-delay timer queued after an asynchronous send() did not run before "
-             "that send's load event (`timer-load`), or the send never loaded");
-    /* §3.5.7 abort() mid-send: step 1 aborts the controller, and the send §3.5.6 handed over in parallel stays
-       with the zone (solver/engine.c's host_send_hand), so it is shown though the abort ran in the task that
-       sent it; step 2's request error steps are the page's answer. */
-    const char *xaabort_why = NULL;
-    int xaabort_tt = 1;
-    fold_row(&xaabort_tt, &xaabort_why, param_value_only_all(js, "/api/xaaborted", "v", "abort-loadend") &&
-                                        param_value_only_all(js, "/api/xaaborted", "rs", "0"),
-             "abort() during an asynchronous send did not answer locally with `abort` then `loadend` and no "
-             "`load` or `error`, leaving readyState 0");
-    fold_row(&xaabort_tt, &xaabort_why, tf_seen_content("/api/xaabort\"", "\"GET\""),
-             "an asynchronous send aborted in the task that made it was never shown to the zone — the abort took "
-             "back a request §3.5.6 had already handed over");
-    /* §3.5.1 open() mid-send: step 10 terminates the controller the same way, and fires nothing. */
-    const char *xaopen_why = NULL;
-    int xaopen_tt = 1;
-    fold_row(&xaopen_tt, &xaopen_why, param_value_only_all(js, "/api/xareopened", "v", "none") &&
-                                      param_value_only_all(js, "/api/xareopened", "rs", "1"),
-             "open() during an asynchronous send did not end it silently, leaving readyState 1 with no event");
-    fold_row(&xaopen_tt, &xaopen_why, tf_seen_content("/api/xaopen\"", "\"GET\""),
-             "an asynchronous send that open() terminated in the task that made it was never shown to the zone");
-    /* The same ordering for fetch(): its response is a task from its arrival, not from the call. */
-    const char *xftimer_why = NULL;
-    int xftimer_tt = 1;
-    fold_row(&xftimer_tt, &xftimer_why, param_value_only_undriven(js, "/api/xforder", "v", "timer-reply"),
-             "NOT REACHED or wrong: a zero-delay timer queued after fetch() did not run before the response "
-             "settled its promise (`timer-reply`)");
-    /* A fetch() reply ordered by its arrival against a port message posted before it arrived. */
-    const char *xfmsg_why = NULL;
-    int xfmsg_tt = 1;
-    /* `reply` is right in a timeline whose answer arrived before postMessage(); a call stamp gives it in every
-       timeline, since the park is pushed before the message task, so `message-reply` somewhere is the claim. */
-    const int xfm_mr = param_undriven_count(js, "/api/xfmorder", "v", "message-reply");
-    const int xfm_r = param_undriven_count(js, "/api/xfmorder", "v", "reply");
-    fold_row(&xfmsg_tt, &xfmsg_why, xfm_mr > 0 && xfm_mr + xfm_r == param_undriven_count(js, "/api/xfmorder", "v", NULL),
-             "NOT REACHED or wrong: no timeline ran a port message posted after fetch() and before its reply "
-             "arrived ahead of that reply (`message-reply`), or one recorded an order that is neither");
-    /* XHR §3.5.6's timeout: it fires for a send nothing answered in time, and an answer beats it. */
-    const char *xatime_why = NULL;
-    int xatime_tt = 1;
-    const int xat_t = param_undriven_count(js, "/api/xatimedout", "v", "timeout-loadend");
-    const int xat_e = param_undriven_count(js, "/api/xatimedout", "v", "error-loadend");
-    fold_row(&xatime_tt, &xatime_why, xat_t > 0 && xat_t + xat_e == param_undriven_count(js, "/api/xatimedout", "v", NULL),
-             "NOT REACHED or wrong: a declined asynchronous send with a 1 ms timeout did not end in `timeout` then "
-             "`loadend` in the arm still waiting on the zone, or an arm ended in neither that nor the failure "
-             "arm's `error` then `loadend`");
-    const char *xabeat_why = NULL;
-    int xabeat_tt = 1;
-    /* The answer can win; the deadline-first arm of the race is admitted. */
-    const int xab_l = param_undriven_count(js, "/api/xabeat", "v", "load-loadend");
-    const int xab_t = param_undriven_count(js, "/api/xabeat", "v", "timeout-loadend");
-    fold_row(&xabeat_tt, &xabeat_why, xab_l > 0 && xab_l + xab_t == param_undriven_count(js, "/api/xabeat", "v", NULL),
-             "NOT REACHED or wrong: no timeline ended a send with a long timeout in `load` then `loadend` when the "
-             "answer came first, or one ended in neither that nor the timeout arm's `timeout` then `loadend`");
-    /* An inserted script's response runs after every task queued before its fetch started. */
-    const char *xsrow_why = NULL;
-    int xsrow_tt = 1;
-    fold_row(&xsrow_tt, &xsrow_why, param_value_only_undriven(js, "/api/xsrow", "n", "200"),
-             "NOT REACHED or wrong: an inserted script ran before all 200 message tasks queued ahead of its fetch, "
-             "or never ran");
-    const Probe rows[] = {
-        { "script-after-tasks", xsrow_tt, "/chunk/xsrow.js", SESS_EXPLORE, xsrow_why },
-        { "xhr-timeout", xatime_tt, "/api/xatimedout", SESS_EXPLORE, xatime_why },
-        { "xhr-timeout-beaten", xabeat_tt, "/api/xabeat", SESS_EXPLORE, xabeat_why },
-        { "fetch-timer", xftimer_tt, "/api/xforder", SESS_EXPLORE, xftimer_why },
-        { "fetch-message", xfmsg_tt, "/api/xfmorder", SESS_EXPLORE, xfmsg_why },
-        { "xhr-timer", xatimer_tt, "/api/xaorder", SESS_EXPLORE, xatimer_why },
-        { "xhr-abort", xaabort_tt, "/api/xaaborted", SESS_EXPLORE, xaabort_why },
-        { "xhr-open", xaopen_tt, "/api/xareopened", SESS_EXPLORE, xaopen_why },
-        { "abort-cancel", apcancel_tt, "/api/apcancelled", SESS_EXPLORE, apcancel_why },
-        { "abort-after-answer", apabort_tt, "/api/apabort", SESS_EXPLORE, apabort_why },
-        { "abort", abortfire_tt, "/api/aborted", SESS_EXPLORE, abortfire_why },
-        { "deadline", deadline_tt, "/api/deadline", SESS_EXPLORE, deadline_why },
-        { "timeout-outlived", tsout_tt, "/api/tsout", SESS_EXPLORE, tsout_why },
-        { "timeout-fetch", tsfetch_tt, "/api/tsfetched", SESS_EXPLORE, tsfetch_why },
-        { "idl", idlcoerce_tt, "/api/idlcoerce", SESS_EXPLORE, idlcoerce_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `replypath` document (fixture/replypath.h). reply-path-point: the `fast` arm, answered at
-   once, and the `late` arm, answered only after its busy sibling ran, take their replies after the same number
-   of their own message tasks, and that number is above one, so the reply waited on each flow's own path. */
-TF_UNIT void probes_replypath(const char *js, Probe *tab, int *n) {
-    const char *rp_why = NULL;
-    int rp_tt = 1;
-    char fast[64], late[64];
-    const int nf = param_undriven_values(js, "/api/rpathnfast", "n", fast, sizeof fast);
-    const int nl = param_undriven_values(js, "/api/rpathnlate", "n", late, sizeof late);
-
-    fold_row(&rp_tt, &rp_why, g_tf_rp.held >= 1 && g_tf_rp.paid >= 1 && nf >= 1 && nl >= 1,
-             "NOT REACHED: the `late` arm's request was not held and paid, or an arm recorded no count");
-    fold_row(&rp_tt, &rp_why, !strchr(fast, ',') && !strchr(late, ',') && !strcmp(fast, late),
-             "the `fast` and `late` arms took their replies after different numbers of their own tasks (or one "
-             "arm recorded several), so where a reply lands depends on when the host paid it or what its "
-             "sibling ran");
-    fold_row(&rp_tt, &rp_why, atoi(fast) > 1,
-             "the reply landed after at most one task of its flow, so it did not wait for its due point on the "
-             "flow's path");
-    const Probe rows[] = {
-        { "reply-path-point", rp_tt, "/api/rpathnfast", SESS_EXPLORE, rp_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
 /* The rows of the `hashsinks` and `statesinks` documents. */
@@ -21112,45 +18458,23 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     } while (0)
 
     PROBES_DOC(probes_isolation_operands_sort);
-    PROBES_DOC(probes_messaging);
-    PROBES_DOC(probes_xdmulti);
     PROBES_DOC(probes_min);
-    PROBES_DOC(probes_navigation);
-    PROBES_DOC(probes_websocket);
-    PROBES_DOC(probes_keydomainwalk);
-    PROBES_DOC(probes_sale);
-    PROBES_DOC(probes_replyrecord);
     PROBES_DOC(probes_cutsource);
-    PROBES_DOC(probes_personrelay);
     PROBES_DOC(probes_refireact);
-    PROBES_DOC(probes_persontraverse);
     PROBES_DOC(probes_refireopen);
-    PROBES_DOC(probes_personresize);
-    PROBES_DOC(probes_personleave);
-    PROBES_DOC(probes_opdue);
-    PROBES_DOC(probes_svgres);
     PROBES_DOC(probes_mathrandom);
     PROBES_DOC(probes_cowkeyordersale);
     PROBES_DOC(probes_domundosale);
-    PROBES_DOC(probes_requestroute);
     PROBES_DOC(probes_refire);
     PROBES_DOC(probes_refiredrive);
-    PROBES_DOC(probes_refirereq);
-    PROBES_DOC(probes_refireclickmsg);
     PROBES_DOC(probes_refirexhr);
     PROBES_DOC(probes_refireframe);
-    PROBES_DOC(probes_strdomrest);
 #if !APICLIENT_DEV
     PROBES_DOC(probes_gapsite);
 #endif
     PROBES_DOC(probes_compilejoin);
     PROBES_DOC(probes_modpreload);
     PROBES_DOC(probes_layoutnest);
-    PROBES_DOC(probes_replytwice);
-    PROBES_DOC(probes_declinekey);
-    PROBES_DOC(probes_concacts);
-    PROBES_DOC(probes_abort);
-    PROBES_DOC(probes_replypath);
     PROBES_DOC(probes_hashsinks_statesinks);
     PROBES_DOC(probes_park_resume);
     PROBES_DOC(probes_popover);
