@@ -1717,6 +1717,9 @@ void engine_routed_census(long *delivered, long *refused, long *zero_delivery);
 /* Records refused at an inbound edge because their marks word is none engine_record_head writes: routed
    deliveries, performed operations and peer answers, a lifetime count per arrival (before any timeline). */
 long engine_peer_marks_refused(void);
+/* Records refused at the same edges, and world-gone notices, because a world vector they state is not one
+   world_serialize writes (world.h's world_vec_well_formed): a lifetime count per arrival. */
+long engine_peer_vectors_refused(void);
 
 /* The orphan surface's census, per session: `driven` counts drives seeded (a take succeeded and
  * engine_sibling_assemble put the drive on the frontier), never runs; whether a drive ran is answered by its

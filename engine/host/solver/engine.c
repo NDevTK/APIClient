@@ -2330,6 +2330,8 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec);
 /* Defined with engine_route, the first edge that reads a peer's marks; counts every record refused for them. */
 static int peer_marks_word_ok(const char *word, size_t len);
 static long g_peer_marks_refused;
+/* Records refused at an inbound edge because a world vector they state is not one world_serialize writes. */
+static long g_peer_vectors_refused;
 
 /* One string member `k` of the send record `q` (xml_http_request.c's xhr_request_op), owned. */
 static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
@@ -2518,13 +2520,19 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
     DCHECK((world != NULL) == (marks != NULL && *marks),
            "a cross-instance answer names its timeline without that timeline's marks, or the reverse — "
            "perform_answer_notify writes both on every answer");
+    /* A peer's world vector is input, refused before anything parses it when it is not one world_serialize
+       writes; the asker stays parked, as it would on a peer that never answered. */
+    if (source == ENGINE_ANSWER_PEER && !world_vec_well_formed(world)) {
+        g_peer_vectors_refused++;
+        return 0;
+    }
     /* Parsed only where the assert is compiled: world_parse interns the document names it reads, a side effect
        that may not sit in a DCHECK's condition, and release has no reader for the result. */
 #if APICLIENT_DEV
     if (world) {
         WorldId w;
         const WorldId *anc;
-        (void)world_parse(world, &w, &anc);
+        (void)world_parse(world, &w, &anc, NULL);
         /* The answering timeline belongs to a peer. A world of a document this agent holds is a routing loop
            that would deliver this instance's own state to a call site that asked another agent, and fork over a
            peer timeline that does not exist. Mirror of engine_perform's assert on the asking world. */
@@ -3222,14 +3230,16 @@ void engine_world_gone(JSContext *ctx, const char *world)
     DCHECK(world != NULL && *world,
            "a world-gone notice carried no name — world_parse would answer out of whatever this instance last "
            "parsed, and the segment released would be a live peer's timeline");
-    n_anc = world_parse(world, &w, &anc);
+    /* A death names one world: a vector with an ancestry is refused with any other malformed one, since an
+       ancestor is alive while any descendant is and releasing a chain would drop the segments a running sibling
+       arm's next arrival forks from. */
+    if (!world_vec_well_formed(world) || strchr(world, ',') != NULL) {
+        g_peer_vectors_refused++;
+        return;
+    }
+    n_anc = world_parse(world, &w, &anc, NULL);
     (void)anc;
-    /* A death names one world. An ancestor is alive while any descendant is, so releasing a chain would drop
-       the segments a running sibling arm's next arrival forks from, and the peer would silently materialize an
-       empty one. */
-    DCHECK(n_anc == 0,
-           "a world-gone notice carried an ancestry — a death names one world, and its ancestors live while any "
-           "descendant does");
+    DCHECK(n_anc == 0, "an accepted world-gone name parsed with an ancestry");
     DCHECK(!world_doc_hosted(w.doc),
            "a world-gone notice came back to the instance that minted the world — a local flow's world is the "
            "flow's own and this instance has never held a foreign segment for it, so the zone broadcast a "
@@ -3451,6 +3461,7 @@ static int peer_marks_word_ok(const char *word, size_t len)
 }
 
 long engine_peer_marks_refused(void) { return g_peer_marks_refused; }
+long engine_peer_vectors_refused(void) { return g_peer_vectors_refused; }
 
 /* The inbound half of the one-way line: a record the trusted zone routed to this instance because it holds the
  * named document. It is the exact text the sending instance emitted as a notice, plus the sender's origin, which
@@ -3520,6 +3531,12 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
             return;
         }
     }
+    /* The sending world's vector, refused the same way when it is not one world_serialize writes. */
+    if (!world_vec_well_formed(worlds)) {
+        g_peer_vectors_refused++;
+        free(dup);
+        return;
+    }
 
     /* Routed to the wrong instance is the trusted zone's bug, and delivering anyway would fire a message the
        page never received. Which of this agent's documents it names is not decided here: an instance is an
@@ -3532,7 +3549,8 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
     {
         WorldId w;
         const WorldId *anc;
-        int n_anc = world_parse(worlds, &w, &anc);
+        const int64_t *at;
+        int n_anc = world_parse(worlds, &w, &anc, &at);
         /* Against every document this agent holds, not its root: a message from a same-origin child is
            delivered in this heap and never reaches a transport. */
         DCHECK(!world_doc_hosted(w.doc), "a record was routed back to the instance whose flow sent it — a message to "
@@ -3544,8 +3562,13 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
            the case for a world that has only posted; that is asserted because it stops holding once this
            instance runs page code under a foreign world. The segment is materialized on its own line, outside
            the DCHECK, so release and dev builds create the same segments. */
-        CowDelta *seg = world_segment(ctx, w, anc, n_anc);
+        CowDelta *seg = world_segment(ctx, w, anc, at, n_anc);
         (void)seg;
+        /* Named residual. Not covered: a segment keyed by a world holds every write that world made here, at any
+           point, while a descendant branched at coordinate P (world.h's WORLD_AT_NONE) inherits only those at or
+           before P. Next diff builds: a segment that is built is frozen at each coordinate a descendant left it
+           at, and world_segment forks the ancestor's frozen part at that coordinate. Absence shows as: a past-due
+           arm's delivery reading a peer's state that the timeline it branched from wrote after its branch. */
         DCHECK(cow_delta_empty(seg),
                "the sending world has written in this instance, so the delivery's world is a join of two deltas over "
                "one baseline, which the linear delta chain cannot express. Build the join: merge the two entry lists "
@@ -4060,6 +4083,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     char *dup, *doc, *worlds, *tail, *vec;
     WorldId w;
     const WorldId *anc;
+    const int64_t *at;
     uint32_t doc_id;
     int n_anc;
     /* Which arm this delivery leaves through, held because the line that decides it is not the one that
@@ -4196,12 +4220,12 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     rctx = doc_realm(doc_id);
     /* The sending document is the head of the world vector: a world is minted by a flow of exactly one
        document, so a second field for it could disagree. */
-    n_anc = world_parse(worlds, &w, &anc);
+    n_anc = world_parse(worlds, &w, &anc, &at);
     /* The other half of this delivery's world, asked again where it is consumed: other flows have run since
        engine_route asked, and the answer is a property of the run. Only f's timeline is installed, so an empty
        sender segment is what makes that the whole conjunction. Looked up on its own line so release and dev
        builds materialize the same segments. */
-    seg = world_segment(ctx, w, anc, n_anc);
+    seg = world_segment(ctx, w, anc, at, n_anc);
     (void)seg;
     DCHECK(cow_delta_empty(seg),
            "a delivery ran in the receiving flow's timeline alone while the sending world holds writes in this "
@@ -4763,7 +4787,7 @@ char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
             const WorldId *anc;
             WorldId w;
 
-            world_parse(c, &w, &anc);
+            world_parse(c, &w, &anc, NULL);
             (void)anc;
             if (!strcmp(world_doc_name(w.doc), doc_name)) {
                 if (best == NULL) {
@@ -4848,6 +4872,14 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
         remote_op_free(op);
         return;
     }
+    /* The asking world's vector and the addressee (a world of this instance as the peer names it), refused the same
+       way when either is not one world_serialize writes. */
+    if (!world_vec_well_formed(remote_op_worlds(op)) ||
+        (strcmp(remote_op_addressee(op), ENGINE_ADDRESSEE_NONE) != 0 && !world_vec_well_formed(remote_op_addressee(op)))) {
+        g_peer_vectors_refused++;
+        remote_op_free(op);
+        return;
+    }
     /* Routed to the wrong instance is the trusted zone's bug, and answering would return this document's frame
        count as the other's. Which of this agent's documents it names is the operation's business: the realm is
        selected where the program is queued (flow_perform), with the answering flow switched in, after other
@@ -4858,7 +4890,8 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
     {
         WorldId w;
         const WorldId *anc;
-        int n_anc = world_parse(remote_op_worlds(op), &w, &anc);
+        const int64_t *at;
+        int n_anc = world_parse(remote_op_worlds(op), &w, &anc, &at);
         /* The asking world belongs to a peer, checked against every document this agent holds: an agent is an
            origin-keyed cluster, so an operation on a same-origin child's object is performed in this heap at its
            call site and never reaches a transport. */
@@ -4868,7 +4901,7 @@ void engine_perform(JSContext *ctx, const char *token, const char *record, int64
         /* The asking world's segment here, materialized on its own line for engine_route's reason. Its
            conjunction with the answering flow's timeline is the join engine_route names, the identity while the
            segment is empty. */
-        CowDelta *seg = world_segment(ctx, w, anc, n_anc);
+        CowDelta *seg = world_segment(ctx, w, anc, at, n_anc);
         (void)seg;
         DCHECK(cow_delta_empty(seg),
                "the asking world has written in this instance, so the operation must run in a join of the answering "
@@ -11741,6 +11774,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
     RemoteOp *op;
     WorldId w;
     const WorldId *anc;
+    const int64_t *at;
     int n_anc;
     CowDelta *seg;
     uint32_t doc;
@@ -11776,9 +11810,9 @@ static void flow_perform(JSContext *ctx, Flow *f)
     }
     op = remote_op_parse(record);
     doc = world_doc_intern(remote_op_doc(op));
-    n_anc = world_parse(remote_op_worlds(op), &w, &anc);
+    n_anc = world_parse(remote_op_worlds(op), &w, &anc, &at);
     /* Asked again when it runs, for flow_deliver's reason: other flows have run since the record arrived. */
-    seg = world_segment(ctx, w, anc, n_anc);
+    seg = world_segment(ctx, w, anc, at, n_anc);
     (void)seg;
     DCHECK(cow_delta_empty(seg),
            "a cross-agent operation ran in the answering flow's timeline alone while the asking world holds "

@@ -249,26 +249,16 @@ WorldId world_mint_parked(WorldId parent);
 /* Whether `w`, minted here in this session, was minted by world_mint_parked. */
 bool world_is_parked(WorldId w);
 
-/* THE WIRE FORM OF A WORLD AND ITS ANCESTRY — `doc:session:serial,anc:session:serial,...`, nearest ancestor
-   first. The GENERATION is in every field because it is part of the name, not a header: a peer keys its
-   segment on the head of a vector it received, and a head short of its generation is the name of a session
-   that may have ended. Every
-   request or notice that crosses to another instance carries this, and it is ONE function because two
-   spellings of it would be two peers materializing different segments for the same flow. Writes at most `cap`
-   bytes including the NUL and returns the length written; a truncation is a corrupted vector, so it crashes
-   rather than sending a prefix.
-   THE ANCESTRY WALK IS NOT EXPORTED, and that is what makes the sentence above enforceable rather than
-   advisory. It was, and `core/html/html_iframe.c` used it to write the vector a second way — head by hand,
-   then its own loop — which had both failure modes this function's CHECK exists for: a `size_t` underflow past
-   the end of the record's buffer, and a silently TRUNCATED chain that makes the peer fork a more distant
-   ancestor and lose every write in between. With the walk internal there is no second way to spell it.
-   ONLY ANCESTORS THAT HAVE THEMSELVES CROSSED ARE NAMED. A peer keys a segment on the HEAD of a vector it
-   received, so a world that has never been a head is one no peer can be holding and naming it puts a field in
-   the record that every reader scans past. That is not a size optimisation: a fork retires the fork point, so a
-   flow's world changes at every branch it takes, and the unfiltered chain would grow with the number of
-   branches rather than with the fork depth — past this record's buffer on any page whose boot flow forks
-   freely. Filtered, the chain is the flow's cross-instance HISTORY, which is the only part of it a peer can act
-   on. */
+/* The wire form of a world: `doc:session:serial,anc:session:serial@at,...`, nearest ancestor first. Every field
+   carries the generation, since it is part of the name. Each ancestor carries the coordinate at which the chain left
+   it (WORLD_AT_NONE's comment). The head carries none, so a reader of the head alone (the host's notice.rs
+   world_document) reads one grammar. Every record that crosses to another instance carries this, and one function
+   writes it so that no two peers materialize different segments for one flow. Writes at most `cap` bytes including
+   the NUL and returns the length; a truncation is a corrupted vector, so it crashes rather than sending a prefix.
+   The ancestry walk is not exported, so there is no second spelling (core/html/html_iframe.c once had one, which
+   underflowed and truncated). Only ancestors that have themselves crossed as a head are named: a peer keys a
+   segment on a head it received, and since a fork retires its point, the unfiltered chain would grow with the
+   branches taken rather than with the flow's cross-instance history. */
 int world_serialize(WorldId w, char *dst, size_t cap);
 
 /* JUST THE HEAD OF THAT NAME — `doc:session:serial`, ONE field, no ancestry — for a reader that has to say
@@ -307,8 +297,13 @@ char *world_name(WorldId w);
    a bound on how many times a sending flow may have branched, which is a page-shaped number and not a design
    one, and the version of this that took one CRASHED on a vector that outran it. Every caller reads it into
    world_segment on the line after the parse, which is what makes the borrow window a statement rather than a
-   hope. */
-int world_parse(const char *s, WorldId *out, const WorldId **ancestry);
+   hope. `*at`, when `at` is not NULL, gets each ancestor's coordinate, borrowed the same way. */
+int world_parse(const char *s, WorldId *out, const WorldId **ancestry, const int64_t **at);
+/* Whether `s` is a vector in world_serialize's grammar: one document and session in every field, a nonzero serial,
+   and on each ancestor a coordinate, falling from near to far. The test a peer's vector passes at the edge it
+   arrives at, which refuses the record otherwise; every other reader takes text this instance accepted or wrote,
+   so world_parse asserts what this checks. It interns nothing. */
+bool world_vec_well_formed(const char *s);
 
 /* HOW TWO SENDING TIMELINES ARE RELATED, decided from the two wire vectors alone — the question a RECEIVER of
  * cross-instance work has to answer about every pair that reaches one of its timelines, and the reason it
@@ -385,9 +380,10 @@ WorldRel world_vec_relate_held(const char *vec, WorldId w);
 char *world_vec_fork_point(const char *vec);
 
 /* THIS INSTANCE'S SEGMENT for a world minted ELSEWHERE, materialized on first use by forking the nearest
-   ancestor present in `ancestry` (nearest first, as world_ancestry writes it), or empty if none is. Borrowed:
-   the registry owns it until world_release. */
-CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, int n_anc);
+   ancestor present in `ancestry` (nearest first, as world_ancestry writes it), or empty if none is. `at` holds
+   each ancestor's coordinate, kept in the vector the segment is parked under. Borrowed: the registry owns it until
+   world_release. */
+CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, const int64_t *at, int n_anc);
 /* Each foreign segment's chain marked as one a switch-in may apply (cow.h's cow_chain_mark_resident): the dev
    oracle of the pin each segment holds while the table holds it, since a delivery switches a segment in. */
 #if APICLIENT_DEV

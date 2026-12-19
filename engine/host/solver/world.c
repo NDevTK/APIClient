@@ -303,11 +303,15 @@ static int             g_segs_n, g_segs_cap;
    array had room for. They grow and are freed with the registry. */
 static WorldId *g_anc;      static int g_anc_n, g_anc_cap;
 static WorldId *g_parsed;   static int g_parsed_cap;
+/* Each ancestor's coordinate (world.h's WORLD_AT_NONE), parallel to the two buffers above and grown with them. */
+static int64_t *g_anc_at;   static int g_anc_at_cap;
+static int64_t *g_parsed_at; static int g_parsed_at_cap;
 /* AND A PAIR MORE FOR THE ONE QUESTION THAT IS ABOUT TWO VECTORS AT ONCE (world_vec_relate). The published
    parse borrows g_parsed to its caller until the next call, so answering a relation out of it would have handed
    the comparison ONE ancestry twice — the second parse moving the buffer the first result names. Two buffers,
    no capacity, freed with the registry like every other one here. */
 static WorldId *g_rel_a, *g_rel_b;   static int g_rel_a_cap, g_rel_b_cap;
+static int64_t *g_rel_a_at, *g_rel_b_at; static int g_rel_a_at_cap, g_rel_b_at_cap;
 /* AND THE OUTBOUND HALF OF A DEATH. A collapse can free a whole chain at once and a park
    frees every world a session ever sent, so the count is the session's history and not a number a caller can
    state — the same reason neither buffer above takes a capacity. Each entry is owned here and freed at the
@@ -389,6 +393,8 @@ void world_registry_free(JSContext *ctx)
        buffers are for. */
     free(g_anc);    g_anc = NULL;    g_anc_n = g_anc_cap = 0;
     free(g_parsed); g_parsed = NULL; g_parsed_cap = 0;
+    free(g_anc_at); g_anc_at = NULL; g_anc_at_cap = 0;
+    free(g_parsed_at); g_parsed_at = NULL; g_parsed_at_cap = 0;
     /* …AND THE RELATION'S PAIR, by the same sentence. They are a THIRD and FOURTH buffer rather than a second
        use of g_parsed because the question they answer is about two vectors at once — world_vec_relate parses
        into both in adjacent statements and then reads the FIRST answer, so one buffer would have the second
@@ -396,6 +402,8 @@ void world_registry_free(JSContext *ctx)
        instance's comparison" went with the one above, for the two reasons given there. */
     free(g_rel_a);  g_rel_a = NULL;  g_rel_a_cap = 0;
     free(g_rel_b);  g_rel_b = NULL;  g_rel_b_cap = 0;
+    free(g_rel_a_at); g_rel_a_at = NULL; g_rel_a_at_cap = 0;
+    free(g_rel_b_at); g_rel_b_at = NULL; g_rel_b_at_cap = 0;
     world_gone_reset();
     free(g_gone);   g_gone = NULL;   g_gone_cap = 0;
     for (i = 0; i < (int)g_docs_n; i++) free(g_docs[i].name);
@@ -566,6 +574,18 @@ int64_t world_branch_at(WorldId w)
     return MINTED_AT(w.serial - 1).branch_at;
 }
 
+static int64_t *world_at_room(int64_t **buf, int *cap, int n)
+{
+    if (n == *cap) {
+        int c = *cap ? *cap * 2 : 16;
+        int64_t *g = realloc(*buf, (size_t)c * sizeof *g);
+        CHECK(g != NULL, "world registry: OOM growing a world vector's coordinates");
+        *buf = g;
+        *cap = c;
+    }
+    return *buf;
+}
+
 static WorldId *world_buf_room(WorldId **buf, int *cap, int n)
 {
     if (n == *cap) {
@@ -594,8 +614,10 @@ static WorldId *world_buf_room(WorldId **buf, int *cap, int n)
  *     receiving writes after the peer forked it, and whether those writes reached the other arm would depend on
  *     the order the two arms happened to arrive: two timelines wearing one name, which is exactly what this
  *     registry exists to prevent. */
-static int world_ancestry(WorldId w, WorldId **out)
+static int world_ancestry(WorldId w, WorldId **out, int64_t **at)
 {
+    WorldId child;
+
     DCHECK(w.doc == g_doc, "the ancestry of a world minted in another document was asked for here — only the "
                            "minting instance holds its fork edges, so the request must carry it");
     DCHECK(w.session == g_session,
@@ -622,8 +644,10 @@ static int world_ancestry(WorldId w, WorldId **out)
     MINTED_AT(w.serial - 1).sent = true;
     g_anc_n = 0;
     /* NEAREST FIRST, which is the order world_segment's scan depends on: the parent, then the grandparent, so
-       a peer holding both forks the parent and keeps its writes. */
-    for (w = MINTED_AT(w.serial - 1).parent; !world_is_none(w); w = MINTED_AT(w.serial - 1).parent) {
+       a peer holding both forks the parent and keeps its writes. `child` is the world below `w` on the chain,
+       whose branch coordinate is the point the chain left `w` at. */
+    for (child = w, w = MINTED_AT(w.serial - 1).parent; !world_is_none(w);
+         child = w, w = MINTED_AT(w.serial - 1).parent) {
         DCHECK(w.doc == g_doc && w.serial <= g_minted_n, "a fork edge names a world outside this document's "
                                                          "minted table — the chain is corrupt");
         DCHECK(MINTED_AT(w.serial - 1).forked,
@@ -641,14 +665,25 @@ static int world_ancestry(WorldId w, WorldId **out)
            that every reader scans past. Dropping it loses nothing: world_segment keys its table on the HEAD of
            a vector it received, and a head is a world this instance called `sent`. */
         if (!MINTED_AT(w.serial - 1).sent) continue;
+        /* A named ancestor is a branch point, so its edge has a coordinate: a resumed member's edge to its parked
+           world has none, and a parked world is never sent in this session (world_mint_resumed). Coordinates
+           only fall from near to far, as the mint asserts them climb. */
+        DCHECKF(MINTED_AT(child.serial - 1).branch_at != WORLD_AT_NONE &&
+                    (g_anc_n == 0 || MINTED_AT(child.serial - 1).branch_at <= g_anc_at[g_anc_n - 1]),
+                "an ancestor named on the wire was left at coordinate %lld, after the nearer one's %lld — a sent "
+                "ancestor is a branch point, and a chain's coordinates climb toward its head",
+                (long long)MINTED_AT(child.serial - 1).branch_at, (long long)(g_anc_n ? g_anc_at[g_anc_n - 1] : -1));
         /* THE ROOM AND THE STORE ARE TWO STATEMENTS, because `room(&b,&c,n)[n++] = w` leaves the read of `n`
            inside the call unsequenced against the increment beside it. */
         {
             WorldId *buf = world_buf_room(&g_anc, &g_anc_cap, g_anc_n);
-            buf[g_anc_n++] = w;
+            int64_t *ats = world_at_room(&g_anc_at, &g_anc_at_cap, g_anc_n);
+            buf[g_anc_n] = w;
+            ats[g_anc_n++] = MINTED_AT(child.serial - 1).branch_at;
         }
     }
     *out = g_anc;
+    *at = g_anc_at;
     return g_anc_n;
 }
 
@@ -671,19 +706,28 @@ static int world_name_write(WorldId w, char *dst, size_t cap)
    spellings of the join would be two grammars — the defect world_parse's own comment names from the other
    side. The walk stays inside world_serialize, which is what keeps world.h's "the ancestry walk is not
    exported" true. */
-static int world_vector_write(WorldId w, const WorldId *anc, int n_anc, char *dst, size_t cap)
+static int world_vector_write(WorldId w, const WorldId *anc, const int64_t *at, int n_anc, char *dst, size_t cap)
 {
     int k, n;
 
     DCHECK(dst != NULL && cap > 0, "a world was serialized into no buffer");
-    DCHECK(n_anc == 0 || anc != NULL, "a world vector was written with an ancestor count and no ancestors");
+    DCHECK(n_anc == 0 || (anc != NULL && at != NULL),
+           "a world vector was written with an ancestor count and no ancestors or no coordinates");
     n = world_name_write(w, dst, cap);
     for (k = 0; k < n_anc; k++) {
+        int m;
+
         CHECK((size_t)n + 1 < cap,
               "the world vector did not fit its buffer — a truncated vector makes the peer fork a more distant "
               "ancestor and silently lose the nearer writes");
         dst[n++] = ',';
         n += world_name_write(anc[k], dst + n, cap - (size_t)n);
+        DCHECKF(at[k] >= 0, "an ancestor was written with coordinate %lld — every named edge is a branch",
+                (long long)at[k]);
+        m = snprintf(dst + n, cap - (size_t)n, "@%lld", (long long)at[k]);
+        CHECK(m > 0 && (size_t)m < cap - (size_t)n,
+              "the world vector did not fit its buffer — a truncated coordinate names a different history point");
+        n += m;
     }
     return n;
 }
@@ -691,19 +735,19 @@ static int world_vector_write(WorldId w, const WorldId *anc, int n_anc, char *ds
 /* …AND THE SAME VECTOR INTO A BUFFER THIS FILE OWNS, sized from the NAMES rather than from a constant, for
    world_gone_push's reason: a document name nests one component per navigable depth, so any constant here is a
    cap on the frame tree. The rest of a field is two colons, two full-width uint32 decimals, the separating
-   comma and the NUL. */
-static char *world_vector_alloc(WorldId w, const WorldId *anc, int n_anc)
+   comma and the NUL, and an ancestor's `@` with a full-width int64 decimal. */
+static char *world_vector_alloc(WorldId w, const WorldId *anc, const int64_t *at, int n_anc)
 {
     size_t cap = strlen(world_doc_name(w.doc)) + 23;
     int i;
     char *s;
 
-    for (i = 0; i < n_anc; i++) cap += strlen(world_doc_name(anc[i].doc)) + 24;
+    for (i = 0; i < n_anc; i++) cap += strlen(world_doc_name(anc[i].doc)) + 24 + 20;
     s = reclaim_malloc(cap);
     CHECK(s != NULL, "world registry: OOM naming a foreign segment — a segment whose NAME is lost cannot cross "
                      "the cold tier, so the instance holding it can never park and the peer flow's state in "
                      "this document is stranded here for the rest of the process");
-    world_vector_write(w, anc, n_anc, s, cap);
+    world_vector_write(w, anc, at, n_anc, s, cap);
     return s;
 }
 
@@ -711,9 +755,10 @@ static char *world_vector_alloc(WorldId w, const WorldId *anc, int n_anc)
 int world_serialize(WorldId w, char *dst, size_t cap)
 {
     WorldId *anc;
-    int n_anc = world_ancestry(w, &anc);
+    int64_t *at;
+    int n_anc = world_ancestry(w, &anc, &at);
 
-    return world_vector_write(w, anc, n_anc, dst, cap);
+    return world_vector_write(w, anc, at, n_anc, dst, cap);
 }
 
 /* See world.h. THE ANCESTRY WALK IS NOT REACHED AND THAT IS THE ENTIRE ENTRY: `world_ancestry` is where a
@@ -747,7 +792,10 @@ char *world_name(WorldId w)
    and exactly wrong for a question ABOUT TWO VECTORS: the relation below has to hold both ancestries at once,
    and a second call to the published entry point would have handed it one ancestry twice. Splitting the walk
    out is what keeps that from becoming a second parser — the failure world_parse's own comment names. */
-static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *cap_p, const WorldId **ancestry)
+/* `at` is the parse's coordinate buffer: `*at->buf` grows with the ancestry and `*at->out` publishes it. */
+typedef struct { int64_t **buf; int *cap; const int64_t **out; } WorldAtBuf;
+static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *cap_p, const WorldId **ancestry,
+                            WorldAtBuf at)
 {
     char *dup, *q;
     int n_anc = 0;
@@ -759,8 +807,14 @@ static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *c
     CHECK(dup != NULL, "world: OOM parsing a world vector");
     q = dup;
     while (q && *q) {
-        char *comma = strchr(q, ','), *colon, *gen;
+        char *comma = strchr(q, ','), *colon, *gen, *mark = NULL;
         if (comma) *comma = 0;
+        /* An ancestor field ends in `@<coordinate>`; the head does not (world_vec_well_formed accepted it). */
+        if (!world_is_none(*out)) {
+            mark = strrchr(q, '@');
+            DCHECK(mark != NULL, "an accepted world vector's ancestor field carried no coordinate");
+            if (mark) *mark = 0;
+        }
         /* THE LAST TWO colons: a document name is minted as "<parent>.<k>" and a host may name the root
            anything, so only the serial's and the generation's separators are known to be final. */
         colon = strrchr(q, ':');
@@ -790,7 +844,9 @@ static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *c
                 *out = id;
             } else {
                 WorldId *buf = world_buf_room(buf_p, cap_p, n_anc);
-                buf[n_anc++] = id;
+                int64_t *ats = world_at_room(at.buf, at.cap, n_anc);
+                buf[n_anc] = id;
+                ats[n_anc++] = mark ? strtoll(mark + 1, NULL, 10) : WORLD_AT_NONE;
             }
         }
         q = comma ? comma + 1 : NULL;
@@ -799,6 +855,7 @@ static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *c
     /* PUBLISHED AFTER THE WALK, because the buffer MOVES: every push may realloc, so a pointer handed out
        before the last field names freed memory. */
     *ancestry = *buf_p;
+    *at.out = *at.buf;
     /* A VECTOR THAT NAMES NO WORLD IS TRUE IN NO TIMELINE — asserted where the name arrives rather than where
        the answer is used, because by then it is indistinguishable from whatever was last installed. */
     DCHECK(!world_is_none(*out), "a world vector named no world — its segment would come from whatever this "
@@ -816,9 +873,70 @@ static int world_parse_into(const char *s, WorldId *out, WorldId **buf_p, int *c
 }
 
 /* See world.h. The registry's own buffer, borrowed by every caller until the next call. */
-int world_parse(const char *s, WorldId *out, const WorldId **ancestry)
+int world_parse(const char *s, WorldId *out, const WorldId **ancestry, const int64_t **at)
 {
-    return world_parse_into(s, out, &g_parsed, &g_parsed_cap, ancestry);
+    const int64_t *ignored;
+
+    return world_parse_into(s, out, &g_parsed, &g_parsed_cap, ancestry,
+                            (WorldAtBuf){ &g_parsed_at, &g_parsed_at_cap, at ? at : &ignored });
+}
+
+/* Whether `q[0..n)` is a nonempty decimal of at most `max_digits` digits whose value is at most `max`. */
+static bool vec_decimal(const char *q, size_t n, size_t max_digits, unsigned long long max)
+{
+    unsigned long long v = 0;
+
+    if (n == 0 || n > max_digits) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (q[i] < '0' || q[i] > '9') return false;
+        v = v * 10 + (unsigned long long)(q[i] - '0');
+    }
+    return v <= max;
+}
+
+/* See world.h. A field is `<doc>:<session>:<serial>`, read from its last two colons as world_parse_into reads it;
+   an ancestor's adds `@<coordinate>`, read from its last `@`. */
+bool world_vec_well_formed(const char *s)
+{
+    const char *q = s, *head_scope = NULL;
+    size_t head_scope_n = 0;
+    long long prev_at = -1;
+    bool head = true;
+
+    if (s == NULL || *s == 0) return false;
+    for (;;) {
+        const char *end = strchr(q, ',');
+        size_t n = end ? (size_t)(end - q) : strlen(q), name_n = n;
+        const char *colon = NULL, *gen = NULL;
+
+        if (!head) {
+            const char *mark = NULL;
+            unsigned long long at = 0;
+
+            for (size_t i = 0; i < n; i++) if (q[i] == '@') mark = q + i;
+            if (mark == NULL || !vec_decimal(mark + 1, n - (size_t)(mark + 1 - q), 19, INT64_MAX)) return false;
+            for (const char *d = mark + 1; d < q + n; d++) at = at * 10 + (unsigned long long)(*d - '0');
+            /* Nearest first, so the coordinates fall toward the root. */
+            if (prev_at >= 0 && (long long)at > prev_at) return false;
+            prev_at = (long long)at;
+            name_n = (size_t)(mark - q);
+        }
+        for (size_t i = 0; i < name_n; i++) if (q[i] == ':') { gen = colon; colon = q + i; }
+        if (colon == NULL || gen == NULL || gen == q) return false;
+        if (!vec_decimal(gen + 1, (size_t)(colon - gen - 1), 10, UINT32_MAX)) return false;
+        if (!vec_decimal(colon + 1, name_n - (size_t)(colon + 1 - q), 10, UINT32_MAX)) return false;
+        if (strtoul(colon + 1, NULL, 10) == 0) return false;
+        /* One document and one session for every field: a chain is one minting instance's edges. */
+        if (head) {
+            head_scope = q;
+            head_scope_n = (size_t)(colon - q);
+        } else if ((size_t)(colon - q) != head_scope_n || memcmp(q, head_scope, head_scope_n) != 0) {
+            return false;
+        }
+        head = false;
+        if (end == NULL) return true;
+        q = end + 1;
+    }
 }
 
 /* IS `needle` ONE OF `anc`? The ancestry is a chain of names and this is the only test taken over it, written
@@ -906,14 +1024,18 @@ uint32_t world_chain(WorldId w, const uint32_t **serials)
 WorldRel world_vec_relate(const char *a, const char *b)
 {
     const WorldId *anc_a, *anc_b;
+    const int64_t *at_a, *at_b;
     WorldId wa, wb;
     int na, nb;
 
     DCHECK(a != NULL && *a && b != NULL && *b,
            "two sending timelines were compared and one of them named no world — the answer would decide "
            "which messages a receiving timeline may hold out of a vector nobody wrote");
-    na = world_parse_into(a, &wa, &g_rel_a, &g_rel_a_cap, &anc_a);
-    nb = world_parse_into(b, &wb, &g_rel_b, &g_rel_b_cap, &anc_b);
+    na = world_parse_into(a, &wa, &g_rel_a, &g_rel_a_cap, &anc_a,
+                          (WorldAtBuf){ &g_rel_a_at, &g_rel_a_at_cap, &at_a });
+    nb = world_parse_into(b, &wb, &g_rel_b, &g_rel_b_cap, &anc_b,
+                          (WorldAtBuf){ &g_rel_b_at, &g_rel_b_at_cap, &at_b });
+    (void)at_a; (void)at_b;
     /* TWO FORESTS, ASKED FIRST, because everything below it is a statement about ONE. `mint` stamps `g_doc`
        and `g_session` on every world an instance makes, so a pair that disagrees about either was never one
        tree and neither of them is the other's arm. */
@@ -959,8 +1081,12 @@ WorldRel world_vec_relate_held(const char *vec, WorldId w)
        stamps `g_doc` and `g_session` on every world an instance makes, so a head that disagrees about either
        was never one tree with this one — a different agent's timeline, or a generation of this document that
        a park ended. Neither is a contradiction and neither may refuse anything. */
-    world_parse_into(vec, &a, &g_rel_a, &g_rel_a_cap, &anc);
-    (void)anc;
+    {
+        const int64_t *at;
+
+        world_parse_into(vec, &a, &g_rel_a, &g_rel_a_cap, &anc, (WorldAtBuf){ &g_rel_a_at, &g_rel_a_at_cap, &at });
+        (void)anc; (void)at;
+    }
     if (a.doc != w.doc || a.session != w.session) return WORLD_REL_INDEPENDENT;
     /* AND A HEAD THAT CLAIMS THIS DOCUMENT AND THIS GENERATION IS INDEXED, so it is bounded HERE and with a
        CHECK. The text came off a record another instance wrote, and the release build has no DCHECK to catch
@@ -993,7 +1119,12 @@ char *world_vec_fork_point(const char *vec)
     int n;
 
     DCHECK(vec != NULL && *vec, "the fork point of a world vector was asked for with no vector");
-    n = world_parse_into(vec, &w, &g_rel_a, &g_rel_a_cap, &anc);
+    {
+        const int64_t *at;
+
+        n = world_parse_into(vec, &w, &g_rel_a, &g_rel_a_cap, &anc, (WorldAtBuf){ &g_rel_a_at, &g_rel_a_at_cap, &at });
+        (void)at;
+    }
     if (n == 0) return NULL;
     /* SIZED FROM THE VECTOR, which is always enough and needs no arithmetic about name components: the field
        this writes is one of the fields that vector is made of. */
@@ -1053,7 +1184,7 @@ void world_segments_mark_resident(void) {
 }
 #endif
 
-CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, int n_anc)
+CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, const int64_t *at, int n_anc)
 {
     ForeignSegment *s = find_segment(w);
     CowDelta *d;
@@ -1134,7 +1265,7 @@ CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, int 
        materialized from is the operation that produced it, and world_segment is a pure function of it — so
        keeping it is keeping the recipe (world.h). Re-deriving it at the park is not available: the ancestry
        belongs to the MINTING instance's fork edges and this one holds none of them. */
-    g_segs[g_segs_n].vector = world_vector_alloc(w, ancestry, n_anc);
+    g_segs[g_segs_n].vector = world_vector_alloc(w, ancestry, at, n_anc);
     g_segs_n++;
     g_seg_made++;
     return d;

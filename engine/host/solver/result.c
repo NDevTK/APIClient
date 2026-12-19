@@ -2533,6 +2533,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_routedZeroDelivery\":%ld,"
                              /* Arrivals refused for their peer marks word, before any timeline (engine.h). */
                              "\"_peerMarksRefused\":%ld,"
+                             /* …and for a world vector none world_serialize writes, world-gone notices included. */
+                             "\"_peerVectorsRefused\":%ld,"
                              "\"_routedTasksFired\":%ld,\"_routedTasksTargetOrigin\":%ld,"
                              "\"_routedTasksTargetGone\":%ld,\"_routedTasksThrew\":%ld,"
                              "\"_routedTasksRetracted\":%ld,"
@@ -2647,6 +2649,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
                      engine_jobs_queued(), engine_jobs_run(), engine_units_done(), held, made, segf,
                      routedDelivered, routedRefused, routedZeroDelivery, engine_peer_marks_refused(),
+                     engine_peer_vectors_refused(),
                      routedEnds[ROUTED_TASK_FIRED], routedEnds[ROUTED_TASK_TARGET_ORIGIN],
                      routedEnds[ROUTED_TASK_TARGET_GONE], routedEnds[ROUTED_TASK_THREW],
                      routedEnds[ROUTED_TASK_RETRACTED],

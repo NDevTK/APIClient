@@ -1412,7 +1412,7 @@ void document_lifecycle_peer_reported(JSContext *ctx, int op, const char *asker_
     int after = -1;
 
     DCHECK(op >= 0 && op < LC_OP_N, "a peer's subtree report names an operation this file does not");
-    (void)world_parse(asker_world, &w, &anc);
+    (void)world_parse(asker_world, &w, &anc, NULL);
     /* Refused unless the reporting document is the active document of a peer's navigable nested in this document's
        navigable, with this operation asked of it: the record is another instance's text. */
     kid = window_proxy_remote_child(ctx, w.doc);

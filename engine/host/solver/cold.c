@@ -6246,11 +6246,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                peers' segments and no flows of its own has nothing to resume. */
             WorldId w;
             const WorldId *anc;
+            const int64_t *at;
             int n_anc;
             char *vec = park_unhex(q, end);
 
-            n_anc = world_parse(vec, &w, &anc);
-            world_segment(ctx, w, anc, n_anc);
+            n_anc = world_parse(vec, &w, &anc, &at);
+            world_segment(ctx, w, anc, at, n_anc);
             free(vec);
             c->worlds++;
         } else if (kind == 's') {

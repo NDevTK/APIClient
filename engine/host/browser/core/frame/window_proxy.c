@@ -607,7 +607,7 @@ static void proxy_unname_creator(JSContext *ctx, void *rec, void *field, JSValue
                   strspn(serial + 1, "0123456789") == strlen(serial + 1) && strtoul(serial + 1, NULL, 10) != 0 &&
                   strspn(s + gen, "0123456789") == (size_t)(serial - (s + gen)),
               "window proxy: a cross-session record's creator is not a world's head");
-        CHECK(world_parse(s, &w, &anc) == 0 && !world_is_none(w),
+        CHECK(world_parse(s, &w, &anc, NULL) == 0 && !world_is_none(w),
               "window proxy: a cross-session record's creator names a world with an ancestry");
         JS_FreeCString(ctx, s);
     }
