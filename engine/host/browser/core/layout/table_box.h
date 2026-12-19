@@ -188,4 +188,9 @@ size_t table_box_captions(TableRef table, lxb_dom_element_t ***out);
    true at once off a resting drive. */
 bool table_box_ask(TableRef table);
 
+/* `table_box_table_of(internal)` asked, then `table_box_ask` of the table it answers: every sequence the climb
+   from `internal` reads (each box parent's, through box_tree_children_style_ask) and the table's generation.
+   True with `*out` set once all are answered; false ("not yet") at the first that parked. */
+bool table_box_table_of_ask(lxb_dom_element_t *internal, TableRef *out);
+
 #endif

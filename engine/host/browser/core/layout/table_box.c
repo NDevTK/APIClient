@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"   /* cssom_style_ask, the climb's first read */
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
@@ -679,6 +680,27 @@ bool table_box_ask(TableRef table)
     for (m = table_ref_first_child(table); box_tree_child_exists(m); m = table_ref_next_sibling(table, m))
         if (!tb_member_ask(m)) return false;
     return true;
+}
+
+bool table_box_table_of_ask(lxb_dom_element_t *internal, TableRef *out)
+{
+    lxb_dom_element_t *cur = internal, *p;
+
+    DCHECK(internal != NULL && out != NULL, "CSS 2.1 §17.2's table box was asked of no element or nowhere");
+    if (!cssom_style_ask(internal)) return false;
+    /* The climb `table_box_table_of` takes, each box parent's sequence asked before its kind is read there. */
+    for (;;) {
+        TableBoxKind k;
+
+        p = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(cur)));
+        if (p == NULL) break;
+        if (!box_tree_children_style_ask(p)) return false;
+        k = table_box_kind(css_computed_display(p));
+        if (table_box_kind_generates_table_box(k) || !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL) break;
+        cur = p;
+    }
+    *out = table_box_table_of(internal);
+    return table_box_ask(*out);
 }
 
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)

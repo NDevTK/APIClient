@@ -2264,10 +2264,14 @@ bool used_value_width_ask(lxb_dom_element_t *el)
     case UV_BOX_ABS:
         /* An `auto` width is §10.3.7's solve's (`uv_pass_size`); a declared one is read without it. */
         return !uv_len_is_auto(width) || used_value_abs_solve_ask(el, false);
-    case UV_BOX_TABLE:
+    case UV_BOX_TABLE: {
         /* A table-internal box's width is the grid's (`uv_pass_size`), so its operands are its table's. */
-        return intrinsic_table_inline_sizes_ask(table_box_kind_generates_table_box(uv_table_box_kind(el))
-                                                    ? table_ref_of_element(el) : table_box_table_of(el));
+        TableRef table = table_ref_of_element(el);
+
+        if (!table_box_kind_generates_table_box(uv_table_box_kind(el)) && !table_box_table_of_ask(el, &table))
+            return false;
+        return intrinsic_table_inline_sizes_ask(table);
+    }
     case UV_BOX_ITEM: {
         /* A grid item's width is its column's, whose operands are every item's intrinsic sizes, and a fit-content
            item's `auto` width reads its own too; a `row` flex item's is its line's §9.7 used main size
@@ -5240,11 +5244,13 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
     /* A table box's height, and a cell's, row's or row group's, is CSS 2.1 §17.5.3's over its table, whose
        operands are the cells' content heights and baselines. */
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE) {
-        TableRef table = table_box_kind_generates_table_box(uv_table_box_kind(el)) ? table_ref_of_element(el)
-                                                                                   : table_box_table_of(el);
+        TableRef table = table_ref_of_element(el);
         TableGrid grid;
         bool ready;
 
+        if (table_box_kind_generates_table_box(uv_table_box_kind(el)) ? !table_box_ask(table)
+                                                                       : !table_box_table_of_ask(el, &table))
+            return false;
         table_grid_build(table, &grid);
         ready = table_heights_ask(table, &grid);
         table_grid_release(&grid);
