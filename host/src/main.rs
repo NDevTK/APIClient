@@ -37,6 +37,7 @@ mod profile;
 mod record_detail;
 mod registry;
 mod requests;
+mod result_delta;
 mod session;
 mod surface_list;
 mod ui;

@@ -83,6 +83,7 @@ use crate::registry::{
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
+use crate::result_delta;
 use crate::surface_list::SurfaceList;
 use crate::ui::PersonAct;
 use crate::web_test;
@@ -905,6 +906,8 @@ pub struct Session {
     /// The failures of the instances that went (bad_message.rs), in the order they went, which the session's end
     /// states.
     gone: Vec<EngineFailure>,
+    /// What the solving root's `@RESULTDELTA` partials have stated (result_delta.rs).
+    partials: result_delta::Ledger,
 }
 
 /// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
@@ -1317,6 +1320,7 @@ impl Session {
             environment: environment::wall_clock(std::time::SystemTime::now())
                 + &environment::platform(),
             gone: Vec::new(),
+            partials: result_delta::Ledger::default(),
         }
     }
 
@@ -3263,15 +3267,18 @@ impl Session {
                 .map_err(EngineFailure)?;
         }
         // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs. Every instance's gaps are folded, and only the solving
-        // root's document is printed, as `finish` prints it: a peer's and the person's world's are other
-        // documents, printed once at the end.
+        // cadence, which orders nothing the scheduler runs. Every instance's gaps are folded, and the solving
+        // root's surface is printed as what changed since its last partial (`@RESULTDELTA`); its whole
+        // document is printed once, at the end, and a peer's and the person's world's are other documents.
+        // Named residual. Not covered: the engine composes the whole surface document for each partial. Next
+        // diff builds: qjs_surface_document answering only the records changed since its last answer. Absence
+        // shows as: the zone's time per partial growing with the surface while its delta stays small.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
-            let doc = me.process.qjs_surface_document()?;
-            if root {
-                put_result(&doc, &[]);
-            }
+            let doc = result_members(&me.process.qjs_surface_document()?)?;
             fold_gaps(&mut self.store, me, &doc)?;
+            if root && let Some(delta) = self.partials.delta(&doc) {
+                put_delta(&delta);
+            }
             me.last_partial = Instant::now();
         }
         if let Some((report, Some(root))) = &mut self.web_test
@@ -4948,7 +4955,7 @@ fn take_result(store: &mut RecordStore, x: &mut Instance) -> Result<Taken, Engin
         );
     }
     let doc = x.process.qjs_result_document()?;
-    fold_gaps(store, x, &doc)?;
+    fold_gaps(store, x, &result_members(&doc)?)?;
     let mut park = Vec::new();
     loop {
         let page = x.process.qjs_park_next()?;
@@ -5005,13 +5012,37 @@ fn put_result(doc: &[u8], park: &[u8]) {
         .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
 }
 
-/// The DFAIL constructs instance `x`'s result document `doc` states it crossed, folded into the record store's
-/// Gaps rows, each refused row as `[host] @SURFACEREFUSED <json>`. A document that is not JSON is the engine
-/// failing.
-fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<(), EngineFailure> {
-    let v: serde_json::Value = serde_json::from_str(engine_text(doc, "the result document")?)
-        .map_err(|e| EngineFailure(format!("the result document is not JSON: {e}")))?;
-    let gaps = v.get("_instanceGaps").unwrap_or(&serde_json::Value::Null);
+/// `doc`, a result or surface document, as its members; one that is not a JSON object is the engine failing.
+fn result_members(doc: &[u8]) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
+    match serde_json::from_str(engine_text(doc, "the result document")?) {
+        Ok(serde_json::Value::Object(m)) => Ok(m),
+        Ok(_) => Err(EngineFailure(
+            "the result document is not a JSON object".to_owned(),
+        )),
+        Err(e) => Err(EngineFailure(format!(
+            "the result document is not JSON: {e}"
+        ))),
+    }
+}
+
+/// `delta` on stdout as `@RESULTDELTA <json>` (result_delta.rs states the format).
+fn put_delta(delta: &serde_json::Value) {
+    let mut out = std::io::stdout().lock();
+    out.write_all(b"@RESULTDELTA ")
+        .and_then(|()| serde_json::to_writer(&mut out, delta).map_err(std::io::Error::from))
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+        .unwrap_or_else(|e| panic!("a partial result could not be written: {e}"));
+}
+
+/// The DFAIL constructs instance `x`'s result document, whose members are `doc`, states it crossed, folded into
+/// the record store's Gaps rows, each refused row as `[host] @SURFACEREFUSED <json>`.
+fn fold_gaps(
+    store: &mut RecordStore,
+    x: &mut Instance,
+    doc: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), EngineFailure> {
+    let gaps = doc.get("_instanceGaps").unwrap_or(&serde_json::Value::Null);
     for r in store.gaps(&mut x.reporter, gaps) {
         eprintln!(
             "[host] @SURFACEREFUSED {}",

@@ -22,6 +22,8 @@ import { dirname, join, relative, resolve, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
+import { resultFold } from '../census/result_delta.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
 const WORK = join(REPO, 'engine', '.work', 'knownbug');
@@ -366,14 +368,20 @@ async function runOne(row, variant, opts) {
   const out = join(opts.root, 'engine', 'host', 'out');
   const stem = join(WORK, 'logs', `${row.case}.${variant}`);
   mkdirSync(dirname(stem), { recursive: true });
-  /* The log keeps every line verbatim except @RESULT, which it records by size; the last @RESULT per
-     instance is kept whole and written beside the log. */
+  /* The log keeps every line verbatim except @RESULT and @RESULTDELTA, which it records by size; the root's
+     whole @RESULT, or where the host printed none its partials folded, is written beside the log. */
   const log = createWriteStream(`${stem}.log`);
   log.write(`# ${url}\n# host ${join(out, 'apiclient-host')}\n# bin ${opts.bin}\n`);
-  /* The root's result documents are @RESULT lines on stdout; the last is kept whole. */
-  let rootEntry = null, results = 0;
+  /* The root's whole result is the @RESULT line on stdout; its partials are @RESULTDELTA lines. */
+  let rootEntry = null, results = 0, deltas = 0;
+  const fold = resultFold();
   const aborts = [];
   const onLine = (line) => {
+    if (line.startsWith('@RESULTDELTA ')) {
+      fold.apply(line.slice(13));
+      log.write(`@RESULTDELTA#${++deltas} (${line.length - 13} bytes)\n`);
+      return;
+    }
     if (line.startsWith('@RESULT ')) {
       rootEntry = { n: ++results, text: line.slice(8) };
       log.write(`@RESULT#${results} (${line.length - 8} bytes)\n`);
@@ -409,6 +417,7 @@ async function runOne(row, variant, opts) {
   log.write(`# ---- page origin requests\n${page.log().join('\n')}\n# ---- attacker origin requests\n` +
             `${attacker.log().join('\n')}\n`);
   await new Promise((r) => log.end(r));
+  if (!rootEntry && deltas) rootEntry = { n: 0, text: JSON.stringify(fold.document()) };
   if (rootEntry) writeFileSync(`${stem}.result.json`, rootEntry.text);
   const root = rootEntry ? JSON.parse(rootEntry.text) : null;
   const sinks = root ? root.securitySinks : null;
@@ -419,7 +428,7 @@ async function runOne(row, variant, opts) {
     /* A signal this driver did not send (the OOM killer, say) ended the host from outside. */
     url, ended: backstop ? 'backstop' : end.signal ? `signal ${end.signal}` : 'host-exit', exit: end.code, signal: end.signal,
     seconds: Math.round((Date.now() - started) / 1000), budget: opts.budget,
-    results: rootEntry ? rootEntry.n : 0,
+    results: rootEntry ? rootEntry.n : 0, deltas,
     sourceReads: num('_sourceReads'), sinkReached: num('_sinkReached'), sinkTainted: num('_sinkTainted'),
     candidates: num('_candidates'), flows: num('_flows'),
     reached: root ? num('_sinkReached') > 0 : null,

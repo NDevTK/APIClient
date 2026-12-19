@@ -4,7 +4,8 @@
  *   census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]
  *              [--chrome-loads n]                each seed's Chrome loads, its engine run, then the oracle
  *   census.mjs table <out-dir>                   the crash table again, from the per-seed summaries
- * Per seed `run` writes <id>.engine.json (the summary), <id>.result.json.gz (the last `@RESULT`) and
+ * Per seed `run` writes <id>.engine.json (the summary), <id>.result.json.gz (the surface: the host's whole
+ * `@RESULT`, or where it printed none, its `@RESULTDELTA` partials folded) and
  * <id>.records.jsonl.gz (the stderr records); census.{md,json} is the table and chrome/ holds the oracle's
  * loads. A crash identity is the construct's file and message, never its line (terminalOf, crashKey); a DFAIL a
  * release build crossed is `_instanceGaps`'s siteFile and message. One run of a live site is not a
@@ -16,6 +17,8 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
+
+import { resultFold } from './result_delta.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /* The cgroup v1 memory controller's directory of this process, from /proc/self/cgroup's `memory` line; null where
@@ -145,14 +148,21 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
                 '--net-process', join(art, 'apiclient-net-process'), '--ca-bundle', CA_BUNDLE, '--seed', seed.url];
   const t0 = Date.now();
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  let lastResult = null, partials = 0, parkBytes = 0, otherStdout = 0;
+  let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
+  const fold = resultFold();
+  let foldLost = null;
   const records = [], counts = {}, loose = [];
   const sends = [], paid = [], declined = [], logs = [];
   let why = null, err = null, panic = null;
   let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
   splitLines(child.stdout, RESULT_CAP, (head, buf, bytes) => {
-    if (head.startsWith('@RESULT ')) {
-      partials++; resultBytes = bytes;
+    if (head.startsWith('@RESULTDELTA ')) {
+      partials++; deltaBytes += bytes;
+      if (foldLost !== null) return;
+      if (!buf) { foldLost = `a delta of ${bytes} bytes, over the ${RESULT_CAP}-byte cap`; return; }
+      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); }
+    } else if (head.startsWith('@RESULT ')) {
+      resultBytes = bytes;
       lastPrintedKept = buf !== null;
       if (buf) lastResult = buf.subarray(8).toString('utf8'); else resultsOverCap++;
     } else if (head.startsWith('@PARK ')) parkBytes += bytes;
@@ -205,6 +215,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   clearInterval(timer);
   const wallS = Math.round((Date.now() - t0) / 1000);
 
+  /* No whole document (the root went, or the host was killed): the surface its partials stated. */
+  const resultFrom = lastResult !== null ? 'whole' : partials && foldLost === null ? 'deltas' : null;
+  if (resultFrom === 'deltas') lastResult = JSON.stringify(fold.document());
   let result = null;
   if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
   const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
@@ -227,8 +240,10 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
       routedPosts: Array.isArray(result.routedPosts) ? result.routedPosts.length : null,
       flows: result._flows ?? null, unitsDone: result._unitsDone ?? null,
     } : null,
-    /* The surface above is the last `@RESULT` that fit RESULT_CAP; `lastPrintedKept` says whether that was the last one printed. */
-    resultPartials: partials, resultBytes, resultsOverCap, lastPrintedKept, parkBytes, stderrOverCap,
+    /* The surface above is the whole `@RESULT` when it fit RESULT_CAP (`resultFrom` 'whole'), else the folded
+       `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
+    resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
+    parkBytes, stderrOverCap,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
     pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
     instanceGaps: gaps,
