@@ -1588,3 +1588,25 @@ int s_fired_with(const char *js, const char *sink, const char *const *needles, i
     }
     return 0;
 }
+
+/* The row of one compile-rest document (fixture/compile*rest.h): the eval's answer reached its record at `url`,
+   carrying `val` in `key`, and no turn of the document held the thread for a quantum between two offers
+   (`sliceOverrunGapWork`), so the compile rested inside the stint the document makes long. `gapwhy` says what
+   that stint was. */
+void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, const char *url, const char *key,
+                         const char *val, const char *gapwhy) {
+    const char *at = strstr(js, "\"sliceOverrunGapWork\":");
+    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    char reach[64];
+    const char *why = NULL;
+    int tt = 1;
+
+    snprintf(reach, sizeof reach, "\"%s\"", url);
+    fold_row(&tt, &why, !!strstr(js, reach), "NOT REACHED: the eval's record is absent");
+    fold_row(&tt, &why, param_value_is(js, url, key, val),
+             "the eval's answer is not the program's: the compile did not finish with the source it began");
+    fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
+    fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK, gapwhy);
+    const Probe rows[] = { { row, tt, url, SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}

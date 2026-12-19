@@ -18234,62 +18234,6 @@ TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows_, (int)COUNTOF(rows_));
 }
 
-/* The rows of the nine compile-rest documents (fixture/compilestrrest.h, compilererest.h, compilelabelrest.h,
-   compileparenrest.h, compilearrayrest.h, compileasyncrest.h, compilelookstrrest.h, compiletplrest.h,
-   compiledirectrest.h): the eval's answer reached its record, and no turn of the
-   document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the compile rested
-   inside the stint the document makes long. A row's key is its own document's record address, so each
-   document selects one row. */
-TF_UNIT void probes_compilerest(const char *js, Probe *tab, int *n) {
-    static const struct { const char *row, *url, *key, *val, *gapwhy; } R[] = {
-        { "compile-string-rest", "/api/cmp-str", "n", "1000000",
-          "a turn held the thread for a quantum or more between two offers: the compile of a string literal of "
-          "1,000,000 characters ran a stint that offered no suspend point" },
-        { "compile-regexp-rest", "/api/cmp-re", "m", "false",
-          "a turn held the thread for a quantum or more between two offers: the compile of a regular expression "
-          "literal of 200,001 characters ran a stint that offered no suspend point" },
-        { "compile-label-rest", "/api/cmp-label", "r", "1",
-          "a turn held the thread for a quantum or more between two offers: the compile of a function body of "
-          "100,000 conditional jumps ran a stint that offered no suspend point" },
-        { "compile-paren-rest", "/api/cmp-paren", "r", "30000",
-          "a turn held the thread for a quantum or more between two offers: the compile of a parenthesized "
-          "function of 30,000 statements ran a stint that offered no suspend point" },
-        { "compile-array-rest", "/api/cmp-array", "n", "100000",
-          "a turn held the thread for a quantum or more between two offers: the compile of an array literal "
-          "of 100,000 elements ran a stint that offered no suspend point" },
-        { "compile-async-rest", "/api/cmp-async", "n", "100001",
-          "a turn held the thread for a quantum or more between two offers: the compile of `async (` before an "
-          "argument list of 100,001 elements ran a stint that offered no suspend point" },
-        { "compile-lookahead-string-rest", "/api/cmp-lookstr", "n", "100000",
-          "a turn held the thread for a quantum or more between two offers: the lookahead over an object literal "
-          "holding a string of 100,000 characters scanned the string with no suspend point offered" },
-        { "compile-template-rest", "/api/cmp-tpl", "n", "900002-200002",
-          "a turn held the thread for a quantum or more between two offers: the compile of template parts of "
-          "300,000 and 200,000 characters scanned a part's raw text or cooked value with no suspend point offered" },
-        { "compile-direct-eval-rest", "/api/cmp-direct", "n", "100000-100000",
-          "a turn held the thread for a quantum or more between two offers: the parse of a direct eval's program "
-          "of 100,000 statements ran a stint that offered no suspend point" },
-    };
-    const char *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
-    int i;
-
-    for (i = 0; i < (int)COUNTOF(R); i++) {
-        char reach[64];
-        const char *why = NULL;
-        int tt = 1;
-
-        snprintf(reach, sizeof reach, "\"%s\"", R[i].url);
-        fold_row(&tt, &why, !!strstr(js, reach), "NOT REACHED: the eval's record is absent");
-        fold_row(&tt, &why, param_value_is(js, R[i].url, R[i].key, R[i].val),
-                 "the eval's answer is not the program's: the compile did not finish with the source it began");
-        fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
-        fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK, R[i].gapwhy);
-        const Probe row[] = { { R[i].row, tt, R[i].url, SESS_EXPLORE, why } };
-        probes_append(tab, n, row, 1);
-    }
-}
-
 /* `twDomWalkInput` when this process began its document (main's engine_run): the census is the process's lifetime,
    and the self-tests main runs first walk trees of their own. -1 until then. */
 static long g_tf_walk_at_run = -1;
@@ -36174,7 +36118,6 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_keydomainwalk);
     PROBES_DOC(probes_sale);
     PROBES_DOC(probes_replyrecord);
-    PROBES_DOC(probes_compilerest);
     PROBES_DOC(probes_cowport);
     PROBES_DOC(probes_cownav);
     PROBES_DOC(probes_cowrange);

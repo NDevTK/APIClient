@@ -673,4 +673,7 @@ TfRowsFn tf_rows_at(size_t i);
 #define TF_CANVAS_INK "<style>html { background-color: #00ff00 }</style>"
 
 
+void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, const char *url, const char *key,
+                         const char *val, const char *gapwhy);
+
 #endif /* ENGINE_HOST_TEST_FORCED_ROWS_H */
