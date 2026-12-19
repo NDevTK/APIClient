@@ -691,7 +691,9 @@ function collectTables(blank) {
             if (dims >= 2 && t.startsWith("{")) return braceItems(t, 0).items.map(argLiteral);
             return [argLiteral(t)];
         });
-        tables.set(m[1], rows);
+        /* A name may be several function-local tables; each keeps where it is defined. */
+        if (!tables.has(m[1])) tables.set(m[1], []);
+        tables.get(m[1]).push({ at: m.index, rows });
     }
     return tables;
 }
@@ -699,10 +701,14 @@ function collectTables(blank) {
 /* The literals a table-subscripted needle can be. `T[i][k]` is column k of every row; `T[i]` is every entry
  * of a one-wide table. A subscript this cannot read, or a name that is no table, answers null — which keeps
  * the site in the unresolved count instead of turning it into a smaller, prettier number. */
-function tableNeedles(argText, tables) {
+function tableNeedles(argText, tables, at) {
     const m = /^(\w+)\s*\[[^\]]*\]\s*(?:\[\s*(\d+)\s*\])?$/.exec(argText.trim());
     if (!m) return null;
-    const rows = tables.get(m[1]);
+    /* The table a use at `at` reads is the nearest one of that name defined before it; with no position, the
+     * last one defined. */
+    const defs = tables.get(m[1]) || [];
+    const def = at === undefined ? defs[defs.length - 1] : defs.filter(d => d.at < at).pop();
+    const rows = def && def.rows;
     if (!rows || rows.length === 0) return null;
     const col = m[2] === undefined ? 0 : Number(m[2]);
     if (m[2] === undefined && rows.some(r => r.length !== 1)) return null;
@@ -835,7 +841,7 @@ function collectNeedles(src, blank, docNames, tables) {
             else if (c === "," && depth2 === 0) break;
             second += c; k++;
         }
-        const fromTable = tableNeedles(second, tables);
+        const fromTable = tableNeedles(second, tables, i);
         if (fromTable) {
             for (const t of fromTable) sites.push({ line, negative, needle: t, declaredPrefix, table: second.trim() });
             continue;
