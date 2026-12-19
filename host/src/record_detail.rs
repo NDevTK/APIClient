@@ -1,16 +1,17 @@
 //! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled
 //! lines of a fixed width the panel pages through. A request record states its egress signals, what an attacker
 //! source roots, its minimal input classes, the state it assumed, its params, and each witness with its
-//! verification, the person's steps, the attack's steps and the recipe; an entry point states its act, its
-//! listener and the sources the act hands it; a finding states its sink, source, the exact payload that fired,
-//! its delivery, the person's steps and the attack. Values are the engine's statements, so a JSON text that does
-//! not parse is shown as its text, never asserted.
+//! verification, its steps (poc_steps.rs) and the recipe; an entry point states its act, its listener and the
+//! sources the act hands it; a finding states its sink, source, the exact payload that fired, its delivery and its
+//! steps. Values are the engine's statements, so a JSON text that does not parse is shown as its text, never
+//! asserted.
 
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingRow, InputClass,
     Performer, Proof, Provenance, RecordClass, Row, UrlAuthority, Verification,
 };
-use serde_json::Value;
+
+use crate::poc_steps::{self, Actor};
 
 /// How many columns a detail line's value holds: the value column is 327 CSS pixels wide at the panel's width,
 /// and the engine's monospace face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels
@@ -136,76 +137,26 @@ fn input(c: InputClass) -> &'static str {
     }
 }
 
-/// A JSON value's text on one line: a string as its own text, anything else as compact JSON.
-fn text(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        v => v.to_string(),
-    }
-}
-
-/// The person's acts (solver/act_list.h's array), one line each: its kind, then its other members.
-fn acts(l: &mut Lines, label: &str, json: &str) {
-    let Ok(Value::Array(acts)) = serde_json::from_str::<Value>(json) else {
-        l.field(label, json);
-        return;
-    };
-    if acts.is_empty() {
-        l.field(label, "none");
-    }
-    for (k, act) in acts.iter().enumerate() {
-        let line = match act {
-            Value::Object(o) => {
-                let kind = o.get("kind").map_or_else(|| "act".to_owned(), text);
-                let rest: Vec<String> = o
-                    .iter()
-                    .filter(|(name, _)| *name != "kind")
-                    .map(|(name, v)| format!("{name} {}", text(v)))
-                    .collect();
-                format!("{kind} {}", rest.join(", "))
+/// A PoC's or a witness's steps (poc_steps.rs) from its `acts` and its `attack`, one numbered line each naming
+/// who performs it; texts outside their grammar are shown as the engine wrote them.
+fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
+    match poc_steps::steps(acts, attack) {
+        Some(steps) => {
+            if steps.is_empty() {
+                l.field("steps", "none: the page reaches it on its own");
             }
-            v => text(v),
-        };
-        l.field(&format!("{label} {}", k + 1), &line);
-    }
-}
-
-/// The attack's steps (solver/attack.h's array), one line each.
-fn attack(l: &mut Lines, json: &str) {
-    let Ok(Value::Array(steps)) = serde_json::from_str::<Value>(json) else {
-        l.field("attack", json);
-        return;
-    };
-    for (k, step) in steps.iter().enumerate() {
-        let get = |name: &str| step.get(name).map(text);
-        let line = match get("step").as_deref() {
-            Some("open") => {
-                let mut s = format!("open {}", get("address").unwrap_or_default());
-                if let Some(n) = get("name") {
-                    s.push_str(&format!(" as window name {n}"));
-                }
-                if let Some(r) = get("referrer") {
-                    s.push_str(&format!(" from {r}"));
-                }
-                s
+            for (k, s) in steps.iter().enumerate() {
+                let who = match s.actor {
+                    Actor::Person => "you",
+                    Actor::Attacker => "attacker",
+                };
+                l.field(&format!("{} {who}", k + 1), &s.text);
             }
-            Some("post") => format!(
-                "post {} from {} ({}) by {} after {} person acts",
-                get("data").unwrap_or_default(),
-                get("origin").unwrap_or_default(),
-                get("originOwned").unwrap_or_default(),
-                get("route").unwrap_or_default(),
-                get("after").unwrap_or_default()
-            ),
-            Some("serve") => format!(
-                "serve {} {} with {}",
-                get("method").unwrap_or_default(),
-                get("url").unwrap_or_default(),
-                get("body").unwrap_or_default()
-            ),
-            _ => step.to_string(),
-        };
-        l.field(&format!("step {}", k + 1), &line);
+        }
+        None => {
+            l.opt("acts", &acts.map(str::to_owned));
+            l.opt("attack", &attack.map(str::to_owned));
+        }
     }
 }
 
@@ -379,12 +330,13 @@ fn api(l: &mut Lines, a: &ApiRow) {
             },
         );
         l.field("world", &format!("{} at work {}", w.world, w.work));
+        let attack = match &w.proof {
+            Some(Proof::Proven { attack, .. }) => Some(attack.as_str()),
+            _ => None,
+        };
         match &w.acts {
-            Some(j) => acts(l, "person step", j),
-            None => l.field(
-                "person steps",
-                "a called member has no act a person performs",
-            ),
+            Some(j) => steps(l, Some(j), attack),
+            None => l.field("steps", "a called member has no act a person performs"),
         }
         for x in &w.assumed {
             let v = match x {
@@ -404,13 +356,10 @@ fn api(l: &mut Lines, a: &ApiRow) {
         match &w.proof {
             None => {}
             Some(Proof::Proven {
-                attack: a,
                 recipe_digest,
                 recipe: r,
-            }) => {
-                attack(l, a);
-                recipe(l, recipe_digest, r);
-            }
+                ..
+            }) => recipe(l, recipe_digest, r),
             Some(Proof::Refused(why)) => l.field("not a PoC", why),
         }
     }
@@ -496,12 +445,8 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.opt("principal pins", &d.principal_pins);
     l.opt("origin candidates", &d.origin_candidates);
     l.opt("pinned sources", &f.pinned_sources);
-    l.heading("Proof");
-    match &f.acts {
-        Some(j) => acts(l, "person step", j),
-        None => l.field("person steps", "none: a bare delivery"),
-    }
-    attack(l, &f.attack);
+    l.heading("Steps");
+    steps(l, f.acts.as_deref(), Some(&f.attack));
     recipe(l, &f.recipe_digest, &f.recipe);
 }
 
@@ -543,26 +488,27 @@ mod tests {
         assert_eq!(v, [("k", COLUMNS), ("", 1), ("w", COLUMNS / 2), ("", 1)]);
     }
 
-    /// The attack's steps read as steps, and a text that is no JSON array is shown as it stands.
+    /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.
     #[test]
-    fn attack_steps() {
+    fn poc_steps_are_numbered() {
         let mut l = Lines::default();
-        attack(
+        steps(
             &mut l,
-            r#"[{"step":"open","address":"https://v.test/#x","name":"n"},{"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site","data":{"k":1},"after":0}]"#,
+            Some(r##"[{"kind":"click","target":"#go","type":"click"}]"##),
+            Some(r#"[{"step":"open","address":"https://v.test/#x"}]"#),
         );
-        acts(&mut l, "person step", "not json");
-        let v: Vec<&str> = l.0.iter().map(|x| x.value.as_str()).collect();
-        assert_eq!(v[0], "open https://v.test/#x as window name n");
-        let post: String = l.0[1..l.0.len() - 1]
-            .iter()
-            .map(|x| x.value.as_str())
-            .collect();
-        assert_eq!(l.0[1].label, "step 2");
+        steps(&mut l, Some("not json"), None);
+        let v: Vec<(&str, &str)> =
+            l.0.iter()
+                .map(|x| (x.label.as_str(), x.value.as_str()))
+                .collect();
         assert_eq!(
-            post,
-            "post {\"k\":1} from https://a.test (attacker-site) by opener after 0 person acts"
+            v,
+            [
+                ("1 you", "Open https://v.test/#x"),
+                ("2 you", "Click the element #go"),
+                ("acts", "not json"),
+            ]
         );
-        assert_eq!(l.0.last().unwrap().value, "not json");
     }
 }

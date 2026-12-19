@@ -1,0 +1,281 @@
+//! A PoC written out as the steps a person performs to reproduce it: the attacker's acts with their exact bytes
+//! (solver/attack.h) and the person's acts (solver/act_list.h's `acts`, in performance order), one ordered list.
+//! The person stands in for the victim, so each act the engine states for a page user is an instruction to them:
+//! a click, a scroll, typing, a drop or a key names what to do and where. The attack's serve steps come first,
+//! since the attacker's server holds its answer before the victim is opened, then its open step, then the acts,
+//! each of the attack's posts after the number of other acts its `after` states. The texts are the engine's
+//! statements: one that does not parse, or an act kind this file does not name, is shown as the engine wrote it.
+
+use serde_json::{Map, Value};
+
+use Actor::Attacker;
+
+/// Who performs a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    /// The person reproducing the PoC, acting as the victim.
+    Person,
+    /// The attacker's page or server.
+    Attacker,
+}
+
+/// One step of a PoC as the person reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub actor: Actor,
+    pub text: String,
+}
+
+/// A JSON value's text: a string as its own text, anything else as compact JSON.
+fn text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+fn get(o: &Map<String, Value>, name: &str) -> Option<String> {
+    o.get(name).map(text)
+}
+
+/// The element a listener act's `target` locator names (listener_act.c's `#id` or element path, `document` or
+/// `window` for the page itself).
+fn target(t: &str) -> String {
+    match t {
+        "document" | "window" => "the page".to_owned(),
+        t => format!("the element {t}"),
+    }
+}
+
+/// What a person does to cause a `type` event at `at` (listener_act.c's ACT_TYPES), per UI Events' and HTML's
+/// definitions of each type's trigger; None for a type that list does not hold.
+fn cause(kind: &str, ty: &str, at: &str) -> Option<String> {
+    Some(match (kind, ty) {
+        ("click", _) => format!("Click {at}"),
+        ("drop", _) => format!("Drop a file onto {at}"),
+        ("input", "change") => format!("Type into {at}, then move the focus out of it"),
+        ("input", _) => format!("Type into {at}"),
+        (_, "dblclick") => format!("Double-click {at}"),
+        (_, "auxclick") => format!("Middle-click {at}"),
+        (_, "contextmenu") => format!("Right-click {at}"),
+        (_, "mousedown" | "pointerdown") => format!("Press the mouse button on {at}"),
+        (_, "mouseup" | "pointerup") => format!("Release the mouse button over {at}"),
+        (_, "mouseover" | "mouseenter" | "pointerover") => format!("Move the pointer onto {at}"),
+        (_, "mouseout" | "mouseleave" | "pointerout") => {
+            format!("Move the pointer onto {at}, then off it")
+        }
+        (_, "focus" | "focusin") => format!("Focus {at}: click it or Tab to it"),
+        (_, "blur" | "focusout") => format!("Focus {at}, then move the focus elsewhere"),
+        (_, "input" | "change") => format!("Change the value of {at}"),
+        (_, "keydown" | "keypress") => format!("Press a key in {at}"),
+        (_, "keyup") => format!("Press and release a key in {at}"),
+        (_, "submit") => format!("Submit the form {at}"),
+        _ => return None,
+    })
+}
+
+/// The step an act of the `acts` array states, or None for a message act, which is the attacker's post.
+fn act_step(act: &Value) -> Option<Step> {
+    let raw = || Step {
+        actor: Actor::Person,
+        text: format!("Perform the act {act}"),
+    };
+    let Value::Object(o) = act else {
+        return Some(raw());
+    };
+    let kind = get(o, "kind").unwrap_or_default();
+    let at = target(&get(o, "target").unwrap_or_default());
+    let person = |text: String| {
+        Some(Step {
+            actor: Actor::Person,
+            text,
+        })
+    };
+    match kind.as_str() {
+        "message" => None,
+        "scroll" => person(format!("Scroll {at}")),
+        "close-request" => person("Press Escape: a close request".to_owned()),
+        "activation" => {
+            let frames: Vec<String> = match o.get("frames") {
+                Some(Value::Array(f)) => f.iter().map(text).collect(),
+                _ => Vec::new(),
+            };
+            person(if frames.is_empty() {
+                "Click anywhere in the page".to_owned()
+            } else {
+                format!("Click inside the frame {}", frames.join(" > "))
+            })
+        }
+        // engine.c's OPEN_AGAIN_ACT: the attacker's page opens the address only with transient activation.
+        "open" => person("Click the attacker's page: its click opens the address again".to_owned()),
+        _ => match cause(&kind, &get(o, "type").unwrap_or_default(), &at) {
+            Some(t) => person(t),
+            None => Some(raw()),
+        },
+    }
+}
+
+/// A message act of a world that has no attack: the post it stands for, whose bytes no fire composed.
+fn unsolved_post(act: &Value) -> Step {
+    let route = act.get("route").map(text).unwrap_or_default();
+    Step {
+        actor: Attacker,
+        text: format!("The attacker's page posts a message to the page by its {route} route"),
+    }
+}
+
+/// An attack step (solver/attack.h): a serve, an open or a post.
+fn attack_step(step: &Value) -> Step {
+    let g = |name: &str| step.get(name).map(text);
+    let text = match g("step").as_deref() {
+        Some("serve") => format!(
+            "The attacker's server answers {} {} with {}",
+            g("method").unwrap_or_default(),
+            g("url").unwrap_or_default(),
+            g("body").unwrap_or_default()
+        ),
+        Some("open") => {
+            let address = g("address").unwrap_or_default();
+            let page = g("referrer").map_or_else(String::new, |r| format!(" {r}"));
+            let (actor, text) = match g("name") {
+                Some(n) => (
+                    Attacker,
+                    format!("The attacker's page{page} opens {address} in a window named {n}"),
+                ),
+                None if page.is_empty() => (Actor::Person, format!("Open {address}")),
+                None => (
+                    Actor::Person,
+                    format!("Follow a link to {address} on the attacker's page{page}"),
+                ),
+            };
+            return Step { actor, text };
+        }
+        Some("post") => format!(
+            "The attacker's page posts {} from {} ({}) by its {} route",
+            g("data").unwrap_or_default(),
+            g("origin").unwrap_or_default(),
+            g("originOwned").unwrap_or_default(),
+            g("route").unwrap_or_default()
+        ),
+        _ => format!("Perform the attack step {step}"),
+    };
+    Step {
+        actor: Attacker,
+        text,
+    }
+}
+
+/// The steps of a PoC from its `acts` (None where the engine states none) and its `attack` (None for a witness
+/// no fire verified); None where a text does not parse as the array its grammar states.
+pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
+    let array = |s: &str| match serde_json::from_str::<Value>(s) {
+        Ok(Value::Array(a)) => Some(a),
+        _ => None,
+    };
+    let acts = match acts {
+        Some(a) => array(a)?,
+        None => Vec::new(),
+    };
+    let Some(attack) = attack else {
+        return Some(
+            acts.iter()
+                .map(|a| act_step(a).unwrap_or_else(|| unsolved_post(a)))
+                .collect(),
+        );
+    };
+    let attack = array(attack)?;
+    let mut out = Vec::new();
+    let (before, posts): (Vec<&Value>, Vec<&Value>) = attack
+        .iter()
+        .partition(|s| s.get("step").and_then(Value::as_str) != Some("post"));
+    out.extend(before.into_iter().map(attack_step));
+    let mut posts = posts.into_iter().peekable();
+    let mut done = 0u64;
+    for act in &acts {
+        let Some(step) = act_step(act) else {
+            continue;
+        };
+        while let Some(p) = posts.next_if(|p| p.get("after").and_then(Value::as_u64) <= Some(done))
+        {
+            out.push(attack_step(p));
+        }
+        out.push(step);
+        done += 1;
+    }
+    out.extend(posts.map(attack_step));
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(s: &[Step]) -> Vec<(Actor, &str)> {
+        s.iter().map(|x| (x.actor, x.text.as_str())).collect()
+    }
+
+    /// The person's acts read as instructions, and the attack's posts stand after the acts their `after` counts.
+    #[test]
+    fn acts_and_attack_interleave() {
+        let acts = r##"[{"kind":"click","target":"#go","type":"click","handler":"go"},
+            {"kind":"message","target":"window","type":"message","route":"opener"},
+            {"kind":"scroll","target":"document","type":"scroll"},
+            {"kind":"input","target":"#q","type":"change"}]"##;
+        let attack = r#"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
+            {"step":"open","address":"https://v.test/#p"},
+            {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
+             "data":{"k":1},"after":1}]"#;
+        let s = steps(Some(acts), Some(attack)).unwrap();
+        assert_eq!(
+            texts(&s),
+            [
+                (
+                    Attacker,
+                    "The attacker's server answers GET https://a.test/x with b"
+                ),
+                (Actor::Person, "Open https://v.test/#p"),
+                (Actor::Person, "Click the element #go"),
+                (
+                    Attacker,
+                    "The attacker's page posts {\"k\":1} from https://a.test (attacker-site) by its opener route"
+                ),
+                (Actor::Person, "Scroll the page"),
+                (
+                    Actor::Person,
+                    "Type into the element #q, then move the focus out of it"
+                ),
+            ]
+        );
+    }
+
+    /// A witness no fire verified states its acts alone, a message act as the post it stands for; a text outside
+    /// the grammar is no list, and an act kind this file does not name is shown as the engine wrote it.
+    #[test]
+    fn unverified_and_unknown() {
+        let s = steps(
+            Some(r##"[{"kind":"message","route":"frame"},{"kind":"wave","target":"#h"}]"##),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            texts(&s),
+            [
+                (
+                    Attacker,
+                    "The attacker's page posts a message to the page by its frame route"
+                ),
+                (
+                    Actor::Person,
+                    "Perform the act {\"kind\":\"wave\",\"target\":\"#h\"}"
+                ),
+            ]
+        );
+        assert_eq!(steps(Some("not json"), None), None);
+        assert_eq!(steps(None, Some("{}")), None);
+        let named = steps(None, Some(r#"[{"step":"open","address":"u","name":"n"}]"#)).unwrap();
+        assert_eq!(
+            texts(&named),
+            [(Attacker, "The attacker's page opens u in a window named n")]
+        );
+    }
+}

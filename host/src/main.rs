@@ -34,6 +34,7 @@ mod panel_document;
 mod park_store;
 mod pay;
 mod permissions_policy;
+mod poc_steps;
 mod profile;
 mod record_detail;
 mod registry;
