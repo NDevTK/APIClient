@@ -1,6 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 #include "solver/solve.h"
 
 /* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */

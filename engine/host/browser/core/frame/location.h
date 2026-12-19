@@ -3,28 +3,7 @@
 #define ENGINE_HOST_BROWSER_CORE_FRAME_LOCATION_H
 #include "quickjs.h"
 
-/* THE TWO SOURCES THIS COMPONENT OWNS, SPELLED ONCE. A source is TWO strings that must agree — the PROVENANCE
-   `location.hash` that concolic_declare_source registers and every @S record names, and the DISPLAY SHAPE
-   `{location.hash}` the @H surface reports a param's value as — and they were three separate string literals
-   inside location.c with nothing tying them together. So a consumer had no token to bind to and had to retype
-   the spelling: the offscreen invented a `{hash}|{search}|{pm}|{reply}` taxonomy (deleted, see
-   solver/concolic.h), and test_forced.c's `loc-hash-param` row asserted `{hash}` — a name READ in one place and
-   WRITTEN in none, which reads 0 forever while every mechanism under it is correct.
-   THE SHAPE IS COMPOSED FROM THE PROVENANCE HERE, so the pair cannot drift, and solver/concolic.c asserts that
-   composition at the mint for EVERY declared source (all five spell `{` src `}`). A consumer of either half
-   uses these and never a literal of its own. */
-#define LOCATION_HASH_SRC     "location.hash"
-#define LOCATION_HASH_SHAPE   "{" LOCATION_HASH_SRC "}"
-#define LOCATION_SEARCH_SRC   "location.search"
-#define LOCATION_SEARCH_SHAPE "{" LOCATION_SEARCH_SRC "}"
-/* The two components those getters are transforms of (URL §4.1 "URL representation": a URL's query and fragment
-   are each null or an ASCII string), declared as the base rows a delivery lands on. `location.search` and
-   `location.hash` are rows derived from them, so a record keeps naming the getter the page read while the
-   attacker's act is the URL serializer over the component. */
-#define LOCATION_QUERY_SRC     "url.query"
-#define LOCATION_QUERY_SHAPE   "{" LOCATION_QUERY_SRC "}"
-#define LOCATION_FRAGMENT_SRC  "url.fragment"
-#define LOCATION_FRAGMENT_SHAPE "{" LOCATION_FRAGMENT_SRC "}"
+#include "core/frame/location_source.h"
 
 /* The address an attacker opens for a document at `address` so that its `src` component (one of the two base
    rows above) is `read`: URL §4.5's serialization of `address` with that component replaced by the string `read`,

@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `fileparse-fetch` document (fixture/fileparsefetch.h). Reach and taint only. */
 static void probes_fileparse_fetch(const char *js, Probe *tab, int *n) {

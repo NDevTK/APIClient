@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `pocaddr` document (fixture/pocaddr.h): each fired PoC's attack opens the document's address
    with the bytes its reads answered placed in their components, the gate's beside the payload's. */

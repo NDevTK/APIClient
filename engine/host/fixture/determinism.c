@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `determinism` document (fixture/determinism.h): the exploring session fires the fragment's write
    with a recipe and emits both requests, and a fresh instance re-fires that recipe without diverging (a re-fire's

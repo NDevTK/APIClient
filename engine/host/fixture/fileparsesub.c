@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `fileparse-sub` document (fixture/fileparsesub.h): the decoded subarray reaches new Function
    rooted in the seed's reply and, on the query's arm, in location.search. */

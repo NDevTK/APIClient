@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `envbeside` document (fixture/envbeside.h): the markup search over the decoded fragment fires
    though the delivered string stands beside an environment unknown. */

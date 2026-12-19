@@ -1,6 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The cross-origin peer post: the host raises the latch when the page asks `/api/chready`, after its handlers are listening,
    and routes the post once. The peer is cross-origin and is not the origin either handler gates on, so the

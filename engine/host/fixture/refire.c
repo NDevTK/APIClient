@@ -3,7 +3,7 @@
 #include "quickjs-step.h"
 #include "solver/decide.h"
 #include "core/wasm/module_decoder.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 #include "solver/solve.h"
 #include "solver/recipe.h"
 

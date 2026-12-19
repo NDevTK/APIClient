@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `fileparse-worker` document (fixture/fileparseworker.h); the worker's witnesses are in
    TF_SERVED's body, so those rows are keyed by the document's own construction of it. Reach and taint only. */

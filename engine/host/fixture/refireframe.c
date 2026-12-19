@@ -1,7 +1,7 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
 #include "core/wasm/module_decoder.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 #include "solver/solve.h"
 #include "solver/recipe.h"
 

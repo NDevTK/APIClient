@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `pieceslice` document (fixture/pieceslice.h): a slice inside the fragment's piece of a
    concatenation is the fragment's own value, and a slice across both pieces is not. */

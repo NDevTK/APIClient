@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `closureflag` document (fixture/closureflag.h): the query parameter reaches markup only in a
    world where the message that sets the closure's flag precedes the click. */

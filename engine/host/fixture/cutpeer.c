@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `cutpeer` document (fixture/cutpeer.h): the cut-source rows over location.hash, in a document a peer references. */
 static void probes_cutpeer(const char *js, Probe *tab, int *n) {

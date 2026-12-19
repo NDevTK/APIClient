@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `fileparse-taslice` document (fixture/fileparsetaslice.h): the decoded typed-array slice reaches
    new Function rooted in the seed's reply and, on the query's arm, in location.search, and the fragment's start

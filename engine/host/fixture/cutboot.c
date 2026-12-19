@@ -1,5 +1,5 @@
 #include "test_forced_rows.h"
-#include "core/frame/location.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `cutboot` document (fixture/cutboot.h): the markup search over the decoded fragment fires
    after the document's long setup. */
