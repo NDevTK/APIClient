@@ -1157,25 +1157,6 @@ int tf_cpt_value(const EmittedRec *r, const char *pname, char *out, size_t cap) 
 
 
 
-/* The rows of the `actsheld` document (fixture/actsheld.h): a click reached a button's request, the final census
-   holds minted drives not yet dispatched (the armed control), and none of them holds a call frame, so an act's
-   arm costs what its fork costs until a pick reaches it. */
-long tf_json_long(const char *js, const char *key) {
-    const char *at = strstr(js, key);
-
-    return at ? strtol(at + strlen(key), NULL, 10) : -1;
-}
-
-
-long kdw_census(const char *js, const char *key) {
-    char pat[64];
-    const char *p;
-    int k = snprintf(pat, sizeof pat, "\"%s\":", key);
-
-    CHECK(k > 0 && (size_t)k < sizeof pat, "a census key did not fit its pattern buffer");
-    p = strstr(js, pat);
-    return p ? strtol(p + k, NULL, 10) : -1;
-}
 
 
 
@@ -1609,8 +1590,7 @@ int s_fired_with(const char *js, const char *sink, const char *const *needles, i
    that stint was. */
 void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, const char *url, const char *key,
                          const char *val, const char *gapwhy) {
-    const char *at = strstr(js, "\"sliceOverrunGapWork\":");
-    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     char reach[64];
     const char *why = NULL;
     int tt = 1;
@@ -1682,10 +1662,237 @@ void tf_cut_source_rows(const char *js, Probe *tab, int *n, const char *src, con
 /* One nested layout document's row (fixture/flexnest.h, fixture/gridnest.h): its address `w[0].addr` was reached,
    then each `w[i].key` its record carries is `w[i].want`, else `w[i].why`. Folds into `*tt` and `*why`. */
 void tf_nest_fold(const char *js, const TfNestWant *w, size_t nw, int *tt, const char **why) {
-    char quoted[64];
-
     DCHECK(nw > 0, "a nested layout row was folded with no value to read");
-    snprintf(quoted, sizeof quoted, "\"%s\"", w[0].addr);
-    fold_row(tt, why, !!strstr(js, quoted), "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
+    fold_row(tt, why, tf_result_has_string(js, w[0].addr), "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
     for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_value_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
 }
+
+/* The result document parsed (RFC 8259): one tree per text, rebuilt when the text a reader is handed differs from
+   the one parsed last. The document is this engine's own composition, so text that is not JSON is a broken
+   composer and fatal. */
+typedef struct {
+    const char *s, *end, *base;
+} TfJsonIn;
+
+static TfJson *tf_json_value(TfJsonIn *in);
+
+static void tf_json_ws(TfJsonIn *in) {
+    while (in->s < in->end && (*in->s == ' ' || *in->s == '\t' || *in->s == '\n' || *in->s == '\r')) in->s++;
+}
+
+static void tf_json_expect(TfJsonIn *in, char c) {
+    tf_json_ws(in);
+    CHECKF(in->s < in->end && *in->s == c, "the result document is not JSON: `%c` expected at byte %td", c,
+           in->s - in->base);
+    in->s++;
+}
+
+static void tf_json_put_utf8(char **o, unsigned cp) {
+    if (cp < 0x80) { *(*o)++ = (char)cp; return; }
+    if (cp < 0x800) { *(*o)++ = (char)(0xC0 | cp >> 6); *(*o)++ = (char)(0x80 | (cp & 0x3F)); return; }
+    if (cp < 0x10000) {
+        *(*o)++ = (char)(0xE0 | cp >> 12);
+        *(*o)++ = (char)(0x80 | (cp >> 6 & 0x3F));
+        *(*o)++ = (char)(0x80 | (cp & 0x3F));
+        return;
+    }
+    *(*o)++ = (char)(0xF0 | cp >> 18);
+    *(*o)++ = (char)(0x80 | (cp >> 12 & 0x3F));
+    *(*o)++ = (char)(0x80 | (cp >> 6 & 0x3F));
+    *(*o)++ = (char)(0x80 | (cp & 0x3F));
+}
+
+static unsigned tf_json_hex4(TfJsonIn *in) {
+    unsigned v = 0;
+
+    CHECK(in->end - in->s >= 4, "the result document is not JSON: a \\u escape is cut short");
+    for (int i = 0; i < 4; i++) {
+        const char c = *in->s++;
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+
+        CHECK(d >= 0, "the result document is not JSON: a \\u escape is not hex");
+        v = v * 16 + (unsigned)d;
+    }
+    return v;
+}
+
+/* RFC 8259 §7 "Strings": the string at `in`, decoded to UTF-8 (a lone surrogate is kept as its three bytes). */
+static char *tf_json_string(TfJsonIn *in) {
+    const char *at;
+    char *out, *o;
+
+    tf_json_expect(in, '"');
+    at = in->s;
+    while (in->s < in->end && *in->s != '"') in->s += *in->s == '\\' ? 2 : 1;
+    CHECK(in->s < in->end, "the result document is not JSON: a string is not closed");
+    out = o = malloc((size_t)(in->s - at) + 1);
+    CHECK(out != NULL, "test_forced: OOM parsing the result document");
+    in->s = at;
+    while (*in->s != '"') {
+        char c = *in->s++;
+        unsigned cp;
+
+        if (c != '\\') { *o++ = c; continue; }
+        c = *in->s++;
+        switch (c) {
+        case '"': case '\\': case '/': *o++ = c; break;
+        case 'b': *o++ = '\b'; break;
+        case 'f': *o++ = '\f'; break;
+        case 'n': *o++ = '\n'; break;
+        case 'r': *o++ = '\r'; break;
+        case 't': *o++ = '\t'; break;
+        case 'u':
+            cp = tf_json_hex4(in);
+            if (cp >= 0xD800 && cp < 0xDC00 && in->end - in->s >= 6 && in->s[0] == '\\' && in->s[1] == 'u') {
+                TfJsonIn peek = { in->s + 2, in->end, in->base };
+                unsigned lo = tf_json_hex4(&peek);
+
+                if (lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); in->s = peek.s; }
+            }
+            tf_json_put_utf8(&o, cp);
+            break;
+        default:
+            CHECK_FAILF("the result document is not JSON: `\\%c` is no escape RFC 8259 §7 defines", c);
+        }
+    }
+    in->s++;
+    *o = 0;
+    return out;
+}
+
+static TfJson *tf_json_node(TfJsonType type) {
+    TfJson *v = calloc(1, sizeof *v);
+
+    CHECK(v != NULL, "test_forced: OOM parsing the result document");
+    v->type = type;
+    return v;
+}
+
+static void tf_json_push(TfJson *parent, TfJson *kid, size_t *cap) {
+    if (parent->n == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        parent->kids = realloc(parent->kids, *cap * sizeof *parent->kids);
+        CHECK(parent->kids != NULL, "test_forced: OOM parsing the result document");
+    }
+    parent->kids[parent->n++] = kid;
+}
+
+static TfJson *tf_json_value(TfJsonIn *in) {
+    TfJson *v;
+    size_t cap = 0;
+
+    tf_json_ws(in);
+    CHECK(in->s < in->end, "the result document is not JSON: it ends where a value is expected");
+    switch (*in->s) {
+    case '{':
+    case '[': {
+        const int obj = *in->s == '{';
+
+        v = tf_json_node(obj ? TF_JSON_OBJECT : TF_JSON_ARRAY);
+        in->s++;
+        tf_json_ws(in);
+        if (in->s < in->end && *in->s == (obj ? '}' : ']')) { in->s++; return v; }
+        for (;;) {
+            char *key = NULL;
+            TfJson *kid;
+
+            if (obj) { key = tf_json_string(in); tf_json_expect(in, ':'); }
+            kid = tf_json_value(in);
+            kid->key = key;
+            tf_json_push(v, kid, &cap);
+            tf_json_ws(in);
+            CHECK(in->s < in->end, "the result document is not JSON: an object or array is not closed");
+            if (*in->s == ',') { in->s++; continue; }
+            tf_json_expect(in, obj ? '}' : ']');
+            return v;
+        }
+    }
+    case '"':
+        v = tf_json_node(TF_JSON_STRING);
+        v->str = tf_json_string(in);
+        return v;
+    case 't': case 'f': case 'n': {
+        const char *word = *in->s == 't' ? "true" : *in->s == 'f' ? "false" : "null";
+        const size_t wn = strlen(word);
+
+        CHECKF((size_t)(in->end - in->s) >= wn && !memcmp(in->s, word, wn),
+               "the result document is not JSON: a literal is not `%s`", word);
+        in->s += wn;
+        v = tf_json_node(*word == 'n' ? TF_JSON_NULL : TF_JSON_BOOL);
+        v->num = *word == 't';
+        return v;
+    }
+    default: {
+        /* RFC 8259 §6 "Numbers"; the text is kept beside the value, for a reader that wants the digits. */
+        const char *at = in->s;
+        char *end;
+
+        v = tf_json_node(TF_JSON_NUMBER);
+        v->num = strtod(at, &end);
+        CHECKF(end > at, "the result document is not JSON: byte `%c` begins no value", *at);
+        in->s = end;
+        v->str = strndup(at, (size_t)(end - at));
+        CHECK(v->str != NULL, "test_forced: OOM parsing the result document");
+        return v;
+    }
+    }
+}
+
+static void tf_json_free(TfJson *v) {
+    if (!v) return;
+    for (size_t i = 0; i < v->n; i++) tf_json_free(v->kids[i]);
+    free(v->kids);
+    free((char *)v->key);
+    free((char *)v->str);
+    free(v);
+}
+
+/* The text parsed last, kept whole: a reader handed the same bytes reads the same tree. */
+static struct { char *text; size_t len; TfJson *root; } g_tf_result;
+
+const TfJson *tf_result(const char *js) {
+    size_t len;
+    TfJsonIn in;
+
+    DCHECK(js != NULL, "a result reader was handed no document");
+    len = strlen(js);
+    in = (TfJsonIn){ js, js + len, js };
+    if (g_tf_result.text && g_tf_result.len == len && !memcmp(g_tf_result.text, js, len)) return g_tf_result.root;
+    tf_json_free(g_tf_result.root);
+    free(g_tf_result.text);
+    g_tf_result.text = strndup(js, len);
+    CHECK(g_tf_result.text != NULL, "test_forced: OOM keeping the result document");
+    g_tf_result.len = len;
+    g_tf_result.root = tf_json_value(&in);
+    tf_json_ws(&in);
+    CHECKF(in.s == in.end, "the result document is not JSON: %td bytes follow its value", in.end - in.s);
+    return g_tf_result.root;
+}
+
+const TfJson *tf_json_find(const TfJson *at, const char *key) {
+    for (size_t i = 0; at && i < at->n; i++) {
+        const TfJson *hit;
+
+        if (at->kids[i]->key && !strcmp(at->kids[i]->key, key)) return at->kids[i];
+        if ((hit = tf_json_find(at->kids[i], key)) != NULL) return hit;
+    }
+    return NULL;
+}
+
+long tf_result_long(const char *js, const char *key) {
+    const TfJson *v = tf_json_find(tf_result(js), key);
+
+    if (!v) return -1;
+    DCHECKF(v->type == TF_JSON_NUMBER, "the result document's first `%s` is not a number", key);
+    return v->type == TF_JSON_NUMBER ? strtol(v->str, NULL, 10) : -1;
+}
+
+static int tf_json_has_string(const TfJson *v, const char *s) {
+    if (v->type == TF_JSON_STRING && !strcmp(v->str, s)) return 1;
+    for (size_t i = 0; i < v->n; i++)
+        if (tf_json_has_string(v->kids[i], s)) return 1;
+    return 0;
+}
+
+int tf_result_has_string(const char *js, const char *s) { return tf_json_has_string(tf_result(js), s); }

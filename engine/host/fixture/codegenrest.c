@@ -4,8 +4,8 @@
    the instructions its passes process as host work and rests between them, read from the census quickjs.c's
    passes raise and from `sliceOverrunGapWork`, and both bodies still compute what they state. */
 static void probes_codegenrest(const char *js, Probe *tab, int *n) {
-    long input = kdw_census(js, "twScriptCodegenInput"), rests = kdw_census(js, "twScriptCodegenRests");
-    long gap = kdw_census(js, "sliceOverrunGapWork");
+    long input = tf_result_long(js, "twScriptCodegenInput"), rests = tf_result_long(js, "twScriptCodegenRests");
+    long gap = tf_result_long(js, "sliceOverrunGapWork");
     const char *why = NULL;
     int tt = 1;
 

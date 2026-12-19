@@ -42,10 +42,9 @@ static void probes_flexnest(const char *js, Probe *tab, int *n) {
     tf_nest_fold(js, N10, COUNTOF(N10), &tt10, &why10);
     tf_nest_fold(js, LCR, COUNTOF(LCR), &tt, &why);
     {
-        const char *a = strstr(js, "\"_layoutServedAcrossRest\":"), *b = strstr(js, "\"_layoutBfServed\":");
+        const long a = tf_result_long(js, "_layoutServedAcrossRest"), b = tf_result_long(js, "_layoutBfServed");
 
-        fold_row(&tt, &why, a && b && strtol(a + strlen("\"_layoutServedAcrossRest\":"), NULL, 10) >
-                                          strtol(b + strlen("\"_layoutBfServed\":"), NULL, 10),
+        fold_row(&tt, &why, a >= 0 && b >= 0 && a > b,
                  "the layout census does not show more memo answers served across a rest than §9.4.1 "
                  "answers served, so the document no longer serves a cross size after its job rests");
     }

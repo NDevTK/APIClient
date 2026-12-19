@@ -596,8 +596,24 @@ int s_poc(const char *js, const char *sink, const char *src, const char *poc);
 int s_stage_prefix(const char *js, const char *sink, const char *prefix, char *src, size_t cap);
 void probes_append(Probe *tab, int *n, const Probe *rows, int k);
 int tf_cpt_value(const EmittedRec *r, const char *pname, char *out, size_t cap);
-long tf_json_long(const char *js, const char *key);
-long kdw_census(const char *js, const char *key);
+/* The result document as a tree (RFC 8259): a member's name is `key` (NULL outside an object), a string's decoded
+   bytes and a number's text are `str`, a number's value and a boolean's are `num`. */
+typedef enum { TF_JSON_NULL, TF_JSON_BOOL, TF_JSON_NUMBER, TF_JSON_STRING, TF_JSON_ARRAY, TF_JSON_OBJECT } TfJsonType;
+typedef struct TfJson {
+    TfJsonType type;
+    const char *key, *str;
+    double num;
+    struct TfJson **kids;
+    size_t n;
+} TfJson;
+/* The tree of the result document `js`, owned by the reader cache and valid until a different text is parsed. */
+const TfJson *tf_result(const char *js);
+/* The first member named `key` inside `at`, in document order, or NULL. */
+const TfJson *tf_json_find(const TfJson *at, const char *key);
+/* The number in the document's first member named `key`, or -1 when no member has that name. */
+long tf_result_long(const char *js, const char *key);
+/* Whether some string value of the document is exactly `s`. */
+int tf_result_has_string(const char *js, const char *s);
 long tf_fork_walk(const char *js, const char *a, const char *b, int at_end);
 long tf_step_unit_runs(const char *js, const char *unit);
 int s_rooted_source(const char *js, const char *sink, const char *root, char *out, size_t cap);

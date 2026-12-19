@@ -21,7 +21,7 @@ static void cs_ledger(char *buf, size_t cap, long consumed, long contradicted, l
 static void probes_candslot(const char *js, Probe *tab, int *n) {
     char src[1024] = "";
     long hits = 0, left = 0, left_arms = 0, consumed = 0, contradicted = 0;
-    long retired = kdw_census(js, "candsContradicted");
+    long retired = tf_result_long(js, "candsContradicted");
     static char buf[320];
     const char *f_why = NULL, *l_why = NULL, *c_why = NULL, *cs_why = NULL, *cc_why = NULL, *ws_why = NULL,
                *w_why = NULL, *af_why = NULL, *ak_why = NULL, *os_why = NULL, *oc_why = NULL;

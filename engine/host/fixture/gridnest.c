@@ -29,11 +29,9 @@ static void probes_gridnest(const char *js, Probe *tab, int *n) {
     tf_nest_fold(js, N4, COUNTOF(N4), &tt4, &why4);
     tf_nest_fold(js, RUN, COUNTOF(RUN), &tt, &why);
     {
-        const char *m = strstr(js, "\"_layoutRunMeasures\":"), *a = strstr(js, "\"_layoutRunMeasuredAgain\":");
-
-        fold_row(&tt, &why, m && strtol(m + strlen("\"_layoutRunMeasures\":"), NULL, 10) > 0,
+        fold_row(&tt, &why, tf_result_long(js, "_layoutRunMeasures") > 0,
                  "the layout census shows no run measured, so the row cannot see a second measurement");
-        fold_row(&tt, &why, a && strtol(a + strlen("\"_layoutRunMeasuredAgain\":"), NULL, 10) == 0,
+        fold_row(&tt, &why, tf_result_long(js, "_layoutRunMeasuredAgain") == 0,
                  "css-sizing-3 §5.1: a run no grid row context decides was measured again in another record "
                  "of its job instead of served from the first measurement");
     }

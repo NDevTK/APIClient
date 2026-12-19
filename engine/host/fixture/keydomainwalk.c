@@ -7,7 +7,7 @@
 static void probes_keydomainwalk(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
-    long walked = kdw_census(js, "twDomWalkInput");
+    long walked = tf_result_long(js, "twDomWalkInput");
 
     DCHECK(g_tf_walk_at_run >= 0, "a document's rows were read before main recorded the walk census at its run");
     fold_row(&tt, &why, emitted_record_has(js, "/api/kdw-done", "\"door\":\"fetch\""),

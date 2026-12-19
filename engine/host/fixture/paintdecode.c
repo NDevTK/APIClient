@@ -4,9 +4,9 @@
    rested between every two of the decode's 43 rest units (691,254 bytes over 16 KiB units), and the decode spans
    counted every byte once beside the load's header pass of one unit. */
 static void probes_paintdecode(const char *js, Probe *tab, int *n) {
-    const long rests = tf_json_long(js, "\"_layoutPaintDecodeRests\":");
-    const long spans = tf_json_long(js, "\"twImageDecodeSpans\":");
-    const long bytes = tf_json_long(js, "\"twImageDecodeBytes\":");
+    const long rests = tf_result_long(js, "_layoutPaintDecodeRests");
+    const long spans = tf_result_long(js, "twImageDecodeSpans");
+    const long bytes = tf_result_long(js, "twImageDecodeBytes");
     const char *why = NULL;
     int tt = 1;
 

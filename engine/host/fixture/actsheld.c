@@ -1,8 +1,8 @@
 #include "test_forced_rows.h"
 
 static void probes_actsheld(const char *js, Probe *tab, int *n) {
-    const long arms = tf_json_long(js, "\"drivesUndispatched\":");
-    const long framed = tf_json_long(js, "\"drivesUndispatchedFramed\":");
+    const long arms = tf_result_long(js, "drivesUndispatched");
+    const long framed = tf_result_long(js, "drivesUndispatchedFramed");
     const char *ck_why = NULL, *ar_why = NULL, *fr_why = NULL;
     int ck_tt = 1, ar_tt = 1, fr_tt = 1;
 
