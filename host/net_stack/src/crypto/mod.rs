@@ -5,6 +5,7 @@
 pub mod cpu_aarch64;
 #[cfg(target_arch = "x86_64")]
 pub mod cpu_intel;
+pub mod curve25519;
 pub mod fipsmodule;
 pub mod internal;
 pub mod mem;

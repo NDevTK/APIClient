@@ -16,8 +16,6 @@ apiclient-net-stack = { path = ".." }
 # The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
-# The RFC 8448 client key the tls13_client target installs, the version apiclient-net-stack pins.
-x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
 # The request URL the http_stream_parser target hands HttpStreamParser, the version apiclient-net-stack pins.
 url = "=2.5.8"
 

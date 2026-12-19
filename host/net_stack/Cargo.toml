@@ -19,10 +19,6 @@ apiclient-check.workspace = true
 # can replace.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
-# X25519 (RFC 7748) on curve25519-dalek, constant time through `subtle`.
-# static_secrets: a share keeps its private key as bytes, as BoringSSL's X25519KeyShare does, so a known key
-# can be installed (RFC 8448's, the BoGo shim's).
-x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
 # SHA-256, SHA-384 and SHA-512 (FIPS 180-4).
 sha2 = "=0.11.3"
 # The record AEADs (RFC 5116): AES-GCM with AES-NI/ARMv8 when present and constant-time fixslicing otherwise, and

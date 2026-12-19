@@ -7,8 +7,8 @@
 //! this one is greased.
 
 use rand_core::CryptoRng;
-use x25519_dalek::{EphemeralSecret, PublicKey};
 
+use crate::crypto::curve25519::curve25519::x25519_keypair;
 use crate::ssl::bytestring::{Cbb, CbbBody, CbbError, CbbResult};
 use crate::ssl::cipher_suites::{tls12_cipher_suites, tls13_cipher_suites};
 use crate::ssl::extensions::{Extension, K_EXTENSIONS, K_NUM_EXTENSIONS};
@@ -158,7 +158,7 @@ fn ech_grease_body<R: CryptoRng + ?Sized>(
     } else {
         EVP_HPKE_CHACHA20_POLY1305
     };
-    let enc = PublicKey::from(&EphemeralSecret::random_from_rng(rng));
+    let (enc, _) = x25519_keypair(rng);
     let payload_len = 32 * (rng.next_u64() % 4 + 4) as usize + 16;
     let mut payload = vec![0u8; payload_len];
     rng.fill_bytes(&mut payload);
@@ -166,7 +166,7 @@ fn ech_grease_body<R: CryptoRng + ?Sized>(
     c.add_u16(EVP_HPKE_HKDF_SHA256);
     c.add_u16(aead);
     c.add_u8(seed[GreaseIndex::EchConfigId as usize]);
-    c.add_u16_length_prefixed(|c| c.add_bytes(enc.as_bytes()))
+    c.add_u16_length_prefixed(|c| c.add_bytes(&enc))
         .expect("an X25519 share fits a u16 prefix");
     c.add_u16_length_prefixed(|c| c.add_bytes(&payload))
         .expect("a payload of at most 240 bytes fits a u16 prefix");

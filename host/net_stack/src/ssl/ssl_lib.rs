@@ -674,7 +674,7 @@ mod tests {
             client_random: message[6..38].try_into().unwrap(),
             message,
             session_id: vec![],
-            key_shares: vec![SslKeyShare::X25519(x25519_dalek::StaticSecret::from(key))],
+            key_shares: vec![SslKeyShare::X25519(key)],
             key_share_bytes: vec![],
             grease_seed: [0; 8],
             extension_permutation,

@@ -412,7 +412,7 @@ fn wycheproof_x25519() {
     let mut c = Census::new("x25519_test.json");
     for (_, t) in wycheproof_tests("x25519_test.json") {
         let private: [u8; 32] = field(&t, "private").try_into().expect("32 bytes");
-        let share = SslKeyShare::X25519(x25519_dalek::StaticSecret::from(private));
+        let share = SslKeyShare::X25519(private);
         let ok = share.decap(&field(&t, "public")).ok() == Some(field(&t, "shared"));
         c.record(&t, ok);
     }

@@ -64,6 +64,17 @@ pub fn constant_time_select_8(mask: CryptoWord, a: u8, b: u8) -> u8 {
     (m & a) | (!m & b)
 }
 
+/// constant_time_conditional_memxor: xors `src` into `dst` if `mask` is all ones, and leaves `dst` as it is
+/// if `mask` is zero. The mask is applied without a value barrier, as BoringSSL's vector loop applies it to
+/// every whole 32 bytes on GCC and Clang; a barrier per call costs X25519's table select a few percent.
+pub fn constant_time_conditional_memxor(dst: &mut [u8], src: &[u8], mask: CryptoWord) {
+    debug_assert_eq!(dst.len(), src.len(), "the two ranges are the same length");
+    let mask = mask as u8;
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d ^= mask & s;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -925,6 +925,7 @@ mod tests {
 #[cfg(test)]
 mod tls12_tests {
     use super::*;
+    use crate::crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
     use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::client_hello::{Platform, client_hello};
     use crate::ssl::handshake::CertVerifyResult;
@@ -938,7 +939,6 @@ mod tls12_tests {
     use crate::ssl::{ParsedClientHello, test_vector};
     use crate::test::rsa_private::RsaPrivateKey;
     use rand_core::CryptoRng;
-    use x25519_dalek::{PublicKey, StaticSecret};
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
@@ -1060,7 +1060,7 @@ mod tls12_tests {
         client_random: [u8; 32],
         client_session_id: Vec<u8>,
         server_random: [u8; 32],
-        ecdhe: StaticSecret,
+        ecdhe: [u8; 32],
         transcript: Vec<u8>,
         /// After finish: the opener of the client's records, and both sides' verify_data.
         client_opener: Option<SslAeadContext>,
@@ -1100,7 +1100,7 @@ mod tls12_tests {
                 client_random,
                 client_session_id,
                 server_random,
-                ecdhe: StaticSecret::from([9u8; 32]),
+                ecdhe: [9u8; 32],
                 transcript,
                 client_opener: None,
                 verify_data: (Vec::new(), Vec::new()),
@@ -1161,7 +1161,7 @@ mod tls12_tests {
         ) -> Vec<u8> {
             let mut params = vec![NAMED_CURVE_TYPE];
             params.extend(group.to_be_bytes());
-            let public = PublicKey::from(&self.ecdhe).to_bytes();
+            let public = x25519_public_from_private(&self.ecdhe);
             params.push(public.len() as u8);
             params.extend(public);
             let signed = [&self.client_random[..], &self.server_random, &params].concat();
@@ -1247,14 +1247,14 @@ mod tls12_tests {
             assert_eq!(&rest[cke_len..cke_len + 6], &[20, 3, 3, 0, 1, 1]);
             let sealed = &rest[cke_len + 6..];
             let client_public: [u8; 32] = cke[5..].try_into().unwrap();
-            let premaster = self.ecdhe.diffie_hellman(&PublicKey::from(client_public));
+            let premaster = x25519(&self.ecdhe, &client_public).expect("a contributory share");
             self.transcript.extend(&cke);
             let digest = tls12_cipher(suite).unwrap().prf;
             let master = if ems {
                 tls1_prf(
                     digest,
                     48,
-                    premaster.as_bytes(),
+                    &premaster,
                     b"extended master secret",
                     &digest.digest(&self.transcript),
                     &[],
@@ -1263,7 +1263,7 @@ mod tls12_tests {
                 tls1_prf(
                     digest,
                     48,
-                    premaster.as_bytes(),
+                    &premaster,
                     b"master secret",
                     &self.client_random,
                     &self.server_random,

@@ -4,8 +4,10 @@
 use elliptic_curve::Generate;
 use elliptic_curve::sec1::ToSec1Point;
 use rand_core::CryptoRng;
-use x25519_dalek::{PublicKey, StaticSecret};
 
+use crate::crypto::curve25519::curve25519::{
+    X25519_PRIVATE_KEY_LEN, X25519_PUBLIC_VALUE_LEN, x25519, x25519_keypair,
+};
 use crate::crypto::fipsmodule::mlkem::{
     MLKEM_SEED_BYTES, MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey,
     mlkem768_decap, mlkem768_generate_key_external_seed,
@@ -15,17 +17,15 @@ use crate::ssl::ssl_config::{
 };
 use crate::ssl::tls_record::{Reason, SSL_AD_ILLEGAL_PARAMETER, SslError};
 
-/// RFC 7748's X25519 public value.
-const X25519_PUBLIC_VALUE_LEN: usize = 32;
-
 /// A generated key share and its private key.
 pub enum SslKeyShare {
-    X25519(StaticSecret),
+    /// X25519KeyShare: the private key's 32 bytes.
+    X25519([u8; X25519_PRIVATE_KEY_LEN]),
     /// draft-ietf-tls-ecdhe-mlkem X25519MLKEM768: ML-KEM-768 then X25519 on the wire. The decapsulation key
     /// holds its expanded matrix, kilobytes, so it is boxed.
     X25519MlKem768 {
         mlkem: Box<Mlkem768PrivateKey>,
-        x25519: StaticSecret,
+        x25519: [u8; X25519_PRIVATE_KEY_LEN],
     },
     /// ECKeyShare over P-256 or P-384: a scalar in [1, n-1], the public value an uncompressed point.
     P256(p256::NonZeroScalar),
@@ -39,9 +39,8 @@ impl SslKeyShare {
     pub fn generate<R: CryptoRng + ?Sized>(group_id: u16, rng: &mut R) -> (Self, Vec<u8>) {
         match group_id {
             SSL_GROUP_X25519 => {
-                let secret = StaticSecret::random_from_rng(rng);
-                let public = PublicKey::from(&secret).to_bytes().to_vec();
-                (SslKeyShare::X25519(secret), public)
+                let (public, private_key) = x25519_keypair(rng);
+                (SslKeyShare::X25519(private_key), public.to_vec())
             }
             SSL_GROUP_X25519_MLKEM768 => {
                 // MLKEM768_generate_key draws a 64-byte seed (FIPS 203 §7.1 ML-KEM.KeyGen's d and z).
@@ -49,9 +48,9 @@ impl SslKeyShare {
                 rng.fill_bytes(&mut seed);
                 let mut mlkem_public_key = [0u8; MLKEM768_PUBLIC_KEY_BYTES];
                 let mlkem = mlkem768_generate_key_external_seed(&mut mlkem_public_key, &seed);
-                let x25519 = StaticSecret::random_from_rng(rng);
+                let (x25519_public, x25519) = x25519_keypair(rng);
                 let mut public = mlkem_public_key.to_vec();
-                public.extend_from_slice(PublicKey::from(&x25519).as_bytes());
+                public.extend_from_slice(&x25519_public);
                 (SslKeyShare::X25519MlKem768 { mlkem, x25519 }, public)
             }
             SSL_GROUP_SECP256R1 => {
@@ -74,13 +73,9 @@ impl SslKeyShare {
     /// point's x-coordinate.
     pub fn decap(&self, ciphertext: &[u8]) -> Result<Vec<u8>, SslError> {
         let bad_point = SslError::alert(Reason::BAD_ECPOINT, SSL_AD_ILLEGAL_PARAMETER);
-        let x25519 = |secret: &StaticSecret, public: &[u8]| {
+        let x25519 = |private_key: &[u8; X25519_PRIVATE_KEY_LEN], public: &[u8]| {
             let public: [u8; X25519_PUBLIC_VALUE_LEN] = public.try_into().map_err(|_| bad_point)?;
-            let shared = secret.diffie_hellman(&PublicKey::from(public));
-            if !shared.was_contributory() {
-                return Err(bad_point);
-            }
-            Ok(shared.to_bytes())
+            x25519(private_key, &public).ok_or(bad_point)
         };
         match self {
             SslKeyShare::X25519(secret) => Ok(x25519(secret, ciphertext)?.to_vec()),
@@ -192,15 +187,11 @@ mod tests {
     #[test]
     fn encap() {
         let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-        let server = StaticSecret::random_from_rng(&mut rng);
-        let server_public = PublicKey::from(&server).to_bytes();
+        let (server_public, server) = x25519_keypair(&mut rng);
         let (public, secret) =
             SslKeyShare::encap(SSL_GROUP_X25519, &server_public, &mut rng).unwrap();
         let client: [u8; 32] = public.try_into().unwrap();
-        assert_eq!(
-            server.diffie_hellman(&PublicKey::from(client)).as_bytes()[..],
-            secret[..]
-        );
+        assert_eq!(x25519(&server, &client).unwrap()[..], secret[..]);
         assert_eq!(
             SslKeyShare::encap(SSL_GROUP_SECP384R1, &[4; 97], &mut rng),
             Err(SslError::alert(
@@ -225,7 +216,7 @@ mod tests {
                 .try_into()
                 .unwrap();
         let bob_public = hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
-        let share = SslKeyShare::X25519(StaticSecret::from(alice));
+        let share = SslKeyShare::X25519(alice);
         assert_eq!(
             share.decap(&bob_public).unwrap(),
             hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
@@ -251,12 +242,12 @@ mod tests {
         let mut entropy = [0; 32];
         rng.fill_bytes(&mut entropy);
         let (ct, kem_secret) = mlkem768_encap_external_entropy(&ek, &entropy);
-        let server = StaticSecret::random_from_rng(&mut rng);
+        let (server_public, server) = x25519_keypair(&mut rng);
         let client_x: [u8; 32] = public[1184..].try_into().unwrap();
         let mut ciphertext = ct.to_vec();
-        ciphertext.extend_from_slice(PublicKey::from(&server).as_bytes());
+        ciphertext.extend_from_slice(&server_public);
         let mut expected = kem_secret.to_vec();
-        expected.extend_from_slice(server.diffie_hellman(&PublicKey::from(client_x)).as_bytes());
+        expected.extend_from_slice(&x25519(&server, &client_x).unwrap());
         assert_eq!(share.decap(&ciphertext).unwrap(), expected);
         assert_eq!(
             share.decap(&ciphertext[1..]),

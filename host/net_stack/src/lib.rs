@@ -15,6 +15,7 @@ pub mod quiche;
 pub mod socket;
 pub mod spdy;
 pub mod ssl;
+pub mod third_party;
 pub mod url;
 
 #[cfg(test)]
