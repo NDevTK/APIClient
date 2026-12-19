@@ -850,7 +850,8 @@ mod tests {
     use crate::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
     use crate::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
     use crate::cert::ev_root_ca_metadata::EvRootCaMetadata;
-    use crate::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
+    use crate::cert::internal::platform_trust_store::PlatformTrustStore;
+    use crate::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
     use crate::cert::internal::trust_store_chrome::TrustStoreChrome;
     use crate::socket::socket_test_util::{MockData, MockTransport};
     use crate::ssl::tls_record::SSL_AD_PROTOCOL_VERSION;
@@ -864,7 +865,10 @@ mod tests {
                 CrlSet::empty_crl_set_for_testing(),
                 Box::new(DoNothingCtVerifier),
                 Rc::new(DefaultCtPolicyEnforcer),
-                create_chrome_only_system_trust_store(TrustStoreChrome::new()),
+                create_ssl_system_trust_store_chrome_root(
+                    TrustStoreChrome::new(),
+                    PlatformTrustStore::empty(),
+                ),
                 &InstanceParams::default(),
                 EvRootCaMetadata::compiled(),
             )),

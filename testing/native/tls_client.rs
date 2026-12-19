@@ -29,7 +29,8 @@ use apiclient_net_stack::cert::crl_set::CrlSet;
 use apiclient_net_stack::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
 use apiclient_net_stack::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
 use apiclient_net_stack::cert::ev_root_ca_metadata::EvRootCaMetadata;
-use apiclient_net_stack::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
+use apiclient_net_stack::cert::internal::platform_trust_store::PlatformTrustStore;
+use apiclient_net_stack::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
 use apiclient_net_stack::cert::internal::trust_store_chrome::TrustStoreChrome;
 use apiclient_net_stack::cert::x509_util::default_parse_certificate_options;
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
@@ -239,8 +240,9 @@ impl Clock for SystemClock {
     }
 }
 
-/// The verifier a profile with the oracle's root added would have: the Chrome Root Store, and `root` as an
-/// additional trust anchor. CT and the CRLSet are not configured (docs/net-stack-design.md §4 step 8).
+/// The verifier a profile with the oracle's root added would have: the Chrome Root Store over a platform holding
+/// no local anchors, and `root` as an additional trust anchor. CT and the CRLSet are not configured
+/// (docs/net-stack-design.md §4 step 8).
 fn context(root: &[u8]) -> SslClientContext {
     let mut errors = CertErrors::new();
     let anchor = ParsedCertificate::create(
@@ -258,7 +260,10 @@ fn context(root: &[u8]) -> SslClientContext {
             CrlSet::empty_crl_set_for_testing(),
             Box::new(DoNothingCtVerifier),
             Rc::new(DefaultCtPolicyEnforcer),
-            create_chrome_only_system_trust_store(TrustStoreChrome::new()),
+            create_ssl_system_trust_store_chrome_root(
+                TrustStoreChrome::new(),
+                PlatformTrustStore::empty(),
+            ),
             &InstanceParams {
                 additional_trust_anchors: vec![anchor],
                 ..InstanceParams::default()

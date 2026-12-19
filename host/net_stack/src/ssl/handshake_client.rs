@@ -1572,7 +1572,8 @@ mod tls12_tests {
         use crate::cert::ct_policy_enforcer::DefaultCtPolicyEnforcer;
         use crate::cert::do_nothing_ct_verifier::DoNothingCtVerifier;
         use crate::cert::ev_root_ca_metadata::EvRootCaMetadata;
-        use crate::cert::internal::system_trust_store::create_chrome_only_system_trust_store;
+        use crate::cert::internal::platform_trust_store::PlatformTrustStore;
+        use crate::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
         use crate::cert::internal::trust_store_chrome::TrustStoreChrome;
         use crate::cert::x509_util::parse_all_valid_certs;
         use crate::socket::socket_test_util::MockTransport;
@@ -1595,7 +1596,10 @@ mod tls12_tests {
                 CrlSet::empty_crl_set_for_testing(),
                 Box::new(DoNothingCtVerifier),
                 Rc::new(DefaultCtPolicyEnforcer),
-                create_chrome_only_system_trust_store(TrustStoreChrome::new()),
+                create_ssl_system_trust_store_chrome_root(
+                    TrustStoreChrome::new(),
+                    PlatformTrustStore::empty(),
+                ),
                 &InstanceParams {
                     additional_trust_anchors: parse_all_valid_certs(&anchors),
                     ..Default::default()

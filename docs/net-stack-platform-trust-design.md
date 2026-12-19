@@ -118,13 +118,31 @@ read.
 
 ### 2.1 What it reads, and where it lives
 
-**The output.** A platform trust snapshot: an ordered list of records, each holding:
+**The output.** A platform trust snapshot: how its store matches an issuer's name, and an ordered list of
+records, each certificate once. A record holds:
 - the certificate's DER;
-- its trust: Anchor{enforce_constraints, enforce_expiry}, AnchorOrLeaf{same}, Leaf{require_self_signed},
-  Distrusted, or IssuerOnly (Windows CA, and untrusted NSS DB certificates);
-- the slot or store class it came from, for the census.
+- GetTrust's answer for it, a bssl CertificateTrust as the OS's store computes it: an anchor, an anchor or leaf,
+  or a leaf with their enforcement flags, Distrusted, or Unspecified for a certificate held only as an issuer
+  (Windows CA, untrusted NSS DB certificates, macOS keychain intermediates);
+- whether SyncGetIssuersOf returns it.
 
-A snapshot is identified by the SHA-256 of its canonical serialization.
+The name match and the issuer flag are separate facts because the three stores differ on them (fetched):
+- TrustStoreNSS and TrustStoreWin match the raw issuer TLV byte for byte (CERT_CreateSubjectCertList,
+  CERT_FIND_SUBJECT_NAME); TrustStoreMac's sources are CertIssuerSourceStatic, which match normalized names.
+- TrustStoreWin leaves Disallowed and TrustedPeople out of its issuer collection (InitializeAllCertsStore), so a
+  Disallowed certificate is distrusted but never an issuer.
+- TrustStoreNSS parses issuers with default `{}` options, so it drops one whose serial number is invalid, which
+  DefaultParseCertificateOptions would accept; its GetTrust still answers for it by DER.
+
+Record order is the OS's order of one subject's issuers. The path builder re-sorts issuers by priority,
+self-issuance and validity (SortRemainingIssuers), so the order decides only among issuers of equal validity.
+
+The slot or store class each record came from, for the census, joins the record with the first reader that
+writes it (step 3).
+
+A snapshot is identified by the SHA-256 of its canonical serialization. Canonical means each certificate once,
+every record parsing under DefaultParseCertificateOptions, and no record that neither carries trust nor is an
+issuer; PlatformTrustStore refuses any other snapshot.
 
 **Host state.** The snapshot is host state that a flow reads, so it is part of the recipe, like the
 CRLSet (verify design §4):
@@ -139,7 +157,8 @@ CRLSet (verify design §4):
 **The verifier side** is one platform-neutral component in net_stack: `cert/internal/platform_trust_store.rs`
 (PlatformTrustStore), a bssl TrustStore over a snapshot.
 - GetTrust is an exact-DER lookup.
-- SyncGetIssuersOf matches on the raw issuer TLV, including the IssuerOnly records.
+- SyncGetIssuersOf returns the issuer records whose subject matches under the snapshot's name match, in record
+  order.
 - SystemTrustStoreChrome(platform, chrome) replaces create_chrome_only_system_trust_store. The order is
   [platform, chrome], and IsLocallyTrustedRoot reads the platform half, as system_trust_store.cc does.
 - Each OS's own trust rules (sections 1.2 and 1.3) are applied by its reader when it writes a record's
@@ -156,8 +175,9 @@ by software running as the person, so it is untrusted input, and the trusted zon
 - It has no network and no write access. It answers one request over its channel and exits.
 - The zone checks only the framing: lengths and the enum tags. It never parses DER, and it hashes the
   bytes to name the snapshot.
-- The DER is parsed only in the network process, which already parses untrusted DER inside its own
-  sandbox.
+- The network process parses the DER, as it already parses untrusted DER inside its own sandbox. A reader
+  parses too where its OS's rule needs a parsed certificate: TrustStoreMac's self-issued test and intermediate
+  filter, and TrustStoreNSS's strict issuer parse.
 
 **The established library each OS forces:**
 - **Linux: system NSS (libnss3, C), loaded in the reader.** The requirement to read what Chrome reads forces

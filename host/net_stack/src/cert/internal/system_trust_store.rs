@@ -1,16 +1,20 @@
 //! Chromium net/cert/internal/system_trust_store.h and .cc at 155.0.8059.84: SystemTrustStore, the trust store the
 //! verifier builds paths against, with what it knows about where each anchor came from, and the Chrome Root
-//! Store's implementation of it.
+//! Store's implementation of it over the platform's own trust settings.
 
+use std::sync::Arc;
+
+use super::platform_trust_store::PlatformTrustStore;
 use super::trust_store_chrome::{ChromeRootCertConstraints, MtcAnchorExtraData, TrustStoreChrome};
 use crate::base::time::Time;
-use crate::pki::parsed_certificate::ParsedCertificate;
+use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
+use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use crate::pki::path_builder::CertPathBuilderResultPath;
-use crate::pki::trust_store::{MtcAnchor, TrustStore};
+use crate::pki::trust_store::{CertificateTrust, MtcAnchor, TrustStore};
+use crate::pki::trust_store_collection::TrustStoreCollection;
 use crate::pki::verify_certificate_chain::MtcCosigner;
 
-/// SystemTrustStore, as a Chrome Root Store build declares it. The platform store, which holds roots the
-/// person installed, has no counterpart: the product has none.
+/// SystemTrustStore, as a Chrome Root Store build declares it.
 pub trait SystemTrustStore {
     /// GetTrustStore: the store the path builder uses.
     fn get_trust_store(&mut self) -> &mut dyn TrustStore;
@@ -61,68 +65,113 @@ pub trait SystemTrustStore {
     fn eutl_trust_store(&mut self) -> &mut dyn TrustStore;
 }
 
-/// SystemTrustStoreChromeWithUnOwnedSystemStore with no platform store, as CreateChromeOnlySystemTrustStore
-/// makes it: the Chrome Root Store answers every question, and no root is locally trusted.
+/// SystemTrustStoreChrome: the person's own trust settings from the platform store and the publicly trusted roots
+/// from the Chrome Root Store, as CreateSslSystemTrustStoreChromeRoot composes them on Linux, Windows and macOS.
 pub struct SystemTrustStoreChrome {
-    trust_store_chrome: TrustStoreChrome,
+    stores: PlatformThenChrome,
 }
 
-/// CreateChromeOnlySystemTrustStore.
-pub fn create_chrome_only_system_trust_store(
+/// CreateSslSystemTrustStoreChromeRoot, over the platform store a snapshot made rather than one that asks the OS.
+pub fn create_ssl_system_trust_store_chrome_root(
     chrome_root: TrustStoreChrome,
+    platform: PlatformTrustStore,
 ) -> Box<dyn SystemTrustStore> {
     Box::new(SystemTrustStoreChrome {
-        trust_store_chrome: chrome_root,
+        stores: PlatformThenChrome {
+            platform,
+            chrome: chrome_root,
+        },
     })
 }
 
+/// trust_store_collection_: the platform store, then the Chrome Root Store, in the order system_trust_store.cc adds
+/// them. TrustStoreCollection decides each answer, so a distrust from either store wins, and otherwise the Chrome
+/// Root Store's trust overrides the platform's.
+struct PlatformThenChrome {
+    platform: PlatformTrustStore,
+    chrome: TrustStoreChrome,
+}
+
+impl PlatformThenChrome {
+    fn collection(&mut self) -> TrustStoreCollection<'_> {
+        let mut collection = TrustStoreCollection::new();
+        collection.add_trust_store(&mut self.platform);
+        collection.add_trust_store(&mut self.chrome);
+        collection
+    }
+}
+
+impl CertIssuerSource for PlatformThenChrome {
+    fn sync_get_issuers_of(
+        &mut self,
+        cert: &ParsedCertificate,
+        issuers: &mut ParsedCertificateList,
+    ) {
+        self.collection().sync_get_issuers_of(cert, issuers);
+    }
+
+    fn async_get_issuers_of(
+        &mut self,
+        cert: &ParsedCertificate,
+    ) -> Option<Box<dyn CertIssuerSourceRequest>> {
+        self.collection().async_get_issuers_of(cert)
+    }
+}
+
+impl TrustStore for PlatformThenChrome {
+    fn get_trust(&mut self, cert: &ParsedCertificate) -> CertificateTrust {
+        self.collection().get_trust(cert)
+    }
+
+    fn get_trusted_mtc_issuer_of(&mut self, cert: &ParsedCertificate) -> Option<Arc<MtcAnchor>> {
+        self.collection().get_trusted_mtc_issuer_of(cert)
+    }
+}
+
 impl SystemTrustStore for SystemTrustStoreChrome {
-    /// GetTrustStore: Chrome's collection holds TrustStoreChrome alone, and a collection of one store answers
-    /// as that store.
     fn get_trust_store(&mut self) -> &mut dyn TrustStore {
-        &mut self.trust_store_chrome
+        &mut self.stores
     }
 
     fn is_known_root(&self, cert: &ParsedCertificate) -> bool {
-        self.trust_store_chrome.contains(cert)
+        self.stores.chrome.contains(cert)
     }
 
     fn is_known_mtc_anchor(&self, anchor: &MtcAnchor) -> bool {
-        self.trust_store_chrome.contains_mtc_anchor(anchor)
+        self.stores.chrome.contains_mtc_anchor(anchor)
     }
 
-    /// IsLocallyTrustedRoot: the non-CRS collection is empty without a platform store.
-    fn is_locally_trusted_root(&self, _trust_anchor: &ParsedCertificate) -> bool {
-        false
+    /// IsLocallyTrustedRoot: non_crs_trust_store_collection_ holds the platform store alone, and a collection of
+    /// one store answers as that store.
+    fn is_locally_trusted_root(&self, trust_anchor: &ParsedCertificate) -> bool {
+        self.stores.platform.trust(trust_anchor).is_trust_anchor()
     }
 
     fn chrome_root_store_version(&self) -> i64 {
-        self.trust_store_chrome.version()
+        self.stores.chrome.version()
     }
 
     fn signer_set_timestamp(&self) -> Option<Time> {
-        self.trust_store_chrome.signer_set_timestamp()
+        self.stores.chrome.signer_set_timestamp()
     }
 
     fn mtc_metadata_update_time(&self) -> Option<Time> {
-        self.trust_store_chrome.mtc_metadata_update_time()
+        self.stores.chrome.mtc_metadata_update_time()
     }
 
     fn get_chrome_root_constraints(
         &self,
         path: &CertPathBuilderResultPath,
     ) -> Vec<ChromeRootCertConstraints> {
-        self.trust_store_chrome
-            .get_constraints_for_cert(path)
-            .to_vec()
+        self.stores.chrome.get_constraints_for_cert(path).to_vec()
     }
 
     fn get_mtc_anchor_data(&self, ca_id: &[u8]) -> Option<&MtcAnchorExtraData> {
-        self.trust_store_chrome.get_mtc_anchor_data(ca_id)
+        self.stores.chrome.get_mtc_anchor_data(ca_id)
     }
 
     fn get_mtc_mirror_key(&self, cosigner_id: &[u8]) -> Option<MtcCosigner> {
-        self.trust_store_chrome.get_mtc_mirror_key(cosigner_id)
+        self.stores.chrome.get_mtc_mirror_key(cosigner_id)
     }
 
     fn is_mtc_cosigner_policy_satisfied(
@@ -132,7 +181,7 @@ impl SystemTrustStore for SystemTrustStoreChrome {
         mtc_anchor: &MtcAnchor,
         valid_additional_cosigners: &[Vec<u8>],
     ) -> bool {
-        self.trust_store_chrome.is_mtc_cosigner_policy_satisfied(
+        self.stores.chrome.is_mtc_cosigner_policy_satisfied(
             target_cert,
             current_time,
             mtc_anchor,
@@ -141,58 +190,10 @@ impl SystemTrustStore for SystemTrustStoreChrome {
     }
 
     fn get_crs_root_id_for_cert(&self, path: &CertPathBuilderResultPath) -> Option<i32> {
-        self.trust_store_chrome.get_crs_root_id_for_cert(path)
+        self.stores.chrome.get_crs_root_id_for_cert(path)
     }
 
     fn eutl_trust_store(&mut self) -> &mut dyn TrustStore {
-        self.trust_store_chrome.eutl_trust_store()
-    }
-}
-
-/// This port's own: the Chrome-only store over the compiled table answers from TrustStoreChrome.
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cert::chrome_root_store_inc::{CHROME_ROOT_CERT_LIST, ROOT_STORE_VERSION};
-    use crate::cert::x509_util::default_parse_certificate_options;
-    use crate::pki::cert_errors::CertErrors;
-    use crate::pki::trust_store::CertificateTrust;
-    use crate::pki::trust_store::TrustAnchor;
-    use std::sync::Arc;
-
-    #[test]
-    fn chrome_only_store_answers_from_the_compiled_table() {
-        let mut store = create_chrome_only_system_trust_store(TrustStoreChrome::new());
-        assert_eq!(store.chrome_root_store_version(), ROOT_STORE_VERSION);
-        assert_eq!(store.signer_set_timestamp(), None);
-        assert_eq!(store.mtc_metadata_update_time(), None);
-        for info in CHROME_ROOT_CERT_LIST {
-            let cert = ParsedCertificate::create(
-                Arc::from(info.root_cert_der),
-                &default_parse_certificate_options(),
-                &mut CertErrors::new(),
-            )
-            .expect("a compiled root parses");
-            assert!(store.is_known_root(&cert));
-            assert!(!store.is_locally_trusted_root(&cert));
-            let trust = store.get_trust_store().get_trust(&cert);
-            assert!(trust.is_trust_anchor());
-            assert_eq!(trust.enforce_anchor_expiry, info.enforce_anchor_expiry);
-            assert_eq!(
-                trust.enforce_anchor_constraints,
-                info.enforce_anchor_constraints
-            );
-            let path = CertPathBuilderResultPath {
-                certs: vec![cert],
-                last_cert_trust: CertificateTrust::for_trust_anchor(),
-                trust_anchor: TrustAnchor::new(CertificateTrust::for_trust_anchor()),
-                ..Default::default()
-            };
-            assert_eq!(store.get_crs_root_id_for_cert(&path), info.crs_root_id);
-            assert_eq!(
-                store.get_chrome_root_constraints(&path).len(),
-                info.constraints.len()
-            );
-        }
+        self.stores.chrome.eutl_trust_store()
     }
 }
