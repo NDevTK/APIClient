@@ -6529,7 +6529,9 @@ static JSValue js_cssd_descriptor_set(JSContext *ctx, JSValueConst this_val, JSV
         JS_FreeValue(ctx, block);
         return cssd_readonly_throw(ctx);
     }
-    /* null is "" — the IDL says [LegacyNullToEmptyString] — and an unknown is what cssd_value decides. */
+    /* null reached here as the setter id converted it: "" where the IDL says [LegacyNullToEmptyString] (CSS Fonts 5
+       §9.1, CSSOM §6.4.7) and "null" where it does not (CSS Anchor Positioning 1 §8.1). An unknown is what
+       cssd_value decides. */
     if (!cssd_value(ctx, val, "descriptor IDL attribute setter", name, &v)) {
         JS_FreeValue(ctx, block);
         return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
