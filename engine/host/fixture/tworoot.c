@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `tworoot` document (fixture/tworoot.h): one markup value joins the fragment with one message's
    data, and another joins a prior message's data, the fragment and a later message's data; each PoC states

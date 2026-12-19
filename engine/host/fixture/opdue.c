@@ -1,5 +1,9 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/spill_js.h"
+#include "core/frame/remote_object.h"
+#include "solver/engine.h"
+#include "core/css/css_computed_value.h"
 #include "fixture/opdue.h"
 
 /* One answer notice of the operation-due document's two questions (`remoteop.answer<TAB><token><TAB><world><TAB>

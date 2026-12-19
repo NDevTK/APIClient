@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `childremoverest` document (fixture/childremoverest.h): fixture/removerest.h's rows for an
    el.remove() of the box, which rests inside the call; the sibling arm reads the box in place. */

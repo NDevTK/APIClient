@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
+#include "core/frame/location.h"
 
 /* As s_rooted_source, for a record whose source reads stored value `root` alone: one naming no attacker source
    (the address's components, window.name, a message, the referrer), whose own record carries the delivery. A

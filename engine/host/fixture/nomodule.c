@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `nomodule` document (fixture/nomodule.h). */
 static void probes_nomodule(const char *js, Probe *tab, int *n) {

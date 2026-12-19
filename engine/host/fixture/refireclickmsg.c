@@ -1,5 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/solve.h"
 
 /* The re-fire-of-a-click-then-message document's ask (fixture_ask_refireclickmsg): solve_refire's answer, -1 before
    the ask. */

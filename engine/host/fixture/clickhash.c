@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `clickhash` document: a click listener nothing fires, writing the decoded fragment. */
 static void probes_clickhash(const char *js, Probe *tab, int *n) {

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `decoder` document. */
 static void probes_decoder(const char *js, Probe *tab, int *n) {

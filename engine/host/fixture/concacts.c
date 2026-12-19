@@ -1,5 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/engine.h"
 
 /* The concacts document's request (fixture/concacts.h): the highest occurrence a bill listed it at, and the
    replies written for it. */

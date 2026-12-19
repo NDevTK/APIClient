@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/navigable.h"
 
 /* The rows of the `adoptexpando` document: an element adopted out of a popup that is then closed keeps the wrapper,
    and so the expando, a browser keeps. The popup's realm stays live here for as long as any world that adopted the

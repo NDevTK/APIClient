@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `twinread` and `onceread` documents (fixture/twinread.h). In `twinread` an eval record rooted in
    a component may exist (parked); a fired one would be a world in which the component held two values. In

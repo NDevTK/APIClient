@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `orphan` document. */
 static void probes_orphan(const char *js, Probe *tab, int *n) {

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 static int fcs_has(const char *js, const char *needle);
 

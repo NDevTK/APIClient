@@ -1,5 +1,9 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "core/wasm/module_decoder.h"
+#include "core/frame/location.h"
+#include "solver/solve.h"
+#include "solver/recipe.h"
 
 /* The re-fire-past-an-XHR document's ask (fixture_ask_refirexhr): solve_refire's answer, -1 before the ask, and
    how many `R` entries of the finding's recipe name the send's address, -1 before it is read. */

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/navigable.h"
 
 /* The rows of the `gcsale` document (fixture/gcsale.h). */
 static void probes_gcsale(const char *js, Probe *tab, int *n) {

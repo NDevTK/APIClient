@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* Whether the fixture was shown a pending line for the font at `path`: under any provenance, or with
    `unforced` only on the page's own run (unpinned, and observed or derived), where the load is the page's act.

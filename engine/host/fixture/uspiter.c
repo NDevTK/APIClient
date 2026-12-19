@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* How many lines whose address begins with `prefix` were shown with the address class `address`. */
 static int tf_seen_address(const char *prefix, const char *address) {

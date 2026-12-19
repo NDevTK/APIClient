@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/concolic.h"
 
 /* Whether a fired `sink` record states, among its acts, a message act for `handler` whose own text holds `data`.
    An act is the text from its `{"kind":` to the next act's or the record's end; a record's earlier acts are the

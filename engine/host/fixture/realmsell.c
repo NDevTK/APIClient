@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/navigable.h"
 
 /* The rows of the `realmsell` document. */
 static void probes_realmsell(const char *js, Probe *tab, int *n) {

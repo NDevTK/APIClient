@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 #include "fixture/popover.h"
 
 /* The rows of the `popover` document. */

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The row of the `codegenrest` document (fixture/codegenrest.h): the code generation after the parse is charged
    the instructions its passes process as host work and rests between them, read from the census quickjs.c's

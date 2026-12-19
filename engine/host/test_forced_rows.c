@@ -1,5 +1,7 @@
+#include "solver/engine.h"
 /* The probe rows' shared half (test_forced_rows.h). */
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
 
 /* The registered rows functions, sorted by their file; registration order breaks a tie. */
 static struct { TfRowsFn fn; const char *file; } *g_tf_rows;

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* One `tt-eval` statement's row: reached, its createScript ran exactly once, and its `key` param reads `val`. */
 static void tt_eval_row(const char *js, const char *url, const char *key, const char *val, int *tt,

@@ -1,5 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/engine.h"
 
 /* `protobody`'s reply (fixture/protobody.h): built from the trusted zone's two halves as qjs_provide builds them. */
 #define TF_PROTO_BODY_URL "https://x.test/api/pb-owed"

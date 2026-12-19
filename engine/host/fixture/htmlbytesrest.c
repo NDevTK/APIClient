@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `htmlbytesrest` document (fixture/htmlbytesrest.h). innerhtml-bytes-rest: the setting arm's
    innerHTML of 800,007 bytes of markup rests inside the parse's feed (`sliceOverrunGapWork` under one quantum),

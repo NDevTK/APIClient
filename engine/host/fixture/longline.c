@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `longline` document (fixture/longline.h): CSS 2.2 §9.4.2's line box over 20,001 inline boxes
    and an atomic inline, filled across rests inside getBoundingClientRect. long-line-rests: every turn, the

@@ -1,5 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/spill_js.h"
+#include "core/intl/intl_host.h"
+#include "solver/engine.h"
+#include "core/fetch/headers.h"
+#include "core/fetch/fetch.h"
 
 /* The zone's latency on one refusal and one reply, for the declinekey document (fixture/declinekey.h), as
    the trusted zone behaves: an answer is composed from the line that was in the bill

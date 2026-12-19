@@ -1,5 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/engine.h"
 
 /* The WebSocket handshakes the zone was shown (a pending line in mode `websocket`), each with the request
    facts WebSockets §2.2 "Opening handshake" step 2 states, joined as

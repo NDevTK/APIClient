@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/display.h"
 
 /* The rows of the `navigator` document. */
 static void probes_navigator(const char *js, Probe *tab, int *n) {

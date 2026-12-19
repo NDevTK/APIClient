@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `lazyimg` document (fixture/lazyimg.h). A request is read off the pending lines the fixture's
    zone was shown: an unforced one is the page's own act, which the egress default sends. */

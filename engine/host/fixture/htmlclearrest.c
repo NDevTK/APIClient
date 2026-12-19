@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `htmlclearrest` document (fixture/htmlclearrest.h). innerhtml-clear-rests: the setting arm's
    innerHTML over the box, whose one child holds 100,002 elements, rests inside the setter (`sliceOverrunGapWork`

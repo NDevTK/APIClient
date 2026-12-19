@@ -1,5 +1,11 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "quickjs-step.h"
+#include "solver/decide.h"
+#include "core/wasm/module_decoder.h"
+#include "core/frame/location.h"
+#include "solver/solve.h"
+#include "solver/recipe.h"
 
 /* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
    the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */

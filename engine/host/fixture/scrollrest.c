@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `scrollrest` document (fixture/scrollrest.h): CSSOM View §6.1's scroll a target into view for
    a target in a scroll container below 20,000 block boxes. scroll-into-view-rests: every turn offers a suspend

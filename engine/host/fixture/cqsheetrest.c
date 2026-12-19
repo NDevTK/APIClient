@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The row of the `cqsheetrest` document (fixture/cqsheetrest.h): the member's answer reached its record with the
    `@container` rule's width, and no turn of the document held the thread for a quantum between two offers

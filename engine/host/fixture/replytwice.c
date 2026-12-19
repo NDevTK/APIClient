@@ -1,5 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/spill_js.h"
+#include "core/intl/intl_host.h"
+#include "solver/engine.h"
+#include "core/fetch/headers.h"
+#include "core/fetch/fetch.h"
 
 /* The zone's latency, modelled for one address. The trusted zone owes an answer from the bill that showed it
    and writes it at a later read, a request it was shown being its to answer whatever the engine's flows do

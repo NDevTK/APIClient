@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `rangeinsertrest` document (fixture/rangeinsertrest.h). range-insertnode-rests: the inserting
    arm's insertNode of the box of 100,002 elements at offset 2 of the target's Text node rests inside the call

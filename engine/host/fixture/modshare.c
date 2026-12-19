@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "solver/flow.h"
+#include "solver/engine.h"
 #include "fixture/modshare.h"
 
 /* The rows of the `modshare` documents (fixture/modshare.h). In each, both worlds run every module. `modshare`:

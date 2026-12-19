@@ -1,5 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "core/wasm/module_decoder.h"
+#include "solver/engine.h"
+#include "core/frame/location.h"
+#include "solver/solve.h"
+#include "solver/recipe.h"
 #include "fixture/refireact.h"
 
 /* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,

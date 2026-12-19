@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `candstarve` document (fixture/candstarve.h): the markup search over the decoded fragment fires
    while the family that detected it emits on every task, from an arm of the fragment's snapshot. */

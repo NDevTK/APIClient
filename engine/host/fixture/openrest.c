@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `openrest` document (fixture/openrest.h). open-rests: the opening arm's open() of a document
    holding the box of 100,002 elements rests inside the call (`sliceOverrunGapWork` under one quantum), and the arm

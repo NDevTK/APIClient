@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `fragrest` document (fixture/fragrest.h). fragment-append-rests: the appending arm's
    appendChild of a fragment holding the box of 100,002 elements rests inside the call (`sliceOverrunGapWork`

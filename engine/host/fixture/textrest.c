@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `textrest` document (fixture/textrest.h). textcontent-rests: the setting arm's textContent of a
    div with 100,002 children rests inside the setter (`sliceOverrunGapWork` under one quantum), and the arm then

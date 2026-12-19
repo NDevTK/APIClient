@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The row of the `slotrest` document (fixture/slotrest.h): a removeChild from a shadow root whose remove step
    10.1 walks the shadow root's 100,000 remaining nodes rests inside the call, read from `sliceOverrunGapWork`,

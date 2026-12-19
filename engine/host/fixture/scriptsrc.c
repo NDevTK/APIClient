@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `scriptsrc` document (fixture/scriptsrc.h). A script whose whole address the fragment supplies
    loads the program the attacker's server writes for it, an eval finding rooted in the attacker's answer to that

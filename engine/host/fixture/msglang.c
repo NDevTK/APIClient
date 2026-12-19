@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/window_message.h"
 
 /* The rows of the `msglang` document (fixture/msglang.h): the innerHTML <- message.data search fires, under a
    composed message whose suffix member is a String *validate a suffix* accepts. */

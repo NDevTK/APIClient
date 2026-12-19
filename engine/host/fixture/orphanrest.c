@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 #include "fixture/orphanrest.h"
 
 /* The row of the `orphanrest` document (fixture/orphanrest.h): the boot program's answer and the preferred drive

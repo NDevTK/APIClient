@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `shadowattachrest` document (fixture/shadowattachrest.h). attachshadow-rests: the attaching
    arm's attachShadow over a declarative shadow root of 100,002 children rests inside the call

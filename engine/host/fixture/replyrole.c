@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `replyrole` document (fixture/replyrole.h). */
 static void probes_replyrole(const char *js, Probe *tab, int *n) {

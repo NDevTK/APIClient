@@ -1,5 +1,6 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/engine.h"
 #include "fixture/personleave.h"
 
 /* Whether the person's navigation away was relayed to the exploring session of the `personleave` document. */

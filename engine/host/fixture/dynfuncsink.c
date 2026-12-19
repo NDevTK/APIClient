@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `dynfuncsink` document (fixture/dynfuncsink.h). */
 static void probes_dynfuncsink(const char *js, Probe *tab, int *n) {

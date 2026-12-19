@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* Whether the markup @S record whose source is `token` (holds it, unless `exact`) is fire-verified: 1 when it
    carries a PoC, 0 when it is parked, -1 when there is none. */

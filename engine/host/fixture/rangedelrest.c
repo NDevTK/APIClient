@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `rangedelrest` document (fixture/rangedelrest.h). range-delete-rests: the deleting arm's
    deleteContents of a range selecting the box of 100,002 elements rests inside the call (`sliceOverrunGapWork`

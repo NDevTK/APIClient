@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `tuplegate` document (fixture/tuplegate.h): the fragment sink behind the `m` tuple fires, its
    PoC stating the query its path's facets compose (the tuple present, its value beginning `on`), and the sink

@@ -1,4 +1,13 @@
 #include "test_forced_rows.h"
+#include "quickjs-step.h"
+#include "solver/c_alloc.h"
+#include "solver/decide.h"
+#include "solver/world.h"
+#include "core/layout/flex_item.h"
+#include "solver/engine.h"
+#include "solver/realm_holders.h"
+#include "core/fetch/fetch.h"
+#include "solver/result.h"
 #include "fixture/sale.h"
 #include "test_forced_host.h"
 

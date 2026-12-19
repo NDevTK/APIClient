@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `htmlrest` document (fixture/htmlrest.h). innerhtml-rests: the setting arm's innerHTML of a
    box of 100,002 elements into the empty target rests inside the setter (`sliceOverrunGapWork` under one

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* Does the one statement at `prefix` carry `needle` — the scoped form of what a bare prefix `strstr` beside a
    bare value `strstr` was standing in for. The two clauses named no record between them: the prefix said an

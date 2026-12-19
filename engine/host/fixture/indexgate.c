@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* One index-gate row: an innerHTML record rooted in `root` fired, and its PoC begins with `head`, the value the
    gate's facets composed. */

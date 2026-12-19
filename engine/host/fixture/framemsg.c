@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/window_message.h"
 
 /* The rows of the `framemsg` document (fixture/framemsg.h). */
 static void probes_framemsg(const char *js, Probe *tab, int *n) {

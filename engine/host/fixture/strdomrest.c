@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
+#include "solver/delivery_compose.h"
 #include "fixture/strdomrest.h"
 #include "test_forced_host.h"
 

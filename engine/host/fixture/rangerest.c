@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `rangerest` document (fixture/rangerest.h). range-extract-rests: the extracting arm's
    extractContents of a range selecting the box of 100,002 elements rests inside the call (`sliceOverrunGapWork`

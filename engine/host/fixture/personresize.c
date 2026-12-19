@@ -1,5 +1,7 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/engine.h"
+#include "solver/env_record.h"
 #include "fixture/personresize.h"
 
 /* Whether the person's resize was relayed to the exploring session of the `personresize` document. */

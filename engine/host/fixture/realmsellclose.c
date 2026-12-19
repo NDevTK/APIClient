@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/navigable.h"
 
 /* The rows of the `realmsellclose` document: realm-sell's ladder over a popup its holder closed before parking,
    with HTML §7.5.10's destroy as the rung between the realm's making and its holder's sale. */

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `witnessclass` document (fixture/witnessclass.h): the engine fires the witness's own bytes,
    so a filter refusing a character outside them leaves the PoC standing and one refusing a digit of the

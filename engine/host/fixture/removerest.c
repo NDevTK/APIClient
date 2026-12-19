@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `removerest` document (fixture/removerest.h). removechild-rests: the removing arm's removeChild
    of 100,002 elements rests inside the call, read from the scheduler's own record, `sliceOverrunGapWork` (the

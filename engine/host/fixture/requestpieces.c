@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `requestpieces` document (fixture/requestpieces.h): each request's mark names the query value
    its piece carries as that piece's root. */

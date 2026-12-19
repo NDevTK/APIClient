@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `insertrest` document (fixture/insertrest.h). appendchild-rests: the appending arm's appendChild
    of a detached box of 100,002 elements rests inside the call (`sliceOverrunGapWork` under one quantum), and the

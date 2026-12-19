@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location.h"
 
 /* The rows of the `ttsink` document (fixture/ttsink.h). Each negative row is a statement only while the
    positive row it names reads 1: an unreached write fires nothing either. */

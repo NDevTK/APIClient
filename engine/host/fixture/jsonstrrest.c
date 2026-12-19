@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The row of the `jsonstrrest` document (fixture/jsonstrrest.h): the parse's answer reached its record, and no
    turn of the document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the parse

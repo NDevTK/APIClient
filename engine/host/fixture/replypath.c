@@ -1,5 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/spill_js.h"
+#include "core/intl/intl_host.h"
+#include "solver/engine.h"
+#include "core/fetch/headers.h"
+#include "core/fetch/fetch.h"
 
 /* The zone's lag for the replypath document (fixture/replypath.h): the `late` arm's answer is owed from the bill
    that shows it until /api/rpathbusy, the busy sibling's last request, has been answered. */

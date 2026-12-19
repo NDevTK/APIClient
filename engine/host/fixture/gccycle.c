@@ -1,4 +1,7 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
+#include "solver/rest_unit.h"
+#include "core/timing/thread_work.h"
 
 /* The rows of the `gccycle` document (fixture/gccycle.h). */
 static void probes_gccycle(const char *js, Probe *tab, int *n) {

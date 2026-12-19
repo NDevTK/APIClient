@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "solver/decide.h"
+#include "core/frame/location.h"
 
 /* The rows of the `candslot` documents (fixture/candslot.h). In each, the innerHTML search over the fragment
    seeds candidates on a path holding a decision over the fragment itself. A candidate reads delivered bytes there,

@@ -1,5 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/spill_js.h"
+#include "core/intl/intl_host.h"
+#include "solver/engine.h"
+#include "core/fetch/headers.h"
+#include "core/fetch/fetch.h"
 #include "fixture/replyrecord.h"
 
 /* The zone's lag for the replytimer, replywake and routetimer documents (fixture/replyrecord.h): /api/rr-tm-owed and

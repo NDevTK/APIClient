@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/concolic.h"
 
 /* Whether the @S record of `sink` searched at a source ending in `member` (a `.member` path off message data)
    states exactly `origins` as its candidate list, read within that record's own object. */

@@ -1,5 +1,9 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "core/wasm/module_decoder.h"
+#include "core/frame/location.h"
+#include "solver/solve.h"
+#include "solver/recipe.h"
 
 /* The re-fire-past-a-frame document's ask (fixture_ask_refireframe): solve_refire's answer, -1 before the ask, and
    how many `R` entries of the finding's recipe name the frame's document load, -1 before it is read. */

@@ -1,5 +1,9 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "core/wasm/module_decoder.h"
+#include "core/frame/location.h"
+#include "solver/solve.h"
+#include "solver/recipe.h"
 
 /* The re-fire-of-an-open document's ask (fixture_ask_refireopen): solve_refire's answer (-1 before the ask), and
    whether the finding's recipe holds the attacker's open as its one `A` entry (-1 before it is read). */

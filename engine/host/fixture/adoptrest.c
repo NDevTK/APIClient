@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
 
 /* The rows of the `adoptrest` document (fixture/adoptrest.h). adopt-append-rests: the appending arm's two
    cross-document appendChild calls and adopt-adoptnode-rests: the '#an' arm's adoptNode, each rest inside the call

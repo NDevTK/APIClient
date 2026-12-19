@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "check.h"
+#include "solver/engine.h"
 #include "fixture/modshare.h"   /* MS_MODULE_OPEN, which compilejoin.h requires */
 #include "fixture/compilejoin.h"
 

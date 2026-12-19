@@ -6,6 +6,7 @@
 #define ENGINE_HOST_TEST_FORCED_HOST_H
 
 #include "quickjs.h"
+#include "solver/flow.h"
 
 /* One line of the zone's bill as fixture_provide splits it (engine_pending_split): `abs` its URL resolved
    against the document's address and serialized, `line` the line whole, and `key` the identity a reply is
@@ -95,6 +96,8 @@ const char *tf_sale_at(TfSaleState *s, const char *owed, unsigned how, void (*fi
 /* `sellInStep()`'s record (fixture/sale.h's salestep); the global is installed in every realm. */
 typedef struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } TfStepState;
 extern TfStepState g_tf_step;
+/* The frontier's census, taken once per probe table (probes_eval) and read by probe_frontier_state. */
+extern WfqCensus g_probe_frontier;
 /* The host's records the navigation document's rows read: route declarations (`document.seed` notices) drained,
    and whether one named FIXTURE_DECLARED_ROUTE stating `derived`; and document loads asked for a cross-site
    address. Kept for every document, since the drain asserts each declaration's grammar. */
