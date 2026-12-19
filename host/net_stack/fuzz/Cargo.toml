@@ -233,3 +233,10 @@ path = "fuzz_targets/hpack_round_trip.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "spdy_alt_svc_wire_format"
+path = "fuzz_targets/spdy_alt_svc_wire_format.rs"
+test = false
+doc = false
+bench = false
