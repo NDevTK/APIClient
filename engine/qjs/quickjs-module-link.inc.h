@@ -242,6 +242,9 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
                 val = JS_GetModuleNamespace(ctx, m1);
                 if (JS_IsException(val))
                     goto fail;
+                /* The cell is shared by every world that links this record and the namespace is per world, so
+                   the write rides the running world's delta like any cell write. */
+                cow_capture_vr(ctx, var_refs[mi->var_idx]);
                 set_value(ctx, &var_refs[mi->var_idx]->value, val);
 
                 module_trace(ctx, "namespace\n");
@@ -265,13 +268,9 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
                     val = JS_GetModuleNamespace(ctx, m2);
                     if (JS_IsException(val))
                         goto fail;
-                    /* A slot an earlier link wired keeps its cell: the namespace is m2's one object. */
+                    /* A slot an earlier link wired keeps its cell, which every world linking this record shares;
+                       its value is the running world's namespace of m2, written through the world's delta. */
                     var_ref = var_refs[mi->var_idx];
-                    if (var_ref && JS_IsObject(var_ref->value) &&
-                        JS_VALUE_GET_OBJ(var_ref->value) != JS_VALUE_GET_OBJ(val))
-                        DFAIL("a module's namespace import slot holds another namespace than this world's link "
-                              "resolves it to — two worlds' maps answer one of the record's requests with records "
-                              "of different text: build the import bindings per world");
                     if (!var_ref) {
                         var_ref = js_create_module_var(ctx, true);
                         if (!var_ref) {
@@ -280,6 +279,7 @@ static int js_module_linking_bindings(JSContext *ctx, JSModuleDef *m)
                         }
                         var_refs[mi->var_idx] = var_ref;
                     }
+                    cow_capture_vr(ctx, var_ref);
                     set_value(ctx, &var_ref->value, val);
 
                     module_trace(ctx, "namespace from\n");

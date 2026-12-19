@@ -749,6 +749,7 @@ typedef struct JSModuleEvalState {
     JSValue resolving_funcs[2];
     JSValue eval_exception;
     JSValue meta_obj;   /* §13.3.12.1's [[ImportMeta]]: written once per timeline, by JS_GetImportMeta */
+    JSValue module_ns;  /* §16.2.1.10 GetModuleNamespace's [[Namespace]]: written once per timeline */
     /* THE ASYNC PARENT LIST, and it has to be here because pending_async_dependencies is. The two are one
        accounting: js_module_eval_after_child increments the counter and appends to this array in the same
        breath, one pair per graph edge, and GatherAvailableAncestors decrements once per entry it walks.
@@ -848,6 +849,7 @@ void *JS_ModuleEvalStateSave(JSContext *ctx, void *mod)
     b->resolving_funcs[1] = js_dup(m->resolving_funcs[1]);
     b->eval_exception = js_dup(m->eval_exception);
     b->meta_obj = js_dup(m->meta_obj);
+    b->module_ns = js_dup(m->module_ns);
     return b;
 }
 
@@ -862,6 +864,7 @@ void JS_ModuleEvalStateRestore(JSContext *ctx, void *mod, void *blob)
     JS_FreeValue(ctx, m->resolving_funcs[1]);
     JS_FreeValue(ctx, m->eval_exception);
     JS_FreeValue(ctx, m->meta_obj);
+    JS_FreeValue(ctx, m->module_ns);
     /* NOT `js_module_set_status`, AND THIS IS THE ONE SITE WHERE THAT IS THE DEFECT RATHER THAN THE FIX. A
        restore is the delta being UNAPPLIED, so announcing it would offer the value being restored as this
        flow's FIRST baseline — and the host's dedup is first-baseline-wins, so the announcement would pin the
@@ -883,6 +886,7 @@ void JS_ModuleEvalStateRestore(JSContext *ctx, void *mod, void *blob)
     m->resolving_funcs[1] = js_dup(b->resolving_funcs[1]);
     m->eval_exception = js_dup(b->eval_exception);
     m->meta_obj = js_dup(b->meta_obj);
+    m->module_ns = js_dup(b->module_ns);
     /* The array is restored WITH the counter, never without it — see JSModuleEvalState. */
     js_free(ctx, m->async_parent_modules);
     m->async_parent_modules = js_module_apm_dup(ctx, b->async_parent_modules,
@@ -922,6 +926,7 @@ void *JS_ModuleEvalStateClone(JSContext *ctx, void *blob)
     c->resolving_funcs[1] = js_dup(b->resolving_funcs[1]);
     c->eval_exception = js_dup(b->eval_exception);
     c->meta_obj = js_dup(b->meta_obj);
+    c->module_ns = js_dup(b->module_ns);
     return c;
 }
 
@@ -950,6 +955,7 @@ void JS_ModuleEvalStateFree(JSRuntime *rt, void *blob)
     JS_FreeValueRT(rt, b->resolving_funcs[1]);
     JS_FreeValueRT(rt, b->eval_exception);
     JS_FreeValueRT(rt, b->meta_obj);
+    JS_FreeValueRT(rt, b->module_ns);
     js_free_rt(rt, b->async_parent_modules);
     js_free_rt(rt, b->loaded_modules);
     js_free_rt(rt, b);

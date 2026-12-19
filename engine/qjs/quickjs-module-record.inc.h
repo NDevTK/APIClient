@@ -1250,6 +1250,9 @@ JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m)
         val = js_build_module_ns(ctx, m);
         if (JS_IsException(val))
             return JS_EXCEPTION;
+        /* [[Namespace]] is per-timeline module state (JSModuleEvalState), announced before the write, so a
+           world forked before this read builds its own object rather than reading another world's creation. */
+        js_module_eval_capture(ctx, m);
         m->module_ns = val;
     }
     return js_dup(m->module_ns);
