@@ -1930,7 +1930,7 @@ UsedValueCbLink used_value_containing_block_link(lxb_dom_element_t *el)
 {
     UvCb cb = uv_cb(el);
     UsedValueCbLink l;
-    char nbuf[160], abuf[160];
+    char nbuf[160];
 
     if (cb.box == UV_CB_VIEWPORT)
         DFAILF("%s: §10.1's THIRD case — a `position: fixed` box's containing block — is the VIEWPORT, which "
@@ -1939,10 +1939,19 @@ UsedValueCbLink used_value_containing_block_link(lxb_dom_element_t *el)
               "anchors it to the layout viewport, which does not move when the document scrolls). Decide what "
               "INTERSECTION OBSERVER §3.2.7 step 3 does at that link and give it a tag of its own",
               box_subject(el, nbuf, sizeof nbuf));
-    if (cb.box == UV_CB_ANON_CELL)
-        DFAILF("%s: the containing block chain's next link is CSS 2.1 §17.2.1's anonymous cell in %s, which no "
-               "element names. BUILD the link to a cell no element names",
-               box_subject(el, nbuf, sizeof nbuf), box_subject(cb.element, abuf, sizeof abuf));
+    /* An anonymous cell names no element, and as an internal table box its own containing block is its table's
+       §17.4 wrapper (`uv_cb`'s internal arm), so the chain's next named link is that wrapper: the table
+       element's, or an anonymous table's in its container's sequence, which the wrapper arms name by that
+       container. */
+    if (cb.box == UV_CB_ANON_CELL) {
+        TableRef t = table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
+                         ? table_ref_of_element(cb.element)
+                         : table_box_table_of(cb.element);
+
+        l.element = t.element != NULL ? t.element : t.container;
+        l.table_wrapper = t.element != NULL;
+        return l;
+    }
     l.element = cb.element;
     l.table_wrapper = cb.box == UV_CB_TABLE_WRAPPER;
     return l;

@@ -1859,10 +1859,15 @@ static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
     LineBoxAvailableWidth avail;
     BlockFlowRun run;
     FlowPoint content, at;
+    LayoutJobDrive d;
     CssPx x, y;
     size_t i;
     bool ok = true, any = false, served;
 
+    /* A drive over the ask, as `line_box_glyphs` is one: box_paint_ready asked it, so it finds every answer
+       held, and the table's reads below ask beneath it. */
+    layout_job_drive_begin(&d);
+    while (!bp_anon_cell_line_boxes_ask(part)) (void)block_flow_drive_deferred(&d);
     served = bp_anon_cells_begin_ask(part, &cells) && flow_content_origin_ask(part, &content);
     DCHECK(served, "a table part's anonymous cells were painted without box_paint_ready having asked them");
     bp_in_flow_content_origin(part, &x, &y);
@@ -1876,6 +1881,7 @@ static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
                                    css_px_add(y, css_px_sub(at.y, content.y)));
     }
     bp_anon_cells_end(&cells);
+    layout_job_drive_end(&d);
     DCHECK(any, "core/paint/paint_order.c offered a table part for step 7 with no anonymous cell in its sequence");
     return ok;
 }
