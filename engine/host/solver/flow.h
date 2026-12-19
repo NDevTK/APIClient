@@ -1311,8 +1311,13 @@ int64_t flow_deliver_due(const Flow *f, int i);
    the record's world vector (world.h's world_vec_point_ok). */
 int64_t flow_deliver_sent(const Flow *f, int i);
 /* Whether `f` stands below the ask its world was entered at, re-running toward it: an arm owing its re-ask or its
-   re-reach (FLOW_REASK_COUNTERS). Its world's entry is then that ask's reply clock, flow_ask_clock(f). */
-static inline int flow_ask_owed(const Flow *f) { return f->pc.reask_slot != 0 || f->pc.rereach_path != 0; }
+   re-reach (FLOW_REASK_COUNTERS). Its world's entry is then that ask's reply clock, flow_ask_clock(f). An unpicked
+   resumed stub runs toward nothing: its counters are its parked path's, its replay's target, and its world is the
+   root its replay is minted under (cold.c's park_flow_add). */
+static inline int flow_ask_owed(const Flow *f)
+{
+    return !f->resume_stub && (f->pc.reask_slot != 0 || f->pc.rereach_path != 0);
+}
 static inline int64_t flow_ask_clock(const Flow *f)
 {
     return (f->pc.reask_slot != 0 ? f->pc.reask_path : f->pc.rereach_path) + f->pc.reply_skip;
