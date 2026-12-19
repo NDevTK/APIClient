@@ -2,3 +2,5 @@
 //! component, named after its directory there.
 
 pub mod fipsmodule;
+pub mod internal;
+pub mod mem;

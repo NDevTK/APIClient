@@ -2,7 +2,8 @@
 //! and NIST ACVP's (usnistgov/ACVP-Server gen-val/json-files) through the calls the stack makes: the record
 //! AEADs, AES-CBC and HMAC, HKDF, X25519 and ECDH as SslKeyShare, ECDSA, RSA PKCS#1 v1.5 and PSS, and ML-DSA as
 //! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it;
-//! also ML-DSA key generation from a seed, which only the pki tests call.
+//! also ML-DSA key generation from a seed, which only the pki tests call. A primitive ported from BoringSSL
+//! (crypto/) also runs BoringSSL's own vector files and accumulated tests at the revision lib.rs names, and
 //! NIST CAVP's SHAVS vectors (shabytetestvectors) run crypto/fipsmodule/sha's hashes.
 //! testing/net_stack_vectors.sh fetches the files at pinned commits, checks their digests, and runs these
 //! ignored tests with NET_STACK_VECTORS naming the directory.
@@ -17,6 +18,12 @@ use aes_gcm::aead::{AeadInOut, KeyInit};
 use serde_json::Value;
 
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
+use crate::crypto::fipsmodule::mlkem::{
+    Mlkem768PrivateKey, mlkem768_decap, mlkem768_encap_external_entropy,
+    mlkem768_generate_key_external_seed, mlkem768_marshal_private_key, mlkem768_marshal_public_key,
+    mlkem768_parse_private_key, mlkem768_parse_public_key, mlkem768_private_key_from_seed,
+};
 use crate::ssl::key_share::SslKeyShare;
 use crate::ssl::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
 use crate::ssl::ssl_privkey::{ssl_parse_peer_subject_public_key_info, ssl_public_key_verify};
@@ -187,6 +194,16 @@ impl Census {
                 test["flags"],
                 if ok { "accepted it" } else { "refused it" }
             )),
+        }
+    }
+
+    /// Records a vector without a Wycheproof result: one whose outcome `ok` matches its `expectation`, or a
+    /// failure named by `id`.
+    fn expect(&mut self, expectation: &str, ok: bool, id: impl std::fmt::Display) {
+        if ok {
+            *self.passed.entry(expectation.into()).or_default() += 1;
+        } else {
+            self.failed.push(format!("{expectation} vector {id}"));
         }
     }
 
@@ -607,51 +624,96 @@ fn mldsa_verify_with_context(alg: u16, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &
     }
 }
 
-/// ML-KEM-768 as the X25519MLKEM768 share runs it: the decapsulation key from its 64-byte seed, the
-/// encapsulation key the hello carries, and decapsulation of the server's ciphertext, which a ciphertext of
-/// the wrong length never reaches (SslKeyShare::decap checks it first).
+/// The ML-KEM-768 decapsulation of `ciphertext`, refused when it is not a whole ciphertext: SslKeyShare::decap
+/// checks the length before decapsulating, as BCM_mlkem768_decap refuses it.
+fn mlkem768_decap_slice(ciphertext: &[u8], key: &Mlkem768PrivateKey) -> Option<Vec<u8>> {
+    Some(mlkem768_decap(ciphertext.try_into().ok()?, key).to_vec())
+}
+
+/// MLKEMWycheproofDecapTest: ML-KEM-768 as the X25519MLKEM768 share runs it, the decapsulation key from its
+/// 64-byte seed, the encapsulation key the hello carries, and decapsulation of the server's ciphertext.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_mlkem768() {
-    use ml_kem::{Decapsulate, KeyExport, MlKem768};
     let mut c = Census::new("mlkem_768_test.json");
     for (_, t) in wycheproof_tests("mlkem_768_test.json") {
-        let seed = field(&t, "seed");
-        let Ok(seed) = ml_kem::array::Array::try_from(seed.as_slice()) else {
+        let Some(key) = mlkem768_private_key_from_seed(&field(&t, "seed")) else {
             c.record(&t, false);
             continue;
         };
-        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed);
-        let ek_ok = dk.encapsulation_key().to_bytes().as_slice() == field(&t, "ek").as_slice();
-        let ct = field(&t, "c");
-        let k = if ct.len() == 1088 {
-            dk.decapsulate_slice(&ct).ok().map(|k| k.to_vec())
-        } else {
-            None
-        };
+        let ek_ok = mlkem768_marshal_public_key(key.public_key()) == field(&t, "ek").as_slice();
+        let k = mlkem768_decap_slice(&field(&t, "c"), &key);
         c.record(&t, ek_ok && k == Some(field(&t, "K")));
     }
     c.finish();
 }
 
-/// NIST ACVP ML-KEM-768: keyGen from (d, z), and decapsulation (the expanded key decoding only feeds the
-/// test: the stack decapsulates with a key made from its seed). Encapsulation and the key checks are a
-/// server's, never a client's, and ML-KEM-512 and -1024 are not in Chrome's groups.
+/// MLKEMWycheproofKeyGenSeedTest: the expanded decapsulation key and the encapsulation key from a seed.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
-#[allow(deprecated)]
+fn wycheproof_mlkem768_keygen_seed() {
+    let file = "mlkem_768_keygen_seed_test.json";
+    let mut c = Census::new(file);
+    for (_, t) in wycheproof_tests(file) {
+        let ok = mlkem768_private_key_from_seed(&field(&t, "seed")).is_some_and(|key| {
+            mlkem768_marshal_private_key(&key) == field(&t, "dk")
+                && mlkem768_marshal_public_key(key.public_key()) == field(&t, "ek").as_slice()
+        });
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+/// MLKEMWycheproofEncapTest: encapsulation with the randomness m to an encapsulation key, which is refused
+/// when it does not parse (a coefficient of q or more, a wrong length).
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_mlkem768_encaps() {
+    let file = "mlkem_768_encaps_test.json";
+    let mut c = Census::new(file);
+    for (_, t) in wycheproof_tests(file) {
+        let ok = mlkem768_parse_public_key(&field(&t, "ek")).is_some_and(|key| {
+            let m = field(&t, "m");
+            let (ct, k) = mlkem768_encap_external_entropy(
+                &key,
+                m.as_slice().try_into().expect("a 32-byte m"),
+            );
+            ct.as_slice() == field(&t, "c") && k.as_slice() == field(&t, "K")
+        });
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+/// MLKEMWycheproofSemiExpandedDecapTest: decapsulation with an expanded decapsulation key, which is refused
+/// when its hash of ek is wrong, a coefficient is q or more, or a length is wrong.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn wycheproof_mlkem768_semi_expanded_decaps() {
+    let file = "mlkem_768_semi_expanded_decaps_test.json";
+    let mut c = Census::new(file);
+    for (_, t) in wycheproof_tests(file) {
+        let ok = mlkem768_parse_private_key(&field(&t, "dk")).is_some_and(|key| {
+            assert_eq!(
+                mlkem768_marshal_public_key(key.public_key()).as_slice(),
+                field(&t, "ek"),
+                "tcId {}'s ek",
+                t["tcId"]
+            );
+            mlkem768_decap_slice(&field(&t, "c"), &key).is_some_and(|k| k == field(&t, "K"))
+        });
+        c.record(&t, ok);
+    }
+    c.finish();
+}
+
+/// NIST ACVP ML-KEM-768: keyGen from (d, z), encapsulation with m, decapsulation with the expanded key, and
+/// the key checks of FIPS 203 §7.2 (the encapsulation key's modulus check) and §7.3 (the decapsulation key's
+/// hash check), which parsing performs. ML-KEM-512 and -1024 are not in Chrome's groups.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn acvp_mlkem768() {
-    // The expanded key encoding (ExpandedKeyEncoding) is deprecated in ml-kem 0.3 in favour of seeds; ACVP's
-    // keyGen and decapsulation vectors carry it.
-    use ml_kem::{Decapsulate, ExpandedKeyEncoding, KeyExport, MlKem768};
     let mut c = Census::new("ML-KEM-keyGen-FIPS203 and ML-KEM-encapDecap-FIPS203 (ACVP)");
-    let record = |c: &mut Census, ok: bool, id: &Value| {
-        if ok {
-            *c.passed.entry("expected".into()).or_default() += 1;
-        } else {
-            c.failed.push(format!("tcId {id}"));
-        }
-    };
     for doc in [
         load("acvp", "ML-KEM-keyGen-FIPS203.json"),
         load("acvp", "ML-KEM-encapDecap-FIPS203.json"),
@@ -665,43 +727,247 @@ fn acvp_mlkem768() {
                 );
                 continue;
             }
-            match g["function"].as_str() {
-                None => {
-                    for t in tests {
+            let function = g["function"].as_str().unwrap_or("keyGen");
+            for t in tests {
+                let ok = match function {
+                    "keyGen" => {
                         let seed = [field(t, "d"), field(t, "z")].concat();
-                        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(
-                            seed.as_slice().try_into().expect("64 bytes"),
+                        let key = mlkem768_private_key_from_seed(&seed).expect("a 64-byte seed");
+                        mlkem768_marshal_public_key(key.public_key()) == field(t, "ek").as_slice()
+                            && mlkem768_marshal_private_key(&key) == field(t, "dk")
+                    }
+                    "encapsulation" => {
+                        let key = mlkem768_parse_public_key(&field(t, "ek")).expect("a valid ek");
+                        let m = field(t, "m");
+                        let (ct, k) = mlkem768_encap_external_entropy(
+                            &key,
+                            m.as_slice().try_into().expect("32 bytes"),
                         );
-                        let ok = dk.encapsulation_key().to_bytes().as_slice()
-                            == field(t, "ek").as_slice()
-                            && dk.to_expanded_bytes().as_slice() == field(t, "dk").as_slice();
-                        record(&mut c, ok, &t["tcId"]);
+                        ct.as_slice() == field(t, "c") && k.as_slice() == field(t, "k")
                     }
-                }
-                Some("decapsulation") => {
-                    for t in tests {
-                        let dk_bytes = field(t, "dk");
-                        let dk = ml_kem::DecapsulationKey::<MlKem768>::from_expanded(
-                            dk_bytes
-                                .as_slice()
-                                .try_into()
-                                .expect("the expanded key's length"),
-                        )
-                        .expect("ACVP's decapsulation keys are well formed");
-                        let k = dk
-                            .decapsulate_slice(&field(t, "c"))
-                            .expect("a whole ciphertext");
-                        record(&mut c, k.as_slice() == field(t, "k").as_slice(), &t["tcId"]);
+                    "decapsulation" => {
+                        let key = mlkem768_parse_private_key(&field(t, "dk")).expect("a valid dk");
+                        mlkem768_decap_slice(&field(t, "c"), &key) == Some(field(t, "k"))
                     }
-                }
-                Some(_) => c.exclude(
-                    "encapsulation and key checks, which only a server performs",
-                    tests.len(),
-                ),
+                    "encapsulationKeyCheck" => {
+                        let passed = t["testPassed"].as_bool().expect("testPassed");
+                        mlkem768_parse_public_key(&field(t, "ek")).is_some() == passed
+                    }
+                    "decapsulationKeyCheck" => {
+                        let passed = t["testPassed"].as_bool().expect("testPassed");
+                        mlkem768_parse_private_key(&field(t, "dk")).is_some() == passed
+                    }
+                    other => panic!("ACVP ML-KEM function {other}"),
+                };
+                c.expect(function, ok, &t["tcId"]);
             }
         }
     }
     c.finish();
+}
+
+/// One test of a BoringSSL FileTest file (crypto/test/file_test.h): its `key: value` or `key = value`
+/// attributes, and the `[key: value]` instructions in force for it.
+struct FileTestCase {
+    line: usize,
+    attributes: BTreeMap<String, String>,
+    instructions: BTreeMap<String, String>,
+}
+
+impl FileTestCase {
+    fn bytes(&self, key: &str) -> Vec<u8> {
+        let value = self
+            .attributes
+            .get(key)
+            .or_else(|| self.instructions.get(key));
+        hex(value.unwrap_or_else(|| panic!("line {}: no {key}", self.line)))
+    }
+
+    fn attribute(&self, key: &str) -> &str {
+        self.attributes
+            .get(key)
+            .unwrap_or_else(|| panic!("line {}: no {key}", self.line))
+    }
+}
+
+/// The tests of BoringSSL's FileTest file `file` at the revision testing/net_stack_vectors.sh pins. Tests are
+/// separated by blank lines and `#` starts a comment; an instruction block that follows a test replaces the
+/// instructions in force.
+fn boringssl_file_tests(file: &str) -> Vec<FileTestCase> {
+    let root = std::env::var("NET_STACK_VECTORS")
+        .expect("NET_STACK_VECTORS names the directory testing/net_stack_vectors.sh fetched");
+    let path = format!("{root}/boringssl/{file}");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let split = |line: &str| {
+        let at = line
+            .find([':', '='])
+            .unwrap_or_else(|| panic!("{path}: `{line}` is not a key and value"));
+        (
+            line[..at].trim().to_owned(),
+            line[at + 1..].trim().to_owned(),
+        )
+    };
+    let mut tests = Vec::new();
+    let mut instructions = BTreeMap::new();
+    let mut current: Option<FileTestCase> = None;
+    let mut after_test = false;
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            tests.extend(current.take());
+        } else if line.starts_with('#') {
+        } else if let Some(instruction) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            if after_test {
+                instructions.clear();
+                after_test = false;
+            }
+            let (key, value) = split(instruction);
+            instructions.insert(key, value);
+        } else {
+            after_test = true;
+            let test = current.get_or_insert_with(|| FileTestCase {
+                line: n + 1,
+                attributes: BTreeMap::new(),
+                instructions: instructions.clone(),
+            });
+            let (key, value) = split(line);
+            test.attributes.insert(key, value);
+        }
+    }
+    tests.extend(current);
+    tests
+}
+
+/// KeccakTestVectors: SHA3-256, SHA3-512, and 512 bytes of SHAKE128 and SHAKE256 output, over each input of
+/// crypto/fipsmodule/keccak/keccak_tests.txt.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn boringssl_keccak_tests() {
+    let file = "crypto/fipsmodule/keccak/keccak_tests.txt";
+    let mut c = Census::new(file);
+    for t in boringssl_file_tests(file) {
+        let input = t.bytes("Input");
+        let ok = [
+            (KeccakConfig::Sha3_256, "SHA3-256", 32),
+            (KeccakConfig::Sha3_512, "SHA3-512", 64),
+            (KeccakConfig::Shake128, "SHAKE-128", 512),
+            (KeccakConfig::Shake256, "SHAKE-256", 512),
+        ]
+        .into_iter()
+        .all(|(config, key, len)| {
+            let mut out = vec![0; len];
+            boringssl_keccak(&mut out, &input, config);
+            out == t.bytes(key)
+        });
+        c.expect("expected", ok, t.line);
+    }
+    c.finish();
+}
+
+/// BoringSSL's ML-KEM-768 vector files (crypto/mlkem/mlkem_test.cc): KeyGen768TestVectors and
+/// NISTKeyGen768TestVectors from a seed, Encap768TestVectors and Decap768TestVectors with their expected
+/// refusals of unparsable keys and wrong-length ciphertexts, and NistDecap768TestVectors.
+#[test]
+#[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
+fn boringssl_mlkem768() {
+    let keygen = |t: &FileTestCase, seed: Vec<u8>, pk: &str, sk: &str| {
+        let key = mlkem768_private_key_from_seed(&seed).expect("a 64-byte seed");
+        mlkem768_marshal_public_key(key.public_key()) == t.bytes(pk).as_slice()
+            && mlkem768_marshal_private_key(&key) == t.bytes(sk)
+    };
+    for file in [
+        "crypto/mlkem/mlkem768_keygen_tests.txt",
+        "crypto/mlkem/mlkem768_nist_keygen_tests.txt",
+        "crypto/mlkem/mlkem768_encap_tests.txt",
+        "crypto/mlkem/mlkem768_decap_tests.txt",
+        "crypto/mlkem/mlkem768_nist_decap_tests.txt",
+    ] {
+        let mut c = Census::new(file);
+        for t in boringssl_file_tests(file) {
+            let (expectation, ok) = match file {
+                "crypto/mlkem/mlkem768_keygen_tests.txt" => (
+                    "expected",
+                    keygen(&t, t.bytes("seed"), "public_key", "private_key"),
+                ),
+                "crypto/mlkem/mlkem768_nist_keygen_tests.txt" => (
+                    "expected",
+                    keygen(&t, [t.bytes("d"), t.bytes("z")].concat(), "ek", "dk"),
+                ),
+                "crypto/mlkem/mlkem768_encap_tests.txt" => {
+                    let result = t.attribute("result");
+                    let ok = match mlkem768_parse_public_key(&t.bytes("public_key")) {
+                        None => result == "fail",
+                        Some(key) => {
+                            let entropy = t.bytes("entropy");
+                            let (ct, k) = mlkem768_encap_external_entropy(
+                                &key,
+                                entropy.as_slice().try_into().expect("32 bytes of entropy"),
+                            );
+                            result == "pass"
+                                && ct.as_slice() == t.bytes("ciphertext")
+                                && k.as_slice() == t.bytes("shared_secret")
+                        }
+                    };
+                    (result, ok)
+                }
+                "crypto/mlkem/mlkem768_decap_tests.txt" => {
+                    let result = t.attribute("result");
+                    let k = mlkem768_parse_private_key(&t.bytes("private_key"))
+                        .and_then(|key| mlkem768_decap_slice(&t.bytes("ciphertext"), &key));
+                    let ok = match k {
+                        None => result == "fail",
+                        Some(k) => result == "pass" && k == t.bytes("shared_secret"),
+                    };
+                    (result, ok)
+                }
+                _ => {
+                    let key = mlkem768_parse_private_key(&t.bytes("dk")).expect("a valid dk");
+                    (
+                        "expected",
+                        mlkem768_decap_slice(&t.bytes("c"), &key) == Some(t.bytes("k")),
+                    )
+                }
+            };
+            c.expect(expectation, ok, t.line);
+        }
+        c.finish();
+    }
+}
+
+/// Iterate768, C2SP CCTV's accumulated vectors with BoringSSL's final value: 10000 rounds of key generation,
+/// encapsulation and decapsulation of a valid and an invalid ciphertext, each from a SHAKE128 stream, with
+/// every output absorbed into a second SHAKE128 whose first 32 bytes are compared.
+#[test]
+#[ignore = "BoringSSL runs it only in optimized builds; testing/net_stack_vectors.sh runs it in release"]
+fn boringssl_mlkem768_iterate() {
+    let mut generate_st = KeccakSt::new(KeccakConfig::Shake128);
+    let mut results_st = KeccakSt::new(KeccakConfig::Shake128);
+    for _ in 0..10000 {
+        let mut seed = [0; 64];
+        generate_st.squeeze(&mut seed);
+        let mut encoded_pub = [0; 1184];
+        let key = mlkem768_generate_key_external_seed(&mut encoded_pub, &seed);
+        results_st.absorb(&encoded_pub);
+        results_st.absorb(&mlkem768_marshal_private_key(&key));
+
+        let mut encap_entropy = [0; 32];
+        generate_st.squeeze(&mut encap_entropy);
+        let (ciphertext, shared_secret) =
+            mlkem768_encap_external_entropy(key.public_key(), &encap_entropy);
+        results_st.absorb(&ciphertext);
+        results_st.absorb(&shared_secret);
+
+        let mut invalid_ciphertext = [0; 1088];
+        generate_st.squeeze(&mut invalid_ciphertext);
+        results_st.absorb(&mlkem768_decap(&invalid_ciphertext, &key));
+    }
+    let mut result = [0; 32];
+    results_st.squeeze(&mut result);
+    assert_eq!(
+        result.as_slice(),
+        hex("f959d18d3d1180121433bf0e05f11e7908cf9d03edc150b2b07cb90bef5bc1c1")
+    );
+    println!("Iterate768: 10000 rounds, the accumulated SHAKE128 matches");
 }
 
 /// NIST ACVP ML-DSA sigVer, external pure interface with its context: the verification TLS uses. The internal

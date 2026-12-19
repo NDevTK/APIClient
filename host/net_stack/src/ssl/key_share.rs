@@ -3,27 +3,28 @@
 
 use elliptic_curve::Generate;
 use elliptic_curve::sec1::ToSec1Point;
-use ml_kem::array::Array;
-use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use rand_core::CryptoRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 
+use crate::crypto::fipsmodule::mlkem::{
+    MLKEM_SEED_BYTES, MLKEM768_CIPHERTEXT_BYTES, MLKEM768_PUBLIC_KEY_BYTES, Mlkem768PrivateKey,
+    mlkem768_decap, mlkem768_generate_key_external_seed,
+};
 use crate::ssl::ssl_config::{
     SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, SSL_GROUP_X25519, SSL_GROUP_X25519_MLKEM768,
 };
 use crate::ssl::tls_record::{Reason, SSL_AD_ILLEGAL_PARAMETER, SslError};
 
-/// FIPS 203's ML-KEM-768 ciphertext and RFC 7748's X25519 public value.
-const MLKEM768_CIPHERTEXT_BYTES: usize = 1088;
+/// RFC 7748's X25519 public value.
 const X25519_PUBLIC_VALUE_LEN: usize = 32;
 
 /// A generated key share and its private key.
 pub enum SslKeyShare {
     X25519(StaticSecret),
-    /// draft-ietf-tls-ecdhe-mlkem X25519MLKEM768: ML-KEM-768 then X25519 on the wire. The decapsulation key's
-    /// expanded form is kilobytes, so it is boxed.
+    /// draft-ietf-tls-ecdhe-mlkem X25519MLKEM768: ML-KEM-768 then X25519 on the wire. The decapsulation key
+    /// holds its expanded matrix, kilobytes, so it is boxed.
     X25519MlKem768 {
-        mlkem: Box<ml_kem::DecapsulationKey<MlKem768>>,
+        mlkem: Box<Mlkem768PrivateKey>,
         x25519: StaticSecret,
     },
     /// ECKeyShare over P-256 or P-384: a scalar in [1, n-1], the public value an uncompressed point.
@@ -44,11 +45,12 @@ impl SslKeyShare {
             }
             SSL_GROUP_X25519_MLKEM768 => {
                 // MLKEM768_generate_key draws a 64-byte seed (FIPS 203 §7.1 ML-KEM.KeyGen's d and z).
-                let mut seed = Array::default();
+                let mut seed = [0u8; MLKEM_SEED_BYTES];
                 rng.fill_bytes(&mut seed);
-                let mlkem = Box::new(ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed));
+                let mut mlkem_public_key = [0u8; MLKEM768_PUBLIC_KEY_BYTES];
+                let mlkem = mlkem768_generate_key_external_seed(&mut mlkem_public_key, &seed);
                 let x25519 = StaticSecret::random_from_rng(rng);
-                let mut public = mlkem.encapsulation_key().to_bytes().to_vec();
+                let mut public = mlkem_public_key.to_vec();
                 public.extend_from_slice(PublicKey::from(&x25519).as_bytes());
                 (SslKeyShare::X25519MlKem768 { mlkem, x25519 }, public)
             }
@@ -90,10 +92,8 @@ impl SslKeyShare {
                     return Err(bad_point);
                 }
                 let (ct, public) = ciphertext.split_at(MLKEM768_CIPHERTEXT_BYTES);
-                let mut out = mlkem
-                    .decapsulate_slice(ct)
-                    .expect("the ciphertext's length was checked")
-                    .to_vec();
+                let ct = ct.try_into().expect("the ciphertext's length was checked");
+                let mut out = mlkem768_decap(ct, mlkem).to_vec();
                 out.extend_from_slice(&x25519(secret, public)?);
                 Ok(out)
             }
@@ -241,11 +241,16 @@ mod tests {
     /// The hybrid's secret is ML-KEM-768's shared key then X25519's, from a server encapsulating to the share.
     #[test]
     fn x25519_mlkem768_decap() {
-        use ml_kem::{Encapsulate, EncapsulationKey};
+        use crate::crypto::fipsmodule::mlkem::{
+            mlkem768_encap_external_entropy, mlkem768_parse_public_key,
+        };
+        use rand_core::Rng;
         let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
         let (share, public) = SslKeyShare::generate(SSL_GROUP_X25519_MLKEM768, &mut rng);
-        let ek = EncapsulationKey::<MlKem768>::new(public[..1184].try_into().unwrap()).unwrap();
-        let (ct, kem_secret) = ek.encapsulate_with_rng(&mut rng);
+        let ek = mlkem768_parse_public_key(&public[..MLKEM768_PUBLIC_KEY_BYTES]).unwrap();
+        let mut entropy = [0; 32];
+        rng.fill_bytes(&mut entropy);
+        let (ct, kem_secret) = mlkem768_encap_external_entropy(&ek, &entropy);
         let server = StaticSecret::random_from_rng(&mut rng);
         let client_x: [u8; 32] = public[1184..].try_into().unwrap();
         let mut ciphertext = ct.to_vec();
