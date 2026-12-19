@@ -16,8 +16,9 @@ use crate::record_detail::DetailLine;
 /// The panel's width in CSS pixels, docked at the right of the page's area.
 pub const WIDTH: u32 = 440;
 
-/// The heights the document's style gives its fixed parts and one row slot, in CSS pixels.
-const CHIPS: u32 = 26 + 26 + 24;
+/// The heights the document's style gives its fixed parts and one row slot, in CSS pixels: the chip rows are the
+/// classes, the facts, the value filters and the sorts.
+const CHIPS: u32 = 26 + 26 + 26 + 24;
 const HEAD: u32 = 28 + CHIPS + 26;
 const ROW: u32 = 34;
 /// A detail's head and one of its lines.
@@ -65,6 +66,51 @@ pub const FACTS: [(Fact, &str, &str); 5] = [
     (Fact::Assumes, "assumes", "assumes state"),
 ];
 
+/// A computed fact whose values the list filters by: a record is shown only when, for every facet the person
+/// chose values of, it holds one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Facet {
+    /// An attacker source the record depends on or whose bytes it carries, as the engine spells it.
+    Source,
+    /// A finding's sink.
+    Sink,
+    Method,
+    /// A request's Fetch destination.
+    Destination,
+    /// A producer's Fetch credentials mode.
+    Credentials,
+    /// The authority marker the address carries (the URL-authority egress signal).
+    Authority,
+    /// The attacker's route to the page's window (`opener`, `frame` or `none`).
+    Route,
+    /// The kind of an act on the record's path.
+    Act,
+    /// The strongest minimal input class the record needs of its attacker sources.
+    Input,
+}
+
+/// Each facet with the tag its values show and the words the document names it by.
+pub const FACETS: [(Facet, &str, &str); 9] = [
+    (Facet::Source, "SRC", "attacker source"),
+    (Facet::Sink, "SINK", "sink"),
+    (Facet::Method, "METH", "method"),
+    (Facet::Destination, "DEST", "destination"),
+    (Facet::Credentials, "CRED", "credentials"),
+    (Facet::Authority, "AUTH", "URL authority"),
+    (Facet::Route, "ROUTE", "attacker route"),
+    (Facet::Act, "ACT", "act"),
+    (Facet::Input, "INPUT", "input class"),
+];
+
+/// The tag and the label of facet `f`.
+pub fn facet_words(f: Facet) -> (&'static str, &'static str) {
+    FACETS
+        .iter()
+        .find(|(k, _, _)| *k == f)
+        .map(|(_, t, l)| (*t, *l))
+        .expect("FACETS lists every facet")
+}
+
 /// A column the list sorts by within each class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sort {
@@ -88,7 +134,7 @@ pub const SORTS: [(Sort, &str, &str); 6] = [
 ];
 
 /// What a row slot shows: a record of the store, the refused requests at one origin that one signal value
-/// refused, or a DFAIL construct runs crossed.
+/// refused, a DFAIL construct runs crossed, or a facet's value the list can be filtered by.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowRef {
     Record(String, Identity),
@@ -98,6 +144,7 @@ pub enum RowRef {
         value: String,
     },
     Gap(Construct),
+    Facet(Facet, String),
 }
 
 /// Which list the panel shows.
@@ -126,6 +173,8 @@ pub struct RowView {
     pub address: String,
     /// The computed facts, as one line.
     pub facts: String,
+    /// Whether the row is a value the person chose to filter by.
+    pub chosen: bool,
 }
 
 /// A record's detail as the panel shows it in place of the list.
@@ -167,6 +216,10 @@ pub struct PanelState {
     pub total: usize,
     /// The selected record's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
+    /// Whether the rows are the facets' values to filter by, in place of the records.
+    pub picker: bool,
+    /// The values the person chose per facet, which filter the list.
+    pub chosen: Vec<(Facet, Vec<String>)>,
 }
 
 /// What an element of the panel asks of the zone, as its `data-intent` names it.
@@ -183,6 +236,10 @@ pub enum PanelIntent {
     List,
     /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
     Grant,
+    /// The facets' values shown in place of the records, to choose filters from.
+    Where,
+    /// Every chosen value filter dropped.
+    WhereClear,
     PageUp,
     PageDown,
 }
@@ -203,16 +260,19 @@ border-bottom: 1px solid #dadce0; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
 .chip.on { color: #041e49; background: #d3e3fd; border-color: #d3e3fd; }\
+.chip.off, #picker-head.off { display: none; }\
+#where-text { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #041e49; \
+margin-right: 4px; }\
 #sorts { height: 24px; border-bottom: 1px solid #dadce0; }\
 #sort-label { margin-right: 4px; font-size: 11px; color: #5f6368; }\
 .sort { margin-right: 8px; font-size: 11px; color: #5f6368; white-space: nowrap; }\
 .sort.on { color: #1a73e8; font-weight: bold; }\
 #empty { padding: 12px 10px; color: #5f6368; }\
 #empty.off { display: none; }\
-#detail-head { height: 24px; display: flex; align-items: center; padding: 0 8px; \
+#detail-head, #picker-head { height: 24px; display: flex; align-items: center; padding: 0 8px; \
 border-bottom: 1px solid #dadce0; }\
-#to-list { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
-#detail-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
+#to-list, #picker-back { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
+#detail-title, #picker-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
 #grant { flex-shrink: 0; margin-left: 8px; padding: 0 8px; height: 18px; line-height: 18px; color: #ffffff; \
 background: #1a73e8; border-radius: 4px; }\
 #grant.off { display: none; }\
@@ -230,6 +290,7 @@ background: #1a73e8; border-radius: 4px; }\
 .tag.security { color: #b06000; }\
 .tag.request { color: #8430ce; }\
 .tag.sink { color: #d93025; }\
+.tag.facet { color: #1a73e8; }\
 .method { width: 58px; flex-shrink: 0; color: #3c4043; overflow: hidden; }\
 .address { flex-grow: 1; overflow: hidden; }\
 .sub { color: #5f6368; font-size: 11px; }\
@@ -259,6 +320,9 @@ pub fn document(slots: usize) -> String {
         &mut CLASSES.iter().map(|(_, w, l)| ("class", *w, *l)),
     );
     let facts = chips("facts", &mut FACTS.iter().map(|(_, w, l)| ("fact", *w, *l)));
+    let filters = "<div id=\"where\" class=\"chips\"><div id=\"where-open\" class=\"chip\" \
+                   data-intent=\"where\">filter by value&#x2026;</div><div id=\"where-text\"></div><div \
+                   id=\"where-clear\" class=\"chip off\" data-intent=\"where-clear\">clear</div></div>";
     let mut sorts =
         String::from("<div id=\"sorts\" class=\"chips\"><div id=\"sort-label\">sort</div>");
     for (_, word, label) in SORTS {
@@ -267,7 +331,10 @@ pub fn document(slots: usize) -> String {
         ));
     }
     sorts.push_str("</div>");
-    let mut rows = String::from("<div id=\"list\">");
+    let mut rows = String::from(
+        "<div id=\"picker-head\" class=\"off\"><div id=\"picker-back\" data-intent=\"list\">&#x2190; \
+         Surface</div><div id=\"picker-title\">Filter by a computed fact</div></div><div id=\"list\">",
+    );
     for k in 0..slots {
         rows.push_str(&format!(
             "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div class=\"line\">\
@@ -290,8 +357,10 @@ pub fn document(slots: usize) -> String {
     rows.push_str("</div>");
     let list = slots as u32 * ROW;
     let heights = format!(
-        "#list {{ height: {list}px; overflow: hidden; }}#list.tall, #detail {{ height: {}px; overflow: hidden; }}",
-        list + CHIPS
+        "#list {{ height: {list}px; overflow: hidden; }}#list.tall, #detail {{ height: {}px; overflow: hidden; }}\
+         #list.picked {{ height: {}px; overflow: hidden; }}",
+        list + CHIPS,
+        list + CHIPS - DETAIL_HEAD
     );
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{heights}</style></head>\
@@ -299,7 +368,7 @@ pub fn document(slots: usize) -> String {
          class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
          data-intent=\"tab-egress\">Egress</div><div id=\"tab-gaps\" class=\"tab\" \
          data-intent=\"tab-gaps\">Gaps</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
-         </div>{classes}{facts}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
+         </div>{classes}{facts}{filters}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
          <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
          <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
     )
@@ -375,20 +444,53 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         format!("Gaps {}", state.gaps),
     ));
     let list = state.detail.is_none();
+    assert!(
+        !state.picker || (list && surface),
+        "the zone shows the value picker on {:?} with a detail open: {}",
+        state.tab,
+        !list
+    );
     // The chips filter the Surface list.
-    let chips = list && surface;
-    for id in ["classes", "facts", "sorts"] {
+    let chips = list && surface && !state.picker;
+    for id in ["classes", "facts", "where", "sorts"] {
         r.push((
             id.to_owned(),
             "class",
             if chips { "chips" } else { "chips off" }.to_owned(),
         ));
     }
-    // The Egress and Gaps lists take the chips' place too, so the foot stays at the bottom.
-    let list_class = match (list, surface) {
-        (false, _) => "off",
-        (true, true) => "",
-        (true, false) => "tall",
+    let chosen: Vec<String> = state
+        .chosen
+        .iter()
+        .map(|(f, vs)| format!("{} = {}", facet_words(*f).1, vs.join(" or ")))
+        .collect();
+    r.push((
+        "where-text".to_owned(),
+        "#text",
+        field(&chosen.join(" \u{B7} ")),
+    ));
+    r.push((
+        "where-clear".to_owned(),
+        "class",
+        if chosen.is_empty() {
+            "chip off"
+        } else {
+            "chip"
+        }
+        .to_owned(),
+    ));
+    r.push((
+        "picker-head".to_owned(),
+        "class",
+        if state.picker { "" } else { "off" }.to_owned(),
+    ));
+    // The Egress and Gaps lists take the chips' place too, so the foot stays at the bottom; the picker takes it
+    // less its head.
+    let list_class = match (list, surface, state.picker) {
+        (false, _, _) => "off",
+        (true, true, true) => "picked",
+        (true, true, false) => "",
+        (true, false, _) => "tall",
     };
     r.push(("list".to_owned(), "class", list_class.to_owned()));
     r.push((
@@ -456,6 +558,7 @@ pub fn records(state: &PanelState, slots: usize) -> String {
             "No run has reported crossing an engine gap. A DFAIL site a release run crosses is listed here, \
              since what the run computed past it rests on unbuilt code."
         }
+        (Tab::Surface, 0, _) if state.picker => "No record states a value to filter by yet.",
         (Tab::Surface, 0, 0) => {
             "No records yet. Solving fills this list as the product learns them."
         }
@@ -472,8 +575,8 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         let row = state.rows.get(k);
         let class = match (row, state.selected == Some(k)) {
             (None, _) => "row off",
-            (Some(_), true) => "row selected",
-            (Some(_), false) => "row",
+            (Some(v), selected) if selected || v.chosen => "row selected",
+            (Some(_), _) => "row",
         };
         r.push((format!("r{k}"), "class", class.to_owned()));
         let (tag_class, tag_text, method, address, origin, facts) = match row {
@@ -504,6 +607,9 @@ pub fn records(state: &PanelState, slots: usize) -> String {
     // The pager pages the view shown: the detail's lines, or the list's rows.
     let (first, shown, total, unit) = match (&state.detail, state.tab) {
         (Some(d), _) => (d.first, d.lines.len(), d.total, "lines"),
+        (None, Tab::Surface) if state.picker => {
+            (state.first, state.rows.len(), state.total, "values")
+        }
         (None, Tab::Surface) => (state.first, state.rows.len(), state.total, "records"),
         (None, Tab::Egress) => (state.first, state.rows.len(), state.total, "groups"),
         (None, Tab::Gaps) => (state.first, state.rows.len(), state.total, "constructs"),
@@ -534,6 +640,8 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "tab-gaps" => PanelIntent::Tab(Tab::Gaps),
         "list" => PanelIntent::List,
         "grant" => PanelIntent::Grant,
+        "where" => PanelIntent::Where,
+        "where-clear" => PanelIntent::WhereClear,
         "page-up" => PanelIntent::PageUp,
         "page-down" => PanelIntent::PageDown,
         _ => {
@@ -599,6 +707,7 @@ mod tests {
             method: "GET".to_owned(),
             address: address.to_owned(),
             facts: "observed".to_owned(),
+            chosen: false,
         }
     }
 
@@ -616,6 +725,8 @@ mod tests {
             selected: None,
             first: 0,
             detail: None,
+            picker: false,
+            chosen: vec![],
         }
     }
 
@@ -629,7 +740,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 3 + 1 + 4 + 5 + 6 + 3 + 1 + 1 + 2);
+        assert_eq!(words.len(), 3 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
@@ -667,6 +778,50 @@ mod tests {
         assert!(records(&s, 1).contains("empty\t#text\tNo records yet."));
         s.classes[0] = (false, 4);
         assert!(records(&s, 1).contains("empty\t#text\tNo record passes the filters.\n"));
+    }
+
+    /// The value picker takes the chips' place less its head, a chosen value's row is marked, and the chosen
+    /// filters read as one line of the facets' labels and the page's values, which a field's separators cannot
+    /// enter.
+    #[test]
+    fn the_value_picker() {
+        let mut s = state(vec![RowView {
+            key: RowRef::Facet(Facet::Source, "location.hash".to_owned()),
+            tag: "SRC",
+            tag_class: "facet",
+            origin: "attacker source".to_owned(),
+            method: String::new(),
+            address: "location.hash".to_owned(),
+            facts: "2 records".to_owned(),
+            chosen: true,
+        }]);
+        s.chosen = vec![
+            (
+                Facet::Source,
+                vec!["location.hash".to_owned(), "a\tb".to_owned()],
+            ),
+            (Facet::Method, vec!["POST".to_owned()]),
+        ];
+        let listed = records(&s, 2);
+        assert!(listed.contains(
+            "where-text\t#text\tattacker source = location.hash or a b \u{B7} method = POST\n"
+        ));
+        assert!(
+            listed.contains("where-clear\tclass\tchip\n")
+                && listed.contains("picker-head\tclass\toff\n")
+        );
+        s.picker = true;
+        let picked = records(&s, 2);
+        for line in [
+            "where\tclass\tchips off\n",
+            "picker-head\tclass\t\n",
+            "list\tclass\tpicked\n",
+            "r0\tclass\trow selected\n",
+            "range\t#text\tvalues 1\u{2013}1 of 1\n",
+        ] {
+            assert!(picked.contains(line), "{line}");
+        }
+        assert!(document(2).contains("#list.picked { height: "));
     }
 
     #[test]

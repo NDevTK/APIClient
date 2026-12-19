@@ -184,6 +184,7 @@ impl EgressList {
                         reqs.len(),
                         reqs.values().map(|r| r.sightings).sum::<u64>()
                     ),
+                    chosen: false,
                 }
             })
             .collect();
@@ -218,6 +219,8 @@ impl EgressList {
             first: self.first,
             total: self.groups.len(),
             detail,
+            picker: false,
+            chosen: vec![],
         }
     }
 
@@ -268,7 +271,11 @@ impl EgressList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Class(_) | PanelIntent::Fact(_) | PanelIntent::Sort(_) => {
+            PanelIntent::Class(_)
+            | PanelIntent::Fact(_)
+            | PanelIntent::Sort(_)
+            | PanelIntent::Where
+            | PanelIntent::WhereClear => {
                 return Err("the Egress list shows no filters".to_owned());
             }
             PanelIntent::Close | PanelIntent::Tab(_) => {

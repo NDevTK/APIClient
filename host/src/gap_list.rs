@@ -123,6 +123,7 @@ impl GapList {
             method: "DFAIL".to_owned(),
             address: c.message.clone(),
             facts: format!("crossed {crossings} times in {at}"),
+            chosen: false,
         }
     }
 
@@ -161,6 +162,8 @@ impl GapList {
             first: self.first,
             total: self.order.len(),
             detail,
+            picker: false,
+            chosen: vec![],
         }
     }
 
@@ -191,7 +194,11 @@ impl GapList {
                 return Err("the panel showed the other view".to_owned());
             }
             PanelIntent::Grant => return Err("a gap's detail offers no grant".to_owned()),
-            PanelIntent::Class(_) | PanelIntent::Fact(_) | PanelIntent::Sort(_) => {
+            PanelIntent::Class(_)
+            | PanelIntent::Fact(_)
+            | PanelIntent::Sort(_)
+            | PanelIntent::Where
+            | PanelIntent::WhereClear => {
                 return Err("the Gaps list shows no filters".to_owned());
             }
             PanelIntent::Close | PanelIntent::Tab(_) => {

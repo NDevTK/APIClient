@@ -1,12 +1,14 @@
 //! The solver panel's Surface list as the zone keeps it: the record store's record rows (API, entry-point and
 //! finding rows) folded from its feed as they land, grouped by CLAUDE.md's four record classes, filtered by the
-//! class and the computed facts the person turned on, sorted by the column they chose, and shown from a scroll
-//! offset the zone owns. The list holds only the rows the filters pass, ordered, and is updated per change, so a
-//! fold costs the changes and a view the rows before the offset plus the slots, never a sort of the whole list.
-//! A selected record's detail is read from the feed's row at each view, so it shows the record as it stands.
+//! class, the computed facts the person turned on and the facets' values they chose, sorted by the column they
+//! chose, and shown from a scroll offset the zone owns. The list holds only the rows the filters pass, ordered,
+//! and is updated per change, as is each facet value's count of records, so a fold costs the changes and a view
+//! the rows before the offset plus the slots, never a sort of the whole list. The value picker shows the facets'
+//! values in place of the records. A selected record's detail is read from the feed's row at each view, so it
+//! shows the record as it stands.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{
@@ -15,7 +17,8 @@ use apiclient_view::surface::{
 };
 
 use crate::panel_document::{
-    self, CLASSES, Detail, FACTS, Fact, PanelIntent, PanelState, RowRef, RowView, SORTS, Sort, Tab,
+    self, CLASSES, Detail, FACTS, Facet, Fact, PanelIntent, PanelState, RowRef, RowView, SORTS,
+    Sort, Tab, facet_words,
 };
 use crate::record_detail;
 
@@ -52,6 +55,8 @@ struct Record {
     input: u64,
     /// The best verification a witness reached: 0 fire-verified, 1 a candidate, 2 no candidate, 3 no witness.
     verification: u64,
+    /// Each facet value it holds, once.
+    facets: BTreeSet<(Facet, String)>,
 }
 
 /// Where a pager moved the view it showed: the list's first row, or the detail's first line.
@@ -113,6 +118,13 @@ pub struct SurfaceList {
     descending: bool,
     /// The records the filters pass, in list order.
     list: BTreeSet<Place>,
+    /// Each facet value some record holds, with how many hold it.
+    values: BTreeMap<(Facet, String), usize>,
+    /// The values the person chose per facet: a record passes when, for each facet here, it holds one of them.
+    chosen: BTreeMap<Facet, BTreeSet<String>>,
+    /// Whether the value picker is shown in place of the records, and its first row in view.
+    picker: bool,
+    picker_first: usize,
     first: usize,
     selected: Option<Key>,
     /// Whether the selected record's detail is shown in place of the list, and its first line in view.
@@ -132,6 +144,10 @@ impl Default for SurfaceList {
             sort: Sort::Learned,
             descending: false,
             list: BTreeSet::new(),
+            values: BTreeMap::new(),
+            chosen: BTreeMap::new(),
+            picker: false,
+            picker_first: 0,
             first: 0,
             selected: None,
             detail: false,
@@ -178,6 +194,22 @@ fn input_rank(c: InputClass) -> u64 {
         InputClass::Domain => 3,
         InputClass::Exact => 4,
     }
+}
+
+/// The kinds of the acts a JSON `acts` array (solver/act_list.h) states; none where the text is not one.
+fn act_kinds(json: &str) -> Vec<String> {
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(serde_json::Value::Array(acts)) => acts
+            .iter()
+            .filter_map(|a| a.get("kind").and_then(|k| k.as_str()).map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The input facet's value for the strongest class `rank` (input_rank's scale, 0 for none needed).
+fn input_value(rank: u64) -> &'static str {
+    ["none needed", "any", "type", "domain", "exact"][rank as usize]
 }
 
 /// Unique values in first-seen order.
@@ -249,6 +281,41 @@ fn api(a: &ApiRow) -> Record {
         ["fire-verified", "candidate", "no candidate", "no witness"][verification as usize]
             .to_owned(),
     );
+    let input = a.input_class.as_ref().map_or(5, |s| {
+        s.iter().map(|i| input_rank(i.class)).max().unwrap_or(0)
+    });
+    let mut facets = BTreeSet::from([(Facet::Method, a.method.clone())]);
+    if let Some(r) = &a.attacker {
+        let roots = r
+            .address
+            .iter()
+            .chain(r.headers.iter().map(|(_, root)| root));
+        facets.extend(roots.chain(&r.body).map(|x| (Facet::Source, x.clone())));
+    }
+    for i in a.input_class.iter().flatten() {
+        facets.insert((Facet::Source, i.source.clone()));
+    }
+    if input < 5 {
+        facets.insert((Facet::Input, input_value(input).to_owned()));
+    }
+    facets.extend(
+        a.destinations
+            .iter()
+            .map(|d| (Facet::Destination, d.clone())),
+    );
+    facets.extend(a.credentials.iter().map(|c| {
+        (
+            Facet::Credentials,
+            c.clone().unwrap_or_else(|| "unstated".to_owned()),
+        )
+    }));
+    if let apiclient_view::surface::UrlAuthority::Found(m) = &a.url_authority {
+        facets.insert((Facet::Authority, m.clone()));
+    }
+    for w in a.witnesses.iter().flatten() {
+        let kinds = w.acts.as_deref().map(act_kinds).unwrap_or_default();
+        facets.extend(kinds.into_iter().map(|k| (Facet::Act, k)));
+    }
     Record {
         class: a.class,
         view: RowView {
@@ -259,13 +326,13 @@ fn api(a: &ApiRow) -> Record {
             method: a.method.clone(),
             address: a.address.clone(),
             facts: facts.join(" \u{B7} "),
+            chosen: false,
         },
         learned: 0,
         facts: [verification == 0, credentialed, a.driven, victim, assumes],
-        input: a.input_class.as_ref().map_or(5, |s| {
-            s.iter().map(|i| input_rank(i.class)).max().unwrap_or(0)
-        }),
+        input,
         verification,
+        facets,
     }
 }
 
@@ -291,6 +358,12 @@ fn entry(e: &EntryRow) -> Record {
         .map(|p| p.iter().map(|c| input_rank(*c)).max().unwrap_or(0))
         .min()
         .unwrap_or(5);
+    let mut facets = BTreeSet::from([(Facet::Act, e.act.clone())]);
+    facets.extend(e.sources.iter().map(|s| (Facet::Source, s.name.clone())));
+    facets.extend(e.route.iter().map(|r| (Facet::Route, r.clone())));
+    if input < 5 {
+        facets.insert((Facet::Input, input_value(input).to_owned()));
+    }
     Record {
         class: e.class,
         view: RowView {
@@ -301,11 +374,13 @@ fn entry(e: &EntryRow) -> Record {
             method: e.act.clone(),
             address: format!("{} at {}", e.event_type, e.target),
             facts: facts.join(" \u{B7} "),
+            chosen: false,
         },
         learned: 0,
         facts: [false, false, false, victim, false],
         input,
         verification: 3,
+        facets,
     }
 }
 
@@ -324,6 +399,14 @@ fn finding(f: &FindingRow) -> Record {
         facts.push(format!("precondition {p}"));
     }
     facts.push("fire-verified".to_owned());
+    let mut facets = BTreeSet::from([
+        (Facet::Source, f.source.clone()),
+        (Facet::Sink, f.sink.clone()),
+    ]);
+    let routes = f.delivery.message_routes.iter().flatten();
+    facets.extend(routes.map(|r| (Facet::Route, r.clone())));
+    let kinds = f.acts.as_deref().map(act_kinds).unwrap_or_default();
+    facets.extend(kinds.into_iter().map(|k| (Facet::Act, k)));
     Record {
         class: f.class,
         view: RowView {
@@ -334,6 +417,7 @@ fn finding(f: &FindingRow) -> Record {
             method: "sink".to_owned(),
             address: f.sink.clone(),
             facts: facts.join(" \u{B7} "),
+            chosen: false,
         },
         learned: 0,
         facts: [
@@ -345,6 +429,7 @@ fn finding(f: &FindingRow) -> Record {
         ],
         input: 5,
         verification: 0,
+        facets,
     }
 }
 
@@ -374,6 +459,10 @@ impl SurfaceList {
                 .iter()
                 .zip(r.facts)
                 .all(|(on, holds)| !on || holds)
+            && self
+                .chosen
+                .iter()
+                .all(|(f, values)| values.iter().any(|v| r.facets.contains(&(*f, v.clone()))))
     }
 
     /// The record of `key` out of the list and the counts.
@@ -382,11 +471,24 @@ impl SurfaceList {
         let place = self.place(key, &r);
         self.list.remove(&place);
         self.counts[class_index(r.class)] -= 1;
+        for v in &r.facets {
+            let n = self
+                .values
+                .get_mut(v)
+                .expect("a record's facet value is counted");
+            *n -= 1;
+            if *n == 0 {
+                self.values.remove(v);
+            }
+        }
         Some(r)
     }
 
     fn put(&mut self, key: Key, r: Record) {
         self.counts[class_index(r.class)] += 1;
+        for v in &r.facets {
+            *self.values.entry(v.clone()).or_insert(0) += 1;
+        }
         if self.passes(&r) {
             let place = self.place(&key, &r);
             self.list.insert(place);
@@ -451,7 +553,37 @@ impl SurfaceList {
         if self.first >= self.list.len() {
             self.first = self.list.len().saturating_sub(1);
         }
+        if self.picker_first >= self.values.len() {
+            self.picker_first = self.values.len().saturating_sub(1);
+        }
         any
+    }
+
+    /// The facets' values as the picker's rows, from its offset, each with how many records hold it.
+    fn value_rows(&self, slots: usize) -> Vec<RowView> {
+        self.values
+            .iter()
+            .skip(self.picker_first)
+            .take(slots)
+            .map(|((f, v), n)| {
+                let (tag, label) = facet_words(*f);
+                let chosen = self.chosen.get(f).is_some_and(|c| c.contains(v));
+                RowView {
+                    key: RowRef::Facet(*f, v.clone()),
+                    tag,
+                    tag_class: "facet",
+                    origin: label.to_owned(),
+                    method: String::new(),
+                    address: v.clone(),
+                    facts: format!(
+                        "{n} record{}{}",
+                        if *n == 1 { "" } else { "s" },
+                        if chosen { " \u{B7} chosen" } else { "" }
+                    ),
+                    chosen,
+                }
+            })
+            .collect()
     }
 
     /// How many records the store holds, and how many of them are findings.
@@ -492,17 +624,24 @@ impl SurfaceList {
 
     /// The panel's state with `slots` row slots, a selected record's detail read from `feed`.
     pub fn view(&self, slots: usize, feed: &Feed) -> PanelState {
-        let rows: Vec<RowView> = self
-            .list
-            .iter()
-            .skip(self.first)
-            .take(slots)
-            .map(|(_, _, k)| self.records[k].view.clone())
-            .collect();
-        let selected = self.selected.as_ref().and_then(|(p, i)| {
-            let key = RowRef::Record(p.clone(), *i);
-            rows.iter().position(|v| v.key == key)
-        });
+        let rows: Vec<RowView> = if self.picker {
+            self.value_rows(slots)
+        } else {
+            self.list
+                .iter()
+                .skip(self.first)
+                .take(slots)
+                .map(|(_, _, k)| self.records[k].view.clone())
+                .collect()
+        };
+        let selected = self
+            .selected
+            .as_ref()
+            .filter(|_| !self.picker)
+            .and_then(|(p, i)| {
+                let key = RowRef::Record(p.clone(), *i);
+                rows.iter().position(|v| v.key == key)
+            });
         let mut classes = [(false, 0); 4];
         for (k, c) in classes.iter_mut().enumerate() {
             *c = (self.classes[k], self.counts[k]);
@@ -517,9 +656,23 @@ impl SurfaceList {
             descending: self.descending,
             rows,
             selected,
-            first: self.first,
-            total: self.list.len(),
+            first: if self.picker {
+                self.picker_first
+            } else {
+                self.first
+            },
+            total: if self.picker {
+                self.values.len()
+            } else {
+                self.list.len()
+            },
             detail: self.detail(feed, panel_document::lines(slots)),
+            picker: self.picker,
+            chosen: self
+                .chosen
+                .iter()
+                .map(|(f, vs)| (*f, vs.iter().cloned().collect()))
+                .collect(),
         }
     }
 
@@ -532,20 +685,54 @@ impl SurfaceList {
         seen: &PanelState,
         slots: usize,
     ) -> Result<(), String> {
-        let list_shown = seen.detail.is_none();
+        let list_shown = seen.detail.is_none() && !seen.picker;
         match intent {
+            PanelIntent::Row(k) if seen.picker => {
+                let Some(RowRef::Facet(f, v)) = seen.rows.get(k).map(|r| &r.key) else {
+                    return Err(format!("slot {k} showed no value"));
+                };
+                let chosen = self.chosen.entry(*f).or_default();
+                if !chosen.remove(v) {
+                    if !self.values.contains_key(&(*f, v.clone())) {
+                        return Err(
+                            "no record holds the value the slot showed any longer".to_owned()
+                        );
+                    }
+                    chosen.insert(v.clone());
+                }
+                if chosen.is_empty() {
+                    self.chosen.remove(f);
+                }
+                self.rebuild();
+            }
+            PanelIntent::List if seen.picker => self.picker = false,
             PanelIntent::Class(_)
             | PanelIntent::Fact(_)
             | PanelIntent::Sort(_)
             | PanelIntent::Row(_)
+            | PanelIntent::Where
+            | PanelIntent::WhereClear
                 if !list_shown =>
             {
-                return Err("the panel showed a detail, not the list".to_owned());
+                return Err(
+                    "the panel showed a detail or the value picker, not the list".to_owned(),
+                );
             }
             PanelIntent::List if list_shown => {
                 return Err("the panel showed the list".to_owned());
             }
             PanelIntent::List => self.detail = false,
+            PanelIntent::Where => {
+                self.picker = true;
+                self.picker_first = 0;
+            }
+            PanelIntent::WhereClear if seen.chosen.is_empty() => {
+                return Err("the panel showed no value filter".to_owned());
+            }
+            PanelIntent::WhereClear => {
+                self.chosen.clear();
+                self.rebuild();
+            }
             PanelIntent::Grant => {
                 return Err("a record's detail offers no grant".to_owned());
             }
@@ -580,6 +767,11 @@ impl SurfaceList {
                 self.selected = Some(key);
                 self.detail = true;
                 self.detail_first = 0;
+            }
+            PanelIntent::PageUp | PanelIntent::PageDown if seen.picker => {
+                if let Paged::List(first) = page(intent, seen, slots, self.values.len())? {
+                    self.picker_first = first;
+                }
             }
             PanelIntent::PageUp | PanelIntent::PageDown => {
                 match page(intent, seen, slots, self.list.len())? {
@@ -696,6 +888,66 @@ mod tests {
         l.act(PanelIntent::Class(RecordClass::PlainApi), &shown, 2)
             .unwrap();
         assert_eq!(l.view(2, &feed).total, 0);
+    }
+
+    /// The picker lists each facet value the records hold with its count; choosing values filters the list to
+    /// the records holding one of them per facet, a value no record holds any longer cannot be chosen, and clear
+    /// drops every choice.
+    #[test]
+    fn values_filter_the_list() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        feed.upsert(api(1, RecordClass::PlainApi, "/a"));
+        let Row::Api(mut post) = api(2, RecordClass::PlainApi, "/b") else {
+            unreachable!()
+        };
+        post.method = "POST".to_owned();
+        post.credentials = vec![None];
+        feed.upsert(Row::Api(post));
+        l.fold(&feed);
+        let shown = l.view(10, &feed);
+        assert!(
+            l.act(PanelIntent::WhereClear, &shown, 10).is_err(),
+            "nothing was chosen"
+        );
+        l.act(PanelIntent::Where, &shown, 10).unwrap();
+        let picked = l.view(10, &feed);
+        let values: Vec<(&str, &str, &str)> = picked
+            .rows
+            .iter()
+            .map(|r| (r.tag, r.address.as_str(), r.facts.as_str()))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("METH", "GET", "1 record"),
+                ("METH", "POST", "1 record"),
+                ("CRED", "include", "1 record"),
+                ("CRED", "unstated", "1 record"),
+            ]
+        );
+        assert!(l.act(PanelIntent::Sort(Sort::Method), &picked, 10).is_err());
+        l.act(PanelIntent::Row(1), &picked, 10).unwrap();
+        l.act(PanelIntent::Row(2), &picked, 10).unwrap();
+        let both = l.view(10, &feed);
+        assert!(both.rows[1].chosen && both.rows[2].chosen && !both.rows[0].chosen);
+        l.act(PanelIntent::List, &both, 10).unwrap();
+        let shown = l.view(10, &feed);
+        assert_eq!(
+            shown.chosen,
+            [
+                (Facet::Method, vec!["POST".to_owned()]),
+                (Facet::Credentials, vec!["include".to_owned()])
+            ]
+        );
+        assert_eq!(shown.total, 0, "no record is a credentialed POST");
+        feed.remove(&api(2, RecordClass::PlainApi, "/b").key());
+        l.fold(&feed);
+        assert!(
+            l.act(PanelIntent::Row(3), &picked, 10).is_err(),
+            "no record states an unstated credentials mode now"
+        );
+        l.act(PanelIntent::WhereClear, &shown, 10).unwrap();
+        assert_eq!(addresses(&l.view(10, &feed)), ["/a"]);
     }
 
     /// A slot opens its record's detail in place of the list; the detail pages, refuses the list's intents, says
