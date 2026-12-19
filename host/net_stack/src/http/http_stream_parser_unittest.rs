@@ -18,6 +18,7 @@ use crate::base::net_errors::*;
 use crate::base::time::{Clock, Time, TimeDelta, TimeTicks};
 use crate::base::upload_bytes_element_reader::UploadBytesElementReader;
 use crate::base::upload_data_stream::{UploadDataStream, UploadDataStreamState};
+use crate::base::upload_element_reader::UploadElementReader;
 use crate::base::upload_progress::UploadProgress;
 use crate::socket::socket_test_util::*;
 
@@ -246,9 +247,18 @@ impl Env {
 }
 
 fn shared<T: UploadDataStream + 'static>(stream: T) -> (Rc<RefCell<T>>, SharedUpload) {
-    let stream = Rc::new(RefCell::new(stream));
+    shared_rc(Rc::new(RefCell::new(stream)))
+}
+
+fn shared_rc<T: UploadDataStream + 'static>(
+    stream: Rc<RefCell<T>>,
+) -> (Rc<RefCell<T>>, SharedUpload) {
     let upload: SharedUpload = stream.clone();
     (stream, upload)
+}
+
+fn bytes_reader(bytes: &[u8]) -> Box<dyn UploadElementReader> {
+    Box::new(UploadBytesElementReader::new(bytes.to_vec()))
 }
 
 /// ReadErrorUploadDataStream: a chunked body whose every read fails with ERR_FAILED, at once or in a task.
@@ -565,11 +575,11 @@ fn should_merge_request_headers_and_body_no_body() {
 
 #[test]
 fn should_merge_request_headers_and_body_empty_body() {
-    let mut body = ElementsUploadDataStream::new(Vec::new(), 0);
-    assert_eq!(body.init(), OK);
+    let body = ElementsUploadDataStream::new(Vec::new(), 0);
+    assert_eq!(body.borrow_mut().init(), OK);
     assert!(!should_merge_request_headers_and_body(
         b"some header",
-        Some(&body)
+        Some(&*body.borrow())
     ));
 }
 
@@ -628,23 +638,21 @@ fn should_merge_request_headers_and_body_file_body() {
 
 #[test]
 fn should_merge_request_headers_and_body_small_body_in_memory() {
-    let mut body =
-        ElementsUploadDataStream::new(vec![UploadBytesElementReader::new(b"123".to_vec())], 0);
-    assert_eq!(body.init(), OK);
+    let body = ElementsUploadDataStream::create_with_reader(bytes_reader(b"123"));
+    assert_eq!(body.borrow_mut().init(), OK);
     assert!(should_merge_request_headers_and_body(
         b"some header",
-        Some(&body)
+        Some(&*body.borrow())
     ));
 }
 
 #[test]
 fn should_merge_request_headers_and_body_large_body_in_memory() {
-    let mut body =
-        ElementsUploadDataStream::new(vec![UploadBytesElementReader::new(vec![b'a'; 10000])], 0);
-    assert_eq!(body.init(), OK);
+    let body = ElementsUploadDataStream::create_with_reader(bytes_reader(&[b'a'; 10000]));
+    assert_eq!(body.borrow_mut().init(), OK);
     assert!(!should_merge_request_headers_and_body(
         b"some header",
-        Some(&body)
+        Some(&*body.borrow())
     ));
 }
 
@@ -708,10 +716,9 @@ fn sent_bytes_post() {
         MockWrite::new(Synchronous, 1, b"Content-Length: 12\r\n\r\n"),
         MockWrite::new(Synchronous, 2, b"hello world!"),
     ];
-    let (stream, upload) = shared(ElementsUploadDataStream::new(
-        vec![UploadBytesElementReader::new(b"hello world!".to_vec())],
-        0,
-    ));
+    let (stream, upload) = shared_rc(ElementsUploadDataStream::create_with_reader(bytes_reader(
+        b"hello world!",
+    )));
     assert_eq!(stream.borrow_mut().init(), OK);
     let mut env = Env::new(&[], &writes, url("http://localhost"), "POST", Some(upload));
     assert_eq!(
@@ -1928,10 +1935,9 @@ fn read_after_unowned_objects_destroyed() {
         MockRead::new(Synchronous, 4, b"1"),
         MockRead::result(Synchronous, OK, 5),
     ];
-    let (stream, upload) = shared(ElementsUploadDataStream::new(
-        vec![UploadBytesElementReader::new(b"123".to_vec())],
-        0,
-    ));
+    let (stream, upload) = shared_rc(ElementsUploadDataStream::create_with_reader(bytes_reader(
+        b"123",
+    )));
     assert_eq!(stream.borrow_mut().init(), OK);
     let mut env = Env::new(
         &reads,

@@ -1,5 +1,10 @@
-//! Chromium net/base/upload_bytes_element_reader.cc at 155.0.8059.84, as UploadOwnedBytesElementReader: one
-//! element of a request body, bytes held in memory.
+//! Chromium net/base/upload_bytes_element_reader.cc at 155.0.8059.84: an element of a request body made of
+//! bytes in memory. It owns them, which is UploadOwnedBytesElementReader's job in Chrome; Chrome's
+//! UploadBytesElementReader borrows bytes its caller keeps alive, which a Rust owner moves in instead.
+
+use super::io_buffer::IoBuffer;
+use super::net_errors::*;
+use super::upload_element_reader::{CompletionOnceCallback, UploadElementReader};
 
 pub struct UploadBytesElementReader {
     bytes: Vec<u8>,
@@ -11,24 +16,40 @@ impl UploadBytesElementReader {
         Self { bytes, offset: 0 }
     }
 
-    /// Init: rewinds. In-memory bytes are ready at once.
-    pub fn init(&mut self) {
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl UploadElementReader for UploadBytesElementReader {
+    /// Init: rewinds; the bytes are ready at once.
+    fn init(&mut self, _callback: CompletionOnceCallback) -> NetError {
         self.offset = 0;
+        OK
     }
 
-    pub fn get_content_length(&self) -> u64 {
+    fn get_content_length(&self) -> u64 {
         self.bytes.len() as u64
     }
 
-    pub fn bytes_remaining(&self) -> u64 {
+    fn bytes_remaining(&self) -> u64 {
         (self.bytes.len() - self.offset) as u64
     }
 
-    /// Read: as many of the remaining bytes as fit `buf`; how many were copied.
-    pub fn read(&mut self, buf: &mut [u8]) -> usize {
-        let n = buf.len().min(self.bytes.len() - self.offset);
-        buf[..n].copy_from_slice(&self.bytes[self.offset..self.offset + n]);
+    fn is_in_memory(&self) -> bool {
+        true
+    }
+
+    /// Read: as many of the remaining bytes as `buf_length` allows, at once.
+    fn read(
+        &mut self,
+        buf: &IoBuffer,
+        buf_length: usize,
+        _callback: CompletionOnceCallback,
+    ) -> NetError {
+        let n = buf_length.min(self.bytes.len() - self.offset);
+        buf.span_mut()[..n].copy_from_slice(&self.bytes[self.offset..self.offset + n]);
         self.offset += n;
-        n
+        NetError::try_from(n).expect("a read's length fits a net result")
     }
 }

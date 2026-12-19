@@ -1,6 +1,9 @@
 //! Chromium net/base/chunked_upload_data_stream.cc at 155.0.8059.84: a body of unknown length, appended to while
 //! it is sent, which HTTP/1.1 frames with chunked transfer coding.
 
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
 use super::io_buffer::IoBuffer;
 use super::net_errors::*;
 use super::upload_data_stream::{UploadDataStream, UploadDataStreamState};
@@ -16,7 +19,34 @@ pub struct ChunkedUploadDataStream {
     read_buffer: Option<(IoBuffer, usize)>,
 }
 
+/// ChunkedUploadDataStream::Writer: appends to a stream it does not keep alive, so its user need not know
+/// whether the stream's owner has dropped it.
+pub struct Writer {
+    upload_data_stream: Weak<RefCell<ChunkedUploadDataStream>>,
+}
+
+/// A Writer's AppendData found its stream gone, which Chrome answers false.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StreamGone;
+
+impl Writer {
+    /// AppendData: the stream's AppendData, whose completion of a read that waited for data is returned.
+    pub fn append_data(&self, data: &[u8], is_done: bool) -> Result<Option<NetError>, StreamGone> {
+        let stream = self.upload_data_stream.upgrade().ok_or(StreamGone)?;
+        let completion = stream.borrow_mut().append_data(data, is_done);
+        Ok(completion)
+    }
+}
+
 impl ChunkedUploadDataStream {
+    /// CreateWriter: a Writer for `stream`. Every writer of a stream appends to it, and none may append once one
+    /// appended its last data.
+    pub fn create_writer(stream: &Rc<RefCell<Self>>) -> Writer {
+        Writer {
+            upload_data_stream: Rc::downgrade(stream),
+        }
+    }
+
     pub fn new(identifier: i64, has_null_source: bool) -> Self {
         Self {
             state: UploadDataStreamState::new(true, has_null_source, identifier),
@@ -61,6 +91,7 @@ impl ChunkedUploadDataStream {
                 }
             }
         }
+        debug_assert!(bytes_read <= buf_len);
         if bytes_read == 0 && !self.all_data_appended {
             return ERR_IO_PENDING;
         }

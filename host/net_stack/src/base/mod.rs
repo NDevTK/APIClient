@@ -25,6 +25,7 @@ pub mod string_util;
 pub mod time;
 pub mod upload_bytes_element_reader;
 pub mod upload_data_stream;
+pub mod upload_element_reader;
 pub mod upload_progress;
 pub mod url_util;
 pub mod utf_string_conversion_utils;
@@ -33,6 +34,12 @@ pub mod version;
 pub mod version_info;
 
 #[cfg(test)]
+mod chunked_upload_data_stream_unittest;
+#[cfg(test)]
+mod elements_upload_data_stream_unittest;
+#[cfg(test)]
 mod ip_address_unittest;
+#[cfg(test)]
+mod upload_bytes_element_reader_unittest;
 #[cfg(test)]
 mod url_util_unittest;

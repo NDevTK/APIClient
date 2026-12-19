@@ -4,10 +4,12 @@
 //!
 //! An Init or Read that answers ERR_IO_PENDING completes when the implementation calls OnInitCompleted or
 //! OnReadCompleted, which return the result for the owner to hand to the operation that waits on it, as Chrome
-//! runs the stored callback.
+//! runs the stored callback. A check is an assert where Chrome's is a CHECK and a debug_assert where it is a
+//! DCHECK.
 
 use super::io_buffer::IoBuffer;
 use super::net_errors::*;
+use super::upload_element_reader::UploadElementReader;
 use super::upload_progress::UploadProgress;
 
 /// The base class's members.
@@ -58,6 +60,11 @@ pub trait UploadDataStream {
         false
     }
 
+    /// GetElementReaders: the element readers the stream owns, if it is made of elements.
+    fn get_element_readers(&self) -> Option<&[Box<dyn UploadElementReader>]> {
+        None
+    }
+
     /// GetUploadProgress: nothing while Init has not succeeded.
     fn get_upload_progress(&self) -> UploadProgress {
         let state = self.state();
@@ -78,7 +85,7 @@ pub trait UploadDataStream {
         debug_assert!(!self.state().initialized_successfully);
         let result = self.init_internal();
         if result == ERR_IO_PENDING {
-            assert!(
+            debug_assert!(
                 !self.is_in_memory(),
                 "an in-memory body initializes at once"
             );
@@ -92,17 +99,17 @@ pub trait UploadDataStream {
 
     /// Read: up to `buf_len` bytes into `buf`; 0 at the end of the body.
     fn read(&mut self, buf: &IoBuffer, buf_len: usize) -> NetError {
-        assert!(
+        debug_assert!(
             self.state().initialized_successfully,
             "a body is read after Init succeeded"
         );
-        assert!(buf_len > 0 && buf_len <= buf.size());
+        debug_assert!(buf_len > 0 && buf_len <= buf.size());
         let mut result = 0;
         if !self.state().is_eof {
             result = self.read_internal(buf, buf_len);
         }
         if result == ERR_IO_PENDING {
-            assert!(!self.is_in_memory(), "an in-memory body reads at once");
+            debug_assert!(!self.is_in_memory(), "an in-memory body reads at once");
             self.state_mut().callback_pending = true;
         } else {
             let completion = self.on_read_completed(result);
@@ -134,7 +141,7 @@ pub trait UploadDataStream {
     /// IsEOF: every byte has been read.
     fn is_eof(&self) -> bool {
         let state = self.state();
-        assert!(state.initialized_successfully);
+        debug_assert!(state.initialized_successfully);
         debug_assert!(
             state.is_chunked || state.is_eof == (state.current_position == state.total_size)
         );
@@ -171,7 +178,7 @@ pub trait UploadDataStream {
 
     /// OnInitCompleted: records Init's result, which is returned when a caller waits for it.
     fn on_init_completed(&mut self, result: NetError) -> Option<NetError> {
-        assert_ne!(result, ERR_IO_PENDING);
+        debug_assert_ne!(result, ERR_IO_PENDING);
         let state = self.state_mut();
         debug_assert!(!state.initialized_successfully);
         debug_assert_eq!(state.current_position, 0);
@@ -188,7 +195,7 @@ pub trait UploadDataStream {
     /// OnReadCompleted: advances the position over a read's bytes; the result is returned when a caller waits
     /// for it.
     fn on_read_completed(&mut self, result: NetError) -> Option<NetError> {
-        assert_ne!(result, ERR_IO_PENDING);
+        debug_assert_ne!(result, ERR_IO_PENDING);
         let state = self.state_mut();
         debug_assert!(state.initialized_successfully);
         debug_assert!(

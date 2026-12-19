@@ -8,6 +8,7 @@ pub const OK: NetError = 0;
 pub const ERR_IO_PENDING: NetError = -1;
 pub const ERR_FAILED: NetError = -2;
 pub const ERR_INVALID_ARGUMENT: NetError = -4;
+pub const ERR_FILE_TOO_BIG: NetError = -8;
 pub const ERR_UNEXPECTED: NetError = -9;
 pub const ERR_SOCKET_NOT_CONNECTED: NetError = -15;
 pub const ERR_CONNECTION_CLOSED: NetError = -100;
