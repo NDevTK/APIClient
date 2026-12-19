@@ -1,21 +1,22 @@
 /* The differential oracle's comparison: what the followed Chrome observed loading each seed (chrome_observe.cjs)
- * against the engine's observed world on the same seed (census.mjs's <id>.engine.json and <id>.result.json.gz).
+ * against the engine's observed world on the same seed (census.mjs's <id>.engine.json).
  *   node testing/census/oracle.mjs <census-out-dir> <chrome-dir>
  * writes <census-out-dir>/oracle.{json,md}. A Chrome load counts when its navigation answered a status, its
  * renderer did not crash and it ended at the engine's seed document; a status the engine's seed reply does not
  * share is a divergence, since a site that challenges one client and serves the other tells them apart. Live
  * pages vary between loads, so each kind compares identities, never bytes: a request is its method and
- * identity.cjs's identity, a page error its message with digit runs folded, and a fact is STABLE when every
- * counted Chrome load observed it and VARYING when only some did. A divergence is stated against the stable set;
- * Chrome's own variance is stated beside it, so an engine difference inside what Chrome varies on reads as such.
+ * identity.cjs's identity, a page error its message with digit runs folded, a mutation chrome_observe.cjs's
+ * kind, and a fact is STABLE when every counted Chrome load observed it and VARYING when only some did. A
+ * divergence is stated against the stable set; Chrome's own variance is stated beside it, so an engine
+ * difference inside what Chrome varies on reads as such.
  *
- * The engine's observed world is the unforced run. Its requests are the zone's `@SEND`s: under the egress
- * default only the page's own acts on its unforced run are sent, and a forced world's request is `@DECLINED`
- * (CLAUDE.md, Attacker sources). An observation the engine does not export for that world is reported as
- * `unexported`, with what Chrome saw, never as an agreement or a zero. */
+ * The engine's observed world is the unforced run: its requests are the zone's `@SEND`s (under the egress default
+ * only the page's own unforced acts are sent; a forced world's request is `@DECLINED`), and its page errors, DOM
+ * mutations and values read back are the person's world's own result (census.mjs's `observed`,
+ * solver/observed_world.h). What the engine does not export for that world is reported as `unexported`, with what
+ * Chrome saw, never as an agreement or a zero. */
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 const { describeUrl } = createRequire(import.meta.url)('../realsite/identity.cjs');
@@ -45,8 +46,6 @@ const tableTerminal = new Map(existsSync(tableFile) ? JSON.parse(readFileSync(ta
 
 function compareSeed(id) {
   const engine = JSON.parse(readFileSync(join(censusDir, id + '.engine.json'), 'utf8'));
-  const resFile = join(censusDir, id + '.result.json.gz');
-  const result = existsSync(resFile) ? JSON.parse(gunzipSync(readFileSync(resFile)).toString('utf8')) : null;
   const dir = join(chromeDir, id);
   const all = existsSync(dir) ? readdirSync(dir).filter((f) => /^chrome-\d+\.json$/.test(f)).sort()
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))) : [];
@@ -108,15 +107,19 @@ function compareSeed(id) {
       div('request-destination', { request: k, chromeType: r.resourceType, engineDest: s.dest });
   }
 
-  /* Page errors. The engine's page-owned errors are `pageErrors` less `pageErrorsExplored`: a message stands
-     there when some occurrence of it was reported on a path nothing forced (solver/result.h), which is the
-     observed world's test, short of its named residual for example-less forks. */
+  /* Page errors: the person's world's own `pageErrors` where census.mjs kept its result, since that instance runs
+     the observed world alone; else the solving root's `pageErrors` less `pageErrorsExplored`, a message reported on
+     some path nothing forced (solver/result.h), short of its named residual for example-less forks. */
   const E = stableOf(loads.map((l) => new Set(l.errors.map((e) => fold(e.message)))));
   out.variance.pageErrors = { stable: E.stable.size, varying: E.varying.size };
-  if (engine.pageErrors === null || engine.pageErrorsExplored === null) div('page-errors-unexported', { chrome: [...E.stable] });
+  const personErrors = engine.observed ? engine.observed.pageErrors : null;
+  if (personErrors === null && (engine.pageErrors === null || engine.pageErrorsExplored === null))
+    div('page-errors-unexported', { chrome: [...E.stable] });
   else {
-    const explored = new Set(engine.pageErrorsExplored);
-    const engErr = new Set(engine.pageErrors.filter((m) => !explored.has(m)).map((m) => fold(String(m).replace(/^Uncaught /, ''))));
+    const explored = new Set(personErrors === null ? engine.pageErrorsExplored : []);
+    const engErr = new Set((personErrors ?? engine.pageErrors).filter((m) => !explored.has(m))
+                             .map((m) => fold(String(m).replace(/^Uncaught /, ''))));
+    out.pageErrorsFrom = personErrors === null ? 'solving root' : 'person';
     for (const m of E.stable) if (![...engErr].some((e) => e.includes(m) || m.includes(e))) div('page-error-missing', { message: m });
     for (const m of engErr) if (![...E.any].some((c) => c.includes(m) || m.includes(c))) div('page-error-extra', { message: m });
   }
@@ -136,28 +139,69 @@ function compareSeed(id) {
     for (const k of C.stable) if (!eng.has(k)) div('console-missing', { message: k });
     for (const k of eng) if (!C.any.has(k)) div('console-extra', { message: k });
   }
-  /* Named residual. Not covered: the observed world's DOM mutations and its values read back (title, location,
-     cookie names); the engine exports neither, so they are stated with what Chrome saw. Next diff builds: both
-     as a typed result field for the unforced run, which `observedWorld` below reads. How its absence would
-     show: every seed's row reporting mutations-unexported and values-unexported. */
+  /* DOM mutations: the main frame's MutationObserver log against the person's world's (solver/observed_world.h),
+     both keyed by chrome_observe.cjs's kind (type, target name, attribute). A kind is compared against the stable
+     set; a stable kind's count against the range Chrome's loads span; the record order up to the prefix Chrome's
+     own loads agree on, since a divergence past it is inside Chrome's variance. */
   const muts = loads.map((l) => l.document && l.document.mutations ? l.document.mutations : null);
   const M = stableOf(muts.map((m) => new Set(m ? Object.keys(m.counts) : [])));
-  out.variance.mutations = { totals: muts.map((m) => m ? m.total : null), stableKinds: M.stable.size, varyingKinds: M.varying.size };
+  const recKey = (r) => [r.type, r.target, r.attribute ?? '', r.added.join(','), r.removed.join(',')].join(' | ');
+  const heads = muts.filter(Boolean).map((m) => m.head.map(recKey));
+  const agreed = heads.length ? heads[0].findIndex((k, i) => heads.some((h) => h[i] !== k)) : -1;
+  out.variance.mutations = { totals: muts.map((m) => m ? m.total : null), stableKinds: M.stable.size, varyingKinds: M.varying.size,
+                             headAgreed: agreed === -1 ? (heads[0] ? heads[0].length : 0) : agreed };
   const vals = loads.map((l) => l.document || {});
   const sameAcross = (f) => vals.every((v) => JSON.stringify(f(v)) === JSON.stringify(f(vals[0])));
   out.variance.values = { title: sameAcross((v) => v.title), location: sameAcross((v) => v.location),
+                          readyState: sameAcross((v) => v.readyState), elements: vals.map((v) => v.elements),
                           cookieNames: sameAcross((v) => v.cookieNames) };
-  const observed = result && result.observedWorld ? result.observedWorld : null;
   if (logs === null || logs.some((g) => g.provenance === null))
     div('console-unexported', { chromeStable: C.stable.size, first: [...C.stable].slice(0, 3) });
-  if (!observed) {
+  const world = engine.observed ? engine.observed.world : null;
+  out.engineObserved = engine.observed ? { instance: engine.observed.head.instance, url: engine.observed.head.url,
+                                           ended: engine.observed.head.ended, valuesAt: world ? world.valuesAt : null }
+                                       : null;
+  if (!world) {
     div('mutations-unexported', { chromeStableKinds: M.stable.size, chromeTotals: out.variance.mutations.totals });
     div('values-unexported', { title: vals[0].title, location: vals[0].location, cookieNames: vals[0].cookieNames });
-  } else {
-    for (const [name, f] of [['title', (v) => v.title], ['location', (v) => v.location]])
-      if (name in observed && sameAcross(f) && observed[name] !== f(vals[0]))
-        div('value-' + name, { chrome: f(vals[0]), engine: observed[name] });
+    return out;
   }
+  const em = world.mutations;
+  out.engineMutations = { total: em.total, kinds: Object.keys(em.counts).length, head: em.head.length };
+  for (const k of [...M.stable].sort()) {
+    const counts = muts.filter(Boolean).map((m) => m.counts[k]);
+    const lo = Math.min(...counts), hi = Math.max(...counts);
+    if (!(k in em.counts)) div('mutation-kind-missing', { kind: k, chrome: lo === hi ? lo : [lo, hi] });
+    else if (em.counts[k] < lo || em.counts[k] > hi) div('mutation-count', { kind: k, chrome: lo === hi ? lo : [lo, hi], engine: em.counts[k] });
+  }
+  for (const k of Object.keys(em.counts).sort())
+    if (!M.any.has(k)) div('mutation-kind-extra', { kind: k, engine: em.counts[k] });
+  if (heads.length) {
+    const eng = em.head.map(recKey), upTo = Math.min(out.variance.mutations.headAgreed, eng.length);
+    const at = heads[0].slice(0, upTo).findIndex((k, i) => eng[i] !== k);
+    if (at !== -1) div('mutation-order', { index: at, chrome: muts.find(Boolean).head[at], engine: em.head[at] ?? null,
+                                           chromeAgreed: out.variance.mutations.headAgreed });
+  }
+
+  /* Values read back: each compared only where Chrome's loads agree on it; a URL list as identities, since a query
+     string can carry a per-load token. Cookie names, storage keys, the referrer and navigator are values the
+     engine does not read back yet (solver/observed_world.h's read-back), stated with what Chrome saw. */
+  const ev = world.values;
+  if (!ev) div('values-unread', { valuesAt: world.valuesAt });
+  else {
+    for (const name of ['title', 'location', 'readyState', 'inlineScripts'])
+      if (sameAcross((v) => v[name]) && ev[name] !== vals[0][name]) div('value-' + name, { chrome: vals[0][name], engine: ev[name] });
+    const lo = Math.min(...vals.map((v) => v.elements)), hi = Math.max(...vals.map((v) => v.elements));
+    if (ev.elements < lo || ev.elements > hi) div('value-elements', { chrome: lo === hi ? lo : [lo, hi], engine: ev.elements });
+    for (const [name, list] of [['scriptSrc', (v) => v.scriptSrc], ['frames', (v) => v.frames]]) {
+      const ids = (xs) => new Set((xs || []).map((u) => u === '' ? '' : describeUrl(u).identity));
+      const S = stableOf(vals.map((v) => ids(list(v)))), e = ids(ev[name]);
+      for (const u of S.stable) if (!e.has(u)) div('value-' + name + '-missing', { url: u });
+      for (const u of e) if (!S.any.has(u)) div('value-' + name + '-extra', { url: u });
+    }
+  }
+  div('values-unexported', { cookieNames: vals[0].cookieNames, localStorageKeys: vals[0].localStorageKeys,
+                             referrer: vals[0].referrer, navigator: vals[0].navigator });
   return out;
 }
 
@@ -190,11 +234,22 @@ for (const s of seeds) {
          (s.engineConsole ? ` Engine console lines: ${s.engineConsole.observed} observed world, ${s.engineConsole.forced} forced.` : ''), '');
   const first = s.divergences.find((d) => d.kind === 'request-order') ;
   if (first) L.push(`First request divergence: shared index ${first.index}: Chrome ${first.chrome}, engine ${first.engine}.`, '');
+  if (s.engineMutations)
+    L.push(`Engine's observed world (instance ${s.engineObserved.instance}, ${s.engineObserved.ended}, read back at ` +
+           `${s.engineObserved.valuesAt}): ${s.engineMutations.total} mutation records over ${s.engineMutations.kinds} kinds; ` +
+           `Chrome's loads agree on their first ${v.mutations.headAgreed} records.`, '');
+  const mo = s.divergences.find((d) => d.kind === 'mutation-order');
+  const rec = (r) => r ? `${r.type} ${r.target}${r.attribute ? ' @' + r.attribute : ''} +[${r.added.join(',')}] -[${r.removed.join(',')}]` : 'none';
+  if (mo) L.push(`First mutation divergence: record ${mo.index}: Chrome ${rec(mo.chrome)}, engine ${rec(mo.engine)}.`, '');
   const counts = {};
   for (const d of s.divergences) counts[d.kind] = (counts[d.kind] || 0) + 1;
   L.push(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(', ') || 'No divergence.', '');
   for (const d of s.divergences.filter((d) => /^request-missing|^request-extra|^page-error|^console-(missing|extra)/.test(d.kind)).slice(0, 16))
     L.push(`- ${d.kind}: ${d.request || d.message}${d.chromeType ? ` (${d.chromeType}${d.initiator ? ', ' + d.initiator : ''}${d.declinedByEgress ? ', declined by egress' : ''})` : ''}${d.engineDest ? ` (${d.engineDest})` : ''}`);
+  for (const d of s.divergences.filter((d) => /^mutation-(kind|count)|^value-/.test(d.kind)).slice(0, 24)) {
+    const { kind, ...rest } = d;
+    L.push(`- ${kind}: ${JSON.stringify(rest).slice(0, 300)}`);
+  }
   L.push('');
 }
 writeFileSync(join(censusDir, 'oracle.md'), L.join('\n') + '\n');

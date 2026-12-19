@@ -57,8 +57,8 @@ const fileOf = (at) => String(at).replace(/:\d+(:\d+)?$/, '');
 
 /* A child stream's lines, each handed to `onLine(head, buf, bytes)` with its first 16 bytes, its bytes when it
    fits in `cap` (else null) and its length, so a line is never held past `cap`: a host's `@RESULT` and `@PARK`
-   lines can outgrow the longest string V8 holds. */
-function splitLines(stream, cap, onLine) {
+   lines can outgrow the longest string V8 holds. `cap` is a number or a function of the line's first 16 bytes. */
+function splitLines(stream, capOf, onLine) {
   let parts = [], bytes = 0, head = Buffer.alloc(0), over = false;
   const end = () => {
     onLine(head.toString('latin1'), over ? null : Buffer.concat(parts), bytes);
@@ -70,6 +70,7 @@ function splitLines(stream, cap, onLine) {
       const piece = chunk.subarray(at, nl === -1 ? chunk.length : nl);
       if (head.length < 16) head = Buffer.concat([head, piece.subarray(0, 16 - head.length)]);
       bytes += piece.length;
+      const cap = typeof capOf === 'function' ? capOf(head.toString('latin1')) : capOf;
       if (!over && bytes > cap) { over = true; parts = []; }
       if (!over) parts.push(Buffer.from(piece));
       if (nl === -1) break;
@@ -79,6 +80,24 @@ function splitLines(stream, cap, onLine) {
   stream.on('end', () => { if (bytes > 0) end(); });
 }
 const RESULT_CAP = 128 * 1048576, STDERR_LINE_CAP = 4 * 1048576;
+/* The zone prints each instance of the person's world's result document on stderr (session.rs's finish), which is
+   as long as a `@RESULT`. */
+const OBSERVED_HEAD = '[host] @OBSERVED';
+const stderrCap = (head) => head === OBSERVED_HEAD ? RESULT_CAP : STDERR_LINE_CAP;
+
+/* `[host] @OBSERVEDRESULT <head> <document>`, the person's world's instance and its result document, as
+   {head, doc}; null for a line of another shape. The head is the zone's compact JSON, so the first `} ` at which
+   the prefix parses ends it. */
+function observedResultOf(line) {
+  const m = /^\[host\] @OBSERVEDRESULT (\{.*)$/s.exec(line);
+  if (!m) return null;
+  for (let at = m[1].indexOf('} '); at !== -1; at = m[1].indexOf('} ', at + 1)) {
+    let head;
+    try { head = JSON.parse(m[1].slice(0, at + 1)); } catch { continue; }
+    try { return { head, doc: JSON.parse(m[1].slice(at + 2)) }; } catch (e) { return { head, doc: null, unparsable: e.message }; }
+  }
+  return null;
+}
 
 /* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed).
    engine/qjs's DCHECK and DFAIL share one plain record, `@WHY <reason> (<file>:<line>)` (quickjs-check.h),
@@ -152,7 +171,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const fold = resultFold();
   let foldLost = null;
   const records = [], counts = {}, loose = [];
-  const sends = [], paid = [], declined = [], logs = [];
+  const sends = [], paid = [], declined = [], logs = [], observedResults = [];
   let why = null, err = null, panic = null;
   let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
   splitLines(child.stdout, RESULT_CAP, (head, buf, bytes) => {
@@ -169,9 +188,17 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     else otherStdout++;
   });
   let panicNext = false, stderrOverCap = 0;
-  splitLines(child.stderr, STDERR_LINE_CAP, (head, buf) => {
+  splitLines(child.stderr, stderrCap, (head, buf) => {
     if (!buf) { stderrOverCap++; return; }
     const l = buf.toString('utf8');
+    /* The person's world's result: its observed facts are kept whole (observedOf), its record slim. */
+    const o = observedResultOf(l);
+    if (o) {
+      counts['@OBSERVEDRESULT'] = (counts['@OBSERVEDRESULT'] || 0) + 1;
+      records.push({ name: '@OBSERVEDRESULT', body: { head: o.head, unparsable: o.unparsable ?? null } });
+      observedResults.push(observedOf(o));
+      return;
+    }
     const r = recordOf(l);
     if (!r) {
       const p = /panicked at (.+?):\d+:\d+:?(.*)$/.exec(l);
@@ -247,6 +274,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
     pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
     instanceGaps: gaps,
+    /* The person's world (the observed world the oracle compares): the first instance of it whose result states
+       its top-level document's facts, null when none did; `observedResults` counts every instance's. */
+    observed: observedResults.find((o) => o.world !== null) || null, observedResults: observedResults.length,
     records: counts, sends, paid, declined, logs,
     stderrLoose: loose.slice(-40), stdoutOther: otherStdout,
   };
@@ -255,6 +285,15 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
                 gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
   return summary;
+}
+
+/* What the oracle reads of one instance of the person's world: its head, its page errors and its `observedWorld`
+   (solver/observed_world.h), which is null in an instance whose root is no top-level traversable's and absent
+   (undefined, kept as null with `worldAbsent`) in a build that predates it. */
+function observedOf({ head, doc, unparsable }) {
+  if (!doc) return { head, unparsable: unparsable ?? null, pageErrors: null, world: null, worldAbsent: true };
+  return { head, pageErrors: Array.isArray(doc.pageErrors) ? doc.pageErrors.map((m) => String(m).slice(0, 400)) : null,
+           world: doc.observedWorld ?? null, worldAbsent: !('observedWorld' in doc) };
 }
 
 /* The run's terminal event. A stop the census asked for is the backstop whatever the host printed after it,
