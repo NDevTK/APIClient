@@ -445,13 +445,18 @@ void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialC
    content, each taking the next name through `born` in the walk's order (a node, its attributes, a template's
    content, its content's subtree, its children); every other node an entry names is named through `name`, and
    one neither names is a gap. A read builds the described nodes in the same order, giving each through `built`,
-   and resolves the rest through `node`. An entry holds no JS value. */
+   and resolves the rest through `node`. An entry holds no JS value. A described node's timeline stamp
+   (lxb_dom_node_t.timeline) crosses as a closure's does (quickjs.h's JSFlowGraphCross): 0 and JS_TIMELINE_UNPLACED
+   as themselves, any other through `timeline_name` at the write and `timeline_handle` at the read, which a write
+   with `born` and a read with `built` supply. */
 typedef struct {
     uint64_t (*name)(const lxb_dom_node_t *n, void *opaque);   /* a node's name, 0 for none */
     void (*born)(const lxb_dom_node_t *n, void *opaque);      /* the write describes `n` by content */
     lxb_dom_node_t *(*node)(uint64_t name, void *opaque);     /* the read: the node named, NULL for none */
     void (*built)(lxb_dom_node_t *n, void *opaque);           /* the read built `n` from its description */
     void (*gap)(const char *kind, void *opaque);             /* a part with no cross-session form */
+    uint32_t (*timeline_name)(uint32_t handle, void *opaque);
+    uint32_t (*timeline_handle)(uint32_t name, void *opaque);
     void *opaque;
     bool refusable;   /* a refused growth of the write's storage answers NULL, reporting no gap */
 } DomCowCross;

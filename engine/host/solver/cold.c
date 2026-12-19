@@ -2630,7 +2630,8 @@ static void park_dom_gap(const char *kind, void *opaque) { park_cross_kind(opaqu
 /* One block's 'N' record; answers its ordinal, -1 when its structure has a gap. Its gaps go to `k`. */
 static long park_dom_block(const void *seg, const void *head, int n, long base, ParkCrossKinds *k)
 {
-    const DomCowCross x = { park_dom_name, park_dom_born, NULL, NULL, park_dom_gap, k };
+    const DomCowCross x = { .name = park_dom_name, .born = park_dom_born, .gap = park_dom_gap,
+                            .timeline_name = park_timeline_name, .opaque = k };
     size_t len;
     uint8_t *b = dom_cow_cross_write(seg, head, n, &x, &len);
     char rec[64];
@@ -5862,7 +5863,8 @@ static void park_dom_read(const char *p, const char *end, ParkDomIn *di, ColdRes
 {
     const char *q = p + 1;
     long id = (long)park_field_i64(&q, end, 0, INT32_MAX), frozen, base = -1;
-    const DomCowCross rx = { park_dom_name, NULL, park_dom_node, park_dom_built, NULL, NULL };
+    const DomCowCross rx = { .name = park_dom_name, .node = park_dom_node, .built = park_dom_built,
+                             .timeline_handle = park_timeline_handle };
     ParkDomAgain a;
     uint8_t *bytes, *again;
     size_t len, again_len = 0;
@@ -5893,7 +5895,8 @@ static void park_dom_read(const char *p, const char *end, ParkDomIn *di, ColdRes
     a = (ParkDomAgain){ dom_seal_born_count(), true };
     blk = dom_cow_cross_read(bytes, len, frozen, base >= 0 ? di->seg[base] : NULL, &rx, &n);
     {
-        const DomCowCross wx = { park_dom_name, park_dom_born_again, NULL, NULL, park_dom_gap_again, &a };
+        const DomCowCross wx = { .name = park_dom_name, .born = park_dom_born_again, .gap = park_dom_gap_again,
+                                 .timeline_name = park_resumed_timeline_name, .opaque = &a };
 
         again = dom_cow_cross_write(frozen ? blk : NULL, frozen ? NULL : blk, n, &wx, &again_len);
     }

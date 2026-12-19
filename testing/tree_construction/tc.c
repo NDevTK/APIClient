@@ -26,7 +26,7 @@ const lxb_tag_data_t *lxb_tag_append(lexbor_hash_t *hash, lxb_tag_id_t tag_id, c
 
 /* This runner keeps no undo state over the documents it parses, so a write records nothing. */
 void lxb_dom_capture_character_data(lxb_dom_character_data_t *ch_data) { (void)ch_data; }
-uint32_t lxb_dom_capture_generation(void) { return 0; }
+void lxb_dom_capture_stamp(lxb_dom_node_t *node) { node->generation = 0; node->timeline = 0; }
 void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) { (void)parent; (void)node; }
 void lxb_dom_capture_remove(lxb_dom_node_t *node) { (void)node; }
 void lxb_dom_capture_element_created(lxb_dom_element_t *element) { (void)element; }

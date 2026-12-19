@@ -3911,6 +3911,10 @@ JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
    (JSFlowGraphCross.timeline_handle).
    `fn` must be an object with a bytecode body. */
 JS_EXTERN uint32_t JS_FunctionTimeline(JSValueConst fn);
+/* The stamp a creation made now carries, the one JS_FunctionTimeline answers for a function object built now: 0
+   outside every flow and inside a compile stint. A host stamps its own creations with it (a DOM node), so a world
+   reach can ask JS_MarkReaches of them. */
+JS_EXTERN uint32_t JS_TimelineStamp(void);
 /* The stamp of a closure a cross-session read built for no timeline of this session: no timeline continues it, so
    no orphan take or claim reaches it. */
 #define JS_TIMELINE_UNPLACED UINT32_MAX
@@ -4344,6 +4348,11 @@ JS_EXTERN void JS_FlowMarkParked(JSFlowMark *m, void *parked);
 JS_EXTERN void JS_FlowMarkRuntimeParks(JSFlowMark *m);
 JS_EXTERN void JS_FlowMarkRealm(JSFlowMark *m, JSContext *realm);
 JS_EXTERN void JS_FlowMarkFree(JSFlowMark *m);
+/* Whether the walk whose edge function is `mark_func` reaches a host creation stamped `stamp` (JS_TimelineStamp at
+   its making): a collection reaches every creation, a world reach only one its running timeline continues, since
+   another timeline's creation is no part of the world it walks, as a closure of one is not (JS_FunctionTimeline).
+   A host mark hook asks it of each record it lists for several timelines at once, such as a realm's DOM wrappers. */
+JS_EXTERN bool JS_MarkReaches(JS_MarkFunc *mark_func, uint32_t stamp);
 /* The world reaches not yet freed and the bytes their visited sets and work stacks hold, both gauges. */
 JS_EXTERN void JS_FlowMarkCensus(JSRuntime *rt, uint64_t *live, uint64_t *bytes);
 /* The live JS objects by birth: gen 0 (baseline, named across a session boundary by what made it) and born

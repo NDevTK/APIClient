@@ -16,10 +16,11 @@ extern "C" {
 #include "lexbor/dom/interfaces/element.h"
 
 
-/* The embedder's generation now. Every node records it at creation, so the embedder can tell a node its running
-   writer created from one that another reader of the document shares. */
-LXB_API uint32_t
-lxb_dom_capture_generation(void);
+/* `node` was just made: the embedder writes its creation stamps (lxb_dom_node_t's `generation` and `timeline`), so
+   it can tell a node its running writer created from one that another reader of the document shares, and which of
+   its readers hold the node at all. */
+LXB_API void
+lxb_dom_capture_stamp(lxb_dom_node_t *node);
 
 /* `element` was just made by an element dispatcher (lexbor's html and dom interface creates and the dom clone), in
    no tree and with its names set: the embedder writes its creation name. */

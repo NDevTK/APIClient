@@ -65,7 +65,7 @@ lxb_html_interface_create(lxb_html_document_t *document, lxb_tag_id_t tag_id,
 
     node->local_name = tag_id;
     node->ns = ns;
-    node->generation = lxb_dom_capture_generation();
+    lxb_dom_capture_stamp(node);
     if (node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         lxb_dom_capture_element_created(lxb_dom_interface_element(node));
     }

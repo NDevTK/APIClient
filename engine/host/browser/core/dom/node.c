@@ -5833,6 +5833,7 @@ void node_wrap_realm_mark(JSRuntime *rt, JSContext *realm, JS_MarkFunc *mark_fun
 
         DCHECK(w != NULL && w->realm == realm && w->at == i,
                "a realm's wrapper list names a node whose record is absent or belongs to another realm or slot");
+        if (!JS_MarkReaches(mark_func, rw->nodes[i]->timeline)) continue;
         JS_MarkValue(rt, w->obj, mark_func);
         JS_MarkValue(rt, w->slots, mark_func);
     }

@@ -376,7 +376,8 @@ void node_wrap_forget(lxb_dom_node_t *n);
 
 /* The identity map's references held for realm `realm`'s wrappers, reported as that realm's edges: called from
    the realm's mark hook (document.c's document_realm_mark), so the collector subtracts the map's reference and a
-   realm nothing else holds is collectable with its wrappers. */
+   realm nothing else holds is collectable with its wrappers. The list holds every timeline's nodes, so a world
+   reach is handed only the wrappers of nodes its timeline holds (JS_MarkReaches over the node's creation stamp). */
 void node_wrap_realm_mark(JSRuntime *rt, JSContext *realm, JS_MarkFunc *mark_func);
 /* Realm `realm` is being torn down: releases every identity-map entry whose wrapper it created that its
    documents' destruction did not (a node adopted into a surviving document), and its list. From the realm

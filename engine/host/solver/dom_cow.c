@@ -2272,9 +2272,15 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
           "dom-cow-oom: DOM §4.10's replace data could not grow the node's storage");
 }
 
-/* lexbor/dom/capture.h: a node is stamped with the heap's fork generation, the stamp a JS object carries, so
-   "created since the running flow's last fork" is one question over both halves of the world. */
-uint32_t lxb_dom_capture_generation(void) { return JS_FlowGen(); }
+/* lexbor/dom/capture.h: a node is stamped as a JS object is, with the heap's fork generation, so "created since the
+   running flow's last fork" is one question over both halves of the world, and with the running timeline's creation
+   stamp, so a world reach marks the wrapper of a node only in the timelines that continue its creation
+   (core/dom/node.c's node_wrap_realm_mark). */
+void lxb_dom_capture_stamp(lxb_dom_node_t *node)
+{
+    node->generation = JS_FlowGen();
+    node->timeline = JS_TimelineStamp();
+}
 
 /* An element made where page code stands is named by that code's site and the flow's next creation ordinal, as
    JS_CreationName names a closure or a plain object; one made at host time keeps no name here, and a parse names
@@ -3425,6 +3431,20 @@ static void dx_attr_body(DomXW *w, lxb_dom_attr_t *a)
     s = lxb_dom_attr_value(a, &l); dx_run(&w->out, s, l, s != NULL);
 }
 
+/* A described node's timeline stamp: 0 and JS_TIMELINE_UNPLACED as themselves, any other by the writer's name. */
+static void dx_timeline(DomXW *w, const lxb_dom_node_t *n)
+{
+    uint32_t name = n->timeline;
+
+    if (name != 0 && name != JS_TIMELINE_UNPLACED) {
+        DCHECK(w->x->timeline_name != NULL, "a DOM delta describing a node a flow created names no timeline: give "
+                                            "the write a DomCowCross.timeline_name");
+        name = w->x->timeline_name(name, w->x->opaque);
+        DCHECK(name != 0, "a writer named a flow's timeline with the baseline's stamp");
+    }
+    dx_num(&w->out, name);
+}
+
 /* One created tree, from the node a creation entry owns: surveyed (each node into `born`, in the walk's order,
    with its attributes and a template's content after it), or written, each node after the first led by its
    parent's place among the tree's described nodes. */
@@ -3446,6 +3466,7 @@ static void dx_tree(DomXW *w, const lxb_dom_node_t *top)
         dx_num(&w->out, 0);
         dx_node(w, lxb_dom_interface_node(top->owner_document));
         dx_attr_body(w, a);
+        dx_timeline(w, top);
         return;
     }
     if (w->survey) {
@@ -3492,10 +3513,15 @@ static void dx_tree(DomXW *w, const lxb_dom_node_t *top)
             dx_run(&w->out, el->is_value ? el->is_value->data : NULL, el->is_value ? el->is_value->length : 0,
                    el->is_value != NULL);
             dx_num(&w->out, (uint64_t)el->custom_state);
+            dx_timeline(w, n);
             for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) na++;
             dx_num(&w->out, na);
-            for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) dx_attr_body(w, a);
+            for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) {
+                dx_attr_body(w, a);
+                dx_timeline(w, lxb_dom_interface_node(a));
+            }
             dx_num(&w->out, c != NULL);
+            if (c) dx_timeline(w, c);
             break;
         }
         case LXB_DOM_NODE_TYPE_TEXT:
@@ -3510,6 +3536,7 @@ static void dx_tree(DomXW *w, const lxb_dom_node_t *top)
                 dx_run(&w->out, t->data, t->length, true);
             }
             dx_run(&w->out, cd->data.data, cd->data.length, true);
+            dx_timeline(w, n);
             break;
         }
         case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE: {
@@ -3522,10 +3549,12 @@ static void dx_tree(DomXW *w, const lxb_dom_node_t *top)
             dx_run(&w->out, s, l, dt->name != LXB_DOM_ATTR__UNDEF);
             dx_run(&w->out, dt->public_id.data, dt->public_id.length, dt->public_id.data != NULL);
             dx_run(&w->out, dt->system_id.data, dt->system_id.length, dt->system_id.data != NULL);
+            dx_timeline(w, n);
             break;
         }
         case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT:
             if (w->survey && n != top) dx_gap(w, "dom node type fragment child");
+            if (!w->survey) dx_timeline(w, n);
             break;
         default:
             if (w->survey) dx_gap(w, "dom node type");
@@ -3725,10 +3754,23 @@ static lxb_dom_attr_t *dxi_attr_body(DomXIn *in, lxb_dom_document_t *doc)
     free(ns); free(prefix); free(local); free(qname); free(val);
     return a;
 }
+/* A described node's timeline stamp, as dx_timeline wrote it: 0 and JS_TIMELINE_UNPLACED as themselves, any other
+   the stamp the reader's name rebuilds as. */
+static uint32_t dxi_timeline(DomXIn *in, const DomCowCross *x)
+{
+    uint64_t name = dxi_num(in);
+
+    CHECK(name <= UINT32_MAX, "dom-cow: a cross-session node's timeline is past every stamp");
+    if (name == 0 || name == JS_TIMELINE_UNPLACED) return (uint32_t)name;
+    CHECK(x->timeline_handle != NULL, "dom-cow: a cross-session node names a timeline and its read names none");
+    name = x->timeline_handle((uint32_t)name, x->opaque);
+    DCHECK(name != 0, "a cross-session read stamped a flow's node with the baseline");
+    return (uint32_t)name;
+}
 /* One created tree, built in the writer's walk order, each described node given through `built`: an attribute
    (led by 0) or a node and what is under it (led by 1), after the name of its node document. */
-/* A rebuilt node is stamped as the baseline's: the record does not say which flow's own it was, and reading as
-   shared only makes the flows standing on it capture their writes to it. */
+/* A rebuilt node's generation is the baseline's: the record does not say which flow's own it was, and reading as
+   shared only makes the flows standing on it capture their writes to it. Its timeline is the one the record names. */
 static void dxi_tree(DomXIn *in, const DomCowCross *x)
 {
     lxb_dom_node_t **slot = NULL;
@@ -3745,6 +3787,7 @@ static void dxi_tree(DomXIn *in, const DomCowCross *x)
         } \
         slot[n_slot++] = (nd); \
         (nd)->generation = 0; \
+        (nd)->timeline = dxi_timeline(in, x); \
         x->built((nd), x->opaque); \
     } while (0)
 
@@ -3756,6 +3799,7 @@ static void dxi_tree(DomXIn *in, const DomCowCross *x)
     if (m == 0) {
         lxb_dom_node_t *a = lxb_dom_interface_node(dxi_attr_body(in, doc));
 
+        a->timeline = dxi_timeline(in, x);
         x->built(a, x->opaque);
         return;
     }

@@ -100,7 +100,8 @@ struct lxb_dom_node {
     void                   *user;
 
     lxb_dom_node_type_t    type;
-    uint32_t               generation; /* lxb_dom_capture_generation() at creation */
+    uint32_t               generation; /* the embedder's generation at creation (lxb_dom_capture_stamp) */
+    uint32_t               timeline;   /* the embedder's timeline at creation (lxb_dom_capture_stamp) */
     bool                   claimed;    /* a live creation entry of a flow's delta owns it (solver/dom_cow.c) */
 
 #ifdef LXB_DOM_NODE_USER_VARIABLES

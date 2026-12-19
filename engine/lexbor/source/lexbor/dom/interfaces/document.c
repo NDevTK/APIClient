@@ -136,7 +136,7 @@ lxb_dom_document_init(lxb_dom_document_t *document, lxb_dom_document_t *owner,
         document->ns_inherited = true;
 
         node->owner_document = owner;
-        node->generation = lxb_dom_capture_generation();
+        lxb_dom_capture_stamp(node);
 
         return LXB_STATUS_OK;
     }
@@ -189,7 +189,7 @@ lxb_dom_document_init(lxb_dom_document_t *document, lxb_dom_document_t *owner,
     }
 
     node->owner_document = document;
-    node->generation = lxb_dom_capture_generation();
+    lxb_dom_capture_stamp(node);
 
     return LXB_STATUS_OK;
 

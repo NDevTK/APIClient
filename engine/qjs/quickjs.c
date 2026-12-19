@@ -9027,6 +9027,15 @@ static uint32_t js_timeline_handle(void)
     if (g_compile_stint) return 0;
     return g_time_travel.timeline_handle ? g_time_travel.timeline_handle() : 0;
 }
+
+uint32_t JS_TimelineStamp(void) { return js_timeline_handle(); }
+
+/* Whether the running timeline continues the creation stamped `stamp` (JSTimeTravelHooks.timeline_continues): 0 is
+   the baseline's, which every timeline continues, and a host that installs no flows filters nothing. */
+static bool js_timeline_continues(uint32_t stamp)
+{
+    return stamp == 0 || !g_time_travel.timeline_continues || g_time_travel.timeline_continues(stamp);
+}
 /* forced-exec @S JS-CONTEXT SINK (see JSEvalSinkFunc in quickjs.h) — the host's detector, told that a value was
    offered to a program evaluation. Installed by JS_SetEvalSinkHook; NULL = no host is listening. */
 static _Thread_local JSEvalSinkFunc *g_eval_sink;
@@ -50166,7 +50175,8 @@ void JS_FlowReachEnd(JSFlowReach *out)
    The reach is fed and stepped by a running flow, never inside a sale (unlike the reach census), so its memory is
    the runtime's: a refused growth asks the refusal edge to sell the frontier's tail first (solver/reclaim.h), and
    its CHECK is the floor where nothing is left to sell. A sale writes no world the reach marked: it releases
-   another member's own creations. */
+   another member's own creations, which a host's mark hook that lists several timelines' records (a realm's DOM
+   wrappers) does not hand the reach (JS_MarkReaches). */
 struct JSFlowMark {
     JSRuntime *rt;
     const void **set; size_t set_cap, set_n;
@@ -50548,6 +50558,12 @@ static bool flow_mark_step(JSFlowMark *m, uint64_t budget, uint64_t *read, FlowM
     }
     *read = n;
     return m->stk_n == 0;
+}
+
+bool JS_MarkReaches(JS_MarkFunc *mark_func, uint32_t stamp)
+{
+    DCHECK(mark_func != NULL, "a mark hook asked what it reaches with no mark function");
+    return mark_func != flow_mark_edge || js_timeline_continues(stamp);
 }
 
 void JS_FlowMarkFree(JSFlowMark *m)
@@ -92982,8 +92998,7 @@ static bool orphan_visible(const JSGCObjectHeader *gp)
 
     DCHECK(JS_GC_TYPE(gp) == JS_GC_OBJ_TYPE_JS_OBJECT && js_class_has_bytecode(p->class_id),
            "the orphan index holds an entry that is not a function object with a body");
-    return p->u.func.timeline == 0 || !g_time_travel.timeline_continues ||
-           g_time_travel.timeline_continues(p->u.func.timeline);
+    return js_timeline_continues(p->u.func.timeline);
 }
 
 /* Whether a visible entry is a body a take at `epoch` may hand over. */
