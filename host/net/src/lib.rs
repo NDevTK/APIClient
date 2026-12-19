@@ -113,6 +113,8 @@ pub struct NetProcess {
     broken: Option<String>,
     /// Which proxy each send's connections go through, decided here from this process's environment.
     proxies: proxy::ProxyConfig,
+    /// The longest chunk of a body one UploadChunk message carries.
+    upload_chunk: usize,
 }
 
 impl NetProcess {
@@ -195,6 +197,7 @@ impl NetProcess {
             answered: false,
             broken: None,
             proxies,
+            upload_chunk: protocol::MAX_UPLOAD_CHUNK,
         })
     }
 
@@ -262,16 +265,30 @@ impl NetProcess {
         let m = ToProcess::Send {
             id,
             partition: partition.to_owned(),
-            request: request.clone(),
+            request: protocol::RequestHead::of(request),
+            body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy,
             peer: format!("{}:{}", peer.host, peer.port),
         };
-        self.peer
-            .as_ref()
-            .expect("a live process has its peer")
-            .send(m.encode());
+        let channel = self.peer.as_ref().expect("a live process has its peer");
+        channel.send(m.encode());
+        if let Some(body) = &request.body {
+            for chunk in protocol::upload_chunk_frames(id, body, self.upload_chunk) {
+                channel.send(chunk);
+            }
+        }
         self.out.insert(id, (partition.to_owned(), peer));
         Ok(id)
+    }
+
+    /// Test only: the zone sends bodies in UploadChunk messages of at most `bytes` bytes, so a test crosses a
+    /// body of many chunks without one of many frames.
+    pub fn set_upload_chunk_for_test(&mut self, bytes: usize) {
+        assert!(
+            (1..=protocol::MAX_UPLOAD_CHUNK).contains(&bytes),
+            "upload chunks of {bytes} bytes"
+        );
+        self.upload_chunk = bytes;
     }
 
     /// The answers one event of this process's peer completes (`Pump::next_any` reported it under `peer_id`),

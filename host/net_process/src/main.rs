@@ -1,10 +1,10 @@
-//! The network process: the zone's only route to the network. It links the network stack, which parses every
-//! server's bytes in C, and answers the zone's messages (apiclient_net::protocol) on its sandbox channel until
-//! the channel ends. Every send the zone hands it runs at once on one curl multi handle and is answered as its
-//! transfer ends (stack.rs); each partition's connections live in its own curl share handle, and each new
-//! connection is a socket the zone connected and handed over (broker.rs). One thread reads the channel and hands
-//! each message to the stack's thread, waking its wait, or a Connected answer to the broker, which the stack's
-//! thread waits on inside curl; so the loop needs no descriptor of the channel and is the same on every platform.
+//! The network process: the zone's only route to the network. It links the network stack, which parses every server's
+//! bytes in C, and answers the zone's messages (apiclient_net::protocol) on its sandbox channel until the channel ends.
+//! Every send the zone hands it runs on one curl multi handle once its body has arrived, and is answered as its
+//! transfer ends (stack.rs); each partition's connections live in its own curl share handle, and each new connection is
+//! a socket the zone connected and handed over (broker.rs). One thread reads the channel and hands each message to the
+//! stack's thread, waking its wait, or a Connected answer to the broker, which the stack's thread waits on inside curl;
+//! so the loop needs no descriptor of the channel and is the same on every platform.
 //!
 //!   apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -155,7 +155,8 @@ fn read_channel(
 }
 
 /// The stack's loop: every message the reader handed over started, every transfer run, every ended one
-/// answered, until the zone closed the channel.
+/// answered, until the zone closed the channel. A send with a body starts once its last chunk arrived, curl
+/// taking the whole body (stack.rs).
 fn serve(
     chan: &Arc<Channel>,
     stack: &mut stack::Stack,
@@ -167,25 +168,39 @@ fn serve(
             .and_then(|()| w.flush())
             .expect("the zone's channel is writable");
     };
+    // The sends whose body is still arriving, each with its body's bytes so far.
+    let mut bodies = protocol::UploadBodies::<stack::Send>::default();
     loop {
         loop {
-            match messages.try_recv() {
+            let (id, send) = match messages.try_recv() {
                 Ok(Some(ToProcess::Send {
                     id,
                     partition,
                     request,
+                    body_length,
                     proxy,
                     peer,
                 })) => {
                     let send = stack::Send {
                         partition,
-                        request,
+                        request: request.with_body(None),
                         proxy,
                         peer,
                     };
-                    if let Err(error) = stack.start(id, &send) {
-                        answer(FromProcess::Error { id, error });
+                    match body_length {
+                        None => (id, send),
+                        Some(length) => {
+                            bodies.expect(id, length, send);
+                            continue;
+                        }
                     }
+                }
+                Ok(Some(ToProcess::UploadChunk { id, bytes, last })) => {
+                    let Some((mut send, body)) = bodies.chunk(id, bytes, last) else {
+                        continue;
+                    };
+                    send.request.body = Some(body);
+                    (id, send)
                 }
                 Ok(Some(ToProcess::Connected { .. })) => {
                     unreachable!("the reader hands Connected answers to the broker")
@@ -195,6 +210,9 @@ fn serve(
                 Err(mpsc::TryRecvError::Disconnected) => {
                     panic!("the channel's reader ended without handing over the channel's end")
                 }
+            };
+            if let Err(error) = stack.start(id, &send) {
+                answer(FromProcess::Error { id, error });
             }
         }
         for e in stack.perform() {

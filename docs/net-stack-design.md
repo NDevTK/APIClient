@@ -133,6 +133,10 @@ Each step is its own commits, each with its readings.
      upload read's completion.
    - A request body is an UploadDataStream: ElementsUploadDataStream over the bytes the zone computed, merged
      into the head's write when small, or ChunkedUploadDataStream.
+   - The body crosses the process boundary as its Send's body kind and length, then UploadChunk messages that
+     each fit one frame (host/net/src/protocol.rs, version 7). The process joins a body of known length before
+     its stream reads it, since Chrome's network service reads a body of bytes through an in-memory element
+     (fetched: services/network/url_loader_util.cc, CreateUploadDataStream's BytesElementReader).
    - The response head is read through HttpResponseHeaders::TryToCreate, and the parser has a fuzz target that
      runs a reply once whole and once split across reads.
    - The network process moves its sends onto this stream in the switch commit (step 9); until then it runs in

@@ -3,8 +3,9 @@
 //! network process. A stand-in that answers two sends in the reverse of their order is taken at its word, each
 //! answer completing its own send. The broker's rows: an honest stand-in asks a connection for its send, is
 //! handed a socket the zone connected to the send's peer, writes to it, and exits when its channel closes (the
-//! control); a stand-in asking a connection for a send that is not out is no longer trusted (armed). The
-//! stand-ins are this binary, started in the network role.
+//! control); a stand-in asking a connection for a send that is not out is no longer trusted (armed). A body of
+//! hundreds of UploadChunk messages crosses to a stand-in that joins them and echoes it, whole. The stand-ins
+//! are this binary, started in the network role.
 //!
 //!   cargo test --profile host-dev -p apiclient-net --test net_process_ends
 
@@ -13,8 +14,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess};
-use apiclient_net::{MAX_URL_CHARS, NetProcess, Request, SendError};
+use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess, UploadBodies};
+use apiclient_net::{Header, MAX_URL_CHARS, NetProcess, Protocol, Reply, Request, SendError};
 use apiclient_sandbox::pump::Pump;
 use apiclient_sandbox::socket::{Inbox, RawSocket};
 use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
@@ -80,6 +81,7 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                             .write_all(&FromProcess::Connect { id: ask }.encode())
                             .expect("the zone's channel writes");
                     }
+                    ToProcess::UploadChunk { .. } => panic!("the broker's rows send no body"),
                     ToProcess::Connected { id, socket } => {
                         let raw = inbox
                             .borrow_mut()
@@ -93,6 +95,47 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                             .expect("the zone's channel writes");
                     }
                 }
+            }
+            std::process::exit(0);
+        }
+        "echo-body" => {
+            let mut frames = MessageReader::new(&chan);
+            let mut bodies = UploadBodies::default();
+            let mut chunks = 0;
+            while let Some(p) = frames.read_message().expect("the zone's channel reads") {
+                let (id, body) =
+                    match ToProcess::decode(&p.expect("well formed")).expect("a message decodes") {
+                        ToProcess::Send {
+                            id,
+                            body_length: Some(length),
+                            ..
+                        } => {
+                            bodies.expect(id, length, ());
+                            continue;
+                        }
+                        ToProcess::UploadChunk { id, bytes, last } => {
+                            chunks += 1;
+                            match bodies.chunk(id, bytes, last) {
+                                Some(((), body)) => (id, body),
+                                None => continue,
+                            }
+                        }
+                        m => panic!("the echoing stand-in takes sends with bodies only, not {m:?}"),
+                    };
+                let reply = Reply {
+                    status: 200,
+                    protocol: Protocol::Http11,
+                    headers: vec![Header {
+                        name: b"x-chunks".to_vec(),
+                        value: chunks.to_string().into_bytes(),
+                    }],
+                    trailers: vec![],
+                    body,
+                };
+                chunks = 0;
+                (&chan)
+                    .write_all(&FromProcess::Reply { id, reply }.encode())
+                    .expect("the zone's channel writes");
             }
             std::process::exit(0);
         }
@@ -264,6 +307,46 @@ fn main() {
     }
     assert_eq!(order, [second, first]);
     assert_eq!(reorder.finish(), Exit::Code(0));
+
+    // A body of 1 MiB and 7 bytes crosses as 257 UploadChunk messages of at most 4096 bytes, which the stand-in
+    // joins and echoes; an empty body crosses as one empty last chunk.
+    let mut echo = spawn(&pump, "echo-body");
+    echo.set_upload_chunk_for_test(4096);
+    let body: Vec<u8> = (0..(1 << 20) + 7u32).map(|i| (i % 251) as u8).collect();
+    for (body, chunks) in [(body, "257"), (vec![], "1")] {
+        let id = echo
+            .issue(
+                "p",
+                &Request {
+                    method: "POST".into(),
+                    body: Some(body.clone()),
+                    ..request.clone()
+                },
+            )
+            .expect("a live process takes a send");
+        let done = echo.next_answers();
+        assert!(
+            done.len() == 1 && done[0].0 == id,
+            "the one send out is answered"
+        );
+        let reply = done
+            .into_iter()
+            .next()
+            .expect("one answer")
+            .1
+            .expect("the echo");
+        assert_eq!(
+            reply.headers[0].value,
+            chunks.as_bytes(),
+            "the chunks the stand-in read"
+        );
+        assert!(
+            reply.body == body,
+            "the echoed body of {} bytes differs",
+            body.len()
+        );
+    }
+    assert_eq!(echo.finish(), Exit::Code(0));
 
     // A process that never answers holds no other network process.
     let silent = spawn(&pump, "silent");

@@ -1,4 +1,4 @@
-//! The network process protocol, version 6: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 7: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
@@ -7,9 +7,14 @@
 //! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket), and it states once,
 //! before the answer, when every byte of the send's request is written (Written).
 //!
+//! A Send states its body's kind, none or a known length, and the bytes follow in its UploadChunk messages, in
+//! order and each in one frame; the last is marked, and a body of no bytes is one empty last chunk.
+//!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
 //! process parses every server's bytes and may be compromised.
+
+use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
@@ -29,19 +34,62 @@ const MAX_PIECE: usize = MAX_PAYLOAD - 1;
 const LAST: u8 = 0;
 const MORE: u8 = 1;
 
+/// An UploadChunk message's bytes other than its chunk: the magic, the version, the kind, the id, the last flag
+/// and the chunk's length.
+const UPLOAD_CHUNK_OVERHEAD: usize = 4 + 2 + 1 + 8 + 1 + 8;
+
+/// The longest chunk of a body one UploadChunk carries, so that each crosses in one frame.
+pub const MAX_UPLOAD_CHUNK: usize = MAX_PIECE - UPLOAD_CHUNK_OVERHEAD;
+
+/// A request without its body: what a Send carries beside the body's kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestHead {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<Header>,
+    pub priority_weight: u16,
+}
+
+impl RequestHead {
+    /// `request`'s head.
+    pub fn of(request: &Request) -> Self {
+        Self {
+            method: request.method.clone(),
+            url: request.url.clone(),
+            headers: request.headers.clone(),
+            priority_weight: request.priority_weight,
+        }
+    }
+
+    /// The request of this head and `body`.
+    pub fn with_body(self, body: Option<Vec<u8>>) -> Request {
+        Request {
+            method: self.method,
+            url: self.url,
+            headers: self.headers,
+            body,
+            priority_weight: self.priority_weight,
+        }
+    }
+}
+
 /// A message from the zone to the network process.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToProcess {
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to), its
     /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host; `peer`
-    /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's.
+    /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's. `body_length` is
+    /// None for a request with no body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
         partition: String,
-        request: Request,
+        request: RequestHead,
+        body_length: Option<u64>,
         proxy: Option<String>,
         peer: String,
     },
+    /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
+    UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
     /// The answer to the Connect for send `id`: the bytes of the connected socket's hand-off, whose socket
     /// arrives beside them, or why the zone made no connection.
     Connected {
@@ -75,6 +123,11 @@ pub enum FromProcess {
 
 const SEND: u8 = 1;
 const CONNECTED: u8 = 2;
+const UPLOAD_CHUNK: u8 = 3;
+
+/// A Send's body kinds.
+const NO_BODY: u8 = 0;
+const SIZED_BODY: u8 = 1;
 const REPLY: u8 = 0x81;
 const ERROR: u8 = 0x82;
 const CONNECT: u8 = 0x83;
@@ -134,6 +187,108 @@ fn frames_of(message: &[u8], max_piece: usize) -> Vec<u8> {
         out.extend_from_slice(piece);
     }
     out
+}
+
+/// The frames of send `id`'s body as UploadChunk messages of at most `max_chunk` bytes, in order; a body of no
+/// bytes is one empty last chunk.
+pub fn upload_chunk_frames(
+    id: u64,
+    body: &[u8],
+    max_chunk: usize,
+) -> impl Iterator<Item = Vec<u8>> + '_ {
+    assert!(
+        (1..=MAX_UPLOAD_CHUNK).contains(&max_chunk),
+        "upload chunks of {max_chunk} bytes"
+    );
+    let count = body.len().div_ceil(max_chunk).max(1);
+    (0..count).map(move |i| {
+        let chunk = &body[(i * max_chunk).min(body.len())..((i + 1) * max_chunk).min(body.len())];
+        upload_chunk(id, chunk, i + 1 == count)
+    })
+}
+
+/// The frame of one UploadChunk message.
+fn upload_chunk(id: u64, bytes: &[u8], last: bool) -> Vec<u8> {
+    assert!(
+        bytes.len() <= MAX_UPLOAD_CHUNK,
+        "an upload chunk of {} bytes, over MAX_UPLOAD_CHUNK",
+        bytes.len()
+    );
+    let mut w = Writer::new(UPLOAD_CHUNK);
+    w.u64(id);
+    w.u8(u8::from(last));
+    w.bytes(bytes);
+    w.frame()
+}
+
+/// The bodies the network process joins from their UploadChunk messages, each held with what waits for it.
+pub struct UploadBodies<T> {
+    open: BTreeMap<u64, Joining<T>>,
+}
+
+struct Joining<T> {
+    waiter: T,
+    length: u64,
+    bytes: Vec<u8>,
+}
+
+impl<T> Default for UploadBodies<T> {
+    fn default() -> Self {
+        Self {
+            open: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> UploadBodies<T> {
+    /// Send `id` stated a body of `length` bytes, which `waiter` waits for.
+    pub fn expect(&mut self, id: u64, length: u64, waiter: T) {
+        let capacity =
+            usize::try_from(length).expect("the zone sent a body that fits this process's memory");
+        let joining = Joining {
+            waiter,
+            length,
+            bytes: Vec::with_capacity(capacity),
+        };
+        assert!(
+            self.open.insert(id, joining).is_none(),
+            "the zone sent send {id} twice"
+        );
+    }
+
+    /// One chunk of send `id`'s body: its waiter and the whole body once the last chunk arrived. Every check is
+    /// of the zone's own message, so a broken one is fatal.
+    pub fn chunk(&mut self, id: u64, bytes: Vec<u8>, last: bool) -> Option<(T, Vec<u8>)> {
+        let joining = self.open.get_mut(&id).unwrap_or_else(|| {
+            panic!("the zone sent a chunk of send {id}, which has no body being sent")
+        });
+        assert!(
+            last || !bytes.is_empty(),
+            "the zone sent an empty chunk of send {id} that is not its last"
+        );
+        joining.bytes.extend_from_slice(&bytes);
+        let got = joining.bytes.len() as u64;
+        assert!(
+            got <= joining.length,
+            "the zone sent {got} bytes of send {id}'s body of {}",
+            joining.length
+        );
+        if !last {
+            return None;
+        }
+        assert_eq!(
+            got, joining.length,
+            "the zone ended send {id}'s body of {} bytes after {got}",
+            joining.length
+        );
+        let joining = self.open.remove(&id).expect("the body being joined");
+        Some((joining.waiter, joining.bytes))
+    }
+
+    /// Whether no body is being joined.
+    pub fn is_empty(&self) -> bool {
+        self.open.is_empty()
+    }
 }
 
 /// Joins the pieces of a message as their frames arrive.
@@ -295,6 +450,7 @@ impl ToProcess {
                 id,
                 partition,
                 request: r,
+                body_length,
                 proxy,
                 peer,
             } => {
@@ -312,16 +468,17 @@ impl ToProcess {
                 w.bytes(r.method.as_bytes());
                 w.bytes(r.url.as_bytes());
                 w.headers(&r.headers);
-                match &r.body {
-                    Some(b) => {
-                        w.u8(1);
-                        w.bytes(b);
+                match body_length {
+                    Some(n) => {
+                        w.u8(SIZED_BODY);
+                        w.u64(*n);
                     }
-                    None => w.u8(0),
+                    None => w.u8(NO_BODY),
                 }
                 w.u16(r.priority_weight);
                 w.frame()
             }
+            ToProcess::UploadChunk { id, bytes, last } => upload_chunk(*id, bytes, *last),
             ToProcess::Connected { id, socket } => {
                 let mut w = Writer::new(CONNECTED);
                 w.u64(*id);
@@ -355,24 +512,37 @@ impl ToProcess {
                 let method = r.string()?;
                 let url = r.string()?;
                 let headers = r.headers()?;
-                let body = match r.u8()? {
-                    0 => None,
-                    1 => Some(r.bytes()?),
-                    b => return Err(Malformed(format!("a body flag of {b}"))),
+                let body_length = match r.u8()? {
+                    NO_BODY => None,
+                    SIZED_BODY => Some(r.u64()?),
+                    b => return Err(Malformed(format!("a body kind of {b}"))),
                 };
                 let priority_weight = r.u16()?;
                 ToProcess::Send {
                     id,
                     partition,
-                    request: Request {
+                    request: RequestHead {
                         method,
                         url,
                         headers,
-                        body,
                         priority_weight,
                     },
+                    body_length,
                     proxy,
                     peer,
+                }
+            }
+            UPLOAD_CHUNK => {
+                let id = r.u64()?;
+                let last = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    b => return Err(Malformed(format!("a last-chunk flag of {b}"))),
+                };
+                ToProcess::UploadChunk {
+                    id,
+                    last,
+                    bytes: r.bytes()?,
                 }
             }
             CONNECTED => ToProcess::Connected {
@@ -554,15 +724,38 @@ mod tests {
             ToProcess::Send {
                 id: 7,
                 partition: "https://example.com".into(),
-                request: Request {
+                request: RequestHead {
                     method: "POST".into(),
                     url: "https://example.com/a".into(),
                     headers: vec![h("content-type", "text/plain"), h("x-empty", "")],
-                    body: Some(b"\0body".to_vec()),
                     priority_weight: 220,
                 },
+                body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
                 peer: "127.0.0.1:3128".into(),
+            },
+            ToProcess::Send {
+                id: 6,
+                partition: "https://example.com".into(),
+                request: RequestHead {
+                    method: "GET".into(),
+                    url: "https://example.com/".into(),
+                    headers: vec![],
+                    priority_weight: 256,
+                },
+                body_length: None,
+                proxy: None,
+                peer: "example.com:443".into(),
+            },
+            ToProcess::UploadChunk {
+                id: 7,
+                bytes: b"\0bo".to_vec(),
+                last: false,
+            },
+            ToProcess::UploadChunk {
+                id: 7,
+                bytes: vec![],
+                last: true,
             },
             ToProcess::Connected {
                 id: 7,
@@ -634,23 +827,15 @@ mod tests {
         );
     }
 
-    /// A Send whose message is cut into frames of 7-byte pieces arrives whole, from bytes split anywhere and
-    /// from a stream. Controls: the same frames less the last deliver nothing and end inside a message, and a
-    /// payload with no continuation byte, another byte there, or the version 5 framing is refused.
+    /// A message cut into frames of 7-byte pieces arrives whole, from bytes split anywhere and from a stream.
+    /// Controls: the same frames less the last deliver nothing and end inside a message, and a payload with no
+    /// continuation byte, another byte there, or the version 5 framing is refused.
     #[test]
     fn a_message_longer_than_one_frame_crosses() {
-        let send = || ToProcess::Send {
+        let send = || ToProcess::UploadChunk {
             id: 3,
-            partition: "https://example.com".into(),
-            request: Request {
-                method: "PUT".into(),
-                url: "https://example.com/upload".into(),
-                headers: vec![],
-                body: Some((0..=255).collect()),
-                priority_weight: 147,
-            },
-            proxy: None,
-            peer: "example.com:443".into(),
+            bytes: (0..=255).collect(),
+            last: true,
         };
         let message = payload(&send().encode()).to_vec();
         let wire = frames_of(&message, 7);
@@ -691,5 +876,79 @@ mod tests {
         let mut b = messages();
         b.push(&v5);
         assert!(matches!(b.take(), Some(Err(_))), "a version 5 frame");
+    }
+
+    /// The messages of a body, decoded from their frames as the process reads them and joined.
+    fn join(id: u64, length: u64, wire: &[u8]) -> (Vec<u8>, usize) {
+        let mut b = messages();
+        b.push(wire);
+        let mut bodies = UploadBodies::default();
+        bodies.expect(id, length, "waiter");
+        let mut chunks = 0;
+        let mut whole = None;
+        while let Some(m) = b.take() {
+            let ToProcess::UploadChunk { id, bytes, last } =
+                ToProcess::decode(&m.expect("well framed")).expect("a message decodes")
+            else {
+                panic!("a body crosses as chunks only");
+            };
+            chunks += 1;
+            assert!(whole.is_none(), "a chunk after the last");
+            whole = bodies.chunk(id, bytes, last);
+        }
+        assert!(bodies.is_empty());
+        let (waiter, body) = whole.expect("the last chunk arrived");
+        assert_eq!(waiter, "waiter");
+        (body, chunks)
+    }
+
+    /// A body hundreds of chunks long crosses, each chunk a message of its own frame, and the joined bytes are
+    /// the body's; so does a body of no bytes, as one empty last chunk. An UploadChunk's frame is its chunk and
+    /// UPLOAD_CHUNK_OVERHEAD, so a chunk of MAX_UPLOAD_CHUNK bytes fills one frame exactly.
+    #[test]
+    fn a_body_far_larger_than_one_chunk_round_trips() {
+        let body: Vec<u8> = (0..300_007u32).map(|i| (i % 251) as u8).collect();
+        let wire: Vec<u8> = upload_chunk_frames(9, &body, 1000).flatten().collect();
+        let (joined, chunks) = join(9, body.len() as u64, &wire);
+        assert_eq!(chunks, 301);
+        assert!(joined == body, "the joined body differs");
+
+        let wire: Vec<u8> = upload_chunk_frames(4, &[], 1000).flatten().collect();
+        assert_eq!(join(4, 0, &wire), (vec![], 1));
+
+        let frame = upload_chunk(1, b"abc", true);
+        assert_eq!(frame.len(), LEN_BYTES + 1 + UPLOAD_CHUNK_OVERHEAD + 3);
+        assert_eq!(MAX_UPLOAD_CHUNK + UPLOAD_CHUNK_OVERHEAD, MAX_PIECE);
+    }
+
+    /// The joiner's checks of the zone's chunks, each armed.
+    #[test]
+    #[should_panic(expected = "which has no body being sent")]
+    fn a_chunk_of_no_body() {
+        UploadBodies::<()>::default().chunk(1, vec![1], true);
+    }
+
+    #[test]
+    #[should_panic(expected = "that is not its last")]
+    fn an_empty_chunk_before_the_last() {
+        let mut bodies = UploadBodies::default();
+        bodies.expect(1, 1, ());
+        bodies.chunk(1, vec![], false);
+    }
+
+    #[test]
+    #[should_panic(expected = "the zone sent 3 bytes of send 1's body of 2")]
+    fn a_chunk_past_the_length() {
+        let mut bodies = UploadBodies::default();
+        bodies.expect(1, 2, ());
+        bodies.chunk(1, vec![1, 2, 3], false);
+    }
+
+    #[test]
+    #[should_panic(expected = "the zone ended send 1's body of 2 bytes after 1")]
+    fn a_last_chunk_short_of_the_length() {
+        let mut bodies = UploadBodies::default();
+        bodies.expect(1, 2, ());
+        bodies.chunk(1, vec![1], true);
     }
 }
