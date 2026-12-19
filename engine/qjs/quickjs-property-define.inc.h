@@ -393,7 +393,8 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                             if (!js_same_value(ctx, val, *pr->u.var_ref->pvalue))
                                 goto not_configurable;
                         }
-                        /* update the reference */
+                        /* update the reference: a closure cell, captured as a cell write is */
+                        cow_capture_vr(ctx, pr->u.var_ref);
                         set_value(ctx, pr->u.var_ref->pvalue, js_dup(val));
                     }
                     /* if writable is set to false, no longer a

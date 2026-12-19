@@ -2622,6 +2622,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tabytes.h"
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
+#include "fixture/cellref.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -3601,6 +3602,7 @@ TF_DOCS[] = {
     { "tabytes", HTML_TABYTES },
     { "mediasrc", HTML_MEDIASRC },
     { "tasetunk", HTML_TASETUNK },
+    { "cellref", HTML_CELLREF },
 #if !APICLIENT_DEV
     { "gapsite", HTML_GAPSITE },
 #endif

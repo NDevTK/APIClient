@@ -484,6 +484,9 @@ retry:
                spaces. */
             if (p->class_id == JS_CLASS_MODULE_NS)
                 goto read_only_prop;
+            /* the slot is a closure cell (a reference object's binding, a mapped arguments index), which the
+               capture above does not reach: the property holds the cell, the cell holds the value */
+            cow_capture_vr(ctx, pr->u.var_ref);
             set_value(ctx, pr->u.var_ref->pvalue, val);
             return true;
         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
