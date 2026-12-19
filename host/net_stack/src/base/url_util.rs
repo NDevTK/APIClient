@@ -1,5 +1,5 @@
 //! Chromium net/base/url_util.cc at 155.0.8059.84: canonicalizing a bare host, the DNS compliance check over a
-//! canonical one, and the URL a request names.
+//! canonical one, the URL a request names, and a URL's host and port as a request's authority states them.
 
 use crate::url::url_canon_host::{
     canonicalize_file_host_verbose, canonicalize_special_host_verbose,
@@ -149,4 +149,21 @@ pub fn simplify_url_for_request(url: &url::Url) -> url::Url {
         .expect("a URL with a password can drop it");
     simplified.set_fragment(None);
     simplified
+}
+
+/// GetHostAndPort: "host:port", the port being the URL's or its scheme's default, or -1 when it has neither
+/// (GURL::EffectiveIntPort's PORT_UNSPECIFIED). An IPv6 host keeps its brackets.
+pub fn get_host_and_port(url: &url::Url) -> String {
+    let port = url.port_or_known_default().map_or(-1, i32::from);
+    format!("{}:{port}", url.host_str().unwrap_or(""))
+}
+
+/// GetHostAndOptionalPort: "host[:port]", with the port only when the URL states one other than its scheme's
+/// default (a canonical URL drops the default). An IPv6 host keeps its brackets.
+pub fn get_host_and_optional_port(url: &url::Url) -> String {
+    let host = url.host_str().unwrap_or("");
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
 }

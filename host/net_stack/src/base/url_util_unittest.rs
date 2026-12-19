@@ -1,5 +1,7 @@
-//! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost and kNonUniqueNameTestData case for case, and this port's own cases for
-//! the CanonicalizeHost entry points, which url_util_unittest.cc does not test directly.
+//! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost, kNonUniqueNameTestData, GetHostAndPort and
+//! GetHostAndOptionalPort case for case, and this port's own cases for the CanonicalizeHost entry points, which
+//! url_util_unittest.cc does not test directly. GetHostAndOptionalPort's url::SchemeHostPort overload is not
+//! ported, so its half of that case is not either.
 
 use super::url_util::{
     canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
@@ -226,4 +228,52 @@ fn simplify_url_for_request_cases() {
             "{input}"
         );
     }
+}
+
+#[test]
+fn get_host_and_port() {
+    let cases = [
+        ("http://www.foo.com/x", "www.foo.com:80"),
+        ("http://www.foo.com:21/x", "www.foo.com:21"),
+        // For IPv6 literals should always include the brackets.
+        ("http://[1::2]/x", "[1::2]:80"),
+        ("http://[::a]:33/x", "[::a]:33"),
+    ];
+    for (url, expected_host_and_port) in cases {
+        let url = url::Url::parse(url).unwrap();
+        assert_eq!(
+            expected_host_and_port,
+            super::url_util::get_host_and_port(&url)
+        );
+    }
+}
+
+#[test]
+fn get_host_and_optional_port() {
+    let cases = [
+        ("http://www.foo.com/x", "www.foo.com"),
+        ("http://www.foo.com:21/x", "www.foo.com:21"),
+        ("http://www.foo.com:443/x", "www.foo.com:443"),
+        ("https://www.foo.com/x", "www.foo.com"),
+        ("https://www.foo.com:80/x", "www.foo.com:80"),
+        // For IPv6 literals should always include the brackets.
+        ("http://[1::2]/x", "[1::2]"),
+        ("http://[::a]:33/x", "[::a]:33"),
+    ];
+    for (url, expected_host_and_port) in cases {
+        let url = url::Url::parse(url).unwrap();
+        assert_eq!(
+            expected_host_and_port,
+            super::url_util::get_host_and_optional_port(&url),
+            "{url}"
+        );
+    }
+}
+
+/// The armed control: a URL's default port is not optional for GetHostAndPort.
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn negative_control_host_and_port_without_default() {
+    let url = url::Url::parse("https://www.foo.com/x").unwrap();
+    assert_eq!("www.foo.com", super::url_util::get_host_and_port(&url));
 }
