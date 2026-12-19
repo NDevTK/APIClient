@@ -144,6 +144,13 @@ const EMCC = join(EMSDK, "upstream", "emscripten", process.platform === "win32" 
    run, which is the half worth keeping: "emcc not found" alone sends whoever hits it hunting for the version. */
 /* The node a wasm program is spawned on (engine/vehicle.mjs's `wasmNode`), asked where it is spawned. */
 const wasmNode = () => emsdkNode(EMSDK);
+/* Why a spawnSync that did not exit 0 failed: a refused spawn (`r.error`, e.g. E2BIG for an over-long argument),
+   a signal, or the tool's own status. */
+function spawnFailure(r) {
+  return r.error ? "could not be run (" + (r.error.code || "") + ": " + r.error.message + ")"
+       : r.status === null ? "died on signal " + r.signal
+       : "rc=" + r.status;
+}
 function requireEmcc() {
   if (existsSync(EMCC)) return EMCC;
   console.error("[build] emcc not found at " + EMCC + "\n" +
@@ -219,7 +226,7 @@ function trackedPaths() {
      error on a field nobody reads, which for THIS consumer would silently shorten the tracked set and turn
      every unlisted source into a refusal — a confident accusation produced by the reader's own default. */
   if (r.status !== 0 || typeof r.stdout !== "string")
-    throw new Error("[build] `git ls-files` failed (" + r.status + "), so the tracked set is unknown and no " +
+    throw new Error("[build] `git ls-files` failed (" + spawnFailure(r) + "), so the tracked set is unknown and no " +
                     "source enumeration below can be checked against it. git is already this script's " +
                     "dependency for the revision and the cone, so this is an environment fault: " +
                     String(r.stderr || "").trim());
@@ -1419,15 +1426,13 @@ function intlEnvironment(intlHost) {
 function wasmIntlHost() {
   if (SMOKE_LINK.code !== 0) throw new Error("[build] the smoke program did not link, so no wasm program states its Intl host");
   const r = spawnSync(wasmNode(), [...ABI_NODE_FLAGS, join(OUT, "qjs.js"), "--intl-host"], { encoding: "utf8" });
-  if (r.status !== 0)
-    throw new Error("[build] qjs.js --intl-host exited " + r.status + " (" + r.signal + "): " + r.stderr);
+  if (r.status !== 0) throw new Error("[build] qjs.js --intl-host " + spawnFailure(r) + ": " + r.stderr);
   return JSON.parse(r.stdout).ok;
 }
 /* The native artifact's Intl host data, as the artifact itself states it. */
 function nativeIntlHost(bin) {
   const r = spawnSync(bin, ["--intl-host"], { encoding: "utf8" });
-  if (r.status !== 0)
-    throw new Error("[build] " + bin + " --intl-host exited " + r.status + " (" + r.signal + "): " + r.stderr);
+  if (r.status !== 0) throw new Error("[build] " + bin + " --intl-host " + spawnFailure(r) + ": " + r.stderr);
   return JSON.parse(r.stdout).ok;
 }
 
@@ -1903,14 +1908,22 @@ const WASM_JCI_LOCALS = 460;
 const WASM_JCI_LOCALS_MAX = 536;
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the
    smoke program is a host of the `qjs_*` bodies now, and a parameter that could only ever name one would have
-   to be worked around at the one call site that needs both. */
+   to be worked around at the one call site that needs both.
+   The objects go to emcc in a response file beside the output: under the shell emcc.bat needs, the command is one
+   `sh -c` argument, which Linux refuses past MAX_ARG_STRLEN (128 KiB) with E2BIG, and the object list alone passes
+   that. One path per line, quoted, which emcc's response-file reader (shlex) splits as a shell would. */
 function link(what, entryObjs, ldflags, out, hostContract = false) {
-  const l = spawnSync(requireEmcc(), [...OBJS_SHARED, ...entryObjs, ...LDFLAGS_COMMON, ...ldflags, "-o", out],
+  const rsp = out + ".objs.rsp";
+  writeFileSync(rsp, [...OBJS_SHARED, ...entryObjs].map((o) => {
+    if (/["\n]/.test(o)) throw new Error("[build] an object path holds a quote or a newline: " + o);
+    return '"' + o + '"';
+  }).join("\n") + "\n");
+  const l = spawnSync(requireEmcc(), ["@" + rsp, ...LDFLAGS_COMMON, ...ldflags, "-o", out],
                       { stdio: "inherit", shell: true, cwd: QJS });
   if (l.status !== 0) {
-    console.error("[build] " + what + " LINK FAILED rc=" + l.status);
-    return { label: what + " link", verdict: "FAILED rc=" + l.status, code: l.status || 1,
-             kind: STAGE_KIND.DEFECT };
+    const why = spawnFailure(l);
+    console.error("[build] " + what + " LINK FAILED " + why);
+    return { label: what + " link", verdict: "FAILED " + why, code: l.status || 1, kind: STAGE_KIND.DEFECT };
   }
   const trampolines = wasmImports(out.replace(/\.m?js$/, ".wasm")).map((x) => x.name).filter((n) => n.startsWith("invoke_"));
   if (trampolines.length) {
