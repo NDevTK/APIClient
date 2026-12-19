@@ -243,6 +243,14 @@ impl Registry {
             .map(|(id, _)| *id)
     }
 
+    /// `seated` within browsing context group `group`, whose document names are unique within it.
+    pub fn seated_in(&self, group: GroupId, name: &str) -> Option<InstanceId> {
+        self.instances
+            .iter()
+            .find(|(_, i)| i.group == group && i.documents.iter().any(|d| d.record.name == name))
+            .map(|(id, _)| *id)
+    }
+
     /// The instance holding the document `name`: the one a document seated under that name, or under the
     /// nearest name it was minted from, is in. None for a name no seated document accounts for.
     pub fn holder(&self, name: &str) -> Option<InstanceId> {

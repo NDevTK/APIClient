@@ -116,6 +116,17 @@ fn observed_name(name: &str) -> String {
     }
 }
 
+/// The name of the document of the solving trunk re-executing the person's document `name`: observed_name's
+/// inverse. None for a name not under PERSON_ROOT_NAME.
+pub fn replayed_name(name: &str) -> Option<String> {
+    match name.strip_prefix(PERSON_ROOT_NAME) {
+        Some(rest) if rest.is_empty() || rest.starts_with('.') => {
+            Some(format!("{ROOT_NAME}{rest}"))
+        }
+        _ => None,
+    }
+}
+
 /// Whether `completion`, a performer's answer in remote_object.c's completion grammar, means the same value in
 /// every instance: a primitive, a symbol or a navigable, which cross by value or by document name. An object's
 /// name is an index into the performing instance's own export table, so it answers nothing in another instance.
@@ -289,6 +300,12 @@ mod tests {
             (d.document.as_str(), d.arguments[0].as_str()),
             ("d10", "r00-1.1-0123456789abcdef")
         );
+        assert_eq!(
+            replayed_name("p1.1-0123456789abcdef").map(|d| observed_name(&d)),
+            Some("p1.1-0123456789abcdef".to_owned())
+        );
+        assert_eq!(replayed_name("p1").as_deref(), Some("d1"));
+        assert!(replayed_name("p10").is_none() && replayed_name("d1.1-0123456789abcdef").is_none());
         assert!(completion_portable(".sMCA1MCAxMDAgNzA=") && completion_portable(".b1"));
         assert!(!completion_portable(".od2:0:4") && !completion_portable("!od2:0:9"));
         assert!(!completion_portable("s") && !completion_portable(""));
