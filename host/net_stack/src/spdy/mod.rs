@@ -4,6 +4,7 @@ pub mod http2_priority_dependencies;
 pub mod spdy_buffer;
 pub mod spdy_buffer_producer;
 pub mod spdy_read_queue;
+pub mod spdy_write_queue;
 
 #[cfg(test)]
 mod http2_priority_dependencies_unittest;
@@ -11,3 +12,5 @@ mod http2_priority_dependencies_unittest;
 mod spdy_buffer_unittest;
 #[cfg(test)]
 mod spdy_read_queue_unittest;
+#[cfg(test)]
+mod spdy_write_queue_unittest;
