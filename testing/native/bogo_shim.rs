@@ -21,7 +21,8 @@ use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::handshake::CertVerifyResult;
 use apiclient_net_stack::ssl::ssl_config::{
-    NamedGroup, NextProto, SslConfig, SslContextConfig, is_post_quantum_group,
+    NamedGroup, NextProto, SslConfig, SslContextConfig, TLS1_2_VERSION, TLS1_3_VERSION,
+    is_post_quantum_group,
 };
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl, WriteStatus};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
@@ -115,6 +116,24 @@ struct Config {
     expect_ocsp_response: Option<Vec<u8>>,
     expect_signed_cert_timestamps: Option<Vec<u8>>,
     expect_session_miss: bool,
+    expect_hrr: Option<bool>,
+    expect_total_renegotiations: u32,
+    expect_extended_master_secret: bool,
+    expect_secure_renegotiation: Option<bool>,
+    expect_cipher: Option<u16>,
+    /// -expect-cipher-aes and -expect-cipher-no-aes: the suite expected with and without AES hardware.
+    expect_cipher_aes: Option<u16>,
+    expect_cipher_no_aes: Option<u16>,
+    expect_no_session: bool,
+    expect_ticket_renewal: bool,
+    /// -false-start: the handshake is expected to return early in False Start, which this client takes
+    /// whenever BoringSSL's conditions hold, as Chrome sets SSL_MODE_ENABLE_FALSE_START.
+    false_start: bool,
+    /// The peer's close_notify is required, where BoringSSL's shim otherwise sets SSL_set_quiet_shutdown.
+    check_close_notify: bool,
+    /// -no-tls12 and -no-tls13 (SSL_OP_NO_TLSv1_2, SSL_OP_NO_TLSv1_3).
+    no_tls12: bool,
+    no_tls13: bool,
     /// SSL_VERIFY_PEER rather than SSL_VERIFY_NONE, and the custom verify callback's answer.
     verify_peer: bool,
     verify_fail: bool,
@@ -199,6 +218,25 @@ const FLAGS: &[(&str, bool)] = &[
     ("-expect-session-miss", false),
     ("-async", false),
     ("-resumption-delay", true),
+    ("-expect-hrr", false),
+    ("-expect-no-hrr", false),
+    ("-expect-total-renegotiations", true),
+    ("-expect-extended-master-secret", false),
+    ("-expect-secure-renegotiation", false),
+    ("-expect-no-secure-renegotiation", false),
+    ("-expect-cipher", true),
+    ("-expect-cipher-aes", true),
+    ("-expect-cipher-no-aes", true),
+    ("-expect-no-session", false),
+    ("-expect-ticket-renewal", false),
+    ("-false-start", false),
+    ("-check-close-notify", false),
+    ("-no-tls1", false),
+    ("-no-tls11", false),
+    ("-no-tls12", false),
+    ("-no-tls13", false),
+    ("-permute-extensions", false),
+    ("-enable-grease", false),
 ];
 
 /// Applies one flag to a connection's configuration.
@@ -251,6 +289,30 @@ fn apply(c: &mut Config, flag: &str, value: &str) {
         "-expect-session-miss" => c.expect_session_miss = true,
         "-async" => c.async_io = true,
         "-resumption-delay" => c.resumption_delay = value.parse().expect("a number of seconds"),
+        "-expect-hrr" => c.expect_hrr = Some(true),
+        "-expect-no-hrr" => c.expect_hrr = Some(false),
+        "-expect-total-renegotiations" => {
+            c.expect_total_renegotiations = value.parse().expect("a count");
+        }
+        "-expect-extended-master-secret" => c.expect_extended_master_secret = true,
+        "-expect-secure-renegotiation" => c.expect_secure_renegotiation = Some(true),
+        "-expect-no-secure-renegotiation" => c.expect_secure_renegotiation = Some(false),
+        "-expect-cipher" => c.expect_cipher = Some(value.parse().expect("a cipher suite")),
+        "-expect-cipher-aes" => c.expect_cipher_aes = Some(value.parse().expect("a cipher suite")),
+        "-expect-cipher-no-aes" => {
+            c.expect_cipher_no_aes = Some(value.parse().expect("a cipher suite"));
+        }
+        "-expect-no-session" => c.expect_no_session = true,
+        "-expect-ticket-renewal" => c.expect_ticket_renewal = true,
+        "-false-start" => c.false_start = true,
+        "-check-close-notify" => c.check_close_notify = true,
+        // The client never enables a version below TLS 1.2 (version()), so refusing one changes nothing.
+        "-no-tls1" | "-no-tls11" => {}
+        "-no-tls12" => c.no_tls12 = true,
+        "-no-tls13" => c.no_tls13 = true,
+        // The client always permutes its extensions and sends GREASE, as Chrome sets
+        // SSL_set_permute_extensions and SSL_CTX_set_grease_enabled.
+        "-permute-extensions" | "-enable-grease" => {}
         _ => unreachable!("{flag} is in FLAGS"),
     }
 }
@@ -284,6 +346,19 @@ fn parse() -> Flags {
         expect_ocsp_response: None,
         expect_signed_cert_timestamps: None,
         expect_session_miss: false,
+        expect_hrr: None,
+        expect_total_renegotiations: 0,
+        expect_extended_master_secret: false,
+        expect_secure_renegotiation: None,
+        expect_cipher: None,
+        expect_cipher_aes: None,
+        expect_cipher_no_aes: None,
+        expect_no_session: false,
+        expect_ticket_renewal: false,
+        false_start: false,
+        check_close_notify: false,
+        no_tls12: false,
+        no_tls13: false,
         verify_peer: false,
         verify_fail: false,
         custom_verify: false,
@@ -336,6 +411,13 @@ fn parse() -> Flags {
     for (c, is_resume) in [(&mut f.initial, false), (&mut f.resume, true)] {
         if !c.curves.is_empty() {
             c.context.supported_named_groups = default_key_shares(&c.curves);
+        }
+        // ssl_get_version_range: the enabled versions from the minimum up to the first one disabled.
+        if c.no_tls12 {
+            c.context.version_min = c.context.version_min.max(TLS1_3_VERSION);
+        }
+        if c.no_tls13 {
+            c.context.version_max = c.context.version_max.min(TLS1_2_VERSION);
         }
         if c.context.version_min > c.context.version_max {
             unimplemented("an empty version range");
@@ -444,8 +526,9 @@ impl Shim<'_> {
     }
 
     /// The handshake, the checks bssl_shim.cc's CheckHandshakeProperties makes, then DoExchange: every byte
-    /// read goes back XORed with 0xff until the runner closes, then a close_notify. Returns the last session the
-    /// connection made for the cache.
+    /// read goes back XORed with 0xff until the runner closes, then a close_notify, and DoExchange's checks on
+    /// the sessions made, the shutdown and the renegotiations. Returns the last session the connection made for
+    /// the cache.
     fn run(&mut self) -> Result<Option<SslSession>, String> {
         loop {
             let status = self.ssl.do_handshake();
@@ -465,18 +548,27 @@ impl Shim<'_> {
                 HandshakeStatus::Complete => break,
             }
         }
-        self.check_handshake()?;
-        let mut new_session = None;
+        let mut new_session = self.ssl.take_new_sessions().pop();
+        self.check_handshake(new_session.is_some())?;
+        // DoExchange counts only the sessions made after the handshake.
+        let mut got_new_session = false;
+        let mut close_notify = false;
         loop {
             let status = self.ssl.read();
-            new_session = self.ssl.take_new_sessions().pop().or(new_session);
+            if let Some(s) = self.ssl.take_new_sessions().pop() {
+                new_session = Some(s);
+                got_new_session = true;
+            }
             let want_read = matches!(status, Ok(ReadStatus::WantRead));
             if !self.pump(want_read) {
                 break;
             }
             match status.map_err(fail)? {
                 ReadStatus::WantRead => {}
-                ReadStatus::CloseNotify => break,
+                ReadStatus::CloseNotify => {
+                    close_notify = true;
+                    break;
+                }
                 ReadStatus::WantClientCertificate => {
                     unreachable!("the shim answers a CertificateRequest with no certificate")
                 }
@@ -501,31 +593,145 @@ impl Shim<'_> {
                 }
             }
         }
+        if let Some(s) = self.ssl.take_new_sessions().pop() {
+            new_session = Some(s);
+            got_new_session = true;
+        }
+        self.check_exchange(got_new_session, close_notify)?;
         self.ssl.shutdown();
         self.pump(false);
-        Ok(new_session.or_else(|| self.ssl.take_new_sessions().pop()))
+        Ok(new_session)
     }
 
-    /// The handshake's results against the connection's -expect flags.
-    fn check_handshake(&self) -> Result<(), String> {
+    /// DoExchange's checks once the runner closed: a TLS 1.2 session is made by the handshake and never after
+    /// it unless False Start deferred its end, a TLS 1.3 connection receives a ticket unless told it will not,
+    /// the shutdown sees the peer's close_notify where -check-close-notify asks, and a renegotiation neither
+    /// resumes nor changes the authentication properties, and happens as often as expected.
+    fn check_exchange(&self, got_new_session: bool, close_notify: bool) -> Result<(), String> {
+        let c = self.config;
+        let tls13 = self.ssl.version() >= TLS1_3_VERSION;
+        if !tls13 && !c.false_start && got_new_session {
+            return Err("new session was established after the handshake".into());
+        }
+        if tls13 && got_new_session == c.expect_no_session {
+            return Err(format!(
+                "new session was{} cached, but we expected the opposite",
+                if got_new_session { "" } else { " not" }
+            ));
+        }
+        if c.check_close_notify && !close_notify {
+            return Err("Unexpected SSL_shutdown result: 0 != 1".into());
+        }
+        let renegotiations = self.ssl.total_renegotiations();
+        if renegotiations > 0 {
+            if self.ssl.session_reused() {
+                return Err("Renegotiations should never resume sessions.".into());
+            }
+            self.check_auth()?;
+        }
+        if renegotiations != c.expect_total_renegotiations {
+            return Err(format!(
+                "Expected {} renegotiations, got {renegotiations}",
+                c.expect_total_renegotiations
+            ));
+        }
+        Ok(())
+    }
+
+    /// CheckHandshakeProperties for a client: the handshake's results against the connection's -expect flags,
+    /// and what bssl_shim.cc checks with no flag (no ALPN or ALPS unless expected, a peer certificate, the
+    /// handshake done unless -false-start, and a TLS 1.2 session made when one is due). `got_new_session` is
+    /// whether the handshake handed out a session.
+    fn check_handshake(&self, got_new_session: bool) -> Result<(), String> {
         let c = self.config;
         let session = self.ssl.session().ok_or("no session after the handshake")?;
-        if let Some(alpn) = &c.expect_alpn
-            && self.ssl.alpn_selected() != alpn.as_slice()
-        {
-            return Err("unexpected ALPN protocol".into());
-        }
         let expect = |what: &str, got: u16, want: Option<u16>| match want {
             Some(w) if w != got => Err(format!("{what} {got:#06x}, expected {w:#06x}")),
             _ => Ok(()),
         };
-        expect("negotiated group", session.group_id, c.expect_curve)?;
         expect("negotiated version", session.ssl_version, c.expect_version)?;
+        let expect_resume = self.is_resume && !c.expect_session_miss;
+        if self.ssl.session_reused() != expect_resume {
+            return Err(format!(
+                "session unexpectedly was{} reused",
+                if expect_resume { " not" } else { "" }
+            ));
+        }
+        let expect_handshake_done = self.is_resume || !c.false_start;
+        let handshake_done = !self.ssl.in_false_start();
+        if expect_handshake_done != handshake_done {
+            return Err(format!(
+                "handshake was{} completed",
+                if handshake_done { "" } else { " not" }
+            ));
+        }
+        if expect_handshake_done {
+            let expect_new_session = !c.expect_no_session
+                && (!self.ssl.session_reused() || c.expect_ticket_renewal)
+                && session.ssl_version < TLS1_3_VERSION;
+            if expect_new_session != got_new_session {
+                return Err(format!(
+                    "new session was{} cached, but we expected the opposite",
+                    if got_new_session { "" } else { " not" }
+                ));
+            }
+        }
+        if self.ssl.alpn_selected() != c.expect_alpn.as_deref().unwrap_or_default() {
+            return Err("negotiated alpn proto mismatch".into());
+        }
+        if session.has_application_settings {
+            return Err("connection has application settings, but expected the opposite".into());
+        }
+        if c.expect_extended_master_secret && !self.ssl.extms_support() {
+            return Err("No EMS for connection when expected".into());
+        }
+        match (
+            c.expect_secure_renegotiation,
+            self.ssl.secure_renegotiation_support(),
+        ) {
+            (Some(true), false) => {
+                return Err("No secure renegotiation for connection when expected".into());
+            }
+            (Some(false), true) => {
+                return Err("Secure renegotiation unexpectedly negotiated for connection".into());
+            }
+            _ => {}
+        }
         expect(
             "peer signature algorithm",
             session.peer_signature_algorithm,
             c.expect_peer_signature_algorithm,
         )?;
+        expect("negotiated group", session.group_id, c.expect_curve)?;
+        let aes = if has_aes_hardware() {
+            c.expect_cipher_aes
+        } else {
+            c.expect_cipher_no_aes
+        };
+        expect("cipher", session.cipher, aes)?;
+        expect("cipher", session.cipher, c.expect_cipher)?;
+        if session.certs.is_empty() {
+            return Err("Received no peer certificate but expected one.".into());
+        }
+        if c.expect_hrr
+            .is_some_and(|hrr| hrr != self.ssl.used_hello_retry_request())
+        {
+            return Err(format!(
+                "Got {}HRR, but wanted opposite.",
+                if self.ssl.used_hello_retry_request() {
+                    ""
+                } else {
+                    "no "
+                }
+            ));
+        }
+        self.check_auth()
+    }
+
+    /// CheckAuthProperties: the stapled OCSP response and SCT list, and the verify result.
+    fn check_auth(&self) -> Result<(), String> {
+        let c = self.config;
+        let session = self.ssl.session().ok_or("no session after the handshake")?;
         if c.expect_ocsp_response
             .as_ref()
             .is_some_and(|r| session.ocsp_response.as_ref() != Some(r))
@@ -547,13 +753,6 @@ impl Shim<'_> {
             if self.verify_result != want {
                 return Err("Wrong certificate verification result".into());
             }
-        }
-        let expect_resume = self.is_resume && !c.expect_session_miss;
-        if self.ssl.session_reused() != expect_resume {
-            return Err(format!(
-                "session unexpectedly was{} reused",
-                if expect_resume { " not" } else { "" }
-            ));
         }
         Ok(())
     }

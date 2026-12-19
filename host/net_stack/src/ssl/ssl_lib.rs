@@ -253,6 +253,36 @@ impl Ssl {
         self.s3.total_renegotiations
     }
 
+    /// SSL_used_hello_retry_request: the server answered the first ClientHello with a HelloRetryRequest.
+    pub fn used_hello_retry_request(&self) -> bool {
+        self.s3.used_hello_retry_request
+    }
+
+    /// SSL_get_extms_support: TLS 1.3 always reports it; TLS 1.2 reports the established session's, or during
+    /// the first handshake (a False Start) the handshake's; false before a version is negotiated.
+    pub fn extms_support(&self) -> bool {
+        if self.s3.version().is_none() {
+            return false;
+        }
+        if self.version() >= TLS1_3_VERSION {
+            return true;
+        }
+        if let Some(session) = &self.s3.established_session {
+            return session.extended_master_secret;
+        }
+        self.hs
+            .as_ref()
+            .expect("a negotiated version with no established session is a handshake's")
+            .extended_master_secret
+    }
+
+    /// SSL_get_secure_renegotiation_support: once the first handshake completed, TLS 1.3, or TLS 1.2 with the
+    /// server's renegotiation_info (RFC 5746).
+    pub fn secure_renegotiation_support(&self) -> bool {
+        self.s3.initial_handshake_complete
+            && (self.version() >= TLS1_3_VERSION || self.s3.send_connection_binding)
+    }
+
     /// Whether the server asked for a client certificate in a handshake that reached the client's answer
     /// (the certificate callback's certificate_requested_).
     pub fn certificate_requested(&self) -> bool {
