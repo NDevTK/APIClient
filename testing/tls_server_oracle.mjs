@@ -120,17 +120,20 @@ rows.push({ name: 'a leaf from an unknown root',
 rows.push({ name: 'a leaf for another name',
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...cert('other', 'rsa:2048', null, CA, 'other.test') },
             expect: { error: -200 /* ERR_CERT_COMMON_NAME_INVALID */, at: 'connect' } });
-// Resumption: the client's second connection offers the first one's session (a ticket, or with tickets off the
-// session ID, which the server's own cache resolves through its newSession and resumeSession events).
+// Resumption: the client's second connection offers what its session cache kept from the first (a ticket, or with
+// tickets off the session ID, which the server's own cache resolves through its newSession and resumeSession
+// events).
 for (const [name, ciphers, secureOptions] of [['ticket', 'ECDHE-RSA-AES128-GCM-SHA256', 0],
                                               ['ticket, CBC suite', 'ECDHE-RSA-AES256-SHA', 0],
                                               ['ticket, no extended_master_secret', 'AES128-GCM-SHA256', 1],
                                               ['session ID', 'AES256-GCM-SHA384', 0x4000]])
-  rows.push({ name: 'resume by ' + name, resume: true, server: { ciphers, ...RSA, secureOptions }, expect: {} });
-// OpenSSL sends two NewSessionTickets after a TLS 1.3 handshake (SSL_CTX_set_num_tickets' default); the client
-// offers the last. A SHA-384 suite checks the binder's hash follows the session's suite.
+  rows.push({ name: 'resume by ' + name, resumes: [false, true], server: { ciphers, ...RSA, secureOptions }, expect: {} });
+// OpenSSL sends two NewSessionTickets after a full TLS 1.3 handshake (SSL_CTX_set_num_tickets' default) and none
+// after a resumption. A TLS 1.3 session is single-use, so the cache offers the last ticket to the second
+// connection, the first to the third, and nothing to the fourth, as Chrome 155 does against the same server
+// (testing/tls_resume_site.mjs). A SHA-384 suite checks the binder's hash follows the session's suite.
 for (const suite of ['TLS_AES_128_GCM_SHA256', 'TLS_AES_256_GCM_SHA384'])
-  rows.push({ name: 'TLS 1.3 resume by PSK, ' + suite, resume: true, maxVersion: 'TLSv1.3',
+  rows.push({ name: 'TLS 1.3 resume by PSK, ' + suite, resumes: [false, true, true, false], maxVersion: 'TLSv1.3',
               server: { ciphers: suite, ...RSA },
               expect: { version: '0x0304', cipher: suite.endsWith('384') ? '0x1302' : '0x1301', new_sessions: 2 } });
 // Renegotiation: the server sends a HelloRequest once the request arrives, and answers after the new handshake.
@@ -147,8 +150,8 @@ rows.push({ name: 'renegotiation refused on h2', alpnProtocols: ['h2'], renegoti
 rows.push({ name: 'renegotiation asking for a client certificate', renegotiate: { requestCert: true },
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
             expect: { error: -110 /* ERR_SSL_CLIENT_AUTH_CERT_NEEDED */, at: 'read' } });
-const runClient = (port, resume) => new Promise((resolve) => {
-  const argv = [String(port), 'oracle.test', ROOT_DER, ...(resume ? ['resume'] : [])];
+const runClient = (port, connections) => new Promise((resolve) => {
+  const argv = [String(port), 'oracle.test', ROOT_DER, ...(connections ? [String(connections)] : [])];
   const c = spawn(client, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   c.stdout.on('data', (d) => { out += d; });
@@ -182,19 +185,26 @@ for (const row of rows) {
   server.on('newSession', (id, data, cb) => { cache.set(id.toString('hex'), data); cb(); });
   server.on('resumeSession', (id, cb) => cb(null, cache.get(id.toString('hex')) || null));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const ran = await runClient(server.address().port, row.resume);
+  const ran = await runClient(server.address().port, row.resumes && row.resumes.length);
   await new Promise((r) => server.close(r));
-  let got, again;
-  try { [got, again] = ran.out.trim().split('\n').map((l) => JSON.parse(l)); }
+  let got, later;
+  try { [got, ...later] = ran.out.trim().split('\n').map((l) => JSON.parse(l)); }
   catch { got = { result: 'no report', out: ran.out, err: ran.err }; }
   const problems = [];
-  if (row.resume) {
-    if (!again || again.result !== 'ok' || !again.reused || JSON.stringify(seen.reused) !== '[false,true]')
-      problems.push('the second connection did not resume on both sides');
-    else if ((again.version === '0x0303' && !seen.keylog.includes(again.keylog)) || again.cipher !== got.cipher ||
-             again.false_start ||
-             again.reply !== 'HTTP/1.1 200 OK')
-      problems.push('the resumed connection differs from the server\'s or the first');
+  if (row.resumes) {
+    const all = [got, ...later];
+    const resumed = all.filter((a) => a.reused);
+    if (all.length !== row.resumes.length || all.some((a) => a.result !== 'ok') ||
+        JSON.stringify(all.map((a) => a.reused)) !== JSON.stringify(row.resumes) ||
+        JSON.stringify(seen.reused) !== JSON.stringify(row.resumes))
+      problems.push('the connections did not resume as ' + JSON.stringify(row.resumes) + ' on both sides');
+    else if (resumed.some((a) => (a.version === '0x0303' && !seen.keylog.includes(a.keylog)) || a.cipher !== got.cipher ||
+                                 a.false_start || a.reply !== 'HTTP/1.1 200 OK'))
+      problems.push('a resumed connection differs from the server\'s or the first');
+    else if (all.some((a) => (a.offered !== '') !== a.reused))
+      problems.push('a connection offered a session it did not resume, or resumed one it did not offer');
+    else if (new Set(resumed.map((a) => a.offered)).size !== resumed.length && row.maxVersion === 'TLSv1.3')
+      problems.push('a TLS 1.3 ticket was offered twice');
   }
   const e = row.expect;
   if (e.error) {

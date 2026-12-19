@@ -99,9 +99,11 @@ Host state a flow reads is part of its recipe.
   the send learnt.
 
 The zone's state:
-- **TLS sessions.** SSLClientSessionCache, keyed as GetSessionCacheKey: host:port, partition and privacy
-  mode. A Send carries the session to offer. A Reply returns the sessions that NewSessionTicket and TLS 1.2
-  resumption made.
+- **TLS sessions.** SSLClientSessionCache (ssl/ssl_client_session_cache.rs), keyed as GetSessionCacheKey:
+  the server's host and port, the peer's address for a session an RSA key exchange made, the network
+  anonymization key, the privacy mode, the session usage and the proxy chain. The session a connection offers
+  is looked up when the zone hands it the connection, and each session the connection makes returns to the zone
+  against that connection (§4 step 7). No flow reads the cache: §4 step 7 says why it is live-network state.
 - **The HTTP/2 and QUIC session pools.** The zone holds the key → connection index and names the
   connection a Send may reuse, so a pool hit is a zone decision recorded with the flow.
 - **Alt-Svc and broken-alternative state** (HttpServerProperties), **HSTS** (TransportSecurityState with
@@ -199,7 +201,50 @@ Each step is its own commits, each with its readings.
      - SETTINGS GREASE (off by default);
      - GOAWAY and RST_STREAM codes on malformed server frames. Those rows come from the ported unittests and a
        differential fuzz of the decoder.
-7. Tickets and resumption as zone state (§3): the protocol gains the session fields.
+7. Tickets and resumption as zone state (§3).
+   - The cache is a port of net/ssl/ssl_client_session_cache.cc with its unittests, less the memory-pressure
+     flushes (the host machine's memory is no flow's input) and ClearEarlyData (its caller runs only under
+     kEnableTLS13EarlyData, disabled by default). A key holds two sessions: a TLS 1.3 session is single-use
+     (RFC 8446 §C.4), so a second ticket waits behind the newest and a ticket is never offered twice.
+   - SSLClientSocketImpl's two calls into the cache are the zone's, in socket/ssl_client_socket_impl.rs: Init's
+     lookup (`lookup_session`: the key, then the key with the peer's address) when it hands a connection over,
+     and NewSessionCallback's key (`new_session_cache_key`) for each session the connection reports. The zone
+     reads the cache's generation number with the lookup and inserts the connection's sessions with it.
+   - Chrome 155 against one server, which closes the connection after `/close-*` replies (local capture, one
+     run, under the development box's managed policies, EncryptedClientHelloEnabled false among them, which no
+     row below reads; `node testing/wire_capture.mjs --chrome /opt/chrome-for-testing-155.0.8059.84/chrome
+     <out> 18533 --site testing/tls_resume_site.mjs`):
+
+     | connection | ClientHello | server |
+     |---|---|---|
+     | the navigation's | no pre_shared_key; psk_key_exchange_modes psk_dhe_ke (1) alone | full handshake |
+     | after the first close | pre_shared_key last: one identity (a 208-byte ticket), one 32-byte binder; modes 1 | resumed |
+     | a `credentials: 'omit'` fetch | a connection of its own, no pre_shared_key | full handshake |
+     | after the second close | a ticket not offered before; modes 1 | resumed |
+     | after the third close | no pre_shared_key | full handshake |
+
+     The server (Node's OpenSSL) issues two tickets after a full handshake and none after a resumption, as
+     testing/tls_server_oracle.mjs's TLS 1.3 rows count them, so the third credentialed connection resumes with
+     the first connection's other ticket and the fourth has none left. Those rows read the same pattern from the
+     stack's handshakes through the cache.
+   - The protocol, next: Connected carries the session the zone looked up for that connection, and a
+     process message carries each session the connection makes, naming the connection by the send whose Connect
+     made it, at any time while it lives, since a TLS 1.3 ticket can follow any reply. The zone keeps, per
+     connection it made, its key, the generation number and the peer's address, and refuses a session for a
+     connection it did not make or at a version other than TLS 1.2 or 1.3. Until the switch commit the curl
+     process reports no session, so the cache stays empty and Connected offers none.
+   - The key's fields as the zone fills them: the send's URL host and port; its partition as the network
+     anonymization key's top-frame site (base/network_anonymization_key.rs names what that key lacks); the
+     privacy mode from the send's credentials, which the `omit` row above shows keyed apart; session usage
+     kDestination and proxy_chain_index the chain's length, the zone's proxies being HTTP and SOCKS5 only.
+   - Recording. A re-execution never re-sends (docs/spec/time-travel-resume.md); it answers each send from its
+     recorded reply, so no flow reads the cache, and a forked flow's send that goes live draws from the same
+     cache as every other live send, as two tabs of one Chrome do. The cache is the live network's state:
+     sessions hold resumption secrets and are never written to a recipe, a snapshot or the park store, as
+     Chrome never persists them. A send's record is to state whether its connection resumed (SSLInfo's
+     handshake type) once the switch commit's sends report it. No replay sends the recorded bytes: the hello's
+     randomness is not a recipe input (§2), and a recorded TLS 1.3 ticket was spent when it was sent. A live
+     verify starts with an empty cache and offers what its own sends earned, as a fresh Chrome would.
 8. Verification's remaining inputs, which G2 needs:
    - the platform trust anchors (docs/net-stack-platform-trust-design.md §2.4);
    - CT: the SCT parse, MultiLogCTVerifier over Chrome's log list, ChromeCTPolicyEnforcer and the

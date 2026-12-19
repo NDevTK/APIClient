@@ -1,12 +1,13 @@
 // A TLS, HTTP and QUIC endpoint that records what a client puts on the wire, so a send stack can be compared
 // against real Chrome, whose sends it must match. Per connection it writes one JSON line: the ClientHello as sent
-// (RFC 8446 §4.1.2 Client Hello, extensions in order with GREASE named), the negotiated ALPN, and either the HTTP/2
-// frames the client sent before and around its requests (RFC 9113 §3.4 HTTP/2 connection preface, §6 frame
-// definitions; header blocks decoded per RFC 7541 with each field's representation) or the HTTP/1.1 request head
-// as raw lines. Every request is answered 200 "ok", or, with --site, by that module's reply(): a module exporting
-// `hosts` (mapped to loopback), `start` (the path Chrome is pointed at on the first host), `wait` (milliseconds
-// Chrome runs) and reply({ method, authority, path }) answering { status, headers: [[name, value]], body }.
-// With --quic it also reads QUIC on the same UDP port (serveQuic), and Chrome reaches the hosts over QUIC.
+// (RFC 8446 §4.1.2 Client Hello, extensions in order with GREASE named), the negotiated ALPN, whether the server
+// resumed a session, and either the HTTP/2 frames the client sent before and around its requests (RFC 9113 §3.4
+// HTTP/2 connection preface, §6 frame definitions; header blocks decoded per RFC 7541 with each field's
+// representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200 "ok", or, with --site,
+// by that module's reply(): a module exporting `hosts` (mapped to loopback), `start` (the path Chrome is pointed
+// at on the first host), `wait` (milliseconds Chrome runs) and reply({ method, authority, path }) answering
+// { status, headers: [[name, value]], body, close }, `close` ending the connection after the reply. With --quic
+// it also reads QUIC on the same UDP port (serveQuic), and Chrome reaches the hosts over QUIC.
 //   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir] [--site <module>] [--quic]   (a self-signed
 //                                                  certificate for wire.test, kept in cert-dir when one is named)
 //   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>] [--quic]
@@ -14,7 +15,7 @@
 //   node testing/wire_capture.mjs (--compare | --compare-hellos) <a.jsonl> <b.jsonl>   (all facts, or hellos only)
 "use strict";
 import { createServer } from 'node:net';
-import { TLSSocket } from 'node:tls';
+import { TLSSocket, createSecureContext } from 'node:tls';
 import { createSocket } from 'node:dgram';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -79,6 +80,18 @@ function decodeExtension(type, body) {
       return { key_shares: s };
     }
     case 5: return { status_type: r.u8(), rest: body.length - 1 };
+    case 41: {
+      // RFC 8446 §4.2.11 Pre-Shared Key Extension, the ClientHello's OfferedPsks: each identity (its ticket's
+      // length and digest, which names a ticket across connections) with its obfuscated_ticket_age, then the binders.
+      const ids = r.vec16(); const identities = [];
+      while (!ids.done()) {
+        const t = ids.vec16().b; const age = ids.take(4).readUInt32BE(0);
+        identities.push({ length: t.length, sha256: createHash('sha256').update(t).digest('hex').slice(0, 16), age });
+      }
+      const bs = r.vec16(); const binders = [];
+      while (!bs.done()) binders.push(bs.vec8().b.length);
+      return { identities, binders };
+    }
     case 65037: {
       // draft-ietf-tls-esni-25 §5 The "encrypted_client_hello" Extension: the outer variant carries suite, id, enc, payload.
       const t = r.u8(); if (t !== 0) return { ech_type: t };
@@ -390,7 +403,9 @@ function h2Reply(tls, fc, stream, r) {
   const block = Buffer.concat([hpackLiteral(':status', r.status), ...r.headers.map(([n, v]) => hpackLiteral(n.toLowerCase(), v))]);
   const body = Buffer.from(r.body || '', 'utf8');
   tls.write(Buffer.concat([frameHeader(block.length, 1, body.length ? 4 : 5, stream), block]));
-  if (body.length) { fc.queue.set(stream, { body, sent: 0 }); pumpH2(tls, fc); }
+  if (r.close) fc.closeAfter = stream;
+  if (body.length) fc.queue.set(stream, { body, sent: 0 });
+  pumpH2(tls, fc);
 }
 
 // RFC 9113 §6.9.1 The Flow-Control Window: DATA is sent while both the stream's and the connection's send
@@ -407,6 +422,13 @@ function pumpH2(tls, fc) {
       tls.write(Buffer.concat([frameHeader(n, 0, q.sent === q.body.length ? 1 : 0, stream), part]));
     }
     if (q.sent === q.body.length) fc.queue.delete(stream);
+  }
+  // A reply that asked to close its connection: once its body is out, RFC 9113 §6.8 GOAWAY naming its stream as
+  // the last processed, NO_ERROR, and the connection's end.
+  if (fc.closeAfter !== undefined && !fc.queue.has(fc.closeAfter)) {
+    const p = Buffer.alloc(8); p.writeUInt32BE(fc.closeAfter, 0);
+    tls.end(Buffer.concat([frameHeader(8, 7, 0, 0), p]));
+    fc.closeAfter = undefined;
   }
 }
 
@@ -503,8 +525,8 @@ function serveH1(tls, conn, flush) {
       const host = (head.find((l) => /^host:/i.test(l)) || '').replace(/^host:\s*/i, '');
       const r = siteReply(method, host, path), body = Buffer.from(r.body || '', 'utf8');
       tls.write(`HTTP/1.1 ${r.status} R\r\n` + r.headers.map(([n, v]) => `${n}: ${v}\r\n`).join('') +
-                `Content-Length: ${body.length}\r\n\r\n`);
-      tls.write(body);
+                (r.close ? 'Connection: close\r\n' : '') + `Content-Length: ${body.length}\r\n\r\n`);
+      if (r.close) tls.end(body); else tls.write(body);
       flush();
     }
   });
@@ -519,6 +541,9 @@ function serve(port, out, certDir) {
                              '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem')], { stdio: 'ignore' });
   }
   const key = readFileSync(join(dir, 'k.pem')), cert = readFileSync(join(dir, 'c.pem'));
+  // One context for every connection, so a ticket the server issued on one connection, encrypted under the
+  // context's ticket keys, resumes on the next.
+  const secureContext = createSecureContext({ key, cert });
   if (!certDir) rmSync(dir, { recursive: true });
   const server = createServer((sock) => {
     const conn = { seq: nextSeq++ };
@@ -540,9 +565,10 @@ function serve(port, out, certDir) {
       conn.client_hello = parseClientHello(hello.subarray(0, o));
       sock.pause();
       sock.unshift(hello);
-      const tls = new TLSSocket(sock, { isServer: true, key, cert, ALPNProtocols: ['h2', 'http/1.1'] });
+      const tls = new TLSSocket(sock, { isServer: true, secureContext, ALPNProtocols: ['h2', 'http/1.1'] });
       tls.on('secure', () => {
         conn.alpn = tls.alpnProtocol; conn.tls_version = tls.getProtocol(); conn.cipher = tls.getCipher().standardName;
+        conn.resumed = tls.isSessionReused();
         flush();
         (conn.alpn === 'h2' ? serveH2 : serveH1)(tls, conn, flush);
       });

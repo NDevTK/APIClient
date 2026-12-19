@@ -6,10 +6,12 @@
 //! response's head and body are read through it. It prints one JSON line: GetSSLInfo's version, suite, group, signature algorithm, handshake type and
 //! cert status; the negotiated protocol; whether the connection False Started; the sessions the zone's cache
 //! would keep; the NSS key log line of the master secret (TLS 1.2), for the server's own to be compared with;
-//! and the response's status line and body. On failure it prints the net error and the operation that answered it. With
-//! `resume`, a second connection offers the first one's last session, and prints its own line.
+//! the tail of the ticket or session ID it offered; and the response's status line and body. On failure it prints
+//! the net error and the operation that answered it. Each of `connections` connections (one by default) offers
+//! what SSLClientSessionCache answers for the server, as the zone looks it up, and its sessions go into the cache
+//! as the zone inserts them, under one key, as one page's requests to the server would have.
 //!
-//!   tls_client <port> <host> <root.der> [resume]
+//!   tls_client <port> <host> <root.der> [connections]
 
 use std::cell::RefCell;
 use std::io::{ErrorKind, Read, Write};
@@ -18,6 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
@@ -40,12 +43,16 @@ use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::pki::cert_errors::CertErrors;
 use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
 use apiclient_net_stack::socket::ssl_client_socket_impl::{
-    Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
+    Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl, lookup_session,
+    new_session_cache_key,
 };
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
+use apiclient_net_stack::ssl::ssl_client_session_cache::{
+    Config, Key as SessionCacheKey, SslClientSessionCache,
+};
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_to_cipher_suite, ssl_connection_status_to_version,
@@ -228,7 +235,7 @@ fn drive(
     rv
 }
 
-/// The stream's clock: the system's, as the zone answers it in the host.
+/// The stream's and the session cache's clock: the system's, as the zone answers it in the host.
 struct SystemClock;
 
 impl Clock for SystemClock {
@@ -277,15 +284,25 @@ fn context(root: &[u8]) -> SslClientContext {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     assert!(
-        args.len() == 3 || (args.len() == 4 && args[3] == "resume"),
-        "usage: tls_client <port> <host> <root.der> [resume]"
+        (3..=4).contains(&args.len()),
+        "usage: tls_client <port> <host> <root.der> [connections]"
     );
     let port: u16 = args[0].parse().expect("a port");
     let root = std::fs::read(&args[2]).expect("the root's DER is readable");
+    let connections: usize = args.get(3).map_or(1, |n| n.parse().expect("a count"));
     let context = context(&root);
-    let mut sessions = connect(&context, port, &args[1], None);
-    if args.len() == 4 {
-        connect(&context, port, &args[1], sessions.pop());
+    let mut cache = SslClientSessionCache::new(Config::default(), Box::new(SystemClock));
+    let key = SessionCacheKey {
+        server: HostPortPair::new(&args[1], port),
+        ..SessionCacheKey::default()
+    };
+    let peer = IpAddress::from_bytes(&[127, 0, 0, 1]);
+    for _ in 0..connections {
+        let generation = cache.generation_number();
+        let session = lookup_session(&mut cache, &key, &peer);
+        for s in connect(&context, port, &args[1], session) {
+            cache.insert(generation, &new_session_cache_key(&key, &s, &peer), s);
+        }
     }
 }
 
@@ -398,6 +415,16 @@ fn connect(
         let reused = info.handshake_type == HandshakeType::Resume;
         // The session this connection established, as the zone would store it: a new one, else the resumed one.
         let established = new_sessions.last().or(session.as_ref().filter(|_| reused));
+        // The last 8 bytes of the ticket or session ID offered, which tell two offers apart: a ticket's first
+        // bytes are the server's key name, the same on every ticket it issues.
+        let offered = session.as_ref().map_or(String::new(), |s| {
+            let id = if s.ticket.is_empty() {
+                &s.session_id
+            } else {
+                &s.ticket
+            };
+            hex(&id[id.len().saturating_sub(8)..])
+        });
         let keylog = match established {
             Some(s) if version == SslVersion::Tls1_2 => format!(
                 "CLIENT_RANDOM {} {}",
@@ -412,7 +439,7 @@ fn connect(
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"false_start\":{},\"reused\":{},",
                 "\"cert_status\":{},\"known_root\":{},\"verified_chain\":{},",
                 "\"new_sessions\":{},\"ems\":{},\"session_id_len\":{},\"ticket_len\":{},\"ocsp_len\":{},",
-                "\"sct\":{},\"keylog\":\"{}\",\"reply\":{:?},\"body\":{:?}}}"
+                "\"sct\":{},\"keylog\":\"{}\",\"offered\":\"{}\",\"reply\":{:?},\"body\":{:?}}}"
             ),
             match version {
                 SslVersion::Tls1_2 => "0x0303",
@@ -438,6 +465,7 @@ fn connect(
             established.map_or(0, |s| s.ocsp_response.as_ref().map_or(0, Vec::len)),
             established.is_some_and(|s| s.signed_cert_timestamp_list.is_some()),
             keylog,
+            offered,
             status_line,
             String::from_utf8_lossy(&body),
         ))
