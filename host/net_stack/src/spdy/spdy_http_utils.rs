@@ -23,6 +23,7 @@ use crate::quiche::http2::core::spdy_protocol::{
 use crate::quiche::quic::core::quic_stream_priority::{
     HttpStreamPriority, serialize_priority_field_value,
 };
+use crate::url::gurl::Gurl;
 
 /// The RFC 9218 Priority field's name, lower case as HTTP/2 writes it.
 pub const HTTP2_PRIORITY_HEADER: &[u8] = b"priority";
@@ -36,11 +37,6 @@ fn add_unique_spdy_header(name: &[u8], value: &[u8], headers: &mut HttpHeaderBlo
         "{} is added once",
         String::from_utf8_lossy(name)
     );
-}
-
-/// GURL::PathForRequest: the path and query.
-fn path_for_request(url: &url::Url) -> &[u8] {
-    url[url::Position::BeforePath..url::Position::AfterQuery].as_bytes()
 }
 
 /// SpdyHeadersToHttpResponse: sets `response`'s headers from `headers` and marks it fetched over HTTP/2, or
@@ -121,7 +117,7 @@ pub fn create_spdy_headers_from_http_request(
             get_host_and_optional_port(&info.url).as_bytes(),
         ));
         headers.insert((HTTP2_SCHEME_HEADER, info.url.scheme().as_bytes()));
-        headers.insert((HTTP2_PATH_HEADER, path_for_request(&info.url)));
+        headers.insert((HTTP2_PATH_HEADER, info.url.path_for_request().as_bytes()));
     }
 
     for header in request_headers.headers() {
@@ -167,7 +163,7 @@ pub fn create_spdy_headers_from_http_request_for_extended_connect(
     assert_eq!(info.method, b"CONNECT", "an extended CONNECT is a CONNECT");
 
     headers.insert((HTTP2_SCHEME_HEADER, info.url.scheme().as_bytes()));
-    headers.insert((HTTP2_PATH_HEADER, path_for_request(&info.url)));
+    headers.insert((HTTP2_PATH_HEADER, info.url.path_for_request().as_bytes()));
     headers.insert((HTTP2_PROTOCOL_HEADER, ext_connect_protocol));
 
     create_spdy_headers_from_http_request(info, priority, request_headers, headers);
@@ -183,7 +179,7 @@ pub fn create_spdy_headers_from_http_request_for_extended_connect(
 /// CONNECT to Bootstrap the WebSocket Protocol), with `request_headers` as create_spdy_headers_from_http_request
 /// adds them, less Upgrade.
 pub fn create_spdy_headers_from_http_request_for_websocket(
-    url: &url::Url,
+    url: &Gurl,
     request_headers: &HttpRequestHeaders,
     headers: &mut HttpHeaderBlock,
 ) {
@@ -193,7 +189,7 @@ pub fn create_spdy_headers_from_http_request_for_websocket(
         get_host_and_optional_port(url).as_bytes(),
     ));
     headers.insert((HTTP2_SCHEME_HEADER, b"https"));
-    headers.insert((HTTP2_PATH_HEADER, path_for_request(url)));
+    headers.insert((HTTP2_PATH_HEADER, url.path_for_request().as_bytes()));
     headers.insert((HTTP2_PROTOCOL_HEADER, b"websocket"));
 
     for header in request_headers.headers() {

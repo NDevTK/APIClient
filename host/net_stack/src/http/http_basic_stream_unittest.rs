@@ -2,6 +2,7 @@
 //! generates, a response read through it, reuse of its connection by the next stream, and Close. Chromium has no
 //! unittest of its own for it at 155.0.8059.84; HttpNetworkTransaction's tests drive it there.
 
+use crate::url::gurl::Gurl;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -32,7 +33,7 @@ impl Clock for FixedClock {
 
 fn request(spec: &str, method: &str) -> HttpRequestInfo {
     HttpRequestInfo {
-        url: url::Url::parse(spec).unwrap(),
+        url: Gurl::new(spec),
         method: method.as_bytes().to_vec(),
         upload_data_stream: None,
         priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,

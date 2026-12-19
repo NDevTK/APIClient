@@ -7,6 +7,7 @@ use super::url_util::{
     canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
     is_canonicalized_host_compliant, is_hostname_non_unique,
 };
+use crate::url::gurl::Gurl;
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 #[rustfmt::skip]
@@ -220,8 +221,8 @@ fn simplify_url_for_request_cases() {
         ),
     ];
     for (input, expected) in cases {
-        let input = url::Url::parse(input).unwrap();
-        let expected = url::Url::parse(expected).unwrap();
+        let input = Gurl::new(input);
+        let expected = Gurl::new(expected);
         assert_eq!(
             super::url_util::simplify_url_for_request(&input),
             expected,
@@ -240,7 +241,7 @@ fn get_host_and_port() {
         ("http://[::a]:33/x", "[::a]:33"),
     ];
     for (url, expected_host_and_port) in cases {
-        let url = url::Url::parse(url).unwrap();
+        let url = Gurl::new(url);
         assert_eq!(
             expected_host_and_port,
             super::url_util::get_host_and_port(&url)
@@ -261,7 +262,7 @@ fn get_host_and_optional_port() {
         ("http://[::a]:33/x", "[::a]:33"),
     ];
     for (url, expected_host_and_port) in cases {
-        let url = url::Url::parse(url).unwrap();
+        let url = Gurl::new(url);
         assert_eq!(
             expected_host_and_port,
             super::url_util::get_host_and_optional_port(&url),
@@ -274,6 +275,6 @@ fn get_host_and_optional_port() {
 #[test]
 #[should_panic(expected = "assertion `left == right` failed")]
 fn negative_control_host_and_port_without_default() {
-    let url = url::Url::parse("https://www.foo.com/x").unwrap();
+    let url = Gurl::new("https://www.foo.com/x");
     assert_eq!("www.foo.com", super::url_util::get_host_and_port(&url));
 }

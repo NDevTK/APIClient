@@ -1,6 +1,8 @@
 //! Chromium url/url_canon_internal.h and url_canon_internal.cc at 155.0.8059.84: the escaping, unescaping and
 //! UTF conversion helpers the host canonicalizer shares, over 8-bit and 16-bit code units alike.
 
+use super::url_canon::CanonMode;
+use super::url_canon_host::{do_complex_host_utf8, do_complex_host_utf16};
 use crate::base::utf_string_conversion_utils::{
     read_unicode_character_utf8, read_unicode_character_utf16,
 };
@@ -9,12 +11,22 @@ use crate::base::utf_string_conversion_utils::{
 pub const UNICODE_REPLACEMENT_CHARACTER: i32 = 0xfffd;
 
 /// A code unit the canonicalizer reads or writes: `char` (UTF-8) or `char16_t` (UTF-16).
-pub trait CanonChar: Copy + Into<u32> + PartialEq {
+pub trait CanonChar: Copy + Into<u32> + PartialEq + std::fmt::Debug + 'static {
     /// static_cast<CHAR>(value): the low bits of `value`.
     fn from_u32_truncating(value: u32) -> Self;
     /// ReadUtfCharLossy: the code point at `s[*begin]` with `*begin` on its last unit, or false with
     /// kUnicodeReplacementCharacter in `code_point_out`.
     fn read_utf_char_lossy(s: &[Self], begin: &mut usize, code_point_out: &mut i32) -> bool;
+    /// `s` as UTF-16, an undecodable sequence as U+FFFD: what a CharsetConverter is handed.
+    fn to_utf16_lossy(s: &[Self]) -> Vec<u16>;
+    /// DoComplexHost: url_canon_host.cc's overload for this width.
+    fn do_complex_host(
+        host: &[Self],
+        has_non_ascii: bool,
+        has_escaped: bool,
+        output: &mut Vec<u8>,
+        canon_mode: CanonMode,
+    ) -> bool;
 }
 
 impl CanonChar for u8 {
@@ -27,6 +39,20 @@ impl CanonChar for u8 {
             return false;
         }
         true
+    }
+    fn to_utf16_lossy(s: &[Self]) -> Vec<u16> {
+        let mut utf16 = Vec::new();
+        convert_utf8_to_utf16(s, &mut utf16);
+        utf16
+    }
+    fn do_complex_host(
+        host: &[Self],
+        has_non_ascii: bool,
+        has_escaped: bool,
+        output: &mut Vec<u8>,
+        canon_mode: CanonMode,
+    ) -> bool {
+        do_complex_host_utf8(host, has_non_ascii, has_escaped, output, canon_mode)
     }
 }
 
@@ -41,11 +67,170 @@ impl CanonChar for u16 {
         }
         true
     }
+    fn to_utf16_lossy(s: &[Self]) -> Vec<u16> {
+        s.to_vec()
+    }
+    fn do_complex_host(
+        host: &[Self],
+        has_non_ascii: bool,
+        has_escaped: bool,
+        output: &mut Vec<u8>,
+        canon_mode: CanonMode,
+    ) -> bool {
+        do_complex_host_utf16(host, has_non_ascii, has_escaped, output, canon_mode)
+    }
+}
+
+/// SharedCharTypes: the character classes kSharedCharTypeTable records, each a bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedCharTypes {
+    /// Valid in a query unescaped: outside URL Standard §1.3 Percent-encoded bytes, the special-query percent-encode set.
+    Query = 1,
+    /// Valid in a username or password unescaped.
+    Userinfo = 2,
+    /// Valid in an IPv4 address.
+    Ipv4 = 4,
+    Hex = 8,
+    Dec = 16,
+    Oct = 32,
+    /// Left unescaped by encodeURIComponent.
+    Component = 64,
+}
+
+const Q: u8 = SharedCharTypes::Query as u8;
+const U: u8 = SharedCharTypes::Userinfo as u8;
+const I: u8 = SharedCharTypes::Ipv4 as u8;
+const H: u8 = SharedCharTypes::Hex as u8;
+const D: u8 = SharedCharTypes::Dec as u8;
+const O: u8 = SharedCharTypes::Oct as u8;
+const C: u8 = SharedCharTypes::Component as u8;
+
+/// kSharedCharTypeTable: the SharedCharTypes of each byte. Space, `"`, `#`, `'`, `<` and `>` are not query
+/// characters (`'`, `<` and `>` to blunt XSS through a URL).
+#[rustfmt::skip]
+const SHARED_CHAR_TYPE_TABLE: [u8; 0x100] = {
+    let mut t = [0u8; 0x100];
+    t[b'!' as usize] = Q | U | C;
+    t[b'$' as usize] = Q | U;
+    t[b'%' as usize] = Q | U;
+    t[b'&' as usize] = Q | U;
+    t[b'(' as usize] = Q | U | C;
+    t[b')' as usize] = Q | U | C;
+    t[b'*' as usize] = Q | U | C;
+    t[b'+' as usize] = Q | U;
+    t[b',' as usize] = Q | U;
+    t[b'-' as usize] = Q | U | C;
+    t[b'.' as usize] = Q | U | I | C;
+    t[b'/' as usize] = Q;
+    let mut d = b'0';
+    while d <= b'9' {
+        t[d as usize] = Q | U | I | H | D | C | if d <= b'7' { O } else { 0 };
+        d += 1;
+    }
+    t[b':' as usize] = Q;
+    t[b';' as usize] = Q;
+    t[b'=' as usize] = Q;
+    t[b'?' as usize] = Q;
+    t[b'@' as usize] = Q;
+    let mut l = 0u8;
+    while l < 26 {
+        let hex = if l < 6 { I | H } else { 0 };
+        t[(b'A' + l) as usize] = Q | U | C | hex;
+        t[(b'a' + l) as usize] = Q | U | C | hex;
+        l += 1;
+    }
+    t[b'X' as usize] |= I;
+    t[b'x' as usize] |= I;
+    t[b'[' as usize] = Q;
+    t[b'\\' as usize] = Q;
+    t[b']' as usize] = Q;
+    t[b'^' as usize] = Q;
+    t[b'_' as usize] = Q | U | C;
+    t[b'`' as usize] = Q;
+    t[b'{' as usize] = Q;
+    t[b'|' as usize] = Q;
+    t[b'}' as usize] = Q;
+    t[b'~' as usize] = Q | U | C;
+    t
+};
+
+/// IsCharOfType.
+pub fn is_char_of_type(c: u8, ty: SharedCharTypes) -> bool {
+    SHARED_CHAR_TYPE_TABLE[usize::from(c)] & ty as u8 != 0
+}
+
+/// IsQueryChar.
+pub fn is_query_char(c: u8) -> bool {
+    is_char_of_type(c, SharedCharTypes::Query)
+}
+
+/// IsIPv4Char.
+pub fn is_ipv4_char(c: u8) -> bool {
+    is_char_of_type(c, SharedCharTypes::Ipv4)
+}
+
+/// IsComponentChar.
+pub fn is_component_char(c: u8) -> bool {
+    is_char_of_type(c, SharedCharTypes::Component)
 }
 
 /// IsHexChar: an ASCII hex digit of either case.
 pub fn is_hex_char(c: u8) -> bool {
-    c.is_ascii_hexdigit()
+    is_char_of_type(c, SharedCharTypes::Hex)
+}
+
+/// IsDot: how many units the dot at the start of `spec` spans: 1 for `.`, 3 for `%2e` of either case, 0 when
+/// none begins there. Precondition: `spec` is not empty.
+pub fn is_dot<C: CanonChar>(spec: &[C]) -> usize {
+    let at = |i: usize, c: u8| spec[i].into() == u32::from(c);
+    if at(0, b'.') {
+        return 1;
+    }
+    if spec.len() >= 3 && at(0, b'%') && at(1, b'2') && (at(2, b'e') || at(2, b'E')) {
+        return 3;
+    }
+    0
+}
+
+/// DoAppendStringOfType (AppendStringOfType): `source` with every ASCII character not of `ty` escaped, and
+/// non-ASCII as escaped UTF-8, U+FFFD for an undecodable sequence.
+pub fn append_string_of_type<I: CanonChar>(
+    source: &[I],
+    ty: SharedCharTypes,
+    output: &mut Vec<u8>,
+) {
+    let mut i = 0;
+    while i < source.len() {
+        let ch: u32 = source[i].into();
+        if ch >= 0x80 {
+            let mut code_point = 0;
+            I::read_utf_char_lossy(source, &mut i, &mut code_point);
+            append_utf8_escaped_value(code_point, output);
+        } else if !is_char_of_type(ch as u8, ty) {
+            append_escaped_char(ch, output);
+        } else {
+            output.push(ch as u8);
+        }
+        i += 1;
+    }
+}
+
+/// StringToUint64WithBase: the digits of `str` in `base` up to the first that is not one.
+pub fn string_to_uint64_with_base(str: &[u8], base: u64) -> u64 {
+    let mut result: u64 = 0;
+    for &digit in str {
+        let value = match digit {
+            b'0'..=b'9' => u64::from(digit - b'0'),
+            b'A'..=b'Z' => u64::from(digit - b'A' + 10),
+            b'a'..=b'z' => u64::from(digit - b'a' + 10),
+            _ => break,
+        };
+        if value >= base {
+            break;
+        }
+        result = result.wrapping_mul(base).wrapping_add(value);
+    }
+    result
 }
 
 /// HexCharToValue over kCharToHexLookup. Precondition: `c` is a hex digit.

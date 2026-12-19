@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use url::Url;
+use crate::url::gurl::Gurl;
 
 use super::http_connection_info::HttpConnectionInfo;
 use super::http_request_headers::HttpRequestHeaders;
@@ -56,8 +56,8 @@ impl Clock for MockClock {
     }
 }
 
-fn url(spec: &str) -> Url {
-    Url::parse(spec).expect("a test URL")
+fn url(spec: &str) -> Gurl {
+    Gurl::new(spec)
 }
 
 fn headers(pairs: &[(&str, &str)]) -> HttpRequestHeaders {
@@ -90,7 +90,7 @@ impl Env {
     fn new(
         reads: &[MockRead],
         writes: &[MockWrite],
-        url: Url,
+        url: Gurl,
         method: &str,
         upload: Option<SharedUpload>,
     ) -> Self {
@@ -108,7 +108,7 @@ impl Env {
     fn with_read_buffer(
         reads: &[MockRead],
         writes: &[MockWrite],
-        url: Url,
+        url: Gurl,
         method: &str,
         upload: Option<SharedUpload>,
         read_buffer: GrowableIoBuffer,
@@ -1055,7 +1055,7 @@ fn web_socket_101_response() {
 
 /// SimpleGetRunner: a GET whose response reads are added one by one.
 struct SimpleGetRunner {
-    url: Url,
+    url: Gurl,
     read_buffer: GrowableIoBuffer,
     reads: Vec<MockRead>,
     writes: Vec<MockWrite>,

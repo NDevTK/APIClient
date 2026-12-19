@@ -8,6 +8,9 @@ use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, host_is_regist
 
 use super::ip_address::IpAddress;
 use super::registry_controlled_domains::host_has_registry_controlled_domain;
+use crate::url::gurl::Gurl;
+use crate::url::third_party::mozilla::url_parse::Component;
+use crate::url::url_canon::Replacements;
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 /// IsHostCharAlphanumeric: a lower-case ASCII letter or digit (the host is canonical, so lower case).
@@ -22,24 +25,22 @@ fn canonicalize_host_impl(
     is_file_scheme: bool,
     host_info: &mut CanonHostInfo,
 ) -> Vec<u8> {
-    let raw_host_component = Some((0, host.len()));
+    let raw_host_component = Component::create(0, host.len());
     let mut canon_host = Vec::new();
     if is_file_scheme {
         canonicalize_file_host_verbose(host, raw_host_component, &mut canon_host, host_info);
     } else {
         canonicalize_special_host_verbose(host, raw_host_component, &mut canon_host, host_info);
     }
-    match host_info.out_host {
-        Some((begin, len)) if len > 0 && host_info.family != Family::Broken => {
-            debug_assert_eq!(
-                (begin, len),
-                (0, canon_host.len()),
-                "the canonical host is the whole output"
-            );
-            canon_host
-        }
-        _ => Vec::new(),
+    if host_info.out_host.is_nonempty() && host_info.family != Family::Broken {
+        debug_assert_eq!(
+            host_info.out_host,
+            Component::create(0, canon_host.len()),
+            "the canonical host is the whole output"
+        );
+        return canon_host;
     }
+    Vec::new()
 }
 
 /// CanonicalizeHost: `host` canonicalized as a special URL's host; an IPv6 literal needs its brackets.
@@ -115,9 +116,14 @@ pub fn is_hostname_non_unique(hostname: &[u8]) -> bool {
     if host_info.is_ip_address() {
         // Chromium slices `hostname`, not the canonical name, by the canonical host's offsets, with
         // std::string_view::substr's clamping.
-        let (begin, len) = host_info
-            .out_host
-            .expect("an IP address has a canonical host");
+        debug_assert!(
+            host_info.out_host.is_valid(),
+            "an IP address has a canonical host"
+        );
+        let (begin, len) = (
+            host_info.out_host.begin as usize,
+            host_info.out_host.len as usize,
+        );
         let begin = begin.min(hostname.len());
         let end = begin + len.min(hostname.len() - begin);
         let mut host_addr = IpAddress::default();
@@ -138,32 +144,31 @@ pub fn is_hostname_non_unique(hostname: &[u8]) -> bool {
     )
 }
 
-/// SimplifyUrlForRequest: `url` without its username, password and fragment, which a request never carries.
-pub fn simplify_url_for_request(url: &url::Url) -> url::Url {
-    let mut simplified = url.clone();
-    simplified
-        .set_username("")
-        .expect("a URL with a username can drop it");
-    simplified
-        .set_password(None)
-        .expect("a URL with a password can drop it");
-    simplified.set_fragment(None);
-    simplified
+/// SimplifyUrlForRequest: `url` without its username, password and ref, which a request never carries.
+pub fn simplify_url_for_request(url: &Gurl) -> Gurl {
+    debug_assert!(url.is_valid(), "SimplifyUrlForRequest of the invalid {url}");
+    if !url.has_username() && !url.has_password() && !url.has_ref() {
+        return url.clone();
+    }
+    let mut replacements = Replacements::<u8>::default();
+    replacements.clear_username();
+    replacements.clear_password();
+    replacements.clear_ref();
+    url.replace_components(&replacements)
 }
 
 /// GetHostAndPort: "host:port", the port being the URL's or its scheme's default, or -1 when it has neither
 /// (GURL::EffectiveIntPort's PORT_UNSPECIFIED). An IPv6 host keeps its brackets.
-pub fn get_host_and_port(url: &url::Url) -> String {
-    let port = url.port_or_known_default().map_or(-1, i32::from);
-    format!("{}:{port}", url.host_str().unwrap_or(""))
+pub fn get_host_and_port(url: &Gurl) -> String {
+    format!("{}:{}", url.host(), url.effective_int_port())
 }
 
 /// GetHostAndOptionalPort: "host[:port]", with the port only when the URL states one other than its scheme's
 /// default (a canonical URL drops the default). An IPv6 host keeps its brackets.
-pub fn get_host_and_optional_port(url: &url::Url) -> String {
-    let host = url.host_str().unwrap_or("");
-    match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
+pub fn get_host_and_optional_port(url: &Gurl) -> String {
+    if url.has_port() {
+        format!("{}:{}", url.host(), url.port())
+    } else {
+        url.host().to_owned()
     }
 }

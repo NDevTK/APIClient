@@ -1,5 +1,13 @@
 //! Chromium url/url_canon_ip.cc and url_canon_ip.h at 155.0.8059.84: recognizing a host as an IPv4 or IPv6
-//! address and writing its canonical form, over the 8-bit input the network stack holds.
+//! address and writing its canonical form (URL Standard §3.5 Host parsing, the IPv4 and IPv6 parsers).
+//!
+//! The parsers run over 8-bit units. A 16-bit host is narrowed first with every unit above ASCII made 0x80:
+//! the templates test only ASCII classes and refuse any non-ASCII unit, so the answer is the same.
+
+use std::borrow::Cow;
+
+use super::third_party::mozilla::url_parse::Component;
+use super::url_canon_internal::{CanonChar, string_to_uint64_with_base};
 
 /// CanonHostInfo::Family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,8 +27,8 @@ pub struct CanonHostInfo {
     pub family: Family,
     /// For an IPv4 address, how many dotted components it had (1 to 4).
     pub num_ipv4_components: i32,
-    /// The canonical host's (begin, len) in the output; None when there is none.
-    pub out_host: Option<(usize, usize)>,
+    /// The canonical host's range in the output; not there when there is none.
+    pub out_host: Component,
     /// The address in network order: the first 4 bytes for IPv4, all 16 for IPv6.
     pub address: [u8; 16],
 }
@@ -44,24 +52,6 @@ impl CanonHostInfo {
     pub fn address_span(&self) -> &[u8] {
         &self.address[..self.address_length()]
     }
-}
-
-/// StringToUint64WithBase (url_canon_internal.h): the digits up to the first that is not one in `base`.
-fn string_to_uint64_with_base(digits: &[u8], base: u64) -> u64 {
-    let mut result: u64 = 0;
-    for &digit in digits {
-        let value = match digit {
-            b'0'..=b'9' => u64::from(digit - b'0'),
-            b'A'..=b'Z' => u64::from(digit - b'A' + 10),
-            b'a'..=b'z' => u64::from(digit - b'a' + 10),
-            _ => break,
-        };
-        if value >= base {
-            break;
-        }
-        result = result.wrapping_mul(base).wrapping_add(value);
-    }
-    result
 }
 
 fn is_digit_in_base(c: u8, base: u64) -> bool {
@@ -380,7 +370,7 @@ fn canonicalize_ipv4_address(
         Family::Ipv4 => {
             let begin = output.len();
             append_ipv4_address(&host_info.address, output);
-            host_info.out_host = Some((begin, output.len() - begin));
+            host_info.out_host = Component::create(begin, output.len() - begin);
             true
         }
         Family::Broken => true,
@@ -390,7 +380,7 @@ fn canonicalize_ipv4_address(
 
 /// DoCanonicalizeIPv6Address: true when the host is decided (an IPv6 address, or Broken for a host holding a
 /// character only an IPv6 address may).
-pub(crate) fn canonicalize_ipv6_address(
+fn do_canonicalize_ipv6_address(
     host: &[u8],
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
@@ -407,16 +397,56 @@ pub(crate) fn canonicalize_ipv6_address(
     output.push(b'[');
     append_ipv6_address(&host_info.address, output);
     output.push(b']');
-    host_info.out_host = Some((begin, output.len() - begin));
+    host_info.out_host = Component::create(begin, output.len() - begin);
     host_info.family = Family::Ipv6;
     true
 }
 
 /// CanonicalizeIPAddress: `host` as an IPv4 address, else as a bracketed IPv6 one, its canonical form appended
 /// to `output` when it is one; host_info.family says which, or Neutral or Broken.
-pub fn canonicalize_ip_address(host: &[u8], output: &mut Vec<u8>, host_info: &mut CanonHostInfo) {
-    if canonicalize_ipv4_address(host, output, host_info) {
+pub fn canonicalize_ip_address<C: CanonChar>(
+    host: &[C],
+    output: &mut Vec<u8>,
+    host_info: &mut CanonHostInfo,
+) {
+    let host = narrow(host);
+    if canonicalize_ipv4_address(&host, output, host_info) {
         return;
     }
-    canonicalize_ipv6_address(host, output, host_info);
+    do_canonicalize_ipv6_address(&host, output, host_info);
+}
+
+/// CanonicalizeIPv6Address: `host` as a bracketed IPv6 address only, as a non-special URL's host is read.
+pub fn canonicalize_ipv6_address<C: CanonChar>(
+    host: &[C],
+    output: &mut Vec<u8>,
+    host_info: &mut CanonHostInfo,
+) {
+    do_canonicalize_ipv6_address(&narrow(host), output, host_info);
+}
+
+/// IPv4AddressToNumber over 8-bit or 16-bit units.
+pub fn ipv4_address_to_number_generic<C: CanonChar>(
+    host: &[C],
+    address: &mut [u8; 16],
+    num_ipv4_components: &mut i32,
+) -> Family {
+    ipv4_address_to_number(&narrow(host), address, num_ipv4_components)
+}
+
+/// IPv6AddressToNumber over 8-bit or 16-bit units.
+pub fn ipv6_address_to_number_generic<C: CanonChar>(host: &[C], address: &mut [u8; 16]) -> bool {
+    ipv6_address_to_number(&narrow(host), address)
+}
+
+/// The host as the 8-bit units the parsers read, every unit above ASCII made 0x80.
+fn narrow<C: CanonChar>(host: &[C]) -> Cow<'_, [u8]> {
+    if size_of::<C>() == 1 {
+        return Cow::Owned(host.iter().map(|&c| c.into() as u8).collect());
+    }
+    Cow::Owned(
+        host.iter()
+            .map(|&c| u8::try_from(c.into()).map_or(0x80, |c| c.min(0x80)))
+            .collect(),
+    )
 }

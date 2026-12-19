@@ -1,6 +1,8 @@
 //! Chromium url/url_canon_host.cc at 155.0.8059.84: the host canonicalizer (URL Standard §3.5 Host parsing),
 //! for special, file and non-special (opaque host) URLs, over 8-bit (UTF-8) and 16-bit (UTF-16) input.
 
+use super::third_party::mozilla::url_parse::Component;
+pub use super::url_canon::CanonMode;
 use super::url_canon_internal::{
     CanonChar, append_escaped_char, append_invalid_narrow_string, append_utf8_escaped_char,
     convert_utf8_to_utf16, convert_utf16_to_utf8, decode_escaped,
@@ -9,16 +11,8 @@ use super::url_canon_internal::{
 use super::url_canon_ip::{
     CanonHostInfo, Family, canonicalize_ip_address, canonicalize_ipv6_address,
 };
-use super::url_features::UrlFeatures;
+use super::url_features::is_disallowing_space_character_in_url_host_parsing;
 use super::url_idna::idn_to_ascii;
-
-/// CanonMode: which of the URL Standard's host parsers runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CanonMode {
-    SpecialUrl,
-    NonSpecialUrl,
-    FileUrl,
-}
 
 /// kEsc: a character valid in a host that is written percent-escaped.
 const ESC: u8 = 0xff;
@@ -91,7 +85,6 @@ fn do_simple_host<I: CanonChar, O: CanonChar>(
     output: &mut Vec<O>,
     has_non_ascii: &mut bool,
     canon_mode: CanonMode,
-    features: UrlFeatures,
 ) -> bool {
     *has_non_ascii = false;
     let mut success = true;
@@ -117,7 +110,7 @@ fn do_simple_host<I: CanonChar, O: CanonChar>(
             } else if replacement == ESC {
                 append_escaped_char(source, output);
                 if source == u32::from(b' ')
-                    && features.disallow_space_character_in_url_host_parsing
+                    && is_disallowing_space_character_in_url_host_parsing()
                     && canon_mode != CanonMode::FileUrl
                 {
                     success = false;
@@ -136,23 +129,12 @@ fn do_simple_host<I: CanonChar, O: CanonChar>(
 }
 
 /// DoIdnHost: `host` escaped, converted by IDNToASCII, and checked again as a simple host into `output`.
-fn do_idn_host(
-    host: &[u16],
-    output: &mut Vec<u8>,
-    canon_mode: CanonMode,
-    features: UrlFeatures,
-) -> bool {
+fn do_idn_host(host: &[u16], output: &mut Vec<u8>, canon_mode: CanonMode) -> bool {
     let original_output_len = output.len();
     // Escaping comes first: Punycode cannot be escaped once it is made.
     let mut url_escaped_host: Vec<u16> = Vec::new();
     let mut has_non_ascii = false;
-    do_simple_host(
-        host,
-        &mut url_escaped_host,
-        &mut has_non_ascii,
-        canon_mode,
-        features,
-    );
+    do_simple_host(host, &mut url_escaped_host, &mut has_non_ascii, canon_mode);
     if url_escaped_host.len() > MAX_HOST_BUFFER_LENGTH {
         append_invalid_narrow_string(host, output);
         return false;
@@ -163,13 +145,7 @@ fn do_idn_host(
         return false;
     }
     // A second pass unescapes what mapping produced: a fullwidth `%` maps to an ASCII one.
-    let success = do_simple_host(
-        &wide_output,
-        output,
-        &mut has_non_ascii,
-        canon_mode,
-        features,
-    );
+    let success = do_simple_host(&wide_output, output, &mut has_non_ascii, canon_mode);
     if has_non_ascii {
         output.truncate(original_output_len);
         append_invalid_narrow_string(&wide_output, output);
@@ -180,18 +156,17 @@ fn do_idn_host(
 
 /// DoComplexHost over UTF-8: `host` unescaped (when `has_escaped`), then, if non-ASCII remains, converted to
 /// UTF-16 for DoIdnHost. The unescaped form is written to `output` first and replaced if IDN runs.
-fn do_complex_host_utf8(
+pub(super) fn do_complex_host_utf8(
     host: &[u8],
     mut has_non_ascii: bool,
     has_escaped: bool,
     output: &mut Vec<u8>,
     canon_mode: CanonMode,
-    features: UrlFeatures,
 ) -> bool {
     let begin_length = output.len();
     let mut are_all_escaped_valid = true;
     let utf8_source: Vec<u8> = if has_escaped {
-        if !do_simple_host(host, output, &mut has_non_ascii, canon_mode, features) {
+        if !do_simple_host(host, output, &mut has_non_ascii, canon_mode) {
             are_all_escaped_valid = false;
         }
         if !has_non_ascii {
@@ -208,18 +183,17 @@ fn do_complex_host_utf8(
         return false;
     }
     output.truncate(begin_length);
-    do_idn_host(&utf16, output, canon_mode, features) && are_all_escaped_valid
+    do_idn_host(&utf16, output, canon_mode) && are_all_escaped_valid
 }
 
 /// DoComplexHost over UTF-16: escapes are UTF-8, so escaped input goes through the UTF-8 path; otherwise the
 /// input goes to IDN as it is.
-fn do_complex_host_utf16(
+pub(super) fn do_complex_host_utf16(
     host: &[u16],
     has_non_ascii: bool,
     has_escaped: bool,
     output: &mut Vec<u8>,
     canon_mode: CanonMode,
-    features: UrlFeatures,
 ) -> bool {
     if has_escaped {
         let mut utf8: Vec<u8> = Vec::new();
@@ -227,90 +201,23 @@ fn do_complex_host_utf16(
             append_invalid_narrow_string(host, output);
             return false;
         }
-        return do_complex_host_utf8(
-            &utf8,
-            has_non_ascii,
-            has_escaped,
-            output,
-            canon_mode,
-            features,
-        );
+        return do_complex_host_utf8(&utf8, has_non_ascii, has_escaped, output, canon_mode);
     }
-    do_idn_host(host, output, canon_mode, features)
-}
-
-/// The input widths the host canonicalizer takes, each with its DoComplexHost overload.
-pub trait HostChar: CanonChar {
-    fn do_complex_host(
-        host: &[Self],
-        has_non_ascii: bool,
-        has_escaped: bool,
-        output: &mut Vec<u8>,
-        canon_mode: CanonMode,
-        features: UrlFeatures,
-    ) -> bool;
-}
-
-impl HostChar for u8 {
-    fn do_complex_host(
-        host: &[Self],
-        has_non_ascii: bool,
-        has_escaped: bool,
-        output: &mut Vec<u8>,
-        canon_mode: CanonMode,
-        features: UrlFeatures,
-    ) -> bool {
-        do_complex_host_utf8(
-            host,
-            has_non_ascii,
-            has_escaped,
-            output,
-            canon_mode,
-            features,
-        )
-    }
-}
-
-impl HostChar for u16 {
-    fn do_complex_host(
-        host: &[Self],
-        has_non_ascii: bool,
-        has_escaped: bool,
-        output: &mut Vec<u8>,
-        canon_mode: CanonMode,
-        features: UrlFeatures,
-    ) -> bool {
-        do_complex_host_utf16(
-            host,
-            has_non_ascii,
-            has_escaped,
-            output,
-            canon_mode,
-            features,
-        )
-    }
+    do_idn_host(host, output, canon_mode)
 }
 
 /// DoHostSubstring: `host` canonicalized as a special host name into `output`, with no IP address recognition.
-fn do_host_substring<C: HostChar>(
+fn do_host_substring<C: CanonChar>(
     host: &[C],
     output: &mut Vec<u8>,
     canon_mode: CanonMode,
-    features: UrlFeatures,
 ) -> bool {
     let (has_non_ascii, has_escaped) = scan_hostname(host);
     if has_non_ascii || has_escaped {
-        return C::do_complex_host(
-            host,
-            has_non_ascii,
-            has_escaped,
-            output,
-            canon_mode,
-            features,
-        );
+        return C::do_complex_host(host, has_non_ascii, has_escaped, output, canon_mode);
     }
     let mut has_non_ascii = false;
-    let success = do_simple_host(host, output, &mut has_non_ascii, canon_mode, features);
+    let success = do_simple_host(host, output, &mut has_non_ascii, canon_mode);
     debug_assert!(
         !has_non_ascii,
         "ScanHostname found only ASCII, so DoSimpleHost wrote only ASCII"
@@ -343,32 +250,29 @@ fn do_opaque_host<C: CanonChar>(host: &[C], output: &mut Vec<u8>) -> bool {
 }
 
 /// DoHost: the host `spec[host]` canonicalized into `output`, with `host_info` stating its family and where
-/// its canonical form is. `host` is None for an invalid component; an empty one at offset 0 is also treated as
-/// invalid, and an empty one elsewhere is the valid empty host of a non-special URL.
-pub fn do_host<C: HostChar>(
+/// its canonical form is. An empty host at offset 0 is treated as one that is not there (crbug.com/40063064's
+/// callers pass Component(0, 0) for none); an empty one elsewhere is a non-special URL's valid empty host.
+pub fn do_host<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
     canon_mode: CanonMode,
-    features: UrlFeatures,
 ) {
-    let output_begin = output.len();
-    let (begin, len) = match host {
-        Some((begin, len)) if len > 0 => (begin, len),
-        _ => {
-            host_info.family = Family::Neutral;
-            host_info.out_host = match host {
-                Some((begin, 0)) if begin != 0 => Some((output_begin, 0)),
-                _ => None,
-            };
-            return;
+    if host.is_empty() {
+        host_info.family = Family::Neutral;
+        if host.is_valid() && host.begin != 0 {
+            host_info.out_host = Component::create(output.len(), 0);
+        } else {
+            host_info.out_host.reset();
         }
-    };
-    let host_view = &spec[begin..begin + len];
+        return;
+    }
+    let output_begin = output.len();
+    let host_view = host.as_view_on(spec);
     let success = match canon_mode {
         CanonMode::SpecialUrl | CanonMode::FileUrl => {
-            do_host_substring(host_view, output, canon_mode, features)
+            do_host_substring(host_view, output, canon_mode)
         }
         CanonMode::NonSpecialUrl => do_opaque_host(host_view, output),
     };
@@ -391,67 +295,46 @@ pub fn do_host<C: HostChar>(
     } else {
         host_info.family = Family::Broken;
     }
-    host_info.out_host = Some((output_begin, output.len() - output_begin));
+    host_info.out_host = Component::create(output_begin, output.len() - output_begin);
 }
 
 /// CanonicalizeSpecialHostVerbose (also CanonicalizeHostVerbose).
-pub fn canonicalize_special_host_verbose<C: HostChar>(
+pub fn canonicalize_special_host_verbose<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
 ) {
-    do_host(
-        spec,
-        host,
-        output,
-        host_info,
-        CanonMode::SpecialUrl,
-        UrlFeatures::default(),
-    );
+    do_host(spec, host, output, host_info, CanonMode::SpecialUrl);
 }
 
 /// CanonicalizeFileHostVerbose.
-pub fn canonicalize_file_host_verbose<C: HostChar>(
+pub fn canonicalize_file_host_verbose<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
 ) {
-    do_host(
-        spec,
-        host,
-        output,
-        host_info,
-        CanonMode::FileUrl,
-        UrlFeatures::default(),
-    );
+    do_host(spec, host, output, host_info, CanonMode::FileUrl);
 }
 
 /// CanonicalizeNonSpecialHostVerbose.
-pub fn canonicalize_non_special_host_verbose<C: HostChar>(
+pub fn canonicalize_non_special_host_verbose<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
     host_info: &mut CanonHostInfo,
 ) {
-    do_host(
-        spec,
-        host,
-        output,
-        host_info,
-        CanonMode::NonSpecialUrl,
-        UrlFeatures::default(),
-    );
+    do_host(spec, host, output, host_info, CanonMode::NonSpecialUrl);
 }
 
 /// CanonicalizeSpecialHost (also CanonicalizeHost): the canonical host's range in `out_host`, and false when the
 /// host is broken.
-pub fn canonicalize_special_host<C: HostChar>(
+pub fn canonicalize_special_host<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
-    out_host: &mut Option<(usize, usize)>,
+    out_host: &mut Component,
 ) -> bool {
     let mut host_info = CanonHostInfo::default();
     canonicalize_special_host_verbose(spec, host, output, &mut host_info);
@@ -460,11 +343,11 @@ pub fn canonicalize_special_host<C: HostChar>(
 }
 
 /// CanonicalizeFileHost.
-pub fn canonicalize_file_host<C: HostChar>(
+pub fn canonicalize_file_host<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
-    out_host: &mut Option<(usize, usize)>,
+    out_host: &mut Component,
 ) -> bool {
     let mut host_info = CanonHostInfo::default();
     canonicalize_file_host_verbose(spec, host, output, &mut host_info);
@@ -473,11 +356,11 @@ pub fn canonicalize_file_host<C: HostChar>(
 }
 
 /// CanonicalizeNonSpecialHost.
-pub fn canonicalize_non_special_host<C: HostChar>(
+pub fn canonicalize_non_special_host<C: CanonChar>(
     spec: &[C],
-    host: Option<(usize, usize)>,
+    host: Component,
     output: &mut Vec<u8>,
-    out_host: &mut Option<(usize, usize)>,
+    out_host: &mut Component,
 ) -> bool {
     let mut host_info = CanonHostInfo::default();
     canonicalize_non_special_host_verbose(spec, host, output, &mut host_info);
@@ -486,11 +369,6 @@ pub fn canonicalize_non_special_host<C: HostChar>(
 }
 
 /// CanonicalizeHostSubstring: `host_view` as a special host name, with no IP address recognition.
-pub fn canonicalize_host_substring<C: HostChar>(host_view: &[C], output: &mut Vec<u8>) -> bool {
-    do_host_substring(
-        host_view,
-        output,
-        CanonMode::SpecialUrl,
-        UrlFeatures::default(),
-    )
+pub fn canonicalize_host_substring<C: CanonChar>(host_view: &[C], output: &mut Vec<u8>) -> bool {
+    do_host_substring(host_view, output, CanonMode::SpecialUrl)
 }

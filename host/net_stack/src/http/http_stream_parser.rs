@@ -17,7 +17,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use url::Url;
+use crate::url::gurl::Gurl;
+use crate::url::url_canon_stdurl::default_port_for_scheme;
 
 use super::http_chunked_decoder::HttpChunkedDecoder;
 use super::http_connection_info::HttpConnectionInfo;
@@ -148,7 +149,7 @@ enum State {
 
 pub struct HttpStreamParser {
     io_state: State,
-    url: Url,
+    url: Gurl,
     method: Vec<u8>,
     /// The request body, held until the request is sent.
     upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
@@ -206,7 +207,7 @@ impl HttpStreamParser {
     /// initialized. `clock` stamps the request and response times.
     pub fn new(
         connection_is_reused: bool,
-        url: Url,
+        url: Gurl,
         method: &[u8],
         upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
         read_buffer: GrowableIoBuffer,
@@ -281,7 +282,7 @@ impl HttpStreamParser {
         self.read_buf
     }
 
-    pub fn url(&self) -> &Url {
+    pub fn url(&self) -> &Gurl {
         &self.url
     }
 
@@ -937,7 +938,7 @@ impl HttpStreamParser {
 
             // A truncated head is refused over HTTPS, where a MITM could otherwise cut a status line to look
             // like a short HTTP/0.9 response at a record boundary.
-            if scheme_is_cryptographic(&self.url) {
+            if self.url.scheme_is_cryptographic() {
                 self.io_state = State::Done;
                 return ERR_RESPONSE_HEADERS_TRUNCATED;
             }
@@ -961,7 +962,7 @@ impl HttpStreamParser {
         if result < 0 {
             if result == ERR_SSL_CLIENT_AUTH_CERT_NEEDED {
                 assert!(
-                    scheme_is_cryptographic(&self.url),
+                    self.url.scheme_is_cryptographic(),
                     "only a TLS socket asks for a client certificate"
                 );
             }
@@ -1092,7 +1093,9 @@ impl HttpStreamParser {
             }
             // HTTP/0.9 is accepted on the scheme's default port only, apart from Shoutcast's "ICY" over http,
             // which relies on it on other ports.
-            if !effective_port_is_default(&self.url) {
+            if default_port_for_scheme(self.url.scheme().as_bytes())
+                != self.url.effective_int_port()
+            {
                 let start = &self.read_buf.everything()[..self.read_buf.offset().min(3)];
                 if self.read_buf.offset() < 3
                     || self.url.scheme() != "http"
@@ -1210,17 +1213,6 @@ impl HttpStreamParser {
             && self.request_body_send_buf.is_none()
             && self.request_body_read_buf.is_none()
     }
-}
-
-/// SchemeIsCryptographic.
-fn scheme_is_cryptographic(url: &Url) -> bool {
-    matches!(url.scheme(), "https" | "wss")
-}
-
-/// DefaultPortForScheme(scheme) == EffectiveIntPort(). The URL parser drops a special scheme's default port, so
-/// a port is present exactly when it is not the default.
-fn effective_port_is_default(url: &Url) -> bool {
-    url.port().is_none()
 }
 
 /// EncodeChunk: `payload` as one chunk, "HEX\r\n<payload>\r\n", into `output`; the length written, or

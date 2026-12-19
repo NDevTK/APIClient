@@ -62,6 +62,7 @@ use apiclient_net_stack::ssl::ssl_connection_status_flags::{
 };
 use apiclient_net_stack::ssl::ssl_info::{HandshakeType, SslInfo};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
+use apiclient_net_stack::url::gurl::Gurl;
 
 /// How long the server may stay silent while the client waits on it.
 const SERVER_SILENCE: Duration = Duration::from_secs(10);
@@ -374,8 +375,10 @@ fn connect(
             StreamSocketHandle::new(socket, SocketReuseType::Unused),
             false,
         );
+        let url = Gurl::new(&format!("https://{host}/"));
+        assert!(url.is_valid(), "a URL for the host");
         stream.register_request(HttpRequestInfo {
-            url: url::Url::parse(&format!("https://{host}/")).expect("a URL for the host"),
+            url,
             method: b"GET".to_vec(),
             upload_data_stream: None,
             priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,

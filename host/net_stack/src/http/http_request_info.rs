@@ -8,13 +8,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use url::Url;
-
 use crate::base::upload_data_stream::UploadDataStream;
+use crate::url::gurl::Gurl;
 
 #[derive(Clone)]
 pub struct HttpRequestInfo {
-    pub url: Url,
+    pub url: Gurl,
     pub method: Vec<u8>,
     /// The request body, initialized before the stream sends it.
     pub upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,

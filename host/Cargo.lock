@@ -178,7 +178,6 @@ dependencies = [
  "public_suffix",
  "rand_core",
  "serde_json",
- "url",
  "yoke",
 ]
 
