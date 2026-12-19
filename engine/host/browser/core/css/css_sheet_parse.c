@@ -88,19 +88,24 @@ unsigned css_sheet_parse_charges(const CssSheetParse *run, uint64_t *bytes)
     return run->charges;
 }
 
-bool css_sheet_parse_finish(CssSheetParse *run, uint64_t *charged)
+/* CSS Syntax 3 §5.4.3's parse recovers from every error in its input, and lexbor's stylesheet parse answers OK
+   for all of them, so a run that ended with any other status stopped short of its text: an allocation the
+   refusal edge could not fund failed inside the parser, which lexbor reports as a status rather than as the RAM
+   floor it is. Served, the sheet would hold the rules before the failure as if they were the whole of it. */
+void css_sheet_parse_finish(CssSheetParse *run, uint64_t *charged)
 {
     uint64_t last = run->len - run->charged + run->parser->lookahead;
-    bool ok;
 
     DCHECK(css_sheet_parse_ended(run), "a sheet parse was finished while its run was suspended");
+    CHECKF(run->status == LXB_STATUS_OK,
+           "a style sheet's parse ended with lexbor status %d after tokenizing %zu of its %zu bytes: the parse "
+           "recovers from every input error, so it stopped at an allocation the RAM floor refused inside lexbor",
+           (int)run->status, (size_t)(run->parser->tkz->in_p - run->parser->tkz->in_begin), run->len);
     thread_work_charge(THREAD_WORK_CSS_PARSE, last);
     if (charged != NULL) *charged = last;
-    ok = run->status == LXB_STATUS_OK;
     lxb_css_parser_selectors_destroy(run->parser);
     lxb_css_parser_destroy(run->parser, true);
     free(run);
-    return ok;
 }
 
 void css_sheet_parse_abort(CssSheetParse *run)

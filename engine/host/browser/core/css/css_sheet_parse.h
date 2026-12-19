@@ -23,9 +23,9 @@ bool css_sheet_parse_ended(const CssSheetParse *run);
 void css_sheet_parse_step(CssSheetParse *run);
 /* How many charges of CSS parse work the run's suspensions have made so far, and in `*bytes` what they charged. */
 unsigned css_sheet_parse_charges(const CssSheetParse *run, uint64_t *bytes);
-/* Charges the bytes not yet charged and frees the run. True when `sst` holds the parsed rules. `*charged`, when
-   asked, is the byte count of that last charge. */
-bool css_sheet_parse_finish(CssSheetParse *run, uint64_t *charged);
+/* Charges the bytes not yet charged and frees the run, whose `sst` then holds the parsed rules: a run that ended
+   short of its text is a CHECK. `*charged`, when asked, is the byte count of that last charge. */
+void css_sheet_parse_finish(CssSheetParse *run, uint64_t *charged);
 /* Frees a run that has not ended, leaving `sst` partly filled for its owner to destroy. */
 void css_sheet_parse_abort(CssSheetParse *run);
 

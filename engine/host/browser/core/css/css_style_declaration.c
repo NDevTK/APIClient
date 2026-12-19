@@ -1730,15 +1730,11 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
     }
     DCHECKF(calls == 0, "the sheet parse unit that ended its run made %u charges before its finish", calls);
     e->parsed = true;
-    if (!css_sheet_parse_finish(e->run, &last)) {
-        lxb_css_memory_destroy(e->mem, true);
-        e->mem = NULL;
-        e->sst = NULL;
-    }
+    css_sheet_parse_finish(e->run, &last);
     e->run = NULL;
     e->unit_bytes[e->units++] = last;
     thread_work_end(&tw, THREAD_WORK_CSS_PARSE, e->len);
-    if (e->sst != NULL && e->sst->root != NULL && e->sst->root->type == LXB_CSS_RULE_LIST) {
+    if (e->sst->root != NULL && e->sst->root->type == LXB_CSS_RULE_LIST) {
         lxb_css_rule_t *r;
         uint32_t n;
 
@@ -1753,7 +1749,7 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
 /* THE PARSE OF `text` (`len` bytes, `digest` its emission's), stored in slot `si` or, inside a residency span
    when the slot does not hold these bytes parsed, in `scratch`, the caller's private entry, which it drops after
    the sheet: a residency span reads the table and writes nothing into it, so the parses a later build finds are
-   the no-pressure twin's. NULL when the text did not parse. The entry is BORROWED and valid until the slot is
+   the no-pressure twin's. The entry is BORROWED and valid until the slot is
    next replaced, which the author walk's non-re-entrance keeps from happening while a caller holds one. The
    running flow pays each unit as the table's banner says. With `rests`, each unit is first asked of the resting
    drive (layout_job_parse_take), and `*parked` answers NULL for a parse the drive stopped.
@@ -1837,7 +1833,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
         }
     }
     if (!residency && at != paid) flow_running_pay(FLOW_PAID_SHEET_UNITS, digest, len, at);
-    return e->sst != NULL ? e : NULL;
+    return e;
 }
 
 /* The match-result build below makes a sheet parse per slot of the parse table above, and replaces a slot when
@@ -1964,7 +1960,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
            copied, and a parked build keeps only indices. */
         p = cssd_sheet_parsed(sheet->si, view->text, sheet->len, sheet->digest, rests, &parked, &scratch);
         if (parked) goto out;
-        if (p != NULL && p->rules != NULL) {
+        if (p->rules != NULL) {
             /* The round trip is asserted per rule: each emitted rule parses back as exactly one rule at the
                same index, because the index names its cascade layer. The layer entry is NULL for exactly the
                non-style rules the emission writes (an `@namespace`), so the two answer each other. */
@@ -2421,7 +2417,7 @@ struct CssomRulesRun {
     lxb_css_stylesheet_t *sst;
     CssSheetParse        *parse;   /* the parse while it runs; NULL before its first step and after its end */
     bool                  parsed;  /* the parse has ended, and `v` holds the walk when it succeeded */
-    CssdEmitFrame        *v;       /* the lists being walked, v[0] the top level; NULL for a failed parse */
+    CssdEmitFrame        *v;       /* the lists being walked, v[0] the top level; NULL for a sheet with no rule list */
     size_t                n, cap;
     unsigned              reported;   /* top-level rules reported */
     CssdPendingBlock      pend;
@@ -2451,7 +2447,6 @@ uint64_t cssom_rules_parse_units_life(void) { return g_cssom_parse_units; }
 bool cssom_rules_run_parse_step(CssomRulesRun *run)
 {
     ThreadWorkSpan tw;
-    bool ok;
     const uint64_t units0 = thread_work_units_of(THREAD_WORK_CSS_PARSE);
 
     DCHECK(!run->parsed, "a stylesheet parse was stepped after it ended");
@@ -2464,12 +2459,12 @@ bool cssom_rules_run_parse_step(CssomRulesRun *run)
         g_cssom_parse_units += thread_work_units_of(THREAD_WORK_CSS_PARSE) - units0;
         return true;
     }
-    ok = css_sheet_parse_finish(run->parse, NULL);
+    css_sheet_parse_finish(run->parse, NULL);
     run->parse = NULL;
     run->parsed = true;
     thread_work_end(&tw, THREAD_WORK_CSS_PARSE, run->len);
     g_cssom_parse_units += thread_work_units_of(THREAD_WORK_CSS_PARSE) - units0;
-    if (ok && run->sst->root && run->sst->root->type == LXB_CSS_RULE_LIST) {
+    if (run->sst->root && run->sst->root->type == LXB_CSS_RULE_LIST) {
         run->cap = 8;
         run->v = lexbor_malloc(run->cap * sizeof *run->v);
         CHECK(run->v != NULL, "cssom: OOM walking a stylesheet's rules");
