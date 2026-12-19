@@ -300,7 +300,8 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     col_axis.rows = false;
     row_axis.explicit_tracks = explicit_rows;
     col_axis.explicit_tracks = explicit_columns;
-    for (c = box_tree_first_child(container); !as_if_empty && box_tree_child_exists(c);
+    /* An empty run's sequence is not read, as its styles were not asked (grid_track_question_run). */
+    for (c = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container); box_tree_child_exists(c);
          c = box_tree_next_sibling(container, c)) {
         lxb_dom_element_t *e = grid_item_of(container, c);
 

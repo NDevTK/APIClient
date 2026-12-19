@@ -357,7 +357,9 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->vertical = vertical;
     g->constraint = constraint;
     g->as_if_empty = as_if_empty;
-    g->cursor = box_tree_first_child(container);
+    /* css-contain-2 §3.1's empty box has no items, so its sequence is never read: under a resting drive nothing
+       asked its styles (grid_track_question_run). */
+    g->cursor = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container);
     g->items_done = as_if_empty;
     g->sized = false;
     g->items = 0;
