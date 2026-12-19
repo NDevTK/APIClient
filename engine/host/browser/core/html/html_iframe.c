@@ -516,10 +516,10 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, cha
  * resource too. So the navigate has happened by the time this runs, and calling it again would load the address
  * twice. Undoing the fold is what would make this function navigate.
  *
- * Lazy loading is not here. Step 1's and the `Otherwise` arm's will-lazy-load sub-steps need an intersection
- * observer driving them, which this engine does not have, so it takes the eager path — what a browser does for
- * `loading=eager` and for every frame in the viewport. Its absence is a frame that loads sooner than a browser's
- * would, never one that does not load. */
+ * Named residual. Not covered: step 1's and the `Otherwise` arm's will lazy load sub-steps, so a frame takes the
+ * eager path. Next diff builds: those sub-steps through core/html/lazy_load.h, whose observer an img already uses,
+ * with the navigate unfolded from navigable_create so it can be deferred. Absence shows as: an `<iframe
+ * loading=lazy>` outside the dilated viewport navigating on the unforced run. */
 void iframe_process_attributes(JSContext *ctx, JSValueConst wrap)
 {
     char *url = NULL;

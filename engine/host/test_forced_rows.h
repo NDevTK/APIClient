@@ -199,13 +199,18 @@
 /* …and the marker a fresh instance re-fires an earlier invocation's recipe under (SESS_REFIRE). */
 #define TF_REFIRE_FRESH "400000000000004"
 
-/* The (address, witness mark, provenance) triples the zone was shown, deduplicated: the egress signals a request
+/* The (address, witness mark, provenance, drive mark) the zone was shown, deduplicated: the egress signals a request
    carries are on its pending line and not in the result document, so a row about them reads this. */
-typedef struct { char *url, *pinned, *prov, *address; } TfSeenLine;
+typedef struct { char *url, *pinned, *prov, *driven, *address; } TfSeenLine;
 
 extern TfSeenLine *g_tf_seen;
 extern int g_tf_seen_n, g_tf_seen_cap;
 int tf_seen_line(const char *prefix, const char *pinned, const char *prov);
+/* Whether a line for `prefix` carried the drive mark `driven` (PENDING_DRIVEN_YES or _NO): undriven and unpinned
+   with an observed or derived provenance is the page's own act on its unforced run, which the egress default
+   sends. */
+int tf_seen_driven(const char *prefix, const char *driven);
+int tf_seen_unforced(const char *prefix);
 extern char **g_tf_content;
 extern int g_tf_content_n, g_tf_content_cap;
 int tf_seen_content(const char *address, const char *entry);

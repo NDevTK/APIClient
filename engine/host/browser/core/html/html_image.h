@@ -82,13 +82,6 @@
  * reached now, so the derivation is gone and what is left is an ordinary unbuilt cache — named as a residual at the
  * add step in the delivery, where the reader who builds it is standing. It costs a repeated REQUEST and never
  * a wrong answer, which is why it is a residual and not a crash.
- *   §4.8.4.3.5's LAZY BRANCH resumes immediately, and that is this agent's VIEWPORT rather than a step
- * skipped: §2.5.7's lazy load intersection observer runs the resumption steps for an element that is already
- * intersecting, and an agent that presents the whole document at once — no scrolling, so no part of a document
- * outside the viewport — has every connected element intersecting at the first observation. The deferral's
- * only observable is WHEN the request is made, which is a question about a scroll position this agent does not
- * have. The day a real layout gives it one, the branch is written at the step with the rectangle that decides
- * it.
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_HTML_IMAGE_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_HTML_IMAGE_H
@@ -175,6 +168,9 @@ void html_image_free(JSRuntime *rt);
    `ctx` is the element's node document's realm — every step of the algorithm resolves a URL against that
    document, reads its policy container and queues its tasks — never the realm that performed the write. */
 void html_image_update(JSContext *ctx, lxb_dom_element_t *el);
+/* An img's lazy load resumption steps (core/html/lazy_load.h): §4.8.4.3.5 from "fetch the image", with the
+   record its lazy branch stored. `el` is the img's wrapper. */
+void html_image_lazy_load_resume(JSContext *ctx, JSValueConst el, JSValueConst steps);
 
 /* §4.8.4.3.2's "The element's src, srcset, width, or sizes attributes are set, changed, or removed" and its
    `crossorigin`/`referrerpolicy` state changes, as one of §4.9's attribute change steps — the chokepoint every
@@ -185,7 +181,7 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el);
    source element that is a previous sibling has its srcset, sizes, media, type, width or height attributes
    set, changed, or removed" — which is a mutation on a DIFFERENT element that is relevant to THIS one, and is therefore asked
    here rather than at a second call site: core/dom's drain states one element and this file decides which img
-   elements it moved. */
+   elements it moved. A `loading` change to the Eager state runs the img's lazy load resumption steps. */
 void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
 
 /* §4.8.4.3.2's "The img or source HTML element insertion steps ... count the mutation as a relevant mutation",

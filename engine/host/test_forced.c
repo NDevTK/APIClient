@@ -1466,10 +1466,12 @@ static int tf_served_answers(const char *abs) {
 TfSeenLine *g_tf_seen;
 int g_tf_seen_n, g_tf_seen_cap;
 
-static void tf_seen_note(const char *url, const char *pinned, const char *prov, const char *address) {
+static void tf_seen_note(const char *url, const char *pinned, const char *prov, const char *driven,
+                         const char *address) {
     for (int i = 0; i < g_tf_seen_n; i++)
         if (!strcmp(g_tf_seen[i].url, url) && !strcmp(g_tf_seen[i].pinned, pinned) &&
-            !strcmp(g_tf_seen[i].prov, prov) && !strcmp(g_tf_seen[i].address, address))
+            !strcmp(g_tf_seen[i].prov, prov) && !strcmp(g_tf_seen[i].driven, driven) &&
+            !strcmp(g_tf_seen[i].address, address))
             return;
     if (g_tf_seen_n == g_tf_seen_cap) {
         g_tf_seen_cap = g_tf_seen_cap ? 2 * g_tf_seen_cap : 64;
@@ -1479,9 +1481,10 @@ static void tf_seen_note(const char *url, const char *pinned, const char *prov, 
     g_tf_seen[g_tf_seen_n].url = strdup(url);
     g_tf_seen[g_tf_seen_n].pinned = strdup(pinned);
     g_tf_seen[g_tf_seen_n].prov = strdup(prov);
+    g_tf_seen[g_tf_seen_n].driven = strdup(driven);
     g_tf_seen[g_tf_seen_n].address = strdup(address);
     CHECK(g_tf_seen[g_tf_seen_n].url && g_tf_seen[g_tf_seen_n].pinned && g_tf_seen[g_tf_seen_n].prov &&
-          g_tf_seen[g_tf_seen_n].address,
+          g_tf_seen[g_tf_seen_n].driven && g_tf_seen[g_tf_seen_n].address,
           "the fixture could not record a pending line it was shown");
     g_tf_seen_n++;
 }
@@ -2513,7 +2516,7 @@ static int fixture_provide(JSContext *ctx) {
         abs = ok ? url_serialize(&rec, /*exclude_fragment*/ false) : NULL;
         url_record_free(&rec);
         CHECK(abs, "the fixture could not serialize the URL it is answering");
-        tf_seen_note(abs, pinned, provenance, address);
+        tf_seen_note(abs, pinned, provenance, driven, address);
         tf_seen_request_note(abs, destination, mode);
         if (strcmp(headers_key, "-")) {
             char *content = engine_pending_request(ctx, &key);
@@ -2931,6 +2934,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ioask.h"
 #include "fixture/iothreshold.h"
 #include "fixture/nomodule.h"
+#include "fixture/lazyimg.h"
 #include "fixture/floatlogical.h"
 #include "fixture/floatkeywords.h"
 #include "fixture/floatbfc.h"
@@ -4063,6 +4067,7 @@ TF_DOCS[] = {
     { "ioask", HTML_IOASK },
     { "iothreshold", HTML_IOTHRESHOLD },
     { "nomodule", HTML_NOMODULE },
+    { "lazyimg", HTML_LAZYIMG },
     { "floatlogical", HTML_FLOATLOGICAL },
     { "floatkeywords", HTML_FLOATKEYWORDS },
     { "floatbfc", HTML_FLOATBFC },

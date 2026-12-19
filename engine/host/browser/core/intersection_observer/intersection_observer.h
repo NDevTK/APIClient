@@ -52,6 +52,17 @@ void intersection_observer_install_proto(JSContext *ctx);
 void intersection_observer_install(JSContext *ctx, JSValueConst global);
 void intersection_observer_free(JSRuntime *rt);
 
+/* §3.2.1's initialize a new IntersectionObserver for an observer the user agent creates rather than the page (HTML
+   §2.5.7's lazy load intersection observer, whose intention is the original constructor): the implicit root,
+   `root_margin` and `scroll_margin` as §2.2 parses them (the caller's own CSS text, which must parse), the one
+   threshold `threshold`, delay 0 and no visibility tracking. It joins the implicit root's document's list as a
+   page's does. Returns the observer, owned; `callback` is invoked as a page's is, from §3.2.5's task. */
+JSValue intersection_observer_new(JSContext *ctx, JSValueConst callback, const char *root_margin,
+                                  const char *scroll_margin, double threshold);
+/* §3.2.2 observe and §3.2.3 unobserve, the original operations, for `observer` and the Element `target`. */
+void intersection_observer_observe(JSContext *ctx, JSValueConst observer, JSValueConst target);
+void intersection_observer_unobserve(JSContext *ctx, JSValueConst observer, JSValueConst target);
+
 /* §3.4.2 "PENDING INITIAL IntersectionObserver TARGETS", for HTML §8.1.7.3 update-the-rendering STEP 4.
  *
  * §3.4.2 is explicit that step 4 — the "Unnecessary rendering" removal — must gain an additional requirement

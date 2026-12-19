@@ -34,7 +34,8 @@
 #include "core/frame/policy_container.h"
 #include "core/html/html_image.h"
 #include "core/html/image_source_set.h"
-#include "core/html/lazy_loading_attribute.h"   /* §4.8.4.3.5's delay load event */   /* §4.8.4.3.7-.12: what source this element selects, and from what */
+#include "core/html/lazy_load.h"                /* §4.8.4.3.5's lazy branch and the attribute change steps */
+#include "core/html/lazy_loading_attribute.h"   /* the attribute change steps' Eager state */
 #include "core/html/referrer_policy_attribute.h" /* HTML §2.5.5: the element's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* §4.8.4.3.5 creates a POTENTIAL-CORS request, whose
                                                     credentials mode is HTML §2.5.1's over this attribute */
@@ -859,6 +860,68 @@ static const JSTrampStepDef img_deliver_def = {
 
 /* ---- §4.8.4.3.5 "Updating the image data" ----------------------------------------------------------------- */
 
+/* §4.8.4.3.5 from the step labeled "fetch the image": the image request is the current one (or the pending one when
+   `as_pending`) of generation `started`, the request's fields are the ones the algorithm created it with, and
+   `delay_load_event` is the algorithm's own. Takes `abs`. */
+static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int32_t started, bool as_pending,
+                                const char *initiator, int cors, const char *referrer_policy,
+                                bool delay_load_event);
+
+/* The lazy load resumption steps record of an img (core/html/lazy_load.h): img_fetch_the_image's inputs but the
+   delay, which is false for every deferred fetch. Owned. */
+static JSValue img_resumption_steps(JSContext *ctx, const char *abs, int32_t started, bool as_pending,
+                                    const char *initiator, int cors, const char *referrer_policy)
+{
+    JSValue r = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(r), "§4.8.4.3.5: OOM recording an image's lazy load resumption steps");
+    JS_DefinePropertyValueUint32(ctx, r, 0, JS_NewInt32(ctx, LAZY_LOAD_RESUME_IMG), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 1, JS_NewString(ctx, abs), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 2, JS_NewInt32(ctx, started), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 3, JS_NewBool(ctx, as_pending), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 4, initiator ? JS_NewString(ctx, initiator) : JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 5, JS_NewInt32(ctx, cors), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, r, 6, JS_NewString(ctx, referrer_policy), JS_PROP_C_W_E);
+    return r;
+}
+
+void html_image_lazy_load_resume(JSContext *ctx, JSValueConst el, JSValueConst steps)
+{
+    JSValue v;
+    const char *u, *rp;
+    char *abs;
+    int32_t started = 0, cors = 0;
+    bool as_pending, imageset;
+
+    DCHECK(img_is(el) && JS_IsArray(steps), "an img's lazy load resumption steps were run for something that is not "
+                                            "an img, or without the record img_resumption_steps builds");
+    v = JS_GetPropertyUint32(ctx, steps, 1);
+    u = JS_ToCString(ctx, v);
+    JS_FreeValue(ctx, v);
+    CHECK(u != NULL, "§4.8.4.3.5: OOM reading a deferred image request's address");
+    abs = strdup(u);
+    JS_FreeCString(ctx, u);
+    CHECK(abs != NULL, "§4.8.4.3.5: OOM copying a deferred image request's address");
+    v = JS_GetPropertyUint32(ctx, steps, 2);
+    JS_ToInt32(ctx, &started, v);
+    JS_FreeValue(ctx, v);
+    v = JS_GetPropertyUint32(ctx, steps, 3);
+    as_pending = JS_ToBool(ctx, v) > 0;
+    JS_FreeValue(ctx, v);
+    v = JS_GetPropertyUint32(ctx, steps, 4);
+    imageset = JS_IsString(v);
+    JS_FreeValue(ctx, v);
+    v = JS_GetPropertyUint32(ctx, steps, 5);
+    JS_ToInt32(ctx, &cors, v);
+    JS_FreeValue(ctx, v);
+    v = JS_GetPropertyUint32(ctx, steps, 6);
+    rp = JS_ToCString(ctx, v);
+    JS_FreeValue(ctx, v);
+    CHECK(rp != NULL, "§4.8.4.3.5: OOM reading a deferred image request's referrer policy");
+    img_fetch_the_image(ctx, el, abs, started, as_pending, imageset ? "imageset" : NULL, cors, rp, false);
+    JS_FreeCString(ctx, rp);
+}
+
 /* THE REST OF THE ALGORITHM, WHICH THE STANDARD PUTS IN A MICROTASK — "Queue a microtask to perform the rest
  * of this algorithm, allowing the task that invoked this algorithm to continue", followed immediately by "If
  * another instance of this algorithm for this img element was started after this instance (even if it aborted
@@ -879,15 +942,14 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     const char *selected;
     size_t selected_n = 0;
     char *abs = NULL;
-    CspRequestMetadata csp_meta;
     /* §4.8.4.3.5's INITIATOR, whose first consumer finally exists — core/fetch/fetch.h carried a note
        saying this field was absent "for want of a consumer", and Mixed Content §4.1's step 1.5 is that
        consumer. `imageset` is NOT upgraded, so an `<img srcset>` whose address is http on an https page is
        refused by step 7 where a plain `<img src>` is upgraded and loaded; the two differ, and stating this
        is the whole of what makes them differ correctly. */
-    const char *initiator;
+    const char *initiator, *referrer_policy;
     bool as_pending;
-    int i;
+    int i, cors;
 
     st = img_state(ctx, elv);
 
@@ -1031,22 +1093,32 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
         JS_FreeValue(ctx, uv);
     }
 
-    /* §4.8.4.3.5's LAZY BRANCH — "If the will lazy load element steps given the img return true: Set the img's
-       lazy load resumption steps to the rest of this algorithm starting with the step labeled fetch the image.
-       START INTERSECTION-OBSERVING A LAZY LOADING ELEMENT for the img element. Return." — reaches the fetch
-       below immediately in this user agent, and that is this agent's VIEWPORT, not a step skipped.
-       §2.5.7 "Lazy loading attributes"'s will lazy load element steps return true for `<img loading=lazy>` in a
-       document whose scripting is enabled (where it is disabled they return false and the fetch is eager, the
-       same immediate request), and its lazy load intersection observer is what runs the resumption steps: an element is
-       observed against the viewport plus a root margin, and one that is already intersecting resumes at the
-       first observation. THIS AGENT PRESENTS THE WHOLE DOCUMENT AT ONCE — it has no scrolling, so there is no
-       part of a document outside the viewport for an element to be below — which makes every connected lazy
-       element intersecting at that first observation and the resumption immediate. That is the same kind of
-       answer §Headless-is-not-valueless gives `matchMedia`'s default viewport and `getComputedStyle`'s
-       UA-default layering: a modelled device rather than an absent one, and the deferral's only observable —
-       WHEN the request is made — is a question about a scroll position this agent does not have.
-       WHAT WOULD CHANGE THIS is a real layout with a scrolled viewport, at which point the branch is written
-       here with the observer that decides it, and its argument is a rectangle rather than an attribute. */
+    /* The request's fields §4.8.4.3.5 sets as it creates it, ahead of the lazy branch, so a deferred fetch carries
+       the element's state of that moment: the initiator, the crossorigin state and the referrer policy. */
+    initiator = img_uses_srcset_or_picture(el) ? "imageset" : NULL;
+    cors = cors_settings_attribute_state(el);
+    referrer_policy = referrer_policy_attribute_keyword(el);
+    JS_FreeValue(ctx, st);
+    /* "If the will lazy load element steps given the img return true: Set the img's lazy load resumption steps to
+       the rest of this algorithm starting with the step labeled fetch the image. Start intersection-observing a
+       lazy loading element for element. Return." Otherwise delay load event ("true if the img's lazy loading
+       attribute is in the Eager state, or if scripting is disabled for the img") is true. */
+    if (lazy_load_will_lazy_load(el)) {
+        lazy_load_defer(ctx, elv, img_resumption_steps(ctx, abs, started, as_pending, initiator, cors,
+                                                       referrer_policy));
+        free(abs);
+        return;
+    }
+    img_fetch_the_image(ctx, elv, abs, started, as_pending, initiator, cors, referrer_policy, true);
+}
+
+static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int32_t started, bool as_pending,
+                                const char *initiator, int cors, const char *referrer_policy,
+                                bool delay_load_event)
+{
+    lxb_dom_element_t *el = element_of_value(elv);
+    JSValue st = img_state(ctx, elv);
+    CspRequestMetadata csp_meta;
 
     /* "Let request be the result of creating a potential-CORS request given urlString, `image`, and the current
        state of the element's crossorigin content attribute" … "Fetch request."
@@ -1073,7 +1145,6 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
        of §4.1 step 7, and core/fetch/fetch.h's fetch_main_blocked is the one component they collapsed into.
        What this site still states is what only it knows — the destination §4.8.4.3.5 creates the request with,
        and the metadata that algorithm sets. */
-    initiator = img_uses_srcset_or_picture(el) ? "imageset" : NULL;
     csp_meta = csp_request_metadata_unstated();
     /* FETCH §4.1 "Main fetch" STEP 6, WHICH RUNS BEFORE STEP 7 BECAUSE THAT IS THE ORDER THE TWO STEPS ARE
        IN. `image` is one of the three destinations Mixed Content §4.1 upgrades, so this is one of the few
@@ -1092,7 +1163,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
        of that third operand exactly as it answers the destination out of the second — so this states the mode
        the algorithm names rather than a default, which §4.1 step 7's Integrity Policy disjunct reads. */
     if (fetch_main_blocked(ctx, abs, /*destination*/ "image", csp_meta,
-                           cors_potential_request_mode(cors_settings_attribute_state(el)))) {
+                           cors_potential_request_mode(cors))) {
         /* A blocked request is a NETWORK ERROR, which is "no data could be obtained" — §4.8.4.3's own gloss on
            the broken state — so it takes the same arm the delivery does, without ever owing the host a reply. */
         /* §4.8.4.3.5's last arm for a network error: "set image request's state to broken, abort the image
@@ -1158,14 +1229,14 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            a fabricated fact about every image this engine fetches, and the trusted zone would have decided
            the credential question from it. The attribute is READ rather than assumed for the same reason
            §4.8.4.3.5 lists `crossorigin` among the attributes whose change re-runs this algorithm. */
-        req.credentials = cors_potential_request_credentials(cors_settings_attribute_state(el));
+        req.credentials = cors_potential_request_credentials(cors);
         /* …AND §2.5.1's MODE, its third output, from the same state — see cors_settings_attribute.h for why
            the two are separate entries rather than one call answering both. */
-        req.mode = cors_potential_request_mode(cors_settings_attribute_state(el));
+        req.mode = cors_potential_request_mode(cors);
         /* Fetch §2.2.5's "client", and HTML §4.8.4.3.5's "Set request's referrer policy to the current state of
            element's referrerpolicy attribute". */
         req.referrer = "client";
-        req.referrer_policy = referrer_policy_attribute_keyword(el);
+        req.referrer_policy = referrer_policy;
         /* resolved from a source string; an undecided source records its shape and parks nothing */
         req.address = FETCH_ADDRESS_CONCRETE;
         req.headers = NULL;
@@ -1189,10 +1260,9 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            FLOW_PENDING_RESOURCE. Everything `fetch_owe` ran before the provider, `pending_park_request` runs
            at the consumer; the destination ENUMERATION is asserted at the new entry. */
         engine_pending_resource_url(ctx, deliver, &req);
-        /* "Let delay load event be true if the img's lazy loading attribute is in the Eager state, or if
-           scripting is disabled for the img": every document whose images this agent fetches runs script.
-           The request's slot was named above with no delay, and its fetch now holds one until it ends. */
-        if (!lazy_loading_attribute_is_lazy(el)) {
+        /* "If delay load event is true": the request's slot was named with no delay, and its fetch now holds one
+           until it ends. */
+        if (delay_load_event) {
             const char *dk = as_pending ? "pendingDelay" : "currentDelay";
             JSValue held = JS_GetPropertyStr(ctx, st, dk);
 
@@ -1464,6 +1534,19 @@ void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *
         return;
     }
     if (!img_is_node(n)) return;
+    /* The img HTML element attribute change steps' last: "If localName is not loading, or oldValue and value are
+       in the same lazy loading attribute state, or value is not in the Eager state, then return", then the
+       resumption steps run. While an img holds resumption steps its attribute has been Lazy since they were set
+       (a change to Eager clears them here), so an Eager value now is a change of state. */
+    if (!strcmp(local, "loading")) {
+        if (!lazy_loading_attribute_is_lazy(el)) {
+            JSValue w = element_wrap(ctx, el);
+
+            lazy_load_resume(ctx, w);
+            JS_FreeValue(ctx, w);
+        }
+        return;
+    }
     /* "The element's src, srcset, width, or sizes attributes are set, changed, or removed", plus "The element's
        crossorigin attribute's state is changed" and "The element's referrerpolicy attribute's state is
        changed". `width` is in the list because it feeds the auto-sizes machinery §4.8.4.3.9 reads, and it

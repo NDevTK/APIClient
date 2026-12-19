@@ -57,4 +57,9 @@ JSValue intersection_observer_entry_new(JSContext *ctx, JSValue time, JSValue ro
                                         JSValue intersection, JSValue is_intersecting, JSValue is_visible,
                                         JSValue ratio, JSValueConst target);
 
+/* §2.3's `isIntersecting` and `target` of an entry §3.2.6 queued, read as the original getters read them, for a
+   callback the user agent runs (HTML §2.5.7's lazy load intersection observer). The target is owned. */
+bool intersection_observer_entry_is_intersecting(JSContext *ctx, JSValueConst entry);
+JSValue intersection_observer_entry_target(JSContext *ctx, JSValueConst entry);
+
 #endif

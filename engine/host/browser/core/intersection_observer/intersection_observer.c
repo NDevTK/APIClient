@@ -1603,28 +1603,21 @@ static JSValue js_io_get(JSContext *ctx, JSValueConst this_val, int magic)
         previousThresholdIndex set to -1, previousIsIntersecting false and previousIsVisible false.
      3. Append it to target's [[RegisteredIntersectionObservers]] slot.
      4. Add target to observer's [[ObservationTargets]] slot. */
-static JSValue js_io_observe(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+static void io_observe(JSContext *ctx, JSValueConst this_val, JSValueConst state, JSValueConst target)
 {
-    JSValue state = io_state(ctx, this_val), targets, list, rec;
+    JSValue targets, list, rec;
     uint32_t n, i;
 
-    (void)argc; (void)magic;
-    if (JS_IsException(state)) return JS_EXCEPTION;
-    DCHECK(argc >= 1 && element_is(argv[0]),
-           "observe reached its body without the Element its declaration requires — `observe(Element target)` "
-           "is a REQUIRED interface-typed argument, so the declared type is what makes everything else a "
-           "TypeError before step 1");
     targets = JS_GetPropertyUint32(ctx, state, IO_S_TARGETS);
     n = io_len(ctx, targets);
     for (i = 0; i < n; i++) {                                             /* step 1 */
         JSValue t = JS_GetPropertyUint32(ctx, targets, i);
-        bool same = JS_VALUE_GET_PTR(t) == JS_VALUE_GET_PTR(argv[0]);
+        bool same = JS_VALUE_GET_PTR(t) == JS_VALUE_GET_PTR(target);
 
         JS_FreeValue(ctx, t);
         if (same) {
             JS_FreeValue(ctx, targets);
-            JS_FreeValue(ctx, state);
-            return JS_UNDEFINED;
+            return;
         }
     }
     rec = JS_NewArray(ctx);                                               /* step 2 */
@@ -1639,28 +1632,36 @@ static JSValue js_io_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
        has — which is what makes an un-delayed observer report on the very first frame. */
     JS_DefinePropertyValueUint32(ctx, rec, IOR_LAST_UPDATE, JS_NewFloat64(ctx, 0.0), JS_PROP_C_W_E);
     JS_DefinePropertyValueUint32(ctx, rec, IOR_PREV_VISIBLE, JS_FALSE, JS_PROP_C_W_E);
-    list = io_reg_list(ctx, argv[0], 1);
+    list = io_reg_list(ctx, target, 1);
     io_push(ctx, list, rec);                                              /* step 3 */
     JS_FreeValue(ctx, list);
-    io_push(ctx, targets, JS_DupValue(ctx, argv[0]));                     /* step 4 */
+    io_push(ctx, targets, JS_DupValue(ctx, target));                      /* step 4 */
     JS_FreeValue(ctx, targets);
+}
+
+static JSValue js_io_observe(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    JSValue state = io_state(ctx, this_val);
+
+    (void)argc; (void)magic;
+    if (JS_IsException(state)) return JS_EXCEPTION;
+    DCHECK(argc >= 1 && element_is(argv[0]),
+           "observe reached its body without the Element its declaration requires — `observe(Element target)` "
+           "is a REQUIRED interface-typed argument, so the declared type is what makes everything else a "
+           "TypeError before step 1");
+    io_observe(ctx, this_val, state, argv[0]);
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
 }
 
 /* §3.2.3 "UNOBSERVE A TARGET Element" — remove the registration record whose observer is this from target's
    list, if present, and remove target from this's [[ObservationTargets]], if present. */
-static JSValue js_io_unobserve(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+static void io_unobserve(JSContext *ctx, JSValueConst this_val, JSValueConst state, JSValueConst target)
 {
-    JSValue state = io_state(ctx, this_val), targets, list;
+    JSValue targets, list;
     uint32_t n, i, out = 0;
 
-    (void)argc; (void)magic;
-    if (JS_IsException(state)) return JS_EXCEPTION;
-    DCHECK(argc >= 1 && element_is(argv[0]),
-           "unobserve reached its body without the Element its declaration requires — `unobserve(Element "
-           "target)` is a REQUIRED interface-typed argument");
-    list = io_reg_list(ctx, argv[0], 0);
+    list = io_reg_list(ctx, target, 0);
     if (JS_IsObject(list)) {
         n = io_len(ctx, list);
         for (i = 0; i < n; i++) {
@@ -1680,13 +1681,47 @@ static JSValue js_io_unobserve(JSContext *ctx, JSValueConst this_val, int argc, 
     for (i = 0, out = 0; i < n; i++) {
         JSValue t = JS_GetPropertyUint32(ctx, targets, i);
 
-        if (JS_VALUE_GET_PTR(t) == JS_VALUE_GET_PTR(argv[0])) { JS_FreeValue(ctx, t); continue; }
+        if (JS_VALUE_GET_PTR(t) == JS_VALUE_GET_PTR(target)) { JS_FreeValue(ctx, t); continue; }
         JS_DefinePropertyValueUint32(ctx, targets, out++, t, JS_PROP_C_W_E);
     }
     if (out != n) io_set_len(ctx, targets, out);
     JS_FreeValue(ctx, targets);
+}
+
+static JSValue js_io_unobserve(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    JSValue state = io_state(ctx, this_val);
+
+    (void)argc; (void)magic;
+    if (JS_IsException(state)) return JS_EXCEPTION;
+    DCHECK(argc >= 1 && element_is(argv[0]),
+           "unobserve reached its body without the Element its declaration requires — `unobserve(Element "
+           "target)` is a REQUIRED interface-typed argument");
+    io_unobserve(ctx, this_val, state, argv[0]);
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
+}
+
+void intersection_observer_observe(JSContext *ctx, JSValueConst observer, JSValueConst target)
+{
+    JSValue state = io_state(ctx, observer);
+
+    DCHECK(!JS_IsException(state) && element_is(target),
+           "the user agent's observe was handed something that is not an IntersectionObserver, or a target "
+           "that is not an Element");
+    io_observe(ctx, observer, state, target);
+    JS_FreeValue(ctx, state);
+}
+
+void intersection_observer_unobserve(JSContext *ctx, JSValueConst observer, JSValueConst target)
+{
+    JSValue state = io_state(ctx, observer);
+
+    DCHECK(!JS_IsException(state) && element_is(target),
+           "the user agent's unobserve was handed something that is not an IntersectionObserver, or a target "
+           "that is not an Element");
+    io_unobserve(ctx, observer, state, target);
+    JS_FreeValue(ctx, state);
 }
 
 /* §2.2's `disconnect()` — for each target in [[ObservationTargets]]: remove the registration record whose
@@ -2131,6 +2166,61 @@ static const IdlStepDecl js_io_ctor_decl = {
     js_io_ctor_step, sizeof(JSIoCtorState), js_io_ctor_visit, NULL,
     "INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver", IO_CTOR_STEPS
 };
+
+/* One margin the user agent states, parsed into the 8-number Array §3.2.1 steps 3 and 4 build. */
+static JSValue io_margin_of(JSContext *ctx, const char *text)
+{
+    double parsed[IO_MARGIN_LEN];
+    JSValue arr;
+    uint32_t i;
+
+    CHECK(io_parse_margin(text, strlen(text), parsed), "a margin the user agent states does not parse");
+    arr = JS_NewArray(ctx);
+    CHECK(!JS_IsException(arr), "a parsed margin could not be allocated");
+    for (i = 0; i < IO_MARGIN_LEN; i++)
+        JS_DefinePropertyValueUint32(ctx, arr, i, JS_NewFloat64(ctx, parsed[i]), JS_PROP_C_W_E);
+    return arr;
+}
+
+JSValue intersection_observer_new(JSContext *ctx, JSValueConst callback, const char *root_margin,
+                                  const char *scroll_margin, double threshold)
+{
+    JSValue proto, obj, state, thresholds, list;
+    JSContext *rootctx;
+
+    DCHECK(JS_IsFunction(ctx, callback) && threshold >= 0.0 && threshold <= 1.0,
+           "the user agent constructed an IntersectionObserver with no callable callback or with a threshold "
+           "§3.2.1 step 6 refuses");
+    proto = JS_GetClassProto(ctx, g_class);
+    DCHECK(!JS_IsNull(proto), "an IntersectionObserver was constructed in a realm that never ran its install");
+    obj = JS_NewObjectProtoClass(ctx, proto, g_class);                    /* step 1 */
+    JS_FreeValue(ctx, proto);
+    CHECK(!JS_IsException(obj), "an IntersectionObserver could not be allocated");
+    thresholds = JS_NewArray(ctx);                                        /* steps 5 to 8 */
+    CHECK(!JS_IsException(thresholds), "an IntersectionObserver's thresholds list could not be allocated");
+    JS_DefinePropertyValueUint32(ctx, thresholds, 0, JS_NewFloat64(ctx, threshold), JS_PROP_C_W_E);
+    CHECK(idl_freeze_array(ctx, thresholds) == 0, "an IntersectionObserver's thresholds FrozenArray could not be "
+                                                  "frozen");
+    state = JS_NewArray(ctx);
+    CHECK(!JS_IsException(state), "an IntersectionObserver's state could not be allocated");
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_CALLBACK, JS_DupValue(ctx, callback), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_TARGETS, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ENTRIES, JS_NewArray(ctx), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ROOT, JS_NULL, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_ROOT_MARGIN, io_margin_of(ctx, root_margin), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_SCROLL_MARGIN, io_margin_of(ctx, scroll_margin), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_THRESHOLDS, thresholds, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_DELAY, JS_NewInt32(ctx, 0), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_TRACK_VISIBILITY, JS_FALSE, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, state, IO_S_WINDOW, JS_DupValue(ctx, document_window_proxy(ctx)), JS_PROP_C_W_E);
+    JS_DefinePropertyValue(ctx, obj, g_atom_state, state, 0);
+    /* The implicit root's document's list, as js_io_ctor_step registers a null-root observer. */
+    rootctx = io_root_document_realm(ctx, JS_NULL);
+    list = io_doc_list(rootctx);
+    io_push(rootctx, list, JS_DupValue(ctx, obj));
+    JS_FreeValue(rootctx, list);
+    return obj;
+}
 
 /* §2.4's `(Element or Document)?` — the union's NARROWING, beside the class the brand is stated with. Both arms
    are Nodes to this engine's class system, so the class refuses everything that is not a node and this refuses

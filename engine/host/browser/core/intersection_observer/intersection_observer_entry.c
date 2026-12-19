@@ -68,6 +68,31 @@ static JSValue js_ioe_get(JSContext *ctx, JSValueConst this_val, int magic)
     return v;
 }
 
+bool intersection_observer_entry_is_intersecting(JSContext *ctx, JSValueConst entry)
+{
+    JSValue state = ioe_state(ctx, entry), v;
+    bool b;
+
+    DCHECK(!JS_IsException(state), "an entry the user agent reads is not an IntersectionObserverEntry");
+    v = JS_GetPropertyUint32(ctx, state, IOE_IS_INTERSECTING);
+    JS_FreeValue(ctx, state);
+    DCHECK(JS_IsBool(v), "a queued IntersectionObserverEntry's isIntersecting is not a Boolean — §3.2.10 step "
+                         "2.2.18 passes the one it computed");
+    b = JS_ToBool(ctx, v) > 0;
+    JS_FreeValue(ctx, v);
+    return b;
+}
+
+JSValue intersection_observer_entry_target(JSContext *ctx, JSValueConst entry)
+{
+    JSValue state = ioe_state(ctx, entry), v;
+
+    DCHECK(!JS_IsException(state), "an entry the user agent reads is not an IntersectionObserverEntry");
+    v = JS_GetPropertyUint32(ctx, state, IOE_TARGET);
+    JS_FreeValue(ctx, state);
+    return v;
+}
+
 JSValue intersection_observer_entry_new(JSContext *ctx, JSValue time, JSValue root_bounds, JSValue bounding,
                                         JSValue intersection, JSValue is_intersecting, JSValue is_visible,
                                         JSValue ratio, JSValueConst target)

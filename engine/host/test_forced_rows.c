@@ -42,6 +42,20 @@ int tf_seen_line(const char *prefix, const char *pinned, const char *prov) {
 
 
 
+int tf_seen_driven(const char *prefix, const char *driven) {
+    for (int i = 0; i < g_tf_seen_n; i++)
+        if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && !strcmp(g_tf_seen[i].driven, driven)) return 1;
+    return 0;
+}
+
+int tf_seen_unforced(const char *prefix) {
+    for (int i = 0; i < g_tf_seen_n; i++)
+        if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && !strcmp(g_tf_seen[i].driven, PENDING_DRIVEN_NO) &&
+            !strcmp(g_tf_seen[i].pinned, PENDING_PINNED_NO) && strcmp(g_tf_seen[i].prov, PENDING_PROVENANCE_FORCED))
+            return 1;
+    return 0;
+}
+
 /* Whether some request content the zone was shown holds both `address` and `entry`. */
 int tf_seen_content(const char *address, const char *entry) {
     for (int i = 0; i < g_tf_content_n; i++)
