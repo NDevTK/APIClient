@@ -18,6 +18,7 @@ static void probes_restwalks(const char *js, Probe *tab, int *n) {
         { "n1", "6x3@0_82", "Chrome: a nested flex container's item does not follow an unrendered sequence" },
         { "A", "20x4@0_85", "Chrome: a box whose scrollWidth was read during parsing is not at its place" },
         { "sw", "30", "Chrome: a parse-time scrollWidth does not fold a descendant's generated boxes" },
+        { "gr", "0x0@0_89", "Chrome: a parse-time rect of a size-contained grid float is not as if empty" },
     };
     const char *rw_why = NULL; int rw_tt = !!strstr(js, "\"/api/restwalks\"");
     unsigned i;
