@@ -133,11 +133,9 @@ void line_box_record_shed(LineBoxRecord *r);
        line box in the cell"; reading the last there makes a row too short when a taller cell's first line
        sits above its last.
    Both baselines are distances only when `*any_line_box` is true. */
-/* Named residual. Not covered: `line_box_inline_fragments` reduces the same fill but derives its width from
-   `style`, so a box on a line of a context whose containing rectangle is not `style`'s content box would have
-   its fragments filled at another width than its height. Next: the same argument on that entry, threaded to the
-   same `lb_fill`, as `line_box_glyphs` takes it. How its absence would show: a box's client rects taken over one
-   set of line breaks and its height over another. */
+/* `line_box_glyphs` takes the same width argument; `line_box_inline_fragments` finds its context itself and
+   fills it at that context's own width, stated for CSS 2.1 §17.2.1's anonymous cell, whose rectangle is not
+   `style`'s content box. */
 CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                               bool *any_line_box, CssPx *first_baseline, CssPx *last_baseline);
 
