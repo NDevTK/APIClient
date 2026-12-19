@@ -126,6 +126,17 @@ How a constraint is evaluated:
 - sct_not_after is evaluated against the SCTs' timestamps.
 - So the same anchor answers as Chrome 155 does.
 
+### The CRLSet, beside the Root Store
+The Root Store is a build constant: the tables above, generated at the followed tag and checked in. The CRLSet is not at the tag; it is component data. Fetched at 155.0.8059.84:
+- Chrome compiles in only CRLSet::BuiltinCRLSet (net/cert/crl_set.cc): sequence 0, holding the SPKI block lists of net/cert/cert_verify_proc_blocklist.inc, which every parsed set also carries. CertVerifyProc's ImplParams start with it (cert_verify_proc.cc).
+- The component updater installs the current set later (chrome/browser/component_updater/crl_set_component_installer.cc): a CRX whose signing key hashes to kCrlSetPublicKeySHA256, the component id hfnkpimlhhgieaddgfemjhofmfblmnib (derived from that hash; computed). Its `crl-set` file goes to CertVerifierServiceFactoryImpl::UpdateCRLSet, which parses it and keeps it only when its sequence is higher than the current one (OnCRLSetParsed, services/cert_verifier/cert_verifier_service_factory.cc).
+
+Here:
+- **Where it comes from.** The person installs a set: fetched as the component updater fetches it, its CRX3 signature checked against kCrlSetPublicKeySHA256 as ComponentInstaller checks it, and its `crl-set` file stored by content digest with its sequence. An engine run never fetches one: the unconfigured egress default sends only the seed's own loads, and a component update is not a page's act.
+- **How it is updated.** Installing again stores a newer set; a downgrade is refused by sequence, as OnCRLSetParsed refuses it.
+- **What a verification is given.** The zone gives a session the newest installed set, and BuiltinCRLSet until one is installed, as Chrome holds it until its component arrives. Each flow records the digest it verified with (section 4), so a replayed flow verifies with the same set.
+- The network process parses the file (CRLSet::Parse, with base::JSONReader for its header), as the bytes are a parser's input wherever they came from.
+
 ## 3. Fork rustls-webpki or port BoringSSL pki/: port pki/
 
 Design §3 proposed a rustls-webpki fork. The evidence goes the other way:
@@ -184,7 +195,7 @@ Each step is a residual at the verifier's entry until built. The entry DFAILs (d
 
 ### Zone state, carried on the Send and part of the flow's recipe
 - **The verification time.** It is an environment value, recorded by API and call like the clock, so a replayed flow verifies at the time it first did.
-- **The CRLSet** (Chrome's component-updated CRLSet). It is versioned by its sequence number. The zone holds the version a flow saw. The process gets the bytes by content digest, stored once.
+- **The CRLSet** (Chrome's component-updated CRLSet; where it comes from is in section 2). It is versioned by its sequence number. The zone holds the version a flow saw. The process gets the bytes by content digest, stored once.
 - **The CT log list and its log_list_date**: zone state the product ships, a build constant as the Chrome Root Store is. IsLogDataTimely compares the date with the recorded verification time.
   - Where it comes from (fetched): components/certificate_transparency/data/log_list.json at the tag, version 91.11, log_list_timestamp 2026-09-20T13:35:40Z. engine/ct_known_logs_list.mjs fetches its directory pinned by tree id and writes components/certificate_transparency/data/log_list_inc.rs, as Chrome's build runs tools/make_ct_known_logs_list.py into log_list-inc.cc. The zone reads the shipped table and its timestamp.
   - How it is updated: by regenerating the table from a fetched log_list.json, checked with `--check`.
