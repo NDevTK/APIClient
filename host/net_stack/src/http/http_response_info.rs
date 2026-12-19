@@ -22,4 +22,6 @@ pub struct HttpResponseInfo {
     /// response_time, kept when a revalidation updates response_time.
     pub original_response_time: Time,
     pub headers: Option<HttpResponseHeaders>,
+    /// Whether the response came over HTTP/2.
+    pub was_fetched_via_spdy: bool,
 }

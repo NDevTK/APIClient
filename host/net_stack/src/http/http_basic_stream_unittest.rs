@@ -10,6 +10,7 @@ use super::http_request_headers::HttpRequestHeaders;
 use super::http_request_info::HttpRequestInfo;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::net_errors::*;
+use crate::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use crate::base::time::{Clock, Time, TimeTicks};
 use crate::socket::socket_test_util::*;
 use crate::socket::stream_socket::StreamSocket;
@@ -34,6 +35,7 @@ fn request(spec: &str, method: &str) -> HttpRequestInfo {
         url: url::Url::parse(spec).unwrap(),
         method: method.as_bytes().to_vec(),
         upload_data_stream: None,
+        priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
     }
 }
 

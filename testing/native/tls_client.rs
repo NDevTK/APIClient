@@ -22,6 +22,7 @@ use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
+use apiclient_net_stack::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
@@ -354,6 +355,7 @@ fn connect(
             url: url::Url::parse(&format!("https://{host}/")).expect("a URL for the host"),
             method: b"GET".to_vec(),
             upload_data_stream: None,
+            priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
         });
         assert_eq!(stream.initialize_stream(false, Box::new(SystemClock)), OK);
         let mut headers = HttpRequestHeaders::new();

@@ -18,4 +18,8 @@ pub struct HttpRequestInfo {
     pub method: Vec<u8>,
     /// The request body, initialized before the stream sends it.
     pub upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
+    /// Whether the response may be processed alongside others of its priority (RFC 9218 §4.2 Incremental), which
+    /// an HTTP/2 or HTTP/3 request's Priority field states. Chrome's default is
+    /// request_priority::DEFAULT_PRIORITY_INCREMENTAL.
+    pub priority_incremental: bool,
 }

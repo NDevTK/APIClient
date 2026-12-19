@@ -16,4 +16,6 @@ pub mod http_version;
 #[cfg(test)]
 mod http_basic_stream_unittest;
 #[cfg(test)]
+pub(crate) mod http_response_headers_test_util;
+#[cfg(test)]
 mod http_stream_parser_unittest;
