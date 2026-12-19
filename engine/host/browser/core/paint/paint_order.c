@@ -192,12 +192,17 @@ typedef enum {
    block container. A table box has none (CSS 2.1 §9.2.1 "Block-level elements and block boxes": "Except for
    table boxes ... a block-level box is also a block container box"), nor has a row, row group or column; a cell
    does ("non-replaced table cells are block containers but not block-level boxes"), and is offered in the
-   table's place in tree order, as Chrome paints a cell's text. */
+   table's place in tree order, as Chrome paints a cell's text. A table, row group or row in whose sequence CSS
+   2.1 §17.2.1's second stage generates anonymous cells is offered for theirs, at its own place.
+   Named residual. Not covered: tree order between such a box's anonymous cells and its element cells, which
+   are offered after it. Next: an offer naming one anonymous cell, at its place among its siblings. How its
+   absence would show: an anonymous cell's text overflowing onto an element cell before it painted under that
+   cell's text, where tree order paints it over. */
 static bool po_offers_content(lxb_dom_element_t *el)
 {
     TableBoxKind k = table_box_kind(css_computed_display(el));
 
-    if (table_box_kind_generates_table_box(k)) return false;
+    if (table_box_kind_is_tabular_container(k)) return table_box_holds_anonymous_cell(el);
     return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
 }
 

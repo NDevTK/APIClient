@@ -329,6 +329,28 @@ static void tb_visit_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink 
     if (gsink != NULL) tb_group_push(gsink, group, first, sink->n - first);
 }
 
+bool table_box_holds_anonymous_cell(lxb_dom_element_t *part)
+{
+    TableBoxKind pk = table_box_kind(css_computed_display(part));
+    TbChild *v = NULL;
+    size_t n, i;
+    bool holds = false;
+    char pbuf[160];
+
+    DCHECKF(table_box_kind_is_tabular_container(pk),
+            "%s: anonymous cells were asked of a box that is not a table, row group or row",
+            box_subject(part, pbuf, sizeof pbuf));
+    n = tb_children(part, box_tree_child_of_node(NULL), &v);
+    n = tb_remove_irrelevant(pk, v, n);
+    for (i = 0; i < n && !holds; i++) {
+        if (pk == TABLE_BOX_ROW) holds = v[i].kind != TABLE_BOX_CELL;
+        else if (table_box_kind_is_row_group(pk)) holds = v[i].kind != TABLE_BOX_ROW;
+        else holds = v[i].kind != TABLE_BOX_CELL && !table_box_kind_is_proper_table_child(v[i].kind);
+    }
+    free(v);
+    return holds;
+}
+
 /* ---- the answer -------------------------------------------------------------------------------------------- */
 
 TableRef table_ref_of_element(lxb_dom_element_t *table)

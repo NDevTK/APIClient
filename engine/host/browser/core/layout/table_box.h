@@ -141,6 +141,11 @@ typedef struct {
     size_t ncells;
 } TableBoxRow;
 
+/* Whether §17.2.1's second stage generates an anonymous cell in element `part`'s own sequence: a member of a row
+   that is not a cell, of a row group that is not a row, or of a table that is neither a cell nor a proper table
+   child. `part` must be a table, row group or row. */
+bool table_box_holds_anonymous_cell(lxb_dom_element_t *part);
+
 /* §17.2.1's first two stages over `table`'s subtree: the rows in §17.2's display order, each with the cells
    stage two's third rule leaves it. Answers the count and stores a newly allocated array at `*out`, which the
    caller owns and releases with `table_box_rows_free`; zero stores NULL. Zero rows is a real table

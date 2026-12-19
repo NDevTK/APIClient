@@ -39,7 +39,11 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
 #include "core/layout/containment.h"
+#include "core/layout/flow_position.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
+#include "core/layout/table_box.h"
+#include "core/layout/table_grid.h"
+#include "core/layout/table_width.h"
 #include "core/layout/replaced_element.h" /* the `replaced` bit that separates item 4's THIRD arm from
                                             its second — an inline-block is atomic and is not replaced */
 #include "core/layout/used_value.h"   /* used_value_border_widths_px — CSS 2.1 §8.5's four USED widths, which
@@ -1777,12 +1781,113 @@ static void bp_scrolled_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y
     *y = css_px_sub(*y, css_px(element_scroll_position(el, /*vertical*/ true)));
 }
 
+/* ---- CSS 2.1 §17.2.1's anonymous cells of one table part ------------------------------------------------------
+   Each anonymous cell whose range is in a table, row group or row's sequence is a block container holding one
+   §9.4.2 context (core/layout/block_flow.h's `block_flow_anonymous_cell_run`), styled by that table part and
+   filled at the cell's used content width (core/layout/table_width.h), with its content box at its border box
+   (core/layout/flow_position.h's `flow_anonymous_cell_origin_ask`). paint_order.c offers the part for them. */
+typedef struct {
+    TableRef         table;
+    TableGrid        grid;
+    TableUsedWidths  widths;
+} BpAnonCells;
+
+static bool bp_is_table_part(lxb_dom_element_t *el)
+{
+    return table_box_kind_is_tabular_container(table_box_kind(css_computed_display(el)));
+}
+
+/* The table `part` is or is in, its grid and its columns, asked: false ("not yet") with nothing held. */
+static bool bp_anon_cells_begin_ask(lxb_dom_element_t *part, BpAnonCells *out)
+{
+    CssPx unused;
+
+    if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(part)))) {
+        out->table = table_ref_of_element(part);
+        if (!table_box_ask(out->table)) return false;
+    } else if (!table_box_table_of_ask(part, &out->table)) {
+        return false;
+    }
+    if (!used_value_table_border_box_ask(out->table, false, &unused)) return false;
+    table_grid_build(out->table, &out->grid);
+    table_widths(out->table, &out->grid, &out->widths);
+    return true;
+}
+
+static void bp_anon_cells_end(BpAnonCells *c)
+{
+    table_widths_release(&c->widths);
+    table_grid_release(&c->grid);
+}
+
+/* One anonymous cell's context: its run and its line box width. */
+static BlockFlowRun bp_anon_cell_run(const BpAnonCells *c, size_t i, LineBoxAvailableWidth *avail)
+{
+    const TableGridCell *cell = &c->grid.cells[i];
+
+    *avail = line_box_available_width_stated(table_anonymous_cell_used_content_width(c->table, &c->widths, cell));
+    return block_flow_anonymous_cell_run(&cell->box);
+}
+
+/* What `bp_anon_cell_line_boxes` reads, asked: the part's content origin and each cell's origin and glyphs. */
+static bool bp_anon_cell_line_boxes_ask(lxb_dom_element_t *part)
+{
+    BpAnonCells cells;
+    LineBoxAvailableWidth avail;
+    BlockFlowRun run;
+    FlowPoint at;
+    size_t i;
+    bool ready;
+
+    if (!bp_anon_cells_begin_ask(part, &cells)) return false;
+    ready = flow_content_origin_ask(part, &at);
+    for (i = 0; i < cells.grid.ncells && ready; i++) {
+        if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
+        run = bp_anon_cell_run(&cells, i, &avail);
+        ready = flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at) &&
+                line_box_glyphs_ask(part, run, avail);
+    }
+    bp_anon_cells_end(&cells);
+    return ready;
+}
+
+/* CSS 2.1 §E.2's step 7.2 over table part `part`'s anonymous cells, in its sequence's order. Their origins are
+   in the initial containing block's space, carried into client space through `part`'s own content origin. */
+static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
+{
+    BpAnonCells cells;
+    LineBoxAvailableWidth avail;
+    BlockFlowRun run;
+    FlowPoint content, at;
+    CssPx x, y;
+    size_t i;
+    bool ok = true, any = false, served;
+
+    served = bp_anon_cells_begin_ask(part, &cells) && flow_content_origin_ask(part, &content);
+    DCHECK(served, "a table part's anonymous cells were painted without box_paint_ready having asked them");
+    bp_in_flow_content_origin(part, &x, &y);
+    for (i = 0; i < cells.grid.ncells && ok; i++) {
+        if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
+        served = flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at);
+        DCHECK(served, "an anonymous cell's origin was painted without box_paint_ready having asked it");
+        run = bp_anon_cell_run(&cells, i, &avail);
+        any = true;
+        ok = bp_context_step_7_2_1(st, part, run, avail, css_px_add(x, css_px_sub(at.x, content.x)),
+                                   css_px_add(y, css_px_sub(at.y, content.y)));
+    }
+    bp_anon_cells_end(&cells);
+    DCHECK(any, "core/paint/paint_order.c offered a table part for step 7 with no anonymous cell in its sequence");
+    return ok;
+}
+
 static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v;
     CssPx x, y;
     size_t n, i;
     bool ok = true;
+
+    if (bp_is_table_part(el)) return bp_anon_cell_line_boxes(st, el);
 
     if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready")) {
         BlockFlowRun whole;
@@ -2071,6 +2176,8 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     size_t n = 0, i;
     bool establishes, ready = true;
 
+    if (bp_is_table_part(el)) return bp_anon_cell_line_boxes_ask(el);
+
     if (!block_flow_establishes_inline_context_ask(el, &establishes)) return false;
     if (establishes) {
         whole.after = NULL;
@@ -2086,38 +2193,59 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
 /* What the nested offers inside `el`'s line boxes read before bp_visit serves them: the border box of each atomic
    inline-level box on a line (CSS 2.1 §E.2 step 7.2.1 items 1-3), and for a non-replaced one every operand its
    pseudo-context's offers read. The walk follows the in-flow inline-level members bp_step_7_2_1 reaches. */
-static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
+static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d);
+
+/* `bp_atomic_inlines_ask`'s question for member `m` of `el`'s sequence. */
+static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, LayoutJobDrive *d)
 {
-    BoxTreeChild m;
+    lxb_dom_element_t *box;
 
-    for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m)) {
-        lxb_dom_element_t *box;
+    /* An anonymous 'inline-table' is refused where step 7.2.1 meets it (bp_step_7_2_1). */
+    if (box_tree_child_is_text(m) || box_tree_child_is_marker(m) || box_tree_child_is_table(m) ||
+        m.node->type != LXB_DOM_NODE_TYPE_ELEMENT || block_flow_child_kind(el, m) != BLOCK_FLOW_CHILD_INLINE)
+        return true;
+    box = lxb_dom_interface_element(m.node);
+    if (paint_order_inline_kind(box) != PAINT_INLINE_ATOMIC) return bp_atomic_inlines_ask(box, d);
+    if (!element_view_client_rects_ask(box, d)) return false;
+    if (!replaced_element_of(box).replaced) {
+        PaintOrderCursor *c = paint_order_begin_atomic_inline(box);
+        PaintStep step;
+        lxb_dom_element_t *o;
+        bool ready = true;
 
-        /* An anonymous 'inline-table' is refused where step 7.2.1 meets it (bp_step_7_2_1). */
-        if (box_tree_child_is_text(m) || box_tree_child_is_marker(m) || box_tree_child_is_table(m) ||
-            m.node->type != LXB_DOM_NODE_TYPE_ELEMENT ||
-            block_flow_child_kind(el, m) != BLOCK_FLOW_CHILD_INLINE)
-            continue;
-        box = lxb_dom_interface_element(m.node);
-        if (paint_order_inline_kind(box) != PAINT_INLINE_ATOMIC) {
-            if (!bp_atomic_inlines_ask(box, d)) return false;
-            continue;
-        }
-        if (!element_view_client_rects_ask(box, d)) return false;
-        if (!replaced_element_of(box).replaced) {
-            PaintOrderCursor *c = paint_order_begin_atomic_inline(box);
-            PaintStep step;
-            lxb_dom_element_t *o;
-            bool ready = true;
-
-            while (ready && paint_order_next(c, &step, &o))
-                ready = element_view_client_rects_ask(o, d) &&
-                        (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
-            paint_order_free(c);
-            if (!ready) return false;
-        }
+        while (ready && paint_order_next(c, &step, &o))
+            ready = element_view_client_rects_ask(o, d) &&
+                    (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
+        paint_order_free(c);
+        if (!ready) return false;
     }
     return true;
+}
+
+static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
+{
+    BpAnonCells cells;
+    BoxTreeChild m;
+    size_t i;
+    bool ready = true;
+
+    if (!bp_is_table_part(el)) {
+        for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m))
+            if (!bp_atomic_inline_member_ask(el, m, d)) return false;
+        return true;
+    }
+    /* A table part's line boxes are its anonymous cells', whose members are its sequence's ranges. */
+    if (!bp_anon_cells_begin_ask(el, &cells)) return false;
+    for (i = 0; i < cells.grid.ncells && ready; i++) {
+        const TableBoxCell *c = &cells.grid.cells[i].box;
+
+        if (c->element != NULL || c->container != el) continue;
+        for (m = c->first; ready && box_tree_child_exists(m) && !box_tree_child_same(m, c->end);
+             m = box_tree_next_sibling(el, m))
+            ready = bp_atomic_inline_member_ask(el, m, d);
+    }
+    bp_anon_cells_end(&cells);
+    return ready;
 }
 
 /* One rest unit of the decode the next pending image mark waits on, filling its slot once the decode has ended
