@@ -33,9 +33,10 @@
 #include "core/layout/table_box.h"
 
 /* One cell box's rectangle of grid cells. §17.5: "Each cell is thus a rectangular box, one or more grid cells
-   wide and high." `element` is NULL for §17.2.1's anonymous 'table-cell' box, which is always 1×1. */
+   wide and high." `box` is the cell as core/layout/table_box.h generated it: `box.element` is NULL for §17.2.1's
+   anonymous 'table-cell' box, which is always 1×1 and whose content is its range. */
 typedef struct {
-    lxb_dom_element_t *element;
+    TableBoxCell box;
     size_t row;        /* the grid row it is anchored at — §17.5: "The top row of this rectangle is in the row
                           specified by the cell's parent" */
     size_t col;        /* the leftmost grid column it occupies, in §17.5's own logical order */

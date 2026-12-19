@@ -101,7 +101,7 @@ static lxb_dom_element_t *tbc_cell_at(const TableGrid *g, size_t row, size_t col
         const TableGridCell *k = &g->cells[i];
 
         if (row >= k->row && row < k->row + k->rowspan && col >= k->col && col < k->col + k->colspan)
-            return k->element;
+            return k->box.element;
     }
     return NULL;
 }

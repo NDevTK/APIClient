@@ -326,8 +326,10 @@ static void tb_row_push(TbRowSink *s, lxb_dom_element_t *element, lxb_dom_elemen
    of a 'table-row' box is not a 'table-cell', then generate an anonymous 'table-cell' box around C and all
    consecutive siblings of C that are not 'table-cell' boxes."
    `v`/`n` is the whole surviving list and `[from, to)` the row's slice (they differ for an anonymous row,
-   whose children are a run of its parent's list); the member past the slice is what `end` names. */
-static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, TableBoxCell **out)
+   whose children are a run of its parent's list); the member past the slice is what `end` names. `container`
+   is the element whose sequence `v` was taken from (`TableBoxCell.container`). */
+static size_t tb_cells(lxb_dom_element_t *container, const TbChild *v, size_t n, size_t from, size_t to,
+                       TableBoxCell **out)
 {
     TableBoxCell *cells = NULL;
     size_t cap = 0, cnt = 0, i = from;
@@ -345,6 +347,7 @@ static size_t tb_cells(const TbChild *v, size_t n, size_t from, size_t to, Table
         }
         cells = (TableBoxCell *) tb_reserve(cells, cnt, &cap, sizeof *cells);
         cells[cnt].element = el;
+        cells[cnt].container = container;
         cells[cnt].first = v[i].m;
         cells[cnt].end = tb_at(v, n, j);
         cnt++;
@@ -362,7 +365,7 @@ static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out
     size_t cnt;
 
     n = tb_remove_irrelevant(TABLE_BOX_ROW, v, n);
-    cnt = tb_cells(v, n, 0, n, out);
+    cnt = tb_cells(row, v, n, 0, n, out);
     free(v);
     return cnt;
 }
@@ -389,7 +392,7 @@ static void tb_rows_of_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSin
             tb_row_push(sink, row, group, v[i].m, tb_at(v, n, j), cells, ncells);
         } else {
             for (j = i; j < n && v[j].kind != TABLE_BOX_ROW; j++) { }
-            ncells = tb_cells(v, n, i, j, &cells);
+            ncells = tb_cells(group, v, n, i, j, &cells);
             tb_row_push(sink, NULL, group, v[i].m, tb_at(v, n, j), cells, ncells);
         }
         i = j;
@@ -484,7 +487,7 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
 {
     TbChild *v = NULL;
     TableBoxKind tk;
-    size_t n, i, hdr, ftr;
+    size_t n, i, k, hdr, ftr;
 
     tk = tb_table_kind(table, asked);
     n = tb_ref_children(table, &v);
@@ -536,7 +539,13 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
            table child, then generate an anonymous 'table-row' box around C and all consecutive siblings of C
            that are not proper table children." */
         for (j = i; j < n && !table_box_kind_is_proper_table_child(v[j].kind); j++) { }
-        ncells = tb_cells(v, n, i, j, &cells);
+        ncells = tb_cells(table.element != NULL ? table.element : table.container, v, n, i, j, &cells);
+        /* An anonymous table's run is parts with the white space between them removed (the first stage's
+           fourth rule), so its anonymous row wraps element cells only, and `container`'s sequence, which yields
+           the table and not its parts, is never stepped for one of them. */
+        for (k = 0; table.element == NULL && k < ncells; k++)
+            DCHECK(cells[k].element != NULL,
+                   "CSS 2.1 §17.2.1's anonymous table generated an anonymous cell; its run holds only parts");
         tb_row_push(sink, NULL, NULL, v[i].m, tb_at(v, n, j), cells, ncells);
         i = j;
     }

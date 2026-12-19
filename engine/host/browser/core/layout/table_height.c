@@ -311,7 +311,7 @@ bool table_heights_ask(TableRef table, const TableGrid *grid)
     /* Every cell box height `th_cell_box_height` reads, in the order `table_heights` reads them. A replaced
        cell is left to that function's own refusal. */
     for (i = 0; i < grid->ncells && ready; i++) {
-        lxb_dom_element_t *cell = grid->cells[i].element;
+        lxb_dom_element_t *cell = grid->cells[i].box.element;
         CssPx unused;
 
         if (cell == NULL || replaced_element_of(cell).replaced) continue;
@@ -324,8 +324,8 @@ bool table_heights_ask(TableRef table, const TableGrid *grid)
             const TableGridCell *c = &grid->cells[i];
 
             if (c->row != r || c->rowspan != 1) continue;
-            bucket[n].element = c->element;
-            bucket[n].align = c->element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->element);
+            bucket[n].element = c->box.element;
+            bucket[n].align = c->box.element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->box.element);
             n++;
         }
         if (!th_row_reads_baselines(bucket, n)) continue;
@@ -411,12 +411,12 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
 
             if (c->row != r || c->rowspan != 1) continue;
             DCHECK(n < grid->ncells, "more cells were collected for one row than the grid holds");
-            bucket[n].element = c->element;
-            bucket[n].height = c->element == NULL ? css_px(0.0) : th_cell_box_height(c->element);
+            bucket[n].element = c->box.element;
+            bucket[n].height = c->box.element == NULL ? css_px(0.0) : th_cell_box_height(c->box.element);
             /* An anonymous cell has initial values (CSS 2 §9.2.1.1): `vertical-align: baseline` (css-inline-3
                §4.2's initial value) and an empty, zero-height box. */
-            bucket[n].align = c->element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->element);
-            if (c->element != NULL) term = css_px_max(term, th_declared_term(c->element));
+            bucket[n].align = c->box.element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->box.element);
+            if (c->box.element != NULL) term = css_px_max(term, th_declared_term(c->box.element));
             n++;
         }
         out->rows[r] = css_px_max(term, th_row_min(bucket, n));
@@ -463,8 +463,8 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
                    "encompass it below belong to a row group it is not in");
         }
 #endif
-        need = c->element == NULL ? css_px(0.0)
-                                  : css_px_max(th_cell_box_height(c->element), th_declared_term(c->element));
+        need = c->box.element == NULL ? css_px(0.0)
+                                  : css_px_max(th_cell_box_height(c->box.element), th_declared_term(c->box.element));
         have = css_px_scale(used_spacing, (double) (c->rowspan - 1));
         for (k = 0; k < c->rowspan; k++) have = css_px_add(have, out->rows[c->row + k]);
         /* Named residual. Not covered: Chrome distributes a spanning cell's growth over its rows
@@ -545,8 +545,8 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
         CssPx need, have;
         size_t k;
 
-        if (c->rowspan == 1 || c->element == NULL) continue;
-        need = css_px_max(th_cell_box_height(c->element), th_declared_term(c->element));
+        if (c->rowspan == 1 || c->box.element == NULL) continue;
+        need = css_px_max(th_cell_box_height(c->box.element), th_declared_term(c->box.element));
         have = css_px_scale(used_spacing, (double) (c->rowspan - 1));
         for (k = 0; k < c->rowspan; k++) have = css_px_add(have, out->rows[c->row + k]);
         DCHECK(have.px >= need.px - 1e-9 * (1.0 + (need.px < 0.0 ? -need.px : need.px)),

@@ -50,6 +50,11 @@ size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWid
    (core/layout/table_border_collapse.h). */
 CssPx table_cell_border_edges(lxb_dom_element_t *cell);
 
+/* The same sum for CSS 2.1 §17.2.1's anonymous cell of `table`, on either axis: zero under §17.6.1, since its
+   padding and border are initial (CSS 2 §9.2.1.1). Under §17.6.2 it crashes naming the conflict resolution it
+   needs. */
+CssPx table_anonymous_cell_edges(TableRef table);
+
 /* CSS 2.1 §17.5 Visual layout of table contents' rules 3 and 4 (which box occupies each grid column) are
    core/layout/table_column_box.h. */
 

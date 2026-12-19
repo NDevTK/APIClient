@@ -14,11 +14,11 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BOX_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BOX_H
 
-/* Named residual: a range states its endpoints but not the container whose sequence they index, which
-   `box_tree_next_sibling` needs, so no consumer can step one (for a cell it is the row; for a row, the row group
-   or table, as `TableBoxRow.group` distinguishes). Next: the container beside the range, landed with the first
-   consumer that walks one. Absence would show as that consumer re-deriving it as `first->parent`, which is the
-   `contents` element rather than the box.
+/* Named residual: a row's range states its endpoints but not the container whose sequence they index, which
+   `box_tree_next_sibling` needs (the row group or table, as `TableBoxRow.group` distinguishes), so no consumer can
+   step one; a cell's carries it. Next: the container beside the row's range, landed with the first consumer that
+   walks one. Absence would show as that consumer re-deriving it as `first->parent`, which is the `contents`
+   element rather than the box.
    §17.2's display order is part of the answer: rows "fill the table from top to bottom in the order they occur
    in the source document", except that a 'table-header-group' "is always displayed before all other rows and
    row groups and after any top captions", a 'table-footer-group' likewise after, and "If a table contains
@@ -118,9 +118,14 @@ BoxTreeChild table_ref_first_child(TableRef table);
 BoxTreeChild table_ref_next_sibling(TableRef table, BoxTreeChild child);
 
 /* One cell box of one row, in the range convention above; `element` is NULL for the anonymous 'table-cell'
-   box §17.2.1's second stage generates around content a row did not wrap. */
+   box §17.2.1's second stage generates around content a row did not wrap. `container` is the element whose
+   sequence holds the range: the row element, or for an anonymous row its row group or the table element. An
+   anonymous table's anonymous row holds element cells only (its run is parts, with the white space between them
+   removed by the first stage's fourth rule), and its cells' `container` is that table's container, whose
+   sequence yields the table rather than its parts. */
 typedef struct {
     lxb_dom_element_t *element;
+    lxb_dom_element_t *container;
     BoxTreeChild first;
     BoxTreeChild end;
 } TableBoxCell;

@@ -483,8 +483,8 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
 
         if (cell->row != 0) continue;
         /* §17.2.1 Anonymous table objects' anonymous cell has no element and declares no `width`. */
-        if (cell->element == NULL) continue;
-        cw = css_computed_length(cell->element, "width");
+        if (cell->box.element == NULL) continue;
+        cw = css_computed_length(cell->box.element, "width");
         if (css_length_is_keyword(cw, CSS_KEYWORD_AUTO)) continue;
         if (cw.kind == CSS_LENGTH_ABSOLUTE) {
             width = cw.px;
@@ -501,15 +501,15 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
                    "the contents of the cells\". So there is no arm here that is this algorithm's, and what CSS "
                    "2.1 leaves open is whether such a cell counts as `auto` for step 2. RECORD whichever "
                    "reading is built rather than guessing it",
-                   box_subject(cell->element, nbuf, sizeof nbuf));
+                   box_subject(cell->box.element, nbuf, sizeof nbuf));
         }
         width = css_px_max(width, css_px(0.0));
         /* A column width is a border-box width, so a content-box cell width gets the cell's padding and border
            added, and a border-box one is floored at that sum (css-sizing-3 §3.3's subtraction "and flooring
            the result at zero" read from the outside). */
         {
-            CssPx cell_edges = table_cell_border_edges(cell->element);
-            if (css_computed_keyword_is(cell->element, "box-sizing", CSS_KEYWORD_BORDER_BOX))
+            CssPx cell_edges = table_cell_border_edges(cell->box.element);
+            if (css_computed_keyword_is(cell->box.element, "box-sizing", CSS_KEYWORD_BORDER_BOX))
                 width = css_px_max(width, cell_edges);
             else
                 width = css_px_add(width, cell_edges);

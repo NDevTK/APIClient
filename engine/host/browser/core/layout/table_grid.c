@@ -186,7 +186,7 @@ void table_grid_build(TableRef table, TableGrid *out)
             any_overlap = any_overlap || overlaps;
             for (c = x; c < x + colspan; c++) free_at[c] = y + rowspan;
             cells = (TableGridCell *) tg_reserve(cells, ncells, &cell_cap, sizeof *cells);
-            cells[ncells].element = el;
+            cells[ncells].box = rows[y].cells[k];
             cells[ncells].row = y;
             cells[ncells].col = x;
             cells[ncells].rowspan = rowspan;
@@ -199,6 +199,9 @@ void table_grid_build(TableRef table, TableGrid *out)
                    "replaced, and the row span is rule 6's remaining rows in the group, which is at least one "
                    "because a row is inside its own run — so a zero here is one of those three having been "
                    "computed from the wrong operand");
+            DCHECK(el != NULL || (colspan == 1 && rowspan == 1),
+                   "CSS 2.1 §17.5 placed an anonymous cell over more than one grid cell; HTML's spans are read "
+                   "off `td` and `th` only, so it spans 1x1");
             x += colspan;
         }
     }
@@ -273,7 +276,7 @@ const TableGridCell *table_grid_cell_of(const TableGrid *grid, const lxb_dom_ele
            "something a caller can name — a NULL would match the first such box in the grid and answer a "
            "question about a different cell entirely");
     for (i = 0; i < grid->ncells; i++) {
-        if (grid->cells[i].element != cell) continue;
+        if (grid->cells[i].box.element != cell) continue;
         DCHECK(found == NULL,
                "CSS 2.1 §17.5 Visual layout of table contents placed ONE cell element at TWO rectangles of "
                "grid cells. The section gives each cell box exactly one — \"Each cell is thus a rectangular "

@@ -232,7 +232,7 @@ void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacin
     /* A row's facts are its own `height` and those of the cells it anchors that span no other row. */
     for (r = 0; r < grid->nrows; r++) thd_track_read(grid->rows[r], &t[r]);
     for (i = 0; i < grid->ncells; i++)
-        if (grid->cells[i].rowspan == 1) thd_track_read(grid->cells[i].element, &t[grid->cells[i].row]);
+        if (grid->cells[i].rowspan == 1) thd_track_read(grid->cells[i].box.element, &t[grid->cells[i].row]);
     for (g = 0; g < grid->ngroups; g++) {
         const TableGridRowGroup *run = &grid->groups[g];
         double pct_total = 0.0;

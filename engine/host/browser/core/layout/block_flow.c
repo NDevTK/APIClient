@@ -1410,6 +1410,56 @@ bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run)
     return false;
 }
 
+/* CSS 2.1 §17.2.1's anonymous cell's content as a run — see block_flow.h. */
+BlockFlowRun block_flow_anonymous_cell_run(const TableBoxCell *cell)
+{
+    BlockFlowRun run;
+    BoxTreeChild prev, c;
+    char nbuf[160], cbuf[160];
+
+    DCHECK(cell != NULL && cell->element == NULL && cell->container != NULL && box_tree_child_exists(cell->first),
+           "CSS 2.1 §17.2.1's anonymous cell was asked for its content with no cell, an element's cell, no "
+           "container or an empty range; the second stage wraps at least one member");
+    DCHECK(!box_tree_child_is_generated(cell->end),
+           "CSS 2.1 §17.2.1's anonymous cell ends at a generated member; its range ends at the next cell, the "
+           "next proper table child or the end of its container's sequence, each a source-document member");
+    /* `BlockFlowRun` names its start by the member before it (NULL at the head), as css-flexbox-1 §4's text
+       sequence does: an anonymous table member is named by its run's first part (box_tree.h's
+       `box_tree_member_at`), and a marker or a text sequence never precedes another member of a row's, a row
+       group's or a table's sequence. */
+    prev = box_tree_prev_sibling(cell->container, cell->first);
+    DCHECK(!box_tree_child_is_marker(prev) && !box_tree_child_is_text(prev),
+           "CSS 2.1 §17.2.1's anonymous cell opens after a marker or a text sequence, which only a list item's "
+           "sequence or a generated box's whole content holds");
+    run.after = prev.node;
+    run.end = cell->end.node;
+    for (c = cell->first; box_tree_child_exists(c) && !box_tree_child_same(c, cell->end);
+         c = box_tree_next_sibling(cell->container, c)) {
+        switch (block_flow_child_kind(cell->container, c)) {
+        case BLOCK_FLOW_CHILD_INLINE:
+        case BLOCK_FLOW_CHILD_NO_BOX:
+            break;
+        case BLOCK_FLOW_CHILD_BLOCK:
+            DFAILF("%s, in an anonymous cell of %s, is block-level: CSS 2.1 §17.2.1's anonymous cell is then a "
+                   "block container holding block-level boxes, whose CSS 2.2 §9.4.1 stack and §9.2.1.1 "
+                   "anonymous block boxes are built over an element's content only. BUILD the block container "
+                   "over a range of its container's sequence",
+                   box_subject_node(c.node, nbuf, sizeof nbuf), box_subject(cell->container, cbuf, sizeof cbuf));
+            break;
+        case BLOCK_FLOW_CHILD_FLOAT:
+            DFAILF("%s, in an anonymous cell of %s, floats: CSS 2.2 §9.4.1 makes a table cell establish a block "
+                   "formatting context, and the floats of one are gathered per element "
+                   "(`block_flow_context_floats_ask`). BUILD that context for a cell no element names",
+                   box_subject_node(c.node, nbuf, sizeof nbuf), box_subject(cell->container, cbuf, sizeof cbuf));
+            break;
+        case BLOCK_FLOW_CHILD_OUTSIDE_MARKER:
+            DFAIL("an outside marker in an anonymous cell's range; a marker opens only a list item's sequence");
+            break;
+        }
+    }
+    return run;
+}
+
 static lxb_dom_node_t *bf_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t *after, bool *inline_seen)
 {
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's box list was enumerated with no container");

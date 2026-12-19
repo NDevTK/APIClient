@@ -11,6 +11,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_property_applies.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/table_border_collapse.h"
@@ -115,6 +116,21 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
     return edges;
 }
 
+CssPx table_anonymous_cell_edges(TableRef table)
+{
+    char tbuf[160];
+
+    /* CSS 2 §9.2.1.1: "Non-inherited properties have their initial value", so the padding is zero and
+       `border-style` is `none`, whose used width is zero (css-backgrounds-3 §3.3). §17.6.2 instead charges
+       each cell half the winner of its grid lines' conflict, which an anonymous cell's `none` takes part in. */
+    if (table_border_collapse_selected(table))
+        DFAILF("%s: an anonymous cell under CSS 2.1 §17.6.2 The collapsing border model. BUILD §17.6.2.1 Border "
+               "conflict resolution over a cell no element names (core/layout/table_border_collapse.h reads "
+               "each cell's border off its element)",
+               table_ref_subject(table, tbuf, sizeof tbuf));
+    return css_px(0.0);
+}
+
 /* §17.5.2.2's step 1 for one cell, in the border box:
      "Calculate the minimum content width (MCW) of each cell: the formatted content may span any number of
       lines but may not overflow the cell box. If the specified 'width' (W) of the cell is greater than MCW, W
@@ -123,15 +139,24 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
       other than where explicit line breaks occur."
    MCW and the maximum are css-sizing-3 §5.1 "Intrinsic Sizes"' pair (§2.1 "Auto Box Sizes": all versus none
    of the soft wrap opportunities taken). core/layout/intrinsic_size.h answers both in the content box. */
-static TableColumnWidth tcw_cell_widths(lxb_dom_element_t *cell)
+static TableColumnWidth tcw_cell_widths(TableRef table, const TableBoxCell *box)
 {
+    lxb_dom_element_t *cell = box->element;
     IntrinsicInlineSizes sizes;
     TableColumnWidth out;
     CssPx edges, min_content;
     CssLength w;
     char nbuf[160];
 
-    DCHECK(cell != NULL, "CSS 2.1 §17.5.2.2's step 1 was asked for of no cell element");
+    /* An anonymous cell's content is its range (core/layout/block_flow.h's `block_flow_anonymous_cell_run`),
+       and its `width` is the initial `auto`, so MCW is the minimum cell width. */
+    if (cell == NULL) {
+        edges = table_anonymous_cell_edges(table);
+        sizes = intrinsic_inline_run_sizes(box->container, block_flow_anonymous_cell_run(box));
+        out.min = css_px_add(sizes.min_content, edges);
+        out.max = tcw_coherent(out.min, css_px_add(sizes.max_content, edges));
+        return out;
+    }
     edges = table_cell_border_edges(cell);
     sizes = intrinsic_inline_sizes(cell);
     min_content = sizes.min_content;
@@ -359,23 +384,11 @@ size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWid
         TableColumnWidth cw;
 
         if (cell->colspan != 1) continue;
-        if (cell->element == NULL)
-            DFAIL("CSS 2.1 §17.5.2.2 Automatic table layout's step 1 reached §17.2.1 Anonymous table objects' "
-                  "ANONYMOUS 'table-cell' box, whose content is a RANGE OF DOM SIBLINGS and not an element — "
-                  "and css-sizing-3 §5.1 \"Intrinsic Sizes\" is answered of an element "
-                  "(core/layout/intrinsic_size.h). Skipping it is not available: the cell holds real content, "
-                  "so its minimum is a FLOOR under the column and leaving it out reports that column narrower "
-                  "than the document. BUILD the range form of §5.1's pair — core/layout/table_box.h already "
-                  "carries the anonymous cell's `[first, end)` over its row's child list and "
-                  "core/layout/block_flow.c already delimits exactly such runs for §9.2.1.1 \"Anonymous block "
-                  "boxes\", so what is missing is an intrinsic-size entry taking a run rather than an element, "
-                  "and core/layout/table_grid.h must then carry the range beside the element it now stores as "
-                  "NULL");
         DCHECK(cell->col < grid->ncols,
                "CSS 2.1 §17.5.2.2's step 2 found a cell anchored outside the grid's own column count. "
                "core/layout/table_grid.h grows `ncols` to cover every cell it places, so a column index at or "
                "past it is a grid whose cell array and column count were carried apart");
-        cw = tcw_cell_widths(cell->element);
+        cw = tcw_cell_widths(table, &cell->box);
         cols[cell->col].min = css_px_max(cols[cell->col].min, cw.min);
         cols[cell->col].max = css_px_max(cols[cell->col].max, cw.max);
     }
@@ -406,16 +419,11 @@ size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWid
         size_t c;
 
         if (cell->colspan == 1) continue;
-        if (cell->element == NULL)
-            DFAIL("CSS 2.1 §17.5.2.2 Automatic table layout's step 3 reached an ANONYMOUS 'table-cell' box. "
-                  "§17.2.1 Anonymous table objects generates one around content a row did not wrap and such a "
-                  "cell is always 1x1 (core/layout/table_grid.h), so a colspan above one on an element-less "
-                  "cell is that grid having placed a span it read from no element");
         DCHECK(cell->col + cell->colspan <= grid->ncols,
                "CSS 2.1 §17.5.2.2's step 3 found a cell spanning past the grid's own column count. "
                "core/layout/table_grid.h grows `ncols` to `col + colspan` for every cell it places, so this is "
                "a grid whose cell array and column count were carried apart");
-        cw = tcw_cell_widths(cell->element);
+        cw = tcw_cell_widths(table, &cell->box);
         sum_min = css_px(0.0);
         sum_max = css_px(0.0);
         for (c = cell->col; c < cell->col + cell->colspan; c++) {
