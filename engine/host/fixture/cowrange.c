@@ -1,0 +1,20 @@
+#include "test_forced_rows.h"
+
+/* The rows of the `cowrange` document (fixture/cowrange.h): a live range moves only with its own timeline's
+   mutations. */
+static void probes_cowrange(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cowrange", "v", "a-1-2") &&
+                            param_value_is(js, "/api/cowrange", "v", "b-1-2"),
+             "NOT REACHED, or a range moved by a sibling's removal: each arm states `<arm>-1-2` (its range moved "
+             "once, by its own removal), and one did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/cowrange", "v", "a-0-2") &&
+                            !param_value_is(js, "/api/cowrange", "v", "b-0-2"),
+             "an arm's range was moved by the removal the other arm performed");
+    const Probe rows[] = {
+        { "live-range-registry-per-flow", tt, "/api/cowrange", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+TF_ROWS(probes_cowrange);
