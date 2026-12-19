@@ -2032,9 +2032,11 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         /* A question no key names can be neither recorded nor refined, and a slot keyed by anything else (a code
            site, a display shape) would let two operands answer one question. The release arm takes the example's
            arm with no fork and no slot, which a replay reproduces because it reads the same example. */
-        DFAIL("a decision was reached over a value this engine cannot name, so its question has no key and can be "
-              "neither recorded nor forked. Build: a name for the operand's class (concolic.c's literal_ident: "
-              "JS_IntrinsicName, JS_CreationName or platform_object_name)");
+        DFAILF("a decision was reached over a value this engine cannot name, so its question has no key and can "
+               "be neither recorded nor forked (the predicate `%s`; the last operand no source named: %s). Build: "
+               "a name for the operand's class (concolic.c's literal_ident: JS_IntrinsicName, JS_CreationName or "
+               "platform_object_name)",
+               concolic_shape_c(subject) ? concolic_shape_c(subject) : "(not unknown)", concolic_nameless_operand());
         arm = real_arm < 0 ? 1 : real_arm;
     } else if (g_c < dec_total() && (arm = dec_replay(asked, concolic_root_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */

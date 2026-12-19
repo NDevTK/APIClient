@@ -861,6 +861,32 @@ static char *creation_name(JSContext *ctx, JSValueConst v)
    predicates whose operands print alike. An Object or a Symbol has no identity in that sense (its address does
    not survive a park, and coercing it would run page code from C) unless a name source below can name it;
    otherwise its identity is absent and both arms of a branch over it stay. */
+/* The class of the last operand literal_ident could not name, for the keyless decision's DFAIL (decide.c), which
+   holds the predicate and not its operands. */
+static char g_nameless_operand[96];
+
+static void concolic_nameless_note(JSContext *ctx, JSValueConst v)
+{
+    JSAtom a;
+    const char *s;
+
+    if (!JS_IsObject(v)) {
+        snprintf(g_nameless_operand, sizeof g_nameless_operand, "a value of tag %d", JS_VALUE_GET_TAG(v));
+        return;
+    }
+    a = JS_GetClassName(JS_GetRuntime(ctx), JS_GetClassID(v));   /* owned */
+    s = a != JS_ATOM_NULL ? JS_AtomToCString(ctx, a) : NULL;
+    snprintf(g_nameless_operand, sizeof g_nameless_operand, "class %u (%s)", (unsigned)JS_GetClassID(v),
+             s ? s : "unregistered");
+    if (s) JS_FreeCString(ctx, s);
+    JS_FreeAtom(ctx, a);
+}
+
+const char *concolic_nameless_operand(void)
+{
+    return g_nameless_operand[0] ? g_nameless_operand : "none noted";
+}
+
 static char *literal_ident(JSContext *ctx, JSValueConst v)
 {
     ConcolicLit kind = operand_kind(v);
@@ -910,7 +936,10 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
            hash of this string and parked flows carry it across the cold tier: a rename would orphan every
            parked arm over a page-created value. */
         nm = creation_name(ctx, v);
-        if (!nm) return NULL;
+        if (!nm) {
+            concolic_nameless_note(ctx, v);
+            return NULL;
+        }
         nf[0] = nm;
         r = concolic_ident_compose("fn", nf, 1);
         free(nm);

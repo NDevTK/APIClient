@@ -152,6 +152,8 @@ void concolic_mark_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
+/* The class of the last object operand no name source named ("class N (Name)"), for a keyless decision's report. */
+const char *concolic_nameless_operand(void);
 /* `v`'s whole spelling, malloc'd: a §13.15.3 concatenation's is its operands' spellings in order, of which its
    display shape is a bounded name; every other value's is its display shape. `*mask` receives a malloc'd mask of
    as many bytes, 1 inside a hole and 0 for a byte the page's own string contributed; every non-concatenation's
