@@ -73,6 +73,7 @@
 #include "core/frame/location.h"
 #include "core/frame/session_history.h"
 #include "core/dom/page_visibility.h"
+#include "core/loader/document_load_timing.h"
 #include "core/dom/render_blocking.h"
 #include "core/html/autofocus.h"
 #include "core/dom/unknown_markup.h"
@@ -2543,8 +2544,8 @@ static void ready_flag_set(JSContext *ctx, const char *name, bool on);
 
 /* HTML §3.1.5 "Reporting document loading status"' update the current document readiness, steps 1 to 3: false
    when step 1 returns because the readiness already equals `stage` (a realm's record starts at "loading" before
-   its Document exists, so step 4 is reachable only where there is a document). Step 3's load timing info is
-   absent: its fields belong to Navigation Timing's `PerformanceNavigationTiming`, which this build lacks. */
+   its Document exists, so step 4 is reachable only where there is a document). Step 3 is
+   core/loader/document_load_timing.h's. */
 static bool document_ready_write(JSContext *ctx, int stage)
 {
     JSValue rec;
@@ -2555,6 +2556,7 @@ static bool document_ready_write(JSContext *ctx, int stage)
     DCHECK(JS_IsObject(rec), "a realm answered for its document readiness with no record");
     JS_SetPropertyStr(ctx, rec, "stage", JS_NewInt32(ctx, stage));                /* step 2 */
     JS_FreeValue(ctx, rec);
+    document_load_timing_readiness(ctx, stage);                                   /* step 3 */
     DCHECK(JS_IsObject(doc_here(ctx)->doc_obj),
            "a document's readiness moved before its `document` object existed — §3.1.5 step 4 fires "
            "`readystatechange` AT the document, so there would be no target for the event the page listens for");
@@ -2982,8 +2984,8 @@ bool document_peer_child_loaded(JSContext *ctx, const char *name)
 
 /* HTML §13.2.7 "The end" step 11's task, as a machine queued on the DOM manipulation task source with the
  * Document object as its one argument: each fire is dispatched in place, so a listener runs inside its step and
- * the steps after it wait for it. Steps 11.4, 11.6-11.8 and 11.13 are load timing info, WebDriver BiDi and
- * Navigation Timing, none of which this build has.
+ * the steps after it wait for it. Steps 11.4 and 11.8 write the load timing info (core/loader/document_load_timing.h);
+ * steps 11.6-11.7 and 11.13 are WebDriver BiDi and Navigation Timing's entry, which this build does not have.
  * SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends after step 11.1 and before step 11.5
  * (core/svg/svg_load_event.c), is collected by a walk first and then dispatched one element per stage entry, so
  * a listener that mutates the tree cannot move the walk's cursor. */
@@ -3106,14 +3108,17 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 
     STEP_ARM(DOC_LOAD_WINDOW);
         /* Step 11.5: not bubbling, with the legacy target override flag set, so a listener's `e.target` is the
-           document. */
+           document. Step 11.4's load event start time is taken here, after the svg loads Chrome sends between
+           steps 11.1 and 11.5, so it is the moment immediately before the window's `load`. */
         if (s->fphase == 0) {
+            document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_LOAD_EVENT_START);       /* step 11.4 */
             s->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
             if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
         }
         r = doc_load_fire(ctx, s, d->win_obj, d->doc_obj, cb_result, out_cb, out_argc);
         if (r > 0) return r;
         if (r < 0) return JS_STEP_ABRUPT;
+        document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_LOAD_EVENT_END);             /* step 11.8 */
         STEP_GOTO(s->hdr.stage, DOC_LOAD_PAGESHOW, &s->fphase, NULL);
         return JS_STEP_YIELD;
 
@@ -3156,17 +3161,94 @@ static const JSTrampStepDef doc_load_def = {
 
 static int g_doc_load_stepid = -1;
 
-/* §13.2.7 step 8's DOMContentLoaded task. */
+/* §13.2.7 step 8's task as a machine over the Document object: step 8.1's start time, step 8.2's dispatch in
+   place (a listener runs inside the step) and step 8.3's end time once it returns. Steps 8.4 and 8.5 are service
+   workers and WebDriver BiDi, which this build does not have. */
+#define DOC_DCL_STAGES(X) \
+    X(DOC_DCL_FIRE, "HTML §13.2.7 \"The end\" step 8's task")
+enum { DOC_DCL_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const doc_dcl_steps[] = { DOC_DCL_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr   hdr;       /* first — the driver writes the def and the operand bounds through it */
+    uint8_t     started;
+    uint8_t     fphase;    /* the dispatch's own phase, held across a suspension */
+    JSValue     ev;        /* the event being dispatched (owned), or JS_UNDEFINED */
+    EventFireCb cb;        /* §2.9's dispatch request buffer */
+} DocDclRun;
+
+static void doc_dcl_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    DocDclRun *s = st;
+    int k;
+
+    if (!s->started) return;   /* the zeroed state owns nothing before its first step */
+    v->val(ctx, &s->ev);
+    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+}
+
+static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    DocDclRun *s = st;
+    Document *d = doc_here(ctx);
+    int r;
+
+    STEP_DISPATCH(DOC_DCL_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(DOC_DCL_FIRE);
+        if (!s->started) {
+            int k;
+
+            s->started = 1;
+            s->fphase = 0;
+            s->ev = JS_UNDEFINED;
+            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+            DCHECK(JS_IsSameValue(ctx, step_arg(&s->hdr, 0), d->doc_obj),
+                   "§13.2.7 step 8's task was queued for an object that is not its realm's Document");
+        }
+        if (s->fphase == 0) {
+            document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_DCL_EVENT_START);         /* step 8.1 */
+            /* §3.1.1: DOMContentLoaded is fired at the document and bubbles, so a listener on window hears it
+               through the document's ancestors. It is not cancelable. */
+            s->ev = event_new(ctx, "DOMContentLoaded", /*bubbles*/ true, /*cancelable*/ false);
+            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
+        }
+        r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), d->doc_obj, s->ev, JS_UNDEFINED, cb_result,
+                                  NULL, out_cb, out_argc);                                  /* step 8.2 */
+        if (r > 0) return r;
+        JS_FreeValue(ctx, s->ev);
+        s->ev = JS_UNDEFINED;
+        if (r < 0) return JS_STEP_ABRUPT;
+        document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_DCL_EVENT_END);                /* step 8.3 */
+        return JS_STEP_DONE;
+}
+
+static const JSTrampStepDef doc_dcl_def = {
+    sizeof(DocDclRun), doc_dcl_step, NULL, 0,
+    .visit = doc_dcl_visit,
+    .algorithm = "HTML §13.2.7 \"The end\" step 8's task",
+    .steps = doc_dcl_steps,
+    .host_steps = 1   /* a task's callee document_dcl_task_queue mints */
+};
+
+static int g_doc_dcl_stepid = -1;
+
+/* §13.2.7 step 8, "Queue a global task on the DOM manipulation task source given the Document's relevant global
+   object", whose callee is doc_dcl_def. */
 static void document_dcl_task_queue(JSContext *realm)
 {
+    JSValue fn;
+    JSValueConst argv[1];
+
     DCHECK(document_readiness(realm) == 1,
            "§13.2.7 step 8's DOMContentLoaded task was queued before step 4 made the readiness interactive");
+    DCHECK(g_doc_dcl_stepid >= 0, "§13.2.7 step 8's task was queued before document_init registered its machine");
     document_set_dcl_queued(realm, true);
-    /* §3.1.1: DOMContentLoaded is fired at the document and bubbles, so a listener on window hears it through the
-       document's ancestors. It is not cancelable. */
-    event_target_fire(realm, doc_here(realm)->doc_obj,
-                      event_new(realm, "DOMContentLoaded", /*bubbles*/ true, /*cancelable*/ false),
-                      JS_UNDEFINED, TASK_SOURCE_DOM_MANIPULATION);
+    fn = JS_NewCFunction2(realm, NULL, "documentContentLoaded", 1, JS_CFUNC_step, g_doc_dcl_stepid);
+    CHECK(!JS_IsException(fn), "§13.2.7 step 8: the DOMContentLoaded task's callee could not be allocated");
+    argv[0] = doc_here(realm)->doc_obj;
+    JS_EnqueueCallTask(realm, fn, 1, argv, TASK_SOURCE_DOM_MANIPULATION);
+    JS_FreeValue(realm, fn);
 }
 
 /* §13.2.7 step 11, "Queue a global task on the DOM manipulation task source given the Document's relevant global
@@ -5021,6 +5103,8 @@ void document_init(JSContext *ctx)
     /* §6.2's visibility state is a document's, and page_visibility_install runs from document_install_proto below,
        so its declaration is paired here rather than in each host's init list. */
     page_visibility_init(ctx);
+    /* HTML §3.1.5's document load timing info is a Document's, built by document_install_proto below. */
+    document_load_timing_init(ctx);
     /* HTML §3.1.6's render-blocking element set is a Document's, built by document_install_proto below. */
     render_blocking_init(ctx);
     /* HTML §6.6's focused area is a Document's state too, and focus_install_document_members runs from
@@ -5042,14 +5126,17 @@ void document_init(JSContext *ctx)
        and given back once at document_agent_free (the setter asserts both). */
     engine_set_document_done_hook(document_lifecycle_step);
     engine_set_parse_end_hooks(document_parse_end_due, document_parse_end_step);   /* §13.2.7 step 4 */
-    DCHECK(g_doc_ready_stepid < 0 && g_doc_load_stepid < 0,
-           "§3.1.5's readiness machine or §13.2.7 step 11's task machine was registered twice in one agent");
+    DCHECK(g_doc_ready_stepid < 0 && g_doc_load_stepid < 0 && g_doc_dcl_stepid < 0,
+           "§3.1.5's readiness machine or one of §13.2.7's task machines was registered twice in one agent");
     g_doc_ready_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_ready_def);
     CHECK(g_doc_ready_stepid >= 0, "§3.1.5's readiness machine could not be registered with this runtime");
     agent_state_id("document", &g_doc_ready_stepid, "§3.1.5's readiness update machine");
     g_doc_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_load_def);
     CHECK(g_doc_load_stepid >= 0, "§13.2.7 step 11's task machine could not be registered with this runtime");
     agent_state_id("document", &g_doc_load_stepid, "§13.2.7 step 11's load task machine");
+    g_doc_dcl_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_dcl_def);
+    CHECK(g_doc_dcl_stepid >= 0, "§13.2.7 step 8's task machine could not be registered with this runtime");
+    agent_state_id("document", &g_doc_dcl_stepid, "§13.2.7 step 8's DOMContentLoaded task machine");
     agent_state_ptr("document", &g_document_rt,
                     "the runtime §4.5's interface and its ten sub-components declared into, and the latch");
     agent_state_class("document", &g_document_class, "§4.5's interface prototype slot and brand");
@@ -5103,6 +5190,7 @@ void document_install_proto(JSContext *ctx)
     node_install_nonelement_parent_mixin(ctx, proto, document_is, "Document");
     /* HTML §6.2's `visibilityState` and `hidden`: one source and the comparison the spec defines over it. */
     page_visibility_install(ctx, proto);
+    document_load_timing_install(ctx);
     render_blocking_install(ctx);
     /* HTML §6.6.6's `activeElement` (DocumentOrShadowRoot) and `hasFocus()`, and this realm's initial focused area,
        the viewport, built with the realm so it is baseline. */
@@ -6048,6 +6136,7 @@ void document_agent_free(JSRuntime *rt)
     focus_free();
     render_blocking_free();
     page_visibility_free();
+    document_load_timing_free();
     selection_free();
     dom_implementation_free();
     document_type_free();

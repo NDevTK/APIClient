@@ -14,6 +14,7 @@
 #include "core/html/document_open.h"
 #include "core/html/html_parser_snapshot.h"   /* a fork arm's parser state, put back before it writes */
 #include "core/html/html_parse.h"
+#include "core/loader/document_load_timing.h"
 #include "core/scripting.h"   /* step 16's parser takes its scripting flag from the Document */
 #include "solver/cow.h"
 #include "solver/dom_cow.h"
@@ -626,6 +627,7 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
           "§8.4.1 step 16's parser could not be created — the document has already been emptied by step 11, so "
           "there is no state to return to and a page whose `document.write` silently did nothing would be "
           "reported on as a blank document it never built");
+    if (realm != NULL) document_load_timing_parser_associated(realm);   /* step 16's association, read by §3.1.5 */
     /* The open is this flow's first write: a script-created parser at nesting level 0, its insertion point at
        the end of the empty stream. */
     {

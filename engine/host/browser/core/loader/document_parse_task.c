@@ -6,10 +6,14 @@
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/html/document_open.h"   /* the Document's parser record, shared with document.write */
+#include "core/loader/document_load_timing.h"
 
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
 {
+    JSContext *realm;
+
     DCHECK(t != NULL && dom != NULL && load != NULL, "a parse task was opened with no Document or no load");
+    realm = document_realm_of(lxb_dom_interface_node(dom));
     t->load = load;
     t->dom = dom;
     t->psnap = JS_UNDEFINED;
@@ -18,7 +22,10 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     html_script_exec_init(&t->exec);
     t->style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
     document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
-    document_load_parser_stand(document_realm_of(lxb_dom_interface_node(dom)), true);
+    document_load_parser_stand(realm, true);
+    /* HTML §7.5.2 "Loading HTML documents": "create an HTML parser ... and associate it with document". An XML
+       parser is not one, so §3.1.5 step 3 records no moment for an XML document. */
+    if (document_load_is_html(load)) document_load_timing_parser_associated(realm);
 }
 
 /* HTML §13.2.6.4.8's insertion point "just before the next input character" and the nesting level raised, for
