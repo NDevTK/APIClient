@@ -24748,7 +24748,9 @@ _Static_assert(CONT_ARRAY_LEN_FWD == CONT_ARRAY_LEN, "the forward alias used by 
     F(POD, uint8_t, jumps)                                                                                     \
     F(POD, int8_t, base)                                                                                       \
     F(POD, int8_t, vdepth)                                                                                     \
-    F(OWN_VAL, JSValue, arr)
+    F(OWN_VAL, JSValue, arr)                                                                                   \
+    F(OWN_LIST, ask_n, ask)           /* [this, the realm's ToBoolean asker, the phase's unknown answer] */    \
+    F(POD, int, ask_n)
 CONT_RECORD_DEFINE(JSWithHas, js_with_has, JS_WITH_HAS_FIELDS)
 /* An object Environment Record's operations, in the order 9.1.1.2.x states them. FIVE of the page's operations
    live between HasBinding and the access itself, and every one is a trap on a Proxy base. */
@@ -33159,12 +33161,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(exception);
                     }
                     if (sk0 == CONT_FOROF_UNPACK || sk0 == CONT_AFS_GET || sk0 == CONT_PROMISE_ALL_GET
-                        || sk0 == CONT_GOPD_DESC) {
+                        || sk0 == CONT_GOPD_DESC || sk0 == CONT_WITH_HAS) {
                         /* a sequence's ToBoolean ask threw: it ends as its throwing field read does */
                         DCHECK(souter0 != NULL && h->orig_cfirst == 0 && h->orig_cargc == 0,
                                "a sequence's ToBoolean ask threw with operands on the frame or no record");
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
+                        if (sk0 == CONT_WITH_HAS) {
+                            JSWithHas *wh0 = souter0;
+                            DCHECK(wh0->ask != NULL, "a `with` reference's ask threw while its record asked none");
+                            js_with_has_free(ctx, wh0);
+                            JUMP(exception);
+                        }
                         if (sk0 == CONT_GOPD_DESC) {
                             JSGopdDesc *gd0 = souter0;
                             DCHECK(js_desc_cursor_asking(&gd0->cur),
@@ -33444,13 +33452,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_consume_deliver_iterator);
                     }
                     if (souter_kind == CONT_FOROF_UNPACK || souter_kind == CONT_AFS_GET
-                        || souter_kind == CONT_PROMISE_ALL_GET || souter_kind == CONT_GOPD_DESC) {
+                        || souter_kind == CONT_PROMISE_ALL_GET || souter_kind == CONT_GOPD_DESC
+                        || souter_kind == CONT_WITH_HAS) {
                         /* the machine WAS the realm's ToBoolean asker, called by an iterator-result unpack or a
                            trap result's descriptor walk from its record's own buffer (an inner machine), so there
                            are no operands to drop. The record's phase says the Boolean answers its ask. */
                         DCHECK(souter != NULL && cfirst == 0 && cargc == 0,
                                "a sequence's ToBoolean ask completed with operands on the frame or no record");
                         ret_val = r; ir.cont_st = souter;
+                        if (souter_kind == CONT_WITH_HAS) JUMP(do_with_has_deliver);
                         if (souter_kind == CONT_GOPD_DESC) JUMP(do_gopd_desc_step);
                         if (souter_kind == CONT_AFS_GET) JUMP(do_async_from_sync_step);
                         if (souter_kind == CONT_PROMISE_ALL_GET) JUMP(do_promise_all_step);
@@ -46048,6 +46058,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    which is why it shares this machine instead of owning a second copy of it. */
                 obj = wh->base ? sp[-wh->base] : ctx->global_obj;
 
+                if (wh->ask) {
+                    /* the realm's asker answered the phase's ToBoolean: its Boolean stands for the answer */
+                    DCHECK(JS_IsBool(ret_val), "a `with` reference's ToBoolean ask was answered with something "
+                                               "not a Boolean");
+                    free_arg_list(ctx, wh->ask, wh->ask_n);
+                    wh->ask = NULL; wh->ask_n = 0;
+                } else if ((wh->phase == WH_HAS || wh->phase == WH_UNSCOP_KEY || wh->phase == WH_HAS2)
+                           && js_value_is_concolic(ret_val)) {
+                    /* HasProperty over an unknown base answers an unknown Boolean, and step 6.a's
+                       ToBoolean(Get(unscopables, name)) can read one: each phase branches on it, so it is asked
+                       of the realm's asker from this record's own buffer, and its Boolean re-enters the phase. */
+                    int ar = js_tobool_ask_list(ctx, &wh->ask, &wh->ask_n, ret_val);
+
+                    ret_val = JS_UNDEFINED;
+                    if (unlikely(ar < 0)) { js_with_has_free(ctx, wh); JUMP(exception); }
+                    ir.call_argv = (JSValueConst *)&wh->ask[2]; ir.call_argc = 1;
+                    ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.cd_outer = wh; ir.cd_outer_kind = CONT_WITH_HAS;
+                    JUMP(do_cont_dispatch);
+                }
                 switch (wh->phase) {
                 case WH_HAS:
                     /* 9.1.1.2.1 step 2 answered. */

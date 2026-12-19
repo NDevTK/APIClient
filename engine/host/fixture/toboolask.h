@@ -8,7 +8,9 @@
    §6.2.6.5 ToPropertyDescriptor ( obj ) step 4.a over a descriptor's unknown `enumerable`, read by
    Object.defineProperty and by a `getOwnPropertyDescriptor` trap's result (§10.5.5 step 12). A descriptor whose
    prototype is unknown makes §6.2.6.5 step 3's HasProperty answer unknown, so step 4 forks over it (its own
-   script, since the worlds that find `get` or `set` throw). One of test_forced.c's
+   script, since the worlds that find `get` or `set` throw). A `with` over an unknown object forks HasBinding's
+   HasProperty answer and its @@unscopables test, so the name resolves on the object in one world (`inner`) and
+   falls through in another (`outer`). One of test_forced.c's
    exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_TOBOOLASK_H
 #define ENGINE_HOST_FIXTURE_TOBOOLASK_H
@@ -36,6 +38,10 @@ static const char HTML_TOBOOLASK[] =
     "</script><script>"
     "fetch('/api/dnhasdesc?c=' + Object.keys(Object.defineProperty({}, 'k',"
     " { __proto__: window.__tfDnHasDesc, value: 1, writable: true, configurable: true })).length);"
+    "</script><script>"
+    "var dnWithK = 'outer', dnWithR;"
+    "with (window.__tfDnWith) { dnWithR = dnWithK; }"
+    "fetch('/api/dnwith?c=' + (dnWithR === 'outer' ? 'outer' : 'inner'));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

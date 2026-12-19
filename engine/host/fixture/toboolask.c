@@ -26,6 +26,10 @@ static void probes_toboolask(const char *js, Probe *tab, int *n) {
                  param_value_is(js, dn_traps[k], "c", "true") && param_value_is(js, dn_traps[k], "c", "false"),
                  "a Proxy trap or a descriptor's field returning an unknown did not answer both true and false, "
                  "so the ToBoolean of it did not fork");
+    fold_row(&dndone_tt, &dndone_why,
+             param_value_is(js, "/api/dnwith", "c", "inner") && param_value_is(js, "/api/dnwith", "c", "outer"),
+             "a `with` over an unknown object did not resolve its name both on the object and past it, so "
+             "HasBinding's ToBoolean of the unknown HasProperty answer did not fork");
     const Probe rows[] = {
         { "tobool-ask", dndone_tt, "__tfDnFor", SESS_EXPLORE, dndone_why },
     };
