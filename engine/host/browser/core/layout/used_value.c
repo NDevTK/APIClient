@@ -2052,9 +2052,8 @@ static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *
              (self.value == CSS_KEYWORD_LEGACY && !self.legacy));
 }
 
-/* The used content width of CSS 2.1 §17.2.1's anonymous cell `cb` names (UV_CB_ANON_CELL): the columns it covers
-   (core/layout/table_width.h's `table_cell_used_border_box`, as `uv_table_cell_used_width` reads an element
-   cell's) less its edges, zero or a crash (`table_anonymous_cell_edges`). */
+/* The used content width of CSS 2.1 §17.2.1's anonymous cell `cb` names (UV_CB_ANON_CELL), over the columns
+   `uv_table_cell_used_width` reads an element cell's from. */
 static CssPx uv_anon_cell_width(UvCb cb)
 {
     TableRef table;
@@ -2073,10 +2072,7 @@ static CssPx uv_anon_cell_width(UvCb cb)
             "the member it climbed from; the two walks over §17.2.1's box generation have come apart",
             box_subject(cb.element, nbuf, sizeof nbuf));
     table_widths(table, &grid, &widths);
-    w = css_px(0.0);
-    if (cell != NULL)
-        w = css_px_max(css_px_sub(table_cell_used_border_box(&widths, cell), table_anonymous_cell_edges(table)),
-                       css_px(0.0));
+    w = cell != NULL ? table_anonymous_cell_used_content_width(table, &widths, cell) : css_px(0.0);
     table_widths_release(&widths);
     table_grid_release(&grid);
     return w;

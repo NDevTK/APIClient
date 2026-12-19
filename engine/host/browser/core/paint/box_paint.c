@@ -1565,10 +1565,10 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
    disagreeing about which nodes the context holds. It is checked only on a TRUE return, because a painter that
    stopped at an operand it could not compute is meant to keep its prefix. */
 static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFlowRun run,
-                                  CssPx origin_x, CssPx origin_y)
+                                  LineBoxAvailableWidth avail, CssPx origin_x, CssPx origin_y)
 {
     LineBoxGlyph *g = NULL;
-    size_t n = line_box_glyphs(style, run, &g);
+    size_t n = line_box_glyphs(style, run, avail, &g);
     /* A CONTEXT THAT PLACED NO CHARACTER, STATED BEFORE THE WALK RATHER THAN INFERRED AFTER IT. The
        enumeration below still runs — CSS 2.1 §E.2's step 7.2.1 items 1 and 3 are an inline box's own
        background and border and are laid whether or not that box holds text — so this is a reason the offer
@@ -1794,7 +1794,7 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
         whole.after = NULL;
         whole.end = NULL;
         bp_scrolled_content_origin(el, &x, &y);
-        return bp_context_step_7_2_1(st, el, whole, x, y);
+        return bp_context_step_7_2_1(st, el, whole, line_box_available_width_derived(), x, y);
     }
     n = block_flow_anonymous_boxes(el, &v);
     /* THE CONTAINER'S OWN CONTENT ORIGIN IS ASKED FOR ONLY WHERE THERE IS A BOX TO MEASURE FROM IT, which is
@@ -1811,7 +1811,8 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
     if (n == 0) { free(v); bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT); return true; }
     bp_scrolled_content_origin(el, &x, &y);
     for (i = 0; i < n && ok; i++)
-        ok = bp_context_step_7_2_1(st, el, v[i].run, css_px_add(x, v[i].content_x), css_px_add(y, v[i].content_y));
+        ok = bp_context_step_7_2_1(st, el, v[i].run, line_box_available_width_derived(), css_px_add(x, v[i].content_x),
+                                   css_px_add(y, v[i].content_y));
     free(v);
     return ok;
 }
@@ -2074,10 +2075,10 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     if (establishes) {
         whole.after = NULL;
         whole.end = NULL;
-        return line_box_glyphs_ask(el, whole);
+        return line_box_glyphs_ask(el, whole, line_box_available_width_derived());
     }
     if (!block_flow_anonymous_boxes_ask(el, &v, &n)) return false;
-    for (i = 0; i < n && ready; i++) ready = line_box_glyphs_ask(el, v[i].run);
+    for (i = 0; i < n && ready; i++) ready = line_box_glyphs_ask(el, v[i].run, line_box_available_width_derived());
     free(v);
     return ready;
 }

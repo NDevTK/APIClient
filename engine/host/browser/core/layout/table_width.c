@@ -729,6 +729,14 @@ CssPx table_cell_used_border_box(const TableUsedWidths *widths, const TableGridC
     return w;
 }
 
+CssPx table_anonymous_cell_used_content_width(TableRef table, const TableUsedWidths *widths,
+                                              const TableGridCell *cell)
+{
+    DCHECK(cell != NULL && cell->box.element == NULL, "an anonymous cell's width was asked of an element cell");
+    return css_px_max(css_px_sub(table_cell_used_border_box(widths, cell), table_anonymous_cell_edges(table)),
+                      css_px(0.0));
+}
+
 void table_widths_release(TableUsedWidths *w)
 {
     if (w == NULL) return;

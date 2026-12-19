@@ -101,6 +101,12 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGri
    `table_cell_border_edges`. */
 CssPx table_cell_used_border_box(const TableUsedWidths *widths, const TableGridCell *cell);
 
+/* CSS 2.1 §17.2.1's anonymous cell `cell`'s used content width: the border box above less its edges, zero or a
+   crash (core/layout/table_column_width.h's `table_anonymous_cell_edges`), floored at zero. It is the width of
+   its one inline formatting context's line boxes and the containing block of every box inside it. */
+CssPx table_anonymous_cell_used_content_width(TableRef table, const TableUsedWidths *widths,
+                                              const TableGridCell *cell);
+
 /* Releases what `table_widths` stored. A zero-column answer holds NULL and is accepted. */
 void table_widths_release(TableUsedWidths *w);
 

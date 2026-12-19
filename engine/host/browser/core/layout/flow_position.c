@@ -232,9 +232,10 @@ static CssPx fp_table_leading_edge(TableRef table, bool vertical)
 
 /* `el` is the box being placed, not the table: the refusals below name it. False ("not yet") when the table
    box's origin or a walk §17.5.3 reads was deferred; nothing is then held. */
-static bool fp_table_frame_build_ask(lxb_dom_element_t *el, FpTableFrame *out)
+static bool fp_table_frame_of_ask(TableRef table, FpTableFrame *out)
 {
-    if (!table_box_table_of_ask(el, &out->table) || !fp_table_ref_origin_ask(out->table, &out->origin)) return false;
+    out->table = table;
+    if (!fp_table_ref_origin_ask(out->table, &out->origin)) return false;
     table_grid_build(out->table, &out->grid);
     table_widths(out->table, &out->grid, &out->widths);
     if (!table_heights_ask(out->table, &out->grid)) {
@@ -244,6 +245,14 @@ static bool fp_table_frame_build_ask(lxb_dom_element_t *el, FpTableFrame *out)
     }
     table_heights(out->table, &out->grid, &out->heights);
     return true;
+}
+
+/* The frame of the table box internal box `el` is in. */
+static bool fp_table_frame_build_ask(lxb_dom_element_t *el, FpTableFrame *out)
+{
+    TableRef table;
+
+    return table_box_table_of_ask(el, &table) && fp_table_frame_of_ask(table, out);
 }
 
 static void fp_table_frame_release(FpTableFrame *f)
@@ -371,6 +380,18 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
         *out = p;
         return true;
     }
+    *out = fp_table_grid_origin(&f, cell->row, cell->col, cell->colspan);
+    fp_table_frame_release(&f);
+    return true;
+}
+
+bool flow_anonymous_cell_origin_ask(TableRef table, const TableGridCell *cell, FlowPoint *out)
+{
+    FpTableFrame f;
+
+    DCHECK(cell != NULL && cell->box.element == NULL && out != NULL,
+           "an anonymous cell's origin was asked of no cell, of an element cell, or with nowhere to put it");
+    if (!table_box_ask(table) || !fp_table_frame_of_ask(table, &f)) return false;
     *out = fp_table_grid_origin(&f, cell->row, cell->col, cell->colspan);
     fp_table_frame_release(&f);
     return true;

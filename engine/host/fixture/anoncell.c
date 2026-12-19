@@ -31,7 +31,14 @@ static void probes_anoncell(const char *js, Probe *tab, int *n) {
         { "c7", "30_288_70_20", "Chrome: the element cell beside percentage-sized inline-blocks is misplaced" },
         { "k4", "0_308_100_40",
           "Chrome: CSS 2.1 §10.1: a span's `padding-left: 90%` in an anonymous cell does not resolve against it" },
-        { "z", "0_348_1280_4", "Chrome: the block after the tables is misplaced" },
+        { "t8", "0_348_29.46875_20", "Chrome: a row holding a span in an anonymous cell is missized" },
+        { "s8", "13.90625_352_10.5625_11",
+          "Chrome: CSSOM View §6: a span on an anonymous cell's line is not placed in that cell" },
+        { "c8", "24.46875_348_5_20", "Chrome: the element cell after a span's anonymous cell is misplaced" },
+        { "t9", "0_368_30_40", "Chrome: a table whose anonymous cell holds a two-line span is missized" },
+        { "s9", "0_372_25.03125_31",
+          "Chrome: CSSOM View §6: a span across two lines of an anonymous cell is not filled at the cell's width" },
+        { "z", "0_408_1280_4", "Chrome: the block after the tables is misplaced" },
     };
     const char *at_why = NULL; int at_tt = !!strstr(js, "\"/api/anoncell\"");
     unsigned i;

@@ -20,6 +20,7 @@
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
+#include "core/layout/flow_position.h"
 #include "core/layout/grid_baseline.h"
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/intrinsic_size.h"
@@ -30,6 +31,9 @@
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/table_box.h"
+#include "core/layout/table_grid.h"
+#include "core/layout/table_width.h"
 #include "core/layout/text_run.h"
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"   /* the residency span a paid fill is re-derived in */
@@ -2614,15 +2618,13 @@ static void lb_visual_extent(const TextRunMeasure *m, TextRunLine line, size_t l
     text_run_visual_line_release(&vis);
 }
 
-bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run)
+bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
 {
-    LineBoxAvailableWidth avail = line_box_available_width_derived();
-
     DCHECK(style != NULL, "CSS 2.1 §E.2's step 7.2.1 text was asked for with no establishing element");
     return line_box_atomics_ask(style, run, avail) && line_box_extents_ask(style, run, avail);
 }
 
-size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph **out)
+size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out)
 {
     LayoutJobDrive d;
     LbFill *f;
@@ -2647,8 +2649,8 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
     /* A paint answers synchronously, so this entry is a drive over its ask, which finds both answers held when
        the paint asked them first (core/paint/box_paint.c's box_paint_ready). */
     layout_job_drive_begin(&d);
-    while (!line_box_glyphs_ask(style, run)) (void)block_flow_drive_deferred(&d);
-    f = lb_layout(style, run, line_box_available_width_derived());
+    while (!line_box_glyphs_ask(style, run, avail)) (void)block_flow_drive_deferred(&d);
+    f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
     for (i = 0; i < f->n; i++) {
         /* The line's baseline, `e.above` (its maximum `A'`) below its top edge: the coordinate
@@ -2738,6 +2740,8 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
 typedef struct {
     BlockFlowRun run;        /* the content of one of §9.2.1.1's boxes — block_flow.h's own range */
     CssPx origin_x, origin_y;/* that box's content origin inside the container, block_flow.h's own offsets */
+    LineBoxAvailableWidth avail; /* its line box width: derived from `style` for §9.2.1.1's boxes, which fill
+                                    its content box; stated for an anonymous cell, which does not */
 } LbBox;
 
 typedef struct {
@@ -2936,6 +2940,7 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
             ctx->box[found].run = v[i].run;
             ctx->box[found].origin_x = v[i].content_x;
             ctx->box[found].origin_y = v[i].content_y;
+            ctx->box[found].avail = line_box_available_width_derived();
             found++;
         }
     }
@@ -2983,6 +2988,57 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
     return true;
 }
 
+/* The context of CSS 2.1 §17.2.1's anonymous cell holding member `child` of table part `part`'s sequence (a table,
+   row group or row that does not wrap it in a cell of its own): the cell's one §9.4.2 context over its range
+   (core/layout/block_flow.h's `block_flow_anonymous_cell_run`), styled by `part`, whose line box width is the
+   cell's used content width (core/layout/table_width.h). Its origin is the cell's content box less `part`'s
+   content origin, so a caller adding `part`'s (`flow_content_origin_ask`) reaches the cell. False ("not yet")
+   when the table's layout or an origin was deferred; `*ctx` is then unwritten. */
+static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *child, LbContext *ctx)
+{
+    TableRef table;
+    TableGrid grid;
+    TableUsedWidths widths;
+    const TableGridCell *cell;
+    FlowPoint at, content;
+    CssPx unused;
+    char pbuf[160];
+
+    if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(part)))) {
+        table = table_ref_of_element(part);
+        if (!table_box_ask(table)) return false;
+    } else if (!table_box_table_of_ask(part, &table)) {
+        return false;
+    }
+    if (!used_value_table_border_box_ask(table, false, &unused) || !flow_content_origin_ask(part, &content))
+        return false;
+    table_grid_build(table, &grid);
+    cell = table_grid_anonymous_cell_holding(&grid, part, box_tree_member_at(child));
+    if (cell == NULL) {
+        table_grid_release(&grid);
+        DFAILF("%s: a box on a line in its sequence is in no anonymous cell of its table's grid; §17.2.1's box "
+               "generation and §17.5's grid have come apart", box_subject(part, pbuf, sizeof pbuf));
+        return false;
+    }
+    if (!flow_anonymous_cell_origin_ask(table, cell, &at)) {
+        table_grid_release(&grid);
+        return false;
+    }
+    table_widths(table, &grid, &widths);
+    ctx->style = part;
+    ctx->box = lexbor_malloc(sizeof *ctx->box);
+    CHECK(ctx->box != NULL, "out of memory naming the one inline formatting context of an anonymous cell");
+    ctx->box[0].run = block_flow_anonymous_cell_run(&cell->box);
+    ctx->box[0].origin_x = css_px_sub(at.x, content.x);
+    ctx->box[0].origin_y = css_px_sub(at.y, content.y);
+    ctx->box[0].avail =
+        line_box_available_width_stated(table_anonymous_cell_used_content_width(table, &widths, cell));
+    ctx->n = 1;
+    table_widths_release(&widths);
+    table_grid_release(&grid);
+    return true;
+}
+
 /* The inline formatting context `subject` (a box on a line, or a Text node) is on: the nearest ancestor that
    generates a block container box, reached by walking past the inline boxes between, then which of §9.4.2's
    two shapes holds this box. §9.4.2's
@@ -3015,16 +3071,22 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
         bool inline_box = css_display_spells(d, CSS_KEYWORD_INLINE);
         bool step_over = inline_box || css_display_spells(d, CSS_KEYWORD_CONTENTS);
 
+        /* A table, row group or row puts a box it does not wrap in CSS 2.1 §17.2.1's anonymous cell, the
+           nearest block container, whose context is its own. */
+        if (!container && !step_over && table_box_kind_is_tabular_container(table_box_kind(d))) {
+            if (!lb_anonymous_cell_context(anc, child, &ctx)) return false;
+            *out = ctx;
+            return true;
+        }
         /* The `container` arm below returns, so this test is reached only with `container` false. */
         if (!container && !step_over)
             DFAILF("<%s> (display `%s`), ancestor <%s> (display `%s`): "
                   "CSS 2.2 §9.4.2's inline formatting context was asked for an inline box whose nearest "
-                  "box-generating ancestor is neither a BLOCK CONTAINER nor an inline box it can be reached "
-                  "through. Its computed `display` makes it a table box, a table row or row group, a flex or "
-                  "grid container, or a box that generates none at all — and each of those puts this box in a "
-                  "formatting context a DIFFERENT module owns: CSS 2.1 §17.5 \"Visual layout of table "
-                  "contents\" for the first three, css-flexbox-1 §4 \"Flex Items\" and "
-                  "css-grid-1 §6.1 \"Grid Item Display\" for the next two, which "
+                  "box-generating ancestor is neither a BLOCK CONTAINER, a table part holding it in an "
+                  "anonymous cell, nor an inline box it can be reached through. Its computed `display` makes it "
+                  "a column or column group (whose children CSS 2.1 §17.2.1 gives no box), a flex or grid "
+                  "container, or a box that generates none at all — css-flexbox-1 §4 \"Flex Items\" and "
+                  "css-grid-1 §6.1 \"Grid Item Display\" "
                   "BLOCKIFY their children so an `inline` child of one is not an inline box at all. Fix the "
                   "blockification where the child's `display` is computed (css-display §2.7's "
                   "blockification), or BUILD the module that owns the container",
@@ -3048,6 +3110,7 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
                 ctx.box[0].run.end = NULL;
                 ctx.box[0].origin_x = css_px(0.0);
                 ctx.box[0].origin_y = css_px(0.0);
+                ctx.box[0].avail = line_box_available_width_derived();
                 ctx.n = 1;
                 *out = ctx;
                 return true;
@@ -3303,8 +3366,8 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        content edge, keeping coordinates in line_box.h's frame (offsets from the container's content box) while
        lines are measured inside their box; the seed is zero for the unmixed shape. */
     for (b = 0; b < ctx.n; b++) {
-        if (!line_box_atomics_ask(style, ctx.box[b].run, line_box_available_width_derived()) ||
-            !line_box_extents_ask(style, ctx.box[b].run, line_box_available_width_derived())) {
+        if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }
@@ -3313,7 +3376,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         size_t lo_item, hi_item;
         bool has_open, has_close, present;
 
-        f = lb_layout(style, ctx.box[b].run, line_box_available_width_derived());
+        f = lb_layout(style, ctx.box[b].run, ctx.box[b].avail);
         n = f->n;
         lines = f->lines;
         DCHECK(n >= 1,
@@ -3507,14 +3570,14 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
     lb_require_horizontal_tb(style);
     *establishing = style;
     for (b = 0; b < ctx.n; b++) {
-        if (!line_box_atomics_ask(style, ctx.box[b].run, line_box_available_width_derived()) ||
-            !line_box_extents_ask(style, ctx.box[b].run, line_box_available_width_derived())) {
+        if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }
     }
     for (b = 0; b < ctx.n; b++) {
-        LbFill *f = lb_layout(style, ctx.box[b].run, line_box_available_width_derived());
+        LbFill *f = lb_layout(style, ctx.box[b].run, ctx.box[b].avail);
         const LbLineFacts *facts = lb_fill_facts(f, style);
         size_t count = f->n > 0 ? f->lines[f->n - 1].to : 0;
 
@@ -3564,14 +3627,14 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
     style = ctx.style;
     lb_require_horizontal_tb(style);
     for (b = 0; b < ctx.n; b++) {
-        if (!line_box_atomics_ask(style, ctx.box[b].run, line_box_available_width_derived()) ||
-            !line_box_extents_ask(style, ctx.box[b].run, line_box_available_width_derived())) {
+        if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }
     }
     for (b = 0; b < ctx.n; b++) {
-        LbFill *f = lb_layout(style, ctx.box[b].run, line_box_available_width_derived());
+        LbFill *f = lb_layout(style, ctx.box[b].run, ctx.box[b].avail);
         const LbLineFacts *facts = lb_fill_facts(f, style);
 
         for (i = 0; i < f->n; i++) {
@@ -3604,7 +3667,7 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
         }
     }
     if (has_caret) {
-        LbFill *f = lb_layout(style, ctx.box[cb].run, line_box_available_width_derived());
+        LbFill *f = lb_layout(style, ctx.box[cb].run, ctx.box[cb].avail);
         const LbLineFacts *facts = lb_fill_facts(f, style);
 
         DCHECK(nf == 0, "a collapsed range's caret was placed beside a selection's rectangles");

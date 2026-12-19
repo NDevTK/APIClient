@@ -46,6 +46,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/static_position.h"
+#include "core/layout/table_grid.h"
 
 /* A point in the initial containing block's coordinate space (see the header). */
 typedef struct {
@@ -79,6 +80,12 @@ CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical);
 /* The point `el`'s in-flow content starts: its border-box origin moved inward by `flow_content_inset_ask` on
    each axis. False ("not yet") as `flow_border_box_origin_ask` answers it. */
 bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
+
+/* The top-left corner of CSS 2.1 §17.2.1's anonymous cell `cell`'s border box, which is its content box (its edges
+   are zero or crash, core/layout/table_column_width.h's `table_anonymous_cell_edges`): §17.5's rule 5 over the
+   rectangle `cell` holds, as an element cell is placed. `cell` is a cell of a grid of `table`
+   (core/layout/table_grid.h). False ("not yet") as `flow_border_box_origin_ask` answers it. */
+bool flow_anonymous_cell_origin_ask(TableRef table, const TableGridCell *cell, FlowPoint *out);
 
 /* CSS 2.2 §9.4.1's horizontal rule for in-flow block-level `el`: the distance from its containing block's left
    content edge to its left border edge, over that block's used width and `direction`. */

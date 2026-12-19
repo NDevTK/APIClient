@@ -149,17 +149,14 @@ static CssPx th_cell_box_height(lxb_dom_element_t *cell)
 /* ---- §17.5.3's cell box height for §17.2.1's anonymous cell ---------------------------------------------------
    Its content is one CSS 2.2 §9.4.2 inline formatting context over its range (core/layout/block_flow.h's
    `block_flow_anonymous_cell_run`), styled by its container, whose line box width is the cell's used content
-   width: the columns it covers (core/layout/table_width.h's `table_cell_used_border_box`), as an element cell's
-   is, less its edges. §10.6.3's first bullet over those line boxes is its content height, and the same fill's
-   first line box baseline is §17.5.3's cell baseline; with no line box that baseline is "the bottom of content
-   edge of the cell box". Its edges are zero or crash (`table_anonymous_cell_edges`), so the border box is the
-   content box. */
+   width (core/layout/table_width.h's `table_anonymous_cell_used_content_width`). §10.6.3's first bullet over
+   those line boxes is its content height, and the same fill's first line box baseline is §17.5.3's cell
+   baseline; with no line box that baseline is "the bottom of content edge of the cell box". Its edges are zero
+   or crash (`table_anonymous_cell_edges`), so the border box is the content box. */
 static LineBoxAvailableWidth th_anonymous_cell_width(TableRef table, const TableUsedWidths *widths,
                                                      const TableGridCell *cell)
 {
-    CssPx content = css_px_sub(table_cell_used_border_box(widths, cell), table_anonymous_cell_edges(table));
-
-    return line_box_available_width_stated(css_px_max(content, css_px(0.0)));
+    return line_box_available_width_stated(table_anonymous_cell_used_content_width(table, widths, cell));
 }
 
 /* The line boxes `th_anonymous_cell_box` reads, asked at the cell's width: the fill's atomic inlines and

@@ -133,12 +133,11 @@ void line_box_record_shed(LineBoxRecord *r);
        line box in the cell"; reading the last there makes a row too short when a taller cell's first line
        sits above its last.
    Both baselines are distances only when `*any_line_box` is true. */
-/* Named residual. Not covered: `line_box_glyphs` and `line_box_inline_fragments` reduce the same fill but
-   derive their width from `style`, so a box whose containing rectangle is not `style`'s content box and which
-   is painted, not only measured or scrolled, would be filled at two widths. Next: the same argument on those
-   two entries, threaded to the same `lb_fill`, as `line_box_content_span_ask` takes it. How its absence would
-   show: a box's height taken over one set of line breaks and its glyph positions over another, so its painted
-   text overflows or falls short of the rectangle its height claimed. */
+/* Named residual. Not covered: `line_box_inline_fragments` reduces the same fill but derives its width from
+   `style`, so a box on a line of a context whose containing rectangle is not `style`'s content box would have
+   its fragments filled at another width than its height. Next: the same argument on that entry, threaded to the
+   same `lb_fill`, as `line_box_glyphs` takes it. How its absence would show: a box's client rects taken over one
+   set of line breaks and its height over another. */
 CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                               bool *any_line_box, CssPx *first_baseline, CssPx *last_baseline);
 
@@ -192,8 +191,8 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
    advances past it.
    Answers the count and stores a newly allocated array at `*out`, which the caller owns and frees; a count of
    zero (an empty inline box, or text §4.1.1 collapsed away) stores NULL and is a positive answer. `style` must
-   be `horizontal-tb`, asserted, because `origin_x` and `baseline_y` are physical left and top. `style` and
-   `run` mean what they mean for `line_box_content_height`. */
+   be `horizontal-tb`, asserted, because `origin_x` and `baseline_y` are physical left and top. `style`,
+   `run` and `avail` mean what they mean for `line_box_content_height`. */
 /* A character's cluster draws its HarfBuzz glyphs (core/layout/text_run.h), each at the cluster's offset plus
    the advances of the cluster's glyphs before it and its own offset. */
 typedef struct {
@@ -205,11 +204,11 @@ typedef struct {
     CssPx baseline_y;           /* its baseline, from the content box's top edge (horizontal-tb, asserted) */
 } LineBoxGlyph;
 
-size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph **out);
+size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out);
 /* What `line_box_glyphs` reads, asked under the caller's resting drive: the fill's atomic inlines and its §10.8
-   extents at the derived width (`line_box_atomics_ask`, then `line_box_extents_ask`). False ("not yet") when one
-   stopped; asking again continues, and the read then finds both answered. */
-bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run);
+   extents at `avail` (`line_box_atomics_ask`, then `line_box_extents_ask`). False ("not yet") when one stopped;
+   asking again continues, and the read then finds both answered. */
+bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
 
 /* One box fragment of an inline box: CSSOM View §6 "Extensions to the Element Interface"'s getClientRects()
  * step 3's "one for each box fragment", one per line box it spans. The four numbers are the fragment's border
