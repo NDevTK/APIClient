@@ -1,18 +1,16 @@
 /* The resting walks document (`restwalks`): flex, float and grid walks over children whose ::before and ::after
    boxes (`content: ""`) and own styles are first read inside the walk, laid out by the rendering update's resting
    drive before any script reads a box. A walk that reads a child's style or generated box without asking it first
-   reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive. A script inserts a
-   replaced flex item and reads its rect, whose transform's reference box is the item's used width; a read that
-   does not ask it opens a drive under the resting job (layout_job.c's DFAIL). A nested flex item's intrinsic walk
-   classifies a text sequence by reading past its next sibling; a scrollWidth read in the script that inserted a
-   flow root's subtree, which no outer float search enters, folds descendants whose styles and generated boxes
-   nothing has resolved yet, as does a parse-time rect
-   of a size-contained grid, whose tracks are sized as if empty, and the offsetHeight of a grid item whose rows
-   are an absolutely positioned grid's, whose static position walks its container's content through a broken
-   inline box. The rows are read two
-   frames later, when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing
-   155.0.8059.84 (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring
-   documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   reaches css_style_declaration.c's DFAIL for a style built whole under a resting drive; a read that opens a drive
+   under the resting job reaches layout_job.c's. Scripts read, under their own resting drives: a just-inserted
+   replaced flex item's rect (its transform's reference box is its used width); a scrollWidth over a just-inserted
+   subtree of a flow root, which no outer float search enters, folding the children of a box of declared size; a
+   size-contained grid's rect, its tracks sized as if empty; and the offsetHeight of an item of an absolutely
+   positioned grid, whose static position walks its container's content through a broken inline box. A nested
+   flex item's intrinsic walk reads a text sequence past its next sibling. The rows are read two frames later,
+   when the layout is clean. Each row is a border box in the viewport, WxH@X_Y; Chrome for Testing 155.0.8059.84
+   (FONTCONFIG_FILE the paint6 profile) gives every value expected. One of test_forced.c's exploring documents
+   (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_RESTWALKS_H
 #define ENGINE_HOST_FIXTURE_RESTWALKS_H
 #ifndef TF_CANVAS_INK
@@ -40,13 +38,14 @@ static const char HTML_RESTWALKS[] =
     "style=\"width: 6px; height: 3px\"></span></div></div>"
     "<div id=\"A\" style=\"display: flow-root; width: 20px; height: 4px\"></div>"
     "<script>var a=document.getElementById('A');"
-    "a.innerHTML='<div class=\"g\" style=\"width: 30px\"></div><div class=\"g\"></div>';var sw=a.scrollWidth;"
-    "</script>"
+    "a.innerHTML='<div style=\"width: 30px; height: 2px\"><div class=\"g\"></div><div class=\"g\"></div></div>';"
+    "var sw=a.scrollWidth;</script>"
     "<div id=\"G\" style=\"float: left; display: grid; contain: size\"><div class=\"g\"></div></div>"
     "<script>var gr=document.getElementById('G').getBoundingClientRect();"
     "gr=gr.width+'x'+gr.height+'@'+gr.left+'_'+gr.top;</script><div style=\"clear: both\"></div>"
     "<div id=\"P\" style=\"display: flow-root; position: relative\"></div><script>"
-    "var p=document.getElementById('P');p.innerHTML='<i class=\"g\"></i><div class=\"g\"></div><div id=\"Q\" "
+    "var p=document.getElementById('P');p.innerHTML='<i class=\"g\"><b><u class=\"g\"></u></b></i>"
+    "<div class=\"g\"></div><div id=\"Q\" "
     "style=\"position: absolute; display: grid; width: 4px; height: 2px\"><div id=\"q1\"></div></div>';"
     "var qh=document.getElementById('q1').offsetHeight;var qt=document.getElementById('Q').offsetTop;</script>"
     "<script>"
