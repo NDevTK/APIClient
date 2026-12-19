@@ -2,6 +2,7 @@
 
 pub mod decoder;
 pub mod hpack_constants;
+pub mod hpack_decoder_adapter;
 pub mod hpack_encoder;
 pub mod hpack_entry;
 pub mod hpack_header_table;
@@ -12,6 +13,8 @@ pub mod huffman;
 pub mod varint;
 
 #[cfg(test)]
+mod hpack_decoder_adapter_test;
+#[cfg(test)]
 mod hpack_encoder_test;
 #[cfg(test)]
 mod hpack_entry_test;
@@ -19,6 +22,8 @@ mod hpack_entry_test;
 mod hpack_header_table_test;
 #[cfg(test)]
 mod hpack_output_stream_test;
+#[cfg(test)]
+mod hpack_round_trip_test;
 #[cfg(test)]
 mod hpack_static_table_test;
 #[cfg(test)]

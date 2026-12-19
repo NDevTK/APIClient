@@ -164,9 +164,11 @@ Each step is its own commits, each with its readings.
      4. The HPACK encoder: the Huffman encoder, HpackOutputStream, HpackHeaderTable, quiche/common's
         HttpHeaderBlock (hpack_encoder.h includes it and the encoder's API takes it) and HpackEncoder.
      5. HpackDecoderAdapter and the headers-handler interface of quiche/http2/core
-        (SpdyHeadersHandlerInterface, NoOpHeadersHandler, RecordingHeadersHandler), with
-        hpack_round_trip_test. The adapter's test and the round-trip test include the encoder, so both are
-        ported after member 4, whole.
+        (SpdyHeadersHandlerInterface and RecordingHeadersHandler), with hpack_round_trip_test. The adapter's
+        test and the round-trip test include the encoder, so both are ported after member 4, whole.
+        NoOpHeadersHandler and HeaderByteListenerInterface are not ported: quiche's adapter reports to its
+        NoOpHeadersHandler only while no handler is bound, and the port's adapter borrows the handler on each
+        call; OgHttp2Session, the other user, is not on net/spdy's path.
      6. spdy_protocol, SpdyFrameBuilder, SpdyFramer, Http2DecoderAdapter and the ALTSVC wire format.
      7. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
         Http2PriorityDependencies and spdy_http_utils.
