@@ -1287,37 +1287,73 @@ static const IdlStepDecl XHR_OPEN_DECL = {
 
 /* ---- §3.5.2 setRequestHeader() -------------------------------------------------------------------------------- */
 
-static JSValue js_xhr_set_request_header(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
-                                         int magic)
+#define XHR_SRH_STAGES(X) \
+    X(XHR_SRH_RUN, "XHR §3.5.2 setRequestHeader() steps 1-6 (step 4's header-name test over an unknown name forks)")
+enum { IDL_STEP_STAGE_BASE(XHR_SRH_STAGES) XHR_SRH_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const XHR_SRH_STEPS[] = { XHR_SRH_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void xhr_srh_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
+
+/* Step 4 over an unknown name forks HEADER_NAME_OP (core/fetch/headers.h), real on the name's example, and the arm
+   that passes combines under the name's display shape. Steps 1-3 read nothing a fork changes, so its re-entry
+   runs them again to the same answer.
+   Named residual. Not covered: step 5 over an unknown name reads the shape's bytes, so such a header is never a
+   forbidden request-header. Next diff builds: an outcome fork over header_forbidden_request, real on the example.
+   Absence shows as: no flow sends an XHR without a header whose name it wrote from unknown input. */
+static int js_xhr_set_request_header_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
+                                          JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    const XhrData *d = xhr_receiver(ctx, this_val);
+    const XhrData *d;
     const char *name, *value;
     char *norm;
     size_t norm_len = 0, name_len = 0, value_len = 0;
     char *lower;
     size_t i;
+    bool name_decided = false;
 
-    (void)magic;
-    if (!d) return JS_EXCEPTION;
-    if (d->state != XHR_OPENED)
-        return JS_ThrowDOMException(ctx, "InvalidStateError", "setRequestHeader() before open()");
-    if (d->send_invoked)
-        return JS_ThrowDOMException(ctx, "InvalidStateError", "setRequestHeader() after send()");
-    name = argc > 0 ? xhr_arg_cstring(ctx, argv[0], &name_len) : NULL;
-    value = argc > 1 ? xhr_arg_cstring(ctx, argv[1], &value_len) : NULL;
+    (void)state; (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
+    *presult = JS_UNDEFINED;
+    STEP_DISPATCH(XHR_SRH_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+    STEP_ARM(XHR_SRH_RUN);
+    DCHECK(argc >= 2, "setRequestHeader() reached its body with fewer than the two arguments its IDL lists");
+    d = xhr_receiver(ctx, hdr->this_val);
+    if (!d) return JS_STEP_ABRUPT;
+    if (d->state != XHR_OPENED) {
+        JS_ThrowDOMException(ctx, "InvalidStateError", "setRequestHeader() before open()");
+        return JS_STEP_ABRUPT;
+    }
+    if (d->send_invoked) {
+        JS_ThrowDOMException(ctx, "InvalidStateError", "setRequestHeader() after send()");
+        return JS_STEP_ABRUPT;
+    }
+    if (concolic_is(argv[0])) {
+        int arm = 0, r = step_fork_run(ctx, hdr, argv[0], HEADER_NAME_OP, 2, header_name_real(ctx, argv[0]), &arm);
+
+        if (r) return r;
+        DCHECKF(arm == 0 || arm == 1, "setRequestHeader()'s header-name fork answered completion %d", arm);
+        if (arm == 1) {
+            JS_ThrowDOMException(ctx, "SyntaxError", "setRequestHeader() with a bad header name or value");
+            return JS_STEP_ABRUPT;
+        }
+        name_decided = true;
+    }
+    name = xhr_arg_cstring(ctx, argv[0], &name_len);
+    value = xhr_arg_cstring(ctx, argv[1], &value_len);
     if (!name || !value) {
         if (name) JS_FreeCString(ctx, name);
         if (value) JS_FreeCString(ctx, value);
-        return JS_EXCEPTION;
+        return JS_STEP_ABRUPT;
     }
     /* Steps 3-4 as Fetch §5.1 states them, through the one implementation of that grammar: normalize the
        value, then refuse a name that is not a token or a value that is not a header value. */
     norm = header_value_normalize_valid(value, value_len, &norm_len);
     JS_FreeCString(ctx, value);
-    if (!header_name_valid(name, name_len) || !norm) {
+    if ((!name_decided && !header_name_valid(name, name_len)) || !norm) {
         free(norm);
         JS_FreeCString(ctx, name);
-        return JS_ThrowDOMException(ctx, "SyntaxError", "setRequestHeader() with a bad header name or value");
+        JS_ThrowDOMException(ctx, "SyntaxError", "setRequestHeader() with a bad header name or value");
+        return JS_STEP_ABRUPT;
     }
     /* Step 5: a forbidden request-header is a silent no-op, never a throw — a page that sets `Host`
        defensively must keep working. */
@@ -1337,8 +1373,12 @@ static JSValue js_xhr_set_request_header(JSContext *ctx, JSValueConst this_val, 
     free(lower);
     free(norm);
     JS_FreeCString(ctx, name);
-    return JS_UNDEFINED;
+    return JS_STEP_DONE;
 }
+
+static const IdlStepDecl XHR_SRH_DECL = {
+    js_xhr_set_request_header_step, 0, xhr_srh_visit, NULL, "XHR §3.5.2 setRequestHeader(name, value)", XHR_SRH_STEPS
+};
 
 /* ---- §3.5.3 timeout, §3.5.4 withCredentials, §3.5.5 upload ------------------------------------------------- */
 
@@ -4078,7 +4118,7 @@ void xhr_init(JSContext *ctx)
     g_send_stepid = idl_method_id_step(ctx, SEND_ARGS, 1, NULL, 0, &XHR_SEND_DECL, 0);
     idl_optional_from(0);
     g_abort_stepid = idl_method_id_step(ctx, NULL, 0, NULL, 0, &XHR_ABORT_DECL, 0);
-    g_id_set_request_header = idl_method_id(ctx, SET_HEADER_ARGS, 2, js_xhr_set_request_header, 0);
+    g_id_set_request_header = idl_method_id_step(ctx, SET_HEADER_ARGS, 2, NULL, 0, &XHR_SRH_DECL, 0);
     g_id_get_response_header = idl_method_id(ctx, GET_HEADER_ARGS, 1, js_xhr_get_response_header, 0);
     g_id_get_all = idl_method_id(ctx, NULL, 0, js_xhr_get_all_response_headers, 0);
     g_id_override_mime = idl_method_id(ctx, OVERRIDE_ARGS, 1, js_xhr_override_mime_type, 0);

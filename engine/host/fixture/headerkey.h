@@ -5,7 +5,8 @@
    name (validate a header step 1 throws a TypeError), so `new Headers(rec)` either builds one header
    (hk-built?n=1) or throws a TypeError (hk-threw), and `fetch` with the same record either sends (hk-sent) or
    rejects (hk-refused). The same unknown named to §5.1's append, set and delete forks validate step 1 the same
-   way (hk-member). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK,
+   way (hk-member), and named to XHR §3.5.2 setRequestHeader() it forks step 4, whose refusal is a SyntaxError
+   (hk-xhrset). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK,
    which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_HEADERKEY_H
 #define ENGINE_HOST_FIXTURE_HEADERKEY_H
@@ -33,6 +34,13 @@ static const char HTML_HEADERKEY[] =
     "  fetch('/api/hk-member?r=ok');"
     "} catch (e) {"
     "  fetch('/api/hk-member?r=' + e.name);"
+    "}"
+    "var hkx = new XMLHttpRequest(); hkx.open('GET', '/api/hk-xhr');"
+    "try {"
+    "  hkx.setRequestHeader(hkn, 'v');"
+    "  fetch('/api/hk-xhrset?r=ok');"
+    "} catch (e) {"
+    "  fetch('/api/hk-xhrset?r=' + e.name);"
     "}"
     "</script>"
     TF_CANVAS_INK

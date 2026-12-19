@@ -1405,10 +1405,10 @@ void headers_fill_visit(JSContext *ctx, HeadersFill *f, JSStepVisit *v)
     iter_cursor_visit(ctx, &f->inner, v);
 }
 
-/* The two questions the fill asks of an unknown name. Completion 0 is the name that passes, 1 the TypeError. */
+/* The fill's first question of an unknown record key; its second is HEADER_NAME_OP. Completion 0 is the name
+   that passes, 1 the TypeError. */
 #define HDR_KEY_BYTESTRING_OP "Web IDL §3.2.11 ByteString step 2 (no element of x is greater than 255), over a " \
                               "Headers record key"
-#define HDR_NAME_OP "Fetch §5.1 Headers class, validate a header step 1 (name is a header name)"
 
 static int headers_is_bytestring(const char *s, size_t n) { return idl_is_bytestring(s, n); }
 
@@ -1429,6 +1429,12 @@ static int headers_example_real(JSContext *ctx, JSValueConst v, int (*valid)(con
     }
     JS_FreeValue(ctx, ex);
     return real;
+}
+
+int header_name_real(JSContext *ctx, JSValueConst name)
+{
+    DCHECK(concolic_is(name), "the header-name question was asked of a name that has bytes");
+    return headers_example_real(ctx, name, header_name_is_valid);
 }
 
 /* Web IDL §3.2.23 step 4.2.1's `typedKey = key converted to K`, and K is ByteString — run BEFORE the value's [[Get]] is
@@ -1657,8 +1663,7 @@ int headers_fill_run(JSContext *ctx, JSStepHdr *h, HeadersFill *f, JSValueConst 
         if (concolic_is(f->name)) {
             int arm = 0;
 
-            r = step_fork_run(ctx, h, f->name, HDR_NAME_OP, 2,
-                              headers_example_real(ctx, f->name, header_name_is_valid), &arm);
+            r = step_fork_run(ctx, h, f->name, HEADER_NAME_OP, 2, header_name_real(ctx, f->name), &arm);
             if (r) return r;
             DCHECKF(arm == 0 || arm == 1, "the Headers fill's header-name fork answered completion %d", arm);
             if (arm == 1) {
@@ -1720,8 +1725,7 @@ static int js_headers_write_step(JSContext *ctx, JSStepHdr *hdr, void *state, in
     if (concolic_is(argv[0])) {
         int arm = 0;
 
-        r = step_fork_run(ctx, hdr, argv[0], HDR_NAME_OP, 2,
-                          headers_example_real(ctx, argv[0], header_name_is_valid), &arm);
+        r = step_fork_run(ctx, hdr, argv[0], HEADER_NAME_OP, 2, header_name_real(ctx, argv[0]), &arm);
         if (r) return r;
         DCHECKF(arm == 0 || arm == 1, "a Headers write's header-name fork answered completion %d", arm);
         if (arm == 1) {

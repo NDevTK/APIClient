@@ -51,6 +51,12 @@ typedef enum {
 bool  header_name_valid(const char *name, size_t len);
 char *header_value_normalize_valid(const char *value, size_t len, size_t *pn);
 bool  header_forbidden_request(const char *lower_name, const char *value);
+/* `a header name` over an unknown name, as an outcome fork (quickjs-step.h's step_fork_run): HEADER_NAME_OP is
+   its `op` and header_name_real its `real`, the completion the test reaches on the name's example (0 a header
+   name, 1 not) or JS_OUTCOME_REAL_UNSTATED where the example is no String. §5.1's validate and XHR §3.5.2's
+   step 4 ask it, so one unknown answers both alike; each throws its own error on completion 1. */
+#define HEADER_NAME_OP "Fetch §2.2.2 Headers, a header name (it matches the field-name token production)"
+int   header_name_real(JSContext *ctx, JSValueConst name);
 /* Fetch §2.2.2 Headers' "CORS-safelisted request-header" over a lowercased name and its value, for an algorithm
    outside this component that asks it of a header it builds (Beacon §3 step 6.3.2's Content-Type). */
 bool  header_cors_safelisted(const char *lower_name, const char *value);
