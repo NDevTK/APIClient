@@ -191,15 +191,17 @@ int node_replace_all_run(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s,
         /* Steps 2-4's addedNodes are the fragment's children as insert took them, which step 5 cannot change:
            parent is not node, since validity refuses a node into its own inclusive descendant. */
         JSValue added = s->node && s->observed ? node_replace_added(ctx, &s->in, s->node) : JS_UNDEFINED;
+        /* addedNodes are parent's children now, the empty list for a fragment that had none. */
         const lxb_dom_node_t *logged_added[OBSERVED_WORLD_RECORD_NODES];
-        size_t n_logged_added = s->node ? observed_world_between(s->parent, NULL, NULL, logged_added) : 0;
+        size_t n_added = s->node ? observed_world_between(s->parent, NULL, NULL, logged_added) : 0;
 
-        if (n_logged_added || s->logged_n)
-            observed_world_mutation(MR_TYPE_CHILD_LIST, s->parent, NULL, logged_added, n_logged_added, s->logged,
+        if (n_added || s->logged_n) {                                          /* STEP 7 */
+            observed_world_mutation(MR_TYPE_CHILD_LIST, s->parent, NULL, logged_added, n_added, s->logged,
                                     s->logged_n);
-        if (JS_IsObject(added) || s->nremoved)                                 /* STEP 7 */
-            mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, s->parent, NULL, NULL, NULL, 0, added,
-                                           s->removed, NULL, NULL);
+            if (s->observed)
+                mutation_observer_queue_record(ctx, MR_TYPE_CHILD_LIST, s->parent, NULL, NULL, NULL, 0, added,
+                                               s->removed, NULL, NULL);
+        }
         JS_FreeValue(ctx, added);
         JS_FreeValue(ctx, s->removed);
         s->removed = JS_UNDEFINED;

@@ -62,7 +62,11 @@ void observed_world_check_noted(int type, const lxb_dom_node_t *target, const ch
 /* Reads the document's values back as the oracle's Chrome half does once the page is quiet (its `document` reads:
    title, URL, readiness and the element census), from the running timeline's tree. Called where the person's
    timeline leaves the thread with its deltas applied (solver/engine.c's switch-out and finish), so the last call is
-   the timeline's last moment; `at` names which. A no-op in an instance that stated no document. */
+   the timeline's last moment; `at` names which. A no-op in an instance that stated no document.
+   Named residual. Not covered: the values a realm's own state answers (document.cookie's names, localStorage's
+   keys, document.referrer, navigator's members). Next diff builds them from the cookie jar, the storage shed and
+   the navigator's draws, read without running page code. Absence shows as the oracle's `values-unexported` row on
+   every seed. */
 void observed_world_read_back(const char *at);
 
 /* The `observedWorld` member of the result document: null in an instance that stated no document, else the log
