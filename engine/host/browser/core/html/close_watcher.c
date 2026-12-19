@@ -61,7 +61,12 @@
    the earliest moment every decision this manager has taken agrees with: an object holding CW_ALLOWED and
    CW_NEXT, or null once the flow has settled whether the user activated the page outside the notifications
    this engine performs (user_activation_assumed). Every algorithm that writes the two items writes this pair
-   by the same step, and an algorithm that asks reads the pair the flow's answer selects (cw_settle). */
+   by the same step, and an algorithm that asks reads the pair the flow's answer selects (cw_settle).
+   Named residual. Not covered: the moment a recipe's replay performs that activation, HTML §6.4.2's notification
+   at the first read of the Window's activation state (core/html/user_activation.c's ua_flag_run), which follows
+   every establish before that read. Next diff builds: the manager notified on the activated arm at that read, as
+   the replay notifies it, and this pair deleted. Absence shows as: a re-fire diverging on a close request its
+   recipe states, on a page that established a close watcher before its first read of activation state. */
 #define CW_ASSUMED  "assumedActivation"
 
 /* A close watcher's items. The three ALGORITHMS are the `kind` plus the `subject` they act on — see the

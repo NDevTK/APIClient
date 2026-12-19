@@ -209,9 +209,9 @@ static void ua_act_entails(JSContext *ctx, Flow *f)
 /* The act a person performs for the activated arm of `ctx`'s Window's sticky question, or that a replay performs
    where its recipe states it (ua_flag_run): an activation triggering input event in its document (§6.4.2), stated
    with the Window's frame path, each step its container's locator in its parent's document, outermost first, and
-   what it entails (ua_act_entails). A modelled act is the tool's, so
-   pushing it onto the running flow makes its requests driven (flow_path_driven), as a modelled scroll's or close
-   request's are. Pushed once per Window on a path: an ask the flow's path already settled states nothing new.
+   what it entails (ua_act_entails). A modelled act is the tool's, so pushing it onto the running flow makes its
+   requests driven (flow_path_driven), as a modelled scroll's or close request's are. Pushed once per Window on a
+   path: an ask the flow's path already settled states nothing new.
    Named residual. Not covered: a Window whose ancestors a peer instance holds, whose path is stated from this
    agent's outermost document. Next diff builds: the remaining path from the zone's frame-tree record. Its absence
    shows as an activation act naming a frame path that does not start at the top-level document. */
