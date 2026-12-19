@@ -217,7 +217,6 @@
    variables, and clang's per-function debug-variable passes (assignment tracking, live debug values) grow with
    variables times blocks: that was most of this translation unit's compile memory and time. */
 #define TF_UNIT static __attribute__((noinline))
-#define TF_REFIRE_FILTERED "188888888888888"
 
 /* THERE IS NO `eval` STAND-IN HERE, AND ITS ABSENCE IS THE POINT. This fixture used to install a C function
    named `eval` over the intrinsic, which funnelled its argument into solve_eval_sink and returned undefined —
@@ -16399,8 +16398,8 @@ TF_UNIT void probes_modpreload(const char *js, Probe *tab, int *n) {
 
 /* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
    the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */
-static int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
-static int g_rf_canon = -1;
+int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
+int g_rf_canon = -1;
 
 /* The octets of the `recipe` hex string that follows the first `"recipe":"` in `js`, malloc'd with `*n`; NULL for
    none. */
@@ -16448,129 +16447,6 @@ static int rf_recipe_canonical(const char *js) {
     return ok;
 }
 
-/* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's click at a parsed element, due after a
-   reply, and the tool's activation of a child document, due after that click, writes, reads back and re-writes to
-   its own bytes; and the reader refuses a target named by an author's id, an act due after itself, a detail holding
-   a member its kind does not name, and a traversal by 0. */
-static int rf_act_grammar(void) {
-    static const char *const refused[] = {
-        "A6:person5:click0:6:#rfOut2:{}0:8:complete\n",
-        "A4:tool10:activation0:8:document2:{}3:A 08:complete\n",
-        "A6:person5:click0:7:parse#755:{\"clientX\":1,\"clientY\":1,\"screenX\":1,\"screenY\":1,\"x\":1}0:8:complete\n",
-        "A6:person8:traverse0:6:window11:{\"delta\":0}0:8:complete\n",
-    };
-    RecipeAct click = { "person", "click", "", "parse#7",
-                        "{\"clientX\":3,\"clientY\":4,\"screenX\":3,\"screenY\":4}",
-                        "R 0 GET https://x.test/data/a.json", "interactive" };
-    RecipeAct act = { "tool", "activation", ".1-00000000000000ab", "document", "{}", "A 0", "complete" };
-    Recipe *r = recipe_new(), *back;
-    char *text, *again = NULL;
-    const char *why = NULL;
-    size_t n, m = 0;
-    int ok;
-
-    r->sink = strdup("innerHTML"); r->src = strdup(LOCATION_HASH_SRC); r->root = strdup(LOCATION_HASH_SRC);
-    CHECK(r->sink && r->src && r->root, "the fixture could not build a recipe");
-    recipe_pieced_of(&r->payload, "<b>");
-    recipe_add_act(r, &click);
-    recipe_add_act(r, &act);
-    text = recipe_write(r, &n);
-    back = recipe_read(text, n, &why);
-    if (back) again = recipe_write(back, &m);
-    ok = back && back->nact == 2 && !strcmp(back->act[0].target, "parse#7") && !strcmp(back->act[1].after, "A 0") &&
-         m == n && !memcmp(again, text, n);
-    for (size_t i = 0; ok && i < COUNTOF(refused); i++) {
-        size_t head = strlen(text) - strlen(strstr(text, "A6:person"));
-        char *bad = malloc(head + strlen(refused[i]) + 1);
-        Recipe *no;
-
-        CHECK(bad, "the fixture could not build a refused recipe");
-        memcpy(bad, text, head);
-        strcpy(bad + head, refused[i]);
-        why = NULL;
-        no = recipe_read(bad, strlen(bad), &why);
-        ok = no == NULL && why != NULL && !strncmp(why, "an act", 6);
-        recipe_free(no);
-        free(bad);
-    }
-    recipe_free(back);
-    recipe_free(r);
-    free(again);
-    free(text);
-    return ok;
-}
-
-/* The rows of the `refire` document (fixture/refire.h): a fired finding re-fired under two session markers states
-   each session's bytes beside the finding's, and a session marker its filter refuses states none. */
-TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *k_why = NULL, *a_why = NULL, *b_why = NULL, *x_why = NULL, *o_why = NULL;
-    int f_tt = 1, k_tt = 1, a_tt = 1, b_tt = 1, x_tt = 1, o_tt = 1;
-    const char *wa = "postMessage(" TF_REFIRE_A ",", *wb = "postMessage(" TF_REFIRE_B ",";
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so rfOut's write never fired");
-    fold_row(&k_tt, &k_why, g_rf_a == 1 && g_rf_b == 1 && g_rf_filtered == 1,
-             "a re-fire of the fired finding under a session marker was not queued");
-    fold_row(&k_tt, &k_why, g_rf_again == 0 && g_rf_analysis == 0 && g_rf_unknown == 0,
-             "a re-fire was queued under a marker already asked, under the analysis marker, or for a finding this "
-             "instance does not hold");
-    fold_row(&a_tt, &a_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
-             "the first session's re-fire states no poc and attack carrying its own marker's witness");
-    fold_row(&a_tt, &a_why, rf_record_has(js, TF_REFIRE_A, 1, TF_WITNESS_MARKER) == 0,
-             "the first session's attack carries the analysis marker");
-    fold_row(&b_tt, &b_why, rf_record_has(js, TF_REFIRE_B, 0, wb) == 1 && rf_record_has(js, TF_REFIRE_B, 1, wb) == 1,
-             "the second session's re-fire states no poc and attack carrying its own marker's witness");
-    fold_row(&x_tt, &x_why, a_tt && g_rf_filtered == 1,
-             "NOT REACHED: the first session's re-fire has not fired, or the filtered one was not asked");
-    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_FILTERED, 0, "postMessage(") == -1,
-             "the re-fire under a marker holding `88` fired through a filter refusing `88`");
-    fold_row(&o_tt, &o_why, hh && s_field(js, "innerHTML", hs, "\"poc\":\"") &&
-                            s_field(js, "innerHTML", hs, TF_WITNESS),
-             "the finding's own record no longer carries the analysis marker's witness");
-    int c_tt = 1;
-    const char *c_why = NULL;
-
-    fold_row(&c_tt, &c_why, g_rf_canon == 1,
-             "the finding's recipe does not read back and re-write to its own bytes and stated digest, or it "
-             "carries the analysis marker rather than a witness slot");
-    int g_tt = 1;
-    const char *g_why = NULL;
-
-    fold_row(&g_tt, &g_why, rf_act_grammar(),
-             "a recipe's `A` entries do not write and read back to their own bytes, or an act targeting an author's "
-             "id, due after itself, or with a detail other than its kind's fields was read");
-    {
-        int n_tt = 1, l_tt = 1;
-        const char *n_why = NULL, *l_why = NULL, *wn = "postMessage(" TF_REFIRE_FRESH ",";
-
-        fold_row(&n_tt, &n_why, rf_record_has(js, TF_REFIRE_FRESH, 0, wn) == 1 &&
-                                rf_record_has(js, TF_REFIRE_FRESH, 1, wn) == 1,
-                 "the fresh instance's re-fire of the recipe states no poc and attack carrying its own marker");
-        fold_row(&n_tt, &n_why, !strstr(js, "\"diverged\":"),
-                 "the fresh instance's re-fire states that it diverged from its recipe");
-        fold_row(&l_tt, &l_why, !strstr(js, "\"recipe\":\""),
-                 "the fresh instance fired a finding of its own beside the recipe's re-fire");
-        const Probe fresh[] = {
-            { "rf-fresh", n_tt, "rfOut", SESS_REFIRE, n_why },
-            { "rf-fresh-alone", l_tt, "rfOut", SESS_REFIRE, l_why },
-        };
-        probes_append(tab, n, fresh, (int)COUNTOF(fresh));
-    }
-    const Probe rows[] = {
-        { "rf-fired", f_tt, "rfOut", SESS_EXPLORE, f_why },
-        { "rf-asked", k_tt, "rfOut", SESS_EXPLORE, k_why, .gate = "rf-fired" },
-        { "rf-session-a", a_tt, "rfOut", SESS_EXPLORE, a_why, .gate = "rf-fired" },
-        { "rf-session-b", b_tt, "rfOut", SESS_EXPLORE, b_why, .gate = "rf-fired" },
-        { "rf-filtered", x_tt, "rfOut", SESS_EXPLORE, x_why, .gate = "rf-session-a" },
-        { "rf-own", o_tt, "rfOut", SESS_EXPLORE, o_why, .gate = "rf-fired" },
-        { "rf-recipe", c_tt, "rfOut", SESS_EXPLORE, c_why, .gate = "rf-fired" },
-        { "rf-act-grammar", g_tt, "rfOut", SESS_EXPLORE, g_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
 /* Whether the person's resize was relayed to the exploring session of the `personresize` document. */
 int g_prz_relayed;
 
@@ -16583,44 +16459,7 @@ int g_pt_relayed;
 /* The re-fire-of-recorded-acts document's ask (fixture_ask_refireact): whether the person's click was relayed,
    solve_refire's answer (-1 before the ask), and whether the finding's recipe holds the tool's activation and, after
    it, the person's click among its `A` entries (-1 before it is read). */
-static int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
-
-/* The rows of the `refireact` document (fixture/refireact.h): the finding fires after the tool's activation and the
-   person's relayed click, its recipe states both as `A` entries, and a re-fire of it, in this instance and in a
-   fresh one, performs both from the recipe and fires on its path. */
-TF_UNIT void probes_refireact(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *a_why = NULL, *r_why = NULL, *n_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",",
-               *wn = "postMessage(" TF_REFIRE_FRESH ",";
-    int f_tt = 1, a_tt = 1, r_tt = 1, n_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the person's click never reached "
-             "the write on an activated path");
-    fold_row(&a_tt, &a_why, g_rfa_acts == 1,
-             "the finding's recipe does not hold the tool's activation and, after it, the person's click on the "
-             "button among its `A` entries");
-    fold_row(&r_tt, &r_why, g_rfa_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
-             "the re-fire of a recipe holding the activation and the click states no poc and attack carrying its "
-             "own marker");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"),
-             "the re-fire of a recipe holding the activation and the click diverged");
-    fold_row(&n_tt, &n_why, rf_record_has(js, TF_REFIRE_FRESH, 0, wn) == 1 &&
-                            rf_record_has(js, TF_REFIRE_FRESH, 1, wn) == 1,
-             "the fresh instance's re-fire of a recipe holding the activation and the click states no poc and "
-             "attack carrying its own marker");
-    fold_row(&n_tt, &n_why, !strstr(js, "\"diverged\":"),
-             "the fresh instance's re-fire of a recipe holding the activation and the click diverged");
-    const Probe rows[] = {
-        { "rfa-fired", f_tt, "rfaOut", SESS_EXPLORE, f_why },
-        { "rfa-recipe-acts", a_tt, "rfaOut", SESS_EXPLORE, a_why, .gate = "rfa-fired" },
-        { "rfa-refired", r_tt, "rfaOut", SESS_EXPLORE, r_why, .gate = "rfa-recipe-acts" },
-        { "rfa-fresh", n_tt, "rfaOut", SESS_REFIRE, n_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rfa_relayed, g_rfa_a = -1, g_rfa_acts = -1;
 
 /* The re-fire-of-recorded-acts document's host act, asked at rest once its search fired in `js`: the recipe's `A`
    entries read, and one re-fire under a session marker. */
@@ -16654,32 +16493,7 @@ static void fixture_ask_refireact(const char *js) {
 
 /* The re-fire-of-an-open document's ask (fixture_ask_refireopen): solve_refire's answer (-1 before the ask), and
    whether the finding's recipe holds the attacker's open as its one `A` entry (-1 before it is read). */
-static int g_rfo_a = -1, g_rfo_open = -1;
-
-/* The rows of the `refireopen` document (fixture/refireopen.h): the finding fires in the window the attacker opened
-   again, its recipe states that open as an `A` entry, and a re-fire of it performs the open from the recipe and
-   fires on its path. */
-TF_UNIT void probes_refireopen(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *o_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
-    int f_tt = 1, o_tt = 1, r_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so no reopened load wrote the saved "
-             "fragment");
-    fold_row(&o_tt, &o_why, g_rfo_open == 1, "the finding's recipe does not hold the attacker's open as its `A` entry");
-    fold_row(&r_tt, &r_why, g_rfo_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
-             "the re-fire of a recipe with an attacker's open states no poc and attack carrying its own marker");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with an attacker's open diverged");
-    const Probe rows[] = {
-        { "rfo-fired", f_tt, "rfoOut", SESS_EXPLORE, f_why },
-        { "rfo-recipe-open", o_tt, "rfoOut", SESS_EXPLORE, o_why, .gate = "rfo-fired" },
-        { "rfo-refired", r_tt, "rfoOut", SESS_EXPLORE, r_why, .gate = "rfo-recipe-open" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rfo_a = -1, g_rfo_open = -1;
 
 /* The re-fire-of-an-open document's host act, asked at rest once its search fired in `js`: the recipe's `A` entries
    read, and one re-fire under a session marker. */
@@ -16707,33 +16521,7 @@ static void fixture_ask_refireopen(const char *js) {
 
 /* The re-fire-under-a-drive document's ask (fixture_ask_refiredrive): solve_refire's answer, -1 before the ask, and
    how many `O` entries the finding's recipe read back with, -1 before it is read. */
-static int g_rd_a = -1, g_rd_drives = -1;
-
-/* The rows of the `refiredrive` document (fixture/refiredrive.h): the finding fires under its click listener's
-   drive, its recipe holds that drive as an `O` entry, and a re-fire of it under a session marker seats the drive
-   and fires on the recipe's path. */
-TF_UNIT void probes_refiredrive(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *o_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
-    int f_tt = 1, o_tt = 1, r_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED && s_field(js, "innerHTML", hs,
-                                                                                      "\"kind\":\"click\""),
-             "NOT REACHED: no fired innerHTML PoC rooted in location.hash states the click act its write runs in");
-    fold_row(&o_tt, &o_why, g_rd_drives >= 1,
-             "the finding's recipe holds no `O` entry, though its fired path called the click listener's drive");
-    fold_row(&r_tt, &r_why, g_rd_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
-             "the re-fire of a recipe with an `O` entry states no poc and attack carrying its own marker's witness");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with an `O` entry diverged");
-    const Probe rows[] = {
-        { "rd-fired", f_tt, "rdOut", SESS_EXPLORE, f_why },
-        { "rd-recipe-drive", o_tt, "rdOut", SESS_EXPLORE, o_why, .gate = "rd-fired" },
-        { "rd-refired", r_tt, "rdOut", SESS_EXPLORE, r_why, .gate = "rd-recipe-drive" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rd_a = -1, g_rd_drives = -1;
 
 /* The re-fire-under-a-drive document's host act, asked at rest once its search fired in `js`: the recipe's `O`
    entries counted, and one re-fire under a session marker. */
@@ -16757,34 +16545,7 @@ static void fixture_ask_refiredrive(const char *js) {
 
 /* The re-fire-past-an-XHR document's ask (fixture_ask_refirexhr): solve_refire's answer, -1 before the ask, and
    how many `R` entries of the finding's recipe name the send's address, -1 before it is read. */
-static int g_rx_a = -1, g_rx_replies = -1;
-
-/* The rows of the `refirexhr` document (fixture/refirexhr.h): the finding fires in an XMLHttpRequest's load
-   handler, its recipe names the send's reply as an `R` entry, and a re-fire of it under a session marker meets
-   that entry. */
-TF_UNIT void probes_refirexhr(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
-    int f_tt = 1, q_tt = 1, r_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the load handler's write never fired");
-    fold_row(&q_tt, &q_why, g_rx_replies == 1,
-             "the finding's recipe names no `R` entry, stating the grants its send relied on, for the XMLHttpRequest its "
-             "fired path consumed");
-    fold_row(&r_tt, &r_why, g_rx_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
-             "the re-fire of a recipe with an XMLHttpRequest's `R` entry states no poc carrying its marker's witness");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with an XMLHttpRequest's `R` "
-                                                          "entry diverged");
-    const Probe rows[] = {
-        { "rx-fired", f_tt, "rxOut", SESS_EXPLORE, f_why },
-        { "rx-recipe-reply", q_tt, "rxOut", SESS_EXPLORE, q_why, .gate = "rx-fired" },
-        { "rx-refired", r_tt, "rxOut", SESS_EXPLORE, r_why, .gate = "rx-recipe-reply" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rx_a = -1, g_rx_replies = -1;
 
 /* The re-fire-past-an-XHR document's host act, asked at rest once its search fired in `js`: the recipe's `R`
    entries for the send's address counted, and one re-fire under a session marker. */
@@ -16811,34 +16572,7 @@ static void fixture_ask_refirexhr(const char *js) {
 
 /* The re-fire-past-a-frame document's ask (fixture_ask_refireframe): solve_refire's answer, -1 before the ask, and
    how many `R` entries of the finding's recipe name the frame's document load, -1 before it is read. */
-static int g_rff_a = -1, g_rff_replies = -1;
-
-/* The rows of the `refireframe` document (fixture/refireframe.h): the finding fires in a same-origin iframe's load
-   handler, its recipe names the frame's document load as an `R` entry, and a re-fire of it under a session marker
-   meets that entry. */
-TF_UNIT void probes_refireframe(const char *js, Probe *tab, int *n) {
-    char hs[1024] = "";
-    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
-    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
-    int f_tt = 1, q_tt = 1, r_tt = 1;
-
-    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the frame's load handler never wrote");
-    fold_row(&q_tt, &q_why, g_rff_replies == 1,
-             "the finding's recipe names no `R` entry, stating the grants its send relied on, for the document load its "
-             "fired path consumed");
-    fold_row(&r_tt, &r_why, g_rff_a == 1, "a re-fire of the finding under a session marker was not queued");
-    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
-             "the re-fire of a recipe with a document load's `R` entry states no poc carrying its marker's witness");
-    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with a document load's `R` "
-                                                          "entry diverged");
-    const Probe rows[] = {
-        { "rff-fired", f_tt, "zqFrameSink", SESS_EXPLORE, f_why },
-        { "rff-recipe-reply", q_tt, "zqFrameSink", SESS_EXPLORE, q_why, .gate = "rff-fired" },
-        { "rff-refired", r_tt, "zqFrameSink", SESS_EXPLORE, r_why, .gate = "rff-recipe-reply" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
+int g_rff_a = -1, g_rff_replies = -1;
 
 /* The re-fire-past-a-frame document's host act, asked at rest once its search fired in `js`: the recipe's `R`
    entries for the frame's `navigate` request counted, and one re-fire under a session marker. */
@@ -18460,15 +18194,9 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_isolation_operands_sort);
     PROBES_DOC(probes_min);
     PROBES_DOC(probes_cutsource);
-    PROBES_DOC(probes_refireact);
-    PROBES_DOC(probes_refireopen);
     PROBES_DOC(probes_mathrandom);
     PROBES_DOC(probes_cowkeyordersale);
     PROBES_DOC(probes_domundosale);
-    PROBES_DOC(probes_refire);
-    PROBES_DOC(probes_refiredrive);
-    PROBES_DOC(probes_refirexhr);
-    PROBES_DOC(probes_refireframe);
 #if !APICLIENT_DEV
     PROBES_DOC(probes_gapsite);
 #endif

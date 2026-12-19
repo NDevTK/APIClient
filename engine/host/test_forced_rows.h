@@ -806,4 +806,15 @@ extern int g_rc_a;
 extern int g_rr_a;
 extern int g_pr_relayed;
 
+
+#define TF_REFIRE_FILTERED "188888888888888"
+
+extern int g_rf_a, g_rf_b, g_rf_filtered, g_rf_again, g_rf_analysis, g_rf_unknown;
+extern int g_rf_canon;
+extern int g_rfa_relayed, g_rfa_a, g_rfa_acts;
+extern int g_rfo_a, g_rfo_open;
+extern int g_rd_a, g_rd_drives;
+extern int g_rx_a, g_rx_replies;
+extern int g_rff_a, g_rff_replies;
+
 #endif /* ENGINE_HOST_TEST_FORCED_ROWS_H */
