@@ -5,15 +5,15 @@
 
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Aes256};
-use sha1::Digest as _;
 use subtle::ConstantTimeEq;
 
 use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::hmac::HmacCtx;
+use crate::crypto::fipsmodule::sha::sha1::{
+    SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state,
+};
 
-/// SHA-1's block and digest lengths, and AES's block.
-const SHA_CBLOCK: usize = 64;
-const SHA_DIGEST_LENGTH: usize = 20;
+/// AES's block length.
 const AES_BLOCK_SIZE: usize = 16;
 
 /// crypto/internal.h's constant-time primitives over machine words: each returns all ones for true and zero
@@ -107,91 +107,85 @@ fn copy_mac(md_size: usize, input: &[u8], in_len: usize) -> [u8; SHA_DIGEST_LENG
     rotated
 }
 
-/// SHA_CTX: SHA-1's chaining value, the bytes hashed so far, and the partial block.
-struct Sha1Ctx {
-    h: [u32; 5],
-    len: u64,
-    data: [u8; SHA_CBLOCK],
-    num: usize,
-}
-
-impl Sha1Ctx {
-    fn new() -> Self {
-        Self {
-            h: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0],
-            len: 0,
-            data: [0; SHA_CBLOCK],
-            num: 0,
-        }
+/// EVP_sha1_final_with_secret_suffix: the digest of what `ctx` hashed and `input[..len]`, where `len` is secret
+/// and at most `input.len()`: every block up to the public maximum is compressed, and the one that ends at
+/// `len` is kept by mask. None where the bit count would not fit four bytes, which TLS's record limits never
+/// reach.
+fn evp_sha1_final_with_secret_suffix(
+    ctx: &mut ShaCtx,
+    input: &[u8],
+    len: usize,
+) -> Option<[u8; SHA_DIGEST_LENGTH]> {
+    let max_len = input.len();
+    debug_assert!(
+        len <= max_len,
+        "the secret length {len} is within the {max_len} bytes given"
+    );
+    // Bound the input length so `total_bits` below fits in four bytes. This also ensures `input_idx` below
+    // does not overflow.
+    let max_len_bits = max_len.checked_mul(8)?;
+    if ctx.nh != 0 || (ctx.nl as usize).checked_add(max_len_bits)? > u32::MAX as usize {
+        return None;
     }
 
-    fn update(&mut self, mut input: &[u8]) {
-        self.len += input.len() as u64;
-        while !input.is_empty() {
-            let take = (SHA_CBLOCK - self.num).min(input.len());
-            self.data[self.num..self.num + take].copy_from_slice(&input[..take]);
-            self.num += take;
-            input = &input[take..];
-            if self.num == SHA_CBLOCK {
-                sha1::block_api::compress(&mut self.h, &[self.data]);
-                self.num = 0;
-            }
-        }
-    }
+    // What is hashed: ctx.data[..ctx.num], input[..len], a 0x80 byte, zeros to pad up to a block, and eight
+    // bytes of length.
+    let num_blocks = (ctx.num + len + 1 + 8 + SHA_CBLOCK - 1) >> 6;
+    let last_block = num_blocks - 1;
+    let max_blocks = (ctx.num + max_len + 1 + 8 + SHA_CBLOCK - 1) >> 6;
 
-    /// EVP_sha1_final_with_secret_suffix: the digest of what was hashed and `input[..len]`, where `len` is
-    /// secret and at most `input.len()`: every block up to the public maximum is compressed, and the one that
-    /// ends at `len` is kept by mask.
-    fn final_with_secret_suffix(&mut self, input: &[u8], len: usize) -> [u8; SHA_DIGEST_LENGTH] {
-        let max_len = input.len();
-        let num_blocks = (self.num + len + 1 + 8 + SHA_CBLOCK - 1) >> 6;
-        let last_block = num_blocks - 1;
-        let max_blocks = (self.num + max_len + 1 + 8 + SHA_CBLOCK - 1) >> 6;
-        let total_bits = (self.len + len as u64) << 3;
-        let length_bytes = u32::try_from(total_bits)
-            .expect("a TLS record's MAC input is far below 2^32 bits")
-            .to_be_bytes();
-        let mut result = [0u32; 5];
-        let mut input_idx = 0;
-        for i in 0..max_blocks {
-            let mut block = [0u8; SHA_CBLOCK];
-            let mut block_start = 0;
-            if i == 0 {
-                block[..self.num].copy_from_slice(&self.data[..self.num]);
-                block_start = self.num;
-            }
-            if input_idx < max_len {
-                let to_copy = (SHA_CBLOCK - block_start).min(max_len - input_idx);
-                block[block_start..block_start + to_copy]
-                    .copy_from_slice(&input[input_idx..input_idx + to_copy]);
-            }
-            for (j, b) in block.iter_mut().enumerate().skip(block_start) {
-                let idx = input_idx + j - block_start;
-                let is_in_bounds = ct_lt(idx, barrier(len)) as u8;
-                let is_padding_byte = ct_eq(idx, barrier(len)) as u8;
-                *b &= is_in_bounds;
-                *b |= 0x80 & is_padding_byte;
-            }
-            input_idx += SHA_CBLOCK - block_start;
-            let is_last_block = barrier(ct_eq(i, last_block));
-            for (j, &l) in length_bytes.iter().enumerate() {
-                block[SHA_CBLOCK - 4 + j] |= (is_last_block as u8) & l;
-            }
-            sha1::block_api::compress(&mut self.h, &[block]);
-            for (r, &h) in result.iter_mut().zip(&self.h) {
-                *r |= (is_last_block as u32) & h;
-            }
+    // The bounds above imply `total_bits` fits in four bytes.
+    let length_bytes = (ctx.nl + (len << 3) as u32).to_be_bytes();
+
+    // Each expected block is constructed and processed in constant time.
+    let mut result = [0u32; 5];
+    // `input_idx` is the index into `input` of the current block; it runs past `max_len`, which simplifies
+    // the 0x80 byte.
+    let mut input_idx = 0;
+    for i in 0..max_blocks {
+        // Fill `block` from the partial block in `ctx` and from `input`, as if hashing up to `max_len`, and
+        // zero the excess afterwards.
+        let mut block = [0u8; SHA_CBLOCK];
+        let mut block_start = 0;
+        if i == 0 {
+            block[..ctx.num].copy_from_slice(&ctx.data[..ctx.num]);
+            block_start = ctx.num;
         }
-        let mut out = [0u8; SHA_DIGEST_LENGTH];
-        for (o, r) in out.chunks_mut(4).zip(result) {
-            o.copy_from_slice(&r.to_be_bytes());
+        if input_idx < max_len {
+            let to_copy = (SHA_CBLOCK - block_start).min(max_len - input_idx);
+            block[block_start..block_start + to_copy]
+                .copy_from_slice(&input[input_idx..input_idx + to_copy]);
         }
-        out
+
+        // Zero any bytes beyond `len` and add the 0x80 byte.
+        for (j, b) in block.iter_mut().enumerate().skip(block_start) {
+            let idx = input_idx + j - block_start;
+            let is_in_bounds = ct_lt(idx, barrier(len)) as u8;
+            let is_padding_byte = ct_eq(idx, barrier(len)) as u8;
+            *b &= is_in_bounds;
+            *b |= 0x80 & is_padding_byte;
+        }
+
+        input_idx += SHA_CBLOCK - block_start;
+
+        // Fill in the length if this is the last block.
+        let is_last_block = barrier(ct_eq(i, last_block));
+        for (j, &l) in length_bytes.iter().enumerate() {
+            block[SHA_CBLOCK - 4 + j] |= (is_last_block as u8) & l;
+        }
+
+        // Process the block and save the hash state if it is the final value.
+        ctx.sha1_transform(&block);
+        for (r, &h) in result.iter_mut().zip(&ctx.h) {
+            *r |= (is_last_block as u32) & h;
+        }
     }
+    Some(sha1_output_state(&result))
 }
 
 /// tls_cbc_digest_record_sha1: HMAC-SHA1 over `ad`, the plaintext length, the public prefix of the record's
-/// data and the first `data_in_trailer` (secret) bytes of `trailer`, at constant time in that length.
+/// data and the first `data_in_trailer` (secret) bytes of `trailer`, at constant time in that length; None
+/// where EVP_sha1_final_with_secret_suffix refuses the lengths.
 fn digest_record_sha1(
     mac_key: &[u8],
     ad: &[u8],
@@ -199,7 +193,7 @@ fn digest_record_sha1(
     prefix: &[u8],
     trailer: &[u8],
     data_in_trailer: usize,
-) -> [u8; SHA_DIGEST_LENGTH] {
+) -> Option<[u8; SHA_DIGEST_LENGTH]> {
     debug_assert!(
         mac_key.len() <= SHA_CBLOCK,
         "TLS MAC keys are the hash's length"
@@ -209,19 +203,21 @@ fn digest_record_sha1(
     for b in &mut pad {
         *b ^= 0x36;
     }
-    let mut ctx = Sha1Ctx::new();
-    ctx.update(&pad);
-    ctx.update(ad);
-    ctx.update(&len_header);
-    ctx.update(prefix);
-    let inner = ctx.final_with_secret_suffix(trailer, data_in_trailer);
+    let mut ctx = ShaCtx::sha1_init();
+    ctx.sha1_update(&pad);
+    ctx.sha1_update(ad);
+    ctx.sha1_update(&len_header);
+    // Hash the public minimum length directly, which reduces the number of blocks computed in constant time.
+    ctx.sha1_update(prefix);
+    let inner = evp_sha1_final_with_secret_suffix(&mut ctx, trailer, data_in_trailer)?;
+    // Complete the HMAC in the standard manner.
     for b in &mut pad {
         *b ^= 0x6a;
     }
-    let mut outer = sha1::Sha1::new();
-    outer.update(pad);
-    outer.update(inner);
-    outer.finalize().into()
+    let mut outer = ShaCtx::sha1_init();
+    outer.sha1_update(&pad);
+    outer.sha1_update(&inner);
+    Some(outer.sha1_final())
 }
 
 /// The block cipher of a CBC suite.
@@ -345,14 +341,16 @@ impl TlsCbcSha1 {
         let data_in_trailer = trailer_minus_padding - SHA_DIGEST_LENGTH;
         let max_data_in_trailer = trailer_len - SHA_DIGEST_LENGTH;
         let data_len = total - trailer_len + data_in_trailer;
-        let mac = digest_record_sha1(
+        let Some(mac) = digest_record_sha1(
             &self.mac_key,
             ad,
             (data_len as u16).to_be_bytes(),
             prefix,
             &trailer[..max_data_in_trailer],
             data_in_trailer,
-        );
+        ) else {
+            return Err(BadDecrypt);
+        };
         let record_mac = copy_mac(SHA_DIGEST_LENGTH, trailer, trailer_minus_padding);
         let good = (bool::from(record_mac.ct_eq(&mac)) as usize).wrapping_neg() & padding_ok;
         if barrier(good) == 0 {
@@ -443,18 +441,36 @@ mod tests {
         }
     }
 
-    /// The secret-suffix SHA-1 equals SHA-1 of the prefix and the suffix for every suffix length.
+    /// The secret-suffix SHA-1 equals SHA-1 of the prefix and the suffix for every suffix length; a context
+    /// whose bit count leaves no room for the suffix's is refused.
     #[test]
     fn secret_suffix_sha1() {
+        use crate::crypto::fipsmodule::sha::sha1::sha1;
         let data: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
         for prefix in [0, 1, 55, 64, 100] {
             for len in [0, 1, 55, 56, 63, 64, 65, 119, 120, 200] {
-                let mut ctx = Sha1Ctx::new();
-                ctx.update(&data[..prefix]);
-                let got = ctx.final_with_secret_suffix(&data[prefix..prefix + 200], len);
-                let want: [u8; 20] = sha1::Sha1::digest(&data[..prefix + len]).into();
-                assert_eq!(got, want, "prefix {prefix}, len {len}");
+                let mut ctx = ShaCtx::sha1_init();
+                ctx.sha1_update(&data[..prefix]);
+                let got =
+                    evp_sha1_final_with_secret_suffix(&mut ctx, &data[prefix..prefix + 200], len);
+                assert_eq!(
+                    got,
+                    Some(sha1(&data[..prefix + len])),
+                    "prefix {prefix}, len {len}"
+                );
             }
         }
+        let mut ctx = ShaCtx::sha1_init();
+        ctx.nl = u32::MAX - 8 * 199;
+        assert_eq!(
+            evp_sha1_final_with_secret_suffix(&mut ctx, &data[..200], 0),
+            None
+        );
+        let mut ctx = ShaCtx::sha1_init();
+        ctx.nh = 1;
+        assert_eq!(
+            evp_sha1_final_with_secret_suffix(&mut ctx, &data[..1], 0),
+            None
+        );
     }
 }
