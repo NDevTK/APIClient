@@ -6,10 +6,9 @@
 //! fails, and a release build records a gap and refuses the path with the error below, wherever the flags ask for
 //! revocation checking and no stapled response decides it.
 
-use sha2::{Digest, Sha256};
-
 use crate::base::time::{Time, TimeDelta};
 use crate::cert::crl_set::{CrlSet, CrlSetResult};
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_error_id::CertErrorId;
 use crate::pki::cert_errors::{CertErrors, CertPathErrors, Severity};
 use crate::pki::common_cert_errors as cert_errors;
@@ -154,7 +153,7 @@ pub fn check_chain_revocation_using_crl_set(
         let i = certs.len() - reverse_i - 1;
         let is_root = reverse_i == 0;
         let is_target = i == 0;
-        let spki_hash: [u8; 32] = Sha256::digest(cert.tbs().spki_tlv).into();
+        let spki_hash = sha256(cert.tbs().spki_tlv);
         let mut result = crl_set.check_spki(&spki_hash);
         if result != CrlSetResult::Revoked {
             result = crl_set.check_subject(cert.tbs().subject_tlv, &spki_hash);

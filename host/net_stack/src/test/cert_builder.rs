@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::crypto::fipsmodule::sha::{sha1::sha1, sha256::sha256};
 use p256::ecdsa::SigningKey;
-use sha2::{Digest, Sha256};
 
 use crate::base::time::{Time, TimeDelta};
 use crate::cert::time_conversions::encode_time_as_generalized_time;
@@ -36,7 +36,7 @@ fn draw(n: usize) -> Vec<u8> {
             d.set(d.get() + 1);
             d.get()
         });
-        out.extend_from_slice(&Sha256::digest(counter.to_be_bytes()));
+        out.extend_from_slice(&sha256(&counter.to_be_bytes()));
     }
     out.truncate(n);
     out
@@ -575,7 +575,7 @@ impl CertBuilder {
             }
             SignatureAlgorithm::EcdsaSha1 => {
                 use p256::ecdsa::signature::hazmat::PrehashSigner;
-                let digest = <sha1::Sha1 as sha1::Digest>::digest(&tbs_cert);
+                let digest = sha1(&tbs_cert);
                 let sig: p256::ecdsa::Signature =
                     key.sign_prehash(&digest).expect("a SHA-1 prehash signs");
                 sig.to_der().as_bytes().to_vec()

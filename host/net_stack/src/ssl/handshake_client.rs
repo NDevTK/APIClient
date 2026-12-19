@@ -8,7 +8,7 @@
 //! The server's chain is verified by the caller's verifier (handshake.rs ssl_verify_peer_cert), and again on
 //! resumption, as Chrome's SSL_CTX_set_reverify_on_resume asks.
 
-use sha2::Digest as _;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 
 use super::bytestring::{Cbb, Cbs};
 use super::cipher_suites::{KeyExchange, SslCipher, tls12_cipher};
@@ -678,7 +678,7 @@ fn do_read_session_ticket(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<W
         ssl_session_rebase_time(session, now);
         session.ticket = ticket.data().to_vec();
         session.ticket_lifetime_hint = lifetime_hint;
-        session.session_id = sha2::Sha256::digest(ticket.data()).to_vec();
+        session.session_id = sha256(ticket.data()).to_vec();
     }
     s3.next_message();
     hs.state = ClientState::ProcessChangeCipherSpec;

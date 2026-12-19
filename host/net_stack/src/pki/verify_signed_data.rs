@@ -2,11 +2,10 @@
 //! SubjectPublicKeyInfo's key, through the stack's own key parser and EVP_DigestVerify (ssl_privkey.rs), with an
 //! optional cache of results keyed by everything the result depends on.
 
-use sha2::Digest as _;
-
 use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
     CbbResult,
@@ -135,8 +134,8 @@ fn signature_verify_cache_key(
     signature_value_bytes: &[u8],
     public_key: &PublicKey,
 ) -> [u8; 32] {
-    let mut ctx = sha2::Sha256::new();
-    ctx.update(VERIFY_CACHE_KEY_VERSION.to_le_bytes());
+    let mut ctx = Sha256Ctx::sha256_init();
+    ctx.sha256_update(&VERIFY_CACHE_KEY_VERSION.to_le_bytes());
     let spki = marshal_public_key(public_key);
     for data in [
         algorithm_name.as_bytes(),
@@ -144,14 +143,14 @@ fn signature_verify_cache_key(
         signature_value_bytes,
         signed_data,
     ] {
-        ctx.update(
-            u64::try_from(data.len())
+        ctx.sha256_update(
+            &u64::try_from(data.len())
                 .expect("a length fits u64")
                 .to_le_bytes(),
         );
-        ctx.update(data);
+        ctx.sha256_update(data);
     }
-    ctx.finalize().into()
+    ctx.sha256_final()
 }
 
 /// VerifySignedData with a parsed key: whether `signature_value` is `public_key`'s signature of `signed_data`

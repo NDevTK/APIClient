@@ -13,8 +13,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use crate::base::features;
 use crate::base::string_number_conversions::{hex_string_to_span, string_to_int64};
 use crate::base::string_split::{
@@ -27,6 +25,7 @@ use crate::cert::chrome_root_store_inc::{
     CHROME_ROOT_CERT_LIST, EUTL_ROOT_CERT_LIST, ROOT_STORE_VERSION,
 };
 use crate::cert::x509_util::default_parse_certificate_options;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
@@ -425,7 +424,7 @@ impl TrustStoreChrome {
         cert: &ParsedCertificate,
     ) -> &[ChromeRootCertConstraints] {
         if !self.override_constraints.is_empty() {
-            let cert_hash: [u8; 32] = Sha256::digest(cert.der_cert()).into();
+            let cert_hash = sha256(cert.der_cert());
             if let Some(constraints) = self.override_constraints.get(&cert_hash) {
                 return constraints;
             }
@@ -640,7 +639,7 @@ mod tests {
     fn ev_roots_are_compiled_anchors() {
         let anchors: Vec<[u8; 32]> = CHROME_ROOT_CERT_LIST
             .iter()
-            .map(|info| Sha256::digest(info.root_cert_der).into())
+            .map(|info| sha256(info.root_cert_der))
             .collect();
         let metadata = EvRootCaMetadata::compiled();
         // 2.23.140.1.1, the CA/Browser Forum's EV policy.

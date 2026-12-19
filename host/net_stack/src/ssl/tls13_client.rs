@@ -6,7 +6,7 @@
 //! as zone state (ssl_config.rs's send_client_cert residual). Its absence shows as a site that requires a client
 //! certificate refusing the handshake. Early data is not offered: kEnableTLS13EarlyData is disabled by default.
 
-use sha2::Digest as _;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 
 use super::bytestring::Cbs;
 use super::client_hello::{HelloInputs, ext};
@@ -662,7 +662,7 @@ pub fn tls13_create_session_with_ticket(
         session.is_resumable_across_names =
             u32::from_le_bytes(padded) & K_SSL_FLAG_RESUMPTION_ACROSS_NAMES != 0;
     }
-    session.session_id = sha2::Sha256::digest(&session.ticket).to_vec();
+    session.session_id = sha256(&session.ticket).to_vec();
     Ok(session)
 }
 

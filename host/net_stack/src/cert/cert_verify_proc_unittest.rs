@@ -10,8 +10,6 @@
 
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use super::asn1_util::extract_spki_from_der_cert;
 use super::cert_status_flags::*;
 use super::cert_verify_proc::{
@@ -22,6 +20,7 @@ use super::crl_set::CrlSet;
 use super::x509_certificate::{PublicKeyType, X509Certificate};
 use crate::base::net_errors::*;
 use crate::base::time::{Time, TimeDelta};
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResponseStatus};
 use crate::pki::pem::PemTokenizer;
 use crate::pki::signature_algorithm::SignatureAlgorithm;
@@ -81,7 +80,7 @@ impl MockCertVerifyProc {
 
 /// x509_util::CalculateSha256SpkiHash.
 fn spki_hash(cert: &[u8]) -> [u8; 32] {
-    Sha256::digest(extract_spki_from_der_cert(cert).expect("a test certificate has an SPKI")).into()
+    sha256(extract_spki_from_der_cert(cert).expect("a test certificate has an SPKI"))
 }
 
 impl CertVerifyProc for MockCertVerifyProc {

@@ -17,8 +17,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use super::cert_status_flags::*;
 use super::cert_verify_proc::{
     CertVerifyProc, CertificateWithConstraints, Cidr, InstanceParams, VerifyFlags,
@@ -48,6 +46,7 @@ use crate::base::net_errors::*;
 use crate::base::time::{Time, TimeDelta};
 use crate::base::version::Version;
 use crate::base::version_info;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResponseStatus};
@@ -696,7 +695,7 @@ fn ev_cert_status_maintained_for_compliant_cert() {
     leaf.set_certificate_policies(&[EV_TEST_CERT_POLICY]);
     let mut t = CertVerifyProcBuiltinTest::new();
     // ScopedTestEVPolicy.
-    let fingerprint: [u8; 32] = Sha256::digest(root.get_cert_buffer()).into();
+    let fingerprint = sha256(&root.get_cert_buffer());
     assert!(t.ev_metadata.add_ev_ca(&fingerprint, EV_TEST_CERT_POLICY));
     t.initialize_verify_proc(
         &create_params(&[root.get_x509_certificate()], &[], &[]),

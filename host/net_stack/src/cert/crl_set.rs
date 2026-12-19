@@ -8,9 +8,8 @@
 
 use std::collections::HashMap;
 
-use sha2::{Digest, Sha256};
-
 use crate::base::time::Time;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 
 /// CRLSet::Result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +53,7 @@ impl CrlSet {
     /// CheckSubject: `encoded_subject` is a DER Name; a limited subject is revoked unless `spki_hash` is one
     /// allowed with it.
     pub fn check_subject(&self, encoded_subject: &[u8], spki_hash: &[u8]) -> CrlSetResult {
-        let digest = Sha256::digest(encoded_subject);
+        let digest = sha256(encoded_subject);
         match self.limited_subjects.get(digest.as_slice()) {
             None => CrlSetResult::Good,
             Some(allowed) if allowed.iter().any(|j| j == spki_hash) => CrlSetResult::Good,
@@ -172,7 +171,7 @@ impl CrlSet {
             .concat();
             let name = tlv(0x30, &tlv(0x31, &tlv(0x30, &attribute)));
             crl_set.limited_subjects.insert(
-                Sha256::digest(&name).to_vec(),
+                sha256(&name).to_vec(),
                 acceptable_spki_hashes_for_cn.to_vec(),
             );
         }

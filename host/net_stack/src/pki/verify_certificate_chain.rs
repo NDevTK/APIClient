@@ -36,6 +36,7 @@ use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
 };
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::crypto::mem::crypto_memcmp;
 use crate::ssl::bytestring::{
     CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_OCTETSTRING, CBS_ASN1_SEQUENCE, Cbb,
@@ -709,7 +710,7 @@ fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHas
     let spki_algorithm_tlv = spki_sequence.get_asn1_element(CBS_ASN1_SEQUENCE)?;
     entry_hash_ctx.update(spki_algorithm_tlv.data());
     entry_hash_ctx.update([CBS_ASN1_OCTETSTRING as u8, 32]);
-    entry_hash_ctx.update(Sha256::digest(tbs.spki_tlv));
+    entry_hash_ctx.update(sha256(tbs.spki_tlv));
     // The rest of the TBSCertificate's contents.
     entry_hash_ctx.update(tbs.bytes_after_spki);
     Some(entry_hash_ctx.finalize().into())

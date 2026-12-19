@@ -7,13 +7,12 @@
 
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use super::trust_store_chrome::*;
 use crate::base::time::{Time, TimeDelta};
 use crate::base::version::Version;
 use crate::cert::chrome_root_store_test_data_inc::{CHROME_ROOT_CERT_LIST, EUTL_ROOT_CERT_LIST};
 use crate::cert::x509_util::default_parse_certificate_options;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::parse_certificate::{KEY_USAGE_BIT_CRL_SIGN, KEY_USAGE_BIT_KEY_CERT_SIGN};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
@@ -82,10 +81,7 @@ fn make_test_path_for_root_cert(cert: Arc<ParsedCertificate>) -> CertPathBuilder
 }
 
 fn sha256_hex(der: &[u8]) -> String {
-    Sha256::digest(der)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sha256(der).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// FindParsedCertificateInCertificateList.
@@ -497,7 +493,7 @@ fn override_constraints() {
         info(der(2), &[]),
         info(der(3), C4),
     ];
-    let hash = |i: usize| -> [u8; 32] { Sha256::digest(&roots[i][..]).into() };
+    let hash = |i: usize| sha256(&roots[i][..]);
     let mut override_constraints = ConstraintOverrideMap::new();
     override_constraints.insert(hash(2), vec![max_version_exclusive("31")]);
     override_constraints.insert(hash(3), vec![max_version_exclusive("41")]);

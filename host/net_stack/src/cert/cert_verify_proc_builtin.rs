@@ -14,8 +14,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
 
-use sha2::{Digest, Sha256};
-
 use super::cert_status_flags::*;
 use super::cert_verify_proc::{
     CertVerifyProc, CertificateWithConstraints, InstanceParams, VERIFY_DISABLE_NETWORK_FETCHES,
@@ -46,6 +44,7 @@ use crate::base::features;
 use crate::base::net_errors::*;
 use crate::base::time::Time;
 use crate::base::version_info;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 use crate::pki::cert_error_id::CertErrorId;
 use crate::pki::cert_errors::{CertErrors, CertPathErrors, Severity};
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
@@ -131,11 +130,7 @@ fn is_self_signed_cert_on_local_network(_cert: &X509Certificate, _hostname: &str
 
 /// AppendPublicKeyHashes: the SHA-256 of each SubjectPublicKeyInfo of `path`, leaf first.
 fn append_public_key_hashes(path: &CertPathBuilderResultPath, hashes: &mut Vec<[u8; 32]>) {
-    hashes.extend(
-        path.certs
-            .iter()
-            .map(|cert| -> [u8; 32] { Sha256::digest(cert.tbs().spki_tlv).into() }),
-    );
+    hashes.extend(path.certs.iter().map(|cert| sha256(cert.tbs().spki_tlv)));
 }
 
 /// One of CertVerifyProcTrustStore's stores as the path builder holds it. Each call borrows the store, so the
@@ -730,7 +725,7 @@ impl PathBuilderDelegateImpl<'_> {
         let Some(root) = path.get_trusted_cert() else {
             return false;
         };
-        let root_fingerprint: [u8; 32] = Sha256::digest(root.der_cert()).into();
+        let root_fingerprint = sha256(root.der_cert());
         path.user_constrained_policy_set
             .iter()
             .any(|oid| self.ev_metadata.has_ev_policy_oid(&root_fingerprint, oid))

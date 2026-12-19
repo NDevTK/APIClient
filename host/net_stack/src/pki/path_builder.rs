@@ -16,8 +16,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
 
-use sha2::{Digest, Sha256};
-
 use super::cert_error_id::CertErrorId;
 use super::cert_errors::{CertErrors, CertPathErrors};
 use super::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest, GetNextResult};
@@ -35,10 +33,11 @@ use super::verify_certificate_chain::{
 };
 use super::verify_error::{StatusCode, VerifyError};
 use super::verify_signed_data::SignatureVerifyCache;
+use crate::crypto::fipsmodule::sha::sha256::sha256;
 
 /// FingerPrintParsedCertificate: the hex SHA-256 of the certificate's DER.
 fn finger_print_parsed_certificate(cert: &ParsedCertificate) -> String {
-    hex_encode(&Sha256::digest(cert.der_cert()))
+    hex_encode(&sha256(cert.der_cert()))
 }
 
 /// CertDebugString: the fingerprint and the subject in RFC 2253 form, or "???".

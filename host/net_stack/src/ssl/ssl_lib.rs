@@ -602,6 +602,7 @@ impl Ssl {
 mod tests {
     use super::*;
     use crate::crypto::fipsmodule::digest::EvpMd;
+    use crate::crypto::fipsmodule::sha::sha256::sha256;
     use crate::ssl::client_hello::ext;
     use crate::ssl::extensions::{K_NUM_EXTENSIONS, tls_extension_find};
     use crate::ssl::key_share::SslKeyShare;
@@ -623,7 +624,6 @@ mod tests {
     use crate::ssl::tls13_enc::{Direction, tls13_rotate_traffic_key, tls13_set_traffic_key};
     use crate::ssl::{ParsedClientHello, test_vector};
     use crate::test::rsa_private::RsaPrivateKey;
-    use sha2::Digest as _;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
     const RECORDS: &str = include_str!("testdata/rfc8448_simple_1rtt_records.txt");
@@ -1292,10 +1292,7 @@ mod tests {
             ),
             (30, 0xfad6aac5, 1024)
         );
-        assert_eq!(
-            session.session_id,
-            sha2::Sha256::digest(&session.ticket).to_vec()
-        );
+        assert_eq!(session.session_id, sha256(&session.ticket).to_vec());
         assert_eq!(ssl.read(), Ok(ReadStatus::CloseNotify));
         ssl.write(&rfc("client_application_payload")).unwrap();
         assert_eq!(ssl.take_output(), rfc("client_application_record"));

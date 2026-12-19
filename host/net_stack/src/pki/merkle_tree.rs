@@ -2,8 +2,7 @@
 //! draft-ietf-plants-merkle-tree-certs-04 §4 Subtrees. A proof is a concatenation of SHA-256 node hashes, as a
 //! certificate carries it; a node is HASH(0x01 || left || right) and a leaf HASH(0x00 || entry) (RFC 9162 §2.1.1).
 
-use sha2::{Digest, Sha256};
-
+use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
 use crate::crypto::mem::crypto_memcmp;
 
 pub const SHA256_DIGEST_LENGTH: usize = 32;
@@ -86,19 +85,19 @@ pub const EMPTY_SUBTREE_HASH: TreeHash = [
 
 /// HashNode: HASH(0x01 || left || right).
 pub fn hash_node(left: &TreeHash, right: &TreeHash) -> TreeHash {
-    let mut ctx = Sha256::new();
-    ctx.update([0x01]);
-    ctx.update(left);
-    ctx.update(right);
-    ctx.finalize().into()
+    let mut ctx = Sha256Ctx::sha256_init();
+    ctx.sha256_update(&[0x01]);
+    ctx.sha256_update(left);
+    ctx.sha256_update(right);
+    ctx.sha256_final()
 }
 
 /// HashLeaf: HASH(0x00 || entry).
 pub fn hash_leaf(entry: &[u8]) -> TreeHash {
-    let mut ctx = Sha256::new();
-    ctx.update([0x00]);
-    ctx.update(entry);
-    ctx.finalize().into()
+    let mut ctx = Sha256Ctx::sha256_init();
+    ctx.sha256_update(&[0x00]);
+    ctx.sha256_update(entry);
+    ctx.sha256_final()
 }
 
 /// NextProofHash: removes the first hash from `proof`, or None when fewer than one hash's bytes are left.
@@ -463,7 +462,9 @@ mod tests {
 
     /// The SHA-256 the accumulated tests compare against.
     fn sha256_hex(lines: &str) -> String {
-        hex_encode(&Sha256::digest(lines.as_bytes()))
+        hex_encode(&crate::crypto::fipsmodule::sha::sha256::sha256(
+            lines.as_bytes(),
+        ))
     }
 
     #[test]
