@@ -1441,7 +1441,7 @@ static const TfServed *tf_served_at(const char *abs) {
    fetches, which a row about fetch deduplication reads. */
 static int g_tf_served_answers[sizeof(TF_SERVED) / sizeof(TF_SERVED[0])];
 
-static int tf_served_answers(const char *abs) {
+int tf_served_answers(const char *abs) {
     const TfServed *sv = tf_served_at(abs);
 
     CHECK(sv != NULL, "a row asked how often this host answered an address TF_SERVED does not hold");
@@ -15602,174 +15602,10 @@ TF_UNIT void probes_min(const char *js, Probe *tab, int *n) {
    and the self-tests main runs first walk trees of their own. -1 until then. */
 long g_tf_walk_at_run = -1;
 
-/* The rows of the nested flex and grid documents (fixture/flexnest.h, fixture/gridnest.h), one per document. */
-TF_UNIT void probes_layoutnest(const char *js, Probe *tab, int *n) {
-    static const struct { const char *row, *addr, *key, *want, *why; } R[] = {
-        { "flex-nest-3", "/api/flexnest3", "h", "10", "css-flexbox-1 §9.6: three nested rows of 10px lines are not 10px tall" },
-        { "flex-nest-3", "/api/flexnest3", "l", "15", "css-flexbox-1 §9.7: the innermost 10px item does not start 15px in" },
-        { "flex-nest-3", "/api/flexnest3", "t", "0", "css-flexbox-1 §9.6: the innermost 10px item is not at its line's top" },
-        { "flex-nest-6", "/api/flexnest6", "h", "10", "css-flexbox-1 §9.6: six nested rows of 10px lines are not 10px tall" },
-        { "flex-nest-6", "/api/flexnest6", "l", "30", "css-flexbox-1 §9.7: the innermost 10px item does not start 30px in" },
-        { "flex-nest-6", "/api/flexnest6", "t", "0", "css-flexbox-1 §9.6: the innermost 10px item is not at its line's top" },
-        { "flex-nest-10", "/api/flexnest10", "h", "10", "css-flexbox-1 §9.6: ten nested rows of 10px lines are not 10px tall" },
-        { "flex-nest-10", "/api/flexnest10", "l", "50", "css-flexbox-1 §9.7: the innermost 10px item does not start 50px in" },
-        { "flex-nest-10", "/api/flexnest10", "t", "0", "css-flexbox-1 §9.6: the innermost 10px item is not at its line's top" },
-        { "line-cross-rest", "/api/linecrossrest", "t", "9", "css-flexbox-1 §9.4 step 8: three 3px lines do not put the fourth 9px down" },
-        { "line-cross-rest", "/api/linecrossrest", "l", "3", "css-flexbox-1 §9.3 step 5: the fourth line does not hold #fz second" },
-        { "line-cross-rest", "/api/linecrossrest", "h", "11", "css-flexbox-1 §9.4 step 8: four lines of 3, 3, 3 and 2px are not 11px tall" },
-        { "grid-nest-2", "/api/gridnest2", "w", "10", "CSS 2.2 §10.3.9: the outer inline-block is not its inner grid's 10px" },
-        { "grid-nest-2", "/api/gridnest2", "l", "0", "css-grid-1 §11: the innermost square does not start at the left edge" },
-        { "grid-nest-2", "/api/gridnest2", "sw", "200", "css-grid-1 §11.8: the outer grid's scrolling area is not 200px wide" },
-        { "grid-nest-4", "/api/gridnest4", "w", "10", "CSS 2.2 §10.3.9: the outer inline-block is not its inner grid's 10px" },
-        { "grid-nest-4", "/api/gridnest4", "l", "0", "css-grid-1 §11: the innermost square does not start at the left edge" },
-        { "grid-nest-4", "/api/gridnest4", "sw", "200", "css-grid-1 §11.8: the outer grid's scrolling area is not 200px wide" },
-        { "grid-run-once", "/api/gridrun", "w", "200", "css-grid-1 §11.8: the inner grid's stretched column is not 200px" },
-    };
-    static const char *const ROWS[] = { "flex-nest-3", "flex-nest-6", "flex-nest-10", "line-cross-rest", "grid-nest-2",
-                                        "grid-nest-4", "grid-run-once" };
-    Probe rows[COUNTOF(ROWS)];
-    unsigned i, j;
 
-    for (j = 0; j < COUNTOF(ROWS); j++) {
-        const char *why = NULL, *addr = NULL;
-        int tt = 1;
-
-        for (i = 0; i < COUNTOF(R); i++) {
-            char quoted[64];
-
-            if (strcmp(R[i].row, ROWS[j]) != 0) continue;
-            if (addr == NULL) {
-                addr = R[i].addr;
-                snprintf(quoted, sizeof quoted, "\"%s\"", addr);
-                fold_row(&tt, &why, !!strstr(js, quoted),
-                         "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
-            }
-            fold_row(&tt, &why, param_value_is(js, R[i].addr, R[i].key, R[i].want), R[i].why);
-        }
-        if (strcmp(ROWS[j], "line-cross-rest") == 0) {
-            const char *a = strstr(js, "\"_layoutServedAcrossRest\":"), *b = strstr(js, "\"_layoutBfServed\":");
-
-            fold_row(&tt, &why, a && b && strtol(a + strlen("\"_layoutServedAcrossRest\":"), NULL, 10) >
-                                              strtol(b + strlen("\"_layoutBfServed\":"), NULL, 10),
-                     "the layout census does not show more memo answers served across a rest than §9.4.1 "
-                     "answers served, so the document no longer serves a cross size after its job rests");
-        }
-        if (strcmp(ROWS[j], "grid-run-once") == 0) {
-            const char *m = strstr(js, "\"_layoutRunMeasures\":"), *a = strstr(js, "\"_layoutRunMeasuredAgain\":");
-
-            fold_row(&tt, &why, m && strtol(m + strlen("\"_layoutRunMeasures\":"), NULL, 10) > 0,
-                     "the layout census shows no run measured, so the row cannot see a second measurement");
-            fold_row(&tt, &why, a && strtol(a + strlen("\"_layoutRunMeasuredAgain\":"), NULL, 10) == 0,
-                     "css-sizing-3 §5.1: a run no grid row context decides was measured again in another record "
-                     "of its job instead of served from the first measurement");
-        }
-        rows[j] = (Probe){ ROWS[j], tt, addr, SESS_EXPLORE, why };
-    }
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-/* The rows of the `modpreload` document (fixture/modpreload.h): the graph evaluates, every preload fires `load`,
-   the chunk reached only by `import()` loads, and no chunk a preload names is fetched a second time by an import
-   (HTML §8.1.4.2 "Fetching scripts"' fetch a single module script keys one fetch per (url, module type)), read
-   as how many times this host answered the chunk's address. */
-TF_UNIT void probes_modpreload(const char *js, Probe *tab, int *n) {
-    static const char *const chunks[] = { "https://x.test/chunk/mp-a.js", "https://x.test/chunk/mp-b.js",
-                                          "https://x.test/chunk/mp-c.js", "https://x.test/chunk/mp-d.js" };
-    static const char *const loads[] = { "mpLa", "mpLb", "mpLc", "mpLd" };
-    static char one_buf[256];
-    const char *g_why = NULL, *l_why = NULL, *d_why = NULL, *o_why = NULL;
-    int g_tt = 1, l_tt = 1, d_tt = 1, o_tt = 1;
-
-    fold_row(&g_tt, &g_why, param_value_is(js, "/api/mpmark", "w", "mpAmpBmpC"),
-             "the root module's graph did not evaluate with each imported binding: no `/api/mpmark` carrying "
-             "`mpAmpBmpC`");
-    for (size_t i = 0; i < COUNTOF(loads); i++)
-        fold_row(&l_tt, &l_why, param_value_is(js, "/api/mpload", "w", loads[i]),
-                 "a `<link rel=modulepreload>` did not fire `load` (HTML §4.6.8.12 Link type \"modulepreload\" "
-                 "step 14.2)");
-    fold_row(&d_tt, &d_why, param_value_is(js, "/api/mpdyn", "w", "mpD"),
-             "the `import()` of the chunk only a preload had fetched did not settle with its namespace");
-    for (size_t i = 0; i < COUNTOF(chunks) && o_tt; i++) {
-        int answered = tf_served_answers(chunks[i]);
-
-        snprintf(one_buf, sizeof one_buf, "this host answered `%s` %d time(s): a preload and an import of one "
-                 "(url, module type) are one fetch", chunks[i], answered);
-        fold_row(&o_tt, &o_why, answered == 1, one_buf);
-    }
-    const Probe rows[] = {
-        { "mp-graph", g_tt, "/chunk/mp-main.js", SESS_EXPLORE, g_why },
-        { "mp-preload-load", l_tt, "/chunk/mp-main.js", SESS_EXPLORE, l_why },
-        { "mp-dynamic", d_tt, "/chunk/mp-main.js", SESS_EXPLORE, d_why, .gate = "mp-graph" },
-        { "mp-one-fetch", o_tt, "/chunk/mp-main.js", SESS_EXPLORE, o_why, .gate = "mp-graph" },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
 #undef RQ_CLICK
 
-/* The rows of the `cutname`, `cutref` and `cutpeer` documents (fixture/cutname.h, fixture/cutref.h,
-   fixture/cutpeer.h): each markup search over its one attacker source fires after the document's long setup,
-   from a snapshot taken before that source's first read. Each document reads one source, so its cut census is
-   that source's; cutpeer's document is one a peer references. */
-TF_UNIT void probes_cutsource(const char *js, Probe *tab, int *n) {
-    static const struct { const char *src, *fired, *cut, *fired_anchor, *cut_anchor; } ROW[] = {
-        { "window.name", "cn-fired", "cn-from-cut", "'cnOut'", "cnAcc" },
-        { "document.referrer", "cr-fired", "cr-from-cut", "'crOut'", "crAcc" },
-        { LOCATION_HASH_SRC, "cp-fired", "cp-from-cut", "'cpOut'", "cpAcc" },
-    };
-    for (size_t i = 0; i < COUNTOF(ROW); i++) {
-        char hs[1024] = "";
-        int has = s_rooted_source(js, "innerHTML", ROW[i].src, hs, sizeof hs);
-        const char *fw_why = NULL, *ac_why = NULL;
-        int fw_tt = 1, ac_tt = 1;
 
-        fold_row(&fw_tt, &fw_why, has,
-                 "NOT REACHED: no innerHTML @S record carries a source rooted in this document's attacker source");
-        fold_row(&fw_tt, &fw_why, has && s_stage(js, "innerHTML", hs) == S_FIRED,
-                 "the innerHTML search over this document's attacker source did not fire a PoC");
-        fold_row(&ac_tt, &ac_why, sr_census(js, "taken") > 0,
-                 "NOT REACHED: no snapshot was taken before the first read of this document's attacker source");
-        fold_row(&ac_tt, &ac_why, sr_census(js, "armsSeeded") > 0,
-                 "no candidate was forked off a snapshot: every candidate re-ran the setup from the baseline");
-        const Probe rows[] = {
-            { ROW[i].fired, fw_tt, ROW[i].fired_anchor, SESS_EXPLORE, fw_why },
-            { ROW[i].cut, ac_tt, ROW[i].cut_anchor, SESS_EXPLORE, ac_why },
-        };
-        probes_append(tab, n, rows, (int)COUNTOF(rows));
-    }
-}
-
-/* The rows of the `mrkeys`, `mruid` and `mrconsole` documents (fixture/mrkeys.h, mruid.h, mrconsole.h): each
-   Math.random() call is its own unknown, so two calls are two property keys and one value is one, Number's
-   toString derives over an unknown receiver, and console's %s/%d substitute an unknown. */
-TF_UNIT void probes_mathrandom(const char *js, Probe *tab, int *n) {
-    const char *k_why = NULL; int k_tt = 1;
-    fold_row(&k_tt, &k_why, !!strstr(js, "\"/api/mrk-keys\""),
-             "NOT REACHED: there is no /api/mrk-keys record, so the document aborted naming its random keys");
-    fold_row(&k_tt, &k_why, param_value_is(js, "/api/mrk-keys", "n", "2"),
-             "the two closure-style keys over two Math.random() calls did not make two own properties");
-    fold_row(&k_tt, &k_why, param_value_is(js, "/api/mrk-keys", "ex", "3"),
-             "the expando written on two objects through one value did not read back as one key each");
-    const char *u_why = NULL; int u_tt = 1;
-    fold_row(&u_tt, &u_why, param_value_is(js, "/api/mru-built", "n", "2"),
-             "no /api/mru-built?n=2 record: core-js's uncurried Number.prototype.toString over an unknown receiver "
-             "threw, or its two uids keyed one property");
-    const char *c_why = NULL; int c_tt = 1;
-    fold_row(&c_tt, &c_why, !!strstr(js, "\"/api/mrc-logged\""),
-             "no /api/mrc-logged record: console.log's %s/%d over an unknown did not complete");
-    const Probe rows[] = {
-        { "mrk-keys", k_tt, "/api/mrk-keys", SESS_EXPLORE, k_why },
-        { "mru-built", u_tt, "/api/mru-built", SESS_EXPLORE, u_why },
-        { "mrc-logged", c_tt, "/api/mrc-logged", SESS_EXPLORE, c_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-TF_UNIT void probes_cowkeyordersale(const char *js, Probe *tab, int *n) {
-    cowkeyorder_rows(js, tab, n, "/api/cowkeyordersale-k", "cowkeyordersale");
-}
-TF_UNIT void probes_domundosale(const char *js, Probe *tab, int *n) {
-    static const char *const names[3] = { "domundosale-iso", "domundosale-held", "domundosale-own" };
-    domundo_rows(js, tab, n, "/api/domundosale-k", names);
-}
 
 /* The rows of the `hashsinks` and `statesinks` documents. */
 TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
@@ -17254,12 +17090,6 @@ static int probes_eval(const char *js, Probe *out, int cap) {
 
     PROBES_DOC(probes_isolation_operands_sort);
     PROBES_DOC(probes_min);
-    PROBES_DOC(probes_cutsource);
-    PROBES_DOC(probes_mathrandom);
-    PROBES_DOC(probes_cowkeyordersale);
-    PROBES_DOC(probes_domundosale);
-    PROBES_DOC(probes_modpreload);
-    PROBES_DOC(probes_layoutnest);
     PROBES_DOC(probes_hashsinks_statesinks);
     PROBES_DOC(probes_park_resume);
     PROBES_DOC(probes_popover);

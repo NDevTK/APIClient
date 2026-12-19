@@ -1652,3 +1652,40 @@ char *rf_recipe_of(const char *js, size_t *n) {
     out[*n] = 0;
     return out;
 }
+
+/* The rows of one cut-source document (fixture/cutname.h, fixture/cutref.h, fixture/cutpeer.h): its markup search
+   over its one attacker source `src` fires after the document's long setup (row `fired`, anchored at
+   `fired_anchor`), from a snapshot taken before that source's first read (row `cut`, at `cut_anchor`). Each
+   document reads one source, so its cut census is that source's. */
+void tf_cut_source_rows(const char *js, Probe *tab, int *n, const char *src, const char *fired, const char *cut,
+                        const char *fired_anchor, const char *cut_anchor) {
+    char hs[1024] = "";
+    int has = s_rooted_source(js, "innerHTML", src, hs, sizeof hs);
+    const char *fw_why = NULL, *ac_why = NULL;
+    int fw_tt = 1, ac_tt = 1;
+
+    fold_row(&fw_tt, &fw_why, has,
+             "NOT REACHED: no innerHTML @S record carries a source rooted in this document's attacker source");
+    fold_row(&fw_tt, &fw_why, has && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "the innerHTML search over this document's attacker source did not fire a PoC");
+    fold_row(&ac_tt, &ac_why, sr_census(js, "taken") > 0,
+             "NOT REACHED: no snapshot was taken before the first read of this document's attacker source");
+    fold_row(&ac_tt, &ac_why, sr_census(js, "armsSeeded") > 0,
+             "no candidate was forked off a snapshot: every candidate re-ran the setup from the baseline");
+    const Probe rows[] = {
+        { fired, fw_tt, fired_anchor, SESS_EXPLORE, fw_why },
+        { cut, ac_tt, cut_anchor, SESS_EXPLORE, ac_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* One nested layout document's row (fixture/flexnest.h, fixture/gridnest.h): its address `w[0].addr` was reached,
+   then each `w[i].key` its record carries is `w[i].want`, else `w[i].why`. Folds into `*tt` and `*why`. */
+void tf_nest_fold(const char *js, const TfNestWant *w, size_t nw, int *tt, const char **why) {
+    char quoted[64];
+
+    DCHECK(nw > 0, "a nested layout row was folded with no value to read");
+    snprintf(quoted, sizeof quoted, "\"%s\"", w[0].addr);
+    fold_row(tt, why, !!strstr(js, quoted), "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
+    for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_value_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
+}

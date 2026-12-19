@@ -58,6 +58,8 @@ int tf_exploring(void);
    rest was refused. */
 char *tf_result_text(JSContext *ctx);
 
+/* How many times this host answered the TF_SERVED address `abs`, one per request it was shown. */
+int tf_served_answers(const char *abs);
 /* The payments fixture_provide has made, counting the one in progress. */
 int tf_payments(void);
 /* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */

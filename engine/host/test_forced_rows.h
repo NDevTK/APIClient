@@ -677,6 +677,13 @@ TfRowsFn tf_rows_at(size_t i);
 #define TF_CANVAS_INK "<style>html { background-color: #00ff00 }</style>"
 
 
+void tf_cut_source_rows(const char *js, Probe *tab, int *n, const char *src, const char *fired, const char *cut,
+                        const char *fired_anchor, const char *cut_anchor);
+
+/* One value a nested layout document's record carries: at `addr`, `key` is `want`, else `why`. */
+typedef struct { const char *addr, *key, *want, *why; } TfNestWant;
+void tf_nest_fold(const char *js, const TfNestWant *w, size_t nw, int *tt, const char **why);
+
 void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, const char *url, const char *key,
                          const char *val, const char *gapwhy);
 
