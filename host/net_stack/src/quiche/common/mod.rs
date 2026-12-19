@@ -5,6 +5,7 @@ pub mod quiche_data_reader;
 pub mod quiche_data_writer;
 pub mod quiche_endian;
 pub mod quiche_random;
+pub mod structured_headers;
 
 #[cfg(test)]
 mod quiche_data_reader_test;
@@ -14,3 +15,5 @@ mod quiche_data_writer_test;
 mod quiche_endian_test;
 #[cfg(test)]
 mod quiche_random_test;
+#[cfg(test)]
+mod structured_headers_test;
