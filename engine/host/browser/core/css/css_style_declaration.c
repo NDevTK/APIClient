@@ -3404,6 +3404,9 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        bold; }`, read by core/fonts/font_matching.h's face selection. */
     { "b", "font-weight", "bolder" },   { "strong", "font-weight", "bolder" },
     { "th", "font-weight", "bold" },
+    /* HTML §15.4.1 "Embedded content"'s `video { object-fit: contain; }`. Its `iframe { border: 2px inset; }`
+       is not here: the rasterizer draws no `inset` side (the `hr` rows above say where). */
+    { "video", "object-fit", "contain" },
 };
 
 /* HTML §15.3.1's `hidden` RULES, which are ATTRIBUTE selectors and therefore outrank every type selector in the

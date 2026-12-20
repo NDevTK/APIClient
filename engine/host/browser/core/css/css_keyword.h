@@ -154,7 +154,11 @@
     X(SATURATION,         "saturation") \
     X(COLOR,              "color") \
     X(LUMINOSITY,         "luminosity") \
-    X(PLUS_LIGHTER,       "plus-lighter")
+    X(PLUS_LIGHTER,       "plus-lighter") \
+    X(FILL,               "fill") \
+    X(CONTAIN,            "contain") \
+    X(COVER,              "cover") \
+    X(SCALE_DOWN,         "scale-down")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -216,7 +220,8 @@ typedef enum {
     CSS_KEYWORDS_OVERFLOW,
     CSS_KEYWORDS_MIX_BLEND_MODE,
     CSS_KEYWORDS_ISOLATION,
-    CSS_KEYWORDS_IMAGE_ORIENTATION
+    CSS_KEYWORDS_IMAGE_ORIENTATION,
+    CSS_KEYWORDS_OBJECT_FIT
 } CssKeywordSet;
 
 /* The keyword `ident` (its first `n` bytes) spells, ASCII case-insensitively, or CSS_KEYWORD_INVALID when it

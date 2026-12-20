@@ -45,6 +45,10 @@ typedef struct {
    ("a natural width and height of 0 and no natural aspect ratio" for a size containment box). */
 ReplacedElement replaced_element_of(lxb_dom_element_t *el);
 
+/* The same before css-contain-2 §3.1: the natural dimensions of the replaced content itself, which css-images-3
+   §4.5's object-fit sizes the object from whatever containment does to the box (Chrome 155 measured). */
+ReplacedElement replaced_element_content_of(lxb_dom_element_t *el);
+
 /* HTML §15.4's classification alone. core/layout/containment.c decides whether size containment applies from
    it (a replaced inline box is atomic), so it reads no containment. */
 bool replaced_element_is(lxb_dom_element_t *el);

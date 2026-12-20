@@ -129,6 +129,7 @@ typedef enum {
     X(MIX_BLEND_MODE,      "mix-blend-mode",      LXB_CSS_PROPERTY_MIX_BLEND_MODE, KEYWORD, ALL, MIX_BLEND_MODE)  \
     X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY_ISOLATION,      KEYWORD, ALL, ISOLATION)       \
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
+    X(OBJECT_FIT,          "object-fit",          LXB_CSS_PROPERTY_OBJECT_FIT,     KEYWORD, ALL, OBJECT_FIT)      \
     CSS_PROPERTY_TEXT_LIST(X)
 
 /* The text-shaped rows. Which `Computed value:` line each derives, and which algorithm reads it, is stated at

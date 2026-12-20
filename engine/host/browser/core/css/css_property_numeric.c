@@ -223,6 +223,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "min-height",                S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "min-width",                 S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "mix-blend-mode",            S_NONE,      0 },
+    { "object-fit",                S_NONE,      0 },
     { "opacity",                   S_WHOL,     N_(NUMBER) | N_(PERCENTAGE) },
     { "order",                     S_WHOL,     N_(INTEGER) },
     { "outline",                   S_COMP,     N_(LENGTH) },

@@ -317,6 +317,8 @@ styles = {
     "isolation": {"values": ["auto", "isolate"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-images-3 §5.1: `from-image | none | [ <angle> || flip ]`; Chrome 155 parses only the two keywords.
     "image-orientation": {"values": ["from-image", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FROM_IMAGE}"},
+    # css-images-3 §4.5 "Sizing Objects: the object-fit property".
+    "object-fit": {"values": ["fill", "contain", "cover", "none", "scale-down"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FILL}"},
 
     # https://drafts.csswg.org/css-flexbox/
 

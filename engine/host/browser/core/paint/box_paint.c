@@ -40,6 +40,7 @@
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
 #include "core/layout/containment.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/object_fit.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
@@ -876,16 +877,29 @@ static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
     *y = css_px_add(box[1], flow_content_inset(el, true));
 }
 
+/* `a` (x, y, width, height) intersected with `b` in place: each edge the inner of the two, its facts both edges'
+   (a clip edge at one viewport is the other box's at another), and an empty overlap of zero extent. */
+static void bp_clip_intersect(DisplayPx a[4], const DisplayPx b[4])
+{
+    for (int k = 0; k < 2; k++) {
+        double lo = a[k].px > b[k].px ? a[k].px : b[k].px;
+        double ae = a[k].px + a[k + 2].px, be = b[k].px + b[k + 2].px, hi = ae < be ? ae : be;
+        CssEnvSet env = a[k].env | b[k].env | a[k + 2].env | b[k + 2].env;
+
+        a[k] = (DisplayPx){ lo, a[k].env | b[k].env };
+        a[k + 2] = (DisplayPx){ hi > lo ? hi - lo : 0.0, env };
+    }
+}
+
 /* ONE BITMAP, COMPOSITED INTO `el`'s CONTENT BOX — the single place CSS 2.1 §E.2 "Painting order"'s replaced
  * content becomes ink, whatever kind of element produced the pixels.
  *
- * THE RECTANGLE IS THE CONTENT BOX, and it is composed from the two derivations that already exist rather than
- * from a third: `bp_content_box_origin` is CSS 2 §8.1 "Box dimensions"' nesting read forward, which this file
- * already uses for the glyph origin, and `used_value_content_px` is core/layout/used_value.h's one answer for
- * a content extent — the same one CSS 2.1 §10.4 "Minimum and maximum widths" and §10.3.2's replaced-element
- * arm feed. An image is composited into that area and NOT into its natural size: css-images-3 §4.1
- * "Object-Sizing Terminology"' natural dimensions are the SOURCE's, and a `width` attribute or a `width`
- * declaration is exactly what makes the two differ.
+ * THE RECTANGLE IS css-images-3 §4.5's CONCRETE OBJECT RECTANGLE (core/layout/object_fit.h) inside the content
+ * box: `bp_content_box_origin` and `used_value_content_px` give the box, and `object-fit` sizes and places the
+ * object in it from its natural dimensions. The object may exceed the box (`cover`, `none`), and §4.5 clips
+ * replaced content to the content box, so the mark is laid under that clip intersected with the offer's. `w`
+ * and `h` are the bitmap's own pixels, which `image-orientation` turns a quarter for the EXIF values that swap
+ * the axes; they are the own size `scale-down` compares against.
  *
  * THE PIXELS ARE BORROWED AND THE LIST TAKES A COPY, which is what lets the two producers hand over memory
  * they own differently: `bitmap_image_frame` answers a pointer into the image record's buffer, and
@@ -903,44 +917,48 @@ static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * "IHDR Image header" makes zero invalid so a decoded image has none, and `canvas_bitmap_get` answers a NULL
  * pointer for exactly the zero-area bitmap — and the door's assert is what says so if that ever stops holding.
  *
- * NAMED RESIDUAL — css-images-3 §4.5 "Sizing Objects: the object-fit property" IS NOT READ.
- * WHAT IS NOT COVERED: the pixels are stretched to the content box, which is §4.5's INITIAL `fill` ("The
- * replaced content is sized to fill the element's content box") and is wrong for the four other keywords —
- * and HTML §15.4.1 "Embedded content"'s own UA sheet sets one of them, `video { object-fit: contain; }`, so
- * the property is not merely an author's to declare.
- * WHAT THE NEXT DIFF BUILDS: `object-fit` in core/css/css_computed_value.c's modelled set beside `visibility`,
- * and css-images-3 §4.3 "Concrete Object Size Resolution" over it here — §4.3's default sizing algorithm is
- * the one derivation all five keywords are stated against, so it is one component and not five arms.
- * HOW ITS ABSENCE WOULD SHOW: a replaced element whose content box has a different aspect ratio from its
- * pixels paints them DISTORTED where a browser letterboxes or crops, observable as a mark whose rectangle is
- * the content box for a bitmap whose ratio is not that box's.
- * RETIREMENT: this record goes when the rectangle below is §4.3's concrete object size rather than the
- * content box. */
-static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, ImageOrientation orientation)
+ * Named residual. Not covered: css-overflow-4's `overflow` on a replaced element, by which Chrome 155 paints an
+ * `img`'s object outside its content box under `overflow: visible` (its UA sheet's `overflow: clip` with
+ * `overflow-clip-margin: content-box` is the clip here). Next diff builds: `overflow-clip-margin` and the UA
+ * rule, with this clip read from them. How its absence would show: an object under `overflow: visible` cut at
+ * its content box. */
+static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, uint32_t w, uint32_t h,
+                          ImageOrientation orientation)
 {
+    bool swap = orientation >= IMAGE_ORIENTATION_LEFT_TOP;
+    DisplayPx clip[4], prior[4];
+    uint8_t prior_clipped = st->out->clipped;
     DisplayMark m;
-    CssPx x, y;
+    CssPx box[4], obj[4];
 
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_IMAGE;
-    bp_content_box_origin(el, &x, &y);
-    m.rect[0] = display_px(x);
-    m.rect[1] = display_px(y);
-    m.rect[2] = display_px(used_value_content_px(el, false));
-    m.rect[3] = display_px(used_value_content_px(el, true));
+    bp_content_box_origin(el, &box[0], &box[1]);
+    box[2] = used_value_content_px(el, false);
+    box[3] = used_value_content_px(el, true);
+    object_fit_rect(el, box, css_px(swap ? h : w), css_px(swap ? w : h), obj);
+    for (int k = 0; k < 4; k++) {
+        m.rect[k] = display_px(obj[k]);
+        clip[k] = display_px(box[k]);
+        prior[k] = st->out->clip[k];
+    }
+    if (prior_clipped) bp_clip_intersect(clip, prior);
     /* THE PIXELS ENTER THE LIST BEFORE THE MARK THAT NAMES THEM, which is the order core/paint/display_list.h
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
        exactly that. */
     m.image.bitmap = bitmap;
     m.image.orientation = orientation;
+    display_list_set_clip(st->out, clip);
     display_list_append(st->out, &m);
+    display_list_set_clip(st->out, prior_clipped ? prior : NULL);
 }
 
 static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el, const uint8_t *rgba, uint32_t w,
                                      uint32_t h, ImageOrientation orientation)
 {
-    bp_image_mark(st, el, display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4), orientation);
+    bp_image_mark(st, el, display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4), w, h,
+                  orientation);
 }
 
 /* The image data of `el`, an `img` or an Image Button: core/image/bitmap_image.h's record (owned), or JS_UNDEFINED
@@ -986,7 +1004,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         }
         st->pending[st->npending].bitmap = display_list_reserve_bitmap(st->out, w, h);
         st->pending[st->npending].el = el;
-        bp_image_mark(st, el, st->pending[st->npending++].bitmap, bp_image_orientation(st->ctx, el, img));
+        bp_image_mark(st, el, st->pending[st->npending++].bitmap, w, h, bp_image_orientation(st->ctx, el, img));
     }
     JS_FreeValue(st->ctx, img);
 }

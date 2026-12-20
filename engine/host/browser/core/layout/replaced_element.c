@@ -542,6 +542,11 @@ bool replaced_element_is(lxb_dom_element_t *el)
     return rep_classify(el).replaced;
 }
 
+ReplacedElement replaced_element_content_of(lxb_dom_element_t *el)
+{
+    return rep_classify(el);
+}
+
 ReplacedElement replaced_element_of(lxb_dom_element_t *el)
 {
     ReplacedElement r = rep_classify(el);
