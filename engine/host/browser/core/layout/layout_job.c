@@ -27,12 +27,15 @@ typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 /* `opened` is whether the body has run: an entry pushed deferred has not, and the drive's first run of it
    lays out its box. `staged` is whether `cur` holds the walk the body stopped at. `ctx` is the grid row
    context the question was asked in, which its body runs in wherever a drive computes it; `outer` is the
-   context the job returns to when the body answers or suspends. */
+   context the job returns to when the body answers or suspends. `reads` is the context reads
+   (layout_job_context_taint) the body's own activations made, and `reads_at` the job's count when the current
+   one began. */
 typedef struct {
     LayoutQuestion q;
     LjState        state;
     bool           opened, staged;
     unsigned       ctx, outer;
+    uint64_t       reads, reads_at;
     LayoutBfCursor cur;
 } LjEntry;
 
@@ -40,7 +43,8 @@ typedef struct {
    recorded, which is how a hit after a later rest is told apart. The answer is held out of line, in the job's
    answer chunks: it carries concolic lengths with their facts inline, so a slot holding it would make every
    probe and every growth of the table move kilobytes per question. A live slot with no answer is a paid key: the
-   job answered it on its path and a shed released the answer (layout_job_shed). */
+   job answered it on its path and a shed released the answer (layout_job_shed). `reads` is the context reads its
+   body made, which a paid key keeps, since a re-derivation in a residency span counts none. */
 typedef struct {
     const lxb_dom_element_t *el;
     LayoutQuestionKind       kind;
@@ -48,6 +52,7 @@ typedef struct {
     unsigned                 ctx;
     uint64_t                 gen;
     uint64_t                 rest;
+    uint64_t                 reads;
     LayoutAnswer            *a;
 } LjSlot;
 
@@ -262,6 +267,7 @@ static size_t lj_push(LayoutJob *job, LayoutQuestion q, LjState state)
     job->stack[job->n].opened = state == LJ_COMPUTING;
     job->stack[job->n].staged = false;
     job->stack[job->n].ctx = job->stack[job->n].outer = job->ctx;
+    job->stack[job->n].reads = job->stack[job->n].reads_at = 0;
     return job->n++;
 }
 
@@ -990,6 +996,7 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
     }
     e->state = LJ_COMPUTING;
     e->outer = job->ctx;
+    e->reads_at = job->taints;
     job->ctx = e->ctx;
     job->nest++;
     /* A resumed body continues a box already counted; a deferred contribution lays out its box now. A stack
@@ -1060,12 +1067,12 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
            "rests asking nothing");
     METRIC_ADD(stacked_asks, 1);
     if (bf) METRIC_ADD(bf_asks, 1);
-    layout_job_context_taint();
     s = job->memo_cap != 0 ? lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx) : NULL;
     if (s != NULL && s->gen == job->gen && s->a != NULL) {
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
         if (s->rest < job->rests) METRIC_ADD(served_across_rest, 1);
+        if (s->reads != 0) layout_job_context_taint();
         *out = *s->a;
         return true;
     }
@@ -1080,6 +1087,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
                "would see a miss its no-pressure twin did not");
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
+        if (s->reads != 0) layout_job_context_taint();
         *out = *s->a;
         return true;
     }
@@ -1142,6 +1150,7 @@ void layout_job_answer(size_t at, const LayoutAnswer *answer)
         s->code = e->q.code;
         s->ctx = e->ctx;
         s->gen = job->gen;
+        s->reads = e->reads + (job->taints - e->reads_at);
         job->memo_used++;
     }
     s->rest = job->rests;
@@ -1173,6 +1182,7 @@ void layout_job_suspend(size_t at)
     DCHECKF(job->ctx == job->stack[at].ctx, "a layout body suspended in grid row context %u, asked in %u; a "
             "row sizing its body began ends before the body returns", job->ctx, job->stack[at].ctx);
     job->stack[at].state = LJ_SUSPENDED;
+    job->stack[at].reads += job->taints - job->stack[at].reads_at;
     job->nest--;
     job->ctx = job->stack[at].outer;
     DCHECK(job->stack[at].q.kind != LAYOUT_Q_BF_WALK || job->stack[at].staged,
