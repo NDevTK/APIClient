@@ -153,7 +153,7 @@ pub trait Shell {
     fn resized(&mut self, display: Display);
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
-    /// The person closed the window; the loop ends after this.
+    /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
     fn closed(&mut self);
 }
 
@@ -244,7 +244,6 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
         let input = match event {
             WindowEvent::CloseRequested => {
                 self.shell.closed();
-                el.exit();
                 return;
             }
             WindowEvent::RedrawRequested => {

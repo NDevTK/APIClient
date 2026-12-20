@@ -36,37 +36,42 @@ pub fn process_commit_room(pid: u32) -> u64 {
     backend::platform::process_commit_room(pid)
 }
 
-/// Arms the person's request to stop the host (SIGTERM, SIGINT or SIGHUP on Linux and macOS, a console control
-/// event on Windows): from then on the request is recorded, for `stop_requested` and `session_ending` to read,
-/// wakes every pump waiting in `Pump::next_any`, and ends nothing itself.
+/// Arms the OS's requests to the host: a request to close the browser (SIGINT or SIGHUP on Linux and macOS, Ctrl+C
+/// or break on Windows), which `close_requests` counts, and the session's end (SIGTERM on Linux and macOS, a console
+/// close, logoff or shutdown on Windows), which `session_ending` reads. Each wakes every pump waiting in
+/// `Pump::next_any` and ends nothing itself.
 pub fn arm_stop_request() {
     backend::platform::arm_stop_request();
 }
 
-/// Delivers the person's request to close the browser to this process as the OS does (SIGINT on Linux and macOS,
-/// a Ctrl+C console control event on its own thread on Windows): the host window's close is one, and so is a probe
-/// of what `arm_stop_request` arms.
-pub fn raise_stop() {
-    backend::platform::raise_stop();
+/// Delivers a request to close the browser to this process as the OS does (SIGINT on Linux and macOS, a Ctrl+C
+/// console control event on its own thread on Windows): the host window's close is one, and so is a probe of what
+/// `arm_stop_request` arms.
+pub fn raise_close_request() {
+    backend::platform::raise_close_request();
 }
 
-/// Whether the person asked the host to stop since `arm_stop_request`.
-pub fn stop_requested() -> bool {
-    STOP.load(std::sync::atomic::Ordering::Relaxed)
+/// How many requests to close the browser arrived since `arm_stop_request`. Chromium 155 answers each with its quit
+/// (chrome_browser_main_posix.cc's ExitHandler: SIGINT and SIGHUP call chrome::AttemptExit), whose unload prompts
+/// wait for the person and whose Cancel keeps the browser running, so a later request asks again.
+pub fn close_requests() -> u64 {
+    CLOSE_REQUESTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Set by the backend's handler, which may run on a signal or a console thread.
-pub(crate) static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether a stop request since `arm_stop_request` ends the session (SIGTERM on Linux and macOS, a console close,
-/// logoff or shutdown on Windows) rather than asking to close the browser (the window's close, SIGINT, SIGHUP,
-/// Ctrl+C, break). Chrome 155 exits on SIGTERM with no page's beforeunload or pagehide, and closes its windows on
-/// the others, each page's unload prompt waiting for the person (ui20's Xvfb readings).
+/// Whether the session is ending since `arm_stop_request`. Chromium 155 answers SIGTERM with
+/// chrome::SessionEnding(), which writes what persists and exits with no page's beforeunload or pagehide.
 pub fn session_ending() -> bool {
     SESSION_END.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Set with STOP by the backend's handler for a stop that ends the session.
+/// Whether either request arrived since `arm_stop_request`: what wakes a pump.
+pub fn stop_requested() -> bool {
+    close_requests() > 0 || session_ending()
+}
+
+/// Counted and set by the backend's handler, which may run on a signal or a console thread.
+pub(crate) static CLOSE_REQUESTS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 pub(crate) static SESSION_END: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

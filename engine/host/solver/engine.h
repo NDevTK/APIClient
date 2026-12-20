@@ -448,6 +448,12 @@ void engine_person_key(const EngineKey *k);
    only; a close to any instance of the person's world. The last act the zone hands an instance. Host time,
    between steps (asserted). */
 void engine_person_leave(bool closed);
+/* The person asked to close the browser (the window's close, SIGINT, SIGHUP): queued for the next task boundary, where
+   the timeline runs HTML §7.4.2.4's check if unloading is canceled for each top-level traversable this instance holds
+   the active document of, one after another, and states the outcome to the zone (core/frame/document_lifecycle.h).
+   Nothing unloads; a leave with `closed` follows once every instance's check continued. Handed to any instance of the
+   person's world. Host time, between steps (asserted). */
+void engine_person_quit(void);
 /* The person began a navigation of the presented top-level traversable from the browser UI: queued for the next task
    boundary, where the timeline runs HTML §7.4.2.2 navigate's in-parallel check if unloading is canceled over the
    active document's inclusive descendant navigables (core/frame/document_lifecycle.h), whose end it states to the

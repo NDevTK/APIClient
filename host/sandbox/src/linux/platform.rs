@@ -233,8 +233,9 @@ pub(crate) fn process_commit_room(pid: u32) -> u64 {
 extern "C" fn on_stop(sig: libc::c_int) {
     if sig == libc::SIGTERM {
         crate::platform::SESSION_END.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        crate::platform::CLOSE_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     let fd = STOP_EVENT_FD.load(std::sync::atomic::Ordering::SeqCst);
     if fd >= 0 {
         let one: u64 = 1;
@@ -248,8 +249,8 @@ extern "C" fn on_stop(sig: libc::c_int) {
     }
 }
 
-/// SIGTERM, SIGINT and SIGHUP set the stop request, SIGTERM also session end, and wake the pumps; the handler stores
-/// two atomics and writes the eventfd, all async-signal-safe.
+/// SIGTERM ends the session, SIGINT and SIGHUP count a close request, and each wakes the pumps; the handler writes
+/// one lock-free atomic and the eventfd, all async-signal-safe.
 pub(crate) fn arm_stop_request() {
     stop_event();
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -269,7 +270,7 @@ pub(crate) fn arm_stop_request() {
 }
 
 /// SIGINT to this process, as a terminal's Ctrl+C sends it: a request to close the browser.
-pub(crate) fn raise_stop() {
+pub(crate) fn raise_close_request() {
     // SAFETY: integer arguments only.
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());

@@ -93,8 +93,9 @@ unsafe extern "system" fn on_stop(event: u32) -> windows_sys::core::BOOL {
         CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
     ) {
         crate::platform::SESSION_END.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        crate::platform::CLOSE_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     for &port in STOP_PORTS
         .lock()
         .expect("the stop ports' lock is never poisoned")
@@ -118,8 +119,8 @@ unsafe extern "system" fn on_stop(event: u32) -> windows_sys::core::BOOL {
     1
 }
 
-/// A console control event (Ctrl+C, break, close) sets the stop request and wakes every pump, on the
-/// console's own thread.
+/// A console control event counts a close request (Ctrl+C, break) or ends the session (close, logoff, shutdown) and
+/// wakes every pump, on the console's own thread.
 pub(crate) fn arm_stop_request() {
     // SAFETY: a handler of the documented signature, which lives for the process.
     let ok =
@@ -132,7 +133,7 @@ pub(crate) fn arm_stop_request() {
 }
 
 /// A console control event as the console delivers one: the handler, run on a thread of its own.
-pub(crate) fn raise_stop() {
+pub(crate) fn raise_close_request() {
     std::thread::spawn(|| {
         // SAFETY: the handler of the documented signature, called as the console calls it.
         unsafe { on_stop(windows_sys::Win32::System::Console::CTRL_C_EVENT) };

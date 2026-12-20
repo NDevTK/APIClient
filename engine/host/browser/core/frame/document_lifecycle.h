@@ -94,12 +94,19 @@ extern const IdlStepDecl DOCUMENT_LIFECYCLE_CLOSE_DECL;
    after a close() from an instance with no opener or ancestor link to it. */
 void document_lifecycle_close_traversable(JSContext *ctx);
 
+/* The person's request to close the browser, which quits the user agent: HTML §7.4.2.4's check if unloading is
+   canceled for each top-level traversable whose active document this agent holds, one after another, ending at the
+   first canceled; the person's world states `quit.checked continue` or `canceled-by-beforeunload` to the zone, which
+   closes the traversables (document_lifecycle_close_top_levels) only once every instance's check continued. `ctx`
+   is any realm of this agent. */
+void document_lifecycle_check_unload_for_quit(JSContext *ctx);
+
 /* HTML §7.3.1.6 "Navigable destruction"'s close a top-level traversable, performed by the user agent for each
-   top-level traversable whose active document this agent holds, when the person closes the host's window, which
-   quits the user agent ("User agents may destroy a top-level traversable at any time (typically, in response to
-   user requests)"): the presented one and the person's popups alike. `ctx` is any realm of this agent. Unlike
-   close(), the person's close does not set is closing, so §7.5.9 fires pagehide before the visibility update,
-   as Chrome 155 does on a ctrl+w, a popup's included (commit message). */
+   top-level traversable whose active document this agent holds once the person's quit was checked, which quits the
+   user agent ("User agents may destroy a top-level traversable at any time (typically, in response to user
+   requests)"): the presented one and the person's popups alike, unloaded and destroyed with no second check. `ctx`
+   is any realm of this agent. Unlike close(), the person's close does not set is closing, so §7.5.9 fires pagehide
+   before the visibility update, as Chrome 155 does on a ctrl+w, a popup's included. */
 void document_lifecycle_close_top_levels(JSContext *ctx);
 
 /* HTML §7.4.2.2 navigate's in-parallel step 1 for the person's navigation of the presented top-level traversable

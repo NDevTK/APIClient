@@ -87,11 +87,12 @@ pub(crate) fn commit_room() -> u64 {
 extern "C" fn on_stop(sig: libc::c_int) {
     if sig == libc::SIGTERM {
         crate::platform::SESSION_END.store(true, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        crate::platform::CLOSE_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// SIGTERM, SIGINT and SIGHUP set the stop request, SIGTERM also session end; the handler stores two atomics, which
+/// SIGTERM ends the session, SIGINT and SIGHUP count a close request; the handler writes one lock-free atomic, which
 /// is async-signal-safe. Each pump's kqueue sees the same delivery (pump.rs), which wakes it.
 pub(crate) fn arm_stop_request() {
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -111,7 +112,7 @@ pub(crate) fn arm_stop_request() {
 }
 
 /// SIGINT to this process, as a terminal's Ctrl+C sends it: a request to close the browser.
-pub(crate) fn raise_stop() {
+pub(crate) fn raise_close_request() {
     // SAFETY: integer arguments only.
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());

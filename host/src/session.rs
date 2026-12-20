@@ -148,6 +148,20 @@ impl State {
     }
 }
 
+/// The person's request to close the browser (the window's close, SIGINT, SIGHUP), as Chromium 155's quit takes it
+/// (chrome/browser/lifetime/browser_close_manager.cc's TryToCloseBrowsers): each instance of the person's world checks
+/// if unloading is canceled for its top-level traversables in turn, their unload prompts waiting for the person, and
+/// only once every check continued are the traversables closed and the session stopped; a canceled check withdraws
+/// the request (CancelBrowserClose) and the browser runs on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Quit {
+    Idle,
+    /// The instances whose check is still to run, in order, the first one handed its `quit` and not yet answered.
+    Checking(VecDeque<InstanceId>),
+    /// Every check continued: the person's world closes (person_closed) and the session stops.
+    Committed,
+}
+
 /// The person's close of the window as one instance of the person's world takes it (person_closed).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Close {
@@ -201,6 +215,8 @@ enum Delivery {
     /// another instance's document (qjs_person_leave): written before the presented instance's next step, so no
     /// call reaches a process whose step is out.
     PersonNavigate,
+    /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
+    PersonQuit,
     PersonLeave,
     /// The display's next reading the person's window stated with a resize (qjs_person_display), which the
     /// solving instance re-executing the person's world adopts before that world's resize act is relayed.
@@ -888,6 +904,10 @@ pub struct Session {
     /// The order solving instances are stepped in, one step at a time.
     level1: Level1,
     held: Held,
+    /// Where the person's request to close the browser stands, and how many of the platform's close requests the
+    /// session has taken (platform::close_requests).
+    quit: Quit,
+    closes_taken: u64,
     instances: Vec<Instance>,
     /// The solving browsing context group re-executing each person's world that still runs, by that world's
     /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
@@ -1342,6 +1362,8 @@ impl Session {
             refused_seen: 0,
             level1: Level1::default(),
             held: Held::default(),
+            quit: Quit::Idle,
+            closes_taken: 0,
             instances: Vec::new(),
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
@@ -1377,8 +1399,92 @@ impl Session {
 
     /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
     fn stopping(&self) -> bool {
-        apiclient_sandbox::platform::stop_requested()
+        apiclient_sandbox::platform::session_ending()
+            || self.quit == Quit::Committed
             || self.web_test.as_ref().is_some_and(|(r, _)| r.done())
+    }
+
+    /// The platform's close requests since the last taken. One arriving while no quit runs begins one: each instance
+    /// of the person's world is asked in turn, and a session with no window, or with no such instance, stops at
+    /// once. One arriving while a quit is checked or committed asks nothing more, as Chromium's quit does.
+    fn take_close_requests(&mut self) {
+        let n = apiclient_sandbox::platform::close_requests();
+        if n == self.closes_taken {
+            return;
+        }
+        self.closes_taken = n;
+        if self.quit != Quit::Idle || apiclient_sandbox::platform::session_ending() {
+            return;
+        }
+        let asked: VecDeque<InstanceId> = self
+            .instances
+            .iter()
+            .filter(|x| self.view.is_some() && x.observed && !x.state.ended() && !x.left)
+            .map(|x| x.id)
+            .collect();
+        eprintln!(
+            "[host] @QUITASKED {}",
+            serde_json::json!({"instances": asked.iter().map(|a| a.0).collect::<Vec<_>>()})
+        );
+        self.quit = Quit::Checking(asked);
+        self.quit_next();
+    }
+
+    /// The quit's next instance handed its check, or, with none left, the quit committed.
+    fn quit_next(&mut self) {
+        let Quit::Checking(asked) = &self.quit else {
+            unreachable!("quit_next runs only while a quit is checked");
+        };
+        match asked.front() {
+            Some(&at) => {
+                let i = self.index_of(at);
+                self.handed_person(i, "quit", None, serde_json::json!({}));
+                self.deliver(at, Delivery::PersonQuit);
+            }
+            None => {
+                eprintln!("[host] @QUITCOMMITTED {{}}");
+                self.quit = Quit::Committed;
+            }
+        }
+    }
+
+    /// Instance `i` stated its checks for the person's quit ended (`quit.checked`): a canceled one withdraws the quit,
+    /// and one that continued hands the next instance its check. One for no quit the zone asked of it is `i`'s
+    /// failure.
+    fn quit_checked(&mut self, i: usize, canceled: bool) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let Quit::Checking(asked) = &mut self.quit else {
+            return Err(EngineFailure(
+                "a quit.checked for no quit the zone asked".to_owned(),
+            ));
+        };
+        refuse_unless(
+            asked.front() == Some(&at),
+            "a quit.checked from an instance the quit is not asking".to_owned(),
+        )?;
+        asked.pop_front();
+        if canceled {
+            eprintln!(
+                "[host] @QUITCANCELED {}",
+                serde_json::json!({"instance": at.0, "why": "canceled-by-beforeunload"})
+            );
+            self.quit = Quit::Idle;
+        } else {
+            self.quit_next();
+        }
+        Ok(())
+    }
+
+    /// Instance `at` ended: a quit asking it, or yet to, asks the rest.
+    fn quit_instance_ended(&mut self, at: InstanceId) {
+        let Quit::Checking(asked) = &mut self.quit else {
+            return;
+        };
+        let first = asked.front() == Some(&at);
+        asked.retain(|&a| a != at);
+        if first {
+            self.quit_next();
+        }
     }
 
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
@@ -1697,27 +1803,23 @@ impl Session {
         }
     }
 
-    /// The person closed the window, which quits the user agent: it closes every top-level traversable of the
-    /// person's world (HTML §7.3.1.6 close a top-level traversable), the presented one and the person's popups
-    /// alike, as Chrome 155 closes a popup the person closes (beforeunload, pagehide, visibilitychange). Each
-    /// instance of the person's world is handed the close once its step is back and closes the traversables it
-    /// holds the active document of; one holding none closes nothing. A web-test verdict's stop closes nothing, and
-    /// a stop that ends the session (platform::session_ending) closes nothing either, as Chrome 155 exits on SIGTERM
-    /// with no beforeunload or pagehide.
+    /// The person's quit committed, which quits the user agent: it closes every top-level traversable of the
+    /// person's world (HTML §7.3.1.6 close a top-level traversable, its check having run as the quit's), the
+    /// presented one and the person's popups alike, as Chrome 155 closes a popup the person closes (pagehide,
+    /// visibilitychange). Each instance of the person's world is handed the close once its step is back and closes
+    /// the traversables it holds the active document of; one holding none closes nothing. A web-test verdict's stop
+    /// closes nothing, and the session's end (platform::session_ending) closes nothing either, as Chrome 155 exits on
+    /// SIGTERM with no beforeunload or pagehide.
     fn person_closed(&mut self, out: &BTreeMap<u64, usize>) {
-        if !apiclient_sandbox::platform::stop_requested() || self.view.is_none() {
+        let ending = apiclient_sandbox::platform::session_ending();
+        if !(ending || self.quit == Quit::Committed) || self.view.is_none() {
             return;
         }
         // No person answers a prompt after the stop: each shown or owed is answered unconfirmed.
-        // Named residual. Not covered: a close request's prompts waiting for the person, as Chrome 155's window
-        // close, SIGINT and SIGHUP show "Leave site?" and wait, its Cancel keeping the browser open. Next diff builds
-        // the window kept open under a close request until the session ends, the prompts shown, and the person's
-        // Cancel withdrawing the close (the engine stating the close's check outcome). Absence shows as: a page whose
-        // beforeunload asks to cancel closed with no prompt and no pagehide when the person closes the window.
         while self.view.as_ref().is_some_and(|v| !v.prompts.is_empty()) {
             self.prompt_answered(false);
         }
-        if apiclient_sandbox::platform::session_ending() {
+        if ending {
             return;
         }
         for i in 0..self.instances.len() {
@@ -1751,7 +1853,7 @@ impl Session {
     /// destruction reaches the person's other instances (its child navigables' documents), which a park would
     /// stop taking it, so they park once each has rested with nothing delivered since its close.
     fn person_closing(&self) -> bool {
-        apiclient_sandbox::platform::stop_requested()
+        self.quit == Quit::Committed
             && !apiclient_sandbox::platform::session_ending()
             && self.view.is_some()
             && self.instances.iter().any(|x| {
@@ -1780,6 +1882,7 @@ impl Session {
         // A held pick's step, or None for an instance that failed on it, whose pick is absorbed with no turn.
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
         loop {
+            self.take_close_requests();
             if self.stopping() {
                 // The person's stop: the presented traversable is closed, and a resting instance is stepped so it
                 // writes its frontier down.
@@ -2014,6 +2117,7 @@ impl Session {
         self.person_world_ended(at);
         self.unload_ended(at);
         self.prompts_ended(at);
+        self.quit_instance_ended(at);
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
@@ -3292,6 +3396,7 @@ impl Session {
                     me.process.qjs_person_navigate()?;
                     self.unload_check_asked(i);
                 }
+                Delivery::PersonQuit => me.process.qjs_person_quit()?,
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
                     self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
@@ -3465,6 +3570,7 @@ impl Session {
             self.person_world_ended(at);
             self.unload_ended(at);
             self.prompts_ended(at);
+            self.quit_instance_ended(at);
             // An instance waiting on this one's answer is refused now, which it learns by listing again.
             self.wake_stalled();
             return Ok(());
@@ -3615,6 +3721,7 @@ impl Session {
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
+            Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
             Effect::WorldGone(world) => {

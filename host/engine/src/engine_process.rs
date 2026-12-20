@@ -349,6 +349,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_navigate();
             Event::Unit
         }
+        Call::PersonQuit => {
+            inst.qjs_person_quit();
+            Event::Unit
+        }
         Call::PersonKey(k) => {
             inst.qjs_person_key(&k);
             Event::Unit

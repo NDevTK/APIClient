@@ -48,6 +48,7 @@ enum {
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
     K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
+    K_PERSON_QUIT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -722,6 +723,7 @@ int engine_process_main(void)
         case K_PERSON_ACT: answer_string(qjs_person_act(take_str(&c, "a relayed act record")), "qjs_person_act"); break;
         case K_PERSON_ENDED: qjs_person_ended(); answer_unit(); break;
         case K_PERSON_NAVIGATE: qjs_person_navigate(); answer_unit(); break;
+        case K_PERSON_QUIT: qjs_person_quit(); answer_unit(); break;
         case K_PERSON_DISPLAY:
             answer_string(qjs_person_display(take_str(&c, "display reading lines")), "qjs_person_display");
             break;

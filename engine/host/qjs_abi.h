@@ -61,6 +61,8 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
 QJS_EXPORT void qjs_person_leave(int closed);
 /* The person began a navigation of the presenting window's traversable: its unload check runs (main.c). */
 QJS_EXPORT void qjs_person_navigate(void);
+/* The person asked to close the browser: the instance's top-level traversables' unload checks run (main.c). */
+QJS_EXPORT void qjs_person_quit(void);
 /* The person resized the presenting window: the display reading's lines; answers "" or why they are refused. */
 QJS_EXPORT const char *qjs_person_resize(const char *lines);
 /* The zone's view state for the presented document, core/frame/view_state.h's records; between steps (main.c). */

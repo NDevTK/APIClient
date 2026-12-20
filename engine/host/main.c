@@ -1420,6 +1420,16 @@ QJS_EXPORT void qjs_person_leave(int closed)
     engine_person_leave(closed != 0);
 }
 
+/* The person asked to close the browser, handed to an instance of the person's world: the check if unloading is
+   canceled of each top-level traversable it holds runs at its next task boundary and states `quit.checked` when done
+   (engine_person_quit). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_quit(void)
+{
+    DCHECK(g_begun && g_observed_world, "the person asked to close the browser of an instance that does not run the "
+                                        "person's world, or before its frontier was seeded");
+    engine_person_quit();
+}
+
 /* The person began a navigation of the window's top-level traversable from the browser UI, handed to the presented
    instance: its check if unloading is canceled runs at its next task boundary and states `unload.checked` when done
    (engine_person_navigate). Host time, between steps, after qjs_begin. */

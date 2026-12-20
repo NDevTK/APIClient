@@ -74,7 +74,10 @@ enum {
     LC_AFTER_STATE_CHECKED,
     /* §7.4.6.1 deactivate a document for a cross-document navigation's afterPotentialUnloads, which is the zone's:
        it activates the incoming document, whose scripts may run from then on. */
-    LC_AFTER_DEACTIVATED
+    LC_AFTER_DEACTIVATED,
+    /* The person's request to close the browser: one top-level traversable's check ended, so the next one's runs, or
+       the outcome goes to the zone (quit_check_next). */
+    LC_AFTER_QUIT_CHECKED
 };
 
 /* A cross-agent ask's verb, indexed by the operation for the ask that queues it in the child's agent and by
@@ -85,6 +88,7 @@ static const char *const PEER_VERB[2 * LC_OP_N] = {
 };
 
 static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
+static void quit_check_next(JSContext *ctx, JSValueConst done);
 static void peer_ask_enqueue(JSContext *ctx, JSValueConst proxy, int verb, int bits);
 static void self_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after);
 static void destroy_a_top_level_traversable(JSContext *ctx, JSValueConst proxy);
@@ -483,6 +487,9 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
         case LC_AFTER_DEACTIVATED:
             /* The leave already took the presentation, so the person's own world is the one that forks nothing. */
             if (!engine_session_forks()) engine_host_notify(ctx, "unload.done");
+            break;
+        case LC_AFTER_QUIT_CHECKED:
+            quit_check_next(ctx, proxy);
             break;
         default:
             DFAIL("a subtree operation finished with a continuation §7.3 and §7.5.9 do not define");
@@ -1424,6 +1431,45 @@ void document_lifecycle_close_traversable(JSContext *ctx)
     descend_enqueue(ctx, proxy, LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2: definitely close, steps 1-3 */
 }
 
+/* The person's request to close the browser goes through this agent's top-level traversables in turn, as Chromium's
+   quit asks each browser window and each window each tab (BrowserCloseManager::TryToCloseBrowsers), each its own
+   §7.4.2.4 check: the one after `done` (undefined to begin) not closing is checked next. A canceled check ends the
+   quit, and so does the last one's end; the person's world states the outcome (`quit.checked`), and a world
+   re-executing it states nothing, as LC_AFTER_STATE_CHECKED. */
+static void quit_check_next(JSContext *ctx, JSValueConst done)
+{
+    int n = window_proxy_hosted_top_levels(NULL, 0), i = 0;
+    bool canceled = !JS_IsUndefined(done) && (window_proxy_unload_prompt(done) & WP_PROMPT_CANCELED);
+    JSValue *held = malloc(sizeof *held * (size_t)(n ? n : 1)), next = JS_UNDEFINED;
+
+    CHECK(held != NULL, "OOM listing the top-level traversables the person's quit checks");
+    CHECK(window_proxy_hosted_top_levels(held, n) == n, "the hosted top-level traversables changed between two "
+                                                        "reads with nothing run between them");
+    if (!JS_IsUndefined(done)) {
+        while (i < n && JS_VALUE_GET_PTR(held[i]) != JS_VALUE_GET_PTR(done)) i++;
+        DCHECK(i < n, "a top-level traversable's quit check ended at a traversable this agent no longer hosts — its "
+                      "own last task reports, so it is hosted when the report runs");
+        i++;
+    }
+    for (; !canceled && i < n && JS_IsUndefined(next); i++)
+        if (!window_proxy_closing(held[i])) next = JS_DupValue(ctx, held[i]);
+    free(held);
+    if (!JS_IsUndefined(next)) {
+        JSContext *realm = active_realm(ctx, next);
+
+        descend_enqueue(realm ? realm : ctx, next, LC_BEFOREUNLOAD, LC_AFTER_QUIT_CHECKED);
+        JS_FreeValue(ctx, next);
+        return;
+    }
+    if (!engine_session_forks())
+        engine_host_notify(ctx, canceled ? "quit.checked\tcanceled-by-beforeunload" : "quit.checked\tcontinue");
+}
+
+void document_lifecycle_check_unload_for_quit(JSContext *ctx)
+{
+    quit_check_next(ctx, JS_UNDEFINED);
+}
+
 void document_lifecycle_close_top_levels(JSContext *ctx)
 {
     int n = window_proxy_hosted_top_levels(NULL, 0), i;
@@ -1440,8 +1486,10 @@ void document_lifecycle_close_top_levels(JSContext *ctx)
     for (i = 0; i < n; i++) {
         JSContext *realm = active_realm(ctx, held[i]);
 
-        if (!window_proxy_closing(held[i]))   /* close a top-level traversable, step 1 */
-            descend_enqueue(realm ? realm : ctx, held[i], LC_BEFOREUNLOAD, LC_AFTER_UNLOAD);   /* step 2 */
+        /* close a top-level traversable, step 1; then definitely close's step 3, its step 2 having run as the quit's
+           check (document_lifecycle_check_unload_for_quit), as Chromium closes its windows once every check passed. */
+        if (!window_proxy_closing(held[i]))
+            descend_enqueue(realm ? realm : ctx, held[i], LC_UNLOAD, LC_AFTER_DESTROY_TRAVERSABLE);
         JS_FreeValue(ctx, held[i]);
     }
     free(held);

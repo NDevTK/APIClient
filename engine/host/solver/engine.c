@@ -1272,14 +1272,14 @@ int engine_presented(void) { return g_presented; }
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
    person's clicks (engine_person_click), which need no presented instance, and the zone's view state
    (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
-   (engine_person_resize), keys (engine_person_key), the navigation's start (engine_person_navigate) and the
-   navigation away (engine_person_leave). Input waiting
+   (engine_person_resize), keys (engine_person_key), the navigation's start (engine_person_navigate), the request to
+   close the browser (engine_person_quit) and the navigation away or close (engine_person_leave). Input waiting
    for its task source's next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
    until the act is taken, as are a key's strings. */
 typedef enum {
     PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
-    PRESENTED_LEAVE
+    PRESENTED_QUIT, PRESENTED_LEAVE
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
@@ -10381,6 +10381,7 @@ static char *presented_act_detail(const PresentedAct *c) {
         json_buf_printf(&b, "\"displayCall\":%u", (unsigned)c->display_call);
         break;
     case PRESENTED_NAVIGATE:
+    case PRESENTED_QUIT:
         break;
     case PRESENTED_LEAVE:
         json_buf_printf(&b, "\"closed\":%s", c->closed ? "true" : "false");
@@ -10404,6 +10405,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
     case PRESENTED_NAVIGATE: return "navigate";
+    case PRESENTED_QUIT: return "quit";
     case PRESENTED_LEAVE: return "leave";
     }
     DFAIL("a presented act of a kind engine_presented_act_queue's writers do not produce");
@@ -10426,15 +10428,17 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         if (g_presented_acts_n == 0) return false;
         c = g_presented_acts[0];
         DCHECK(!g_sess_forking && flow_running() == f && flow_frame(f) == NULL &&
-               (c.kind == PRESENTED_CLICK || (c.kind == PRESENTED_LEAVE && c.closed) || g_presented),
+               (c.kind == PRESENTED_CLICK || c.kind == PRESENTED_QUIT || (c.kind == PRESENTED_LEAVE && c.closed) ||
+                g_presented),
                "the person's act was taken in a session that forks, by a flow that is not running, or with a frame "
-               "live, or an act other than a click or a close in an instance no window presents — an act is queued "
-               "only in the person's world and taken at a task boundary");
+               "live, or an act other than a click, a quit or a close in an instance no window presents — an act is "
+               "queued only in the person's world and taken at a task boundary");
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
-        /* A close names no document: it reaches every top-level traversable of the agent, through its first realm. */
-        doc = c.kind == PRESENTED_CLICK                ? engine_click_realm(ctx, c.doc)
-              : c.kind == PRESENTED_LEAVE && c.closed ? ctx
-                                                      : engine_act_realm(ctx);
+        /* A quit or a close names no document: it reaches every top-level traversable of the agent, through its first
+           realm. */
+        doc = c.kind == PRESENTED_CLICK                                             ? engine_click_realm(ctx, c.doc)
+              : c.kind == PRESENTED_QUIT || (c.kind == PRESENTED_LEAVE && c.closed) ? ctx
+                                                                                    : engine_act_realm(ctx);
         DCHECK(doc != NULL || (c.kind == PRESENTED_CLICK && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
@@ -10473,11 +10477,16 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
            navigables. The document stays presented until the zone seats the navigation's document. */
         document_lifecycle_check_unload_for_navigation(doc);
         break;
+    case PRESENTED_QUIT:
+        /* The person's request to close the browser: each top-level traversable's check if unloading is canceled,
+           whose outcome goes to the zone; the traversables stay, and stay presented, until a close follows. */
+        document_lifecycle_check_unload_for_quit(doc);
+        break;
     case PRESENTED_LEAVE:
         /* The person's navigation away is HTML §7.4.6.1 Updating the traversable's unload of the displayed
-           document; the person's close is §7.3.1.6's close a top-level traversable (beforeunload, unload, destroy)
-           of each top-level traversable this agent holds. Either runs as queued tasks, and nothing presents this
-           instance any more. */
+           document; the person's close is §7.3.1.6's definitely close a top-level traversable (unload, destroy) of
+           each top-level traversable this agent holds, its check having run as the quit's. Either runs as queued
+           tasks, and nothing presents this instance any more. */
         DCHECK(g_presented_acts_n == 0, "the zone handed an instance an act after its person left it");
         if (c.closed)
             document_lifecycle_close_top_levels(doc);
@@ -10561,11 +10570,12 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
                  : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
-                       strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") && strcmp(a->kind, "resize")) {
+                       strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
+                       strcmp(a->kind, "resize")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, key, "
-               "navigation's start, leave, traversal and resize, the tool's scroll, close request and activation, "
-               "and the attacker's open: build its delivery here as engine_person_act or the act's modelled arm "
-               "performs it", a->by, a->kind);
+               "navigation's start, quit, leave, traversal and resize, the tool's scroll, close request and "
+               "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
+               "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
     if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
@@ -10657,6 +10667,8 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         JS_FreeValue(doc, pressed); JS_FreeValue(doc, repeat);
     } else if (!strcmp(a->kind, "navigate")) {
         document_lifecycle_check_unload_for_navigation(doc);   /* as engine_person_act's navigate */
+    } else if (!strcmp(a->kind, "quit")) {
+        document_lifecycle_check_unload_for_quit(doc);   /* as engine_person_act's quit */
     } else if (!strcmp(a->kind, "traverse")) {
         /* As engine_person_act's: the person's back or forward button, HTML §7.4.3 traverse the history by a delta
            from the browser UI. */
@@ -10765,6 +10777,13 @@ void engine_person_leave(bool closed) {
            "the person navigated away from an instance no window presents, or left one whose session ended or "
            "forks — the zone hands a navigation to the presented instance only");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_LEAVE, .closed = closed });
+}
+
+void engine_person_quit(void) {
+    DCHECK(g_sess_live && !g_sess_forking,
+           "the person's request to close the browser was handed to an instance whose session ended or forks — the "
+           "zone hands it to the instances of the person's world only");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_QUIT });
 }
 
 void engine_person_navigate(void) {

@@ -839,6 +839,13 @@ impl EngineProcess {
         self.unit_call(Call::PersonNavigate)
     }
 
+    /// The person asked to close the browser: the instance checks if unloading is canceled (HTML §7.4.2.4) for each
+    /// top-level traversable it holds and states `quit.checked` when done; nothing unloads. Between steps, after
+    /// `qjs_begin`.
+    pub fn qjs_person_quit(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonQuit)
+    }
+
     /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,
     /// which is the given screen point; between steps, after `qjs_begin`.
     pub fn qjs_person_click(

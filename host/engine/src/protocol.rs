@@ -218,6 +218,9 @@ pub enum Call {
     /// qjs_person_navigate: the person began a navigation of the presented traversable from the browser UI, whose
     /// check if unloading is canceled the instance runs; after Begin.
     PersonNavigate,
+    /// qjs_person_quit: the person asked to close the browser, whose top-level traversables' checks if unloading is
+    /// canceled the instance runs; after Begin.
+    PersonQuit,
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
@@ -319,6 +322,7 @@ impl Call {
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
+            | Call::PersonQuit
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
             | Call::RequestPark => AnswerType::Unit,
@@ -559,6 +563,7 @@ const PERSON_ACT: u8 = 57;
 const PERSON_ENDED: u8 = 58;
 const PERSON_NAVIGATE: u8 = 59;
 const PERSON_DISPLAY: u8 = 60;
+const PERSON_QUIT: u8 = 61;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -790,6 +795,7 @@ impl Call {
             Call::PersonAct(b) => one(PERSON_ACT, b),
             Call::PersonEnded => bare(PERSON_ENDED),
             Call::PersonNavigate => bare(PERSON_NAVIGATE),
+            Call::PersonQuit => bare(PERSON_QUIT),
             Call::PersonDisplay(b) => one(PERSON_DISPLAY, b),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
@@ -1071,6 +1077,7 @@ impl Call {
             PERSON_ACT => Call::PersonAct(r.bytes()?),
             PERSON_ENDED => Call::PersonEnded,
             PERSON_NAVIGATE => Call::PersonNavigate,
+            PERSON_QUIT => Call::PersonQuit,
             PERSON_DISPLAY => Call::PersonDisplay(r.bytes()?),
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
@@ -1571,6 +1578,7 @@ mod tests {
             Call::PersonLeave { closed: false },
             Call::PersonLeave { closed: true },
             Call::PersonNavigate,
+            Call::PersonQuit,
             Call::PersonKey(PersonKey {
                 pressed: true,
                 key: b"q".to_vec(),
