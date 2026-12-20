@@ -6,6 +6,10 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_INPUT_MOUSE_EVENT_MANAGER_H
 #define ENGINE_HOST_BROWSER_CORE_INPUT_MOUSE_EVENT_MANAGER_H
 
+#include <stddef.h>
+
+#include <lexbor/dom/interfaces/element.h>
+
 #include "quickjs.h"
 
 /* Declared once per agent, from core/events/event.c's subclass list, after the event interfaces it mints. */
@@ -29,8 +33,9 @@ JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, 
    caller. */
 JSValue *mouse_event_manager_recorded_click_flow(JSContext *ctx, JSValueConst target, JSValueConst view,
                                                  double client_x, double client_y, double screen_x, double screen_y);
-/* The `data-intent` of the person's last click's hit target or its nearest ancestor element that has one; "" when
-   none has one or before the first. Borrowed until the next person's click. */
-const char *mouse_event_manager_person_hit_intent(void);
+/* The `data-intent` value of `target` or of its nearest ancestor element that has one, `*len` bytes borrowed from
+   the tree, or NULL when none has one: what a chrome surface's element asks of the zone when the person's click
+   hits it (main.c's qjs_person_hit_intent). */
+const lxb_char_t *mouse_event_manager_intent(lxb_dom_element_t *target, size_t *len);
 
 #endif

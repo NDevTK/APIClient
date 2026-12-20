@@ -41,7 +41,9 @@
 #include "browser/core/scripting.h"   /* §13.2.4.5: the root parser's scripting flag is its Document's */
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/navigable.h"
-#include "browser/core/input/mouse_event_manager.h"   /* the person hit register qjs_person_hit_intent reads */
+#include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
+#include "browser/core/dom/creation_name.h"   /* the element an act names */
+#include "browser/core/dom/node.h"
 #include "browser/core/frame/navigation_params.h"
 #include "browser/core/frame/policy_container.h"   /* §7.1.7's determine-navigation-params-policy-container */
 #include "browser/core/frame/embedder_policy.h"    /* §7.1.4's item, and §7.1.4.2's check over two of them */
@@ -1442,14 +1444,43 @@ QJS_EXPORT const char *qjs_person_resize(const char *lines)
     return "";
 }
 
-/* The `data-intent` of the person's last click's target or its nearest ancestor element that has one, "" for none
-   (core/input/mouse_event_manager.h): how the zone learns which of the chrome's elements the person acted on.
-   Host time, between steps; the string is borrowed until the next click. */
+/* The intent qjs_person_hit_intent last answered, owned; host-time state, written between steps only. */
+static char *g_hit_intent;
+
+/* The `data-intent` of the element the person's click hit, or of its nearest ancestor element that has one (core/
+   input/mouse_event_manager.h), "" for none or where its document is no longer active: how the zone learns which of
+   the chrome's elements the person acted on. The click is the running flow's newest act, whose record names the
+   element the hit test found; the zone asks after the rest that stated it (`person.act`). Host time, between steps;
+   the string is borrowed until the next ask. */
 QJS_EXPORT const char *qjs_person_hit_intent(void)
 {
+    const Flow *f = flow_running();
+    const FlowAct *a;
+    JSContext *docctx;
+    lxb_dom_element_t *el;
+    const lxb_char_t *v = NULL;
+    size_t len = 0;
+
     DCHECK(g_begun && g_observed_world, "the person's hit was asked of an instance that does not run the person's "
                                         "world, or before its frontier was seeded");
-    return mouse_event_manager_person_hit_intent();
+    DCHECK(f != NULL && flow_is_member(f) && f->recipe_acts_n > 0,
+           "the person's hit was asked with no running timeline, or one that recorded no act");
+    a = &f->recipe_acts[f->recipe_acts_n - 1];
+    DCHECKF(!strcmp(a->by, "person") && !strcmp(a->kind, "click") && element_creation_name_well_formed(a->target),
+            "the person's hit was asked when the running timeline's newest act is %s's %s at %s, not the person's "
+            "click at an element: the zone asks after the rest in which the instance stated the click",
+            a->by, a->kind, a->target);
+    docctx = a->doc == document_doc(g_ctx)                              ? g_ctx
+             : window_proxy_document_state(a->doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(a->doc)
+                                                                      : NULL;
+    if (docctx != NULL && (el = element_by_creation_name(docctx, node_of(document_object(docctx)), a->target)))
+        v = mouse_event_manager_intent(el, &len);
+    free(g_hit_intent);
+    g_hit_intent = malloc(len + 1);
+    CHECK(g_hit_intent != NULL, "qjs_person_hit_intent: OOM copying the hit's intent");
+    if (len) memcpy(g_hit_intent, v, len);
+    g_hit_intent[len] = '\0';
+    return g_hit_intent;
 }
 
 /* The zone's view state for the document a window presents (core/frame/view_state.h's records, NUL-terminated):
@@ -2275,6 +2306,8 @@ QJS_EXPORT void qjs_teardown(void)
     g_paint_forced = NULL;
     g_painted = 0;
     g_paint_framed = 0;
+    free(g_hit_intent);
+    g_hit_intent = NULL;
     g_begun = 0;
     g_done = 0;
     g_observed_world = 0;

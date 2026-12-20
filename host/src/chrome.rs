@@ -220,8 +220,16 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
             .as_mut()
             .expect("a click is handed to a seated instance");
         p.qjs_person_click(DOCUMENT, client, screen)?;
-        rest(p)?;
+        let notices = rest(p)?;
         (self.show)(picture(p)?);
+        // A click whose document had no root, or was no longer active, hit nothing and recorded no act; the
+        // intent is asked of the act the rest stated, never of an earlier click's.
+        if !notices
+            .split(|&b| b == b'\n')
+            .any(|l| l.starts_with(b"person.act\tclick\t"))
+        {
+            return Ok(None);
+        }
         let word = p.qjs_person_hit_intent()?;
         if word.is_empty() {
             return Ok(None);
@@ -296,11 +304,11 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
         None,
         &Begin::fresh(e.digest.as_bytes()),
     )?;
-    rest(p)
+    rest(p).map(drop)
 }
 
 /// `p` stepped until it rests on the zone's next act, having asked the zone for nothing.
-fn rest(p: &mut EngineProcess) -> Result<(), EngineFailure> {
+fn rest(p: &mut EngineProcess) -> Result<Vec<u8>, EngineFailure> {
     loop {
         match p.qjs_step()? {
             ENGINE_STEP_YIELD => continue,
@@ -332,7 +340,8 @@ fn rest(p: &mut EngineProcess) -> Result<(), EngineFailure> {
             "the chrome document stated a notice other than the person's act: [{}]",
             String::from_utf8_lossy(&notices)
         ),
-    )
+    )?;
+    Ok(notices)
 }
 
 /// The whole picture of `p`'s one world.
