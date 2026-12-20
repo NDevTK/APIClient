@@ -13,6 +13,7 @@ pub mod cert;
 pub mod components;
 pub mod crypto;
 pub mod dns;
+pub mod filter;
 pub mod http;
 pub mod pki;
 pub mod quic;

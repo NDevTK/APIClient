@@ -5,6 +5,8 @@
 //! whole and split across many calls, and both must agree. The RFC 7932 tables are checked against the check
 //! values the RFC and brotli's generated sources state.
 
+use std::rc::Rc;
+
 use super::common::dictionary::BROTLI_DICTIONARY;
 use super::common::transform::{
     BROTLI_TRANSFORMS, BrotliWordTransformType, PREFIX_SUFFIX, PREFIX_SUFFIX_MAP,
@@ -49,7 +51,7 @@ pub(super) fn decode_in_steps(
 ) -> Decoded {
     let mut s = BrotliDecoderState::new();
     for d in dictionary {
-        assert!(s.attach_dictionary(d));
+        assert!(s.attach_dictionary(Rc::from(*d)));
     }
     let mut output = Vec::new();
     let (mut in_pos, mut in_end) = (0, in_steps[0].min(input.len()));
@@ -263,16 +265,16 @@ fn compound_dictionary() {
 fn attach_dictionary_limits() {
     let mut s = BrotliDecoderState::new();
     for _ in 0..15 {
-        assert!(s.attach_dictionary(b"x"));
+        assert!(s.attach_dictionary(Rc::from(&b"x"[..])));
     }
-    assert!(!s.attach_dictionary(b"x"));
+    assert!(!s.attach_dictionary(Rc::from(&b"x"[..])));
     let mut s = BrotliDecoderState::new();
     let mut input = &[0x1b_u8][..];
     assert_eq!(
         s.decompress_stream(&mut input, &mut &mut [][..]),
         BrotliDecoderResult::NeedsMoreInput
     );
-    assert!(!s.attach_dictionary(b"x"));
+    assert!(!s.attach_dictionary(Rc::from(&b"x"[..])));
 }
 
 /// DecompressBrotliCert's one-shot decode: the output room bounds the stream, and bytes after the stream are

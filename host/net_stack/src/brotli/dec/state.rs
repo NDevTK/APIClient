@@ -5,6 +5,8 @@
 //! metadata, an uncompressed block, or the compressed header (block type codes, context modes, context maps,
 //! the three tree groups) and the command loop, whose write states flush the ring buffer.
 
+use std::rc::Rc;
+
 use super::bit_reader::BitReader;
 use super::huffman::{
     BROTLI_HUFFMAN_MAX_CODE_LENGTH, BROTLI_HUFFMAN_MAX_SIZE_26, BROTLI_HUFFMAN_MAX_SIZE_258,
@@ -109,14 +111,15 @@ pub enum ReadBlockLengthState {
 
 /// BrotliDecoderCompoundDictionary: the raw prefixes attached before decoding, as one address space that a
 /// backward reference past the window and the static dictionary's span reads, and the copy in progress.
-pub struct CompoundDictionary<'d> {
+pub struct CompoundDictionary {
     pub num_chunks: usize,
     pub total_size: i32,
     pub br_index: usize,
     pub br_offset: i32,
     pub br_length: i32,
     pub br_copied: i32,
-    pub chunks: [&'d [u8]; SHARED_BROTLI_MAX_COMPOUND_DICTS],
+    /// Each prefix, shared with its owner, who keeps it for the decoder's life as C's caller does.
+    pub chunks: [Rc<[u8]>; SHARED_BROTLI_MAX_COMPOUND_DICTS],
     pub chunk_offsets: [i32; SHARED_BROTLI_MAX_COMPOUND_DICTS + 1],
     /// -1 until EnsureCompoundDictionaryInitialized builds `block_map`.
     pub block_bits: i32,
@@ -167,7 +170,7 @@ pub struct MetablockBodyArena {
 }
 
 /// BrotliDecoderState.
-pub struct BrotliDecoderState<'d> {
+pub struct BrotliDecoderState {
     pub(super) state: RunningState,
 
     /// A counter reused by several disjoint loops.
@@ -257,7 +260,7 @@ pub struct BrotliDecoderState<'d> {
 
     /// The raw prefixes BrotliDecoderAttachDictionary attached, borrowed for the decoder's life as Chrome's
     /// BrotliSourceStream keeps its dictionary buffer alive.
-    pub(super) compound_dictionary: Option<CompoundDictionary<'d>>,
+    pub(super) compound_dictionary: Option<CompoundDictionary>,
 
     /// A bit per literal block type: whether its context map is trivial.
     pub(super) trivial_literal_contexts: [u32; 8],
@@ -275,7 +278,7 @@ pub const BLOCK_LEN_TREES: usize = 3 * BROTLI_HUFFMAN_MAX_SIZE_258;
 /// BROTLI_BLOCK_SIZE_CAP: the most a block or a meta-block holds; the block length without block switching.
 pub const BROTLI_BLOCK_SIZE_CAP: u64 = 1 << 24;
 
-impl<'d> BrotliDecoderState<'d> {
+impl BrotliDecoderState {
     /// BrotliDecoderCreateInstance and BrotliDecoderStateInit, with no parameter set.
     pub fn new() -> Self {
         BrotliDecoderState {
@@ -397,7 +400,7 @@ impl<'d> BrotliDecoderState<'d> {
     }
 }
 
-impl Default for BrotliDecoderState<'_> {
+impl Default for BrotliDecoderState {
     fn default() -> Self {
         Self::new()
     }

@@ -32,7 +32,7 @@ struct Decoded {
 fn decode(dictionary: &[u8], stream: &[u8], ends: &[usize], out_step: usize) -> Decoded {
     let mut s = BrotliDecoderState::new();
     if !dictionary.is_empty() {
-        assert!(s.attach_dictionary(dictionary));
+        assert!(s.attach_dictionary(std::rc::Rc::from(dictionary)));
     }
     let mut output = Vec::new();
     let mut ends = ends.iter().copied().chain([stream.len()]);

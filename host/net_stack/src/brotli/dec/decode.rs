@@ -6,6 +6,8 @@
 //! BrotliCheckInputAmount holds, the command loop runs unchecked reads first. When input runs out mid-read, the
 //! unread tail goes to an 8-byte buffer that the next call extends a byte at a time until the read completes.
 
+use std::rc::Rc;
+
 use super::bit_reader::{BitReader, bit_mask};
 use super::huffman::{
     BROTLI_HUFFMAN_MAX_CODE_LENGTH, BROTLI_HUFFMAN_MAX_CODE_LENGTH_CODE_LENGTH,
@@ -760,12 +762,12 @@ enum TreeType {
     Distance = 2,
 }
 
-impl<'d> BrotliDecoderState<'d> {
+impl BrotliDecoderState {
     /// BrotliDecoderAttachDictionary with BROTLI_SHARED_DICTIONARY_RAW, the one type Chrome's build accepts: a
     /// prefix that a backward reference past the window can copy from (Compression Dictionary Transport's
     /// "dcb"). Fails once decoding has begun, past SHARED_BROTLI_MAX_COMPOUND_DICTS prefixes, or when the
     /// prefixes' total exceeds the 32-bit addresses the decoder computes them with.
-    pub fn attach_dictionary(&mut self, data: &'d [u8]) -> bool {
+    pub fn attach_dictionary(&mut self, data: Rc<[u8]>) -> bool {
         if self.state != RunningState::Uninited {
             return false;
         }
@@ -776,7 +778,7 @@ impl<'d> BrotliDecoderState<'d> {
             br_offset: 0,
             br_length: 0,
             br_copied: 0,
-            chunks: [&[]; SHARED_BROTLI_MAX_COMPOUND_DICTS],
+            chunks: std::array::from_fn(|_| Rc::from([])),
             chunk_offsets: [0; SHARED_BROTLI_MAX_COMPOUND_DICTS + 1],
             block_bits: -1,
             block_map: [0; 256],
@@ -1365,7 +1367,7 @@ impl<'d> BrotliDecoderState<'d> {
 
     /// EnsureCompoundDictionaryInitialized: maps each of 256 equal blocks of the prefixes' address space to the
     /// first prefix it may start in.
-    fn ensure_compound_dictionary_initialized(addon: &mut CompoundDictionary<'d>) {
+    fn ensure_compound_dictionary_initialized(addon: &mut CompoundDictionary) {
         if addon.block_bits != -1 {
             return;
         }
