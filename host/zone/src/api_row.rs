@@ -6,8 +6,8 @@
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyClaim, Bound, Delivery,
-    Example, InputClass, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, Root,
-    Segment, SourceInput, UrlAuthority, Verification, Witness,
+    Example, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance, RecordClass,
+    Root, Segment, SourceInput, UrlAuthority, Verification, Witness,
 };
 use serde_json::{Map, Value};
 
@@ -238,6 +238,21 @@ fn body(o: &Map<String, Value>) -> Read<Option<Body>> {
     }
 }
 
+/// An assumed decision's `over`, refused when empty, out of concolic.h's order, repeated or unknown.
+fn over(v: &Value) -> Read<Vec<Over>> {
+    let over = array(v, "over")?
+        .iter()
+        .map(|w| {
+            let w = text(w, "over")?;
+            Over::from_token(&w).ok_or_else(|| format!("`over` `{w}` is none of the three"))
+        })
+        .collect::<Read<Vec<_>>>()?;
+    if over.is_empty() || over.windows(2).any(|w| w[0] >= w[1]) {
+        return Err("`over` is empty, out of order or names one twice".to_owned());
+    }
+    Ok(over)
+}
+
 fn assumed(v: &Value) -> Read<Assumed> {
     let o = object(v, "assumed")?;
     if o.contains_key("source") {
@@ -248,14 +263,17 @@ fn assumed(v: &Value) -> Read<Assumed> {
         });
     }
     let decision = str_of(o, "decision")?;
+    let over = over(member(o, "over")?)?;
     match (o.get("taken"), o.get("completion")) {
         (Some(t), None) => Ok(Assumed::Branch {
             decision,
             taken: flag(t, "taken")?,
+            over,
         }),
         (None, Some(c)) => Ok(Assumed::Outcome {
             decision,
             completion: c.as_i64().ok_or("`completion` is not an integer")?,
+            over,
         }),
         _ => Err("an assumed decision states neither `taken` nor `completion`".to_owned()),
     }

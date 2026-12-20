@@ -39,7 +39,7 @@ static uint64_t ws_key_hash(const WitEntry *e) {
 static uint64_t ws_full_hash(const WitEntry *e) {
     uint64_t h = ws_mix_str(ws_key_hash(e), e->value);
 
-    return ws_mix_int(ws_mix_int(h, (int)e->kind), e->taken);
+    return ws_mix_int(ws_mix_int(ws_mix_int(h, (int)e->kind), e->taken), (int)e->over);
 }
 static int ws_same_key(const WsLeaf *a, const WsLeaf *b) {
     return a->key == b->key && a->e.what == b->e.what && !strcmp(a->e.subject, b->e.subject) &&
@@ -57,7 +57,8 @@ int wit_entry_cmp(const WitEntry *a, const WitEntry *b) {
     if ((r = strcmp(a->subject, b->subject)) != 0) return r;
     if ((r = ws_str_cmp(a->value, b->value)) != 0) return r;
     if (a->kind != b->kind) return (int)a->kind - (int)b->kind;
-    return a->taken - b->taken;
+    if (a->taken != b->taken) return a->taken - b->taken;
+    return (int)a->over - (int)b->over;
 }
 static int ws_leaf_same(const WsLeaf *a, const WsLeaf *b) {
     return a == b || (a->full == b->full && wit_entry_cmp(&a->e, &b->e) == 0);
@@ -206,7 +207,7 @@ int wit_set_count(const WitSet *s) { return s ? s->n : 0; }
 int wit_set_pins(const WitSet *s) { return s ? s->pins : 0; }
 
 WitSet *wit_set_with(WitSet *s, WitWhat what, const char *subject, const char *value, ConcolicLit kind, int taken,
-                     int assumed) {
+                     int assumed, unsigned over) {
     WsLeaf *leaf = reclaim_malloc(sizeof *leaf);
     WsNode *root;
     WitSet *out;
@@ -216,9 +217,11 @@ WitSet *wit_set_with(WitSet *s, WitWhat what, const char *subject, const char *v
     CHECK(leaf, "witness_set: OOM growing a witness");
     DCHECK(subject != NULL && (what == WIT_PIN) == (value != NULL) && (what == WIT_PIN || !assumed),
            "a witness element states a pin with no value, a decision with one, or an assumed decision");
+    DCHECK((what == WIT_PIN) == (over == 0) && over < 1u << CONCOLIC_OVER_COUNT,
+           "a witness element states a pin over a population, or a decision over none of concolic.h's");
     leaf->refs = 0;
     leaf->e = (WitEntry){ what, reclaim_strdup(subject), value ? reclaim_strdup(value) : NULL, kind, taken,
-                          assumed };
+                          assumed, over };
     CHECK(leaf->e.subject && (!value || leaf->e.value), "witness_set: OOM copying a witness element");
     leaf->key = ws_key_hash(&leaf->e);
     leaf->full = ws_full_hash(&leaf->e);

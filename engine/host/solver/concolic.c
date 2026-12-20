@@ -1276,7 +1276,8 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
 /* adec, adec_what, adec_arm, adec_neg: this flow took an arm no observation of the run established (its
    example contradicts it, or it has none) at the decision this key names, and the arm determined no value (a pin states the ones that did). `adec` is the decision as the
    page wrote it; for a branch `adec_arm` is the predicate's arm and `adec_neg` the polarity `adec` reads it in,
-   for an outcome `adec_arm` is the completion. Written once per key by concolic_note_assumed_branch/_outcome. */
+   for an outcome `adec_arm` is the completion; `adec_over` its subject's ConcolicOver bits. Written once per key
+   by concolic_note_assumed_branch/_outcome. */
 /* One side of an interval, with its spelling. The number is what a merge orders bounds by; the text is the
    page's own §6.1.6.1.20 Number::toString ( x, radix ) of the literal, so nothing re-spells a double and
    reports a bound the source does not contain. */
@@ -1302,7 +1303,8 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  ConcolicPred *pred; int npred; ConcolicLooseEq *leq; int nleq;
                  ConcolicPrincipalPin *ppin; int nppin; char **ptok; int nptok;
                  signed char truth; signed char truth_seen; signed char ex_contra;
-                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; char *tostr;
+                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over;
+                 char *tostr;
                  char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
                  /* …and the last one this path filed here, which a later question's prop_drop leaves: values the
                     path computed from it may reach a later sighting, so its witness names it. */
@@ -1767,6 +1769,7 @@ static Cons *cons_entry(const char *key) {
     g_pins[g_pins_n].adec_what = below ? below->adec_what : (signed char)CONCOLIC_DECISION_NONE;
     g_pins[g_pins_n].adec_arm = below ? below->adec_arm : 0;
     g_pins[g_pins_n].adec_neg = below ? below->adec_neg : 0;
+    g_pins[g_pins_n].adec_over = below ? below->adec_over : 0;
     g_pins[g_pins_n].tostr = (below && below->tostr) ? reclaim_strdup(below->tostr) : NULL;
     CHECK(!(below && below->tostr) || g_pins[g_pins_n].tostr,
           "concolic: OOM copying an inherited ToString determination");
@@ -2641,6 +2644,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     for (int i = 0; i < e->nptok; i++) pin_str(o, e->ptok[i]);
     PIN_PUT(o, e->truth); PIN_PUT(o, e->truth_seen); PIN_PUT(o, e->ex_contra);
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
+    PIN_PUT(o, e->adec_over);
     pin_str(o, e->tostr);
     pin_str(o, e->prop);
     pin_str(o, e->prop_chose);
@@ -2743,6 +2747,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     for (int i = 0; i < e->nptok && !in->bad; i++) if (!(e->ptok[i] = pin_gstr(in))) in->bad = 1;
     PIN_GET(in, e->truth); PIN_GET(in, e->truth_seen); PIN_GET(in, e->ex_contra);
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
+    PIN_GET(in, e->adec_over);
     e->tostr = pin_gstr(in);
     e->prop = pin_gstr(in);
     e->prop_chose = pin_gstr(in);
@@ -3692,6 +3697,9 @@ static void cons_each_entry(const Cons *seg, int i, const int *hash, int cap, Co
     DCHECKF(!e->adec == (e->adec_what == (signed char)CONCOLIC_DECISION_NONE),
             "the assumed decision under `%s` and its kind disagree about whether one is recorded — the note "
             "writes both", e->key);
+    DCHECKF(!e->adec == !e->adec_over && e->adec_over < 1u << CONCOLIC_OVER_COUNT,
+            "the assumed decision under `%s` and the population it is over disagree about whether one is recorded, "
+            "or the population is none of concolic.h's — the note writes both", e->key);
     DCHECKF(e->adec_what != (signed char)CONCOLIC_DECISION_BRANCH ||
             ((e->adec_arm == 0 || e->adec_arm == 1) && (e->adec_neg == 0 || e->adec_neg == 1) &&
              e->truth == e->adec_arm),
@@ -3743,8 +3751,8 @@ static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int 
         /* A proposal is the example this path chose for the source, so it is stated as that source's pin on an
            arm no example confirmed; a pin the path took over the same source supersedes it. */
         if (c->val || c->prop_chose) {
-            nx = c->val ? wit_set_with(set, WIT_PIN, c->key, c->val, (ConcolicLit)c->valkind, 0, c->val_assumed)
-                        : wit_set_with(set, WIT_PIN, c->key, c->prop_chose, CONCOLIC_LIT_STRING, 0, 1);
+            nx = c->val ? wit_set_with(set, WIT_PIN, c->key, c->val, (ConcolicLit)c->valkind, 0, c->val_assumed, 0)
+                        : wit_set_with(set, WIT_PIN, c->key, c->prop_chose, CONCOLIC_LIT_STRING, 0, 1, 0);
             wit_set_unref(set);
             set = nx;
         }
@@ -3754,7 +3762,7 @@ static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int 
             DCHECKF(branch || c->adec_what == (signed char)CONCOLIC_DECISION_OUTCOME,
                     "the assumed decision under `%s` is neither a branch nor an outcome", c->key);
             nx = wit_set_with(set, branch ? WIT_BRANCH : WIT_OUTCOME, c->adec, NULL, CONCOLIC_LIT_NONE,
-                              branch ? (c->adec_arm ^ c->adec_neg) : c->adec_arm, 0);
+                              branch ? (c->adec_arm ^ c->adec_neg) : c->adec_arm, 0, c->adec_over);
             wit_set_unref(set);
             set = nx;
         }
@@ -3813,12 +3821,25 @@ void concolic_truths_each(ConcolicTruthVisit visit, void *ud) {
     cons_each(truths_each_one, &t);
 }
 
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg) {
+const char *concolic_over_word(int bit) {
+    static const char *const word[] = {
+#define CONCOLIC_OVER_WORD(id, w) w,
+        CONCOLIC_DECISION_OVER(CONCOLIC_OVER_WORD)
+#undef CONCOLIC_OVER_WORD
+    };
+
+    CHECK(bit >= 0 && bit < CONCOLIC_OVER_COUNT, "concolic: a decision's population bit is none of concolic.h's");
+    return word[bit];
+}
+
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over) {
     Cons *c;
     int listed;
 
     DCHECK(key != NULL && shape != NULL, "an assumed branch was noted with no key or no spelling");
     DCHECK((arm == 0 || arm == 1) && (neg == 0 || neg == 1), "an assumed branch was noted with no arm");
+    DCHECKF(over != 0 && over < 1u << CONCOLIC_OVER_COUNT,
+            "an assumed branch under `%s` was noted over no population an assumption is about (%u)", key, over);
     c = cons_entry(key);
     DCHECKF(c->truth == arm,
             "an assumed branch was noted under `%s` for an arm the constraint does not hold — decide_arm records "
@@ -3836,15 +3857,19 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
     c->adec_what = (signed char)CONCOLIC_DECISION_BRANCH;
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
+    c->adec_over = (unsigned char)over;
 }
 
-void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion) {
+void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
+                                   unsigned over) {
     Cons *c;
     char *spelled;
     int listed;
 
     DCHECK(key != NULL && op != NULL, "an assumed outcome was noted with no key or no operation");
     DCHECK(completion >= 0, "an assumed outcome was noted with no completion");
+    DCHECKF(over != 0 && over < 1u << CONCOLIC_OVER_COUNT,
+            "an assumed outcome under `%s` was noted over no population an assumption is about (%u)", key, over);
     /* Spelled before the entry is taken: shape_cat allocates through reclaim, and cons_entry's result is dead
        across anything that may grow the head. */
     spelled = shape_cat(op, "(", operand_shape ? operand_shape : "{}", ")");
@@ -3865,6 +3890,7 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
     c->adec_what = (signed char)CONCOLIC_DECISION_OUTCOME;
     c->adec_arm = completion;
     c->adec_neg = 0;
+    c->adec_over = (unsigned char)over;
 }
 
 /* @S candidate injection: during a verification re-run, every read of the source g_cand_at returns

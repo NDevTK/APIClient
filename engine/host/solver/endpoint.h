@@ -331,12 +331,15 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    world_name) and `work` its path coordinate there (engine.h's engine_clock_coord), `acts` its flow's acts
    (solver/act_list.h), and `assumed` the minting flow's assumptions at the act, sorted by kind then
    text: `{source, value, kind}` per pin (the source path, the ToString of the operand its `===` determined,
-   that operand's type), whether or not an observation agreed; `{decision, taken}` per branch arm over an
-   input another party sets (a root member declaring a precondition or a delivery) that pinned nothing and that
-   no observation established (its example contradicts it, or there is none), as the condition's shape and its
-   ToBoolean; `{decision, completion}` per native operation over such an input settling on a completion other
-   than its machine's declared real one, as `op(operand)` and the completion index. A decision states the arm,
-   never a value satisfying it; an environment unknown's arm is none. */
+   that operand's type), whether or not an observation agreed; `{decision, taken, over}` per branch arm over an
+   input another party sets (a root member declaring a precondition or a delivery) or a drive minted (its
+   argument, receiver or closure binding) that pinned nothing and that no observation established (its example
+   contradicts it, or there is none), as the condition's shape and its ToBoolean; `{decision, completion, over}`
+   per native operation over such an input settling on a completion other than its machine's declared real one,
+   as `op(operand)` and the completion index. `over` lists the populations the subject's root holds members of,
+   in this order: `state` (application state the observed world lacks), `attacker` (an attacker source),
+   `driven` (a drive's hole); never empty. A decision states the arm, never a value satisfying it; an
+   environment unknown's arm is none. */
 /* Named residual. Not covered: an assumed arm over an input whose predicate has no spellable
    identity, a declined request's failure arm, a modelled close request and a document's forced arrival
    (engine.h's engine_set_arrival) mark the path forced and file no decision. Next diff: a decision row for

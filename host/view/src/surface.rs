@@ -247,10 +247,42 @@ pub enum Assumed {
         value: String,
         kind: String,
     },
-    /// A branch arm over an input another party sets, as the condition's shape and its ToBoolean.
-    Branch { decision: String, taken: bool },
-    /// A native operation settling on another completion than its machine's real one.
-    Outcome { decision: String, completion: i64 },
+    /// A branch arm over an input another party sets or a drive minted, as the condition's shape and its
+    /// ToBoolean, and what it is over.
+    Branch {
+        decision: String,
+        taken: bool,
+        over: Vec<Over>,
+    },
+    /// A native operation over such an input settling on another completion than its machine's real one.
+    Outcome {
+        decision: String,
+        completion: i64,
+        over: Vec<Over>,
+    },
+}
+
+/// What an assumed decision is over (concolic.h's CONCOLIC_DECISION_OVER), in that order: a decision lists each
+/// population its subject's root holds a member of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Over {
+    /// Application state the observed world lacks.
+    State,
+    /// An attacker source.
+    Attacker,
+    /// A hole a drive of code the page never called minted: its argument, receiver or closure binding.
+    Driven,
+}
+
+impl Over {
+    pub fn from_token(t: &str) -> Option<Over> {
+        match t {
+            "state" => Some(Over::State),
+            "attacker" => Some(Over::Attacker),
+            "driven" => Some(Over::Driven),
+            _ => None,
+        }
+    }
 }
 
 /// A verified witness's proof, as a fire-verified PoC states one.

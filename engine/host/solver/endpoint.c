@@ -360,6 +360,21 @@ static void witness_proof_json(JsonBuf *b, const Endpoint *e, const Witness *w) 
     json_buf_raw(b, "\"");
 }
 
+/* A decision's `over` (endpoint.h's `witness`): the word of each of its ConcolicOver bits, in concolic.h's order. */
+static void witness_over_json(JsonBuf *b, unsigned over) {
+    int first = 1;
+
+    CHECK(over != 0 && over < 1u << CONCOLIC_OVER_COUNT, "endpoint: an assumed decision is over no population");
+    json_buf_raw(b, ","); json_buf_key(b, "over"); json_buf_raw(b, "[");
+    for (int bit = 0; bit < CONCOLIC_OVER_COUNT; bit++) {
+        if (!(over & 1u << bit)) continue;
+        if (!first) json_buf_raw(b, ",");
+        json_buf_str(b, concolic_over_word(bit));
+        first = 0;
+    }
+    json_buf_raw(b, "]");
+}
+
 /* One record's `witness` value (endpoint.h): an array with one element per distinct sighting witness, `null`
    for a sighting no flow stood at, else `{assumed, verification}`, and a verified one's proof. */
 static void witness_json(JsonBuf *b, const Endpoint *e) {
@@ -406,6 +421,7 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             case WIT_BRANCH:
                 json_buf_key(b, "decision"); json_buf_str(b, x->subject);
                 json_buf_raw(b, ","); json_buf_key(b, "taken"); json_buf_raw(b, x->taken ? "true" : "false");
+                witness_over_json(b, x->over);
                 break;
             case WIT_OUTCOME: {
                 char num[16];
@@ -413,6 +429,7 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
                 CHECK(wrote > 0 && (size_t)wrote < sizeof num, "endpoint: a completion index did not fit");
                 json_buf_key(b, "decision"); json_buf_str(b, x->subject);
                 json_buf_raw(b, ","); json_buf_key(b, "completion"); json_buf_raw(b, num);
+                witness_over_json(b, x->over);
                 break;
             }
             }
@@ -438,11 +455,12 @@ static char *witness_canon(const Witness *w) {
     CHECK((e || !n) && ents, "endpoint: OOM spelling a witness");
     for (int i = 0; i < n; i++) {
         static const char *const tag[] = { "p", "b", "o" };
-        char taken[16];
+        char taken[16], over[16];
         const char *f[5];
         snprintf(taken, sizeof taken, "%d", e[i]->taken);
         f[0] = tag[e[i]->what]; f[1] = e[i]->subject; f[2] = e[i]->value ? e[i]->value : "";
-        f[3] = e[i]->what == WIT_PIN ? concolic_lit_report_name(e[i]->kind) : ""; f[4] = taken;
+        snprintf(over, sizeof over, "%u", e[i]->over);
+        f[3] = e[i]->what == WIT_PIN ? concolic_lit_report_name(e[i]->kind) : over; f[4] = taken;
         ents[i] = concolic_ident_compose("e", f, 5);
         CHECK(ents[i], "endpoint: OOM spelling a witness entry");
     }

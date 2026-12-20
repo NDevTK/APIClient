@@ -950,8 +950,8 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
 mod tests {
     use super::*;
     use apiclient_view::surface::{
-        Bound, Change, EntryRow, EntryValue, InputClass, PassiveOutcome, Performer, Proof,
-        Provenance, RecordClass, Root, SourceInput, UrlAuthority,
+        Assumed, Bound, Change, EntryRow, EntryValue, InputClass, Over, PassiveOutcome, Performer,
+        Proof, Provenance, RecordClass, Root, SourceInput, UrlAuthority,
     };
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
@@ -1409,7 +1409,9 @@ mod tests {
         };
         let mut w = serde_json::json!({"verification": verification, "world": "1:0:3", "work": 812,
                                        "acts": [], "assumed": [{"source": "location.hash", "value": "x",
-                                                                "kind": "string"}]});
+                                                                "kind": "string"},
+                                                               {"decision": "{orphan1.arg0}.on", "taken": true,
+                                                                "over": ["driven"]}]});
         if verification == "verified" {
             w["proofRefused"] =
                 serde_json::json!("the run that verified it called a member no person's act calls");
@@ -1496,6 +1498,27 @@ mod tests {
         assert_eq!(row.witnesses[0], None);
         let w = row.witnesses[1].as_ref().expect("an asked witness");
         assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
+        assert_eq!(
+            w.assumed[1],
+            Assumed::Branch {
+                decision: "{orphan1.arg0}.on".to_owned(),
+                taken: true,
+                over: vec![Over::Driven]
+            }
+        );
+        for over in [
+            serde_json::json!([]),
+            serde_json::json!(["driven", "state"]),
+        ] {
+            let mut v: Value =
+                serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
+            v["witness"][1]["assumed"][1]["over"] = over;
+            assert_eq!(
+                s.records(&r, &page(&[v.to_string()])).len(),
+                1,
+                "a decision over no population, or over two out of order"
+            );
+        }
         let rev = s.feed().revision();
         assert!(
             s.records(&r, &page(&[api_line(A, false, "candidate")]))

@@ -1612,14 +1612,33 @@ struct WitSet *concolic_witness_set(long *visited);
    BRANCH: `spelling` is the condition's shape and `taken` its §7.1.2 ToBoolean ( argument ) on this path.
    OUTCOME: `spelling` is `op(operand)` and `taken` the completion index the asking machine declared. */
 typedef enum { CONCOLIC_DECISION_NONE = 0, CONCOLIC_DECISION_BRANCH, CONCOLIC_DECISION_OUTCOME } ConcolicDecision;
+/* What an assumed decision is over: one bit per population some member of its subject's root belongs to, so a
+   mixed root states each. `state` is a precondition the observed world does not hold (concolic_root_assumable_any),
+   `attacker` a declared delivery (concolic_root_delivered_any), `driven` a hole a drive of code the page never
+   called minted (CONCOLIC_WHOSE_INSTRUMENT: an argument, the receiver or a closure binding). A decision over none
+   of the three is grounded by the observed world and is no assumption. */
+#define CONCOLIC_DECISION_OVER(X) \
+    X(CONCOLIC_OVER_STATE,    "state") \
+    X(CONCOLIC_OVER_ATTACKER, "attacker") \
+    X(CONCOLIC_OVER_DRIVEN,   "driven")
+#define CONCOLIC_OVER_BIT(id, word) id##_BIT,
+enum { CONCOLIC_DECISION_OVER(CONCOLIC_OVER_BIT) CONCOLIC_OVER_COUNT };
+#undef CONCOLIC_OVER_BIT
+#define CONCOLIC_OVER_MASK(id, word) id = 1u << id##_BIT,
+typedef enum { CONCOLIC_DECISION_OVER(CONCOLIC_OVER_MASK) } ConcolicOver;
+#undef CONCOLIC_OVER_MASK
+/* The report word of population bit `bit` (below CONCOLIC_OVER_COUNT, asserted). */
+const char *concolic_over_word(int bit);
 /* decide.c's note on an unobserved or contradicted branch arm that pinned nothing: `key` is the branch's constraint key,
-   whose truth decide_arm has recorded as `arm` (asserted), `shape` the condition's display shape and `neg`
-   the polarity between the condition and its predicate. The first spelling of one key is kept. */
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg);
+   whose truth decide_arm has recorded as `arm` (asserted), `shape` the condition's display shape, `neg`
+   the polarity between the condition and its predicate and `over` its ConcolicOver bits (nonzero, asserted). The
+   first spelling of one key is kept, with its population. */
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over);
 /* …and on an outcome walk that settled on a completion other than the machine's declared real one (or the
    machine declared none): `key` is the settled completion's outcome key, whose truth outcome_settle has
    recorded as 1 (asserted). */
-void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion);
+void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
+                                   unsigned over);
 /* Visits every decided truth the running flow's constraint holds, once per key: the head and every frozen segment
    under it, where an entry a nearer copy of its key shadows is visited only as that copy, in the chain's order.
    Hands over the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen), borrowed

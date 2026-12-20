@@ -8,8 +8,8 @@
 
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingDelivery, FindingRow,
-    InputClass, LeftRequest, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority,
-    Verification,
+    InputClass, LeftRequest, Over, Performer, Proof, Provenance, RecordClass, Root, Row,
+    UrlAuthority, Verification,
 };
 
 use crate::panel_document;
@@ -175,6 +175,39 @@ fn input(c: InputClass) -> &'static str {
         InputClass::Type => "a type",
         InputClass::Domain => "a string domain",
         InputClass::Exact => "one exact value",
+    }
+}
+
+/// What an assumed decision is over, each population it names joined.
+fn over(o: &[Over]) -> String {
+    o.iter()
+        .map(|x| match x {
+            Over::State => "application state",
+            Over::Attacker => "an attacker source",
+            Over::Driven => "a driven call's input",
+        })
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+/// One assumed element of a witness as its `assumed` line states it.
+fn assumed(x: &Assumed) -> String {
+    match x {
+        Assumed::Pin {
+            source,
+            value,
+            kind,
+        } => format!("{source} === {value} ({kind})"),
+        Assumed::Branch {
+            decision,
+            taken,
+            over: o,
+        } => format!("{decision} taken {taken}, over {}", over(o)),
+        Assumed::Outcome {
+            decision,
+            completion,
+            over: o,
+        } => format!("{decision} completes {completion}, over {}", over(o)),
     }
 }
 
@@ -429,19 +462,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
             None => l.field("steps", "a called member has no act a person performs"),
         }
         for x in &w.assumed {
-            let v = match x {
-                Assumed::Pin {
-                    source,
-                    value,
-                    kind,
-                } => format!("{source} === {value} ({kind})"),
-                Assumed::Branch { decision, taken } => format!("{decision} taken {taken}"),
-                Assumed::Outcome {
-                    decision,
-                    completion,
-                } => format!("{decision} completes {completion}"),
-            };
-            l.field("assumed", &v);
+            l.field("assumed", &assumed(x));
         }
         match &w.proof {
             None => {}
@@ -670,6 +691,28 @@ mod tests {
         );
         a.address_spans = vec![span("/api/users/42", Root::Literal)];
         assert_eq!(bytes(&a), []);
+    }
+
+    /// An assumed decision states what it is over, so a decision over a driven call's input reads apart from one
+    /// over application state, and a mixed subject names both.
+    #[test]
+    fn an_assumed_decision_states_what_it_is_over() {
+        assert_eq!(
+            assumed(&Assumed::Branch {
+                decision: "{orphan1.arg0}.detail === Symbol(\"skip\")".to_owned(),
+                taken: false,
+                over: vec![Over::Driven],
+            }),
+            "{orphan1.arg0}.detail === Symbol(\"skip\") taken false, over a driven call's input"
+        );
+        assert_eq!(
+            assumed(&Assumed::Outcome {
+                decision: "JSON.parse({cfg})".to_owned(),
+                completion: 1,
+                over: vec![Over::State, Over::Driven],
+            }),
+            "JSON.parse({cfg}) completes 1, over application state and a driven call's input"
+        );
     }
 
     /// `witnessClass` reads as whether a pinned value may stand under the address, never as a verification, and

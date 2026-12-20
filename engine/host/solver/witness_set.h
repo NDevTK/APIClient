@@ -19,9 +19,11 @@
 
 typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME } WitWhat;
 /* One element: a pin (`subject` the source, `value` and `kind` its determination) or an assumed decision
-   (`subject` the spelling, `taken` the arm or completion, `value` NULL). `assumed` is a pin's concolic.h fact
-   that no example confirmed its arm; it is not part of the identity. Strings owned by the set. */
-typedef struct { WitWhat what; char *subject; char *value; ConcolicLit kind; int taken; int assumed; } WitEntry;
+   (`subject` the spelling, `taken` the arm or completion, `value` NULL, `over` its subject's ConcolicOver bits,
+   0 for a pin). `assumed` is a pin's concolic.h fact that no example confirmed its arm; it is not part of the
+   identity. Strings owned by the set. */
+typedef struct { WitWhat what; char *subject; char *value; ConcolicLit kind; int taken; int assumed; unsigned over; }
+    WitEntry;
 
 /* An immutable version, reference counted. NULL is the empty set. */
 typedef struct WitSet WitSet;
@@ -29,7 +31,7 @@ typedef struct WitSet WitSet;
 /* `s` with one element added, as a new reference (`s` stays the caller's): a pin of a source `s` holds replaces
    it; an element `s` holds already answers `s` itself with one more reference. Strings are copied. */
 WitSet *wit_set_with(WitSet *s, WitWhat what, const char *subject, const char *value, ConcolicLit kind,
-                     int taken, int assumed);
+                     int taken, int assumed, unsigned over);
 WitSet *wit_set_ref(WitSet *s);
 void    wit_set_unref(WitSet *s);
 int     wit_set_count(const WitSet *s);
