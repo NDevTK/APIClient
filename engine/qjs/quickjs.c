@@ -2505,8 +2505,8 @@ struct JSObject {
             /* The function's name, two exclusive answers (JS_IntrinsicName, JS_CreationName). A builtin a
                realm's function list defines is named by its definition: `def_name` is an owned atom spelling it
                (`%Array.prototype.push%`), with `creation_ord` 0. One made while page code stands is named by
-               creation: `creation_ord` nonzero and `site` the running site folded to the 32 bits this union has
-               room for, which costs locality only, since the ordinal is unique along a flow's path. Both 0 is
+               creation: `creation_ord` nonzero and `site` its creation site (js_creation_site) folded to the 32
+               bits this union has room for, which the ordinal counts, so the fold costs locality only. Both 0 is
                no name. */
             uint32_t creation_ord;
             union {
@@ -4654,6 +4654,7 @@ static _Thread_local int g_flow_analysis_depth;
 
 static uint64_t orphan_hash_bytes(uint64_t h, const void *p, size_t n);
 static uint64_t orphan_hash_u32(uint64_t h, uint32_t v);
+static int js_creation_site(JSContext *ctx, uint64_t *site);
 static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b);
 
 /* Whether a value made now draws a creation ordinal. A compile stint's creations are held for every world that
@@ -9633,7 +9634,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.object.site = 0;
         p->u.object.creation_ord = 0;
         p->u.object.def_name = JS_ATOM_NULL;
-        if (JS_RunningSiteHash(ctx, &p->u.object.site))
+        if (js_creation_site(ctx, &p->u.object.site))
             p->u.object.creation_ord = js_mint_creation_ord(ctx, "ob", p->u.object.site);
         break;
     case JS_CLASS_ARRAY:
@@ -9648,7 +9649,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
                exists only now, and no page frame standing means the page did not make it. */
             p->u.array.site = 0;
             p->u.array.creation_ord = 0;
-            if (JS_RunningSiteHash(ctx, &p->u.array.site))
+            if (js_creation_site(ctx, &p->u.array.site))
                 p->u.array.creation_ord = js_mint_creation_ord(ctx, "ar", p->u.array.site);
             if (!props) {
                 /* XXX: remove */
@@ -9694,7 +9695,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         /* The creation name of an arguments object, a typed array or a DataView, minted as an Array's is. */
         p->u.array.site = 0;
         p->u.array.creation_ord = 0;
-        if (JS_RunningSiteHash(ctx, &p->u.array.site))
+        if (js_creation_site(ctx, &p->u.array.site))
             p->u.array.creation_ord = js_mint_creation_ord(ctx, js_class_creation_tag(class_id), p->u.array.site);
         break;
     case JS_CLASS_ERROR:
@@ -9737,7 +9738,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     if (js_class_named_tail(class_id)) {
         p->u.tail.site = 0;
         p->u.tail.creation_ord = 0;
-        if (JS_RunningSiteHash(ctx, &p->u.tail.site))
+        if (js_creation_site(ctx, &p->u.tail.site))
             p->u.tail.creation_ord = js_mint_creation_ord(ctx, js_class_creation_tag(class_id), p->u.tail.site);
     }
     JS_REF_COUNT(p) = 1;
@@ -10100,7 +10101,7 @@ static JSValue js_new_cfunction(JSContext *ctx, JSCFunction *func, const char *n
     p = JS_VALUE_GET_OBJ(func_obj);
     p->u.cfunc.creation_ord = 0;
     p->u.cfunc.named.def_name = def_name;
-    if (def_name == JS_ATOM_NULL && JS_RunningSiteHash(ctx, &site)) {
+    if (def_name == JS_ATOM_NULL && js_creation_site(ctx, &site)) {
         const uint32_t folded = (uint32_t)(site ^ (site >> 32));   /* the site the name spells, so the stem's */
 
         p->u.cfunc.creation_ord = js_mint_creation_ord(ctx, "cf", folded);
@@ -93787,10 +93788,48 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
     return 1;
 }
 
+/* Where a value the page's code causes is made, as its creation name spells it: JS_RunningSiteHash's site, folded
+   with the definition name of the builtin the page's code called there when one stands between the page frame and
+   the allocation (the C function next to the page frame, `%Array.prototype.map%`), so a builtin that makes more or
+   fewer values of its own moves no ordinal of a value the page's code, or another builtin it called at that site,
+   makes. A callee with no definition name (a C function made at page time, a bound or data function) folds nothing.
+   Answers 0, writing nothing, where no page frame stands.
+   Named residual. Not covered: a builtin defined as a step machine, which runs on its caller's page frame and
+   pushes none, so its own creations fold nothing. Next diff builds: the running machine's callee kept where this
+   walk reads it. Absence shows as: a step builtin whose per-call creations change in a build renaming the page's
+   own creations of that tag at the calling site. */
+static int js_creation_site(JSContext *ctx, uint64_t *site)
+{
+    JSRuntime *rt = ctx->rt;
+    JSAtom builtin = JS_ATOM_NULL;
+    JSStackFrame *sf;
+
+    for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
+        const JSObject *p;
+
+        if (!sf->is_call_root && JS_GetFunctionBytecode(sf->cur_func) != NULL)
+            break;
+        p = JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(sf->cur_func) : NULL;
+        builtin = p && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 ? p->u.cfunc.named.def_name
+                                                                                          : JS_ATOM_NULL;
+    }
+    if (sf == NULL || !JS_RunningSiteHash(ctx, site))
+        return 0;
+    if (builtin != JS_ATOM_NULL) {
+        JSString *name = rt->atom_array[builtin];
+
+        DCHECK(!__JS_AtomIsTaggedInt(builtin), "a builtin's definition name is an integer atom");
+        *site = orphan_hash_u32(*site, name->len);
+        for (uint32_t i = 0; i < name->len; i++)
+            *site = orphan_hash_u32(*site, name->is_wide_char ? str16(name)[i] : str8(name)[i]);
+    }
+    return 1;
+}
+
 int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, uint32_t *ord)
 {
     DCHECK(site != NULL && ord != NULL, "a creation name was minted with nowhere to put its two halves");
-    if (!JS_RunningSiteHash(ctx, site))
+    if (!js_creation_site(ctx, site))
         return 0;
     *ord = js_mint_creation_ord(ctx, tag, *site);
     return *ord != 0;

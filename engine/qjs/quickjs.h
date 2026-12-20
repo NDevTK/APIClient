@@ -3990,10 +3990,10 @@ JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *o
 JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
 /* The spelling of the cross-session names this engine composes (JS_OrphanHash's locator, and the creation names
    JS_CreationName folds from it), which a host writes beside every name it persists, so a name composed under
-   another spelling is refused whole rather than met as a name no value has. 3: a creation ordinal counts its own
-   tag and site; 2: the script's content digest and the body's position in it, with one ordinal count per flow;
+   another spelling is refused whole rather than met as a name no value has. 4: a creation site folds the builtin
+   the page's code called there; 3: a creation ordinal counts its own tag and site; 2: the script's content digest and the body's position in it, with one ordinal count per flow;
    1 (never written down): the script's address, position and body text. */
-#define JS_ORPHAN_LOCATOR_SPELLING 3
+#define JS_ORPHAN_LOCATOR_SPELLING 4
 /* WHERE THE PAGE'S OWN CODE IS STANDING, as a CALL SITE rather than as a body — the locator above folded over
    the nearest bytecode frame's body PLUS the source line and column of the opcode that frame is standing at, so two calls
    in one minified function are two names where JS_OrphanHash gives them one. Answers about the nearest frame
@@ -4007,10 +4007,10 @@ JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
    body and binary-searched after, so it is a fact of the page's bytes and the same under every build. */
 JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
 /* A creation name for a value the host makes on the page's behalf (an element a DOM mutator or a fragment parse
-   creates) under the class tag `tag` (two characters, static): JS_RunningSiteHash's site and the flow's next
-   ordinal of that tag and site, the two halves JS_CreationName composes for a closure or a plain object. Answers 1
-   and writes both when a page frame stands and the host minted an ordinal; 0 at host time, in a compile stint, or
-   under a host that mints none. */
+   creates) under the class tag `tag` (two characters, static): its creation site (JS_RunningSiteHash's, folded with
+   the builtin the page's code called there) and the flow's next ordinal of that tag and site, the two halves
+   JS_CreationName composes for a closure or a plain object. Answers 1 and writes both when a page frame stands and
+   the host minted an ordinal; 0 at host time, in a compile stint, or under a host that mints none. */
 JS_EXTERN int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, uint32_t *ord);
 /* The call path the page's code is standing on: JS_RunningSiteHash's (body, position) pair for every bytecode frame
    on the stack, innermost first, folded into one name, so one write reached through two callers is two names
