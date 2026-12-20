@@ -97,7 +97,8 @@ typedef struct {
    `flex_cross` for LAYOUT_Q_FLEX_CROSS (a content-box extent), `flex_lines` for LAYOUT_Q_FLEX_LINES
    (core/layout/flex_line.c's members and used main sizes, in the answer storage), and `flex_place` for
    LAYOUT_Q_FLEX_PLACE (core/layout/flex_position.c's placement of every element item, in the answer storage).
-   `intrinsic` for LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes). */
+   `intrinsic` for LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes), and `content` for
+   LAYOUT_Q_CONTENT_BOX (core/layout/used_value.h's content extent). */
 struct GridAxisAnswer;
 struct FlexLinesAnswer;
 struct FlexPlaceAnswer;
@@ -108,6 +109,7 @@ typedef union {
     const struct FlexLinesAnswer *flex_lines;
     const struct FlexPlaceAnswer *flex_place;
     IntrinsicInlineSizes          intrinsic;
+    CssPx                         content;
 } LayoutAnswer;
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */

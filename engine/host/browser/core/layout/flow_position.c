@@ -211,8 +211,12 @@ static bool fp_table_ref_origin_ask(TableRef table, FlowPoint *out)
     if (!flow_content_origin_ask(table.container, &p) || !block_flow_anon_table_top_ask(table, &top)) return false;
     p.y = css_px_add(p.y, top);
     if (css_computed_keyword_is(table.container, "direction", CSS_KEYWORD_RTL)) {
-        if (!used_value_table_border_box_ask(table, false, &w)) return false;
-        p.x = css_px_add(p.x, css_px_sub(used_value_content_px(table.container, false), w));
+        CssPx inner;
+
+        if (!used_value_table_border_box_ask(table, false, &w) ||
+            !used_value_content_ask(table.container, false, &inner))
+            return false;
+        p.x = css_px_add(p.x, css_px_sub(inner, w));
     }
     *out = p;
     return true;
@@ -234,8 +238,11 @@ static CssPx fp_table_leading_edge(TableRef table, bool vertical)
    box's origin or a walk §17.5.3 reads was deferred; nothing is then held. */
 static bool fp_table_frame_of_ask(TableRef table, FpTableFrame *out)
 {
+    CssPx w;
+
     out->table = table;
-    if (!fp_table_ref_origin_ask(out->table, &out->origin)) return false;
+    if (!fp_table_ref_origin_ask(out->table, &out->origin) || !used_value_table_border_box_ask(table, false, &w))
+        return false;
     table_grid_build(out->table, &out->grid);
     table_widths(out->table, &out->grid, &out->widths);
     if (!table_heights_ask(out->table, &out->grid)) {
@@ -922,8 +929,10 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
     } else {
         /* "(for right-to-left formatting, right edges touch)": the right margin edge is at the block's right
            content edge, its left one plus its content width. */
-        if (!flow_content_origin_ask(spcb, &c)) return false;
-        edge_at = css_px_add(c.x, used_value_content_px(spcb, false));
+        CssPx inner;
+
+        if (!flow_content_origin_ask(spcb, &c) || !used_value_content_ask(spcb, false, &inner)) return false;
+        edge_at = css_px_add(c.x, inner);
     }
     if (edge != STATIC_POSITION_AFTER) {
         *out = css_px_sub(edge_at, cb_edge);

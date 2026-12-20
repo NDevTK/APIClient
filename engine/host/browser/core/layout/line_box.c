@@ -428,6 +428,7 @@ static bool lb_atomic_ask(lxb_dom_element_t *el)
     CssPx unused;
     bool has;
 
+    if (!layout_text_control_baseline_ask(el)) return false;
     if (replaced_element_of(el).replaced) return used_value_margin_edge_ask(el, true, &unused);
     if (used_value_height_behaves_as_auto(el) && !block_flow_auto_height_ask(el, &unused)) return false;
     if (css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID)) return grid_container_first_baseline_ask(el, &has, &unused);
@@ -2426,7 +2427,9 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
             /* The start edge is line-right, so content grows toward the lower coordinate and the line box's
                right edge is the far one. Only this arm needs the line box's width, so the used content width is
                read here rather than beside the fill, where it would run CSS 2.1 §10.3 for every unbreakable run. */
-            CssPx width = avail.stated ? avail.px : used_value_content_px(style, false);
+            CssPx width = avail.px;
+
+            if (!avail.stated && !used_value_content_ask(style, false, &width)) return false;
 
             *lo = css_px_min(*lo, css_px_sub(width, widest));
             *hi = css_px_max(*hi, width);
@@ -2491,6 +2494,66 @@ static char *lb_line_alignment(lxb_dom_element_t *style, bool last)
     }
 }
 
+/* css-text-4 §7.1's partition of line `index`: false for `justify`, which `lb_align_offset` refuses; otherwise
+   whether its content goes to the line-left edge or is centered, and whether the context is `rtl`. */
+static bool lb_align_partition(lxb_dom_element_t *style, const TextRunMeasure *m, TextRunLine line, size_t index,
+                               size_t n, bool *to_left, bool *centered, bool *rtl_out)
+{
+    char *kw = lb_line_alignment(style, lb_line_is_last(m, line, index, n));
+    bool rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
+
+    if (!rtl)
+        DCHECK(css_computed_keyword_is(style, "direction", CSS_KEYWORD_LTR),
+               "a computed `direction` is neither `ltr` nor `rtl`. css-writing-modes-4 §2.1 \"Specifying "
+               "Directionality: the direction property\" gives the property the `Value:` line `ltr | rtl` and "
+               "nothing else, so a third spelling is a declaration the cascade should have refused — asserted "
+               "rather than read as \"not rtl\", which would quietly mean `ltr` and put this line's content at "
+               "the wrong edge of its line box");
+    if (strcmp(kw, "justify") == 0) {
+        free(kw);
+        return false;
+    }
+    /* css-text-4 §7.1 "Text Alignment: the text-align shorthand"'s distributing values. `left` and `right` are
+       line-relative ("in vertical writing modes, this can be either the physical top or bottom, depending on
+       writing-mode"), and both callers run `lb_require_horizontal_tb` before their fill: `line_box_glyphs` on
+       the establishing container, `line_box_inline_fragments` on that container and on the box asked about
+       (css-writing-modes-4 §7.3 "Orthogonal Flows"' pair). */
+    /* Chrome's `-webkit-left`, `-webkit-right` and `-webkit-center` align a line's content as `left`, `right`
+       and `center` do. Named residual: Chrome 155 also places block-level children by them (measured: a 50px
+       block child of a 200px `-webkit-center` block sits at x=75, and at x=0 under `center`); the next diff
+       builds that in core/layout's block placement; until then such a child stays at its start edge. */
+    *centered = strcmp(kw, "center") == 0 || strcmp(kw, "-webkit-center") == 0;
+    if (strcmp(kw, "left") == 0 || strcmp(kw, "-webkit-left") == 0) *to_left = true;
+    else if (strcmp(kw, "right") == 0 || strcmp(kw, "-webkit-right") == 0) *to_left = false;
+    /* css-writing-modes-4 §6.2 "Flow-relative Directions": the inline-start side of an `ltr` inline axis is its
+       line-left one and of an `rtl` one its line-right, so `start` is the left edge exactly when the direction
+       is `ltr` and `end` is its mirror. */
+    else if (strcmp(kw, "start") == 0) *to_left = !rtl;
+    else if (strcmp(kw, "end") == 0) *to_left = rtl;
+    else {
+        DCHECK(*centered,
+               "`text-align` answered a computed value this partition has no arm for. Its registry row's "
+               "keywords are start, end, left, right, center, justify and five -webkit- ones, whose computed "
+               "value resolves -webkit-auto and -webkit-match-parent away, and css-text-4 §7.4 adds only "
+               "`auto`, which lb_line_alignment redirects; taking an unknown one as `center` would move every "
+               "line of the document");
+        *to_left = false;
+    }
+    free(kw);
+    *rtl_out = rtl;
+    return true;
+}
+
+/* Whether line `index`'s offset reads the line box's width: not for content at the line-left edge of an `ltr`
+   context, nor for `justify`, which is refused before any width is read. */
+static bool lb_align_reads_width(lxb_dom_element_t *style, const TextRunMeasure *m, TextRunLine line, size_t index,
+                                 size_t n)
+{
+    bool to_left, centered, rtl;
+
+    return lb_align_partition(style, m, line, index, n, &to_left, &centered, &rtl) && !(to_left && !centered && !rtl);
+}
+
 /* Where `line`'s content begins inside its line box: the distance from the line box's left edge to the
    content's left edge, in CSS pixels. §9.4.2 gives the line box the containing block's width ("in general, the
    left edge of a line box touches the left edge of its containing block and the right edge touches the right
@@ -2503,20 +2566,10 @@ static char *lb_line_alignment(lxb_dom_element_t *style, bool last)
 static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, TextRunLine line,
                              size_t index, size_t n, const CssPx *band)
 {
-    char *kw = lb_line_alignment(style, lb_line_is_last(m, line, index, n));
-    bool rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
-    bool to_left, centered;
+    bool to_left, centered, rtl;
     CssPx width, slack;
 
-    if (!rtl)
-        DCHECK(css_computed_keyword_is(style, "direction", CSS_KEYWORD_LTR),
-               "a computed `direction` is neither `ltr` nor `rtl`. css-writing-modes-4 §2.1 \"Specifying "
-               "Directionality: the direction property\" gives the property the `Value:` line `ltr | rtl` and "
-               "nothing else, so a third spelling is a declaration the cascade should have refused — asserted "
-               "rather than read as \"not rtl\", which would quietly mean `ltr` and put this line's content at "
-               "the wrong edge of its line box");
-    if (strcmp(kw, "justify") == 0) {
-        free(kw);
+    if (!lb_align_partition(style, m, line, index, n, &to_left, &centered, &rtl)) {
         DFAIL("css-text-4 §7.1 \"Text Alignment: the text-align shorthand\"'s `justify`: \"text is justified "
               "according to the method specified by the text-justify property, IN ORDER TO EXACTLY FILL THE "
               "LINE BOX.\" That is not an offset applied to the line's content — it CHANGES THE CONTENT'S OWN "
@@ -2532,33 +2585,6 @@ static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, 
               "becomes a distribution of `slack` over the opportunities rather than a single offset");
         return css_px(0.0);
     }
-    /* css-text-4 §7.1 "Text Alignment: the text-align shorthand"'s distributing values. `left` and `right` are
-       line-relative ("in vertical writing modes, this can be either the physical top or bottom, depending on
-       writing-mode"), and both callers run `lb_require_horizontal_tb` before their fill: `line_box_glyphs` on
-       the establishing container, `line_box_inline_fragments` on that container and on the box asked about
-       (css-writing-modes-4 §7.3 "Orthogonal Flows"' pair). */
-    /* Chrome's `-webkit-left`, `-webkit-right` and `-webkit-center` align a line's content as `left`, `right`
-       and `center` do. Named residual: Chrome 155 also places block-level children by them (measured: a 50px
-       block child of a 200px `-webkit-center` block sits at x=75, and at x=0 under `center`); the next diff
-       builds that in core/layout's block placement; until then such a child stays at its start edge. */
-    centered = strcmp(kw, "center") == 0 || strcmp(kw, "-webkit-center") == 0;
-    if (strcmp(kw, "left") == 0 || strcmp(kw, "-webkit-left") == 0) to_left = true;
-    else if (strcmp(kw, "right") == 0 || strcmp(kw, "-webkit-right") == 0) to_left = false;
-    /* css-writing-modes-4 §6.2 "Flow-relative Directions": the inline-start side of an `ltr` inline axis is its
-       line-left one and of an `rtl` one its line-right, so `start` is the left edge exactly when the direction
-       is `ltr` and `end` is its mirror. */
-    else if (strcmp(kw, "start") == 0) to_left = !rtl;
-    else if (strcmp(kw, "end") == 0) to_left = rtl;
-    else {
-        DCHECK(centered,
-               "`text-align` answered a computed value this partition has no arm for. Its registry row's "
-               "keywords are start, end, left, right, center, justify and five -webkit- ones, whose computed "
-               "value resolves -webkit-auto and -webkit-match-parent away, and css-text-4 §7.4 adds only "
-               "`auto`, which lb_line_alignment redirects; taking an unknown one as `center` would move every "
-               "line of the document");
-        to_left = false;
-    }
-    free(kw);
     /* The line-left edge of an `ltr` context needs no width, so the initial `start` places without running
        §10.3 over the establishing box. An `rtl` context aligning line-left is not skipped: §7.1's overflow
        sentence start-aligns a too-long line, which under `rtl` is the line-right edge. */
@@ -2570,6 +2596,21 @@ static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, 
     if (slack.px < 0.0) return rtl ? slack : css_px(0.0);
     if (centered) return css_px_scale(slack, 0.5);
     return to_left ? css_px(0.0) : slack;
+}
+
+/* The operand `lb_fill_align` reads for the fill of `run`, whose extents are answered: the establishing box's
+   content width, where a line not beside a float is aligned by it. False ("not yet") when it was deferred. */
+static bool lb_aligns_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
+{
+    LbFill *f = lb_layout(style, run, avail);
+    CssPx width;
+    size_t i;
+
+    if (f->bands) return true;
+    for (i = 0; i < f->n; i++)
+        if (!(f->aligned != NULL && f->aligned[i]) && lb_align_reads_width(style, &f->m, f->lines[i], i, f->n))
+            return used_value_content_ask(style, false, &width);
+    return true;
 }
 
 /* ---- CSS 2.1 §E.2's "the text" — the placed characters of one formatting context ---------------------------
@@ -3367,7 +3408,8 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        lines are measured inside their box; the seed is zero for the unmixed shape. */
     for (b = 0; b < ctx.n; b++) {
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
-            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }
@@ -3571,7 +3613,8 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
     *establishing = style;
     for (b = 0; b < ctx.n; b++) {
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
-            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }
@@ -3628,7 +3671,8 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
     lb_require_horizontal_tb(style);
     for (b = 0; b < ctx.n; b++) {
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
-            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
+            !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
+            !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
             free(ctx.box);
             return false;
         }

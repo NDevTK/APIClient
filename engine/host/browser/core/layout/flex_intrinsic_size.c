@@ -535,7 +535,7 @@ static CssPx fis_column_inner_main(lxb_dom_element_t *el)
     FisMainProps prop = fis_main_props(true);
     CssPx h, v;
 
-    if (!used_value_height_behaves_as_auto(el)) return used_value_content_px(el, true);
+    if (!used_value_height_behaves_as_auto(el)) return used_value_definite_content_height_px(el);
     h = fis_main_sizes(el, true, true).max_content;
     if (intrinsic_declared_sizing_px(el, prop.axis, prop.max_size, CSS_KEYWORD_NONE, &v)) h = css_px_min(h, v);
     if (intrinsic_declared_sizing_px(el, prop.axis, prop.min_size, CSS_KEYWORD_AUTO, &v)) h = css_px_max(h, v);

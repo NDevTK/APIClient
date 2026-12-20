@@ -27,8 +27,8 @@
    - LAYOUT_Q_BF_WALK: the stack of the element's own children LAYOUT_Q_BF_BOX's body asks for, run whatever
      its `height` says; parameters as LAYOUT_Q_BF_BOX.
    - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis, constraint and emptiness (grid_track.c's).
-   - LAYOUT_Q_FLEX_CROSS, LAYOUT_Q_FLEX_LINES, LAYOUT_Q_FLEX_PLACE: a flex container; `name` NULL; `code` 1.
-   - LAYOUT_Q_INTRINSIC_INLINE: any element; `name` NULL; `code` 1. */
+   - The three flex kinds (a flex container) and LAYOUT_Q_INTRINSIC_INLINE (any element): `name` NULL; `code` 1.
+   - LAYOUT_Q_CONTENT_BOX: any element; `name` NULL; `code` 1 for the horizontal axis, 2 for the vertical. */
 #define LAYOUT_QUESTIONS(X) \
     X(LAYOUT_Q_USED_VALUE_PX, "CSS 2.1 §6.1.3 \"Used values\"' used box-model length") \
     X(LAYOUT_Q_UV_SIZED, \
@@ -39,7 +39,8 @@
     X(LAYOUT_Q_FLEX_CROSS, "css-flexbox-1 §9.6 \"Cross-Axis Alignment\"' content-based cross size") \
     X(LAYOUT_Q_FLEX_LINES, "css-flexbox-1 §9.3 \"Main Size Determination\"' lines and used main sizes") \
     X(LAYOUT_Q_FLEX_PLACE, "css-flexbox-1 §9.5 \"Main-Axis Alignment\"' and §9.6's operands of every item") \
-    X(LAYOUT_Q_INTRINSIC_INLINE, "css-sizing-3 §5.1 \"Intrinsic Sizes\"' inline sizes of one box")
+    X(LAYOUT_Q_INTRINSIC_INLINE, "css-sizing-3 §5.1 \"Intrinsic Sizes\"' inline sizes of one box") \
+    X(LAYOUT_Q_CONTENT_BOX, "CSS 2.1 §8.1 \"Box dimensions\"' content extent of one box on one axis")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

@@ -32,6 +32,8 @@ bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
         DFAILF("%s is a table whose first baseline set css-align-3 §9.1 takes from \"its first/last row\". BUILD "
                "that row's baseline, which core/layout/table_height.h computes and does not export",
                box_subject(el, buf, sizeof buf));
+    } else if (!layout_text_control_baseline_ask(el)) {
+        return false;
     } else if (layout_text_control_baseline(el, &inner)) {
         *has = true;
     } else if (block_flow_display_is_block_container(d)) {

@@ -2245,7 +2245,8 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         return true;
     }
     table = table_wrapper_generates(css_computed_display(ce));
-    if (table && !intrinsic_inline_sizes_ask(ce)) {
+    /* The band's right edge is `el`'s content width (bf_fit_inputs). */
+    if ((table && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y)) {
         free(v);
         return false;
     }
@@ -2348,12 +2349,12 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     char cbuf[160];
 
     if (!flow_placement_float_avoid_peek(ce, &a)) return true;
+    if (!used_value_content_ask(el, false, &right)) return false;
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     root = block_flow_context_root(el);
     cb_left = float_placement_content_left(el, root);
     left = css_px_add(cb_left, block_flow_band_margin_px(ce, "margin-left"));
-    right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)),
-                       block_flow_band_margin_px(ce, "margin-right"));
+    right = css_px_sub(css_px_add(cb_left, right), block_flow_band_margin_px(ce, "margin-right"));
     for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
         FlowFloatBox fb;
 
@@ -3259,6 +3260,9 @@ bool block_flow_drive_deferred(LayoutJobDrive *d)
         case LAYOUT_Q_INTRINSIC_INLINE:
             intrinsic_size_question_run(q, at);
             break;
+        case LAYOUT_Q_CONTENT_BOX:
+            used_value_content_question_run(q, at);
+            break;
         default:
             DFAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "
                   "stacks only the kinds dispatched here");
@@ -3705,17 +3709,25 @@ bool block_flow_hypothetical_is_block_level(lxb_dom_element_t *el)
    positioned box's `margin-top` is solved by §10.6.4's constraint equation, which is the section asking for
    this number, so asking that entry for it is a cycle with no base case. §10.6.3's sentence is what the
    hypothetical STATIC box's margin is, and it is one line. */
-static CssPx bf_hypothetical_margin_top(lxb_dom_element_t *el, lxb_dom_element_t *cb)
+static bool bf_hypothetical_margin_top_ask(lxb_dom_element_t *el, lxb_dom_element_t *cb, CssPx *out)
 {
     CssLength len = css_computed_length(el, "margin-top");
+    CssPx basis;
 
-    if (len.kind == CSS_LENGTH_ABSOLUTE) return len.px;
-    if (len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED)
-        return css_length_resolve_pct(len, used_value_content_px(cb, false));
+    if (len.kind == CSS_LENGTH_ABSOLUTE) {
+        *out = len.px;
+        return true;
+    }
+    if (len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED) {
+        if (!used_value_content_ask(cb, false, &basis)) return false;
+        *out = css_length_resolve_pct(len, basis);
+        return true;
+    }
     DCHECK(css_length_is_keyword(len, CSS_KEYWORD_AUTO),
            "a `margin-top` computed to something CSS 2 §8.3's <margin-width> grammar does not admit — it is a "
            "length, a percentage or `auto`, and lexbor validates the declaration against exactly that");
-    return css_px(0.0);
+    *out = css_px(0.0);
+    return true;
 }
 
 /* The position in `cb`'s content (CSS 2.2 §9.2.1.1) that holds `target`: `target` itself when every inline box
@@ -3915,7 +3927,9 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
     run.pos = start.run_pos;
     run.neg = start.run_neg;
     /* CSS 2.2 §8.3's vertical margins "will not have any effect on non-replaced inline elements". */
-    margin = flt || !block_flow_hypothetical_is_block_level(el) ? css_px(0.0) : bf_hypothetical_margin_top(el, cb);
+    margin = css_px(0.0);
+    if (!flt && block_flow_hypothetical_is_block_level(el) && !bf_hypothetical_margin_top_ask(el, cb, &margin))
+        return false;
     if (split) {
         BfBox a;
 

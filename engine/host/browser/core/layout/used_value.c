@@ -42,6 +42,7 @@
 #include "core/layout/table_height.h"
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
+#include "core/timing/thread_work.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/used_value.h"
@@ -2547,10 +2548,29 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
     return true;
 }
 
+static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, LayoutAnswer *a);
+
+/* A read of the content question's answer: the drive computes it where the asker's body did not ask it. */
+CssPx used_value_definite_content_height_px(lxb_dom_element_t *el)
+{
+    char nbuf[160];
+
+    DCHECKF(el != NULL && !used_value_height_behaves_as_auto(el),
+            "%s: a definite content height was read of a box whose height behaves as auto",
+            el != NULL ? box_subject(el, nbuf, sizeof nbuf) : "(no element)");
+    return uv_content_size(el, true, uv_surround(el, true));
+}
+
 CssPx used_value_content_px(lxb_dom_element_t *el, bool vertical)
 {
+    LayoutJobDrive d;
+    LayoutAnswer a;
+
     DCHECK(el != NULL, "a content extent was asked for with no element");
-    return uv_content_size(el, vertical, uv_surround(el, vertical));
+    layout_job_drive_begin(&d);
+    while (!uv_content_question_ask(el, vertical, &a)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    return a.content;
 }
 
 /* ---- CSS 2.1 §10.4 "Minimum and maximum widths: 'min-width' and 'max-width'" and §10.7 "Minimum and maximum
@@ -5368,6 +5388,38 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
     return true;
 }
 
+/* A stacked question (LAYOUT_Q_CONTENT_BOX), so an asker's body pushes it rather than asking its operands in
+   its own C frame, and the content extent of a box is derived once per job and sizing context. */
+static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, LayoutAnswer *a)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_CONTENT_BOX, el, NULL, vertical ? 2u : 1u);
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A box's content extent asked for itself: a term of its own used size read the extent being derived. "
+        "Fix it at the rule that re-enters, never by a limit.");
+    return layout_job_ask(q, a);
+}
+
+void used_value_content_question_run(LayoutQuestion q, size_t at)
+{
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+    bool vertical = q.code == 2;
+
+    DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && (q.code == 1 || q.code == 2),
+            "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    if (!uv_operands_ask(q.element, vertical)) {
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    memset(&a, 0, sizeof a);
+    a.content = uv_content_size(q.element, vertical, uv_surround(q.element, vertical));
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
+}
+
 bool used_value_padding_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a padding edge's extent was asked for with no element or no answer");
@@ -5378,9 +5430,11 @@ bool used_value_padding_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *ou
 
 bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
+    LayoutAnswer a;
+
     DCHECK(el != NULL && out != NULL, "a content extent was asked for with no element or no answer");
-    if (!uv_operands_ask(el, vertical)) return false;
-    *out = used_value_content_px(el, vertical);
+    if (!uv_content_question_ask(el, vertical, &a)) return false;
+    *out = a.content;
     return true;
 }
 
@@ -5437,6 +5491,12 @@ bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
     DCHECK(out != NULL, "a table box's extent was asked for with nowhere to put it");
     if (table.element != NULL) return used_value_border_edge_ask(table.element, vertical, out);
     if (!intrinsic_table_inline_sizes_ask(table)) return false;
+    /* An anonymous table's available width is its block container's content width (table_width.c). */
+    if (!css_computed_display_is(table.container, CSS_KEYWORD_INLINE)) {
+        LayoutAnswer a;
+
+        if (!uv_content_question_ask(table.container, false, &a)) return false;
+    }
     table_grid_build(table, &grid);
     if (vertical) {
         TableUsedHeights heights;

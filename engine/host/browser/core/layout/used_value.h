@@ -104,6 +104,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/static_position.h"
 #include "core/layout/table_box.h"
@@ -238,6 +239,16 @@ CssPx used_value_content_px(lxb_dom_element_t *el, bool vertical);
    content and padding extents are one derivation over one surround): false ("not yet") with `*out` unwritten
    when an operand was deferred. */
 bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+
+/* The content height of a box whose height does not behave as auto (css-sizing-3 §3.2.1), read without the
+   content question: it reads the declared height and its containing block's extents, never the box's own
+   layout, so a reader measuring the box (a column flex container's intrinsic inline sizes) asks nothing of
+   itself. Asserts the height does not behave as auto. */
+CssPx used_value_definite_content_height_px(lxb_dom_element_t *el);
+
+/* The body of LAYOUT_Q_CONTENT_BOX, run only by core/layout/block_flow.h's drive loop: asks the extent's operands
+   and answers the extent once they are answered, or suspends the entry at `at`. */
+void used_value_content_question_run(LayoutQuestion q, size_t at);
 
 /* CSS 2.1 §10.4's or §10.7's maximum of `el`'s box on the physical axis `vertical` names, as the used pass
    resolves it and in the content box (css-sizing-3 §3.3's conversion, floored at zero): true with `*out`, or

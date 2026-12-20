@@ -24,4 +24,8 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
    bottom. False for any other element, a textarea included. The control's content height has been asked. */
 bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top);
 
+/* The operand that baseline reads: a drop-down box's or a text field's content height, asked. False ("not yet")
+   when it was deferred; true for an element whose baseline reads none. */
+bool layout_text_control_baseline_ask(lxb_dom_element_t *el);
+
 #endif

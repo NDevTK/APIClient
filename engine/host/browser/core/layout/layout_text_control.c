@@ -305,6 +305,20 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
     }
 }
 
+bool layout_text_control_baseline_ask(lxb_dom_element_t *el)
+{
+    CssPx inline_size, line, content;
+    HtmlInputState state;
+
+    if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TEXTAREA)) return true;
+    if (!layout_text_control_default_size(el, &inline_size, &line)) return true;
+    if (!lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_SELECT)) {
+        state = html_form_input_state(lxb_dom_interface_node(el));
+        if (state == INPUT_STATE_CHECKBOX || state == INPUT_STATE_RADIO) return true;
+    }
+    return used_value_content_ask(el, true, &content);
+}
+
 /* Named residual: the inner editor's value is not laid out as text, so a field paints no value. Next diff builds
    its line from the field's value, `white-space: pre` and clipped, at the geometry
    `layout_text_control_baseline` states. Absence shows as every text field painted empty. */
