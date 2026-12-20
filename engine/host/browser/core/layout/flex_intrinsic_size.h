@@ -19,6 +19,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_question.h"
 
 /* §9.9's intrinsic inline sizes of the flex container `el`, as content-box widths in CSS pixels: the same
    pair core/layout/intrinsic_size.h answers for a block container. `el`'s computed `display` must be `flex`
@@ -40,7 +41,12 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
    automatic-height `flex-flow: column wrap` with `max-height: 100px` and three 40px items is 80px tall, where
    the sum clamped gives 100; engine/host/fixture/colwrap.h holds the rows). Each in-flow element item's
    automatic block size is asked first, so false is "not yet" with `*out` unwritten. Its caller is
-   core/layout/block_flow.c. */
+   core/layout/block_flow.c. A stacked question (LAYOUT_Q_FLEX_MAIN_BLOCK): the ask serves the memo or pushes, so
+   a nested `column` container's size is the drive's to compute and never a frame of its container's. */
 bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out);
+
+/* The body of LAYOUT_Q_FLEX_MAIN_BLOCK at stack entry `at`, run only by core/layout/block_flow.h's drive loop:
+   asks every item's block size and answers the container's, or suspends the entry when one was deferred. */
+void flex_intrinsic_main_block_question_run(LayoutQuestion q, size_t at);
 
 #endif

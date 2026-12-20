@@ -786,9 +786,36 @@ static CssPx fis_column_longest_line(lxb_dom_element_t *el)
 
 bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
 {
+    LayoutQuestion q;
+    LayoutAnswer a;
+
     DCHECK(el != NULL && out != NULL, "a column container's block size was asked with no element or no answer");
-    if (!fis_item_heights_ask(el)) return false;
-    *out = flex_container_is_multi_line(el) ? fis_column_longest_line(el)
-                                            : fis_max_content_main_block_size(el);
+    q = layout_question(LAYOUT_Q_FLEX_MAIN_BLOCK, el, NULL, 1u);
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A column flex container's block size asked for itself: an item's block size read the container's. "
+        "Fix it at the rule that re-enters, never by a limit.");
+    if (!layout_job_ask(q, &a)) return false;
+    *out = a.flex_main_block;
     return true;
+}
+
+void flex_intrinsic_main_block_question_run(LayoutQuestion q, size_t at)
+{
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+
+    DCHECKF(q.kind == LAYOUT_Q_FLEX_MAIN_BLOCK && q.element != NULL && q.code == 1u,
+            "a column container's block size body was handed a question of kind %d with parameter %u",
+            (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    if (!fis_item_heights_ask(q.element)) {
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    memset(&a, 0, sizeof a);
+    a.flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
+                                                                : fis_max_content_main_block_size(q.element);
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
 }
