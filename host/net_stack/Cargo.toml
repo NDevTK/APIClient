@@ -51,6 +51,10 @@ icu_properties = { version = "=2.3.0", default-features = false }
 # The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
 base64.workspace = true
 
+[features]
+# src/test's certificate builder and TLS 1.2 test server for other crates' tests (the network process's pool).
+test-util = []
+
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true

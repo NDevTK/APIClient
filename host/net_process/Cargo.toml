@@ -22,5 +22,9 @@ apiclient-sandbox.workspace = true
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 
+[dev-dependencies]
+# The pool's TLS rows: a CertBuilder chain and the TLS 1.2 test server over a loopback socket.
+apiclient-net-stack = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

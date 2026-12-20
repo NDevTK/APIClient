@@ -59,7 +59,7 @@ const K_TLS13_DOWNGRADE_RANDOM: [u8; 8] = *b"DOWNGRD\x01";
 const K_JDK11_DOWNGRADE_RANDOM: [u8; 8] = [0xed, 0xbf, 0xb4, 0xa8, 0xc2, 0x47, 0x10, 0xff];
 
 /// RFC 8422 §5.4 ECCurveType named_curve, and RFC 6066 §8 CertificateStatusType ocsp.
-const NAMED_CURVE_TYPE: u8 = 3;
+pub(crate) const NAMED_CURVE_TYPE: u8 = 3;
 const TLSEXT_STATUSTYPE_OCSP: u8 = 1;
 
 /// SSL_MAX_MASTER_KEY_LENGTH: static RSA's premaster secret, the client's version then 46 random bytes (RFC
@@ -932,54 +932,25 @@ mod tests {
 #[cfg(test)]
 mod tls12_tests {
     use super::*;
-    use crate::crypto::curve25519::curve25519::{x25519, x25519_public_from_private};
-    use crate::crypto::fipsmodule::digest::EvpMd;
     use crate::ssl::client_hello::{Platform, client_hello};
     use crate::ssl::handshake::CertVerifyResult;
     use crate::ssl::ssl_aead_ctx::SslAeadContext;
     use crate::ssl::ssl_config::SslConfig;
     use crate::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
-    use crate::ssl::t1_enc::tls1_prf;
     use crate::ssl::tls_record::{
         SSL_AD_CERTIFICATE_UNKNOWN, SSL_AD_NO_RENEGOTIATION, SSL_AD_UNSUPPORTED_EXTENSION,
     };
     use crate::ssl::{ParsedClientHello, test_vector};
     use crate::test::rsa_private::RsaPrivateKey;
+    use crate::test::tls12_server::{
+        PRIME256V1, ServerKey, Tls12Server, certificate_der, der, ec_spki, p256_key, record, sealed,
+    };
     use rand_core::CryptoRng;
 
     const MESSAGES: &str = include_str!("testdata/rfc8448_simple_1rtt_messages.txt");
 
     fn rng() -> Box<dyn CryptoRng + Send> {
         Box::new(rand_core::UnwrapErr(getrandom::SysRng))
-    }
-
-    fn der(tag: u8, body: &[u8]) -> Vec<u8> {
-        let mut v = vec![tag];
-        match body.len() {
-            n @ 0..128 => v.push(n as u8),
-            n @ 128..256 => v.extend([0x81, n as u8]),
-            n => v.extend([0x82, (n >> 8) as u8, n as u8]),
-        }
-        v.extend(body);
-        v
-    }
-
-    /// A Certificate whose TBSCertificate holds only what ssl_cert reads: version, serial, the four skipped
-    /// fields (empty), `spki`, and `extensions` if any.
-    fn certificate_der(spki: &[u8], extensions: Option<&[u8]>) -> Vec<u8> {
-        let mut tbs = der(0xa0, &der(0x02, &[2]));
-        tbs.extend(der(0x02, &[1]));
-        for _ in 0..4 {
-            tbs.extend(der(0x30, &[]));
-        }
-        tbs.extend(spki);
-        if let Some(e) = extensions {
-            tbs.extend(der(0xa3, &der(0x30, e)));
-        }
-        let mut cert = der(0x30, &tbs);
-        cert.extend(der(0x30, &[]));
-        cert.extend(der(0x03, &[0]));
-        der(0x30, &cert)
     }
 
     /// RFC 8448 §2's server RSA key.
@@ -1021,57 +992,30 @@ mod tls12_tests {
         )
     }
 
-    fn ec_spki(curve_oid: &[u8], point: &[u8]) -> Vec<u8> {
-        let algorithm = der(
-            0x30,
-            &[
-                der(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
-                der(0x06, curve_oid),
-            ]
-            .concat(),
-        );
-        der(
-            0x30,
-            &[algorithm, der(0x03, &[&[0][..], point].concat())].concat(),
-        )
-    }
-
-    const PRIME256V1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
     const SECP521R1: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
-
-    fn p256_key() -> p256::ecdsa::SigningKey {
-        p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap()
-    }
 
     fn p256_cert(compressed: bool) -> Vec<u8> {
         let point = p256_key().verifying_key().to_sec1_point(compressed);
         certificate_der(&ec_spki(PRIME256V1, point.as_bytes()), None)
     }
 
-    fn record(content_type: u8, payload: &[u8]) -> Vec<u8> {
-        let mut r = vec![content_type, 3, 3];
-        r.extend((payload.len() as u16).to_be_bytes());
-        r.extend(payload);
-        r
-    }
-
-    /// What the server signs or proves its messages with.
-    enum ServerKey {
-        Rsa,
-        P256,
-    }
-
-    /// One handshake: the client, its ClientHello, the server's randomness and X25519 share, and the transcript.
+    /// One handshake: the client and its server.
     struct Peer {
         ssl: Ssl,
-        client_random: [u8; 32],
-        client_session_id: Vec<u8>,
-        server_random: [u8; 32],
-        ecdhe: [u8; 32],
-        transcript: Vec<u8>,
-        /// After finish: the opener of the client's records, and both sides' verify_data.
-        client_opener: Option<SslAeadContext>,
-        verify_data: (Vec<u8>, Vec<u8>),
+        server: Tls12Server,
+    }
+
+    impl std::ops::Deref for Peer {
+        type Target = Tls12Server;
+        fn deref(&self) -> &Tls12Server {
+            &self.server
+        }
+    }
+
+    impl std::ops::DerefMut for Peer {
+        fn deref_mut(&mut self) -> &mut Tls12Server {
+            &mut self.server
+        }
     }
 
     impl Peer {
@@ -1093,108 +1037,15 @@ mod tls12_tests {
             let mut clock = crate::ssl::test_clock();
             let hello = client_hello("server", &context, &config, platform, &mut *r, &mut *clock)
                 .expect("the test's hello fits");
-            let (client_random, client_session_id) =
-                (hello.client_random, hello.session_id.clone());
-            let transcript = hello.message.clone();
+            let mut server = Tls12Server::new();
+            server.client_random = hello.client_random;
+            server.client_session_id = hello.session_id.clone();
+            server.transcript = hello.message.clone();
             let mut ssl =
                 Ssl::connect_with_hello("server", context, config, platform, hello, r, clock);
             assert_eq!(ssl.do_handshake(), Ok(HandshakeStatus::WantRead));
             ssl.take_output();
-            let mut server_random = [0x42u8; 32];
-            server_random[0] = 1;
-            Self {
-                ssl,
-                client_random,
-                client_session_id,
-                server_random,
-                ecdhe: [9u8; 32],
-                transcript,
-                client_opener: None,
-                verify_data: (Vec::new(), Vec::new()),
-            }
-        }
-
-        /// The server's message: it enters the transcript and is returned as a plaintext record.
-        fn send(&mut self, msg: Vec<u8>) -> Vec<u8> {
-            self.transcript.extend(&msg);
-            record(22, &msg)
-        }
-
-        fn server_hello(&mut self, suite: u16, extensions: &[(u16, &[u8])]) -> Vec<u8> {
-            self.server_hello_with_id(&[0x33; 32], suite, extensions)
-        }
-
-        fn server_hello_with_id(
-            &mut self,
-            session_id: &[u8],
-            suite: u16,
-            extensions: &[(u16, &[u8])],
-        ) -> Vec<u8> {
-            let random = self.server_random;
-            self.send(handshake_message(SSL3_MT_SERVER_HELLO, |c| {
-                c.add_u16(TLS1_2_VERSION);
-                c.add_bytes(&random);
-                c.add_u8_length_prefixed(|c| c.add_bytes(session_id))
-                    .unwrap();
-                c.add_u16(suite);
-                c.add_u8(0);
-                c.add_u16_length_prefixed(|c| {
-                    for (t, body) in extensions {
-                        c.add_u16(*t);
-                        c.add_u16_length_prefixed(|c| c.add_bytes(body)).unwrap();
-                    }
-                })
-                .unwrap();
-            }))
-        }
-
-        fn certificate(&mut self, chain: &[&[u8]]) -> Vec<u8> {
-            self.send(handshake_message(SSL3_MT_CERTIFICATE, |c| {
-                c.add_u24_length_prefixed(|c| {
-                    for cert in chain {
-                        c.add_u24_length_prefixed(|c| c.add_bytes(cert)).unwrap();
-                    }
-                })
-            }))
-        }
-
-        /// An X25519 ServerKeyExchange signed by `key` with `sigalg`; `tamper` flips a signature bit.
-        fn server_key_exchange(
-            &mut self,
-            group: u16,
-            key: ServerKey,
-            sigalg: u16,
-            tamper: bool,
-        ) -> Vec<u8> {
-            let mut params = vec![NAMED_CURVE_TYPE];
-            params.extend(group.to_be_bytes());
-            let public = x25519_public_from_private(&self.ecdhe);
-            params.push(public.len() as u8);
-            params.extend(public);
-            let signed = [&self.client_random[..], &self.server_random, &params].concat();
-            let mut signature = match key {
-                ServerKey::Rsa => {
-                    rsa_key().sign_pkcs1(EvpMd::Sha256, &EvpMd::Sha256.digest(&signed))
-                }
-                ServerKey::P256 => {
-                    use ecdsa::signature::Signer;
-                    let sig: p256::ecdsa::Signature = p256_key().sign(&signed);
-                    sig.to_der().as_bytes().to_vec()
-                }
-            };
-            if tamper {
-                *signature.last_mut().unwrap() ^= 1;
-            }
-            self.send(handshake_message(SSL3_MT_SERVER_KEY_EXCHANGE, |c| {
-                c.add_bytes(&params);
-                c.add_u16(sigalg);
-                c.add_u16_length_prefixed(|c| c.add_bytes(&signature))
-                    .unwrap();
-            }))
-        }
-
-        fn server_hello_done(&mut self) -> Vec<u8> {
-            self.send(handshake_message(SSL3_MT_SERVER_HELLO_DONE, |_| {}))
+            Self { ssl, server }
         }
 
         /// A conforming first flight for ECDHE_RSA_WITH_AES_128_GCM_SHA256 with `extensions`.
@@ -1203,21 +1054,10 @@ mod tls12_tests {
             [
                 self.server_hello(0xc02f, extensions),
                 self.certificate(&[&cert]),
-                self.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+                self.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
                 self.server_hello_done(),
             ]
             .concat()
-        }
-
-        /// The ClientHello record another client wrote, in place of this peer's own: its random, session ID
-        /// and message start the transcript the server's messages are computed over.
-        fn adopt_hello(&mut self, hello: &[u8]) {
-            assert_eq!(hello[0], 22, "one handshake record");
-            let msg = &hello[5..];
-            assert_eq!((msg[0], hello.len()), (1, 5 + msg.len()), "one ClientHello");
-            self.client_random = msg[6..38].try_into().unwrap();
-            self.client_session_id = msg[39..39 + usize::from(msg[38])].to_vec();
-            self.transcript = msg.to_vec();
         }
 
         fn handshake(&mut self, input: &[u8]) -> Result<HandshakeStatus, SslError> {
@@ -1225,9 +1065,7 @@ mod tls12_tests {
             self.ssl.do_handshake_trusting()
         }
 
-        /// Reads the client's second flight (ClientKeyExchange, ChangeCipherSpec, the sealed Finished), checks
-        /// its Finished, and returns the server's last flight: `ticket` as a NewSessionTicket if any, its
-        /// ChangeCipherSpec and Finished (corrupted when `tamper`); and a sealer of the server's later records.
+        /// The server's finish_flight over this client's second flight.
         fn finish(
             &mut self,
             ems: bool,
@@ -1236,171 +1074,7 @@ mod tls12_tests {
             ticket: Option<&[u8]>,
         ) -> (Vec<u8>, SslAeadContext) {
             let out = self.ssl.take_output();
-            self.finish_flight(&out, ems, suite, tamper, ticket)
-        }
-
-        /// finish, over the client's second flight `out` as written elsewhere than this peer's own Ssl.
-        fn finish_flight(
-            &mut self,
-            out: &[u8],
-            ems: bool,
-            suite: u16,
-            tamper: bool,
-            ticket: Option<&[u8]>,
-        ) -> (Vec<u8>, SslAeadContext) {
-            let (cke_len, rest) = (usize::from(u16::from_be_bytes([out[3], out[4]])), &out[5..]);
-            let cke = rest[..cke_len].to_vec();
-            assert_eq!(cke[0], SSL3_MT_CLIENT_KEY_EXCHANGE);
-            assert_eq!(&rest[cke_len..cke_len + 6], &[20, 3, 3, 0, 1, 1]);
-            let sealed = &rest[cke_len + 6..];
-            let client_public: [u8; 32] = cke[5..].try_into().unwrap();
-            let premaster = x25519(&self.ecdhe, &client_public).expect("a contributory share");
-            self.transcript.extend(&cke);
-            let digest = tls12_cipher(suite).unwrap().prf;
-            let master = if ems {
-                tls1_prf(
-                    digest,
-                    48,
-                    &premaster,
-                    b"extended master secret",
-                    &digest.digest(&self.transcript),
-                    &[],
-                )
-            } else {
-                tls1_prf(
-                    digest,
-                    48,
-                    &premaster,
-                    b"master secret",
-                    &self.client_random,
-                    &self.server_random,
-                )
-            };
-            let (key_len, mac_len, iv_len) = SslAeadContext::tls12_key_lengths(suite);
-            let block = tls1_prf(
-                digest,
-                2 * (key_len + mac_len + iv_len),
-                &master,
-                b"key expansion",
-                &self.server_random,
-                &self.client_random,
-            );
-            let (ck, sk) = (&block[..key_len], &block[key_len..2 * key_len]);
-            let (civ, siv) = (
-                &block[2 * key_len..2 * key_len + iv_len],
-                &block[2 * key_len + iv_len..],
-            );
-            let mut client = SslAeadContext::tls12(suite, ck, &[], civ);
-            let finished = client
-                .open_tls12(22, TLS1_2_VERSION, &sealed[5..])
-                .expect("the client's Finished opens under the client write key");
-            let client_verify = tls1_prf(
-                digest,
-                12,
-                &master,
-                b"client finished",
-                &digest.digest(&self.transcript),
-                &[],
-            );
-            assert_eq!(finished[4..], client_verify[..], "the client's Finished");
-            self.transcript.extend(&finished);
-            let mut flight = Vec::new();
-            if let Some(ticket) = ticket {
-                flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
-                    c.add_u32(300);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket)).unwrap();
-                }));
-            }
-            let mut server_verify = tls1_prf(
-                digest,
-                12,
-                &master,
-                b"server finished",
-                &digest.digest(&self.transcript),
-                &[],
-            );
-            if tamper {
-                server_verify[11] ^= 1;
-            }
-            self.client_opener = Some(client);
-            self.verify_data = (client_verify, server_verify.clone());
-            let mut server = SslAeadContext::tls12(suite, sk, &[], siv);
-            let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&server_verify));
-            flight.extend([20, 3, 3, 0, 1, 1]);
-            flight.extend(record(
-                22,
-                &server.seal_tls12(22, TLS1_2_VERSION, &fin).unwrap(),
-            ));
-            (flight, server)
-        }
-    }
-
-    impl Peer {
-        /// The record keys of `master` for these randoms: the client's and the server's sealers.
-        fn keys(&self, master: &[u8], suite: u16) -> (SslAeadContext, SslAeadContext) {
-            let digest = tls12_cipher(suite).unwrap().prf;
-            let (key_len, mac_len, iv_len) = SslAeadContext::tls12_key_lengths(suite);
-            assert_eq!(mac_len, 0, "the rows here use AEAD suites");
-            let block = tls1_prf(
-                digest,
-                2 * (key_len + iv_len),
-                master,
-                b"key expansion",
-                &self.server_random,
-                &self.client_random,
-            );
-            let (ck, sk) = (&block[..key_len], &block[key_len..2 * key_len]);
-            let (civ, siv) = (
-                &block[2 * key_len..2 * key_len + iv_len],
-                &block[2 * key_len + iv_len..],
-            );
-            (
-                SslAeadContext::tls12(suite, ck, &[], civ),
-                SslAeadContext::tls12(suite, sk, &[], siv),
-            )
-        }
-
-        /// A resumption's server flight after its ServerHello: a NewSessionTicket if `ticket`, the
-        /// ChangeCipherSpec and the Finished under `master`; and the client's Finished it then expects.
-        fn resumed_flight(
-            &mut self,
-            master: &[u8],
-            suite: u16,
-            ticket: Option<&[u8]>,
-        ) -> (Vec<u8>, Vec<u8>) {
-            let digest = tls12_cipher(suite).unwrap().prf;
-            let mut flight = Vec::new();
-            if let Some(ticket) = ticket {
-                flight = self.send(handshake_message(SSL3_MT_NEW_SESSION_TICKET, |c| {
-                    c.add_u32(600);
-                    c.add_u16_length_prefixed(|c| c.add_bytes(ticket)).unwrap();
-                }));
-            }
-            let (_, mut server) = self.keys(master, suite);
-            let verify = tls1_prf(
-                digest,
-                12,
-                master,
-                b"server finished",
-                &digest.digest(&self.transcript),
-                &[],
-            );
-            let fin = handshake_message(SSL3_MT_FINISHED, |c| c.add_bytes(&verify));
-            self.transcript.extend(&fin);
-            flight.extend([20, 3, 3, 0, 1, 1]);
-            flight.extend(record(
-                22,
-                &server.seal_tls12(22, TLS1_2_VERSION, &fin).unwrap(),
-            ));
-            let client = tls1_prf(
-                digest,
-                12,
-                master,
-                b"client finished",
-                &digest.digest(&self.transcript),
-                &[],
-            );
-            (flight, client)
+            self.server.finish_flight(&out, ems, suite, tamper, ticket)
         }
     }
 
@@ -1624,7 +1298,7 @@ mod tls12_tests {
             [
                 p.server_hello(0xc02b, &[]),
                 p.certificate(&[&leaf, &intermediate]),
-                p.server_key_exchange(29, ServerKey::P256, 0x0403, false),
+                p.server_key_exchange(29, &ServerKey::P256(p256_key()), 0x0403, false),
                 p.server_hello_done(),
             ]
             .concat()
@@ -1798,23 +1472,6 @@ mod tls12_tests {
         assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
         assert!(!p.ssl.session_reused());
         assert_eq!(p.ssl.session().unwrap().session_id, [0x33; 32]);
-    }
-
-    /// `records` (plaintext) sealed under the server's keys, record by record.
-    fn sealed(server: &mut SslAeadContext, mut records: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        while !records.is_empty() {
-            let len = usize::from(u16::from_be_bytes([records[3], records[4]]));
-            let (content_type, payload) = (records[0], &records[5..5 + len]);
-            out.extend(record(
-                content_type,
-                &server
-                    .seal_tls12(content_type, TLS1_2_VERSION, payload)
-                    .unwrap(),
-            ));
-            records = &records[5 + len..];
-        }
-        out
     }
 
     /// A completed ECDHE_RSA handshake without ALPN, whose ServerHello carried `extensions`; returns the client
@@ -2086,7 +1743,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02b, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(23, ServerKey::P256, 0x0403, false),
+            p.server_key_exchange(23, &ServerKey::P256(p256_key()), 0x0403, false),
         ]
         .concat();
         // The ServerKeyExchange names P-256 but carries an X25519 point, which encapsulation refuses.
@@ -2101,7 +1758,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02b, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, ServerKey::P256, 0x0403, false),
+            p.server_key_exchange(29, &ServerKey::P256(p256_key()), 0x0403, false),
             p.server_hello_done(),
         ]
         .concat();
@@ -2283,7 +1940,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0x009c, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
         ]
         .concat();
         assert_eq!(
@@ -2327,7 +1984,7 @@ mod tls12_tests {
             let flight = [
                 p.server_hello(0xc02f, &[]),
                 p.certificate(&[&cert]),
-                p.server_key_exchange(group, ServerKey::Rsa, sigalg, tamper),
+                p.server_key_exchange(group, &ServerKey::Rsa(rsa_key()), sigalg, tamper),
             ]
             .concat();
             assert_eq!(
@@ -2390,7 +2047,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
             p.send(request.clone()),
             p.server_hello_done(),
         ]
@@ -2423,7 +2080,7 @@ mod tls12_tests {
         let flight = [
             p.server_hello(0xc02f, &[]),
             p.certificate(&[&cert]),
-            p.server_key_exchange(29, ServerKey::Rsa, 0x0401, false),
+            p.server_key_exchange(29, &ServerKey::Rsa(rsa_key()), 0x0401, false),
             p.send(request),
             p.server_hello_done(),
         ]

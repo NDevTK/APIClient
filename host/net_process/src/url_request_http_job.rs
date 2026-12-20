@@ -1,4 +1,4 @@
-//! One cleartext send through the process's own stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84)
+//! One send through the process's own stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84)
 //! below the zone: an HttpNetworkTransaction over the pool's streams, its body read to the end through
 //! SetUpSourceStream's decoders (net/filter), and the reply the zone takes back. The zone computed every field;
 //! the transaction adds only BuildRequestHeaders' framing. The request's priority puts nothing on an HTTP/1.1
@@ -115,17 +115,18 @@ impl UrlRequestHttpJob {
         proxy: Option<&str>,
     ) -> UrlRequestHttpJob {
         let info = request_info(request, privacy_mode);
+        let scheme = info.url.scheme();
         assert!(
-            info.url.is_valid() && info.url.scheme_is("http"),
-            "the zone sent {} to the cleartext stack",
+            info.url.is_valid() && (scheme == "http" || scheme == "https"),
+            "the zone sent {} to the HTTP stack",
             request.url
         );
         let group = GroupId {
             destination: (
-                "http".to_owned(),
+                scheme.to_owned(),
                 info.url.host().to_owned(),
                 u16::try_from(info.url.effective_int_port())
-                    .expect("a valid http URL's port fits 16 bits"),
+                    .expect("a valid http or https URL's port fits 16 bits"),
             ),
             privacy_mode,
             partition: partition.to_owned(),

@@ -859,12 +859,21 @@ fn destination_host(group: &GroupId) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::url_request_http_job::UrlRequestHttpJob;
+    use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
+    use apiclient_net_stack::cert::x509_util::parse_all_valid_certs;
+    use apiclient_net_stack::ssl::ssl_config::TLS1_2_VERSION;
+    use apiclient_net_stack::test::cert_builder::CertBuilder;
+    use apiclient_net_stack::test::tls12_server::{
+        ServerKey, Tls12Server, p256_key, record, sealed,
+    };
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::Arc;
 
     fn pool() -> Rc<Pool> {
         Pool::new(
-            Rc::new(crate::ssl_client_context()),
+            Rc::new(crate::ssl_client_context(&Default::default())),
             Box::new(crate::connection_inputs),
         )
     }
@@ -965,6 +974,188 @@ mod tests {
         );
         assert_eq!(pool.next_connect(), None);
         assert!(pool.interests().is_empty(), "no connection is left waiting");
+    }
+
+    /// One TLS record the client wrote: its header and fragment, read from the server's end.
+    fn read_record(server: &mut std::net::TcpStream) -> Vec<u8> {
+        let mut record = vec![0u8; 5];
+        server.read_exact(&mut record).expect("a record header");
+        let len = usize::from(u16::from_be_bytes([record[3], record[4]]));
+        record.resize(5 + len, 0);
+        server
+            .read_exact(&mut record[5..])
+            .expect("the record's fragment");
+        record
+    }
+
+    /// The loop's turn once the server wrote: each connection waiting to read gets its readiness, and the pool
+    /// serves what it then can.
+    fn forward_readable(pool: &Pool) {
+        let interests = pool.interests();
+        assert!(!interests.is_empty(), "a connection waits on the server");
+        for (transport, readable, _) in interests {
+            if readable {
+                wait_readable(&transport);
+                pool.on_ready(&transport, true, false);
+            }
+        }
+        while pool.run() {}
+    }
+
+    fn get(url: &str) -> apiclient_net::Request {
+        apiclient_net::Request {
+            method: "GET".into(),
+            url: url.into(),
+            headers: vec![apiclient_net::Header {
+                name: b"User-Agent".to_vec(),
+                value: b"t".to_vec(),
+            }],
+            body: None,
+            priority: RequestPriority::Medium,
+            priority_incremental: false,
+        }
+    }
+
+    /// A pool whose context trusts `root`, if any, as an additional anchor, and a send of GET
+    /// https://example.test/a through it.
+    fn tls_pool(root: Option<Arc<[u8]>>) -> Rc<Pool> {
+        let params = InstanceParams {
+            additional_trust_anchors: parse_all_valid_certs(&Vec::from_iter(root)),
+            ..Default::default()
+        };
+        Pool::new(
+            Rc::new(crate::ssl_client_context(&params)),
+            Box::new(crate::connection_inputs),
+        )
+    }
+
+    fn start_get(pool: &Rc<Pool>, id: u64) -> UrlRequestHttpJob {
+        UrlRequestHttpJob::start(
+            pool,
+            id,
+            "https://example.test",
+            PrivacyMode::Disabled,
+            &get("https://example.test/a"),
+            None,
+        )
+    }
+
+    /// A leaf for example.test under an intermediate and a root, valid now, the leaf's key the test server's.
+    fn example_test_chain() -> [Arc<[u8]>; 3] {
+        let (leaf, intermediate, root) =
+            CertBuilder::create_simple_chain3(crate::connection_inputs().verify_time);
+        leaf.set_key(p256_key());
+        leaf.set_subject_alt_name("example.test");
+        [
+            leaf.get_cert_buffer(),
+            intermediate.get_cert_buffer(),
+            root.get_cert_buffer(),
+        ]
+    }
+
+    /// The test server reads the ClientHello and answers with ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, ALPN
+    /// http/1.1 and extended_master_secret, over `leaf` and `intermediate`; the loop forwards the readiness.
+    fn serve_first_flight(
+        pool: &Pool,
+        server: &mut std::net::TcpStream,
+        leaf: &[u8],
+        intermediate: &[u8],
+    ) -> Tls12Server {
+        let mut tls = Tls12Server::new();
+        tls.adopt_hello(&read_record(server));
+        let alpn: &[u8] = b"\x00\x09\x08http/1.1";
+        let flight = [
+            tls.server_hello(0xc02b, &[(16, alpn), (23, &[])]),
+            tls.certificate(&[leaf, intermediate]),
+            tls.server_key_exchange(29, &ServerKey::P256(p256_key()), 0x0403, false),
+            tls.server_hello_done(),
+        ]
+        .concat();
+        server.write_all(&flight).expect("the server's flight");
+        forward_readable(pool);
+        tls
+    }
+
+    /// SSLConnectJob's handshake completes over a loopback socket against the TLS 1.2 test server, whose chain
+    /// ends at the context's additional trust anchor, and a send's HTTP/1.1 exchange runs over the TLS socket.
+    /// With ALPN negotiated the client False Starts (BoringSSL's ssl_can_false_start), so the request is sealed
+    /// behind the client's Finished before the server's arrives. The socket then goes idle, and a second send
+    /// to its group reuses it without a new connection.
+    #[test]
+    fn tls_handshake_then_http11_exchanges() {
+        let [leaf, intermediate, root] = example_test_chain();
+        let pool = tls_pool(Some(root));
+        let start = |id| start_get(&pool, id);
+        let job = start(3);
+        assert!(!pool.run(), "nothing is handed over before a connection");
+        let mut server = connect(&pool, 3);
+        let mut tls = serve_first_flight(&pool, &mut server, &leaf, &intermediate);
+
+        // ClientKeyExchange, ChangeCipherSpec and Finished, then the request under False Start.
+        let second_flight = [
+            read_record(&mut server),
+            read_record(&mut server),
+            read_record(&mut server),
+        ]
+        .concat();
+        let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        let head = b"GET /a HTTP/1.1\r\nHost: example.test\r\nConnection: keep-alive\r\nUser-Agent: t\r\n\r\n";
+        let mut open = |record: Vec<u8>| {
+            tls.client_opener
+                .as_mut()
+                .expect("the client's keys")
+                .open_tls12(23, TLS1_2_VERSION, &record[5..])
+                .expect("the client's record opens")
+        };
+        assert_eq!(open(read_record(&mut server)), head);
+        assert!(job.take_answer(|| None).is_none(), "the reply is not in");
+        let reply = record(23, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        server
+            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
+            .expect("the server's Finished and reply");
+        let answered = |job: &UrlRequestHttpJob| loop {
+            if let Some(answer) = job.take_answer(|| None) {
+                break answer.expect("the send is answered");
+            }
+            forward_readable(&pool);
+        };
+        let first = answered(&job);
+        assert_eq!(
+            (first.status, first.protocol, first.body.as_slice()),
+            (200, apiclient_net::Protocol::Http11, &b"ok"[..])
+        );
+
+        let job = start(4);
+        while pool.run() {}
+        assert_eq!(
+            pool.next_connect(),
+            None,
+            "the idle TLS socket serves the send"
+        );
+        assert_eq!(open(read_record(&mut server)), head);
+        let reply = record(23, b"HTTP/1.1 204 No Content\r\n\r\n");
+        server
+            .write_all(&sealed(&mut sealer, &reply))
+            .expect("the second reply");
+        assert_eq!(answered(&job).status, 204);
+    }
+
+    /// The same server, its root not trusted: verification fails the handshake with a certificate_unknown
+    /// alert, which no fallback retries, and the send fails with ERR_CERT_AUTHORITY_INVALID.
+    #[test]
+    fn tls_chain_to_an_untrusted_root_fails_the_send() {
+        let [leaf, intermediate, _] = example_test_chain();
+        let pool = tls_pool(None);
+        let job = start_get(&pool, 5);
+        pool.run();
+        let mut server = connect(&pool, 5);
+        serve_first_flight(&pool, &mut server, &leaf, &intermediate);
+        assert_eq!(read_record(&mut server), [21, 3, 3, 0, 2, 2, 46]);
+        let Some(Err(apiclient_net::SendError::Network(error))) = job.take_answer(|| None) else {
+            panic!("the send failed");
+        };
+        assert_eq!(error, error_to_string(ERR_CERT_AUTHORITY_INVALID));
+        assert_eq!(pool.next_connect(), None);
     }
 
     /// A failure the fallback does not cover (a decrypt_error alert) fails the request on its first connection.

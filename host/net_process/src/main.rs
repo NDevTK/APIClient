@@ -193,7 +193,7 @@ fn serve(
             .expect("the zone's channel is writable");
     };
     let pool = transport_client_socket_pool::Pool::new(
-        Rc::new(ssl_client_context()),
+        Rc::new(ssl_client_context(&InstanceParams::default())),
         Box::new(connection_inputs),
     );
     // The cleartext sends in flight, each with whether its Written was stated.
@@ -307,14 +307,15 @@ fn serve(
 }
 
 /// The profile's SSLClientContext: Chrome's TLS settings, and CertVerifyProcBuiltin over the Chrome Root Store with
-/// the built-in CRLSet and the static Certificate Transparency log list.
+/// the built-in CRLSet, the static Certificate Transparency log list and `instance_params` (a test's root is its
+/// additional trust anchor).
 ///
 /// Named residual. Not covered: the roots a person added to the platform's store, which Chrome's
 /// TrustStoreNSS reads beside the Chrome Root Store, and the zone's test root
 /// (InstanceParams.additional_trust_anchors). Next diff: the switch of TLS sends from curl to this stack, whose
 /// Connect carries the zone's anchors in place of the --ca-bundle file. Absence shows as a TLS send to a
 /// server whose chain ends at such a root failing with ERR_CERT_AUTHORITY_INVALID.
-fn ssl_client_context() -> SslClientContext {
+fn ssl_client_context(instance_params: &InstanceParams) -> SslClientContext {
     let (ct_logs, ct_policy_enforcer) =
         update_ct_log_list(&get_static_ct_log_list(), get_log_list_timestamp());
     SslClientContext {
@@ -330,7 +331,7 @@ fn ssl_client_context() -> SslClientContext {
                 TrustStoreChrome::new(),
                 PlatformTrustStore::empty(),
             ),
-            &InstanceParams::default(),
+            instance_params,
             EvRootCaMetadata::compiled(),
         )),
     }
