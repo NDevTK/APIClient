@@ -9,9 +9,11 @@ use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, host_is_regist
 use super::ip_address::IpAddress;
 use super::registry_controlled_domains::host_has_registry_controlled_domain;
 use crate::url::gurl::Gurl;
+use crate::url::scheme_host_port::SchemeHostPort;
 use crate::url::third_party::mozilla::url_parse::Component;
 use crate::url::url_canon::Replacements;
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
+use crate::url::url_canon_stdurl::default_port_for_scheme;
 
 /// IsHostCharAlphanumeric: a lower-case ASCII letter or digit (the host is canonical, so lower case).
 fn is_host_char_alphanumeric(c: u8) -> bool {
@@ -170,5 +172,18 @@ pub fn get_host_and_optional_port(url: &Gurl) -> String {
         format!("{}:{}", url.host(), url.port())
     } else {
         url.host().to_owned()
+    }
+}
+
+/// GetHostAndOptionalPort(const url::SchemeHostPort&): "host[:port]", with the port only when it is not the
+/// scheme's default.
+pub fn get_host_and_optional_port_for_scheme_host_port(
+    scheme_host_port: &SchemeHostPort,
+) -> String {
+    let default_port = default_port_for_scheme(scheme_host_port.scheme().as_bytes());
+    if default_port != i32::from(scheme_host_port.port()) {
+        format!("{}:{}", scheme_host_port.host(), scheme_host_port.port())
+    } else {
+        scheme_host_port.host().to_owned()
     }
 }

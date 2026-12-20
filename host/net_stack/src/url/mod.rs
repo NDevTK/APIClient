@@ -1,6 +1,7 @@
 //! Chromium //url: GURL and the URL Standard parser and canonicalizers beneath it, as Chrome 155 runs them.
 
 pub mod gurl;
+pub mod scheme_host_port;
 pub mod third_party;
 pub mod url_canon;
 pub mod url_canon_etc;
@@ -30,6 +31,8 @@ mod url_test_utils;
 
 #[cfg(test)]
 mod gurl_unittest;
+#[cfg(test)]
+mod scheme_host_port_unittest;
 #[cfg(test)]
 mod url_canon_host_unittest;
 #[cfg(test)]

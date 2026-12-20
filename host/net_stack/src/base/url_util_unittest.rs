@@ -1,13 +1,13 @@
 //! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost, kNonUniqueNameTestData, GetHostAndPort and
 //! GetHostAndOptionalPort case for case, and this port's own cases for the CanonicalizeHost entry points, which
-//! url_util_unittest.cc does not test directly. GetHostAndOptionalPort's url::SchemeHostPort overload is not
-//! ported, so its half of that case is not either.
+//! url_util_unittest.cc does not test directly.
 
 use super::url_util::{
     canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
     is_canonicalized_host_compliant, is_hostname_non_unique,
 };
 use crate::url::gurl::Gurl;
+use crate::url::scheme_host_port::SchemeHostPort;
 use crate::url::url_canon_ip::{CanonHostInfo, Family};
 
 #[rustfmt::skip]
@@ -266,6 +266,14 @@ fn get_host_and_optional_port() {
         assert_eq!(
             expected_host_and_port,
             super::url_util::get_host_and_optional_port(&url),
+            "{url}"
+        );
+        // Also the SchemeHostPort variant.
+        assert_eq!(
+            expected_host_and_port,
+            super::url_util::get_host_and_optional_port_for_scheme_host_port(
+                &SchemeHostPort::from_url(&url)
+            ),
             "{url}"
         );
     }

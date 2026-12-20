@@ -1429,7 +1429,7 @@ fn invalid_host() {
     assert_eq!(url.host(), "%25t%EF%BF%BD");
 }
 
-/// GURLTest.PortZero's GURL half; its SchemeHostPort and Origin half waits for their ports.
+/// GURLTest.PortZero's GURL and SchemeHostPort halves; its Origin half waits for url::Origin's port.
 #[test]
 fn port_zero() {
     let port_zero_url = Gurl::new("http://127.0.0.1:0/blah");
@@ -1437,6 +1437,13 @@ fn port_zero() {
     assert_eq!("0", port_zero_url.port());
     assert_eq!("127.0.0.1", port_zero_url.host());
     assert_eq!("http", port_zero_url.scheme());
+
+    // SchemeHostPort takes port 0 as valid.
+    let scheme_host_port = crate::url::scheme_host_port::SchemeHostPort::from_url(&port_zero_url);
+    assert!(scheme_host_port.is_valid());
+    assert_eq!(port_zero_url.scheme(), scheme_host_port.scheme());
+    assert_eq!(port_zero_url.host(), scheme_host_port.host());
+    assert_eq!(port_zero_url.port(), scheme_host_port.port().to_string());
 }
 
 /// AbstractUrlTest.IsAboutBlankTest over GURL (gurl_abstract_tests.h).
