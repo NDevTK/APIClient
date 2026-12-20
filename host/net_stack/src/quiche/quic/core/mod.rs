@@ -22,6 +22,7 @@ pub mod quic_stream_priority;
 pub mod quic_tag;
 pub mod quic_time;
 pub mod quic_types;
+pub mod quic_utils;
 pub mod quic_versions;
 
 #[cfg(test)]

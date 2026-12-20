@@ -40,9 +40,7 @@ use super::frames::quic_stop_sending_frame::QuicStopSendingFrame;
 use super::frames::quic_stream_frame::QuicStreamFrame;
 use super::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
-use super::quic_connection_id::{
-    QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH, QuicConnectionId, QuicConnectionIdIncluded,
-};
+use super::quic_connection_id::{QuicConnectionId, QuicConnectionIdIncluded};
 use super::quic_constants::{
     CONNECTION_ID_LENGTH_SIZE, DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID,
     MAX_INCOMING_PACKET_SIZE, MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT,
@@ -73,6 +71,7 @@ use super::quic_types::{
     StatelessResetToken, WriteStreamDataResult, encryption_level_to_string, is_ietf_ack_frame,
     is_ietf_stream_frame, quic_ietf_frame_type_string,
 };
+use super::quic_utils::is_connection_id_valid_for_version;
 use super::quic_versions::{
     ParsedQuicVersion, ParsedQuicVersionVector, QuicTransportVersion, QuicVersionLabel,
     create_quic_version_label, parse_quic_version_label, parsed_quic_version_to_string,
@@ -1584,7 +1583,8 @@ impl QuicFramer {
             self.set_detailed_error("Connection IDs in NEW_CONNECTION_ID cannot be empty.");
             return None;
         }
-        if !is_connection_id_valid_for_ietf_version(&frame.connection_id) {
+        if !is_connection_id_valid_for_version(&frame.connection_id, self.version.transport_version)
+        {
             self.set_detailed_error("Invalid new connection ID length for version.");
             return None;
         }
@@ -1619,12 +1619,6 @@ const SOURCE_CONNECTION_ID_LENGTH_MASK: u8 = 0x0F;
 
 /// kProxVersionLabel, "PROX": a version whose long headers do not follow QUIC's invariants.
 const PROX_VERSION_LABEL: QuicVersionLabel = 0x50524F58;
-
-/// QuicUtils::IsConnectionIdValidForVersion at an IETF QUIC version, the framer's: at most 20 bytes (RFC 9000
-/// §17.2 Long Header Packets).
-fn is_connection_id_valid_for_ietf_version(connection_id: &QuicConnectionId) -> bool {
-    connection_id.length() <= QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH
-}
 
 /// GetIetfPacketHeaderFormat: the form a first byte's header form bit states.
 fn get_ietf_packet_header_format(type_byte: u8) -> PacketHeaderFormat {
@@ -2474,19 +2468,19 @@ impl QuicFramer {
     fn validate_received_connection_ids(&mut self, header: &QuicPacketHeader<'_>) -> bool {
         let short_header = header.form == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET;
         if !(self.perspective == Perspective::IS_CLIENT && short_header)
-            && !is_connection_id_valid_for_ietf_version(get_server_connection_id_as_recipient(
-                header,
-                self.perspective,
-            ))
+            && !is_connection_id_valid_for_version(
+                get_server_connection_id_as_recipient(header, self.perspective),
+                self.version.transport_version,
+            )
         {
             self.set_detailed_error("Received server connection ID with invalid length.");
             return false;
         }
         if !(self.perspective == Perspective::IS_SERVER && short_header)
-            && !is_connection_id_valid_for_ietf_version(get_client_connection_id_as_recipient(
-                header,
-                self.perspective,
-            ))
+            && !is_connection_id_valid_for_version(
+                get_client_connection_id_as_recipient(header, self.perspective),
+                self.version.transport_version,
+            )
         {
             self.set_detailed_error("Received client connection ID with invalid length.");
             return false;
@@ -3627,7 +3621,8 @@ impl QuicFramer {
         length_field_offset: Option<&mut usize>,
     ) -> bool {
         let server_connection_id = get_server_connection_id_as_sender(header, self.perspective);
-        if !is_connection_id_valid_for_ietf_version(server_connection_id) {
+        if !is_connection_id_valid_for_version(server_connection_id, self.version.transport_version)
+        {
             apiclient_check::dfail!(&format!(
                 "AppendIetfPacketHeader: attempted to use connection ID {server_connection_id} which is invalid \
                  with version {}",
