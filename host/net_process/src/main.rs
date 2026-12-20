@@ -27,7 +27,7 @@ mod tcp_client_socket;
 mod transport_client_socket_pool;
 mod url_request_http_job;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::rc::Rc;
@@ -222,6 +222,7 @@ fn serve(
         pool,
         jobs: RefCell::default(),
         bodies: RefCell::default(),
+        zone_ended: Cell::new(false),
     });
 }
 
@@ -238,6 +239,8 @@ struct Serve<'a> {
     jobs: RefCell<BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>>,
     /// The sends whose body is still arriving, each with its body's bytes so far.
     bodies: RefCell<protocol::UploadBodies<Send>>,
+    /// A write found the zone's end of the channel closed.
+    zone_ended: Cell<bool>,
 }
 
 /// The stack's task runner on the process's monotonic clock, as ThreadControllerWithMessagePumpImpl runs a
@@ -288,11 +291,11 @@ impl LoopClock {
 }
 
 impl Serve<'_> {
+    /// Writes `a` to the zone until a write finds the zone ended, after which the loop ends.
     fn answer(&self, a: FromProcess) {
-        let mut w = &**self.chan;
-        w.write_all(&a.encode())
-            .and_then(|()| w.flush())
-            .expect("the zone's channel is writable");
+        if !self.zone_ended.get() && !write_to_zone(self.chan, &a) {
+            self.zone_ended.set(true);
+        }
     }
 
     /// Starts every message the reader handed over; false once the zone closed the channel.
@@ -389,6 +392,9 @@ impl message_pump_epoll::Delegate for Serve<'_> {
         for m in self.pool.take_zone_messages() {
             self.answer(m);
         }
+        if self.zone_ended.get() {
+            self.pump.quit();
+        }
         let recent_now = std::time::Instant::now();
         NextWorkInfo {
             delayed_run_time: match self.clock.next_due(recent_now) {
@@ -401,6 +407,18 @@ impl message_pump_epoll::Delegate for Serve<'_> {
     }
 
     fn do_idle_work(&self) {}
+}
+
+/// Writes `a` on the channel and answers true, or false where the zone has ended: a zone that ended closed its
+/// end of the channel, which is this process's end as the channel's end of input is, so the write's EPIPE is
+/// that end and not a broken contract.
+fn write_to_zone(chan: &Channel, a: &FromProcess) -> bool {
+    let mut w = chan;
+    match w.write_all(&a.encode()).and_then(|()| w.flush()) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => false,
+        Err(e) => panic!("the zone's channel is writable: {e:?}"),
+    }
 }
 
 /// The profile's SSLClientContext: Chrome's TLS settings, and CertVerifyProcBuiltin over the Chrome Root Store with
@@ -477,5 +495,20 @@ fn answer_jobs(
             Ok(reply) => FromProcess::Reply { id, reply },
             Err(error) => FromProcess::Error { id, error },
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A write after the zone closed its end answers false; one while it is open answers true.
+    #[test]
+    fn a_write_after_the_zone_ended_is_the_end() {
+        let (process, zone) = apiclient_sandbox::channel();
+        let released = FromProcess::Released { connection: 1 };
+        assert!(write_to_zone(&process, &released));
+        drop(zone);
+        assert!(!write_to_zone(&process, &released));
     }
 }
