@@ -278,3 +278,10 @@ path = "fuzz_targets/quic_frames.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "quic_packets"
+path = "fuzz_targets/quic_packets.rs"
+test = false
+doc = false
+bench = false

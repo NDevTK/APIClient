@@ -2080,21 +2080,12 @@ impl QuicFramer {
                 &mut buffer,
             );
         }
+        // A longer packet decrypts into a buffer its own length, so that one which authenticates is refused as
+        // too large rather than as undecryptable. It succeeds only as a client's stateless reset, whose size the
+        // receiver does not bound (RFC 9000 §10.3 Stateless Reset), so quiche's QUIC_BUG_IF on that success is
+        // not ported.
         let mut large_buffer = vec![0u8; packet.length()];
-        let rv = self.process_ietf_data_packet(
-            visitor,
-            &mut reader,
-            &mut header,
-            packet,
-            &mut large_buffer,
-        );
-        if rv {
-            apiclient_check::dfail!(&format!(
-                "QUIC should never successfully process packets larger than kMaxIncomingPacketSize. packet size:{}",
-                packet.length()
-            ));
-        }
-        rv
+        self.process_ietf_data_packet(visitor, &mut reader, &mut header, packet, &mut large_buffer)
     }
 
     /// ProcessVersionNegotiationPacket (RFC 9000 §17.2.1 Version Negotiation Packet): the versions the server

@@ -5820,6 +5820,23 @@ fn ietf_stateless_reset_packet_invalid_stateless_reset_token() {
     assert_eq!(QuicErrorCode::QUIC_DECRYPTION_FAILURE, t.framer.error());
 }
 
+/// Not in quiche, whose QUIC_BUG_IF fires on it: as ietf_stateless_reset_packet, the packet longer than
+/// MAX_INCOMING_PACKET_SIZE, which RFC 9000 §10.3 Stateless Reset lets a peer send.
+#[test]
+fn ietf_stateless_reset_packet_larger_than_max_incoming_packet_size() {
+    let mut t = QuicFramerTest::new();
+    let mut packet = vec![0x50];
+    packet.resize(
+        MAX_INCOMING_PACKET_SIZE as usize + 1 - TEST_STATELESS_RESET_TOKEN.len(),
+        0x11,
+    );
+    packet.extend_from_slice(&TEST_STATELESS_RESET_TOKEN);
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+}
+
 #[test]
 fn version_negotiation_packet_client() {
     let mut t = QuicFramerTest::new();
