@@ -9978,13 +9978,15 @@ static StepUnit engine_orphan_unit(int r) {
 
 /* Names the step the seed rung's ask `r` (nonzero, engine_orphan_seed or engine_orphan_take_resume) ended, and stands
    the seeder. A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
-   seeder stands at the seed rung's act whatever the take answered: whether it seeds, routes or retires reads the
-   record and the product other runs wrote, so a replay meeting its recorded seed (routed) stands where the seed did.
-   A replay that claimed its body is the drive, which the mint stood at its body before its seeder stood at the act,
-   so its path holds no act stand. */
+   seeder stands at the seed rung's act once the take ends, whatever it answered: whether it seeds, routes or retires
+   reads the record and the product other runs wrote, so a replay meeting its recorded seed (routed) stands where the
+   seed did. A replay that claimed its body is the drive, which the mint stood at its body before its seeder stood at
+   the act, so its path holds no act stand. A rest stands nowhere: whether the walk rests is the slice's, not the
+   path's, and a stand there would precede the mint, so the drive would inherit it on one run and not another. */
 static void engine_orphan_seed_stand(Flow *f, int r) {
     g_step_unit = engine_orphan_unit(r);
-    if (r != ORPHAN_STEP_CLAIMED) engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
+    if (r != ORPHAN_STEP_CLAIMED && r != ORPHAN_STEP_RESTED)
+        engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
 }
 
 /* The act of scrolling the target `loc` names into view, malloc'd: what a PoC states and the key its question is
