@@ -121,7 +121,6 @@ static int row_path_add(EntryRow *r, const int *path) {
 
 /* Row `r` as its whole JSON line, owned. */
 static char *row_line(const EntryRow *r) {
-    static const char *const cls[] = { "any", "type", "domain", "exact" };
     JsonBuf b = { 0 };
     char *line;
 
@@ -130,12 +129,8 @@ static char *row_line(const EntryRow *r) {
     for (int p = 0; p < r->npaths; p++) {
         json_buf_raw(&b, p ? ",[" : "[");
         for (int k = 0; k < r->nsrc; k++) {
-            int c = r->paths[p * r->nsrc + k];
-
-            CHECK(c >= CONCOLIC_INPUT_ANY && c <= CONCOLIC_INPUT_EXACT,
-                  "entry point: a path states an input class outside concolic.h's four");
             if (k) json_buf_raw(&b, ",");
-            json_buf_str(&b, cls[c]);
+            json_buf_str(&b, concolic_input_token((ConcolicInputClass)r->paths[p * r->nsrc + k]));
         }
         json_buf_raw(&b, "]");
     }
