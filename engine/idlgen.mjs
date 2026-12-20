@@ -101,8 +101,9 @@ const BROWSER = join(HOST, "browser");
 const ROOT_SAID = HOST.startsWith(HERE + "/") ? HOST.slice(HERE.length - "engine".length) : HOST;
 
 const REGEN = process.argv.includes("--regen");
-/* `--json <path>` also writes each audited interface's ABSENT members and absent constructor as data, for a reader
-   that joins them with another source (testing/census/usecounters.mjs). The printed verdict is unchanged. */
+/* `--json <path>` also writes each audited interface's ABSENT members, absent constructor and inheritance chain
+   (itself first) as data, for a reader that joins them with another source (testing/census/usecounters.mjs).
+   The printed verdict is unchanged. */
 const jsonAt = process.argv.indexOf("--json");
 const JSON_OUT = jsonAt >= 0 ? process.argv[jsonAt + 1] : null;
 if (jsonAt >= 0 && !JSON_OUT) throw new Error("[idl-audit] --json takes the path to write");
@@ -1477,7 +1478,7 @@ for (const [iface, paths] of AUDITED) {
      the two differ by exactly the inherited members. */
   gapRows.push({ iface, absent: absent.length, noop: noop.length, unproven: unproven.length,
                  own: ownAbsent + ownNoop, spec: spec.length, ownSpec: ownSet.size,
-                 absentNames: absent, ctorAbsent: Boolean(ctorAbsent) });
+                 absentNames: absent, ctorAbsent: Boolean(ctorAbsent), chain });
   /* THE LEDGER COUNTS MEMBERS, NOT INTERFACE-MEMBER PAIRS, AND THAT IS NOT THE SAME NUMBER — see the two
      comments above and the ranking below, which both already say that a per-interface sum measures
      INHERITANCE DEPTH. `absent.length` summed over rows charges ONE unbuilt member once per interface that
@@ -3628,7 +3629,7 @@ if (withGaps.length) {
 if (JSON_OUT)
   writeFileSync(JSON_OUT, JSON.stringify({
     root: ROOT_SAID, pairsAbsent, distinctAbsent: distinctAbsent.size,
-    interfaces: gapRows.map((r) => ({ iface: r.iface, absent: r.absentNames, ctorAbsent: r.ctorAbsent })),
+    interfaces: gapRows.map((r) => ({ iface: r.iface, chain: r.chain, absent: r.absentNames, ctorAbsent: r.ctorAbsent })),
     unbuilt: unbuiltSeen.map(([iface]) => iface), unmapped: unmapped.map(([iface]) => iface),
   }, null, 1) + "\n");
 console.log("[idl-audit] ── verdict ──");
