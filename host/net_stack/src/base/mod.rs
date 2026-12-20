@@ -34,6 +34,7 @@ pub mod utf_string_conversion_utils;
 pub mod values;
 pub mod version;
 pub mod version_info;
+pub mod weak_ptr;
 
 #[cfg(test)]
 mod chunked_upload_data_stream_unittest;

@@ -177,10 +177,15 @@ Each step is its own commits, each with its readings.
      8. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
         zone (§3).
         - The object graph is Chrome's. Each session, stream, stream delegate and HTTP stream lives in an Rc,
-          each WeakPtr is a Weak, and methods take &self over Cell and RefCell fields, because calls re-enter
-          the object that made them: a delegate's OnClose closes its own stream, and a buffer's Discard callback
-          resumes stalled sends. No borrow is held across a call that can re-enter, so a re-entry Chrome does
-          not make fails at the borrow. A CompletionOnceCallback is a boxed FnOnce, run where Chrome runs it.
+          and methods take &self over Cell and RefCell fields, because calls re-enter the object that made them:
+          a delegate's OnClose closes its own stream, and a buffer's Discard callback resumes stalled sends. No
+          borrow is held across a call that can re-enter, so a re-entry Chrome does not make fails at the
+          borrow. A CompletionOnceCallback is a boxed FnOnce, run where Chrome runs it.
+        - Destruction. Where Chrome deletes an object (DeleteStream, RemoveUnavailableSession), its owner runs
+          the destructor's checks and drops its WeakPtrFactory. Each WeakPtr is base's (base/weak_ptr.rs), a Weak
+          plus that factory's validity flag, since a caller's temporary Rc may keep the object allocated past
+          the deletion, and a std Weak would still resolve. SpdyWriteQueue's streams move to it with the
+          session.
         - The deframer and the serializer. BufferedSpdyFramer keeps its deframer (Http2DecoderAdapter and the
           frame fields it holds) and its serializer (SpdyFramer with the HPACK encoder) in two cells, and its
           methods take &self. A deframer callback then serializes as SpdySession's do (CreateWindowUpdate,
@@ -198,7 +203,7 @@ Each step is its own commits, each with its readings.
           1. spdy_session's error maps, MapFramerErrorToNetError and MapNetErrorToGoAwayStatus, with their
              tests. SpdyProtocolErrorDetails and its two maps feed only a histogram, so they are not ported.
           2. BufferedSpdyFramer's two cells, with its unittest's cases unchanged.
-          3. base's task runner and OneShotTimer, with mock time for the tests.
+          3. base's task runner and OneShotTimer, with mock time for the tests, and base's WeakPtr.
           4. alps_decoder with alps_decoder_test, which ParseAlps reads.
           5. The test tools: spdy_test_util_common (SpdyTestUtil's frames, the session parameters
              SpdySessionDependencies sets, CreateSpdySession over a SequencedSocketData and a test pool) and
