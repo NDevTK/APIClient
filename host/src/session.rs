@@ -3214,12 +3214,14 @@ impl Session {
         me.process.send_step()
     }
 
-    /// The rest of instance `i`'s turn after its step answered `step`: the notices it posted judged, the
-    /// rendezvous it lists answered or fetched for and the requests it is owed fetched for, each line the zone
-    /// already owes an answer skipped. A stalled step that nothing answered at once rests the instance until a
-    /// delivery wakes it.
-    fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
+    /// Instance `i`'s pictures after its step, where a window shows the person's world: each child document it holds
+    /// that another instance's document embeds, and the root's own picture, composed and shown.
+    fn present(&mut self, i: usize) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
+        // A notice of this step may have failed the instance, which then has no picture to read.
+        if self.instances[i].state == State::Gone {
+            return Ok(());
+        }
         // The child documents a person's instance holds are painted for the zone to compose into their
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
@@ -3284,6 +3286,15 @@ impl Session {
             let p = composed(last, &v.surfaces);
             (v.show)(Some(p));
         }
+        Ok(())
+    }
+
+    /// The rest of instance `i`'s turn after its step answered `step`: the notices it posted judged, its pictures
+    /// read (present) once they are, so the zone's frame tree holds the children the step created, the rendezvous
+    /// it lists answered or fetched for and the requests it is owed fetched for, each line the zone already owes an
+    /// answer skipped. A stalled step that nothing answered at once rests the instance until a delivery wakes it.
+    fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
@@ -3330,6 +3341,7 @@ impl Session {
             let effect = notice::judge(&self.reg, at, line)?;
             self.apply(i, effect)?;
         }
+        self.present(i)?;
         if step == ENGINE_STEP_DONE {
             self.instances[i].state = State::Done;
             self.held.end(at);
