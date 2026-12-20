@@ -907,6 +907,10 @@ pub struct Session {
     /// The provision rendezvous waiting on a document's load, by its name: the first ask and each arm forked
     /// while it was out, every one answered from the one provisioning (`seated_or_refused`).
     provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
+    /// The container document of each child navigable whose `navigable.create` load is out, by the child's name: the
+    /// frame tree's record of a child the zone has not seated yet, whose surface its embedder's picture names from
+    /// the create on (surfaces_of). Taken when the load ends (`seated_or_refused`).
+    creating: BTreeMap<String, String>,
     /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
@@ -931,18 +935,23 @@ pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFai
 }
 
 /// Refuses a picture of document `doc`, painted by instance `at`, that embeds a surface the zone's record does not
-/// make the document of a child navigable whose container is in `doc`. A child's documents are minted below its
-/// container (registry.rs's Navigable::Child), so composing descends and ends.
+/// make the document of a child navigable whose container is in `doc`: the registry's, or `creating`'s for a child
+/// whose create is loading. A child's documents are minted below its container (registry.rs's Navigable::Child),
+/// so composing descends and ends.
 fn surfaces_of(
     reg: &Registry,
+    creating: &BTreeMap<String, String>,
     at: InstanceId,
     p: &Picture,
     doc: &str,
 ) -> Result<(), EngineFailure> {
     for l in &p.layers {
         if let PaintLayer::Surface { document, .. } = l {
+            let container = reg
+                .container_of(at, document)
+                .or_else(|| creating.get(document).map(String::as_str));
             refuse_unless(
-                reg.container_of(at, document) == Some(doc),
+                container == Some(doc),
                 format!("a picture of {doc} embeds {document}, which is not a child of it"),
             )?;
         }
@@ -1333,6 +1342,7 @@ impl Session {
             loading: BTreeMap::new(),
             addresses: BTreeMap::new(),
             provision_askers: BTreeMap::new(),
+            creating: BTreeMap::new(),
             web_test: None,
             environment: environment::wall_clock(std::time::SystemTime::now())
                 + &environment::platform(),
@@ -3222,7 +3232,7 @@ impl Session {
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
                 )?;
-                surfaces_of(&self.reg, at, &p, &doc)?;
+                surfaces_of(&self.reg, &self.creating, at, &p, &doc)?;
                 if v.surfaces.get(&doc) != Some(&p) {
                     v.surfaces.insert(doc, p);
                     recompose = v.root != Some(at);
@@ -3254,7 +3264,7 @@ impl Session {
                 .reg
                 .first_document(at)
                 .expect("the person's root instance was seated with its document");
-            surfaces_of(&self.reg, at, &p, root)?;
+            surfaces_of(&self.reg, &self.creating, at, &p, root)?;
             if p.framed && p.complete {
                 let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
                 v.last = Some(p);
@@ -4184,6 +4194,7 @@ impl Session {
             .zone
             .begin(&mut self.net, request, Some(creator.top_level_site.clone()));
         self.loading.insert(c.child.clone(), Vec::new());
+        self.creating.insert(c.child.clone(), c.creator.clone());
         self.waiting.insert(
             id,
             Then::Provision(Box::new(Provisioning {
@@ -4621,6 +4632,7 @@ impl Session {
             .loading
             .remove(name)
             .expect("a document whose load ended was loading");
+        self.creating.remove(name);
         for h in held {
             let i = self.index_of(h.from);
             self.route(i, &h.record, name, &h.marks, &h.sender, h.clock);
