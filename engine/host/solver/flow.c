@@ -2604,6 +2604,26 @@ static void flow_resume_meet(Flow *f, int64_t coord) {
             f->resume_restored ? "restored" : "replayed", (long long)coord, (long long)f->resume_pc.framed_work);
 }
 
+/* A rebuilt member's step has run work past its parked coordinate, so every move its parked path made at or below
+   the coordinate is made (a move at the coordinate itself, such as a unit's entry, comes before the work past it).
+   Having made no move past the parked count on the way (flow_stand_at would have met it), it stands where the parked
+   path stood when it holds the parked count of moves. Its next move may come at no later pick, since the value order
+   need not pick the member again, so the meet is asked here, at a point of the path. Asked at each step's close. */
+static void flow_resume_reach(Flow *f) {
+    if (!f->resume_armed || f->resume_met || f->pc.path_work <= f->resume_pc.path_work) return;
+    DCHECKF(f->pc.stand_moves == f->resume_pc.stand_moves,
+            "a replayed member reached its parked coordinate (path work %lld, parked %lld) with %lld stand moves, "
+            "where its parked path had made %lld — its replay made fewer moves below the coordinate than the parked "
+            "path did", (long long)f->pc.path_work, (long long)f->resume_pc.path_work, (long long)f->pc.stand_moves,
+            (long long)f->resume_pc.stand_moves);
+    if (f->pc.stand_moves != f->resume_pc.stand_moves) {
+        f->resume_met = 1;
+        g_resume_left++;
+        return;
+    }
+    flow_resume_meet(f, f->pc.framed_work);
+}
+
 void flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord, int64_t path, uint32_t births) {
     DCHECK(f != NULL && f->family != NULL && f->at != NULL &&
                kind >= FLOW_SITE_CODE && kind <= FLOW_SITE_COMPILE,
@@ -3411,6 +3431,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
         if (!flow_in_prefix(g_running)) flow_ix_rekey(g_running);   /* its sale exemption ended */
+        flow_resume_reach(g_running);
         return 0;
     }
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's
@@ -3439,6 +3460,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     g_running->pc.path_work += ran;
     if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
         g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
+    flow_resume_reach(g_running);
     /* And the one transition a charge can make: `work` only rises here and the normalise fires only where
        flow_own_silence already answered zero, so base to away is the only direction and a member already away
        stays away. A zero-unit charge against a member at base moves nothing, and the test says so rather
