@@ -7,6 +7,7 @@
 
 #include "check.h"
 #include "core/css/css_animation_shorthand.h"
+#include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_basic_shape.h"
 #include "core/css/css_color.h"
@@ -995,6 +996,8 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     /* ---- CSS Animations 1 §4.9's `animation`, a comma-separated list of `<single-animation>`s whose
        grammar core/css/css_animation_shorthand.h owns. */
     if (strcmp(shorthand, "animation") == 0) return css_animation_shorthand_component(value, longhand);
+    /* CSS Transitions 2 §2.6's `transition`; core/css/css_transition_shorthand.h owns its grammar. */
+    if (strcmp(shorthand, "transition") == 0) return css_transition_shorthand_component(value, longhand);
 
     /* ---- css-grid-1 §7.4's `grid-template` and §7.8's `grid` --------------------------------------------- */
     if (strcmp(shorthand, "grid-template") == 0) return css_grid_template_component(false, value, longhand);
@@ -1232,6 +1235,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_background_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
+    /* CSS Transitions' five, likewise: core/css/css_transition_shorthand.h's grammars. */
+    if (css_transition_shorthand_validates_longhand(longhand)) return true;
     /* css-lists-3 §3.3's image, whose initial value core/css/css_style_declaration.c records: lexbor's property
        registry does not carry it, so it reaches the cascade as a `__CUSTOM` holding the name and the RAW
        TOKENS, with nothing having validated them against its `Value:` line. */
@@ -1266,6 +1271,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         return css_background_shorthand_longhand_value(longhand, value);
     if (css_animation_shorthand_validates_longhand(longhand))
         return css_animation_shorthand_longhand_value(longhand, value);
+    if (css_transition_shorthand_validates_longhand(longhand))
+        return css_transition_shorthand_longhand_value(longhand, value);
     DCHECK(css_shorthand_validates_longhand(longhand),
            "a longhand this component does not own the grammar of was routed through it — the predicate and "
            "this function are one list and have come apart, and the failure is silent in the direction that "
@@ -1380,6 +1387,7 @@ typedef enum {
                            assigned to one. See that section's block above `LH_LIST_STYLE` */
     CSS_SH_ANIMATION,   /* CSS Animations 1 §4.9's `animation`, a list whose grammar is
                            core/css/css_animation_shorthand.h's */
+    CSS_SH_TRANSITION,  /* CSS Transitions 2 §2.6's `transition`, core/css/css_transition_shorthand.h's */
     CSS_SH_BACKGROUND,  /* css-backgrounds-3 §2.10's `background`, whose grammar is a LIST OF LAYERS and lives
                            in core/css/css_background_shorthand.h */
     CSS_SH_GRID_TEMPLATE,   /* css-grid-1 §7.4's `grid-template`, whose grammar is core/css/css_grid_template.h's */
@@ -1529,6 +1537,10 @@ static const CssShorthandRow SHORTHANDS[] = {
        for all of them at once. */
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
+    /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
+       specified serialization writes them. */
+    { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
+      "opacity 1s linear 2s allow-discrete", NULL, NULL },
     /* css-inline-3 §4.2. The fixture names all three terms, in the grammar's canonical order and none of them
        at its initial, so the round trip exercises every arm of the partition at once — a `[first|last]`, an
        `<'alignment-baseline'>` and an `<'baseline-shift'>` keyword. */
@@ -2018,6 +2030,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     case CSS_SH_FONT:      return css_font_shorthand_value(values);
     case CSS_SH_BACKGROUND: return css_background_shorthand_value(values);
     case CSS_SH_ANIMATION:  return css_animation_shorthand_value(values);
+    case CSS_SH_TRANSITION: return css_transition_shorthand_value(values);
     case CSS_SH_GRID_TEMPLATE: return css_grid_template_value(false, values);
     case CSS_SH_GRID:       return css_grid_template_value(true, values);
     case CSS_SH_GRID_PLACEMENT: return css_grid_placement_value(row->name, values);
@@ -2821,6 +2834,9 @@ bool css_shorthand_complete_for(const char *longhand)
         /* CSS Animations 1 §4.9's `animation`, in the table above, is the only shorthand over these eight. */
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
+        /* CSS Transitions 2 §2.6's `transition` is the only shorthand over these five. */
+        "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
+        "transition-behavior",
         "baseline-source", "alignment-baseline", "baseline-shift",
         "text-align", "text-align-last",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",

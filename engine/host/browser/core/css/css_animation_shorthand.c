@@ -10,8 +10,10 @@
 #include "check.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_defaulting.h"
+#include "core/css/css_easing_function.h"
 #include "core/css/css_length.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_time_value.h"
 
 enum { AN_DURATION, AN_TIMING, AN_DELAY, AN_COUNT, AN_DIRECTION, AN_FILL, AN_PLAY, AN_NAME };
 
@@ -28,13 +30,6 @@ static const char *const AN_INITIAL[CSS_ANIMATION_SHORTHAND_N] = {
 static const char *const KW_DIRECTION[] = { "normal", "reverse", "alternate", "alternate-reverse", NULL };
 static const char *const KW_FILL[] = { "none", "forwards", "backwards", "both", NULL };
 static const char *const KW_PLAY[] = { "running", "paused", NULL };
-/* CSS Easing Level 2 §2 "Easing functions"' keyword forms: `linear`, §2.2's four cubic Bézier keywords and
-   §2.3's two step keywords. */
-static const char *const KW_EASING[] = { "linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start",
-                                         "step-end", NULL };
-static const char *const KW_STEP_POSITION[] = { "jump-start", "jump-end", "jump-none", "jump-both", "start", "end",
-                                                NULL };
-
 static int an_index(const char *longhand)
 {
     int i;
@@ -68,124 +63,6 @@ static int span_keyword(const char *w, size_t n, const char *const *set)
     return -1;
 }
 
-/* css-values-4 §7.2 "Duration Units: the <time> type and s, ms units": a number followed by `s` or `ms`. */
-static bool span_time(const char *w, size_t n, double *ms)
-{
-    double v = 0;
-    size_t u;
-
-    if (n > 2 && strncasecmp(w + n - 2, "ms", 2) == 0) u = 2;
-    else if (n > 1 && (w[n - 1] == 's' || w[n - 1] == 'S')) u = 1;
-    else return false;
-    if (!css_shorthand_number(w, n - u, &v)) return false;
-    *ms = u == 2 ? v : v * 1000.0;
-    return true;
-}
-
-/* Split `inside` (the text between a function's parentheses) on top-level commas into at most `max` spans,
-   trimmed. Answers the count, or -1 for more than `max` or an empty argument. With `a` NULL it only counts. */
-static int fn_args(const char *inside, size_t n, const char **a, size_t *al, int max)
-{
-    size_t i = 0, start = 0;
-    int k = 0, depth = 0;
-
-    for (;; i++) {
-        if (i == n || (inside[i] == ',' && depth == 0)) {
-            size_t s = start, e = i;
-
-            while (s < e && isspace((unsigned char)inside[s])) s++;
-            while (e > s && isspace((unsigned char)inside[e - 1])) e--;
-            if (e == s || (a != NULL && k == max)) return -1;
-            if (a != NULL) {
-                a[k] = inside + s;
-                al[k] = e - s;
-            }
-            k++;
-            if (i == n) return k;
-            start = i + 1;
-        } else if (inside[i] == '(') {
-            depth++;
-        } else if (inside[i] == ')') {
-            depth--;
-        }
-    }
-}
-
-static bool span_number(const char *w, size_t n, double *v) { return css_shorthand_number(w, n, v); }
-
-static bool span_percentage(const char *w, size_t n)
-{
-    double v;
-
-    return n > 1 && w[n - 1] == '%' && css_shorthand_number(w, n - 1, &v);
-}
-
-/* CSS Easing Level 2 §2's `<easing-function>`. */
-static bool span_easing(const char *w, size_t n)
-{
-    const char *a[4], *in;
-    size_t al[4], fl, inl;
-    int k, i;
-    double x;
-
-    if (span_keyword(w, n, KW_EASING) >= 0) return true;
-    in = memchr(w, '(', n);
-    if (!in || w[n - 1] != ')') return false;
-    fl = (size_t)(in - w);
-    in++;
-    inl = n - fl - 2;
-    if (span_is(w, fl, "cubic-bezier")) {
-        /* §2.2: `cubic-bezier( [ <number [0,1]>, <number> ]#{2} )`. */
-        if (fn_args(in, inl, a, al, 4) != 4) return false;
-        for (i = 0; i < 4; i++) {
-            if (!span_number(a[i], al[i], &x)) return false;
-            if ((i == 0 || i == 2) && (x < 0 || x > 1)) return false;
-        }
-        return true;
-    }
-    if (span_is(w, fl, "steps")) {
-        /* §2.3: `steps( <integer>, <step-position>?)`, at least 2 for jump-none and at least 1 otherwise. */
-        int pos = -1;
-
-        k = fn_args(in, inl, a, al, 2);
-        if (k < 1 || !span_number(a[0], al[0], &x) || x != floor(x)) return false;
-        if (k == 2 && (pos = span_keyword(a[1], al[1], KW_STEP_POSITION)) < 0) return false;
-        return x >= (pos == 2 ? 2 : 1);
-    }
-    if (span_is(w, fl, "linear")) {
-        /* §2.1: `linear( [ <number> && <percentage>{0,2} ]# )`. */
-        const char **la;
-        size_t *ll;
-        bool ok = true;
-
-        k = fn_args(in, inl, NULL, NULL, 0);
-        if (k < 1) return false;
-        la = malloc((size_t)k * sizeof *la);
-        ll = malloc((size_t)k * sizeof *ll);
-        CHECK(la != NULL && ll != NULL, "animation: OOM splitting a linear() easing function");
-        if (fn_args(in, inl, la, ll, k) != k)
-            DFAIL("linear()'s arguments split differently from how they were counted over the same bytes");
-        for (i = 0; ok && i < k; i++) {
-            const char *pw[4];
-            size_t pl[4];
-            char *item = an_strndup(la[i], ll[i]);
-            int m = css_shorthand_components(item, pw, pl, 3), j, nums = 0, pcts = 0;
-
-            for (j = 0; j < m; j++) {
-                if (span_percentage(pw[j], pl[j])) pcts++;
-                else if (span_number(pw[j], pl[j], &x)) nums++;
-                else nums = 2;
-            }
-            free(item);
-            if (m < 1 || nums != 1 || pcts > 2) ok = false;
-        }
-        free(la);
-        free(ll);
-        return ok;
-    }
-    return false;
-}
-
 /* css-values-4 §4.2 "Author-defined Identifiers: the <custom-ident> type", which CSS Animations §4.1 narrows
    further by excluding `none`: an identifier that is not a CSS-wide keyword and not `default`. */
 static bool span_custom_ident(const char *w, size_t n)
@@ -216,46 +93,39 @@ static bool span_name(const char *w, size_t n)
     return span_is(w, n, "none") || span_custom_ident(w, n) || css_shorthand_string(w, n);
 }
 
-/* Does one component match the longhand's single-item grammar? */
-static bool span_item(int idx, const char *w, size_t n)
+static bool span_number(const char *w, size_t n, double *v) { return css_shorthand_number(w, n, v); }
+
+/* One component as an item of longhand `idx`, serialized: a keyword in lowercase, a `<keyframes-name>` and an
+   iteration count as written, a `<time>` and an `<easing-function>` as their components serialize them. OWNED;
+   NULL where the longhand's item grammar refuses the component. */
+static char *an_item(int idx, const char *w, size_t n)
 {
     double v;
+    char *s;
+    size_t i;
 
     switch (idx) {
-    case AN_DURATION: return span_time(w, n, &v) && v >= 0;   /* `<time [0s,∞]>` */
-    case AN_TIMING:   return span_easing(w, n);
-    case AN_DELAY:    return span_time(w, n, &v);
-    case AN_COUNT:    return span_is(w, n, "infinite") || (span_number(w, n, &v) && v >= 0);
-    case AN_DIRECTION: return span_keyword(w, n, KW_DIRECTION) >= 0;
-    case AN_FILL:     return span_keyword(w, n, KW_FILL) >= 0;
-    case AN_PLAY:     return span_keyword(w, n, KW_PLAY) >= 0;
-    case AN_NAME:     return span_name(w, n);
-    default:          DFAIL("a CSS Animations item was asked of a longhand outside the eight");
-                      return false;
+    case AN_DURATION: return css_time_value_specified(w, n, true);   /* `<time [0s,∞]>` */
+    case AN_TIMING:   return css_easing_function_specified(w, n);
+    case AN_DELAY:    return css_time_value_specified(w, n, false);
+    case AN_COUNT:
+        if (span_is(w, n, "infinite")) return an_strndup("infinite", 8);
+        return span_number(w, n, &v) && v >= 0 ? an_strndup(w, n) : NULL;
+    case AN_DIRECTION:
+    case AN_FILL:
+    case AN_PLAY:
+        if (span_keyword(w, n, idx == AN_DIRECTION ? KW_DIRECTION : idx == AN_FILL ? KW_FILL : KW_PLAY) < 0)
+            return NULL;
+        s = an_strndup(w, n);
+        for (i = 0; i < n; i++) s[i] = (char)tolower((unsigned char)s[i]);
+        return s;
+    case AN_NAME:
+        if (span_is(w, n, "none")) return an_strndup("none", 4);
+        return span_name(w, n) ? an_strndup(w, n) : NULL;
+    default:
+        DFAIL("a CSS Animations item was asked of a longhand outside the eight");
+        return NULL;
     }
-}
-
-/* An item as this component serializes it: a keyword and a time's unit in lowercase, a `<keyframes-name>`,
-   a number and an easing function's arguments as written. OWNED. */
-static char *item_text(int idx, const char *w, size_t n)
-{
-    char *s = an_strndup(w, n);
-    size_t i, lower = 0, from = 0;
-
-    if (idx == AN_DURATION || idx == AN_DELAY) {
-        for (from = n; from > 0 && isalpha((unsigned char)s[from - 1]); from--) {}
-        lower = n;
-    } else if (idx == AN_NAME || idx == AN_COUNT) {
-        if (span_is(w, n, "none") || span_is(w, n, "infinite")) lower = n;
-    } else if (idx == AN_TIMING) {
-        const char *paren = memchr(w, '(', n);
-
-        lower = paren ? (size_t)(paren - w) : n;
-    } else {
-        lower = n;
-    }
-    for (i = from; i < lower; i++) s[i] = (char)tolower((unsigned char)s[i]);
-    return s;
 }
 
 /* The next top-level comma-separated group of `text`. */
@@ -308,9 +178,7 @@ static bool single_animation(const char *g, size_t gl, char **slot)
         for (t = 0; t < CSS_ANIMATION_SHORTHAND_N && !placed; t++) {
             int idx = ORDER[t];
 
-            if (slot[idx] || !span_item(idx, w[i], wl[i])) continue;
-            slot[idx] = item_text(idx, w[i], wl[i]);
-            placed = true;
+            if (slot[idx] == NULL && (slot[idx] = an_item(idx, w[i], wl[i])) != NULL) placed = true;
         }
         ok = placed;
     }
@@ -453,8 +321,8 @@ char *css_animation_shorthand_longhand_value(const char *longhand, const char *v
         char *copy = an_strndup(g, gl), *t;
         int n = css_shorthand_components(copy, w, wl, 1);
 
-        if (n != 1 || !span_item(idx, w[0], wl[0])) { free(copy); free(b.s); return NULL; }
-        t = item_text(idx, w[0], wl[0]);
+        t = n == 1 ? an_item(idx, w[0], wl[0]) : NULL;
+        if (t == NULL) { free(copy); free(b.s); return NULL; }
         if (b.n) buf_add(&b, ", ");
         buf_add(&b, t);
         free(t);
@@ -470,12 +338,7 @@ const char *css_animation_shorthand_initial(const char *longhand)
     return idx < 0 ? NULL : AN_INITIAL[idx];
 }
 
-bool css_animation_time_ms(const char *item, double *ms)
-{
-    return span_time(item, strlen(item), ms);
-}
-
-char *css_animation_shorthand_computed(const char *longhand, char *specified)
+char *css_animation_shorthand_computed(const CssMathResolver *res, const char *longhand, char *specified)
 {
     int idx = an_index(longhand);
     char **items;
@@ -484,23 +347,18 @@ char *css_animation_shorthand_computed(const char *longhand, char *specified)
 
     DCHECK(idx >= 0, "a CSS Animations computed value was asked for a name that is not one of the eight");
     DCHECK(specified != NULL, "a CSS Animations longhand reached its computed value with no specified value");
-    if (idx != AN_DURATION && idx != AN_DELAY) return specified;
-    /* "list, each item a duration": the time, in its canonical unit. */
+    if (idx != AN_DURATION && idx != AN_DELAY && idx != AN_TIMING) return specified;
     n = list_items(specified, &items);
-    DCHECK(n > 0, "a specified `<time>` list held no item — §4's grammar admits no empty list");
+    DCHECK(n > 0, "a specified animation list held no item — §4's grammar admits no empty list");
     buf_add(&b, "");
     for (i = 0; i < n; i++) {
-        double ms = 0;
-        char *num;
+        /* The durations and delays "list, each item a duration", in seconds; the easing functions computed. */
+        char *t = idx == AN_TIMING ? css_easing_function_computed(res, items[i])
+                : css_length_serialize_number(css_time_value_computed_s(res, items[i], idx == AN_DURATION), "s");
 
-        bool parsed = css_animation_time_ms(items[i], &ms);
-
-        DCHECK(parsed, "a specified `<time>` item did not parse as one — this component validated it when the "
-                       "declaration was taken");
-        num = css_length_serialize_number(ms / 1000.0, "s");
         if (i) buf_add(&b, ", ");
-        buf_add(&b, num);
-        free(num);
+        buf_add(&b, t);
+        free(t);
         free(items[i]);
     }
     free(items);

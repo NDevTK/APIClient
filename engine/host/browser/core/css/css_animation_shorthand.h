@@ -3,15 +3,14 @@
  *
  * The eight form a coordinating list property group with `animation-name` as its base (§4), so every value is a
  * comma-separated list and the shorthand's Nth `<single-animation>` gives every longhand its Nth item. None of
- * the eight is in lexbor's property registry, so this component is their only grammar.
- *
- * Named residual: a `<time>` or `<number>` written as a math function (`calc(1s * 2)`) is not admitted, so such
- * a declaration is dropped as invalid. The next diff parses it through core/css/css_math.h's calculation trees.
- * Its absence shows as a computed `animation-duration` reading `0s` where the page wrote a calc(). */
+ * the eight is in lexbor's property registry, so this component is their only grammar; the `<time>` items are
+ * core/css/css_time_value.h's and the `<easing-function>` items core/css/css_easing_function.h's. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_ANIMATION_SHORTHAND_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_ANIMATION_SHORTHAND_H
 
 #include <stdbool.h>
+
+#include "core/css/css_math.h"
 
 /* The longhands, in `<single-animation>`'s own order (§4.9), which is the order the shorthand serializes its
    terms in: duration, timing function, delay, iteration count, direction, fill mode, play state, name. */
@@ -31,12 +30,9 @@ bool css_animation_shorthand_validates_longhand(const char *longhand);
 char *css_animation_shorthand_longhand_value(const char *longhand, const char *value);
 /* A longhand's `Initial:` line; NULL for a name that is not one of the eight. Static. */
 const char *css_animation_shorthand_initial(const char *longhand);
-/* A longhand's computed value from its specified value (consumed): `animation-duration` and `animation-delay`
-   are "list, each item a duration", serialized in seconds; the other six are their specified lists. OWNED. */
-char *css_animation_shorthand_computed(const char *longhand, char *specified);
-
-/* One item of a computed `<time>` list, in milliseconds. False for a malformed item, which a computed value of
-   this component never holds. */
-bool css_animation_time_ms(const char *item, double *ms);
+/* A longhand's computed value from its specified value (consumed), math functions resolved through `res`:
+   `animation-duration` and `animation-delay` are "list, each item a duration", serialized in seconds, and
+   `animation-timing-function` its easing functions computed; the other five are their specified lists. OWNED. */
+char *css_animation_shorthand_computed(const CssMathResolver *res, const char *longhand, char *specified);
 
 #endif

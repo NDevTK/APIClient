@@ -17,6 +17,7 @@
 #include "core/css/css_color_scheme.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_animation_shorthand.h"
+#include "core/css/css_transition_shorthand.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_paint.h"
@@ -3930,8 +3931,9 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         free(spec);
         return css_cv_strdup("view-box");
     }
-    /* CSS Animations 1 §4.1-§4.8: each a list, `animation-duration` and `animation-delay` "each item a duration"
-       and the other six their specified items; core/css/css_animation_shorthand.h derives all eight. */
+    /* CSS Animations 1 §4.1-§4.8: each a list, `animation-duration` and `animation-delay` "each item a duration",
+       the easing functions computed and the other five their specified items; core/css/css_animation_shorthand.h
+       derives all eight, a math function resolving against the element's own font for its em leaves. */
     case CSS_PROPERTY_ANIMATION_NAME:
     case CSS_PROPERTY_ANIMATION_DURATION:
     case CSS_PROPERTY_ANIMATION_TIMING_FUNCTION:
@@ -3940,7 +3942,29 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_ANIMATION_PLAY_STATE:
     case CSS_PROPERTY_ANIMATION_DELAY:
     case CSS_PROPERTY_ANIMATION_FILL_MODE:
-        return css_animation_shorthand_computed(name, spec);
+    {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        CssLengthMathLeaves leaves = { css_cv_realm(el), &font };
+        CssMathResolver res = { css_length_math_leaf, &leaves, leaves.realm };
+
+        return css_animation_shorthand_computed(&res, name, spec);
+    }
+    /* CSS Transitions §2.1-§2.4 and Level 2 §2.5: lists, the durations and delays "each item a duration", the
+       easing functions computed; core/css/css_transition_shorthand.h derives all five. A math function resolves
+       against the element's own font for its em leaves. */
+    case CSS_PROPERTY_TRANSITION_PROPERTY:
+    case CSS_PROPERTY_TRANSITION_DURATION:
+    case CSS_PROPERTY_TRANSITION_TIMING_FUNCTION:
+    case CSS_PROPERTY_TRANSITION_DELAY:
+    case CSS_PROPERTY_TRANSITION_BEHAVIOR: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        CssLengthMathLeaves leaves = { css_cv_realm(el), &font };
+        CssMathResolver res = { css_length_math_leaf, &leaves, leaves.realm };
+
+        return css_transition_shorthand_computed(&res, name, spec);
+    }
     case CSS_PROPERTY_FONT_FAMILY:
         return computed_font_family(el, spec);
     case CSS_PROPERTY_CONTENT:
@@ -4589,7 +4613,10 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
            build resolves no value for, and therefore for every shorthand one of whose longhands it does not. */
         if (*values[i] == '\0') all = false;
     }
-    if (all) value = css_shorthand_serialize_value(name, (const char *const *)values);
+    /* CSS Transitions' `transition` writes its computed items by Chrome 155's own rule, not the specified one
+       (core/css/css_transition_shorthand.h). */
+    if (all && strcmp(name, "transition") == 0) value = css_transition_shorthand_resolved((const char *const *)values);
+    else if (all) value = css_shorthand_serialize_value(name, (const char *const *)values);
     for (i = 0; i < converted; i++) JS_FreeCString(ctx, values[i]);
     for (i = 0; i < held; i++) JS_FreeValue(ctx, parts[i]);
     out = value ? JS_NewString(ctx, value) : JS_NewStringLen(ctx, "", 0);

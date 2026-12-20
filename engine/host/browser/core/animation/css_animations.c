@@ -16,6 +16,7 @@
 #include "core/css/css_author_sheets.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"
+#include "core/css/css_time_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/idl_args.h"
@@ -128,9 +129,9 @@ static JSValue ca_effect(JSContext *ctx, JSValueConst target, const CaList *list
     bool parsed;
 
     CHECK(!JS_IsException(fx), "a CSS animation's effect timing could not be allocated");
-    parsed = css_animation_time_ms(ca_item(&lists[0], i), &duration);
+    parsed = css_time_value_ms(ca_item(&lists[0], i), &duration);
     DCHECK(parsed, "a computed `animation-duration` item is not a time — its computed value is one by definition");
-    parsed = css_animation_time_ms(ca_item(&lists[2], i), &delay);
+    parsed = css_time_value_ms(ca_item(&lists[2], i), &delay);
     DCHECK(parsed, "a computed `animation-delay` item is not a time — its computed value is one by definition");
     iterations = strcmp(count, "infinite") == 0 ? INFINITY : strtod(count, NULL);
     JS_SetPropertyStr(ctx, fx, "duration", JS_NewFloat64(ctx, duration));

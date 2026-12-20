@@ -975,6 +975,10 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    /* css-backgrounds-3's property grammars and computed values (box-shadow-valid, -invalid and
                       -computed among them), and css-text-decor-4 §4's text-shadow parsing and its reftests. */
                    "css/css-backgrounds/parsing", "css/css-text-decor/text-shadow",
+                   /* CSS Transitions 1 and 2 (the five longhands' parsing, and the starting, reversing, canceling
+                      and completing of transitions, their events and CSSTransition) and CSS Easing 2 (the
+                      `<easing-function>` grammar, serializations and output every timing longhand reads). */
+                   "css/css-transitions", "css/css-easing",
                    /* CSS View Transitions 2 §8.3's `@view-transition` rule. `at-rule-cssom.html` and
                       `with-types/at-rule-with-types-parsing.html` are CSSViewTransitionRule's oracle; the rest
                       of the directory asserts cross-document view transitions, which are unbuilt, and is

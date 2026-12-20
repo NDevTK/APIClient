@@ -142,12 +142,13 @@ const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* CSSOM §2's supported CSS properties as css_style_declaration.c's property id space builds them: lexbor's
    registry (idl_installed.mjs reads the same rows the C indexes) followed by the engine's own, which
-   cssd_own_init collects from four tables. Each table is read out of the source that declares it, so a row
+   cssd_own_init collects from five tables. Each table is read out of the source that declares it, so a row
    added there is seen here; a table this reader cannot find stops the run. */
 const OWN_CSS_TABLES = [
   { file: 'css/css_style_declaration.c', decl: 'CSSD_INITIAL_UNREGISTERED[]', rows: 'first' },
   { file: 'css/css_background_shorthand.c', decl: 'CSS_BACKGROUND_SHORTHAND_LONGHANDS[', rows: 'all' },
   { file: 'css/css_animation_shorthand.c', decl: 'CSS_ANIMATION_SHORTHAND_LONGHANDS[', rows: 'all' },
+  { file: 'css/css_transition_shorthand.c', decl: 'CSS_TRANSITION_SHORTHAND_LONGHANDS[', rows: 'all' },
   { file: 'css/css_shorthand.c', decl: 'SHORTHANDS[]', rows: 'first' },
 ];
 function engineCssProperties(host) {

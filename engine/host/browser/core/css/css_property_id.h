@@ -195,6 +195,11 @@ typedef enum {
     X(ANIMATION_PLAY_STATE,      "animation-play-state",      LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DELAY,           "animation-delay",           LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_FILL_MODE,       "animation-fill-mode",       LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(TRANSITION_PROPERTY,        "transition-property",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(TRANSITION_DURATION,        "transition-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(TRANSITION_TIMING_FUNCTION, "transition-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(TRANSITION_DELAY,           "transition-delay",           LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(TRANSITION_BEHAVIOR,        "transition-behavior",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(FLEX_GROW,           "flex-grow",           LXB_CSS_PROPERTY_FLEX_GROW,      TEXT, NON_NEGATIVE, UNTYPED)   \
     X(FLEX_SHRINK,         "flex-shrink",         LXB_CSS_PROPERTY_FLEX_SHRINK,    TEXT, NON_NEGATIVE, UNTYPED)   \
     X(ORDER,               "order",               LXB_CSS_PROPERTY_ORDER,          TEXT, ALL, UNTYPED)            \
