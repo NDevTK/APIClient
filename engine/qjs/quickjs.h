@@ -2560,6 +2560,9 @@ JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
    rest is the scheduler's, so the next entry continues this step: its dispatch is not counted again, and the
    yielding step asserts it retired nothing past its own dispatch. */
 JS_EXTERN void JS_FlowStepReask(void);
+/* Has the running step machine's step been marked rested — the scheduler took a rest inside it, offered by the
+   step or taken by a call-root flow the step started (JS_CallAsFlow)? Such a step yields at its next point. */
+JS_EXTERN int JS_FlowStepRested(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */
 JS_EXTERN uint64_t JS_FlowTakeRetiredWork(void);

@@ -92611,8 +92611,22 @@ static int js_settle_as_flow(JSContext *ctx, JSValueConst func, JSValueConst val
     rf->hook_promise = JS_UNDEFINED;   /* no .then invocation here, so no BEFORE/AFTER bracket to close */
     rf->phase = 1;   /* there is no handler phase: the settle is the entire flow */
     rf->take_result = 0;   /* a resolving function's own result is not an answer anybody asked for */
+    uint64_t rests_at = g_flow_preempt_yes;
+    int r;
+
     if (reaction_call_flow_init(ctx, &rf->fs, JS_UNDEFINED, func, 1, vc(&value)) < 0) { reaction_flow_free(ctx, rf); return -1; }
-    return JS_IsException(reaction_flow_step(ctx, rf)) ? -1 : 0;
+    r = JS_IsException(reaction_flow_step(ctx, rf)) ? -1 : 0;
+    /* Called inside a running step machine's step (a host settle a built-in's algorithm makes), a rest the
+       call-root flow took — it parked into the pump — is the step's: the step is marked rested and yields at its
+       next point (JS_FlowStepRested), and its next entry continues the same dispatch uncounted. */
+    if (g_flow_preempt_yes != rests_at && g_step_running != NULL)
+        g_step_running->rested = 1;
+    return r;
+}
+
+int JS_FlowStepRested(void)
+{
+    return g_step_running != NULL && g_step_running->rested;
 }
 
 /* THE HOST-FACING FORM. A reply the trusted host owes a page is delivered by CALLING something — a promise's

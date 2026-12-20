@@ -65,7 +65,7 @@ static bool walk_style_ask(lxb_dom_node_t *el)
 int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 {
     LayoutJobDrive d;
-    bool ready;
+    bool ready, rested = false;
     int rc;
 
     rc = layout_job_fork(ctx, hdr, w->job);
@@ -82,7 +82,10 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         css_animations_update(lxb_dom_interface_element(w->cursor));
         g_elements++;
         w->cursor = w->subtree ? named_walk_successor(w->cursor, w->root) : NULL;
-        if (layout_job_drive_spent(&d)) break;
+        /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
+           it took is this step's, which yields here. */
+        rested = JS_FlowStepRested();
+        if (rested || layout_job_drive_spent(&d)) break;
     }
     layout_job_drive_end(&d);
     layout_job_leave(w->job);
@@ -91,6 +94,7 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         rc = layout_job_fork(ctx, hdr, w->job);
         return rc ? rc : JS_STEP_YIELD;
     }
+    if (rested) return JS_STEP_YIELD;
     if (w->cursor == NULL) return 0;
     layout_job_rested(w->job);
     g_rests++;
