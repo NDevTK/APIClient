@@ -1,5 +1,6 @@
 //! Chromium net/http at 155.0.8059.84: HTTP/1.1 over a stream, ported one component per file.
 
+pub mod alternative_service;
 pub mod http_basic_state;
 pub mod http_basic_stream;
 pub mod http_chunked_decoder;
@@ -14,6 +15,8 @@ pub mod http_stream_parser;
 pub mod http_util;
 pub mod http_version;
 
+#[cfg(test)]
+mod alternative_service_unittest;
 #[cfg(test)]
 mod http_basic_stream_unittest;
 #[cfg(test)]

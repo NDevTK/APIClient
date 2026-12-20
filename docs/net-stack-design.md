@@ -105,9 +105,29 @@ The zone's state:
   against that connection (§4 step 7). No flow reads the cache: §4 step 7 says why it is live-network state.
 - **The HTTP/2 and QUIC session pools.** The zone holds the key → connection index and names the
   connection a Send may reuse, so a pool hit is a zone decision recorded with the flow.
-- **Alt-Svc and broken-alternative state** (HttpServerProperties), **HSTS** (TransportSecurityState with
-  the preload list), **static key pins**, and **HTTPS RR results.** These are read where the zone decides
-  the send.
+- **Alt-Svc, broken-alternative and HTTP/1.1-required state** (HttpServerProperties,
+  http/http_server_properties.rs, with AlternativeService and BrokenAlternativeServices).
+  - Where: the zone holds it in ZoneFetch (host/src/fetch.rs) beside the cookie store, the HTTP cache and the
+    CORS-preflight cache, and reads it where it decides a send's route: an alternative service to try, or
+    HTTP/1.1 alone after HTTP_1_1_REQUIRED.
+  - Why a flow's input. Unlike a TLS session, what it decides is observable to the page: the protocol a reply
+    came over (Resource Timing's nextHopProtocol) and a retry over HTTP/1.1. So the observed world's writes go to
+    the zone's copy, and a forced world's writes are kept in that world's delta and read only by that world's
+    later sends, as the cookie store's forced writes are planned to be (fetch.rs's document_view_pairs). A
+    re-execution never reads it: each send is answered from its record, which states the protocol it used. A
+    world's properties are a function of its recorded replies and its clock, so its recipe re-derives them.
+  - Writers. A session's ALTSVC frame and HTTP_1_1_REQUIRED, and a reply's Alt-Svc field, are learnt in the
+    network process. A session writes through HttpServerPropertiesWriter, a trait: the network process's
+    implementation returns each write in the Reply of the send that learnt it, and the session's tests pass
+    HttpServerProperties itself, whose state they read as Chrome's do.
+  - Not here. ALPS ACCEPT_CH is the session's own state in Chrome (SpdySession's
+    accept_ch_entries_received_via_alps_), so it stays with the session. CanPool reads TransportSecurityState,
+    the certificate's status and client certificates, not these properties, and lands with
+    TransportSecurityState; an ALTSVC frame on stream 0 waits on it, since CanPool gates that frame's origin.
+  - Persistence across sessions (HttpServerPropertiesManager's Network Persistent State file) lands with the
+    profile's stores.
+- **HSTS** (TransportSecurityState with the preload list), **static key pins**, and **HTTPS RR results.**
+  These are read where the zone decides the send.
 - **The verification time, the CRLSet version and the certificate verifier's cache**
   (docs/net-stack-verify-design.md §4).
 

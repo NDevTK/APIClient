@@ -107,19 +107,41 @@ impl SslContextConfig {
     }
 }
 
-/// An ALPN protocol (net/socket/next_proto.h NextProto), by its RFC 7301 identification sequence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An ALPN protocol (net/socket/next_proto.h NextProto), by its RFC 7301 identification sequence. Chrome's
+/// kProtoUnknown is None; the variants are in Chrome's order, which AlternativeService's ordering compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NextProto {
-    Http2,
     Http11,
+    Http2,
+    Quic,
 }
 
 impl NextProto {
+    /// NextProtoToString, which SSLClientSocketImpl also serializes ALPN with.
     pub fn wire(self) -> &'static [u8] {
         match self {
-            NextProto::Http2 => b"h2",
             NextProto::Http11 => b"http/1.1",
+            NextProto::Http2 => b"h2",
+            NextProto::Quic => b"quic",
         }
+    }
+}
+
+/// NextProtoFromString: "quic" and "hq" name QUIC; None is kProtoUnknown.
+pub fn next_proto_from_string(proto_string: &[u8]) -> Option<NextProto> {
+    match proto_string {
+        b"http/1.1" => Some(NextProto::Http11),
+        b"h2" => Some(NextProto::Http2),
+        b"quic" | b"hq" => Some(NextProto::Quic),
+        _ => None,
+    }
+}
+
+/// NextProtoToString over Chrome's NextProto, kProtoUnknown included.
+pub fn next_proto_to_string(next_proto: Option<NextProto>) -> &'static str {
+    match next_proto {
+        Some(p) => std::str::from_utf8(p.wire()).expect("an ALPN name is ASCII"),
+        None => "unknown",
     }
 }
 

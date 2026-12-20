@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod frames;
+pub mod http;
 pub mod quic_clock;
 pub mod quic_coalesced_packet;
 pub mod quic_connection_id;
