@@ -157,7 +157,7 @@ fn read_channel(
         let message = ToProcess::decode(&payload)
             .unwrap_or_else(|e| panic!("the zone sent a malformed message: {}", e.0));
         if let ToProcess::Connected { id, socket } = message {
-            let socket = socket.map(|(bytes, tls)| (inbox.borrow_mut().take(&bytes), tls));
+            let socket = socket.map(|handed| handed.map(|bytes| inbox.borrow_mut().take(&bytes)));
             to_broker
                 .send((id, socket))
                 .expect("the stack's thread takes connections until the channel ends");
@@ -334,6 +334,18 @@ impl Serve<'_> {
                 }
                 Ok(Some(ToProcess::Connected { .. })) => {
                     unreachable!("the reader hands Connected answers to the broker")
+                }
+                Ok(Some(ToProcess::RestartWithAuth {
+                    id,
+                    proxy_authorization,
+                })) => {
+                    self.pool
+                        .restart_with_auth(id, proxy_authorization.as_deref());
+                    continue;
+                }
+                Ok(Some(ToProcess::ProxyAuthFailed { id, error })) => {
+                    self.pool.proxy_auth_failed(id, error);
+                    continue;
                 }
                 Ok(Some(ToProcess::Configure { .. })) => {
                     panic!("the zone sends Configure once, first")

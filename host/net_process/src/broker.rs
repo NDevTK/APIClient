@@ -11,12 +11,12 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::{Arc, mpsc};
 
-use apiclient_net::protocol::{FromProcess, Tls};
+use apiclient_net::protocol::{FromProcess, Handed};
 use apiclient_sandbox::Channel;
 
-/// A Connected answer as the channel's reader hands it over: the send it answers, and the socket, which the
-/// receiver owns, with what its TLS carries, or the zone's reason for none.
-pub type Connected = (u64, Result<(TcpStream, Tls), String>);
+/// A Connected answer as the channel's reader hands it over: the send it answers, and the connection, whose socket
+/// the receiver owns, or the zone's reason for none.
+pub type Connected = (u64, Result<Handed<TcpStream>, String>);
 
 pub struct Broker {
     chan: Arc<Channel>,

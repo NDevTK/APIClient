@@ -1,14 +1,13 @@
-//! The network process protocol, version 13: a message crosses a pipe as one or more frames, each a u32
-//! little-endian payload length and the payload, which is a byte saying whether another piece of the message
-//! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
-//! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. The zone's
-//! first message is one Configure. Every Send is answered by exactly one Reply or Error carrying its id; sends
-//! are answered as their transfers end, in any order, so several are out at once. While a send is out the
-//! process may ask a Connect for it, each answered by one Connected, which hands it a socket the zone connected
-//! (apiclient_sandbox::socket), and it states once, before the answer, when every byte of the send's request is
-//! written (Written). A Send states its body's kind, none or a known length, and the bytes follow in its
-//! UploadChunk messages, in order and each in one frame; the last is marked, and a body of no bytes is one
-//! empty last chunk.
+//! The network process protocol, version 14: a message crosses a pipe as frames, each a u32 little-endian payload
+//! length and the payload: a byte saying whether another piece of the message follows (1) or not (0), and the
+//! piece. A message is the magic `ACNP`, the version as a u16, a kind byte and the kind's fields; an integer is
+//! little-endian, a byte string its u64 length and its bytes. The zone's first message is one Configure. Every
+//! Send is answered by one Reply or Error carrying its id, as its transfer ends, so several are out at once.
+//! While a send is out the process may ask a Connect for it, each answered by one Connected handing it a socket
+//! the zone connected (apiclient_sandbox::socket), and states once, before the answer, when its whole request is
+//! written (Written). A Send's body, if any, follows in UploadChunk messages, each in one frame, the last marked.
+//! A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone
+//! answers once: RestartWithAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP authentication).
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -21,7 +20,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 13;
+pub const VERSION: u16 = 14;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -100,12 +99,42 @@ pub enum ToProcess {
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
-    /// The answer to the Connect for send `id`: the bytes of the connected socket's hand-off, whose socket
-    /// arrives beside them, with what its TLS carries, or why the zone made no connection.
+    /// The answer to the Connect for send `id`: the connection the zone made, its hand-off's bytes beside the
+    /// socket, or why the zone made no connection.
     Connected {
         id: u64,
-        socket: Result<(Vec<u8>, Tls), String>,
+        socket: Result<Handed<Vec<u8>>, String>,
     },
+    /// The zone's answer to send `id`'s ProxyAuthChallenge: CONNECT again on the kept connection, carrying
+    /// `proxy_authorization` (HttpProxyConnectJob's RestartWithAuthCredentials).
+    RestartWithAuth {
+        id: u64,
+        proxy_authorization: Option<Vec<u8>>,
+    },
+    /// The zone's answer to send `id`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
+    /// the challenge's result.
+    ProxyAuthFailed { id: u64, error: i32 },
+}
+
+/// A connection the zone made for a send: `socket` (on the protocol, the hand-off's bytes), what its TLS carries,
+/// and for a tunnel through an HTTP proxy the `Proxy-Authorization` value its first CONNECT carries, which the
+/// zone computed for that one CONNECT (HttpProxyClientSocket's DoGenerateAuthToken, the zone's half).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed<S> {
+    pub socket: S,
+    pub tls: Tls,
+    pub proxy_authorization: Option<Vec<u8>>,
+}
+
+impl<S> Handed<S> {
+    /// The same connection, its socket mapped by `f`.
+    pub fn map<T>(self, f: impl FnOnce(S) -> T) -> Handed<T> {
+        Handed {
+            socket: f(self.socket),
+            tls: self.tls,
+            proxy_authorization: self.proxy_authorization,
+        }
+    }
 }
 
 /// What a handed connection carries for its TLS (docs/net-stack-design.md §3). While a TLS connection lives the
@@ -153,12 +182,21 @@ pub enum FromProcess {
     Released {
         connection: u64,
     },
+    /// Send `id`'s CONNECT met a 407: `head` is the response's head after SanitizeProxyAuth, in
+    /// HttpResponseHeaders' raw form (the status line and each field line, each ended by a NUL, then a NUL). The
+    /// tunnel's connection is kept until the zone answers RestartWithAuth or ProxyAuthFailed, once.
+    ProxyAuthChallenge {
+        id: u64,
+        head: Vec<u8>,
+    },
 }
 
 const SEND: u8 = 1;
 const CONNECTED: u8 = 2;
 const UPLOAD_CHUNK: u8 = 3;
 const CONFIGURE: u8 = 4;
+const RESTART_WITH_AUTH: u8 = 5;
+const PROXY_AUTH_FAILED: u8 = 6;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -169,6 +207,7 @@ const CONNECT: u8 = 0x83;
 const WRITTEN: u8 = 0x84;
 const SESSIONS: u8 = 0x85;
 const RELEASED: u8 = 0x86;
+const PROXY_AUTH_CHALLENGE: u8 = 0x87;
 
 /// A Connected's TLS kinds.
 const CLEARTEXT: u8 = 0;
@@ -196,6 +235,15 @@ impl Writer {
     fn bytes(&mut self, v: &[u8]) {
         self.u64(v.len() as u64);
         self.0.extend_from_slice(v);
+    }
+    fn optional_bytes(&mut self, v: Option<&[u8]>) {
+        match v {
+            Some(b) => {
+                self.u8(1);
+                self.bytes(b);
+            }
+            None => self.u8(0),
+        }
     }
     fn headers(&mut self, hs: &[Header]) {
         self.u64(hs.len() as u64);
@@ -438,6 +486,13 @@ impl<'a> Reader<'a> {
         let n = usize::try_from(n).map_err(|_| Malformed(format!("a byte string of {n} bytes")))?;
         Ok(self.take(n)?.to_vec())
     }
+    fn optional_bytes(&mut self, what: &str) -> Result<Option<Vec<u8>>, Malformed> {
+        match self.u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(self.bytes()?)),
+            b => Err(Malformed(format!("{what} flag of {b}"))),
+        }
+    }
     fn string(&mut self) -> Result<String, Malformed> {
         String::from_utf8(self.bytes()?)
             .map_err(|_| Malformed("a string field is not UTF-8".to_owned()))
@@ -535,10 +590,10 @@ impl ToProcess {
                 let mut w = Writer::new(CONNECTED);
                 w.u64(*id);
                 match socket {
-                    Ok((b, tls)) => {
+                    Ok(handed) => {
                         w.u8(1);
-                        w.bytes(b);
-                        match tls {
+                        w.bytes(&handed.socket);
+                        match &handed.tls {
                             Tls::Cleartext => w.u8(CLEARTEXT),
                             Tls::Offer {
                                 connection,
@@ -546,21 +601,31 @@ impl ToProcess {
                             } => {
                                 w.u8(OFFER);
                                 w.u64(*connection);
-                                match session {
-                                    Some(s) => {
-                                        w.u8(1);
-                                        w.bytes(s);
-                                    }
-                                    None => w.u8(0),
-                                }
+                                w.optional_bytes(session.as_deref());
                             }
                         }
+                        w.optional_bytes(handed.proxy_authorization.as_deref());
                     }
                     Err(why) => {
                         w.u8(0);
                         w.bytes(why.as_bytes());
                     }
                 }
+                w.frame()
+            }
+            ToProcess::RestartWithAuth {
+                id,
+                proxy_authorization,
+            } => {
+                let mut w = Writer::new(RESTART_WITH_AUTH);
+                w.u64(*id);
+                w.optional_bytes(proxy_authorization.as_deref());
+                w.frame()
+            }
+            ToProcess::ProxyAuthFailed { id, error } => {
+                let mut w = Writer::new(PROXY_AUTH_FAILED);
+                w.u64(*id);
+                w.0.extend_from_slice(&error.to_le_bytes());
                 w.frame()
             }
         }
@@ -640,24 +705,33 @@ impl ToProcess {
                 id: r.u64()?,
                 socket: match r.u8()? {
                     1 => {
-                        let handoff = r.bytes()?;
+                        let socket = r.bytes()?;
                         let tls = match r.u8()? {
                             CLEARTEXT => Tls::Cleartext,
                             OFFER => Tls::Offer {
                                 connection: r.u64()?,
-                                session: match r.u8()? {
-                                    0 => None,
-                                    1 => Some(r.bytes()?),
-                                    b => return Err(Malformed(format!("a session flag of {b}"))),
-                                },
+                                session: r.optional_bytes("a session")?,
                             },
                             b => return Err(Malformed(format!("a TLS kind of {b}"))),
                         };
-                        Ok((handoff, tls))
+                        let proxy_authorization = r.optional_bytes("a proxy authorization")?;
+                        Ok(Handed {
+                            socket,
+                            tls,
+                            proxy_authorization,
+                        })
                     }
                     0 => Err(r.string()?),
                     b => return Err(Malformed(format!("a connection flag of {b}"))),
                 },
+            },
+            RESTART_WITH_AUTH => ToProcess::RestartWithAuth {
+                id: r.u64()?,
+                proxy_authorization: r.optional_bytes("a proxy authorization")?,
+            },
+            PROXY_AUTH_FAILED => ToProcess::ProxyAuthFailed {
+                id: r.u64()?,
+                error: i32::from_le_bytes(r.take(4)?.try_into().expect("four bytes")),
             },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
@@ -722,6 +796,12 @@ impl FromProcess {
                 w.u64(*connection);
                 w.frame()
             }
+            FromProcess::ProxyAuthChallenge { id, head } => {
+                let mut w = Writer::new(PROXY_AUTH_CHALLENGE);
+                w.u64(*id);
+                w.bytes(head);
+                w.frame()
+            }
         }
     }
 
@@ -782,6 +862,10 @@ impl FromProcess {
             }
             RELEASED => FromProcess::Released {
                 connection: r.u64()?,
+            },
+            PROXY_AUTH_CHALLENGE => FromProcess::ProxyAuthChallenge {
+                id: r.u64()?,
+                head: r.bytes()?,
             },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };
@@ -898,28 +982,43 @@ mod tests {
             },
             ToProcess::Connected {
                 id: 7,
-                socket: Ok((vec![], Tls::Cleartext)),
+                socket: Ok(Handed {
+                    socket: vec![],
+                    tls: Tls::Cleartext,
+                    proxy_authorization: None,
+                }),
             },
             ToProcess::Connected {
                 id: 9,
-                socket: Ok((
-                    vec![1],
-                    Tls::Offer {
+                socket: Ok(Handed {
+                    socket: vec![1],
+                    tls: Tls::Offer {
                         connection: 3,
                         session: None,
                     },
-                )),
+                    proxy_authorization: Some(b"Basic Zm9vOmJhcg==".to_vec()),
+                }),
             },
             ToProcess::Connected {
                 id: 10,
-                socket: Ok((
-                    vec![2],
-                    Tls::Offer {
+                socket: Ok(Handed {
+                    socket: vec![2],
+                    tls: Tls::Offer {
                         connection: 4,
                         session: Some(b"\x30\x00".to_vec()),
                     },
-                )),
+                    proxy_authorization: None,
+                }),
             },
+            ToProcess::RestartWithAuth {
+                id: 9,
+                proxy_authorization: Some(b"Basic Zm9vOmJhcg==".to_vec()),
+            },
+            ToProcess::RestartWithAuth {
+                id: 9,
+                proxy_authorization: None,
+            },
+            ToProcess::ProxyAuthFailed { id: 9, error: -407 },
             ToProcess::Connected {
                 id: 8,
                 socket: Err("refused".into()),
@@ -954,6 +1053,11 @@ mod tests {
                 sessions: vec![],
             },
             FromProcess::Released { connection: 4 },
+            FromProcess::ProxyAuthChallenge {
+                id: 9,
+                head: b"HTTP/1.1 407 Proxy Authentication Required\0Proxy-Authenticate: Basic realm=\"r\"\0\0"
+                    .to_vec(),
+            },
         ];
         for m in from {
             assert_eq!(FromProcess::decode(payload(&m.encode())), Ok(m));
@@ -1020,20 +1124,23 @@ mod tests {
         );
         let offer = ToProcess::Connected {
             id: 1,
-            socket: Ok((
-                vec![],
-                Tls::Offer {
+            socket: Ok(Handed {
+                socket: vec![],
+                tls: Tls::Offer {
                     connection: 2,
                     session: Some(vec![]),
                 },
-            )),
+                proxy_authorization: None,
+            }),
         };
         let p = payload(&offer.encode()).to_vec();
         assert_eq!(ToProcess::decode(&p), Ok(offer));
-        // The id, the flag 1 and an empty hand-off: the TLS kind is at 7 + 8 + 1 + 8, the session flag 9 later.
+        // The id, the flag 1 and an empty hand-off: the TLS kind is at 7 + 8 + 1 + 8, the session flag 9 later,
+        // and the proxy authorization's flag after the session's empty bytes.
         let (kind, flag) = (7 + 8 + 1 + 8, 7 + 8 + 1 + 8 + 9);
-        assert_eq!((p[kind], p[flag]), (OFFER, 1));
-        for (at, value) in [(kind, 2), (flag, 2)] {
+        let authorization = flag + 1 + 8;
+        assert_eq!((p[kind], p[flag], p[authorization]), (OFFER, 1, 0));
+        for (at, value) in [(kind, 2), (flag, 2), (authorization, 2)] {
             let mut bad = p.clone();
             bad[at] = value;
             assert!(

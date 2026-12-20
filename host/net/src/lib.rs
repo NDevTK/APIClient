@@ -18,6 +18,8 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
+use apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_REQUESTED;
+use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
 
 pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
@@ -467,6 +469,10 @@ impl NetProcess {
                 self.tls_sessions.release(connection)?;
                 return Ok(None);
             }
+            FromProcess::ProxyAuthChallenge { id, head } => {
+                self.proxy_auth_challenge(id, &head)?;
+                return Ok(None);
+            }
         };
         if self.out.remove(&id).is_none() {
             return Err(format!(
@@ -481,6 +487,45 @@ impl NetProcess {
         }
         self.record_once();
         Ok(Some((id, answer)))
+    }
+
+    /// Send `id`'s CONNECT met a 407 whose sanitized head is `head`, which is input: a send that is out through an
+    /// HTTP proxy to an https URL, and a parsed 407. The zone answers it at once.
+    ///
+    /// Named residual. Not covered: the challenge's answer, every tunnel failing ERR_PROXY_AUTH_REQUESTED. Next
+    /// diff: the zone's HttpAuthController for the proxy, over the profile's HttpAuthCache, gated by the egress
+    /// policy's credential-state signal (docs/net-stack-design.md §3, HTTP authentication). Absence shows as a
+    /// send through a proxy that asks for credentials failing where Chrome prompts for them.
+    fn proxy_auth_challenge(&mut self, id: u64, head: &[u8]) -> Result<(), String> {
+        let Some(out) = self.out.get(&id) else {
+            return Err(format!(
+                "the network process stated a proxy challenge for id {id}, which is no send that is out"
+            ));
+        };
+        if !(out.url.starts_with("https:")
+            && out.proxy.as_deref().is_some_and(|p| p.starts_with("http:")))
+        {
+            return Err(format!(
+                "the network process stated a proxy challenge for send {id}, which makes no CONNECT tunnel"
+            ));
+        }
+        let code = HttpResponseHeaders::new(head).response_code();
+        if code != 407 {
+            return Err(format!(
+                "the network process stated a proxy challenge for send {id} whose head has the status {code}"
+            ));
+        }
+        self.peer
+            .as_ref()
+            .expect("a live process has its peer")
+            .send(
+                ToProcess::ProxyAuthFailed {
+                    id,
+                    error: ERR_PROXY_AUTH_REQUESTED,
+                }
+                .encode(),
+            );
+        Ok(())
     }
 
     /// Hands the process the connection made for its Connect, if it is made: called whenever the zone's pump
@@ -551,7 +596,11 @@ impl NetProcess {
             Ok((h, tls)) => {
                 let m = ToProcess::Connected {
                     id,
-                    socket: Ok((h.bytes.clone(), tls)),
+                    socket: Ok(protocol::Handed {
+                        socket: h.bytes.clone(),
+                        tls,
+                        proxy_authorization: None,
+                    }),
                 };
                 peer.send_handing(m.encode(), h);
             }

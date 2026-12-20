@@ -14,7 +14,7 @@
 //! ones of its group, where Chrome's would not.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -54,7 +54,7 @@ use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
-use apiclient_net::protocol::{FromProcess, Tls};
+use apiclient_net::protocol::{FromProcess, Handed, Tls};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
@@ -245,6 +245,9 @@ struct Request {
     /// SSLConnectJob's disable_legacy_crypto_with_fallback_: a TLS handshake that fails as a legacy server would
     /// is retried once, on a new connection.
     tls_fallback: Cell<bool>,
+    /// HttpProxyConnectJob's has_restarted_: a tunnel whose connection closed under RestartWithAuth was retried
+    /// once, on a new connection.
+    tunnel_restarted: Cell<bool>,
     /// The request took an HTTP/2 session while the zone was making its connection, which is closed on arrival
     /// (Job::OnSpdySessionAvailable's ResetAndCloseSocket).
     connect_cancelled: Cell<bool>,
@@ -275,15 +278,29 @@ enum Owner {
     /// The HTTP/2 session over the connection's TLS socket.
     Session(WeakPtr<SpdySession>),
     Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
-    /// HttpProxyConnectJob's CONNECT exchange through an HTTP proxy, for this request, under its timer.
+    /// HttpProxyConnectJob's CONNECT exchange through an HTTP proxy, for this request, under its timer, in the
+    /// round its result goes to.
     Tunnel(
         Rc<Request>,
         Rc<RefCell<HttpProxyClientSocket>>,
         Rc<OneShotTimer>,
+        TunnelRound,
     ),
+    /// A tunnel whose CONNECT met a 407, kept with no timer until the zone answers its challenge
+    /// (OnAuthChallenge's ResetTimer(TimeDelta()) while the person may be asked).
+    TunnelAuth(Rc<Request>, Rc<RefCell<HttpProxyClientSocket>>),
     /// The connection's TLS handshake, for this request, and ConnectJob's timer over it, which the entry's drop
     /// stops.
     Ssl(Rc<Request>, Rc<OneShotTimer>),
+}
+
+/// Which of HttpProxyConnectJob's states a CONNECT exchange's result reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TunnelRound {
+    /// STATE_HTTP_PROXY_CONNECT_COMPLETE: the connection's first CONNECT.
+    Connect,
+    /// STATE_RESTART_WITH_AUTH_COMPLETE: RestartWithAuth's CONNECT on the kept connection.
+    Restart,
 }
 
 struct Live {
@@ -308,6 +325,9 @@ pub struct Pool {
     outcomes: RefCell<VecDeque<Outcome>>,
     /// Why the zone made no connection for a send, for its answer.
     refusals: RefCell<HashMap<u64, String>>,
+    /// Sends whose tunnel's challenge is with the zone while its request no longer waits on it, so the zone's
+    /// answer finds nothing to restart.
+    abandoned_challenges: RefCell<HashSet<u64>>,
     clock_start: Instant,
     /// The loop's pump, which each connection's watchers register on.
     pump: Rc<MessagePumpEpoll>,
@@ -366,6 +386,7 @@ impl HttpStreamFactory for SendStreamFactory {
             cancelled: cancelled.clone(),
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
+            tunnel_restarted: Cell::new(false),
             connect_cancelled: Cell::new(false),
             negotiated_protocol: negotiated_protocol.clone(),
         }));
@@ -393,6 +414,7 @@ impl Pool {
             live: RefCell::default(),
             outcomes: RefCell::default(),
             refusals: RefCell::default(),
+            abandoned_challenges: RefCell::default(),
             clock_start: Instant::now(),
             pump,
             spdy_session_pool: SpdySessionPool::new(task_runner.clone()),
@@ -457,9 +479,9 @@ impl Pool {
         self.to_zone.borrow_mut().drain(..).collect()
     }
 
-    /// The zone's answer to the Connect for `send`: the connected socket with what its TLS carries, or why there
-    /// is none.
-    pub fn on_connected(&self, send: u64, socket: Result<(TcpStream, Tls), String>) {
+    /// The zone's answer to the Connect for `send`: the connected socket with what its TLS carries and a tunnel's
+    /// first `Proxy-Authorization`, or why there is none.
+    pub fn on_connected(&self, send: u64, socket: Result<Handed<TcpStream>, String>) {
         let request = self
             .asked
             .borrow_mut()
@@ -473,7 +495,11 @@ impl Pool {
         if request.connect_cancelled.get() {
             // The request took an HTTP/2 session meanwhile: the connection closes as it arrives, and a TLS one's
             // record states its end to the zone.
-            if let Ok((_, Tls::Offer { connection, .. })) = socket {
+            if let Ok(Handed {
+                tls: Tls::Offer { connection, .. },
+                ..
+            }) = socket
+            {
                 self.to_zone
                     .borrow_mut()
                     .push_back(FromProcess::Released { connection });
@@ -486,14 +512,28 @@ impl Pool {
                 pool.on_ready(t, write, read);
             }
         });
+        let proxy = &request.group.proxy_chain;
+        let tunnels = !proxy.is_direct()
+            && proxy.is_get_to_proxy_allowed()
+            && request.group.destination.0 == "https";
+        let proxy_authorization = match &socket {
+            Ok(handed) => handed.proxy_authorization.clone(),
+            Err(_) => None,
+        };
+        assert!(
+            tunnels || proxy_authorization.is_none(),
+            "the zone computed a Proxy-Authorization for send {send}'s connection, which carries no CONNECT"
+        );
         let (socket, record) = match socket {
-            Ok((
-                stream,
-                Tls::Offer {
-                    connection,
-                    session,
-                },
-            )) => {
+            Ok(Handed {
+                socket: stream,
+                tls:
+                    Tls::Offer {
+                        connection,
+                        session,
+                    },
+                ..
+            }) => {
                 // The zone's bytes, which this codebase computed: a session that does not decode is a broken
                 // contract.
                 let offered = session.map(|b| {
@@ -507,7 +547,11 @@ impl Pool {
                 });
                 (Ok(stream), Some(record))
             }
-            Ok((stream, Tls::Cleartext)) => (Ok(stream), None),
+            Ok(Handed {
+                socket: stream,
+                tls: Tls::Cleartext,
+                ..
+            }) => (Ok(stream), None),
             Err(why) => (Err(why), None),
         };
         if socket.is_ok() {
@@ -532,7 +576,6 @@ impl Pool {
             }
         };
         let socket: Socket = Box::new(TcpClientSocket(transport.clone()));
-        let proxy = &request.group.proxy_chain;
         if !proxy.is_direct() && !proxy.is_get_to_proxy_allowed() {
             // SOCKSConnectJob: the SOCKS5 handshake to the destination over the proxy's connection.
             let socks = Rc::new(RefCell::new(Socks5ClientSocket::new(
@@ -557,9 +600,9 @@ impl Pool {
             self.on_socks_connected(request, socks, transport, record, rv);
             return;
         }
-        if !proxy.is_direct() && request.group.destination.0 == "https" {
+        if tunnels {
             // HttpProxyConnectJob's DoHttpProxyConnect: the CONNECT tunnel to the destination, the User-Agent
-            // the profile sends, which is the request's own.
+            // the profile sends, which is the request's own, and the first round's field the zone computed.
             let user_agent = request
                 .request_info
                 .extra_headers
@@ -576,7 +619,7 @@ impl Pool {
                     start: self.clock_start,
                 }),
             )));
-            let rv = tunnel.borrow_mut().connect(None);
+            let rv = tunnel.borrow_mut().connect(proxy_authorization.as_deref());
             if rv == ERR_IO_PENDING {
                 let timer = self
                     .start_connect_job_timer(&transport, K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT);
@@ -586,7 +629,7 @@ impl Pool {
                         tls: None,
                         record,
                     },
-                    owner: Owner::Tunnel(request, tunnel, timer),
+                    owner: Owner::Tunnel(request, tunnel, timer, TunnelRound::Connect),
                 });
                 return;
             }
@@ -597,12 +640,8 @@ impl Pool {
     }
 
     /// DoHttpProxyConnectComplete, then SSLConnectJob's DoTunnelConnectComplete: a standing tunnel goes on to
-    /// TLS; an error fails the request.
-    ///
-    /// Named residual. Not covered: a 407's authentication round, which answers ERR_PROXY_AUTH_REQUESTED here.
-    /// Next diff: the zone's HttpAuthController for the proxy and the Connect's Proxy-Authorization
-    /// (docs/net-stack-design.md §3, HTTP authentication). Absence shows as a send through a proxy that asks for
-    /// credentials failing where Chrome prompts for them.
+    /// TLS; a 407 parks the tunnel and states its sanitized head to the zone (OnAuthChallenge), whose controller
+    /// answers it (`restart_with_auth`, `proxy_auth_failed`); another error fails the request.
     fn on_tunnel_connected(
         &self,
         request: Rc<Request>,
@@ -614,6 +653,28 @@ impl Pool {
         self.live
             .borrow_mut()
             .retain(|l| !l.connection.is(&transport));
+        if rv == ERR_PROXY_AUTH_REQUESTED {
+            let head = tunnel
+                .borrow()
+                .get_connect_response_info()
+                .and_then(|r| r.headers.as_ref().map(|h| h.raw_headers().to_vec()))
+                .expect("a 407 the tunnel answered ERR_PROXY_AUTH_REQUESTED for has its head");
+            self.to_zone
+                .borrow_mut()
+                .push_back(FromProcess::ProxyAuthChallenge {
+                    id: request.send,
+                    head,
+                });
+            self.live.borrow_mut().push(Live {
+                connection: Connection {
+                    transport,
+                    tls: None,
+                    record,
+                },
+                owner: Owner::TunnelAuth(request, tunnel),
+            });
+            return;
+        }
         if rv != OK {
             self.connect_job_failed(request, rv);
             return;
@@ -622,6 +683,107 @@ impl Pool {
             .unwrap_or_else(|_| panic!("a finished tunnel's socket is held once"))
             .into_inner();
         self.on_nested_connected(request, Box::new(tunnel), transport, record);
+    }
+
+    /// The parked tunnel of `send`'s challenge, taken out of the live connections; None where its request no
+    /// longer waits on it.
+    fn take_challenged(
+        &self,
+        send: u64,
+    ) -> Option<(Rc<Request>, Rc<RefCell<HttpProxyClientSocket>>, Connection)> {
+        if self.abandoned_challenges.borrow_mut().remove(&send) {
+            return None;
+        }
+        let mut live = self.live.borrow_mut();
+        let index = live
+            .iter()
+            .position(|l| matches!(&l.owner, Owner::TunnelAuth(r, _) if r.send == send))
+            .unwrap_or_else(|| panic!("the zone answered a challenge send {send} did not state"));
+        let entry = live.remove(index);
+        let Owner::TunnelAuth(request, tunnel) = entry.owner else {
+            unreachable!("the position found a parked tunnel")
+        };
+        Some((request, tunnel, entry.connection))
+    }
+
+    /// RestartWithAuthCredentials, then DoRestartWithAuth: the zone's answer to `send`'s challenge, the next
+    /// CONNECT on the kept connection carrying `proxy_authorization`, under a new tunnel timer.
+    pub fn restart_with_auth(&self, send: u64, proxy_authorization: Option<&[u8]>) {
+        let Some((request, tunnel, connection)) = self.take_challenged(send) else {
+            return;
+        };
+        let timer = self.start_connect_job_timer(
+            &connection.transport,
+            K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT,
+        );
+        let rv = tunnel.borrow_mut().restart_with_auth(proxy_authorization);
+        if rv == ERR_IO_PENDING {
+            self.live.borrow_mut().push(Live {
+                connection,
+                owner: Owner::Tunnel(request, tunnel, timer, TunnelRound::Restart),
+            });
+            return;
+        }
+        self.on_restart_with_auth_complete(request, tunnel, connection, rv);
+    }
+
+    /// The zone's answer to `send`'s challenge when no round follows: the tunnel fails with `error`, as
+    /// DoHttpProxyConnectComplete's result.
+    pub fn proxy_auth_failed(&self, send: u64, error: NetError) {
+        assert!(
+            error < 0 && error != ERR_IO_PENDING,
+            "the zone failed send {send}'s tunnel with {error}, which is no error"
+        );
+        let Some((request, tunnel, _connection)) = self.take_challenged(send) else {
+            return;
+        };
+        tunnel.borrow_mut().disconnect();
+        self.connect_job_failed(request, error);
+    }
+
+    /// DoRestartWithAuthComplete: a connection that cannot carry the next round, or that closed once after the
+    /// credentials were sent (the proxy may have timed out while the person chose them), is replaced by a new one
+    /// the zone is asked for; any other result is the round's, as DoHttpProxyConnectComplete reads it.
+    fn on_restart_with_auth_complete(
+        &self,
+        request: Rc<Request>,
+        tunnel: Rc<RefCell<HttpProxyClientSocket>>,
+        connection: Connection,
+        rv: NetError,
+    ) {
+        assert_ne!(rv, ERR_IO_PENDING, "a completed restart has its result");
+        self.live
+            .borrow_mut()
+            .retain(|l| !l.connection.is(&connection.transport));
+        let mut result = rv;
+        if result == OK && !tunnel.borrow().is_connected() {
+            result = ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
+        }
+        let mut reconnect = result == ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
+        if !request.tunnel_restarted.get()
+            && [
+                ERR_CONNECTION_CLOSED,
+                ERR_CONNECTION_RESET,
+                ERR_CONNECTION_ABORTED,
+                ERR_SOCKET_NOT_CONNECTED,
+            ]
+            .contains(&result)
+        {
+            reconnect = true;
+            request.tunnel_restarted.set(true);
+        }
+        if reconnect {
+            tunnel.borrow_mut().disconnect();
+            self.connect_queue.borrow_mut().push_back(request);
+            return;
+        }
+        self.on_tunnel_connected(
+            request,
+            tunnel,
+            connection.transport,
+            connection.record,
+            result,
+        );
     }
 
     /// ConnectJob's timer over `transport`'s handshake, which fires ConnectJob::OnTimeout.
@@ -743,11 +905,11 @@ impl Pool {
                     .disconnect();
                 request
             }
-            Owner::Tunnel(request, tunnel, _) => {
+            Owner::Tunnel(request, tunnel, ..) => {
                 tunnel.borrow_mut().disconnect();
                 request
             }
-            Owner::Stream(_) | Owner::Session(_) | Owner::Socks(..) => {
+            Owner::Stream(_) | Owner::Session(_) | Owner::Socks(..) | Owner::TunnelAuth(..) => {
                 panic!(
                     "a connect job timer's connection is in a TLS handshake or a CONNECT exchange"
                 )
@@ -966,9 +1128,10 @@ impl Pool {
             let index = live
                 .iter()
                 .position(|l| match &l.owner {
-                    Owner::Socks(r, _) | Owner::Ssl(r, _) | Owner::Tunnel(r, ..) => {
-                        Rc::ptr_eq(r, request)
-                    }
+                    Owner::Socks(r, _)
+                    | Owner::Ssl(r, _)
+                    | Owner::Tunnel(r, ..)
+                    | Owner::TunnelAuth(r, _) => Rc::ptr_eq(r, request),
                     Owner::Stream(_) | Owner::Session(_) => false,
                 })
                 .expect("a connecting request's job is queued, out to the zone or in a handshake");
@@ -977,8 +1140,13 @@ impl Pool {
         if let Some(tls) = &entry.connection.tls {
             tls.borrow_mut().disconnect();
         }
-        if let Owner::Tunnel(_, tunnel, _) = &entry.owner {
-            tunnel.borrow_mut().disconnect();
+        match &entry.owner {
+            Owner::Tunnel(_, tunnel, ..) => tunnel.borrow_mut().disconnect(),
+            Owner::TunnelAuth(_, tunnel) => {
+                tunnel.borrow_mut().disconnect();
+                self.abandoned_challenges.borrow_mut().insert(request.send);
+            }
+            Owner::Socks(..) | Owner::Ssl(..) | Owner::Stream(_) | Owner::Session(_) => {}
         }
     }
 
@@ -1220,7 +1388,7 @@ impl Pool {
                     );
                 }
             }
-            Owner::Tunnel(request, tunnel, _timer) => {
+            Owner::Tunnel(request, tunnel, _timer, round) => {
                 let mut done = None;
                 if let Some(rv) = write {
                     done = tunnel.borrow_mut().on_transport_write_complete(rv);
@@ -1228,15 +1396,22 @@ impl Pool {
                 if done.is_none() && read {
                     done = tunnel.borrow_mut().on_transport_read_ready(OK);
                 }
-                if let Some(rv) = done {
-                    self.on_tunnel_connected(
+                match (done, round) {
+                    (None, _) => {}
+                    (Some(rv), TunnelRound::Connect) => self.on_tunnel_connected(
                         request,
                         tunnel,
                         transport.clone(),
                         connection.record,
                         rv,
-                    );
+                    ),
+                    (Some(rv), TunnelRound::Restart) => {
+                        self.on_restart_with_auth_complete(request, tunnel, connection, rv)
+                    }
                 }
+            }
+            Owner::TunnelAuth(..) => {
+                unreachable!("a tunnel waiting on the zone's answer has no read or write out")
             }
             Owner::Ssl(..) => unreachable!("a TLS handshake's connection has its TLS layer"),
         }
@@ -1286,7 +1461,7 @@ impl Pool {
                     session.on_write_complete(rv);
                 }
             }
-            Owner::Socks(..) | Owner::Tunnel(..) => {
+            Owner::Socks(..) | Owner::Tunnel(..) | Owner::TunnelAuth(..) => {
                 unreachable!("a SOCKS5 handshake or a CONNECT exchange runs below the TLS layer")
             }
         }
@@ -1322,8 +1497,18 @@ mod tests {
     use super::*;
     use crate::url_request_http_job::UrlRequestHttpJob;
     use apiclient_net::tls_sessions::TlsSessions;
+    use apiclient_net_stack::base::auth::AuthCredentials;
     use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
     use apiclient_net_stack::cert::x509_util::parse_all_valid_certs;
+    use apiclient_net_stack::http::http_auth::{Scheme, Target};
+    use apiclient_net_stack::http::http_auth_cache::HttpAuthCache;
+    use apiclient_net_stack::http::http_auth_controller::HttpAuthController;
+    use apiclient_net_stack::http::http_auth_handler_factory::HttpAuthHandlerRegistryFactory;
+    use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
+    use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
+    use apiclient_net_stack::http::proxy_client_socket::{
+        handle_proxy_auth_challenge, proxy_authorization_for_round,
+    };
     use apiclient_net_stack::quiche::http2::core::recording_headers_handler::RecordingHeadersHandler;
     use apiclient_net_stack::quiche::http2::hpack::hpack_decoder_adapter::HpackDecoderAdapter;
     use apiclient_net_stack::ssl::ssl_config::TLS1_2_VERSION;
@@ -1331,6 +1516,8 @@ mod tests {
     use apiclient_net_stack::test::tls12_server::{
         ServerKey, Tls12Server, p256_key, record, sealed,
     };
+    use apiclient_net_stack::url::gurl::Gurl;
+    use apiclient_net_stack::url::scheme_host_port::SchemeHostPort;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -1378,6 +1565,7 @@ mod tests {
             cancelled: Rc::new(Cell::new(false)),
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
+            tunnel_restarted: Cell::new(false),
             connect_cancelled: Cell::new(false),
             negotiated_protocol: Rc::default(),
         })
@@ -1386,12 +1574,29 @@ mod tests {
     /// The zone's connection for `send`: a loopback socket, made non-blocking as the sandbox's hand-off makes
     /// it, handed with `tls`, and the server's end.
     fn connect_with(pool: &Pool, send: u64, tls: Tls) -> std::net::TcpStream {
+        connect_with_authorization(pool, send, tls, None)
+    }
+
+    /// connect_with, the connection's first CONNECT carrying `proxy_authorization` as the zone computed it.
+    fn connect_with_authorization(
+        pool: &Pool,
+        send: u64,
+        tls: Tls,
+        proxy_authorization: Option<&[u8]>,
+    ) -> std::net::TcpStream {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
         let client =
             std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connects");
         client.set_nonblocking(true).expect("non-blocking");
         assert_eq!(pool.next_connect(), Some(send));
-        pool.on_connected(send, Ok((client, tls)));
+        pool.on_connected(
+            send,
+            Ok(Handed {
+                socket: client,
+                tls,
+                proxy_authorization: proxy_authorization.map(<[u8]>::to_vec),
+            }),
+        );
         let server = listener.accept().expect("the client connected").0;
         // A client that never writes what a row waits for fails the row rather than hanging it.
         server
@@ -2115,21 +2320,303 @@ mod tests {
         assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
     }
 
-    /// NeedAuth's first round (HTTP, ASYNC): a 407 answers ERR_PROXY_AUTH_REQUESTED, which fails the send while
-    /// the zone's authentication round is the residual at on_tunnel_connected.
+    /// The CONNECT carrying foo:bar's Basic field, as NeedAuth's later writes expect it.
+    const CONNECT_AUTH: &[u8] = b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\
+        Proxy-Connection: keep-alive\r\nUser-Agent: t\r\nProxy-Authorization: Basic Zm9vOmJhcg==\r\n\r\n";
+
+    /// A 407 with Basic realm MyRealm1 and `fields` before its blank line.
+    fn proxy_407(fields: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 407 Proxy Authentication Required\r\n\
+             Proxy-Authenticate: Basic realm=\"MyRealm1\"\r\n{fields}\r\n"
+        )
+        .into_bytes()
+    }
+
+    /// The proxy reads `expected`, the next CONNECT on its connection.
+    fn read_connect(proxy: &mut std::net::TcpStream, expected: &[u8]) {
+        let mut connect = vec![0u8; expected.len()];
+        proxy.read_exact(&mut connect).expect("the CONNECT");
+        assert_eq!(
+            String::from_utf8_lossy(&connect),
+            String::from_utf8_lossy(expected)
+        );
+    }
+
+    /// The zone's half of the rows' rounds, as docs/net-stack-design.md §3 places it: the proxy's controller
+    /// over the profile's cache, at http://proxy.test:3128 for the tunnel to example.test:443.
+    struct ZoneAuth {
+        auth: HttpAuthController,
+        cache: Rc<RefCell<HttpAuthCache>>,
+    }
+
+    impl ZoneAuth {
+        fn new() -> Self {
+            let cache = Rc::new(RefCell::new(HttpAuthCache::new(
+                false,
+                Box::new(SystemClock {
+                    start: Instant::now(),
+                }),
+            )));
+            let auth = HttpAuthController::new(
+                Target::Proxy,
+                &Gurl::new("http://proxy.test:3128"),
+                &NetworkAnonymizationKey::default(),
+                cache.clone(),
+                Rc::new(RefCell::new(
+                    HttpAuthHandlerRegistryFactory::create_default(None),
+                )),
+            );
+            Self { auth, cache }
+        }
+
+        /// The field a CONNECT on a new connection carries (DoGenerateAuthToken).
+        fn round(&mut self) -> Option<Vec<u8>> {
+            proxy_authorization_for_round(&mut self.auth, &HostPortPair::new("example.test", 443))
+                .expect("a Basic token generates")
+        }
+
+        /// The challenge the pool stated for `send`, read by the controller (HandleProxyAuthChallenge), answered
+        /// with the person's foo:bar (ResetAuth) and restarted on the kept connection with the next round's field.
+        fn answer(&mut self, pool: &Pool, send: u64) {
+            let heads: Vec<Vec<u8>> = pool
+                .take_zone_messages()
+                .into_iter()
+                .filter_map(|m| match m {
+                    FromProcess::ProxyAuthChallenge { id, head } if id == send => Some(head),
+                    _ => None,
+                })
+                .collect();
+            let [head] = heads.as_slice() else {
+                panic!(
+                    "send {send} stated one challenge, and stated {}",
+                    heads.len()
+                )
+            };
+            let mut response = HttpResponseInfo {
+                headers: Some(HttpResponseHeaders::new(head)),
+                ..HttpResponseInfo::default()
+            };
+            let headers = response.headers.as_ref().expect("the head");
+            assert_eq!(headers.response_code(), 407);
+            assert_eq!(
+                headers.get_first_header(b"Proxy-Authenticate"),
+                Some(&b"Basic realm=\"MyRealm1\""[..])
+            );
+            assert_eq!(
+                handle_proxy_auth_challenge(&mut self.auth, &mut response),
+                ERR_PROXY_AUTH_REQUESTED
+            );
+            assert!(response.auth_challenge.is_some(), "the person is asked");
+            self.auth.reset_auth(&AuthCredentials::new("foo", "bar"));
+            pool.restart_with_auth(send, self.round().as_deref());
+        }
+    }
+
+    /// Whether the send's tunnel stands: its connection has gone on to its TLS handshake.
+    fn tunnel_stands(pool: &Pool) -> bool {
+        pool.live
+            .borrow()
+            .iter()
+            .any(|l| matches!(l.owner, Owner::Ssl(..)))
+    }
+
+    /// http_proxy_connect_job_unittest.cc's NeedAuth (HTTP, ASYNC): the 407 is stated to the zone, never answered
+    /// within the read that found it, and the restart on the same connection, its 407 body drained, carries the
+    /// person's credentials; the 200 stands the tunnel.
     #[test]
-    fn tunnel_need_auth() {
+    fn need_auth() {
         let pool = tls_pool(None);
         let job = start_proxied_get(&pool, 12);
         pool.run();
         let mut proxy = connect(&pool, 12);
-        answer_connect(
-            &pool,
-            &mut proxy,
-            b"HTTP/1.1 407 Proxy Authentication Required\r\n\
-              Proxy-Authenticate: Basic realm=\"MyRealm1\"\r\nContent-Length: 10\r\n\r\n0123456789",
+        let mut first = proxy_407("Content-Length: 10\r\n");
+        first.extend_from_slice(b"0123456789");
+        answer_connect(&pool, &mut proxy, &first);
+        assert!(job.take_answer(|| None).is_none());
+        let mut zone = ZoneAuth::new();
+        zone.answer(&pool, 12);
+        read_connect(&mut proxy, CONNECT_AUTH);
+        proxy
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .expect("the 200");
+        forward_readable(&pool);
+        assert!(tunnel_stands(&pool));
+        assert!(job.take_answer(|| None).is_none());
+    }
+
+    /// NeedAuthTwice (HTTP, ASYNC): the first credentials are rejected by a second 407, which is stated again,
+    /// and the next restart's 200 stands the tunnel.
+    #[test]
+    fn need_auth_twice() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 13);
+        pool.run();
+        let mut proxy = connect(&pool, 13);
+        answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
+        let mut zone = ZoneAuth::new();
+        zone.answer(&pool, 13);
+        read_connect(&mut proxy, CONNECT_AUTH);
+        proxy
+            .write_all(&proxy_407("Content-Length: 0\r\n"))
+            .expect("the second 407");
+        forward_readable(&pool);
+        assert!(job.take_answer(|| None).is_none());
+        zone.answer(&pool, 13);
+        read_connect(&mut proxy, CONNECT_AUTH);
+        proxy
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .expect("the 200");
+        forward_readable(&pool);
+        assert!(tunnel_stands(&pool));
+    }
+
+    /// HaveAuth (HTTP, ASYNC): with the proxy's credentials in the cache, the first CONNECT carries the field the
+    /// zone computed preemptively, and its 200 stands the tunnel with no challenge.
+    #[test]
+    fn have_auth() {
+        let mut zone = ZoneAuth::new();
+        zone.cache.borrow_mut().add(
+            &SchemeHostPort::from_url(&Gurl::new("http://proxy.test:3128")),
+            Target::Proxy,
+            "MyRealm1",
+            Scheme::Basic,
+            &NetworkAnonymizationKey::default(),
+            b"Basic realm=MyRealm1",
+            &AuthCredentials::new("foo", "bar"),
+            "/",
         );
+        let pool = tls_pool(None);
+        let _job = start_proxied_get(&pool, 14);
+        pool.run();
+        let tls = Tls::Offer {
+            connection: 14,
+            session: None,
+        };
+        let field = zone.round();
+        assert!(field.is_some(), "the cache's entry is sent preemptively");
+        let mut proxy = connect_with_authorization(&pool, 14, tls, field.as_deref());
+        read_connect(&mut proxy, CONNECT_AUTH);
+        proxy
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .expect("the 200");
+        forward_readable(&pool);
+        assert!(tunnel_stands(&pool));
+        assert!(
+            !pool
+                .take_zone_messages()
+                .iter()
+                .any(|m| matches!(m, FromProcess::ProxyAuthChallenge { .. })),
+            "no challenge was stated"
+        );
+    }
+
+    /// A challenge the zone answers with no further round: the tunnel fails with the zone's error, here the one
+    /// a challenge no identity answers.
+    #[test]
+    fn need_auth_failed_by_the_zone() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 15);
+        pool.run();
+        let mut proxy = connect(&pool, 15);
+        answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
+        assert!(job.take_answer(|| None).is_none());
+        pool.proxy_auth_failed(15, ERR_PROXY_AUTH_REQUESTED);
+        while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_REQUESTED));
+    }
+
+    /// The timeout phases of TestTimeoutsAuthChallenge and TestTimeoutsAuthChallengeNewConnection this process
+    /// runs; the connect phases are the zone's broker's.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum TimeoutPhase {
+        ProxyHandshake,
+        SecondProxyHandshake,
+        None,
+    }
+
+    /// TestTimeoutsAuthChallenge (HTTP), and with `new_connection` TestTimeoutsAuthChallengeNewConnection, whose
+    /// 407 says Proxy-Connection: Close so the restart needs a new connection from the zone: each CONNECT round
+    /// times out at kHttpProxyConnectJobTunnelTimeout and not before, and no timer runs while the zone answers.
+    fn timeouts_auth_challenge(new_connection: bool) {
+        let tiny_time = TimeDelta::from_microseconds(1);
+        for (n, phase) in [
+            TimeoutPhase::ProxyHandshake,
+            TimeoutPhase::SecondProxyHandshake,
+            TimeoutPhase::None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let send = 20 + n as u64;
+            let pool = tls_pool(None);
+            let job = start_proxied_get(&pool, send);
+            pool.run();
+            let mut proxy = connect(&pool, send);
+            read_connect(&mut proxy, CONNECT);
+            let tunnel_timeout = |pool: &Pool, expired: bool| {
+                pool.task_runner
+                    .fast_forward_by(K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT - tiny_time);
+                while pool.run() {}
+                assert!(job.take_answer(|| None).is_none(), "{phase:?}");
+                if expired {
+                    pool.task_runner.fast_forward_by(tiny_time);
+                    while pool.run() {}
+                    assert_eq!(failure(&job), error_to_string(ERR_TIMED_OUT), "{phase:?}");
+                }
+            };
+            tunnel_timeout(&pool, phase == TimeoutPhase::ProxyHandshake);
+            if phase == TimeoutPhase::ProxyHandshake {
+                continue;
+            }
+            let close = if new_connection {
+                "Proxy-Connection: Close\r\n"
+            } else {
+                ""
+            };
+            proxy
+                .write_all(&proxy_407(&format!("{close}Content-Length: 0\r\n")))
+                .expect("the 407");
+            forward_readable(&pool);
+            // ConnectJobs cannot time out while showing an auth dialog.
+            pool.task_runner
+                .fast_forward_by(TimeDelta::from_seconds(24 * 60 * 60));
+            while pool.run() {}
+            assert!(job.take_answer(|| None).is_none(), "{phase:?}");
+            let mut zone = ZoneAuth::new();
+            zone.answer(&pool, send);
+            if new_connection {
+                // The connection could not carry the restart, so the zone is asked a new one, whose first
+                // CONNECT carries the controller's field.
+                while pool.run() {}
+                let field = zone.round();
+                let tls = Tls::Offer {
+                    connection: 100 + send,
+                    session: None,
+                };
+                proxy = connect_with_authorization(&pool, send, tls, field.as_deref());
+            }
+            read_connect(&mut proxy, CONNECT_AUTH);
+            tunnel_timeout(&pool, phase == TimeoutPhase::SecondProxyHandshake);
+            if phase == TimeoutPhase::SecondProxyHandshake {
+                continue;
+            }
+            proxy
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .expect("the 200");
+            forward_readable(&pool);
+            assert!(tunnel_stands(&pool), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn test_timeouts_auth_challenge() {
+        timeouts_auth_challenge(false);
+    }
+
+    #[test]
+    fn test_timeouts_auth_challenge_new_connection() {
+        timeouts_auth_challenge(true);
     }
 
     /// DoHttpProxyConnect's ResetTimer: a proxy that never answers the CONNECT fails the send with ERR_TIMED_OUT at

@@ -80,11 +80,14 @@ fn stand_in(mode: &str) -> ! {
                             .expect("the zone's channel writes");
                     }
                     ToProcess::UploadChunk { .. } => panic!("the broker's rows send no body"),
+                    ToProcess::RestartWithAuth { .. } | ToProcess::ProxyAuthFailed { .. } => {
+                        panic!("the broker's rows make no tunnel")
+                    }
                     ToProcess::Connected { id, socket } => {
                         // The handed socket is non-blocking, and a fresh one takes four bytes at once.
                         inbox
                             .borrow_mut()
-                            .take(&socket.expect("the zone connected the send's peer").0)
+                            .take(&socket.expect("the zone connected the send's peer").socket)
                             .write_all(b"ping")
                             .expect("the handed socket writes");
                         let error = SendError::Network("handed".to_owned());
