@@ -7,7 +7,7 @@
 // each act and not a zone that never answers locally. With `--chrome`, real Chrome loads the same page from a
 // fresh profile instead, the oracle the rows are read against.
 //
-//   (`--log <file>` writes the host's or Chrome's stderr there)
+//   (`--log <file>` writes the host's stderr there)
 //   node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.wasm> --store <object store>
 //                                           [--additional-trust-anchors <pem>]
 //   node testing/observed_repeat_native.mjs --chrome <binary>
@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -68,18 +69,13 @@ const seed = `http://127.0.0.1:${server.address().port}/`;
 
 let code, err = '';
 if (args.chrome) {
-  // Chrome does not exit on its own; the page's last fetch is its end, and the profile is fresh.
-  const profile = mkdtempSync(join(tmpdir(), 'observed-repeat-'));
-  const chrome = spawn(args.chrome, ['--headless=new', '--no-sandbox', '--no-first-run', `--user-data-dir=${profile}`,
-                                     seed], { stdio: ['ignore', 'ignore', 'pipe'] });
-  chrome.stderr.on('data', (d) => { err += d; });
+  // Chrome does not exit on its own; the page's last fetch is its end.
+  const chrome = launchChrome(args.chrome, seed, ['--no-proxy-server']);
   const until = Date.now() + 30000;
   while (!reports.some((r) => r.startsWith('/control?')) && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 200));
   }
-  chrome.kill();
-  code = await new Promise((r) => chrome.on('close', (c, sig) => r(sig || c)));
-  rmSync(profile, { recursive: true, force: true });
+  await chrome.stop();
 } else {
   // The host's profile, fresh for this case (testing/README.md).
   const userData = mkdtempSync(join(tmpdir(), 'observed-repeat-host-'));
@@ -109,5 +105,6 @@ const rows = [
    `GET /f reached the server ${f} times; control report ${control}`],
 ];
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
-console.log(`  ${args.chrome ? 'chrome' : 'host'} ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
+// Chrome runs until stopped (chrome_launch.mjs), and its output is not kept.
+console.log(args.chrome ? '  chrome was stopped' : `  host ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
 process.exit(rows.every((r) => r[1]) ? 0 : 1);

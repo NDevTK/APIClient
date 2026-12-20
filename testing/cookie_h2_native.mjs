@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createSecureServer } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -48,14 +49,10 @@ const ended = () => run.some(([k]) => k === 'GET /end');
 const chrome = [];
 run = chrome;
 {
-  const profile = mkdtempSync(join(tmpdir(), 'cookie-h2-'));
-  const c = spawn(args.chrome, ['--headless=new', '--no-sandbox', '--no-first-run', '--ignore-certificate-errors',
-                                `--user-data-dir=${profile}`, seed], { stdio: 'ignore' });
+  const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--ignore-certificate-errors']);
   const until = Date.now() + 30000;
   while (!ended() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
-  c.kill();
-  await new Promise((r) => c.on('close', r));
-  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  await c.stop();
 }
 const host = [];
 run = host;

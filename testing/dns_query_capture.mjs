@@ -1,48 +1,40 @@
 // What the followed Chrome asks DNS when it loads real addresses on this machine's own resolver configuration:
-// Chrome headless loads each address with its NetLog on (--log-net-log), and this reads the log's resolver
-// events back. Each DNS_TRANSACTION Chrome's built-in client starts names its hostname and query type
+// Chrome (testing/chrome_launch.mjs) loads each address with its NetLog on (--log-net-log), and this reads the
+// log's resolver events back. Each DNS_TRANSACTION Chrome's built-in client starts names its hostname and query type
 // (net/dns/dns_transaction.cc NetLogStartParams: 1 A, 28 AAAA, 65 HTTPS), and the attempts beneath it say how
 // it was sent (udp, tcp, doh for DNS over HTTPS, platform); a HOST_RESOLVER_SYSTEM_TASK is a lookup through the
 // system's resolver (getaddrinfo), which asks no HTTPS record.
 //
-//   node testing/dns_query_capture.mjs --chrome <binary> <url>...
+//   node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] <url>...
 //
 // Prints `<hostname>\t<query types>\t<attempt kinds>` per hostname a transaction asked, then
 // `system tasks\t<count>` and `dns tasks\t<count>`, and exits 1 if Chrome wrote no log or the log holds no
 // resolver event at all (a lookup that never ran measured nothing).
 
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { launchChrome } from './chrome_launch.mjs';
 
 const args = process.argv.slice(2);
-const at = args.indexOf('--chrome');
-if (at < 0 || !args[at + 1] || args.length < 3) {
-  console.error('usage: node testing/dns_query_capture.mjs --chrome <binary> <url>...');
+const flag = (name) => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
+const chrome = flag('--chrome');
+const wait = Number(flag('--wait') || 20000);
+const urls = args;
+if (!chrome || !urls.length || !(wait > 0)) {
+  console.error('usage: node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] <url>...');
   process.exit(2);
 }
-const chrome = args[at + 1];
-const urls = args.filter((_, i) => i !== at && i !== at + 1);
 
-// One headless run per address (--dump-dom loads one and exits once it has loaded), each with a fresh profile,
-// so no host cache or stored HTTPS record answers before the resolver does.
-function capture(url) {
+// One run per address, each from launchChrome's fresh profile, so no host cache or stored HTTPS record answers
+// before the resolver does. A headed Chrome does not exit once a page has loaded, so each run is stopped after
+// `wait` milliseconds, which a reading states.
+async function capture(url) {
   const dir = mkdtempSync(join(tmpdir(), 'dns-query-capture-'));
   const log = join(dir, 'netlog.json');
-  // Chrome's own sandbox is off, as testing/wire_capture.mjs runs it: it refuses root, and Ubuntu 24.04's
-  // AppArmor denies it the user namespaces it needs; it decides nothing the resolver asks. Chrome for Testing
-  // applies fieldtrial_testing_config unless told not to, and a stock Chrome runs on its features' defaults.
-  const r = spawnSync(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--no-sandbox',
-                               '--disable-field-trial-config',
-                               `--user-data-dir=${join(dir, 'profile')}`, `--log-net-log=${log}`,
-                               '--net-log-capture-mode=Default', '--dump-dom', url],
-                      { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 120000 });
-  if (r.status !== 0) {
-    console.error(`chrome exited ${r.status} loading ${url}${r.error ? ' (' + r.error.message + ')' : ''}\n` +
-                  (r.stderr || '').slice(-4000));
-    process.exit(1);
-  }
+  const c = launchChrome(chrome, url, [`--log-net-log=${log}`, '--net-log-capture-mode=Default']);
+  await new Promise((r) => setTimeout(r, wait));
+  await c.stop();
   // A NetLog file Chrome ends cleanly is one JSON object; one cut short lacks the closing `]}`.
   let text = readFileSync(log, 'utf8').trimEnd();
   if (!text.endsWith('}')) text = text.replace(/,?\s*$/, ']}');
@@ -82,7 +74,7 @@ function read(netlog) {
   }
 }
 
-for (const url of urls) read(capture(url));
+for (const url of urls) read(await capture(url));
 for (const [host, h] of [...byHost].sort()) {
   console.log(`${host}\t${[...h.types].sort((a, b) => a - b).join(',')}\t${[...h.attempts].sort().join(',')}`);
 }

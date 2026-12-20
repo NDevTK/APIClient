@@ -6,7 +6,7 @@
 // leaves. With `--chrome`, real Chrome loads the same page from a fresh profile, the oracle the rows are read
 // against.
 //
-//   (`--log <file>` writes the host's or Chrome's stderr there)
+//   (`--log <file>` writes the host's stderr there)
 //   node testing/cors_preflight_native.mjs --host <apiclient-host> --engine <qjs.wasm> --store <object store>
 //   node testing/cors_preflight_native.mjs --chrome <binary>
 "use strict";
@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -62,15 +63,10 @@ const done = () => sends.some((s) => s.path.startsWith('/done?'));
 
 let code, err = '';
 if (args.chrome) {
-  const profile = mkdtempSync(join(tmpdir(), 'cors-preflight-'));
-  const chrome = spawn(args.chrome, ['--headless=new', '--no-sandbox', '--no-first-run', `--user-data-dir=${profile}`,
-                                     seed], { stdio: ['ignore', 'ignore', 'pipe'] });
-  chrome.stderr.on('data', (d) => { err += d; });
+  const chrome = launchChrome(args.chrome, seed, ['--no-proxy-server']);
   const until = Date.now() + 30000;
   while (!done() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
-  chrome.kill();
-  code = await new Promise((r) => chrome.on('close', (c, sig) => r(sig || c)));
-  rmSync(profile, { recursive: true, force: true });
+  await chrome.stop();
 } else {
   // The host's profile, fresh for this case (testing/README.md).
   const userData = mkdtempSync(join(tmpdir(), 'cors-preflight-host-'));
@@ -100,5 +96,6 @@ const rows = [
   ['the page read each outcome', report?.path === '/done?ok1,ok2,error', report?.path || 'no report'],
 ];
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
-console.log(`  ${args.chrome ? 'chrome' : 'host'} ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
+// Chrome runs until stopped (chrome_launch.mjs), and its output is not kept.
+console.log(args.chrome ? '  chrome was stopped' : `  host ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
 process.exit(rows.every((r) => r[1]) ? 0 : 1);
