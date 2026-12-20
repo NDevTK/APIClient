@@ -53,7 +53,8 @@ fn common() -> Filter {
 
 /// The network process, traced over testing/wire_native.mjs's replay, one send through an HTTP proxy and
 /// one direct send: files opened read-only, the channel's reads with the sockets the zone hands beside them
-/// (recvmsg), and the stack's calls on those sockets. socket(2) is answered EPERM, which the stack's resolver
+/// (recvmsg), and the stack's calls on those sockets, getpeername among them for a connection's peer
+/// (TCPClientSocket's GetPeerAddress). socket(2) is answered EPERM, which the stack's resolver
 /// reads as a lookup that failed (c-ares asks a socket for the HTTPS record curl looks up before a TLS
 /// connection), and connect(2) is not allowed: the process makes no connection of its own.
 fn network_filter() -> Filter {
@@ -68,6 +69,7 @@ fn network_filter() -> Filter {
         libc::SYS_eventfd2,
         libc::SYS_recvmsg,
         libc::SYS_getsockname,
+        libc::SYS_getpeername,
         libc::SYS_getsockopt,
         libc::SYS_setsockopt,
         libc::SYS_sendto,

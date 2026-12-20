@@ -108,6 +108,8 @@ struct Inner {
     read_buf_len: usize,
     /// The final head was read, and its body is the response's.
     headers_valid: bool,
+    /// send_end_time_ is set: the stream sent the whole request, head and body.
+    send_end: bool,
     can_send_early_data: bool,
     enable_ip_based_pooling: bool,
     enable_alternative_services: bool,
@@ -167,6 +169,7 @@ impl HttpNetworkTransaction {
                 read_buf: None,
                 read_buf_len: 0,
                 headers_valid: false,
+                send_end: false,
                 can_send_early_data: false,
                 enable_ip_based_pooling: true,
                 enable_alternative_services: true,
@@ -237,6 +240,11 @@ impl HttpNetworkTransaction {
     /// The request's head as BuildRequestHeaders made it, once built.
     pub fn request_headers(&self) -> HttpRequestHeaders {
         self.inner.borrow().request_headers.clone()
+    }
+
+    /// Whether the stream sent the whole request on the current attempt (send_end_time_ is set).
+    pub fn request_sent(&self) -> bool {
+        self.inner.borrow().send_end
     }
 
     /// The stream, once the factory gave one and until it is reset.
@@ -599,7 +607,10 @@ impl HttpNetworkTransaction {
         if result < 0 {
             return self.handle_io_error(result);
         }
-        self.set_next(State::ReadHeaders);
+        let mut inner = self.inner.borrow_mut();
+        inner.send_end = true;
+        inner.next_state = State::ReadHeaders;
+        drop(inner);
         OK
     }
 
@@ -799,6 +810,7 @@ impl HttpNetworkTransaction {
         inner.request_headers.clear();
         inner.next_state = State::CreateStream;
         // ResetStateForAuthRestart.
+        inner.send_end = false;
         inner.read_buf = None;
         inner.read_buf_len = 0;
         inner.headers_valid = false;

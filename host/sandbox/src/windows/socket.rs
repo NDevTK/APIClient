@@ -70,7 +70,7 @@ fn winsock() {
     });
 }
 
-pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> RawSocket {
+pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
     winsock();
     assert!(
         bytes.len() == INFO,
@@ -104,5 +104,12 @@ pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> RawSocket {
         s != INVALID_SOCKET,
         "WSASocketW refused the socket the zone duplicated into this process: Winsock error {err}"
     );
-    s as RawSocket
+    // SAFETY: `s` is a valid socket this process now owns, which nothing else holds.
+    let stream = unsafe {
+        <TcpStream as std::os::windows::io::FromRawSocket>::from_raw_socket(s as RawSocket)
+    };
+    stream
+        .set_nonblocking(true)
+        .expect("ioctlsocket(FIONBIO) on a socket this process owns succeeds");
+    stream
 }

@@ -1,5 +1,5 @@
-# The network process: libcurl-impersonate bound over FFI and configured to the followed Chrome's wire, driven
-# by the zone over apiclient-net's protocol. build.rs links the stack engine/curl_impersonate.mjs builds, named
+# The network process, driven by the zone over apiclient-net's protocol: cleartext sends on apiclient-net-stack,
+# TLS sends on libcurl-impersonate bound over FFI and configured to the followed Chrome's wire. build.rs links the stack engine/curl_impersonate.mjs builds, named
 # by APICLIENT_CURL_INCLUDE, APICLIENT_CURL_LIB and APICLIENT_CURL_LIBS (that module's { include, lib, libs }
 # answer).
 [package]

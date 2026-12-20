@@ -1,4 +1,4 @@
-//! The network process protocol, version 7: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 8: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
@@ -21,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 8;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -580,6 +580,7 @@ impl FromProcess {
                     Protocol::Http10 => 0,
                     Protocol::Http11 => 1,
                     Protocol::H2 => 2,
+                    Protocol::Http09 => 3,
                 });
                 w.headers(&reply.headers);
                 w.headers(&reply.trailers);
@@ -623,6 +624,7 @@ impl FromProcess {
                     0 => Protocol::Http10,
                     1 => Protocol::Http11,
                     2 => Protocol::H2,
+                    3 => Protocol::Http09,
                     p => return Err(Malformed(format!("protocol {p}"))),
                 };
                 let headers = r.headers()?;

@@ -40,6 +40,7 @@ pub struct Request {
 /// The protocol a reply arrived over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
+    Http09,
     Http10,
     Http11,
     H2,
@@ -49,6 +50,7 @@ impl Protocol {
     /// The ALPN protocol ID's spelling, which is also how the replay driver prints it.
     pub fn name(self) -> &'static str {
         match self {
+            Protocol::Http09 => "http/0.9",
             Protocol::Http10 => "http/1.0",
             Protocol::Http11 => "http/1.1",
             Protocol::H2 => "h2",

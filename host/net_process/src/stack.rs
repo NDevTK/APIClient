@@ -1,26 +1,23 @@
-//! The network process's sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to the
-//! followed Chrome's wire by `chrome_wire`), every one in flight at once on one curl multi handle, each answered
-//! as its transfer ends. The zone computes every header for the one request, Origin, Referer
-//! and Cookie included; this adds only the framing fields below and keeps no cookies. The body
-//! returns with its content codings decoded, as the followed Chromium's network service decodes them (Fetch
-//! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
-//! the server sent it.
-//!
-//! A cleartext send is HTTP/1.1, whose head starts with the two fields Chromium's HttpNetworkTransaction puts
-//! first (`Host`, then `Connection: keep-alive`), the zone's fields following as it spelled them. A TLS send
-//! is HTTP/2, its `Cookie` one field per cookie-pair.
+//! The network process's TLS sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to
+//! the followed Chrome's wire by `chrome_wire`), every one in flight at once on one curl multi handle, each
+//! answered as its transfer ends; cleartext sends run on the process's own stack (url_request_http_job.rs). The
+//! zone computes every header for the one request, Origin, Referer and Cookie included; this keeps no cookies.
+//! The body returns with its content codings decoded, as the followed Chromium's network service decodes them
+//! (Fetch §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header
+//! list as the server sent it. A TLS send is HTTP/2, its `Cookie` one field per cookie-pair.
 //!
 //! Named residual. Not covered: a TLS send ALPN takes to HTTP/1.1, whose head lacks the leading `Host` and
 //! `Connection`, keeps `priority` and splits `Cookie`. Next diff: the head chosen once the protocol is known.
 //! Its absence shows as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_short, c_void};
 use std::ptr::{self, NonNull};
 
 use apiclient_net::{Header, Protocol, Reply, Request, SendError};
 
 use crate::broker::Broker;
+use crate::request_check::refusal;
 use crate::{chrome_wire, curl};
 
 /// One send as the zone handed it: the request, its partition, its proxy (None for direct) and the `host:port`
@@ -98,35 +95,6 @@ pub fn global_init() -> Curl {
     Curl { _private: () }
 }
 
-/// RFC 9110 §5.6.2 Tokens: `tchar`.
-fn is_tchar(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
-}
-
-fn is_token(s: &[u8]) -> bool {
-    !s.is_empty() && s.iter().all(|&b| is_tchar(b))
-}
-
-/// Fetch §2.2.2 Headers: a header value has no leading or trailing HTTP tab or space bytes and contains no NUL
-/// or HTTP newline bytes.
-fn is_header_value(v: &[u8]) -> bool {
-    let ws = |b: &u8| *b == b' ' || *b == b'\t';
-    !v.first().is_some_and(ws)
-        && !v.last().is_some_and(ws)
-        && !v.iter().any(|&b| b == 0 || b == b'\r' || b == b'\n')
-}
-
-/// HTTP whitespace (Fetch §2.2 HTTP): tab or space; the optional whitespace around a field line value
-/// (RFC 9112 §5.1 Field Line Parsing) is these.
-/// The host and port of a URL the zone serialized (URL Standard §4.5 URL serializing omits a default port), its
-/// userinfo dropped: a request target's `Host` (RFC 9112 §3.2).
-fn authority(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let a = &rest[..end];
-    a.rsplit_once('@').map_or(a, |(_, h)| h)
-}
-
 /// A `Cookie` value's cookie-pairs, each a field of its own over HTTP/2: split at `;` and trimmed of spaces, as
 /// Chromium's HPACK encoder (quiche's CookieToCrumbs) splits it, empty pairs dropped.
 fn cookie_crumbs(v: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -135,6 +103,8 @@ fn cookie_crumbs(v: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|c| !c.is_empty())
 }
 
+/// HTTP whitespace (Fetch §2.2 HTTP), tab or space, trimmed from around a field line value (RFC 9112 §5.1
+/// Field Line Parsing).
 fn trim_ows(mut v: &[u8]) -> &[u8] {
     while let [b' ' | b'\t', rest @ ..] = v {
         v = rest;
@@ -315,12 +285,23 @@ extern "C" fn open_socket(ctx: *mut c_void, purpose: c_int, _address: *mut c_voi
     let o = unsafe { &mut *ctx.cast::<Open>() };
     // SAFETY: as above.
     match unsafe { &*o.broker }.connect(o.send) {
-        Ok(s) => s as curl::Socket,
+        Ok(s) => into_curl_socket(s),
         Err(why) => {
             o.refused = Some(why);
             curl::SOCKET_BAD
         }
     }
+}
+
+/// The socket as curl's `curl_socket_t`, which curl then owns and closes.
+#[cfg(unix)]
+fn into_curl_socket(s: std::net::TcpStream) -> curl::Socket {
+    std::os::fd::IntoRawFd::into_raw_fd(s)
+}
+
+#[cfg(windows)]
+fn into_curl_socket(s: std::net::TcpStream) -> curl::Socket {
+    std::os::windows::io::IntoRawSocket::into_raw_socket(s) as curl::Socket
 }
 
 /// CURLOPT_SOCKOPTFUNCTION: every socket `open_socket` answers is already connected.
@@ -568,62 +549,28 @@ impl Transfer {
             "an HTTP/2 weight is 1 to 256 (RFC 9113 §6.2 HEADERS), and the zone computed {}",
             r.priority_weight
         );
-        let refuse = |why: String| Err(SendError::Refused(why));
-        if !is_token(r.method.as_bytes()) {
-            return refuse(format!(
-                "the method {:?} is not a method (Fetch §2.2.1 Methods)",
-                r.method
-            ));
+        if let Some(why) = refusal(r) {
+            return Err(SendError::Refused(why));
         }
+        assert!(
+            r.url.starts_with("https:"),
+            "the zone sent {} to curl, which carries TLS sends only",
+            r.url
+        );
         let get = r.method == "GET";
         let head = r.method == "HEAD";
-        if (get || head) && r.body.is_some() {
-            return refuse(format!("a {} request has a body", r.method));
-        }
-        // Chrome speaks HTTP/1.1 over cleartext and never asks to upgrade it to HTTP/2; HTTP/2 comes from ALPN over
-        // TLS. The `priority` field is HTTP/2's (net/spdy/spdy_http_utils.cc appends it there), and a bodyless
-        // request other than a POST or PUT carries no Content-Length (Fetch §4.6 HTTP-network-or-cache fetch).
-        // Measured against Chrome for Testing 155.0.8059.84 over cleartext HTTP/1.1 (lane host7, 2026-11-28).
-        let cleartext = r.url.starts_with("http:");
+        // A bodyless request other than a POST or PUT carries no Content-Length (Fetch §4.6
+        // HTTP-network-or-cache fetch).
         let bodyless = r.body.is_none() && r.method != "POST" && r.method != "PUT";
-        let Ok(url) = CString::new(r.url.as_str()) else {
-            return refuse("the URL holds a NUL byte".to_owned());
-        };
+        let url = CString::new(r.url.as_str()).expect("refusal checked the URL holds no NUL");
         let method = CString::new(r.method.as_str()).expect("a token holds no NUL");
-        let mut lines = Vec::with_capacity(r.headers.len() + 6);
+        let mut lines = Vec::with_capacity(r.headers.len() + 4);
         let mut order = Vec::new();
-        // RFC 9112 §3.2 Request Target's `Host`, the URL's serialized host and port, and the persistent
-        // connection Chromium asks for, ahead of the zone's fields (CfT 155's capture, lane host7).
-        let h1_head: Vec<Header> = if cleartext {
-            vec![
-                Header {
-                    name: b"Host".to_vec(),
-                    value: authority(&r.url).as_bytes().to_vec(),
-                },
-                Header {
-                    name: b"Connection".to_vec(),
-                    value: b"keep-alive".to_vec(),
-                },
-            ]
-        } else {
-            Vec::new()
-        };
-        if r.headers.iter().any(|h| {
-            h.name.eq_ignore_ascii_case(b"host") || h.name.eq_ignore_ascii_case(b"connection")
-        }) {
-            return refuse(
-                "the zone composed a field the network layer frames (Host, Connection)".to_owned(),
-            );
-        }
         // Over HTTP/2 the `Cookie` field goes as one field per cookie-pair, which RFC 9113 §8.2.3 Compressing the
         // Cookie Header Field allows and Chrome for Testing 155.0.8059.84 does (lane host8's capture, 2026-11-29).
-        let mut fields: Vec<Header> = h1_head;
-        for h in r
-            .headers
-            .iter()
-            .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority")))
-        {
-            if !cleartext && h.name.eq_ignore_ascii_case(b"cookie") {
+        let mut fields: Vec<Header> = Vec::new();
+        for h in &r.headers {
+            if h.name.eq_ignore_ascii_case(b"cookie") {
                 fields.extend(cookie_crumbs(&h.value).map(|v| Header {
                     name: h.name.clone(),
                     value: v.to_vec(),
@@ -633,13 +580,6 @@ impl Transfer {
             }
         }
         for h in &fields {
-            if !is_token(&h.name) || !is_header_value(&h.value) {
-                return refuse(format!(
-                    "{:?}: {:?} is not a header (Fetch §2.2.2 Headers)",
-                    String::from_utf8_lossy(&h.name),
-                    String::from_utf8_lossy(&h.value)
-                ));
-            }
             // `name;` is curl's spelling of a header with an empty value; `name:` would remove it.
             let mut line = h.name.clone();
             if h.value.is_empty() {
@@ -700,12 +640,10 @@ impl Transfer {
             refused: None,
         });
         easy.set_socket_callbacks(&mut *open);
-        let version = if cleartext {
-            curl::CURL_HTTP_VERSION_1_1
-        } else {
-            curl::CURL_HTTP_VERSION_2_0
-        };
-        easy.set_long(curl::CURLOPT_HTTP_VERSION, version as c_long);
+        easy.set_long(
+            curl::CURLOPT_HTTP_VERSION,
+            curl::CURL_HTTP_VERSION_2_0 as c_long,
+        );
         easy.set_ptr(curl::CURLOPT_HTTPHEADER, list.cast());
         // curl-impersonate refuses an empty order; a request with no header field has no order to state.
         let order_ptr = if order.as_bytes().is_empty() {
@@ -879,6 +817,11 @@ impl Stack {
         Waker(self.multi)
     }
 
+    /// The broker every connection is asked through, curl's and the process's own pool's.
+    pub fn broker(&self) -> &Broker {
+        &self.broker
+    }
+
     /// Starts the send `id` of `send`; Err answers a request HTTP cannot carry, which never leaves.
     pub fn start(&mut self, id: u64, send: &Send) -> Result<(), SendError> {
         let partition = self
@@ -942,17 +885,54 @@ impl Stack {
         done
     }
 
-    /// Waits until a transfer's socket is ready, one of curl's timers is due or a `Waker` wakes it.
-    pub fn wait(&self) {
+    /// Waits until a transfer's socket is ready, one of curl's timers is due, one of `extra` (a descriptor, and
+    /// whether to wait for it readable and writable) is ready, or a `Waker` wakes it. Answers each of `extra`
+    /// as (readable, writable).
+    pub fn wait(&self, extra: &[(curl::Socket, bool, bool)]) -> Vec<(bool, bool)> {
+        let mut fds: Vec<curl::WaitFd> = extra
+            .iter()
+            .map(|&(fd, r, w)| {
+                let mut events = 0;
+                if r {
+                    events |= curl::CURL_WAIT_POLLIN;
+                }
+                if w {
+                    events |= curl::CURL_WAIT_POLLOUT;
+                }
+                curl::WaitFd {
+                    fd,
+                    events: c_short::try_from(events).expect("curl's wait flags fit a short"),
+                    revents: 0,
+                }
+            })
+            .collect();
+        let count =
+            std::ffi::c_uint::try_from(fds.len()).expect("the descriptors fit an unsigned int");
         let mut n: c_int = 0;
-        // SAFETY: the multi handle is live, no extra descriptor is passed, and `n` is writable.
+        // SAFETY: the multi handle is live, `fds` holds `count` initialized entries curl writes revents into
+        // during the call, and `n` is writable.
         let rc = unsafe {
-            curl::curl_multi_poll(self.multi.as_ptr(), ptr::null_mut(), 0, c_int::MAX, &mut n)
+            curl::curl_multi_poll(
+                self.multi.as_ptr(),
+                fds.as_mut_ptr(),
+                count,
+                c_int::MAX,
+                &mut n,
+            )
         };
         assert!(
             rc == curl::code(curl::CURLM_OK),
             "libcurl-impersonate's wait failed: {rc}"
         );
+        fds.iter()
+            .map(|f| {
+                let revents = i64::from(f.revents);
+                (
+                    revents & curl::CURL_WAIT_POLLIN != 0,
+                    revents & curl::CURL_WAIT_POLLOUT != 0,
+                )
+            })
+            .collect()
     }
 }
 
@@ -972,16 +952,6 @@ impl Drop for Stack {
 
 #[cfg(test)]
 mod tests {
-    use super::authority;
-
-    #[test]
-    fn request_target_host() {
-        assert_eq!(authority("http://127.0.0.1:40543/a?b#c"), "127.0.0.1:40543");
-        assert_eq!(authority("http://u:p@a.test/"), "a.test");
-        assert_eq!(authority("http://[::1]:8080"), "[::1]:8080");
-        assert_eq!(authority("http://a.test?q"), "a.test");
-    }
-
     #[test]
     fn cookie_crumbs_split_at_semicolons() {
         let c: Vec<&[u8]> = super::cookie_crumbs(b"a=1; b=2;c=3; ").collect();

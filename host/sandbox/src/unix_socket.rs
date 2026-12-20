@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::net::TcpStream;
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 
 pub(crate) type RawSocket = RawFd;
@@ -125,15 +125,31 @@ pub(crate) fn read_receiving(
     Ok(n)
 }
 
-pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> RawSocket {
+/// The socket a frame named, non-blocking (O_NONBLOCK through fcntl(2), which the network role's policy allows,
+/// where std's set_nonblocking would ask ioctl(2)).
+pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
     assert!(
         bytes.is_empty(),
         "a socket handed over a Unix channel carries no bytes in its frame, and this one carries {}",
         bytes.len()
     );
-    inbox
+    let fd = inbox
         .0
         .pop_front()
-        .expect("the zone's frame names a socket, which arrives with the frame's first byte")
-        .into_raw_fd()
+        .expect("the zone's frame names a socket, which arrives with the frame's first byte");
+    // SAFETY: fcntl on a descriptor this process owns; F_GETFL takes no argument.
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+    assert!(
+        flags >= 0,
+        "fcntl(F_GETFL) on a handed socket failed: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: as above; F_SETFL takes the flags as an int.
+    let rc = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    assert!(
+        rc == 0,
+        "fcntl(F_SETFL) on a handed socket failed: {}",
+        std::io::Error::last_os_error()
+    );
+    fd.into()
 }

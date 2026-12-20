@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess, UploadBodies};
 use apiclient_net::{Header, MAX_URL_CHARS, NetProcess, Protocol, Reply, Request, SendError};
 use apiclient_sandbox::pump::Pump;
-use apiclient_sandbox::socket::{Inbox, RawSocket};
+use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
 
 const MODE: &str = "--stand-in";
@@ -83,10 +83,10 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                     }
                     ToProcess::UploadChunk { .. } => panic!("the broker's rows send no body"),
                     ToProcess::Connected { id, socket } => {
-                        let raw = inbox
+                        // The handed socket is non-blocking, and a fresh one takes four bytes at once.
+                        inbox
                             .borrow_mut()
-                            .take(&socket.expect("the zone connected the send's peer"));
-                        stream_of(raw)
+                            .take(&socket.expect("the zone connected the send's peer"))
                             .write_all(b"ping")
                             .expect("the handed socket writes");
                         let error = SendError::Network("handed".to_owned());
@@ -155,18 +155,6 @@ impl Read for Receiving<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.chan.read_receiving(buf, &mut self.inbox.borrow_mut())
     }
-}
-
-#[cfg(unix)]
-fn stream_of(raw: RawSocket) -> std::net::TcpStream {
-    // SAFETY: the zone handed this process the socket, which this call now owns.
-    unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) }
-}
-
-#[cfg(windows)]
-fn stream_of(raw: RawSocket) -> std::net::TcpStream {
-    // SAFETY: the zone handed this process the socket, which this call now owns.
-    unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(raw) }
 }
 
 /// Issues a send to a loopback listener in the stand-in `net` and answers its answer and what the listener read.

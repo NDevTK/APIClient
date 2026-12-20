@@ -18,7 +18,7 @@ pub struct HandOff {
     pub(crate) os: backend::socket::Attached,
 }
 
-/// The process's OS handle of a socket it was handed, which it owns: curl takes it as its `curl_socket_t`.
+/// The OS handle of a socket: curl takes one as its `curl_socket_t`.
 pub type RawSocket = backend::socket::RawSocket;
 
 /// The sockets that arrived beside a channel's bytes and were not yet taken, oldest first.
@@ -43,9 +43,9 @@ impl crate::Channel {
 }
 
 impl Inbox {
-    /// The socket a frame carrying `bytes` for it was handed, which the caller now owns. The sender is the zone,
+    /// The socket a frame carrying `bytes` for it was handed, non-blocking, which the caller now owns. The sender is the zone,
     /// whose frames this process trusts: a frame naming a socket that did not arrive is a broken contract.
-    pub fn take(&mut self, bytes: &[u8]) -> RawSocket {
+    pub fn take(&mut self, bytes: &[u8]) -> TcpStream {
         backend::socket::take(&mut self.0, bytes)
     }
 }

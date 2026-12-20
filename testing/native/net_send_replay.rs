@@ -6,6 +6,7 @@
 //! endpoint <host:port:address>
 //! request <method> <url> <weight>
 //! header <name> <value>
+//! body <the body's bytes in hex>
 //! send
 //! ```
 //!
@@ -77,6 +78,19 @@ fn main() {
                     name: name.into(),
                     value: value.into(),
                 });
+            }
+            "body" => {
+                let r = request.as_mut().expect("a body follows a request");
+                let hex = rest.as_bytes();
+                assert!(hex.len() % 2 == 0, "a body is hex, two digits a byte");
+                r.body = Some(
+                    hex.chunks(2)
+                        .map(|d| {
+                            u8::from_str_radix(std::str::from_utf8(d).expect("hex digits"), 16)
+                                .expect("a body is hex")
+                        })
+                        .collect(),
+                );
             }
             "send" => {
                 let r = request.take().expect("a send follows a request");

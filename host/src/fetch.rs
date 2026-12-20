@@ -1126,7 +1126,10 @@ impl ZoneFetch {
                             now_micros(),
                             http_cache::Response {
                                 status: reply.status,
-                                http_1_1_or_later: reply.protocol != Protocol::Http10,
+                                http_1_1_or_later: matches!(
+                                    reply.protocol,
+                                    Protocol::Http11 | Protocol::H2
+                                ),
                                 headers: reply
                                     .headers
                                     .iter()

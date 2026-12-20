@@ -44,6 +44,15 @@ pub struct Msg {
     pub data: MsgData,
 }
 
+/// multi.h `struct curl_waitfd`: a descriptor curl_multi_poll waits on beside its own, the events asked
+/// (CURL_WAIT_POLLIN, CURL_WAIT_POLLOUT) and those that happened.
+#[repr(C)]
+pub struct WaitFd {
+    pub fd: Socket,
+    pub events: std::ffi::c_short,
+    pub revents: std::ffi::c_short,
+}
+
 /// curl.h `struct curl_slist`: a singly linked list of C strings, which curl_slist_append copies in.
 #[repr(C)]
 pub struct Slist {
@@ -95,7 +104,7 @@ unsafe extern "C" {
     pub fn curl_multi_perform(m: *mut Multi, running: *mut c_int) -> c_int;
     pub fn curl_multi_poll(
         m: *mut Multi,
-        extra: *mut c_void,
+        extra: *mut WaitFd,
         extra_n: c_uint,
         timeout_ms: c_int,
         n: *mut c_int,

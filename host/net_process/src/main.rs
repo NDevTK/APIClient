@@ -1,10 +1,9 @@
-//! The network process: the zone's only route to the network. It links the network stack, which parses every server's
-//! bytes in C, and answers the zone's messages (apiclient_net::protocol) on its sandbox channel until the channel ends.
-//! Every send the zone hands it runs on one curl multi handle once its body has arrived, and is answered as its
-//! transfer ends (stack.rs); each partition's connections live in its own curl share handle, and each new connection is
-//! a socket the zone connected and handed over (broker.rs). One thread reads the channel and hands each message to the
-//! stack's thread, waking its wait, or a Connected answer to the broker, which the stack's thread waits on inside curl;
-//! so the loop needs no descriptor of the channel and is the same on every platform.
+//! The network process: the zone's only route to the network. It answers the zone's messages (apiclient_net::protocol)
+//! on its sandbox channel until the channel ends. A send runs once its body has arrived and is answered as it ends:
+//! a cleartext send on the process's own stack (url_request_http_job.rs over transport_client_socket_pool.rs), a TLS
+//! send on curl's multi handle (stack.rs), which parses its server's bytes in C. Each new connection is a socket the
+//! zone connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
+//! thread, waking its wait; the stack's thread waits in curl's poll on curl's sockets and the pool's together.
 //!
 //!   apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -17,14 +16,20 @@ mod boringssl;
 mod broker;
 mod chrome_wire;
 mod curl;
+mod request_check;
 mod stack;
+mod tcp_client_socket;
+mod transport_client_socket_pool;
+mod url_request_http_job;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
+use apiclient_net::SendError;
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
@@ -141,6 +146,8 @@ fn read_channel(
             to_broker
                 .send((id, socket))
                 .expect("the stack's thread takes connections until the channel ends");
+            // The pool waits for its connections in the loop's wait.
+            waker.wake();
             continue;
         }
         to_stack
@@ -154,9 +161,8 @@ fn read_channel(
     waker.wake();
 }
 
-/// The stack's loop: every message the reader handed over started, every transfer run, every ended one
-/// answered, until the zone closed the channel. A send with a body starts once its last chunk arrived, curl
-/// taking the whole body (stack.rs).
+/// The stack's loop: every message the reader handed over started, every send run as far as its sockets allow,
+/// every ended one answered, until the zone closed the channel.
 fn serve(
     chan: &Arc<Channel>,
     stack: &mut stack::Stack,
@@ -168,6 +174,9 @@ fn serve(
             .and_then(|()| w.flush())
             .expect("the zone's channel is writable");
     };
+    let pool = transport_client_socket_pool::Pool::new();
+    // The cleartext sends in flight, each with whether its Written was stated.
+    let mut jobs: BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)> = BTreeMap::new();
     // The sends whose body is still arriving, each with its body's bytes so far.
     let mut bodies = protocol::UploadBodies::<stack::Send>::default();
     loop {
@@ -211,10 +220,40 @@ fn serve(
                     panic!("the channel's reader ended without handing over the channel's end")
                 }
             };
-            if let Err(error) = stack.start(id, &send) {
-                answer(FromProcess::Error { id, error });
+            if !send.request.url.starts_with("http:") {
+                if let Err(error) = stack.start(id, &send) {
+                    answer(FromProcess::Error { id, error });
+                }
+                continue;
             }
+            if let Some(why) = request_check::refusal(&send.request) {
+                answer(FromProcess::Error {
+                    id,
+                    error: SendError::Refused(why),
+                });
+                continue;
+            }
+            let job = url_request_http_job::UrlRequestHttpJob::start(
+                &pool,
+                id,
+                &send.partition,
+                &send.request,
+                send.proxy.as_deref(),
+            );
+            jobs.insert(id, (job, false));
         }
+        // The pool's connections: the zone's answer, then what the pool can serve, then the next Connect.
+        let broker = stack.broker();
+        while let Some((id, socket)) = broker.take() {
+            pool.on_connected(id, socket);
+        }
+        while pool.run() {}
+        if !broker.is_asked()
+            && let Some(send) = pool.next_connect()
+        {
+            broker.ask(send);
+        }
+        answer_jobs(&pool, &mut jobs, &answer);
         for e in stack.perform() {
             answer(match e {
                 stack::Event::Written(id) => FromProcess::Written { id },
@@ -222,6 +261,49 @@ fn serve(
                 stack::Event::Answered(id, Err(error)) => FromProcess::Error { id, error },
             });
         }
-        stack.wait();
+        let interests = pool.interests();
+        let fds: Vec<_> = interests
+            .iter()
+            .filter_map(|(t, r, w)| Some((t.raw()?, *r, *w)))
+            .collect();
+        let ready = stack.wait(&fds);
+        let mut ready = ready.into_iter();
+        for (transport, _, _) in &interests {
+            if transport.raw().is_none() {
+                continue;
+            }
+            let (readable, writable) = ready.next().expect("one readiness per descriptor");
+            if readable || writable {
+                pool.on_ready(transport, readable, writable);
+            }
+        }
+        while pool.run() {}
+        answer_jobs(&pool, &mut jobs, &answer);
+    }
+}
+
+/// Each cleartext send's Written once its request is all sent, and its answer once it ended.
+fn answer_jobs(
+    pool: &transport_client_socket_pool::Pool,
+    jobs: &mut BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>,
+    answer: &dyn Fn(FromProcess),
+) {
+    let mut ended = Vec::new();
+    for (&id, (job, stated)) in jobs.iter_mut() {
+        if !*stated && job.request_sent() {
+            *stated = true;
+            answer(FromProcess::Written { id });
+        }
+        if let Some(a) = job.take_answer(|| pool.take_refusal(id)) {
+            ended.push((id, a));
+        }
+    }
+    for (id, a) in ended {
+        jobs.remove(&id);
+        pool.take_refusal(id);
+        answer(match a {
+            Ok(reply) => FromProcess::Reply { id, reply },
+            Err(error) => FromProcess::Error { id, error },
+        });
     }
 }
