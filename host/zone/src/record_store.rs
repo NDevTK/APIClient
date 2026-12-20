@@ -39,7 +39,7 @@ const MAGIC: &str = "apiclient-record-store/1";
 /// SOLVE_TAKE_SPELLING for findings.
 const RECORD_SPELLING: &str = "endpoint-rows/1";
 const FINDING_SPELLING: &str = "finding-rows/1";
-const ENTRY_SPELLING: &str = "entry-rows/2";
+const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 /// The index file's name in the store's directory, and its first line.
@@ -1263,7 +1263,8 @@ mod tests {
     }
 
     /// An entry point row is a SecurityApi row where its act hands the listener a source and a PlainApi row
-    /// where it hands none; a performer, route or source the act does not admit refuses the row.
+    /// where it hands none, each path with the acts that reached it; a performer, route or source the act does
+    /// not admit, or a path that is not an object, refuses the row.
     #[test]
     fn entries_fill_the_entry_rows() {
         let dir = Scratch::new("entries");
@@ -1278,23 +1279,28 @@ mod tests {
             "origin": "https://a.test", "by": "attacker", "sources": [
                 {"name": "message.data:0011223344556677", "value": "js", "types": ["string", "object"]},
                 {"name": "message.origin:8899aabbccddeeff", "value": "js", "types": ["string"]}],
-            "paths": [["domain", "exact"], ["any", "any"]]});
+            "paths": [{"classes": ["domain", "exact"], "acts": [{"kind": "message", "target": "window",
+                "type": "message", "route": "opener", "origin": "https://attacker.test",
+                "originOwned": "attacker-site", "data": "{\"kind\":\"x\"}"}]},
+                {"classes": ["any", "any"], "acts": null, "composeRefused": "no value"}]});
         let click = serde_json::json!({"identity": c, "act": {"kind": "click", "target": "#go", "type": "click"},
             "listener": "00112233445566ff", "origin": "https://a.test", "by": "victim", "sources": [],
-            "paths": [[]]});
+            "paths": [{"classes": [], "acts": [{"kind": "click", "target": "#go", "type": "click"}]}]});
         let mut wrong = click.clone();
         wrong["by"] = "attacker".into();
         let mut bytes = click.clone();
         bytes["sources"] =
             serde_json::json!([{"name": "file:drop-x.bin", "value": "bytes", "types": []}]);
         let mut short = message.clone();
-        short["paths"] = serde_json::json!([["exact"]]);
+        short["paths"] = serde_json::json!([{"classes": ["exact"], "acts": null}]);
+        let mut bare = message.clone();
+        bare["paths"] = serde_json::json!([["domain", "exact"]]);
         let page = format!(
-            "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{short}\n{}\n",
+            "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{short}\n{bare}\n{}\n",
             serde_json::json!({"identity": A})
         );
         let got = s.records(&r, &page);
-        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!(got.len(), 5, "{got:?}");
         let rows: Vec<EntryRow> = s
             .feed()
             .rows()
@@ -1313,11 +1319,27 @@ mod tests {
         assert_eq!(msg.route.as_deref(), Some("opener"));
         assert_eq!(msg.handler.as_deref(), Some("onMsg"));
         assert_eq!(
-            msg.paths,
+            msg.paths
+                .iter()
+                .map(|p| p.classes.clone())
+                .collect::<Vec<_>>(),
             vec![
                 vec![InputClass::Domain, InputClass::Exact],
                 vec![InputClass::Any, InputClass::Any]
             ]
+        );
+        assert!(
+            msg.paths[0]
+                .acts
+                .as_deref()
+                .is_some_and(|a| a.contains("\"originOwned\":\"attacker-site\""))
+        );
+        assert_eq!(
+            (
+                msg.paths[1].acts.as_deref(),
+                msg.paths[1].compose_refused.as_deref()
+            ),
+            (None, Some("no value"))
         );
         assert_eq!(
             msg.sources[1].value,

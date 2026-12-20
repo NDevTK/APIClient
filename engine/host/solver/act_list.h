@@ -12,6 +12,9 @@ struct Flow;
    compositions are appended to `*dl` (flow_deliveries_text's format, malloc'd, NULL for none) and `*refused`
    takes the first data composition's refusal (malloc'd). */
 char *act_list_json(const struct Flow *f, int *no_act, int *unsolved, char **refused, char **dl);
+/* act_list_json's acts up to `f`'s member `upto` - 1, which `f` has called: the members before it and the user acts
+   performed before it, the acts a run performs to reach that member. */
+char *act_list_json_upto(const struct Flow *f, int upto, int *no_act, int *unsolved, char **refused, char **dl);
 /* Whether every member of `f`'s chain it has called states an act a page user can perform, so a browser reaches
    what `f` reached through acts a person performs; 1 for a flow that called no drive. act_list_json's `*no_act` is
    its negation. */

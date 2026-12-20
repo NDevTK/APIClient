@@ -3,7 +3,7 @@
 
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    EntryRow, EntrySource, EntryValue, InputClass, Performer, RecordClass,
+    EntryPath, EntryRow, EntrySource, EntryValue, InputClass, Performer, RecordClass,
 };
 use serde_json::{Map, Value};
 
@@ -20,6 +20,33 @@ fn source(v: &Value) -> Read<EntrySource> {
     Ok(EntrySource {
         name: str_of(o, "name")?,
         value,
+    })
+}
+
+/// One path of a row with `n` sources: its classes, aligned with them, the acts that reached it, and a composition's
+/// refusal.
+fn path(v: &Value, n: usize) -> Read<EntryPath> {
+    let o = object(v, "paths")?;
+    let classes = array(member(o, "classes")?, "classes")?;
+    if classes.len() != n {
+        return Err("a path states a class count other than the sources'".to_owned());
+    }
+    let acts = member(o, "acts")?;
+    Ok(EntryPath {
+        classes: classes
+            .iter()
+            .map(|c| {
+                let c = text(c, "classes")?;
+                InputClass::from_token(&c)
+                    .ok_or_else(|| format!("a path's class `{c}` is none of the four"))
+            })
+            .collect::<Read<_>>()?,
+        acts: match acts {
+            Value::Null => None,
+            Value::Array(_) => Some(acts.to_string()),
+            _ => return Err("a path's `acts` is not null or an array".to_owned()),
+        },
+        compose_refused: text_if(o, "composeRefused")?,
     })
 }
 
@@ -56,19 +83,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         .collect::<Read<Vec<_>>>()?;
     let paths = array(member(o, "paths")?, "paths")?
         .iter()
-        .map(|p| {
-            let p = array(p, "paths")?;
-            if p.len() != sources.len() {
-                return Err("a path states a class count other than the sources'".to_owned());
-            }
-            p.iter()
-                .map(|c| {
-                    let c = text(c, "paths")?;
-                    InputClass::from_token(&c)
-                        .ok_or_else(|| format!("a path's class `{c}` is none of the four"))
-                })
-                .collect()
-        })
+        .map(|p| path(p, sources.len()))
         .collect::<Read<Vec<_>>>()?;
     let listener = str_of(o, "listener")?;
     if listener.len() != 16

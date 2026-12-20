@@ -1,7 +1,9 @@
 /* The JavaScript entry points a page registers — see entry_point.h. */
 #include "solver/entry_point.h"
 #include "core/json_buf.h"
+#include "solver/act_list.h"
 #include "solver/concolic.h"
+#include "solver/flow.h"
 #include "solver/novelty.h"
 #include "solver/reclaim.h"
 #include "check.h"
@@ -9,11 +11,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* One distinct path a finished flow reached an entry point on: `cls`, its row's `nsrc` ConcolicInputClass values
+   in the order of the sources (NULL for none), and the acts that flow performed to reach it (act_list_json_upto,
+   NULL where a member has no act a person performs) with what refused a message's composition (NULL for none),
+   each owned. */
+typedef struct { int *cls; char *acts; char *refused; } EntryPath;
+
 /* The rows in filing order and an open-addressed index of their identities at a load factor of at most one half,
    so a sighting is answered in O(1) expected at any size. A row is its fixed members as JSON text (`head`, the
-   object unclosed) and the distinct paths a finished flow reached it on, each `nsrc` ConcolicInputClass values
-   in the order of its sources; `queued` while it changed since the zone's take last reached it. */
-typedef struct { NoveltyId id; char *head; int nsrc; int *paths; int npaths; int queued; } EntryRow;
+   object unclosed) and its paths; `queued` while it changed since the zone's take last reached it. */
+typedef struct { NoveltyId id; char *head; int nsrc; EntryPath *paths; int npaths; int queued; } EntryRow;
 static EntryRow *g_rows; static int g_rows_n, g_rows_cap;
 static int *g_queue; static int g_queue_n, g_queue_cap;   /* the rows queued, in queueing order */
 static int *g_index; static int g_index_cap;   /* row index + 1, 0 for an empty slot */
@@ -105,17 +112,29 @@ static void row_queue(int i) {
     g_queue[g_queue_n++] = i;
 }
 
-/* `path` (`nsrc` classes) added to row `r` where no equal path stands. Answers whether it was added. */
-static int row_path_add(EntryRow *r, const int *path) {
-    int *grown;
+/* `path` (`nsrc` classes) added to row `r` where no equal path stands, with the acts the running flow `f` performs
+   to reach its chain's member `member`. Answers whether it was added. */
+static int row_path_add(EntryRow *r, const int *path, const struct Flow *f, int member) {
+    EntryPath *grown, *p;
+    int no_act, unsolved;
+    char *dl;
 
-    for (int p = 0; p < r->npaths; p++)
-        if (!memcmp(&r->paths[p * r->nsrc], path, (size_t)r->nsrc * sizeof *path)) return 0;
-    grown = realloc(r->paths, (size_t)(r->npaths + 1) * (size_t)(r->nsrc ? r->nsrc : 1) * sizeof *grown);
+    for (int k = 0; k < r->npaths; k++)
+        if (!r->nsrc || !memcmp(r->paths[k].cls, path, (size_t)r->nsrc * sizeof *path)) return 0;
+    grown = realloc(r->paths, (size_t)(r->npaths + 1) * sizeof *grown);
     CHECK(grown, "entry point: OOM recording a path");
     r->paths = grown;
-    if (r->nsrc) memcpy(&r->paths[r->npaths * r->nsrc], path, (size_t)r->nsrc * sizeof *path);
-    r->npaths++;
+    p = &r->paths[r->npaths++];
+    p->cls = NULL;
+    if (r->nsrc) {
+        p->cls = malloc((size_t)r->nsrc * sizeof *p->cls);
+        CHECK(p->cls, "entry point: OOM recording a path");
+        memcpy(p->cls, path, (size_t)r->nsrc * sizeof *path);
+    }
+    p->acts = act_list_json_upto(f, member + 1, &no_act, &unsolved, &p->refused, &dl);
+    DCHECK(!p->acts == no_act, "an act list stated acts for a chain one of whose members has no act, or none for one "
+                               "whose members all have one");
+    free(dl);
     return 1;
 }
 
@@ -127,12 +146,17 @@ static char *row_line(const EntryRow *r) {
     json_buf_raw(&b, r->head);
     json_buf_raw(&b, ","); json_buf_key(&b, "paths"); json_buf_raw(&b, "[");
     for (int p = 0; p < r->npaths; p++) {
-        json_buf_raw(&b, p ? ",[" : "[");
+        const EntryPath *e = &r->paths[p];
+
+        json_buf_raw(&b, p ? ",{" : "{");
+        json_buf_key(&b, "classes"); json_buf_raw(&b, "[");
         for (int k = 0; k < r->nsrc; k++) {
             if (k) json_buf_raw(&b, ",");
-            json_buf_str(&b, concolic_input_token((ConcolicInputClass)r->paths[p * r->nsrc + k]));
+            json_buf_str(&b, concolic_input_token((ConcolicInputClass)e->cls[k]));
         }
-        json_buf_raw(&b, "]");
+        json_buf_raw(&b, "],"); json_buf_key(&b, "acts"); json_buf_raw(&b, e->acts ? e->acts : "null");
+        if (e->refused) { json_buf_raw(&b, ","); json_buf_key(&b, "composeRefused"); json_buf_str(&b, e->refused); }
+        json_buf_raw(&b, "}");
     }
     json_buf_raw(&b, "]}");
     line = json_buf_take(&b);
@@ -140,13 +164,13 @@ static char *row_line(const EntryRow *r) {
     return line;
 }
 
-/* Named residual. Not covered: a path's delivery composed from its sources' domains and verified by re-running to
-   the listener; and a sink an attacker source reaches is a search (solve.c), not an entry point row. Next diff
-   builds the delivery act_list_json composes for the finishing flow (message_compose), queued for verification
-   as a witness is (solver/witness_verify.h). Its absence shows as an entry point row whose paths state classes
-   and no delivery. */
+/* Named residual. Not covered: a path's delivery verified by re-running to the listener; and a sink an attacker
+   source reaches is a search (solve.c), not an entry point row. Next diff builds the verification: the path's
+   composed messages (the deliveries act_list_json_upto hands back) queued as a witness's are
+   (solver/witness_verify.h), with a key naming the entry point and the path, and observed at this note in the
+   verifying flow. Its absence shows as an entry point row whose paths state acts and no verification. */
 void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
-                      const EntrySource *src, int n, const int *path) {
+                      const EntrySource *src, int n, const int *path, const struct Flow *f, int member) {
     char hex[17];
     const char *fields[2] = { act, hex };
     NoveltyId id;
@@ -154,6 +178,9 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
 
     DCHECK(act && *act == '{' && origin && *origin && n >= 0 && (n == 0 || src),
            "an entry point was noted with no act object, no origin or a source count with no sources");
+    DCHECK(!path == !f && (!f || (f == flow_running() && member >= 0)),
+           "an entry point's path was noted without the finishing flow that ran it, or that flow is not running, or "
+           "a flow was named at the act");
     DCHECK((by == ENTRY_BY_ATTACKER) == (strstr(act, "\"kind\":\"message\"") != NULL),
            "an entry point's performer disagrees with its act: the attacker's document performs exactly the "
            "message act, and the victim every other");
@@ -165,7 +192,7 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
         EntryRow *r = &g_rows[*slot - 1];
 
         DCHECKF(r->nsrc == n, "an entry point was noted with %d sources, and its row states %d", n, r->nsrc);
-        if (path && row_path_add(r, path)) row_queue(*slot - 1);
+        if (path && row_path_add(r, path, f, member)) row_queue(*slot - 1);
         if (!path) novelty_credit(NOVELTY_ENTRY, 0);
         return;
     }
@@ -178,7 +205,7 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
         g_rows_cap = cap;
     }
     g_rows[g_rows_n] = (EntryRow){ id, row_json(id, act, listener, origin, by, src, n), n, NULL, 0, 0 };
-    if (path) row_path_add(&g_rows[g_rows_n], path);
+    if (path) row_path_add(&g_rows[g_rows_n], path, f, member);
     *slot = ++g_rows_n;
     row_queue(g_rows_n - 1);
     novelty_credit(NOVELTY_ENTRY, novelty_note(NOVELTY_ENTRY, id));
@@ -213,7 +240,15 @@ const char *entry_point_take(void) {
 }
 
 void entry_point_free(void) {
-    for (int i = 0; i < g_rows_n; i++) { free(g_rows[i].head); free(g_rows[i].paths); }
+    for (int i = 0; i < g_rows_n; i++) {
+        for (int p = 0; p < g_rows[i].npaths; p++) {
+            free(g_rows[i].paths[p].cls);
+            free(g_rows[i].paths[p].acts);
+            free(g_rows[i].paths[p].refused);
+        }
+        free(g_rows[i].head);
+        free(g_rows[i].paths);
+    }
     free(g_rows);
     free(g_index);
     free(g_take_page);

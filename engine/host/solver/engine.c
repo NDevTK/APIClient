@@ -9213,15 +9213,17 @@ static int engine_entry_sources(uint64_t hash, const char *act, char *a, char *b
     return n;
 }
 
-/* The entry point the listener act `act` reaches (solver/entry_point.h), with engine_entry_sources' sources; `path`
-   as entry_point_note takes it. */
-static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bool dispatched, const int *path) {
+/* The entry point the listener act `act` reaches (solver/entry_point.h), with engine_entry_sources' sources; `path`,
+   `f` and `member` as entry_point_note takes them. */
+static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bool dispatched, const int *path,
+                              const Flow *f, int member) {
     char a[ENGINE_ENTRY_NAME], b[ENGINE_ENTRY_NAME];
     EntrySource src[2];
     int n = engine_entry_sources(hash, act, a, b, src);
 
     entry_point_note(act, hash, dispatched, origin_serialized(policy_container_self_origin(document_policy(ctx))),
-                     strstr(act, "\"kind\":\"message\"") ? ENTRY_BY_ATTACKER : ENTRY_BY_VICTIM, src, n, path);
+                     strstr(act, "\"kind\":\"message\"") ? ENTRY_BY_ATTACKER : ENTRY_BY_VICTIM, src, n, path, f,
+                     member);
 }
 
 /* Each entry point finishing flow `f` performed, at the first call of each listener its chain drives under an act,
@@ -9237,7 +9239,7 @@ static void engine_entry_paths(JSContext *ctx, const Flow *f) {
         n = engine_entry_sources(f->orphan_chain[k], f->orphan_acts[k], a, b, src);
         for (int i = 0; i < n; i++) path[i] = (int)concolic_input_class_of(src[i].name);
         engine_entry_note(ctx, f->orphan_chain[k], f->orphan_acts[k],
-                          strstr(f->orphan_acts[k], "\"kind\":\"click\"") != NULL, path);
+                          strstr(f->orphan_acts[k], "\"kind\":\"click\"") != NULL, path, f, k);
     }
 }
 
@@ -10093,7 +10095,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
     hash = JS_OrphanHash(ctx, fn);
-    engine_entry_note(ctx, hash, act, dispatched != NULL, NULL);
+    engine_entry_note(ctx, hash, act, dispatched != NULL, NULL, NULL, 0);
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
     free(dispatched);

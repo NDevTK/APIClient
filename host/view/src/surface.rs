@@ -424,6 +424,18 @@ pub struct EntrySource {
     pub value: EntryValue,
 }
 
+/// One distinct finished path that reached an entry point.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct EntryPath {
+    /// The class the path held of each source, aligned with the row's `sources`.
+    pub classes: Vec<InputClass>,
+    /// The acts its flow performed to reach the entry point, as a PoC's `acts` (solver/act_list.h), each message's
+    /// data and origin composed from its domain; None where a member of its chain has no act a person performs.
+    pub acts: Option<String>,
+    /// What refused a message's data composition, where one did.
+    pub compose_refused: Option<String>,
+}
+
 /// A JavaScript entry point a page registers (solver/entry_point.h's row): a listener an act another party
 /// performs reaches, with the sources the act hands it. A SecurityApi row when a source is handed, else a
 /// PlainApi row.
@@ -449,9 +461,8 @@ pub struct EntryRow {
     pub route: Option<String>,
     pub route_refused: Option<String>,
     pub sources: Vec<EntrySource>,
-    /// Each distinct finished path that reached the entry point, as the class it held of each source, aligned
-    /// with `sources`.
-    pub paths: Vec<Vec<InputClass>>,
+    /// Each distinct finished path that reached the entry point.
+    pub paths: Vec<EntryPath>,
 }
 
 /// How the zone answered one exchange of the person's world.

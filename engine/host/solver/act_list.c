@@ -161,33 +161,24 @@ int act_list_drivable(const Flow *f)
     return 1;
 }
 
-char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, char **dl)
+/* The acts of `f`'s first `upto` called members in performance order, with the user acts performed before the last
+   of them and, where `after`, those performed after it too; act_list_json's other arguments. */
+static char *acts_json(const Flow *f, int upto, int after, int *no_act, int *unsolved, char **refused, char **dl)
 {
-    int called = act_list_called(f), k, s = 0, first = 1;
+    int k, s = 0, first = 1;
     JsonBuf b = { 0 };
-
-    *no_act = 0;
-    *unsolved = 0;
-    *refused = NULL;
-    *dl = NULL;
-    /* A seeded drive writes its chain with its mark, so only the cold tier's rebuild (cold.c's 'o' record:
-       `orphan_want` with nothing claimed) leaves a drive that has called nothing. Its replay before the first
-       claim is the page's own reach, as engine.c's fork treats it ("a drive that has called nothing"), so it
-       contributes no drive act; the modelled user acts still name themselves. */
-    DCHECK(!f->orphan || called > 0 || (f->orphan_want && f->orphan_claim_at == 0),
-           "an act list was asked of a drive whose chain has no called member and which is not a resumed drive "
-           "waiting for its first call — the mark and the chain are written together at the seed and at the claim");
     BookSpan span;
 
-    if (called == 0 && f->user_acts_n == 0) return NULL;
-    if (!act_list_drivable(f)) { *no_act = 1; return NULL; }
+    for (k = 0; k < upto; k++)
+        if (!f->orphan_acts[k]) { *no_act = 1; return NULL; }
     BOOK_BEGIN(&span, BOOK_ACT_LIST);
-    BOOK_UNITS(&span, called + f->user_acts_n);
+    BOOK_UNITS(&span, upto + f->user_acts_n);
     json_buf_raw(&b, "[");
     /* In performance order: a user act performed after `user_act_at` called members stands before that member. */
-    for (k = 0; k <= called; k++) {
-        for (; s < f->user_acts_n && f->user_act_at[s] <= k; s++) acts_append(&b, &first, f->user_acts[s]);
-        if (k == called) break;
+    for (k = 0; k <= upto; k++) {
+        for (; s < f->user_acts_n && f->user_act_at[s] <= k && (after || k < upto); s++)
+            acts_append(&b, &first, f->user_acts[s]);
+        if (k == upto) break;
         if (strstr(f->orphan_acts[k], "\"kind\":\"message\"")) {
             char *act = message_act(f, k, refused, unsolved, dl);
 
@@ -200,6 +191,36 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
     json_buf_raw(&b, "]");
     BOOK_END(&span);
     return json_buf_take(&b);
+}
+
+char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, char **dl)
+{
+    int called = act_list_called(f);
+
+    *no_act = 0;
+    *unsolved = 0;
+    *refused = NULL;
+    *dl = NULL;
+    /* A seeded drive writes its chain with its mark, so only the cold tier's rebuild (cold.c's 'o' record:
+       `orphan_want` with nothing claimed) leaves a drive that has called nothing. Its replay before the first
+       claim is the page's own reach, as engine.c's fork treats it ("a drive that has called nothing"), so it
+       contributes no drive act; the modelled user acts still name themselves. */
+    DCHECK(!f->orphan || called > 0 || (f->orphan_want && f->orphan_claim_at == 0),
+           "an act list was asked of a drive whose chain has no called member and which is not a resumed drive "
+           "waiting for its first call — the mark and the chain are written together at the seed and at the claim");
+    if (called == 0 && f->user_acts_n == 0) return NULL;
+    return acts_json(f, called, 1, no_act, unsolved, refused, dl);
+}
+
+char *act_list_json_upto(const Flow *f, int upto, int *no_act, int *unsolved, char **refused, char **dl)
+{
+    DCHECKF(upto > 0 && upto <= act_list_called(f),
+            "an act list up to member %d was asked of a flow that has called %d", upto, act_list_called(f));
+    *no_act = 0;
+    *unsolved = 0;
+    *refused = NULL;
+    *dl = NULL;
+    return acts_json(f, upto, 0, no_act, unsolved, refused, dl);
 }
 
 

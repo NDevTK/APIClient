@@ -1,8 +1,8 @@
 //! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled
 //! lines of a fixed width the panel pages through. A request record states its egress signals, what an attacker
 //! source roots, its minimal input classes, the state it assumed, its params, and each witness with its
-//! verification, its steps (poc_steps.rs) and the recipe; an entry point states its act, its listener and the
-//! sources the act hands it; a finding states its sink, source, the exact payload that fired, a request finding the
+//! verification, its steps (poc_steps.rs) and the recipe; an entry point states its act, its listener, the
+//! sources the act hands it and each path that reached it with its steps; a finding states its sink, source, the exact payload that fired, a request finding the
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
@@ -484,22 +484,20 @@ fn entry(l: &mut Lines, e: &EntryRow) {
         };
         l.field(&s.name, &v);
     }
-    if !e.paths.is_empty() {
-        l.heading("Paths that reached it");
-    }
+    // Each path that reached it: the class it held of each source, and the acts that reached it as steps.
     for (k, path) in e.paths.iter().enumerate() {
-        let v: Vec<String> = e
-            .sources
-            .iter()
-            .zip(path)
-            .map(|(s, c)| format!("{}: {}", s.name, input(*c)))
-            .collect();
-        let v = if v.is_empty() {
-            "no source".to_owned()
-        } else {
-            v.join(", ")
-        };
-        l.field(&format!("path {}", k + 1), &v);
+        l.heading(&format!("Path {}", k + 1));
+        if e.sources.is_empty() {
+            l.field("sources", "none: the act hands the listener no source");
+        }
+        for (s, c) in e.sources.iter().zip(&path.classes) {
+            l.field(&s.name, input(*c));
+        }
+        l.opt("not composed", &path.compose_refused);
+        match &path.acts {
+            Some(acts) => steps(l, Some(acts), None),
+            None => l.field("steps", "a called member has no act a person performs"),
+        }
     }
 }
 

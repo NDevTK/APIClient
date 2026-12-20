@@ -21,22 +21,28 @@ typedef struct {
     int types;
 } EntrySource;
 
+struct Flow;
+
 /* The entry point listener_act_of's `act` reaches in a document of serialized origin `origin`, whose listener is
    the body of cross-session name `listener` (quickjs's JS_OrphanHash), performed `by`, handing the listener the
    `n` sources `src`. A `dispatched` act (a click) is one event dispatched along its path, so its entry point is
    the act at its target, whichever listener the walk met first; any other act calls its one listener, which is
    part of what the entry point is. A new entry point is filed and its NOVELTY_ENTRY identity credited to the
-   running flow; a known one is a known-unpaid ask. `path` is NULL at the act, and at a finishing flow that
-   performed it the `n` classes (concolic.h's ConcolicInputClass) its path holds of each source, which the row
-   keeps once per distinct vector. Borrows every argument. */
+   running flow; a known one is a known-unpaid ask. `path` and `f` are NULL at the act. At a finishing flow `f`,
+   running, that performed it as its chain's member `member`, `path` is the `n` classes (concolic.h's
+   ConcolicInputClass) its path holds of each source, which the row keeps once per distinct vector with the acts
+   `f` performs to reach that member (act_list_json_upto). Borrows every argument. */
 void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
-                      const EntrySource *src, int n, const int *path);
+                      const EntrySource *src, int n, const int *path, const struct Flow *f, int member);
 
 /* The entry point rows filed or changed since the zone's take last reached them, one page of the line
    ENTRY_TAKE_SPELLING and then one JSON row per line, `identity` first (solver/novelty.h's spelling), or "" once
-   every row was taken. A row's `paths` is an array of the distinct finished paths that reached it, each an array of
-   `any`|`type`|`domain`|`exact` aligned with `sources`. The page is this file's until the next call. */
-#define ENTRY_TAKE_SPELLING "entry-rows/2"
+   every row was taken. A row's `paths` is an array of the distinct finished paths that reached it, each an object:
+   `classes`, an array of `any`|`type`|`domain`|`exact` aligned with `sources`; `acts`, the acts its flow performed
+   to reach the entry point as a PoC states them, each message's data and origin composed from its domain, or null
+   where a member of the chain has no act a person performs; and `composeRefused`, where a message's data composed
+   none, what refused it. The page is this file's until the next call. */
+#define ENTRY_TAKE_SPELLING "entry-rows/3"
 const char *entry_point_take(void);
 
 /* Releases the table; the agent's release column calls it beside endpoint_free, before novelty_free. */

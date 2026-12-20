@@ -356,7 +356,7 @@ fn entry(e: &EntryRow) -> Record {
     let input = e
         .paths
         .iter()
-        .map(|p| p.iter().map(|c| input_rank(*c)).max().unwrap_or(0))
+        .map(|p| p.classes.iter().map(|c| input_rank(*c)).max().unwrap_or(0))
         .min()
         .unwrap_or(5);
     let mut facets = BTreeSet::from([(Facet::Act, e.act.clone())]);
