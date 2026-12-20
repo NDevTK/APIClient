@@ -2552,7 +2552,6 @@ static const char *const ep_dest_token[] = { NULL, "same-origin", "cross-origin"
 typedef struct EpAssumeSet { char **e; int n; } EpAssumeSet;
 /* One attacker source's minimal input class (concolic.h's ConcolicInputClass); `src` owned. */
 typedef struct EpInput { char *src; int cls; } EpInput;
-static const char *const ep_input_token[] = { "any", "type", "domain", "exact" };
 /* `delivery` is a marking sighting's `{victimAct, sources}` as owned JSON, NULL for one that marks nothing. `in`
    is an asked sighting's input classes, sorted by source: every source rooting a marking piece and every
    attacker source its path constrained. */
@@ -4024,7 +4023,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
                    "a record's input classes are not sorted by source, or name one source twice");
             if (k) json_buf_raw(b, ",");
             json_buf_raw(b, "{"); json_buf_key(b, "source"); json_buf_str(b, e->inp[k].src);
-            json_buf_raw(b, ","); json_buf_key(b, "class"); json_buf_str(b, ep_input_token[e->inp[k].cls]);
+            json_buf_raw(b, ","); json_buf_key(b, "class"); json_buf_str(b, concolic_input_token((ConcolicInputClass)e->inp[k].cls));
             json_buf_raw(b, "}");
         }
         json_buf_raw(b, "]");

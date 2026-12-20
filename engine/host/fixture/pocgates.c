@@ -31,13 +31,31 @@ static void probes_pocgates(const char *js, Probe *tab, int *n) {
     fold_row(&sp_tt, &sp_why, hn && s_field(js, "innerHTML", ns, ",\"precondition\":\"same-origin\""),
              "the PoC whose path took the arm where this origin's storage holds `beta` is not labelled with that "
              "precondition");
-    fold_row(&sp_tt, &sp_why, !(hn && s_field(js, "innerHTML", ns, "localStorage")),
+    fold_row(&sp_tt, &sp_why, !(hn && s_field(js, "innerHTML", ns, "{\"source\":\"localStorage")),
              "the PoC names the storage source its path pinned as though an attacker delivered it");
+    /* Each PoC states its minimal input classes: the gated one the fragment its path pinned as one exact value,
+       the stored-value one its root alone, a string domain; and the stored-value one the stored key it took as
+       present among the state its fired path assumed. */
+    const char *gi_why = NULL; int gi_tt = 1;
+    fold_row(&gi_tt, &gi_why, hq && s_field(js, "innerHTML", qs, "{\"source\":\"location.hash\",\"class\":\"exact\"}"),
+             "the gated PoC does not state the fragment its path pinned as one exact value");
+    const char *si_why = NULL; int si_tt = 1;
+    fold_row(&si_tt, &si_why,
+             hn && s_field(js, "innerHTML", ns, "\"inputClass\":[{\"source\":\"window.name\",\"class\":\"domain\"}]"),
+             "the stored-value PoC does not state its root, window.name, as its one source and a string domain");
+    const char *sa_why = NULL; int sa_tt = 1;
+    fold_row(&sa_tt, &sa_why,
+             hn && s_field(js, "innerHTML", ns, "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"") &&
+                 s_field(js, "innerHTML", ns, "pgMode"),
+             "the stored-value PoC does not state the arm that took the stored key as present");
     const Probe rows[] = {
         { "pg-gated", gt_tt, "/api/pg-gated", SESS_EXPLORE, gt_why },
         { "pg-gates-poc", gp_tt, "pgParams.get('q')", SESS_EXPLORE, gp_why },
         { "pg-stored", st_tt, "/api/pg-stored", SESS_EXPLORE, st_why },
         { "pg-stored-pre", sp_tt, "'pgPre').innerHTML = window.name", SESS_EXPLORE, sp_why },
+        { "pg-gates-input", gi_tt, "pgParams.get('q')", SESS_EXPLORE, gi_why, .gate = "pg-gates-poc" },
+        { "pg-stored-input", si_tt, "'pgPre').innerHTML = window.name", SESS_EXPLORE, si_why },
+        { "pg-stored-assumes", sa_tt, "'pgPre').innerHTML = window.name", SESS_EXPLORE, sa_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

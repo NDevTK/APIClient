@@ -332,7 +332,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"trustedTypes":"script"],"searched":N[,"deliveryProbed":B][,"sourceEncodes":".."]
                       [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
                       [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
-                      [,"pinnedSources":[..]],"assumes":[..]}`
+                      [,"pinnedSources":[..]],"assumes":[..],"inputClass":[..]}`
      parked search  `{"sink":..,"source":..,"search":"parked","tried":N,"resumed":R,"resumedWithdrawn":RW,
                       "reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
@@ -574,6 +574,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     destination, the empty string included. The trusted zone computes the egress signals from it.
      `assumes`      the application state the fired path assumed, always present: its priced decisions as one
                     set in endpoint.h's `assumes` entry grammar, `[]` for a path that assumed nothing.
+     `inputClass`   the minimal input class per attacker source in endpoint.h's grammar, always present: what the
+                    route's path held over each source at the sink, the root's raised to `domain` (finding_inputs_of).
      `cspBlocks`    the page's serialized CSP, present only when it kills THIS vector. Absent = CSP §4.2.3
                     "Should element's inline type behavior be blocked by Content Security Policy?" returned
                     "Allowed", or the class has no inline check: an `eval` fires only past §4.4.1
@@ -629,11 +631,9 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                                     flow arriving with its own context probe (solve_eval_sink's verifying
                                     branch) — because a DETECTION that pinned a principal records a
                                     `senderDemand` instead of opening the search.
-                      Absent is not one of those and is never read as `none`: this engine did not state it,
-                    for a search whose path was never frozen or an artifact built before the field existed (the
-                    trusted zone's JS deploys from the tree before this C is built). Read as `none` it would
-                    deliver with an opaque identity to origin-gating victims and manufacture no-hit divergences,
-                    so the verdict is stated on every examined entry and a consumer spells all three arms.
+                      Absent is not one of those and is never read as `none`: this engine did not state it, for
+                    a search whose path was never frozen. Read as `none` it would deliver with an opaque identity
+                    to origin-gating victims, so a consumer spells all three arms.
      `principalPins` the evidence under an `unforgeable` verdict, present exactly then: one entry per pin the
                     replayed path made, `{"principal":<src>,"equals":<token>,"kind":<report kind>,"loose":B
                     [,"subject":<identity compared>]}`. They conjoin. `subject` is the principal's own `src` for

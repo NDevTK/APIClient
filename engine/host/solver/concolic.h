@@ -681,6 +681,8 @@ int         concolic_path_heads(const char *root, void (*cb)(void *ud, const cha
    one source, named by the getter. */
 typedef enum { CONCOLIC_INPUT_ANY = 0, CONCOLIC_INPUT_TYPE, CONCOLIC_INPUT_DOMAIN, CONCOLIC_INPUT_EXACT }
     ConcolicInputClass;
+/* The one spelling of an input class a record states: `any`, `type`, `domain`, `exact`. */
+const char *concolic_input_token(ConcolicInputClass cls);
 /* The class of the declared source `src` (asserted declared), its base's for a getter row. */
 ConcolicInputClass concolic_input_class(const char *src);
 /* The class of source path `src`, declared or not (an act's source a drive names without declaring it): a declared

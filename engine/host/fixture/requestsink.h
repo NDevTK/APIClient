@@ -1,7 +1,7 @@
 /* THE REQUEST-SINK DOCUMENT: requests whose address, header or body an attacker source roots, one source per
    request. A credentialed fetch to an address the fragment supplies, and an uncredentialed POST a button's click
    listener sends to an address a query value supplies, are request-class findings (the attacker picks the
-   host), as is a fetch of a query value behind a global this session lacks, whose fire assumes it present. A same-origin fetch whose path a query value extends, a POST whose header and body query values supply,
+   host). A same-origin fetch whose path a query value extends, a POST whose header and body query values supply,
    an uncredentialed GET to another origin, an uncredentialed GET whose origin the page pins, and a DELETE the
    page sends only from its own button's click listener carry the security-relevant mark, the last stating that
    a victim act stands on its path. Two stay plain API records: a fetch in a function the page never calls
@@ -32,7 +32,6 @@ static const char HTML_REQUESTSINK[] =
     "function rqNeverCalled() { var o = rqQ.get('o'); if (o !== null) fetch('/api/rq-orphan/' + o); }"
     "var rqStored = localStorage.getItem('rqk');"
     "if (rqStored !== null) fetch('/api/rq-store?k=' + encodeURIComponent(rqStored));"
-    "if (window.__rqFlag) fetch(rqQ.get('f'), { credentials: 'include' });"
     "document.getElementById('rqGoBtn').addEventListener('click', function () {"
     "  fetch(rqQ.get('go'), { method: 'POST', credentials: 'omit' });"
     "});"

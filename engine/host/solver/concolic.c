@@ -5892,6 +5892,17 @@ ConcolicInputClass concolic_input_class_of(const char *src)
    facets mapped back through its operation, as concolic_path_gates' residual maps an equality's, and a facet's
    arm marked as the example's. Absence shows as: a record reached only behind a check on a derived read whose
    class reads `any`, or one the observed load reaches whose class reads stronger than `any`. */
+const char *concolic_input_token(ConcolicInputClass cls)
+{
+    switch (cls) {
+    case CONCOLIC_INPUT_ANY:    return "any";
+    case CONCOLIC_INPUT_TYPE:   return "type";
+    case CONCOLIC_INPUT_DOMAIN: return "domain";
+    case CONCOLIC_INPUT_EXACT:  return "exact";
+    }
+    CHECK_FAIL("an input class outside ConcolicInputClass was spelled");
+}
+
 ConcolicInputClass concolic_input_class(const char *src)
 {
     int row = src_row(src, strlen(src));

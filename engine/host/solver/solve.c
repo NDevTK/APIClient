@@ -308,6 +308,12 @@ typedef struct {
        released with it: a fork of that flow carries them, so a candidate on its path is born holding them
        (flow_priced_take_route, DCHECK_BORN_AS_FORK). */
     FlowPricedRoute *route_priced;
+    /* The minimal input class of each attacker source on the route an exploring flow froze, read at the sink
+       (route_inputs_take), sorted by source, `route_nin` of them, owned; `route_in_asked` once one was read. A
+       candidate's reads of a delivered source answer bytes and constrain nothing, so a route a candidate froze
+       keeps the classes of the route it replayed. */
+    struct RouteInput *route_in;
+    int route_nin, route_in_asked;
     /* The snapshot standing before the first read of the delivery's base source on the frozen path
        (solver/source_cut.h), one reference taken and released with `reinject`; NULL where the detecting flow's
        history holds none. `cut_seeded` counts candidates forked off it (`seededAtCut`); `cut_why` names why the
@@ -399,13 +405,14 @@ static void candidate_measured(void);
 typedef struct { char *method, *url, *destination; FetchCredentialsMode credentials; FetchAddressClass address; }
         RequestLeft;
 /* `left` is a request finding's leaving request; its `method` is NULL for every other class. `assumes` is the
-   fired path's priced decisions as flow_priced_set gives them, `nassumes` of them, owned. `first` is whether no
-   earlier finding held its NOVELTY_FINDING identity when it was stored: the one the zone's take states for that
+   fired path's priced decisions as flow_priced_set gives them, `nassumes` of them, owned. `in` is the minimal
+   input class per attacker source (finding_inputs_of), `nin` of them, owned. `first` is whether no earlier
+   finding held its NOVELTY_FINDING identity when it was stored: the one the zone's take states for that
    identity. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
                  char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; char **assumes; int nassumes;
-                 int first; }
+                 struct RouteInput *in; int nin; int first; }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -1670,6 +1677,56 @@ static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc) {
    function no act calls is API learning, so a route whose chain holds such a member is superseded by the first
    flow standing at this sink whose chain holds none, in whichever order the scheduler reached the two. A route
    with no such member is never superseded. */
+/* One attacker source's minimal input class on a route (concolic.h's ConcolicInputClass); `src` owned. */
+typedef struct RouteInput { char *src; ConcolicInputClass cls; } RouteInput;
+
+static void route_input_add(Cand *e, const char *src, ConcolicInputClass cls) {
+    RouteInput *g;
+
+    for (int i = 0; i < e->route_nin; i++)
+        if (!strcmp(e->route_in[i].src, src)) {
+            if (cls > e->route_in[i].cls) e->route_in[i].cls = cls;
+            return;
+        }
+    g = realloc(e->route_in, (size_t)(e->route_nin + 1) * sizeof *g);
+    CHECK(g, "solve: OOM recording a route's input classes");
+    e->route_in = g;
+    g[e->route_nin].src = reclaim_strdup(src);
+    CHECK(g[e->route_nin].src, "solve: OOM recording a route's input classes");
+    g[e->route_nin++].cls = cls;
+}
+static void route_input_visit(void *ud, const char *src, ConcolicInputClass cls) { route_input_add(ud, src, cls); }
+/* A declared source of the search's root with a browser delivery, at the class the path holds over it. */
+static void route_root_visit(void *ud, const char *p, size_t n) {
+    const char *kind = NULL;
+    char prefix = 0, *m = reclaim_strndup(p, n);
+
+    CHECK(m, "solve: OOM reading a route's root");
+    if (concolic_source_delivery(m, &kind, &prefix)) route_input_add(ud, m, concolic_input_class(m));
+    free(m);
+}
+static int route_input_cmp(const void *x, const void *y) {
+    return strcmp(((const RouteInput *)x)->src, ((const RouteInput *)y)->src);
+}
+static void route_inputs_free(Cand *e) {
+    for (int i = 0; i < e->route_nin; i++) free(e->route_in[i].src);
+    free(e->route_in);
+    e->route_in = NULL;
+    e->route_nin = 0;
+}
+/* The input classes of the running exploring flow, standing at search `e`'s sink with its root unknown, as `e`'s
+   route's: the declared sources of the root and every attacker source the path constrained, as endpoint.c reads
+   a sighting's. */
+static void route_inputs_take(Cand *e) {
+    DCHECK(flow_running() && !flow_running()->cand_src,
+           "a route's input classes were read in a candidate world, whose delivered sources hold no constraint");
+    route_inputs_free(e);
+    concolic_root_declared_each(e->root, route_root_visit, e);
+    concolic_input_constrained_each(route_input_visit, e);
+    if (e->route_nin > 1) qsort(e->route_in, (size_t)e->route_nin, sizeof *e->route_in, route_input_cmp);
+    e->route_in_asked = 1;
+}
+
 static void cand_learn_path(Cand *e) {
     const Flow *f = flow_running();
     int drivable;
@@ -1685,6 +1742,7 @@ static void cand_learn_path(Cand *e) {
         return;  /* a solved search seeds no further candidates — see record_sink */
     }
     e->route_no_act = !drivable;
+    if (f && !f->cand_src && e->root) route_inputs_take(e);
     e->reinject = decide_freeze_path();
     DCHECK(e->route_acct == NULL,
            "a search's route account was taken twice for one route — it is taken with the path");
@@ -2061,6 +2119,35 @@ static RequestLeft request_left_of(const FetchRequest *req) {
                           .address = req->address };
 }
 
+/* A finding's minimal input class per attacker source: its search's route's classes, with the root's declared
+   sources raised to `domain`, since the payload a fire needs there is bytes of a string domain. Owned, sorted by
+   source as the route's are, `*n` of them. */
+typedef struct { RouteInput *in; int n; } FindingInputs;
+
+static void finding_root_visit(void *ud, const char *p, size_t len) {
+    FindingInputs *fi = ud;
+
+    for (int i = 0; i < fi->n; i++)
+        if (strlen(fi->in[i].src) == len && !memcmp(fi->in[i].src, p, len) && fi->in[i].cls < CONCOLIC_INPUT_DOMAIN)
+            fi->in[i].cls = CONCOLIC_INPUT_DOMAIN;
+}
+
+static RouteInput *finding_inputs_of(const Cand *twin, int *n) {
+    FindingInputs fi = { twin->route_nin ? reclaim_malloc((size_t)twin->route_nin * sizeof *fi.in) : NULL,
+                         twin->route_nin };
+
+    DCHECK(twin->route_in_asked, "a search fired whose route no exploring flow read the input classes of");
+    CHECK(!fi.n || fi.in, "solve: OOM copying a finding's input classes");
+    for (int i = 0; i < fi.n; i++) {
+        fi.in[i].src = reclaim_strdup(twin->route_in[i].src);
+        CHECK(fi.in[i].src, "solve: OOM copying a finding's input classes");
+        fi.in[i].cls = twin->route_in[i].cls;
+    }
+    concolic_root_declared_each(twin->root, finding_root_visit, &fi);
+    *n = fi.n;
+    return fi.in;
+}
+
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
     /* A finding is a pending search that solved, so the two lists are one list in two states: the parked emit
        subtracts findings by (class, source), and a finding with no pending twin would report as both fired and
@@ -2114,8 +2201,9 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, source)) { free(acts); return; }
     if (g_sinks_n >= g_sinks_cap) { g_sinks_cap = g_sinks_cap ? g_sinks_cap * 2 : 8; g_sinks = realloc(g_sinks, (size_t)g_sinks_cap * sizeof(Finding)); CHECK(g_sinks, "solve: OOM @S store"); }
     Finding *f = &g_sinks[g_sinks_n++];
-    int nassumes = 0;
+    int nassumes = 0, nin = 0;
     char **assumes = flow_priced_set(flow_running(), &nassumes);
+    RouteInput *in = finding_inputs_of(twin, &nin);
     /* Born whole, for sink_search's reason: `g_sinks` is realloc'd and never zeroed. Every blank here is 0 or
        NULL, so the literal names only what is computed. */
     *f = (Finding){
@@ -2131,6 +2219,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .left = cls == SINK_REQUEST ? request_left_of(g_request_left) : (RequestLeft){ 0 },
         .assumes = assumes,
         .nassumes = nassumes,
+        .in = in,
+        .nin = nin,
     };
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
@@ -4724,6 +4814,15 @@ static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
     }
     /* The application state the fired path assumed: its priced decisions, one `assumes` set. */
     json_buf_raw(b, ","); json_buf_key(b, "assumes"); endpoint_assume_set_json(b, f->assumes, f->nassumes);
+    /* Its minimal input class per attacker source, in endpoint.h's `inputClass` grammar. */
+    json_buf_raw(b, ","); json_buf_key(b, "inputClass"); json_buf_raw(b, "[");
+    for (int k = 0; k < f->nin; k++) {
+        if (k) json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "source"); json_buf_str(b, f->in[k].src);
+        json_buf_raw(b, ","); json_buf_key(b, "class"); json_buf_str(b, concolic_input_token(f->in[k].cls));
+        json_buf_raw(b, "}");
+    }
+    json_buf_raw(b, "]");
     if (f->acts) {
         json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, f->acts);
     }
@@ -5050,6 +5149,7 @@ void solve_free(void) {
     for (int i = 0; i < g_pending_n; i++) {
         for (int c = 0; c < g_pending[i].npl; c++) free(g_pending[i].pl[c].bytes);
         free(g_pending[i].pl);
+        route_inputs_free(&g_pending[i]);
         /* The context witnesses: one owned copy per distinct sink write, living as long as the search. */
         for (int c = 0; c < g_pending[i].nwit; c++) free(g_pending[i].wit[c]);
         free(g_pending[i].wit);
@@ -5096,6 +5196,8 @@ void solve_free(void) {
         free(g_sinks[i].left.method); free(g_sinks[i].left.url); free(g_sinks[i].left.destination);
         for (int k = 0; k < g_sinks[i].nassumes; k++) free(g_sinks[i].assumes[k]);
         free(g_sinks[i].assumes);
+        for (int k = 0; k < g_sinks[i].nin; k++) free(g_sinks[i].in[k].src);
+        free(g_sinks[i].in);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
     g_sinks_taken = 0;
