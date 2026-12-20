@@ -7318,6 +7318,16 @@ int64_t engine_reply_due(const Flow *f) {
     return engine_reply_clock(f) + ENGINE_REPLY_LATENCY_WORK;
 }
 
+/* The reply clock `f`'s timeline stands at for what arrives now: its own, and for a member the cold tier rebuilt, not
+   below the clock its parked path had reached (path work plus reply skip), since its timeline stood there when the
+   residue was taken. A replay is behind that clock below its parked path work, and also at that path work while it
+   still waits where the parked path waited, its skip short of the parked one. */
+static int64_t engine_reply_clock_resumed(const Flow *f) {
+    int64_t at = engine_reply_clock(f), parked = f->resume_pc.path_work + f->resume_pc.reply_skip;
+
+    return f->resume_armed && parked > at ? parked : at;
+}
+
 void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
     DCHECK(f != NULL && f == flow_running(), "an answer was owed a due point on a flow that is not running");
     pending_set_int(e, PEND_DUE, engine_reply_due(f));
@@ -12326,9 +12336,9 @@ static void engine_trail_arrivals(Flow *f) {
         }
         JS_FreeValue(pending_ctx(), e);
     }
-    /* A record arriving while a replay is below its parked coordinate answers a park its recorded path had not been
-       answered on by that coordinate, so on that path it arrives there at the earliest. */
-    arrive_at = flow_in_prefix(f) ? f->resume_pc.path_work + f->resume_pc.reply_skip : engine_reply_clock(f);
+    /* A record arriving while a replay's clock is below its parked one answers a park its recorded path had not been
+       answered on by that clock, so on that path it arrives there at the earliest. */
+    arrive_at = engine_reply_clock_resumed(f);
     for (int i = 0; i < n; i++) {
         DCHECKF(reply_trail_row_of(f->trail, rows[i].slot) == NULL,
                 "the park of slot %lld took reply record %llu and its path's trail already names a record for it — "
@@ -19195,13 +19205,12 @@ void engine_host_baseline(void) {
     g_slice_delta = NULL;
 }
 
-/* The due point a join arriving now takes on `f`'s reply clock: engine_reply_due's, read at the coordinate the
-   timeline stands at, which for a member replaying below its recorded coordinate is that coordinate, since its
-   timeline stood there when the document arrived and the replay has not caught up with it. */
+/* The due point a join arriving now takes on `f`'s reply clock: engine_reply_due's, read at the clock the timeline
+   stands at (engine_reply_clock_resumed), since for a rebuilt member its timeline stood at its parked clock when the
+   document arrived and the replay has not caught up with it. */
 static int64_t join_due_now(const Flow *f)
 {
-    if (!flow_in_prefix(f)) return engine_reply_due(f);
-    return f->resume_pc.path_work + f->resume_pc.reply_skip + ENGINE_REPLY_LATENCY_WORK;
+    return engine_reply_clock_resumed(f) + ENGINE_REPLY_LATENCY_WORK;
 }
 
 /* `doc`, just recorded in g_joins, owed to each of the frontier's `flows` members: queued on its timeline, which takes
