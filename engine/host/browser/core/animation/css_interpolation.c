@@ -81,9 +81,17 @@ static int ci_cmp(const void *k, const void *e) { return strcmp((const char *)k,
 
 bool css_interpolation_property_interpolable(const char *property)
 {
+    return css_interpolation_property_index(property) >= 0;
+}
+
+int css_interpolation_property_index(const char *property)
+{
+    const char *const *at;
+
     DCHECK(property != NULL, "whether a property interpolates was asked of no property");
-    return bsearch(property, INTERPOLABLE, sizeof INTERPOLABLE / sizeof INTERPOLABLE[0], sizeof INTERPOLABLE[0],
-                   ci_cmp) != NULL;
+    at = bsearch(property, INTERPOLABLE, sizeof INTERPOLABLE / sizeof INTERPOLABLE[0], sizeof INTERPOLABLE[0],
+                 ci_cmp);
+    return at != NULL ? (int)(at - INTERPOLABLE) : -1;
 }
 
 const char *css_interpolation_property_at(size_t i)

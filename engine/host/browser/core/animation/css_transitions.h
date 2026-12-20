@@ -5,7 +5,7 @@
  * set of completed transitions and compares each property's before-change and after-change style; Level 2 §3
  * "Starting of transitions" gives a transition its owning element, §3.2 "The current transition generation" its
  * generation and CSS Transitions Level 2 §4.1 "Animation composite order" its order. An element's sets and its
- * before-change values are held on its wrapper, so every update is the running flow's own write.
+ * before-change style are held on its wrapper, so every update is the running flow's own write.
  * A running transition's current value enters the cascade at the transition origin (Level 1 §4 "Application of
  * transitions"), except in the style change event's own after-change cascade.
  * Named residual. Not covered: the transition events (Level 2 §5.1). Next diff: their dispatch at the update
@@ -26,8 +26,13 @@ void css_transitions_install(JSContext *ctx, JSValueConst global);
 void css_transitions_free(JSRuntime *rt);
 
 /* Level 1 §3's steps for `el` at a style change event: complete, cancel and start its transitions from its
-   before-change values and its computed (after-change) values, then record those as the next before-change. */
+   before-change style and its computed (after-change) values, then hold those as the next before-change style. */
 void css_transitions_update(lxb_dom_element_t *el);
+
+/* The removing steps for the element `element` (a wrapper, borrowed): it has no before-change style at the next
+   event. Level 1 §3 asks only whether the element was in the document at the previous event; Chrome 155 drops
+   the style of an element removed and inserted again before the next one, which starts no transition. */
+void css_transitions_removing_steps(JSContext *ctx, JSValueConst element);
 
 /* Level 1 §4: each property of `el` undergoing a transition declares its current value at the transition origin
    into the collection `s`, at order of appearance `seq`. Asked inside a cascade record that applies transitions

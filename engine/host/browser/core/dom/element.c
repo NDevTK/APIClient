@@ -26,6 +26,7 @@
 #include "solver/engine.h"
 #include "solver/solve.h"
 #include "core/animation/animatable.h"
+#include "core/animation/css_transitions.h"
 #include "core/agent_state.h"
 #include "core/dom/element.h"
 #include "core/dom/aria_mixin.h"
@@ -2443,6 +2444,7 @@ void element_removing_steps(lxb_dom_node_t *n)
     /* HTML §4.11.4's dialog removing steps: an open dialog's cleanup steps destroy its close watcher here,
        before a dialog this member inserts next establishes one. */
     html_dialog_removing_steps(ctx, w);
+    css_transitions_removing_steps(ctx, w);
     JS_FreeValue(ctx, w);
 }
 

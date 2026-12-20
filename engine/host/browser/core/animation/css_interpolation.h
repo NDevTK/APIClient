@@ -24,6 +24,8 @@ bool css_interpolation_property_interpolable(const char *property);
 /* The `i`th property css_interpolation_property_interpolable answers true for, by code point; NULL past the
    last. */
 const char *css_interpolation_property_at(size_t i);
+/* The `i` css_interpolation_property_at answers `property` for, or -1 for a property it does not list. */
+int css_interpolation_property_index(const char *property);
 
 /* Do computed values `a` and `b` of `property` interpolate, per its type? False for a property that does not. */
 bool css_interpolation_merges(const char *property, const char *a, const char *b);

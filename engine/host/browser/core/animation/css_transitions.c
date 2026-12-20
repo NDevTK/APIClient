@@ -29,6 +29,7 @@
 static JSRuntime *g_rt;
 static JSClassID g_class;              /* CSSTransition's prototype slot; instances are Animation's class */
 static JSValue g_key = JS_UNDEFINED;   /* the private Symbol an element's transition record lives under */
+static JSValue g_style_key = JS_UNDEFINED;   /* the private Symbol an element's before-change style lives under */
 
 static JSValue ct_get(JSContext *ctx, JSValueConst obj, const char *k) { return JS_GetPropertyStr(ctx, obj, k); }
 
@@ -42,9 +43,9 @@ static JSValue ct_slot(JSContext *ctx, JSValueConst animation, const char *k)
 
 /* ---- the element's record --------------------------------------------------------------------------------- */
 
-/* `el`'s record: `before` (property -> its before-change value), `running` (property -> CSSTransition),
-   `completed` (property -> the completed transition's end value) and `generation` (the last one it was given),
-   each object null-prototyped. Made when absent and `make`, else JS_UNDEFINED. OWNED. */
+/* `el`'s record: `running` (property -> CSSTransition), `completed` (property -> the completed transition's end
+   value) and `generation` (the last one it was given), each object null-prototyped. Made when absent and `make`,
+   else JS_UNDEFINED. OWNED. */
 static JSValue ct_record(JSContext *ctx, JSValueConst wrap, bool make)
 {
     JSAtom k = JS_ValueToAtom(ctx, g_key);
@@ -56,7 +57,6 @@ static JSValue ct_record(JSContext *ctx, JSValueConst wrap, bool make)
         JS_FreeValue(ctx, r);
         r = JS_NewObjectProto(ctx, JS_NULL);
         CHECK(!JS_IsException(r), "an element's CSS transitions record could not be allocated");
-        JS_SetPropertyStr(ctx, r, "before", JS_NewObjectProto(ctx, JS_NULL));
         JS_SetPropertyStr(ctx, r, "running", JS_NewObjectProto(ctx, JS_NULL));
         JS_SetPropertyStr(ctx, r, "completed", JS_NewObjectProto(ctx, JS_NULL));
         JS_SetPropertyStr(ctx, r, "generation", JS_NewInt32(ctx, 0));
@@ -214,6 +214,96 @@ static char *ct_value(lxb_dom_element_t *el, const char *prop)
         return out;
     }
     return css_computed_value(el, prop);
+}
+
+/* ---- the before-change style ------------------------------------------------------------------------------- */
+
+/* Level 1 §3's before-change style is "the computed values of all properties on the element as of the previous
+   style change event". Only an interpolable longhand starts a transition (ct_match), so an element the event
+   found rendered holds, on its wrapper, the computed value of each longhand css_interpolation_property_at lists
+   and this engine computes (empty for one it does not), in that order, each preceded by CT_FIELD: a control
+   character CSSOM's serialize a string escapes, so no computed value holds it. The text is written only when it
+   changed, so an event writes the elements whose values it changed. */
+#define CT_FIELD '\x1f'
+
+/* The before-change style text this event leaves for `el`. OWNED. */
+static char *ct_style_text(lxb_dom_element_t *el)
+{
+    size_t len = 0, cap = 1024, k, n;
+    char *out = malloc(cap);
+    const char *p;
+
+    CHECK(out != NULL, "CSS Transitions: OOM taking an element's before-change style");
+    for (k = 0; (p = css_interpolation_property_at(k)) != NULL; k++) {
+        char *v = css_computed_models(p) ? ct_value(el, p) : NULL;
+
+        n = v != NULL ? strlen(v) : 0;
+        DCHECKF(v == NULL || strchr(v, CT_FIELD) == NULL, "`%s` computed to a value holding the field separator", p);
+        if (len + n + 2 > cap) {
+            cap = (len + n + 2) * 2;
+            out = realloc(out, cap);
+            CHECK(out != NULL, "CSS Transitions: OOM taking an element's before-change style");
+        }
+        out[len++] = CT_FIELD;
+        if (n) memcpy(out + len, v, n);
+        len += n;
+        free(v);
+    }
+    out[len] = '\0';
+    return out;
+}
+
+/* Field `k` of a before-change style text, which holds one per listed property. OWNED. */
+static char *ct_style_field(const char *style, int k)
+{
+    const char *f = style, *end;
+    char *v;
+    int i;
+
+    DCHECK(k >= 0, "a before-change value was asked for a property that does not interpolate");
+    for (i = 0; i <= k; i++) {
+        f = strchr(f, CT_FIELD);
+        DCHECKF(f != NULL, "a before-change style text holds fewer fields than property %d needs", k);
+        f++;
+    }
+    end = strchr(f, CT_FIELD);
+    v = end != NULL ? strndup(f, (size_t)(end - f)) : strdup(f);
+    CHECK(v != NULL, "CSS Transitions: OOM reading a before-change value");
+    return v;
+}
+
+/* The before-change style `wrap` holds, or NULL for an element the previous event did not find rendered in the
+   document. Release with JS_FreeCString. */
+static const char *ct_style_held(JSContext *ctx, JSValueConst wrap)
+{
+    JSAtom k = JS_ValueToAtom(ctx, g_style_key);
+    JSValue v = JS_UNDEFINED;
+    const char *s = NULL;
+
+    CHECK(k != JS_ATOM_NULL, "the before-change style key could not be reached");
+    if (JS_GetOwnSlot(ctx, &v, wrap, k) > 0 && JS_IsString(v)) {
+        s = JS_ToCString(ctx, v);
+        CHECK(s != NULL, "CSS Transitions: OOM reading a before-change style");
+    }
+    JS_FreeValue(ctx, v);
+    JS_FreeAtom(ctx, k);
+    return s;
+}
+
+/* Hold `style` as `wrap`'s before-change style, or drop the one it holds when `style` is NULL; dropping none
+   writes nothing. */
+static void ct_style_hold(JSContext *ctx, JSValueConst wrap, const char *style)
+{
+    JSAtom k = JS_ValueToAtom(ctx, g_style_key);
+    JSValue v = JS_UNDEFINED;
+
+    CHECK(k != JS_ATOM_NULL, "the before-change style key could not be reached");
+    if (style != NULL)
+        JS_DefinePropertyValue(ctx, (JSValue)wrap, k, JS_NewString(ctx, style), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    else if (JS_GetOwnSlot(ctx, &v, wrap, k) > 0)
+        JS_DeleteProperty(ctx, wrap, k, 0);
+    JS_FreeValue(ctx, v);
+    JS_FreeAtom(ctx, k);
 }
 
 /* ---- starting, completing and canceling --------------------------------------------------------------------- */
@@ -386,15 +476,14 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
     JS_FreeValue(ctx, running);
 }
 
-/* Level 1 §3's steps for one property `prop` of `el` whose after-change value is `after` (OWNED by the caller),
-   with matching item `idx` (-1 for none). */
+/* Level 1 §3's steps for one property `prop` of `el` whose before-change value is `b` (NULL where the element
+   has no before-change style) and after-change value is `after`, both borrowed, with matching item `idx` (-1
+   for none). */
 static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb_dom_element_t *el,
-                        const CtLists *l, const char *prop, const char *after, int idx)
+                        const CtLists *l, const char *prop, const char *b, const char *after, int idx)
 {
-    JSValue before_set = ct_get(ctx, rec, "before"), running = ct_get(ctx, rec, "running");
-    JSValue completed = ct_get(ctx, rec, "completed"), run = ct_get(ctx, running, prop);
-    JSValue done = ct_get(ctx, completed, prop), before = ct_get(ctx, before_set, prop);
-    const char *b = JS_IsString(before) ? JS_ToCString(ctx, before) : NULL;
+    JSValue running = ct_get(ctx, rec, "running"), completed = ct_get(ctx, rec, "completed");
+    JSValue run = ct_get(ctx, running, prop), done = ct_get(ctx, completed, prop);
     const char *c = JS_IsString(done) ? JS_ToCString(ctx, done) : NULL;
 
     /* Level 1 §5 "Completion of transitions": a transition past its end time moves to the completed set. */
@@ -430,14 +519,11 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
         ct_interrupt(ctx, wrap, rec, el, l, prop, after, idx, run);
     }
     if (c != NULL && idx < 0) ct_delete(ctx, completed, prop);
-    JS_FreeCString(ctx, b);
     JS_FreeCString(ctx, c);
-    JS_FreeValue(ctx, before);
     JS_FreeValue(ctx, done);
     JS_FreeValue(ctx, run);
     JS_FreeValue(ctx, completed);
     JS_FreeValue(ctx, running);
-    JS_FreeValue(ctx, before_set);
 }
 
 /* Adds every key of `set` to `into` (property -> -1) that `into` does not hold. */
@@ -459,12 +545,6 @@ static void ct_union(JSContext *ctx, JSValueConst into, JSValueConst set)
     JS_FreeValue(ctx, keys);
 }
 
-/* Named residual. Not covered: a property newly named by `transition-property` in the same style change event its
-   value changes, and an element no style change event visits again (removed from the document): the first has
-   no before-change value recorded and starts nothing, the second keeps its running transitions. Next diff:
-   before-change values for every interpolable longhand of an element any transition names, and cancellation at
-   the removing steps. Its absence shows as a class that sets `transition` and `opacity` together starting no
-   CSSTransition where Chrome starts one. */
 void css_transitions_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
     JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
@@ -541,22 +621,27 @@ void css_transitions_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_
     JS_FreeValue(ctx, rec);
 }
 
+/* Named residual. Not covered: an element removed from the document keeps its running transitions and its
+   completed set, which Level 1 §3 says "implementations must cancel" and remove. Next diff: that cancellation in
+   css_transitions_removing_steps. Its absence shows as a removed element's CSSTransition still `running`. */
 void css_transitions_update(lxb_dom_element_t *el)
 {
     JSContext *ctx = ct_realm(el);
-    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), rec = ct_record(ctx, wrap, false), match, before;
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), rec = ct_record(ctx, wrap, false), match;
     JSValue keys = JS_UNDEFINED, len = JS_UNDEFINED, running = JS_UNDEFINED;
+    const char *held = ct_style_held(ctx, wrap);
+    char *style = NULL;
     CtLists l;
     uint32_t n = 0, i;
 
     DCHECK(g_rt != NULL, "an element's CSS transitions were updated before CSSTransition was declared");
     DCHECK(!css_cascade_pass_transitions_apply(), "an element's CSS transitions were updated from a cascade that "
                                                   "applies them; Level 1 §3's after-change style excludes them");
-    /* An element with no record and nothing a transition could start from is left without one: most elements
-       carry the initial `all 0s`. */
-    if (!JS_IsObject(rec) && ct_not_rendered(el)) goto out;
-    if (JS_IsObject(rec)) running = ct_get(ctx, rec, "running");
-    if (JS_IsObject(rec) && ct_not_rendered(el)) {
+    /* Level 2 §3: an element not rendered runs no transition and has no before-change style for the next event. */
+    if (ct_not_rendered(el)) {
+        if (held != NULL) ct_style_hold(ctx, wrap, NULL);
+        if (!JS_IsObject(rec)) goto out;
+        running = ct_get(ctx, rec, "running");
         keys = ct_keys(ctx, running);
         len = JS_GetPropertyStr(ctx, keys, "length");
         JS_ToUint32(ctx, &n, len);
@@ -569,9 +654,9 @@ void css_transitions_update(lxb_dom_element_t *el)
             JS_FreeValue(ctx, k);
         }
         JS_SetPropertyStr(ctx, rec, "completed", JS_NewObjectProto(ctx, JS_NULL));
-        JS_SetPropertyStr(ctx, rec, "before", JS_NewObjectProto(ctx, JS_NULL));
         goto out;
     }
+    style = ct_style_text(el);
     css_computed_list(el, "transition-property", &l.property);
     css_computed_list(el, "transition-duration", &l.duration);
     css_computed_list(el, "transition-timing-function", &l.timing);
@@ -584,6 +669,7 @@ void css_transitions_update(lxb_dom_element_t *el)
         JS_ToUint32(ctx, &mn, ml);
         JS_FreeValue(ctx, ml);
         JS_FreeValue(ctx, mk);
+        /* Most elements carry the initial `all 0s` and hold no record. */
         if (mn == 0) {
             JS_FreeValue(ctx, match);
             css_computed_list_free(&l.property);
@@ -593,8 +679,8 @@ void css_transitions_update(lxb_dom_element_t *el)
             goto out;
         }
         rec = ct_record(ctx, wrap, true);
-        running = ct_get(ctx, rec, "running");
     }
+    running = ct_get(ctx, rec, "running");
     {
         JSValue completed = ct_get(ctx, rec, "completed"), g = ct_get(ctx, rec, "generation");
         int32_t gen = 0;
@@ -607,38 +693,47 @@ void css_transitions_update(lxb_dom_element_t *el)
         JS_FreeValue(ctx, g);
         JS_SetPropertyStr(ctx, rec, "generation", JS_NewInt32(ctx, gen + 1));
     }
-    before = JS_NewObjectProto(ctx, JS_NULL);
     keys = ct_keys(ctx, match);
     len = JS_GetPropertyStr(ctx, keys, "length");
     JS_ToUint32(ctx, &n, len);
     for (i = 0; i < n; i++) {
         JSValue k = JS_GetPropertyUint32(ctx, keys, i), ix;
         const char *p = JS_ToCString(ctx, k);
-        char *after = ct_value(el, p);
+        int at = css_interpolation_property_index(p);
+        char *after = ct_style_field(style, at), *b = held != NULL ? ct_style_field(held, at) : NULL;
         int32_t idx = -1;
 
         ix = ct_get(ctx, match, p);
         JS_ToInt32(ctx, &idx, ix);
         JS_FreeValue(ctx, ix);
-        DCHECK(after != NULL, "a longhand css_computed_models answers for computed to no value");
-        ct_property(ctx, wrap, rec, el, &l, p, after, idx);
-        if (idx >= 0) JS_SetPropertyStr(ctx, before, p, JS_NewString(ctx, after));
+        DCHECKF(after[0] != '\0', "`%s`, which a transition names, computed to no value", p);
+        ct_property(ctx, wrap, rec, el, &l, p, b, after, idx);
+        free(b);
         free(after);
         JS_FreeCString(ctx, p);
         JS_FreeValue(ctx, k);
     }
-    JS_SetPropertyStr(ctx, rec, "before", before);
     JS_FreeValue(ctx, match);
     css_computed_list_free(&l.property);
     css_computed_list_free(&l.duration);
     css_computed_list_free(&l.timing);
     css_computed_list_free(&l.delay);
 out:
+    /* The after-change style is the next event's before-change style. */
+    if (style != NULL && (held == NULL || strcmp(held, style) != 0)) ct_style_hold(ctx, wrap, style);
+    free(style);
+    JS_FreeCString(ctx, held);
     JS_FreeValue(ctx, len);
     JS_FreeValue(ctx, keys);
     JS_FreeValue(ctx, running);
     JS_FreeValue(ctx, rec);
     JS_FreeValue(ctx, wrap);
+}
+
+void css_transitions_removing_steps(JSContext *ctx, JSValueConst element)
+{
+    DCHECK(g_rt != NULL, "an element's removing steps reached CSS transitions before CSSTransition was declared");
+    ct_style_hold(ctx, element, NULL);
 }
 
 /* ---- CSS Transitions Level 2 §4.1 composite order -------------------------------------------------------------- */
@@ -789,9 +884,12 @@ void css_transitions_init(JSContext *ctx)
     }
     g_key = JS_NewPrivateSymbol(ctx, "cssTransitions");
     CHECK(!JS_IsException(g_key), "the CSS transitions key could not be allocated");
+    g_style_key = JS_NewPrivateSymbol(ctx, "cssBeforeChangeStyle");
+    CHECK(!JS_IsException(g_style_key), "the before-change style key could not be allocated");
     agent_state_ptr("animation", &g_rt, "the runtime CSS Transitions Level 2 §6.1 was declared in");
     agent_state_class("animation", &g_class, "CSS Transitions Level 2 §6.1 CSSTransition's prototype slot");
     agent_state_value("animation", &g_key, "the private key an element's CSS transitions record lives under");
+    agent_state_value("animation", &g_style_key, "the private key an element's before-change style lives under");
     realm_declare_intrinsic(css_transitions_install_realm);
 }
 
@@ -799,5 +897,6 @@ void css_transitions_free(JSRuntime *rt)
 {
     DCHECK(g_rt == rt, "CSSTransition was released against a runtime other than the one it was declared in");
     JS_FreeValueRT(rt, g_key);
+    JS_FreeValueRT(rt, g_style_key);
     agent_state_reached("animation");   /* animation_free undoes the row's slots, these included */
 }
