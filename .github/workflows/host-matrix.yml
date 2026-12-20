@@ -120,6 +120,10 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
           rustup default 1.97.0
+          # llvm-ar, which the native program's archives are made with (engine/icu.mjs's ICU_NATIVE), as
+          # engine/provision.sh installs it; the runner image has clang but no unversioned llvm-ar.
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq llvm
           v=$(sed -n 's/^EMSDK_VERSION=//p' engine/provision.sh)
           git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git engine/.work/emsdk
           engine/.work/emsdk/emsdk install "$v"

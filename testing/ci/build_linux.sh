@@ -13,8 +13,9 @@ export APICLIENT_REVISION
 built=engine/host/out
 mkdir -p "$dest"
 
-step "toolchain" bash -c 'clang --version | head -1; engine/.work/emsdk/upstream/emscripten/emcc --version | head -1;
-  rustc -vV; node --version; cmake --version | head -1; ninja --version'
+step "toolchain" bash -c 'clang --version | head -1; llvm-ar --version | grep -m1 version;
+  engine/.work/emsdk/upstream/emscripten/emcc --version | head -1; rustc -vV; node --version; cmake --version | head -1;
+  ninja --version'
 # A runner that restricts unprivileged user namespaces gets the AppArmor profile a person's install carries
 # (host/sandbox/apparmor) for the installed binaries, which the build's own fixture run starts, and for their
 # copies in $dest, which the selftest starts.
