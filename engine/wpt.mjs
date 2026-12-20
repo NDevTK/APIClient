@@ -16,8 +16,9 @@
  * Usage:  node engine/wpt.mjs [subdir-or-file]
  */
 import { spawnSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, mkdtempSync, openSync, readFileSync, readSync,
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync,
          rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg, constants as osConstants } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
@@ -26,7 +27,8 @@ import { CA_BUNDLE } from "./native_host.mjs";
 
 const ENGINE = import.meta.dirname;
 const WORK = join(ENGINE, ".work");
-const WPT = join(WORK, "wpt");
+/* The shared clone: the object store every cone tree below is a worktree of. Its own working tree is not read. */
+const WPT_STORE = join(WORK, "wpt");
 /* PINNED. The corpus is an oracle, and an oracle that changes under you turns "this regressed" into "did it?".
    Re-pin deliberately, as a commit of its own, so the diff in results has one cause. */
 const WPT_REV = "bf4714d";
@@ -1876,75 +1878,66 @@ const WPT_OWN_LEVEL = [
      unlisted subdirectories are mostly reftests; each is a decision for whoever takes it. */
   "css/css-grid"];
 
-if (!existsSync(join(WPT, "resources", "testharness.js"))) {
-  /* NO --depth 1. The corpus is PINNED, and a depth-1 clone has only the tip — `git checkout bf4714d` in it
-     fails with "reference is not a tree", so the instructions this gate printed could not be followed. The
-     blob filter is what keeps a full-history clone cheap: it fetches commits and trees, and file contents only
-     for the paths the sparse checkout names. */
+if (!existsSync(join(WPT_STORE, ".git"))) {
+  /* No --depth 1: the corpus is pinned, and a depth-1 clone has only the tip — `git checkout bf4714d` in it
+     fails with "reference is not a tree". The blob filter keeps a full-history clone cheap: it fetches commits
+     and trees, and file contents only for the paths a cone tree checks out. */
   console.error("[wpt] corpus missing — provision it with:\n" +
-    `  git clone --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git ${WPT}\n` +
-    `  cd ${WPT} && git sparse-checkout set ${WPT_PATHS.join(" ")} && git checkout ${WPT_REV}`);
+    `  git clone --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git ${WPT_STORE}`);
   process.exit(1);
 }
-
-/* THE ORACLE IS SHARED, AND THE ENFORCEMENT BELOW MUTATES IT. `sparse-checkout set` is a WRITE to a checkout every
-   concurrent run of this gate also writes — and WPT_PATHS is read from whichever tree the run was launched
-   from, so two runs at two revisions apply two different cones to ONE corpus and each removes what the other
-   put there. It is not hypothetical and it is not rare: this repository currently has worktrees at revisions
-   whose WPT_PATHS differ by ten entries (`permissions`, `fs`, `storage`, `xhr`, `webidl`, `shadow-dom`,
-   `html/user-activation`, `wai-aria/scripts`, `html/webappapis/animation-frames`), and 660 corpus files carry
-   the timestamp of the most recent re-materialization. Between this gate's classification pass and its run loop
-   sits the whole runner link — minutes — so a file collected as a test can be gone by the time it is run.
-   That is §Testing's frozen-snapshot rule one level out: the gate must not report a number about a corpus that
-   no longer exists, and it CANNOT freeze this one, because the enforcement above exists precisely to make the
-   checkout agree with WPT_PATHS. What it can do is know when the corpus moved under it. So the corpus's
-   IDENTITY is captured here — its HEAD and the exact cone that was applied — and re-read wherever a file turns
-   out to be unreadable, so the report distinguishes "another run re-sparsified this corpus mid-run" from "this
-   file is unreadable and the checkout never moved", which are different diagnoses and must not read alike. */
-/* ASKED OF GIT, NOT READ OFF A PATH THIS FILE GUESSES. `.git` is a directory in a clone and a FILE in a
-   worktree, so `.git/info/sparse-checkout` is a path that exists for one provisioning and not the other — and a
-   read that quietly failed would make the cone compare equal to itself forever, which is a diagnostic that
-   always answers "nothing moved". A failure is kept AS the identity, so a run that could not ask and a run that
-   asked and got a different answer are both changes rather than both silence. */
+/* One checkout per cone. The tree this run reads is a detached worktree of the store, named by a hash of WPT_REV
+   and WPT_PATHS, so runs with one list share a tree and runs with different lists never write each other's.
+   It sits beside the store's real path, so a frozen snapshot (whose engine/.work/wpt links the store) shares the
+   cones too. A tree is provisioned once, under an exclusive flock on its lock file, and marked ready last; a
+   tree with no mark is a provisioning that died and is made again. Each run touches `<hash>.used`, and a cone
+   whose mark is older than a day is pruned by the next run (`git -C <store> worktree remove --force <tree>`
+   under the same lock, skipped while another process holds it), which is also how to remove one by hand. */
+const WPT_CONE_DAY_MS = 24 * 3600 * 1000;
+function wptCone() {
+  const store = realpathSync(WPT_STORE);
+  const dir = join(dirname(store), "wpt-cones");
+  const hash = createHash("sha256").update(WPT_REV + "\n" + WPT_PATHS.join("\n")).digest("hex").slice(0, 16);
+  const tree = join(dir, hash);
+  const sh = (lock, script, wait) => spawnSync("flock", [...(wait ? [] : ["-n"]), lock, "bash", "-ec", script],
+                                               { encoding: "utf8" });
+  const q = (x) => "'" + x.replace(/'/g, "'\\''") + "'";
+  mkdirSync(dir, { recursive: true });
+  for (const e of readdirSync(dir)) {
+    if (!e.endsWith(".used") || e === hash + ".used") continue;
+    const other = join(dir, e.slice(0, -5));
+    if (Date.now() - statSync(join(dir, e)).mtimeMs < WPT_CONE_DAY_MS) continue;
+    const r = sh(other + ".lock", `git -C ${q(store)} worktree remove --force ${q(other)} 2>/dev/null || ` +
+                                  `rm -rf ${q(other)}; git -C ${q(store)} worktree prune; rm -f ${q(other + ".used")}`,
+                 false);
+    if (r.status === 0) console.log(`[wpt] pruned the cone tree ${other}, unused for a day`);
+  }
+  const r = sh(tree + ".lock", `
+    if [ ! -e ${q(join(tree, ".wpt-cone-ready"))} ]; then
+      git -C ${q(store)} worktree remove --force ${q(tree)} 2>/dev/null || rm -rf ${q(tree)}
+      git -C ${q(store)} worktree prune
+      git -C ${q(store)} worktree add --detach --no-checkout ${q(tree)} ${q(WPT_REV)}
+      git -C ${q(tree)} sparse-checkout set --cone ${WPT_PATHS.map(q).join(" ")}
+      git -C ${q(tree)} checkout --detach ${q(WPT_REV)}
+      touch ${q(join(tree, ".wpt-cone-ready"))}
+    fi
+    touch ${q(tree + ".used")}`, true);
+  if (r.status !== 0) {
+    console.error(`[wpt] could not provision the cone tree ${tree}:\n` + (r.stderr || r.stdout));
+    process.exit(1);
+  }
+  console.log(`[wpt] corpus: cone tree ${tree} (store ${store})`);
+  return tree;
+}
+const WPT = wptCone();
+/* The corpus's identity: its HEAD and its cone. A cone tree is written only by its provisioning, so a change
+   during a run is a write from outside this gate, checked where a file turns out unreadable. */
 function corpusIdentity() {
   const ask = (...a) => { const r = spawnSync("git", a, { cwd: WPT, encoding: "utf8" });
                           return r.status === 0 ? r.stdout : `<git ${a.join(" ")} failed: ${r.stderr}>`; };
   return { head: ask("rev-parse", "HEAD").trim(), cone: ask("sparse-checkout", "list") };
 }
-
-/* THE CHECKOUT IS ENFORCED, NOT ASSUMED. WPT_PATHS is this gate's statement of what it measures, and until now
-   nothing made the working tree agree with it: the presence of testharness.js was the whole test, so a corpus
-   missing an entire directory answered "provisioned" and every file in that directory silently stopped being
-   run. That is the same defect the list's own comment names one line up — a directory that is not checked out
-   is a directory whose gate cannot fail — except that here the gate LOOKED green rather than looking absent,
-   which is worse. It happened: `webmessaging` was added to this list, measured at 0/52, and then reverted out
-   of the working tree by an unrelated restore; the next run reported the same total as before and nothing said
-   the area had gone. `sparse-checkout set` is idempotent and takes about a second when the list already
-   matches, so it runs every time rather than being guarded by a check that can itself be wrong. */
-/* AND WHAT IT CHANGED IS SAID OUT LOUD, because this is the write that makes the corpus shared-mutable and
-   nothing named it. `set` is idempotent when the list already matches — and when it does NOT match, it is a
-   worktree update that ADDS and REMOVES files, applied to a checkout other runs of this gate are reading. Two
-   trees at two revisions of this file therefore fight over one corpus: measured, this repository has worktrees
-   whose WPT_PATHS differ by ten entries, and 660 corpus files carry the timestamp of the most recent
-   re-materialization. Printing the delta at the moment it is applied is what turns "a file vanished mid-run"
-   from a mystery into a line the reader already has: a run whose first output is `-xhr -webidl` is a run about
-   to invalidate somebody else's numbers, and a run that prints nothing here changed nothing. */
 {
-  const before = corpusIdentity();
-  const set = spawnSync("git", ["sparse-checkout", "set", ...WPT_PATHS], { cwd: WPT, encoding: "utf8" });
-  if (set.status !== 0) {
-    console.error("[wpt] could not apply the sparse checkout this gate measures:\n" + (set.stderr || set.stdout));
-    process.exit(1);
-  }
-  const after = corpusIdentity();
-  if (before.cone !== after.cone) {
-    const cut = (s) => new Set(s.split("\n").map((l) => l.trim()).filter(Boolean));
-    const b = cut(before.cone), a = cut(after.cone);
-    console.log("[wpt] THIS RUN RE-SPARSIFIED THE SHARED CORPUS — any other run reading it now has a corpus " +
-                "that no longer matches what it collected:" +
-                [...[...a].filter((p) => !b.has(p)).map((p) => " +" + p),
-                 ...[...b].filter((p) => !a.has(p)).map((p) => " -" + p)].join(""));
-  }
   const missing = WPT_PATHS.filter((p) => !existsSync(join(WPT, p)));
   if (missing.length) {
     console.error(`[wpt] the corpus has no ${missing.join(", ")} — the pinned revision ${WPT_REV} does not ` +
@@ -4298,15 +4291,11 @@ console.log("  ---- summary");
        this gate collected, which is a provisioning bug, whereas the other two say the measurement was taken
        while somebody else moved the ground. */
     const now = corpusIdentity();
-    const moved = now.head !== CORPUS_AT_START.head
-                    ? `its HEAD changed (${CORPUS_AT_START.head} → ${now.head})`
-                : now.cone !== CORPUS_AT_START.cone
-                    ? "its sparse cone was rewritten — ANOTHER RUN OF THIS GATE applied a different WPT_PATHS " +
-                      "to this shared corpus while this run was in flight, so these files are an artifact of " +
-                      "HOW this ran, not of what ran"
-                    : "did not move during this run — these files were never readable, so the checkout itself " +
-                      "is short of what this gate collected";
-    console.log(`       the corpus ${moved}`);
+    if (now.head !== CORPUS_AT_START.head || now.cone !== CORPUS_AT_START.cone)
+      throw new Error(`[wpt] the cone tree ${WPT} changed during this run (HEAD ${CORPUS_AT_START.head} → ` +
+                      `${now.head}); only its provisioning writes it, so something outside this gate did`);
+    console.log("       the corpus did not move during this run — these files were never readable, so the " +
+                "checkout itself is short of what this gate collected");
     for (const [k, why] of [...g_unreadable.entries()].sort()) console.log(`       ${why.padEnd(8)} ${k}`);
   }
 }
