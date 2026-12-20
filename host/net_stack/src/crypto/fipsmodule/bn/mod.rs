@@ -16,8 +16,18 @@ mod bn_test;
 
 use std::cmp::Ordering;
 
+use crate::crypto::internal::{
+    CryptoWord, constant_time_eq_w, constant_time_is_zero_w, constant_time_lt_w,
+    constant_time_select_int,
+};
+
 /// BN_ULONG.
 pub type BnUlong = u64;
+
+const _: () = assert!(
+    BnUlong::BITS <= CryptoWord::BITS,
+    "crypto_word_t holds a BN_ULONG, as cmp.cc.inc's static_assert requires"
+);
 
 /// BN_BITS2 and BN_BYTES: a word's bits and bytes.
 pub const BN_BITS2: usize = 64;
@@ -159,34 +169,22 @@ pub fn num_bits_word(mut l: BnUlong) -> usize {
     bits
 }
 
-/// crypto/internal.h's constant_time_msb_w, _lt_w, _is_zero_w and _eq_w: all ones for true, zero for false.
-fn ct_msb(a: BnUlong) -> BnUlong {
-    0u64.wrapping_sub(a >> (BN_BITS2 - 1))
-}
-
-fn ct_lt(a: BnUlong, b: BnUlong) -> BnUlong {
-    ct_msb(a ^ ((a ^ b) | (a.wrapping_sub(b) ^ a)))
-}
-
-fn ct_is_zero(a: BnUlong) -> BnUlong {
-    ct_msb(!a & a.wrapping_sub(1))
-}
-
 /// BN_ucmp (bn_cmp_words_consttime): the order of `a` and `b`, read from every word of both, so no word's
 /// value steers a branch.
 pub fn ucmp(a: &Bignum, b: &Bignum) -> Ordering {
-    // constant_time_select_int.
-    let select = |mask: BnUlong, x: i32, y: i32| ((mask as i32) & x) | (!(mask as i32) & y);
     let mut ret = 0i32;
     for (&x, &y) in a.d.iter().zip(&b.d) {
-        ret = select(ct_is_zero(x ^ y), ret, select(ct_lt(x, y), -1, 1));
+        let (x, y) = (x as CryptoWord, y as CryptoWord);
+        let eq = constant_time_eq_w(x, y);
+        let lt = constant_time_lt_w(x, y);
+        ret = constant_time_select_int(eq, ret, constant_time_select_int(lt, -1, 1));
     }
     let min = a.d.len().min(b.d.len());
-    let high = |words: &[BnUlong]| words[min..].iter().fold(0, |m, &w| m | w);
+    let high = |words: &[BnUlong]| words[min..].iter().fold(0, |m, &w| m | w) as CryptoWord;
     if a.d.len() < b.d.len() {
-        ret = select(ct_is_zero(high(&b.d)), ret, -1);
+        ret = constant_time_select_int(constant_time_is_zero_w(high(&b.d)), ret, -1);
     } else if b.d.len() < a.d.len() {
-        ret = select(ct_is_zero(high(&a.d)), ret, 1);
+        ret = constant_time_select_int(constant_time_is_zero_w(high(&a.d)), ret, 1);
     }
     ret.cmp(&0)
 }

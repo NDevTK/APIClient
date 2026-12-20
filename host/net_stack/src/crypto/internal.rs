@@ -30,10 +30,30 @@ pub fn constant_time_is_zero_w(a: CryptoWord) -> CryptoWord {
     constant_time_msb_w(!a & a.wrapping_sub(1))
 }
 
+/// constant_time_eq_w: whether `a == b`.
+#[inline(always)]
+pub fn constant_time_eq_w(a: CryptoWord, b: CryptoWord) -> CryptoWord {
+    constant_time_is_zero_w(a ^ b)
+}
+
 /// constant_time_eq_int_8: whether `a == b`, as an 8-bit mask.
 #[inline(always)]
 pub fn constant_time_eq_int_8(a: i32, b: i32) -> u8 {
     constant_time_is_zero_w((a as CryptoWord) ^ (b as CryptoWord)) as u8
+}
+
+/// constant_time_select_w: `a` where `mask` is all ones and `b` where it is zero. The mask goes through the
+/// barrier, so the compiler does not turn the select into a branch.
+#[inline(always)]
+pub fn constant_time_select_w(mask: CryptoWord, a: CryptoWord, b: CryptoWord) -> CryptoWord {
+    let mask = value_barrier_w(mask);
+    (mask & a) | (!mask & b)
+}
+
+/// constant_time_select_int: constant_time_select_w over ints.
+#[inline(always)]
+pub fn constant_time_select_int(mask: CryptoWord, a: i32, b: i32) -> i32 {
+    constant_time_select_w(mask, a as CryptoWord, b as CryptoWord) as i32
 }
 
 /// constant_time_select_8: `a` where `mask` is all ones and `b` where it is zero. The mask goes through the
@@ -64,6 +84,11 @@ mod tests {
         }
         assert_eq!(constant_time_is_zero_w(0), t);
         assert_eq!(constant_time_is_zero_w(1 << (CryptoWord::BITS - 1)), 0);
+        assert_eq!(constant_time_eq_w(t, t), t);
+        assert_eq!(constant_time_eq_w(t, t - 1), 0);
+        assert_eq!(constant_time_select_w(t, 5, 7), 5);
+        assert_eq!(constant_time_select_int(0, -1, 1), 1);
+        assert_eq!(constant_time_select_int(t, -1, 1), -1);
         assert_eq!(constant_time_eq_int_8(-1, -1), 0xff);
         assert_eq!(constant_time_eq_int_8(0, 1), 0);
         assert_eq!(constant_time_select_8(t, 1, 2), 1);
