@@ -281,7 +281,10 @@ typedef struct {
    effects are those of its moment, which the order does not move. A race that commutes places no fork.
    Clause 2 holds beside clause 1 because a delivery running no page code still settles a promise the page may
    hold, and a task's code reads its state: ECMAScript §27.5.5.4.1 PerformPromiseThen queues a reaction job at
-   once for a settled promise and at the settle for a pending one. Whether the page holds it is no path fact. */
+   once for a settled promise and at the settle for a pending one. Whether the page holds it is no path fact.
+   Such a race can commute lazily instead: ordered with no fork, then, at the first observation of what the
+   delivery settles (a reaction added, an abort), a flow rebuilt by re-execution (seed_from_baseline,
+   flow_add_on_route) on a frozen decision vector answering the race's key the other way. */
 int event_loop_race_commutes(JSContext *ctx, EventLoopDeadline which);
 
 /* A source claims its slot at its init with a static record and gives it back with NULL at its release. */
