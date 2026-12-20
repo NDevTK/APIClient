@@ -8,6 +8,7 @@ pub mod quic_constants;
 pub mod quic_data_reader;
 pub mod quic_data_writer;
 pub mod quic_error_codes;
+pub mod quic_framer;
 pub mod quic_interval;
 pub mod quic_interval_set;
 pub mod quic_packet_number;
@@ -22,6 +23,8 @@ mod quic_connection_id_test;
 mod quic_data_writer_test;
 #[cfg(test)]
 mod quic_error_codes_test;
+#[cfg(test)]
+mod quic_framer_test;
 #[cfg(test)]
 mod quic_interval_set_test;
 #[cfg(test)]
