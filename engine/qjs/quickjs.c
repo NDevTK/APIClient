@@ -93340,10 +93340,10 @@ static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at, int64_t e
 }
 
 /* The take's order over two entries the walking flow sees, a function of its path: the closures every timeline
-   shares (stamp 0: the baseline's and a compile stint's) first, then the creation ordinal, which the path mints
-   and a rebuild's replay and a sale's restore reproduce, then the body's locator. A node's `seq` is the runtime's
-   arrival order, which a held compile's closure and a restored member's re-filed closures do not share with the
-   path, so it decides only between two closures of one body's bytes under one ordinal. */
+   shares (stamp 0: the baseline's and a compile stint's) first, then the body's locator, then the creation
+   ordinal, which counts the body's closures on the path and a rebuild's replay and a sale's restore reproduce. A
+   node's `seq` is the runtime's arrival order, which a held compile's closure and a restored member's re-filed
+   closures do not share with the path, so it decides only between two closures of one body under one ordinal. */
 static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrphanFnNode *b)
 {
     const JSObject *pa = a->p, *pb = b->p;
@@ -93356,14 +93356,15 @@ static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrpha
     sa = pa->u.func.timeline != 0;
     sb = pb->u.func.timeline != 0;
     if (sa != sb) return sa - sb;
-    if (pa->u.func.creation_ord != pb->u.func.creation_ord)
-        return pa->u.func.creation_ord < pb->u.func.creation_ord ? -1 : 1;
-    DCHECKF(!sa || pa->u.func.creation_ord == 0,
-            "two closures the walking flow's path made carry creation ordinal %u — its counter mints each once, and "
-            "its replay and a sale's restore reproduce them", (unsigned)pa->u.func.creation_ord);
     la = orphan_hash_body(rt, pa->u.func.function_bytecode);
     lb = orphan_hash_body(rt, pb->u.func.function_bytecode);
     if (la != lb) return la < lb ? -1 : 1;
+    if (pa->u.func.creation_ord != pb->u.func.creation_ord)
+        return pa->u.func.creation_ord < pb->u.func.creation_ord ? -1 : 1;
+    DCHECKF(!sa || pa->u.func.creation_ord == 0,
+            "two closures of one body the walking flow's path made carry creation ordinal %u — the path's count of "
+            "the body mints each once, and its replay and a sale's restore reproduce them",
+            (unsigned)pa->u.func.creation_ord);
     return a->seq < b->seq ? -1 : 1;
 }
 
