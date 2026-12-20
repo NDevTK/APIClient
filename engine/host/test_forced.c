@@ -2518,6 +2518,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navdest.h"
 #include "fixture/unkaddr.h"
 #include "fixture/unkopen.h"
+#include "fixture/formsink.h"
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
 #include "fixture/csident.h"
@@ -3206,6 +3207,7 @@ TF_DOCS[] = {
     { "navdest", HTML_NAVDEST },
     { "unkaddr", HTML_UNKADDR },
     { "unkopen", HTML_UNKOPEN },
+    { "formsink", HTML_FORMSINK },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
     { "csident", HTML_CSIDENT },

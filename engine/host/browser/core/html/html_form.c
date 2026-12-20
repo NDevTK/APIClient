@@ -2148,13 +2148,21 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
            the same sink `location = x` is, and the solver's URL-context breakout is exactly the `javascript:`
            scheme. It is reported HERE and not inside the javascript: row below, because the row is chosen by
            the scheme of the value the page HAPPENED to write and the attacker's candidate is the value that
-           would replace it: an action assigned from `location.hash` selects the `https` row today and the
-           `javascript` row under the breakout. An attribute carrying no taint is not a sink, and the solver
-           drops it — the taint is BORROWED, so nothing here frees it. */
+           would replace it. It is announced whether or not the attribute carries a taint (the taint is
+           borrowed): solver/solve.c's URL detector is also the fire oracle, and a candidate's delivered action
+           is a plain String, so announcing the tainted arm alone leaves every candidate unmeasured. A candidate
+           that measured here ends its run, so the machine yields before it asks anything. */
         if (from && s->hdr.stage == SUBMIT_REQUEST) {   /* once, at the step's first entry */
             JSValue taint = dom_cow_attr_taint(from, aname);
+            JSValue v;
+            bool measured;
 
-            if (!JS_IsUndefined(taint)) solve_url_sink(ctx, taint);
+            DCHECK(action != NULL, "step 12 named the attribute it read and answered no value for it");
+            v = !JS_IsUndefined(taint) ? JS_DupValue(ctx, taint) : JS_NewStringLen(ctx, action, alen);
+            if (JS_IsException(v)) return JS_STEP_ABRUPT;
+            measured = solve_url_sink(ctx, v);
+            JS_FreeValue(ctx, v);
+            if (measured) return JS_STEP_YIELD;
         }
     }
     if (!action || !alen) {                                                            /* step 13 */
