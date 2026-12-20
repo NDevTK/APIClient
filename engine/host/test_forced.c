@@ -2489,6 +2489,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mrconsole.h"
 #include "fixture/framemargin.h"
 #include "fixture/framefocus.h"
+#include "fixture/framefocusin.h"
 #include "fixture/framenav.h"
 #include "fixture/idbname.h"
 #include "fixture/lockgrant.h"
@@ -3443,6 +3444,7 @@ TF_DOCS[] = {
     { "mrconsole", HTML_MRCONSOLE },
     { "framemargin", HTML_FRAMEMARGIN, .frame = "20,-" },
     { "framefocus", HTML_FRAMEFOCUS, .frame = "-,-" },
+    { "framefocusin", HTML_FRAMEFOCUSIN, .frame = "-,-" },
     { "framenav", HTML_FRAMENAV },
     { "idbname", HTML_IDBNAME },
     { "lockgrant", HTML_LOCKGRANT },

@@ -1590,6 +1590,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                 JS_FreeValue(ctx, entry);
                 if (focus) { STEP_GOTO(hdr->stage, FOC_FOCUSIN, &s->fphase, &s->ua_phase, NULL); continue; }
                 s->j++;
+                STEP_GOTO(hdr->stage, FOC_FOCUS, &s->fphase, &s->ua_phase, NULL);
                 return JS_STEP_YIELD;   /* one chain entry per step */
             }
             if (JS_IsUndefined(s->ev)) {
@@ -1609,7 +1610,9 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             s->ev = JS_UNDEFINED;
             s->fphase = 0;
             if (focus) { STEP_GOTO(hdr->stage, FOC_FOCUSIN, &s->fphase, &s->ua_phase, NULL); continue; }
+            /* The next entry starts again at step 4.1, as the old chain's loop starts each entry at FOC_CHANGE. */
             s->j++;
+            STEP_GOTO(hdr->stage, FOC_FOCUS, &s->fphase, &s->ua_phase, NULL);
             continue;
         }
 
