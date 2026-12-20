@@ -304,6 +304,8 @@ pub struct ApiRow {
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
     pub credentials: Vec<Option<String>>,
+    /// Each outcome of Fetch §4.1 Main fetch's same-origin test some sighting's address read: `same-origin`,
+    /// `cross-origin` or `unknown` (endpoint.h's `destinations`).
     pub destinations: Vec<String>,
     pub url_authority: UrlAuthority,
     pub needs: Option<Needs>,
@@ -343,6 +345,23 @@ pub struct FindingDelivery {
     pub origin_candidates: Option<String>,
 }
 
+/// The request a request finding's fire observed leaving for the attacker's host (solve.h's `requestLeft`), with the
+/// egress signals the zone computes from it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LeftRequest {
+    pub method: String,
+    pub url: String,
+    /// What the URL's bytes are (core/fetch/fetch.h's address class): `concrete` or `example`.
+    pub address_class: String,
+    /// Fetch §2.2.5 Requests' destination, the empty string included, and the egress policy's destination signal
+    /// over it.
+    pub destination: String,
+    pub destination_signal: &'static str,
+    /// Fetch §2.2.5 Requests' credentials mode.
+    pub credentials: String,
+    pub url_authority: UrlAuthority,
+}
+
 /// A fire-verified finding (solve.h's solve_json_array keys): a SinkFinding, or a RequestFinding for the
 /// request class, whose sink is a request an attacker source sends to an origin it chooses.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -357,6 +376,8 @@ pub struct FindingRow {
     pub poc: String,
     /// What firing means for the sink's class.
     pub fires_on: String,
+    /// The request that left, exactly for a RequestFinding.
+    pub request: Option<LeftRequest>,
     /// The page's CSP where it blocks the PoC, and the Trusted Types sink group a policy is required for.
     pub csp_blocks: Option<String>,
     pub trusted_types: Option<String>,

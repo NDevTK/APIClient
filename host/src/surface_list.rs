@@ -302,7 +302,7 @@ fn api(a: &ApiRow) -> Record {
     facets.extend(
         a.destinations
             .iter()
-            .map(|d| (Facet::Destination, d.clone())),
+            .map(|d| (Facet::SameOrigin, d.clone())),
     );
     facets.extend(a.credentials.iter().map(|c| {
         (
@@ -390,6 +390,27 @@ fn finding(f: &FindingRow) -> Record {
         format!("source {}", f.source),
         format!("fires on {}", f.fires_on),
     ];
+    let mut facets = BTreeSet::from([
+        (Facet::Source, f.source.clone()),
+        (Facet::Sink, f.sink.clone()),
+    ]);
+    // A request finding is listed as the request that left, with its egress signals as facts and facets.
+    let (method, address) = match &f.request {
+        Some(r) => {
+            facts.push(format!("credentials {}", r.credentials));
+            facets.extend([
+                (Facet::Method, r.method.clone()),
+                (Facet::Destination, r.destination_signal.to_owned()),
+                (Facet::Credentials, r.credentials.clone()),
+            ]);
+            if let apiclient_view::surface::UrlAuthority::Found(m) = &r.url_authority {
+                facts.push(format!("authority in URL: {m}"));
+                facets.insert((Facet::Authority, m.clone()));
+            }
+            (r.method.clone(), r.url.clone())
+        }
+        None => ("sink".to_owned(), f.sink.clone()),
+    };
     if let Some(c) = &f.csp_blocks {
         facts.push(format!("CSP blocks: {c}"));
     }
@@ -400,14 +421,14 @@ fn finding(f: &FindingRow) -> Record {
         facts.push(format!("precondition {p}"));
     }
     facts.push("fire-verified".to_owned());
-    let mut facets = BTreeSet::from([
-        (Facet::Source, f.source.clone()),
-        (Facet::Sink, f.sink.clone()),
-    ]);
     let routes = f.delivery.message_routes.iter().flatten();
     facets.extend(routes.map(|r| (Facet::Route, r.clone())));
     let kinds = f.acts.as_deref().map(act_kinds).unwrap_or_default();
     facets.extend(kinds.into_iter().map(|k| (Facet::Act, k)));
+    let credentialed = f
+        .request
+        .as_ref()
+        .is_some_and(|r| r.credentials == "include");
     Record {
         class: f.class,
         view: RowView {
@@ -415,15 +436,15 @@ fn finding(f: &FindingRow) -> Record {
             tag: panel_document::tag(f.class),
             tag_class: panel_document::class_word(f.class),
             origin: f.partition.clone(),
-            method: "sink".to_owned(),
-            address: f.sink.clone(),
+            method,
+            address,
             facts: facts.join(" \u{B7} "),
             chosen: false,
         },
         learned: 0,
         facts: [
             true,
-            false,
+            credentialed,
             false,
             f.acts.is_some(),
             f.delivery.precondition.is_some(),
@@ -797,7 +818,9 @@ impl SurfaceList {
 mod tests {
     use super::*;
     use apiclient_view::identity::Kind;
-    use apiclient_view::surface::{AddressRoot, UrlAuthority, Witness};
+    use apiclient_view::surface::{
+        AddressRoot, FindingDelivery, LeftRequest, UrlAuthority, Witness,
+    };
 
     fn api(digest: u128, class: RecordClass, address: &str) -> Row {
         Row::Api(Box::new(ApiRow {
@@ -839,6 +862,37 @@ mod tests {
 
     fn addresses(s: &PanelState) -> Vec<&str> {
         s.rows.iter().map(|r| r.address.as_str()).collect()
+    }
+
+    /// A finding row, a request finding where `request` states the request that left.
+    fn finding_row(digest: u128, request: Option<LeftRequest>) -> Row {
+        Row::Finding(Box::new(FindingRow {
+            partition: "https://a.test".to_owned(),
+            identity: Identity {
+                kind: Kind::Finding,
+                digest,
+            },
+            class: if request.is_some() {
+                RecordClass::RequestFinding
+            } else {
+                RecordClass::SinkFinding
+            },
+            sink: if request.is_some() { "request" } else { "html" }.to_owned(),
+            source: "location.hash".to_owned(),
+            poc: "x".to_owned(),
+            fires_on: "f".to_owned(),
+            request,
+            csp_blocks: None,
+            trusted_types: None,
+            searched: 1,
+            delivery_probed: None,
+            delivery: FindingDelivery::default(),
+            pinned_sources: None,
+            acts: None,
+            attack: "[]".to_owned(),
+            recipe_digest: "ab".to_owned(),
+            recipe: "00".to_owned(),
+        }))
     }
 
     /// Rows stream in grouped by class, learned order within each; a replaced row keeps its place, and a
@@ -986,5 +1040,61 @@ mod tests {
         assert!(shown.detail.as_ref().unwrap().gone);
         l.act(PanelIntent::List, &shown, 1).unwrap();
         assert_eq!(l.view(1, &feed).detail, None);
+    }
+
+    /// A request finding lists as the request that left, and its egress signals are facets and facts a filter
+    /// reads: the picker holds its method, destination signal and credentials mode, and the credentialed filter
+    /// passes it and no sink finding.
+    #[test]
+    fn a_request_finding_lists_its_request() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        feed.upsert(finding_row(
+            1,
+            Some(LeftRequest {
+                method: "POST".to_owned(),
+                url: "https://attacker.test/x".to_owned(),
+                address_class: "concrete".to_owned(),
+                destination: String::new(),
+                destination_signal: "value",
+                credentials: "include".to_owned(),
+                url_authority: UrlAuthority::Found("token".to_owned()),
+            }),
+        ));
+        feed.upsert(finding_row(2, None));
+        l.fold(&feed);
+        let shown = l.view(10, &feed);
+        let rows: Vec<(&str, &str)> = shown
+            .rows
+            .iter()
+            .map(|r| (r.method.as_str(), r.address.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("POST", "https://attacker.test/x"), ("sink", "html")]
+        );
+        assert!(shown.rows[0].facts.contains("credentials include"));
+        assert!(shown.rows[0].facts.contains("authority in URL: token"));
+        l.act(PanelIntent::Where, &shown, 10).unwrap();
+        let picked = l.view(10, &feed);
+        let values: Vec<(&str, &str)> = picked
+            .rows
+            .iter()
+            .filter(|r| ["METH", "DEST", "CRED", "AUTH"].contains(&r.tag))
+            .map(|r| (r.tag, r.address.as_str()))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("METH", "POST"),
+                ("DEST", "value"),
+                ("CRED", "include"),
+                ("AUTH", "token")
+            ]
+        );
+        l.act(PanelIntent::List, &picked, 10).unwrap();
+        let shown = l.view(10, &feed);
+        l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 10)
+            .unwrap();
+        assert_eq!(addresses(&l.view(10, &feed)), ["https://attacker.test/x"]);
     }
 }

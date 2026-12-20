@@ -75,8 +75,10 @@ pub enum Facet {
     /// A finding's sink.
     Sink,
     Method,
-    /// A request's Fetch destination.
+    /// A request's Fetch §2.2.5 Requests destination, as the egress policy's destination signal.
     Destination,
+    /// Fetch §4.1 Main fetch's same-origin test of an API record's address (endpoint.h's `destinations`).
+    SameOrigin,
     /// A producer's Fetch credentials mode.
     Credentials,
     /// The authority marker the address carries (the URL-authority egress signal).
@@ -90,11 +92,12 @@ pub enum Facet {
 }
 
 /// Each facet with the tag its values show and the words the document names it by.
-pub const FACETS: [(Facet, &str, &str); 9] = [
+pub const FACETS: [(Facet, &str, &str); 10] = [
     (Facet::Source, "SRC", "attacker source"),
     (Facet::Sink, "SINK", "sink"),
     (Facet::Method, "METH", "method"),
     (Facet::Destination, "DEST", "destination"),
+    (Facet::SameOrigin, "SAME", "same-origin test"),
     (Facet::Credentials, "CRED", "credentials"),
     (Facet::Authority, "AUTH", "URL authority"),
     (Facet::Route, "ROUTE", "attacker route"),

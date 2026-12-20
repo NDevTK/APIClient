@@ -2,13 +2,14 @@
 //! lines of a fixed width the panel pages through. A request record states its egress signals, what an attacker
 //! source roots, its minimal input classes, the state it assumed, its params, and each witness with its
 //! verification, its steps (poc_steps.rs) and the recipe; an entry point states its act, its listener and the
-//! sources the act hands it; a finding states its sink, source, the exact payload that fired, its delivery and its
-//! steps. Values are the engine's statements, so a JSON text that does not parse is shown as its text, never
-//! asserted.
+//! sources the act hands it; a finding states its sink, source, the exact payload that fired, a request finding the
+//! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
+//! a JSON text that does not parse is shown as its text, never asserted.
 
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingDelivery, FindingRow,
-    InputClass, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
+    InputClass, LeftRequest, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority,
+    Verification,
 };
 
 use crate::poc_steps::{self, Actor};
@@ -172,6 +173,33 @@ fn pinned_value(word: &str) -> &str {
     }
 }
 
+/// The URL-authority signal: the marker found, or unknown.
+fn authority(u: &UrlAuthority) -> &str {
+    match u {
+        UrlAuthority::Found(m) => m,
+        UrlAuthority::Unknown => "unknown",
+    }
+}
+
+/// A request finding's request that left, and the egress signals the zone computed from it: the destination as
+/// the egress policy's signal beside Fetch's word, which may be the empty string.
+fn left_request(l: &mut Lines, r: &LeftRequest) {
+    l.heading("Request that left");
+    l.field("method", &r.method);
+    l.field("address", &r.url);
+    l.field("address class", &r.address_class);
+    l.heading("Egress signals");
+    l.field(
+        "destination",
+        &format!(
+            "{} (Fetch destination \"{}\")",
+            r.destination_signal, r.destination
+        ),
+    );
+    l.field("credentials", &r.credentials);
+    l.field("URL authority", authority(&r.url_authority));
+}
+
 /// A recipe in hex, as its digest and size.
 fn recipe(l: &mut Lines, digest: &str, hex: &str) {
     l.field(
@@ -202,6 +230,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
             AddressRoot::Sources(s) => s.clone(),
         },
     );
+    l.field("same-origin test", &a.destinations.join(", "));
     // Which of the address's bytes each source supplied, where some did: a concrete address is one literal span.
     if a.address_spans.iter().any(|x| x.root != Root::Literal) {
         l.heading("Address bytes");
@@ -219,17 +248,10 @@ fn api(l: &mut Lines, a: &ApiRow) {
         }
     }
     l.heading("Egress signals");
-    l.field("destination", &a.destinations.join(", "));
     for c in &a.credentials {
         l.field("credentials", c.as_deref().unwrap_or("unstated"));
     }
-    l.field(
-        "URL authority",
-        match &a.url_authority {
-            UrlAuthority::Found(m) => m,
-            UrlAuthority::Unknown => "unknown",
-        },
-    );
+    l.field("URL authority", authority(&a.url_authority));
     if let Some(r) = &a.attacker {
         l.heading("Attacker roots");
         l.opt("address", &r.address);
@@ -457,6 +479,9 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     if let Some(n) = f.delivery_probed {
         l.field("delivery probe", &format!("reached the sink in {n} runs"));
     }
+    if let Some(r) = &f.request {
+        left_request(l, r);
+    }
     delivery(l, &f.delivery);
     l.opt("pinned sources", &f.pinned_sources);
     l.heading("Steps");
@@ -610,6 +635,42 @@ mod tests {
             .collect();
         assert_eq!(words, ["unasked", "no-witness", "may-rest-on"]);
         assert!(words.iter().all(|w| pinned_value(w) != *w));
+    }
+
+    /// A request finding states the request that left and its egress signals, the destination as the signal
+    /// beside Fetch's word, the empty string spelled as such.
+    #[test]
+    fn a_request_finding_states_its_egress_signals() {
+        let mut l = Lines::default();
+        left_request(
+            &mut l,
+            &LeftRequest {
+                method: "GET".to_owned(),
+                url: "https://attacker.test/x".to_owned(),
+                address_class: "concrete".to_owned(),
+                destination: String::new(),
+                destination_signal: "value",
+                credentials: "include".to_owned(),
+                url_authority: UrlAuthority::Unknown,
+            },
+        );
+        let v: Vec<(bool, &str, &str)> =
+            l.0.iter()
+                .map(|x| (x.heading, x.label.as_str(), x.value.as_str()))
+                .collect();
+        assert_eq!(
+            v,
+            [
+                (true, "Request that left", ""),
+                (false, "method", "GET"),
+                (false, "address", "https://attacker.test/x"),
+                (false, "address class", "concrete"),
+                (true, "Egress signals", ""),
+                (false, "destination", "value (Fetch destination \"\")"),
+                (false, "credentials", "include"),
+                (false, "URL authority", "unknown"),
+            ]
+        );
     }
 
     /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.

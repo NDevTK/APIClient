@@ -2,10 +2,12 @@
 //! qjs_record_take) read into the solver panel's Findings row. A member of another shape refuses the row.
 
 use apiclient_view::identity::{Identity, Kind};
-use apiclient_view::surface::{FindingDelivery, FindingRow, RecordClass};
+use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass};
 use serde_json::{Map, Value};
 
-use crate::row_json::{Read, count, member, str_of, text_if, texts};
+use crate::api_row::url_authority;
+use crate::egress_policy::destination_signal;
+use crate::row_json::{Read, count, member, object, str_of, text_if, texts};
 
 /// solve.c's SINKS name of the request class: a request an attacker source sends to an origin it chooses.
 const REQUEST_SINK: &str = "request";
@@ -32,6 +34,44 @@ pub fn delivery(o: &Map<String, Value>) -> Read<FindingDelivery> {
     })
 }
 
+/// solve.h's `requestLeft`, present exactly on a request finding, with the egress signals computed from it. A
+/// member outside the words the engine spells for a request that left is refused by name.
+fn request_left(class: RecordClass, o: &Map<String, Value>) -> Read<Option<LeftRequest>> {
+    let v = match (class, o.get("requestLeft")) {
+        (RecordClass::RequestFinding, Some(v)) => v,
+        (RecordClass::RequestFinding, None) => {
+            return Err("a request finding states no `requestLeft`".to_owned());
+        }
+        (_, None) => return Ok(None),
+        (_, Some(_)) => return Err("a sink finding states a `requestLeft`".to_owned()),
+    };
+    let r = object(v, "requestLeft")?;
+    let word = |key: &str, words: &[&str]| -> Read<String> {
+        let w = str_of(r, key)?;
+        if words.contains(&w.as_str()) {
+            Ok(w)
+        } else {
+            Err(format!("`requestLeft.{key}` `{w}` is none of {words:?}"))
+        }
+    };
+    let method = str_of(r, "method")?;
+    if method.is_empty() {
+        return Err("`requestLeft.method` is empty".to_owned());
+    }
+    let url = str_of(r, "url")?;
+    let address_class = word("addressClass", &["concrete", "example"])?;
+    let destination = str_of(r, "destination")?;
+    Ok(Some(LeftRequest {
+        url_authority: url_authority(&address_class, &url),
+        destination_signal: destination_signal(&destination),
+        credentials: word("credentials", &["omit", "same-origin", "include"])?,
+        method,
+        url,
+        address_class,
+        destination,
+    }))
+}
+
 /// The class a fire of a search into `sink` files.
 pub fn class_of(sink: &str) -> RecordClass {
     if sink == REQUEST_SINK {
@@ -47,15 +87,17 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         return Err("a Findings row whose identity is not a finding's".to_owned());
     }
     let sink = str_of(o, "sink")?;
+    let class = class_of(&sink);
     let json_if = |key: &str| o.get(key).map(Value::to_string);
     Ok(FindingRow {
         partition: partition.to_owned(),
         identity,
-        class: class_of(&sink),
+        class,
         sink,
         source: str_of(o, "source")?,
         poc: str_of(o, "poc")?,
         fires_on: str_of(o, "firesOn")?,
+        request: request_left(class, o)?,
         csp_blocks: text_if(o, "cspBlocks")?,
         trusted_types: text_if(o, "trustedTypes")?,
         searched: count(o, "searched")?,
@@ -70,4 +112,87 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_view::surface::UrlAuthority;
+
+    fn row(sink: &str, left: Option<Value>) -> Map<String, Value> {
+        let mut v = serde_json::json!({"sink": sink, "source": "location.hash", "poc": "x", "firesOn": "request",
+                                       "searched": 1, "attack": [], "recipeDigest": "ab", "recipe": "00"});
+        if let Some(l) = left {
+            v["requestLeft"] = l;
+        }
+        v.as_object().expect("an object").clone()
+    }
+
+    fn read_row(o: &Map<String, Value>) -> Read<FindingRow> {
+        let identity = Identity {
+            kind: Kind::Finding,
+            digest: 1,
+        };
+        read("https://a.test", identity, o)
+    }
+
+    fn left(destination: &str, credentials: &str, url: &str, class: &str) -> Value {
+        serde_json::json!({"method": "POST", "url": url, "addressClass": class, "destination": destination,
+                           "credentials": credentials})
+    }
+
+    /// A request finding states the request that left, and the zone computes its destination and URL-authority
+    /// signals as the egress decision does: a script-like destination is `program`, fetch()'s empty one `value`,
+    /// and an authority marker counts only in a concrete address.
+    #[test]
+    fn a_request_finding_states_the_request_that_left() {
+        let signed = "https://attacker.test/o?X-Amz-Signature=1";
+        let f = read_row(&row(
+            "request",
+            Some(left("script", "omit", signed, "concrete")),
+        ))
+        .expect("a request finding with its request");
+        let r = f.request.expect("the request that left");
+        assert_eq!(
+            (
+                r.method.as_str(),
+                r.destination_signal,
+                r.credentials.as_str()
+            ),
+            ("POST", "program", "omit")
+        );
+        assert!(matches!(r.url_authority, UrlAuthority::Found(_)));
+        let r = read_row(&row(
+            "request",
+            Some(left("", "include", signed, "example")),
+        ))
+        .unwrap()
+        .request
+        .unwrap();
+        assert_eq!(r.destination_signal, "value");
+        assert_eq!(r.url_authority, UrlAuthority::Unknown);
+        assert_eq!(read_row(&row("html", None)).unwrap().request, None);
+    }
+
+    /// `requestLeft` is refused by name on the wrong class, absent on a request finding, or with a word the engine
+    /// never spells for a request that left.
+    #[test]
+    fn request_left_is_refused_by_name() {
+        let ok = || left("", "include", "https://attacker.test/", "concrete");
+        let refused = |o: Map<String, Value>| read_row(&o).expect_err("refused");
+        assert!(refused(row("request", None)).contains("requestLeft"));
+        assert!(refused(row("html", Some(ok()))).contains("requestLeft"));
+        let mut l = ok();
+        l["credentials"] = Value::from("unplaced");
+        assert!(refused(row("request", Some(l))).contains("requestLeft.credentials"));
+        let mut l = ok();
+        l["addressClass"] = Value::from("unknown");
+        assert!(refused(row("request", Some(l))).contains("requestLeft.addressClass"));
+        let mut l = ok();
+        l.as_object_mut().unwrap().remove("destination");
+        assert!(refused(row("request", Some(l))).contains("destination"));
+        let mut l = ok();
+        l["method"] = Value::from("");
+        assert!(refused(row("request", Some(l))).contains("requestLeft.method"));
+    }
 }

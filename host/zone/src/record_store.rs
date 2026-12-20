@@ -1342,11 +1342,16 @@ mod tests {
         let r = s.reporter("https://a.test");
         let f = "finding 0123456789abcdef0123456789abcdef";
         let row = |id: &str, sink: &str| {
-            serde_json::json!({"identity": id, "sink": sink, "source": "location.hash", "poc": "<img src=x>",
-                               "firesOn": "script-run", "searched": 3, "delivery": "url-fragment",
-                               "deliveryPrefix": "#", "attack": {"url": "https://a.test/#x"},
-                               "recipeDigest": "ab", "recipe": "00"})
-            .to_string()
+            let mut v = serde_json::json!({"identity": id, "sink": sink, "source": "location.hash",
+                               "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
+                               "delivery": "url-fragment", "deliveryPrefix": "#",
+                               "attack": {"url": "https://a.test/#x"}, "recipeDigest": "ab", "recipe": "00"});
+            if sink == "request" {
+                v["requestLeft"] = serde_json::json!({"method": "GET", "url": "https://attacker.test/x",
+                                                      "addressClass": "concrete", "destination": "",
+                                                      "credentials": "include"});
+            }
+            v.to_string()
         };
         let page = format!(
             "{FINDING_SPELLING}\n{}\n{}\n",

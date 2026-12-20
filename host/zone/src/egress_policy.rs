@@ -610,6 +610,22 @@ fn destination_subresource(d: &str) -> bool {
     .contains(&d)
 }
 
+/// The destination signal's value index for Fetch §2.2.5 Requests' destination `d`.
+fn destination_index(d: &str) -> usize {
+    if destination_script_like(d) {
+        0
+    } else if destination_subresource(d) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The destination signal's value for Fetch §2.2.5 Requests' destination `d`, as the egress decision computes it.
+pub fn destination_signal(d: &str) -> &'static str {
+    SIGNALS[Signal::Destination as usize].values[destination_index(d)]
+}
+
 impl Zone {
     /// A zone with an unstated, empty table and no attacker site. Asserts the registry and the default arms.
     pub fn new() -> Zone {
@@ -782,13 +798,7 @@ impl Zone {
         );
         let mut v: Vector = [0; SIGNAL_COUNT];
         v[Signal::Role as usize] = f.role as usize;
-        v[Signal::Destination as usize] = if destination_script_like(f.destination) {
-            0
-        } else if destination_subresource(f.destination) {
-            1
-        } else {
-            2
-        };
+        v[Signal::Destination as usize] = destination_index(f.destination);
         v[Signal::Actor as usize] =
             if f.actor == Actor::Page && (f.driven == Driven::Driven || f.doc.driven) {
                 2
