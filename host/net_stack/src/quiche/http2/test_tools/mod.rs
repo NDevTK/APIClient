@@ -15,6 +15,7 @@ pub mod http2_frame_decoder_listener_test_util;
 pub mod http2_random;
 pub mod http2_structure_decoder_test_util;
 pub mod http2_structures_test_util;
+pub mod mock_spdy_framer_visitor;
 pub mod payload_decoder_base_test_util;
 pub mod quiche_test;
 pub mod random_decoder_test_base;

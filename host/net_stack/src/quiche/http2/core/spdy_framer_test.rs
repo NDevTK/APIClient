@@ -1,16 +1,30 @@
-//! quiche/http2/core/spdy_framer_test.cc at 0b2bc13f: the cases that serialize frames and compare them with the
-//! expected bytes, case for case. Each runs once, since its USE/NOT_USE parameter picks the ZeroCopyOutputBuffer
-//! overloads, which are not ported; for the same reason SpdyFramerPeer::SerializeHeaders and SerializePushPromise
-//! are the framer's own methods here, without the iterator they cross-check. The checks of
-//! SerializeDataFrameHeaderWithPaddingLengthField, which is not ported, are left out of CreateDataFrame. The
-//! cases that read frames back through Http2DecoderAdapter land with it. Added: negative controls.
+//! quiche/http2/core/spdy_framer_test.cc at 0b2bc13f, case for case: the cases that serialize frames and compare
+//! them with the expected bytes, and the cases that read frames through Http2DecoderAdapter. Each runs once, since
+//! its USE/NOT_USE parameter picks the ZeroCopyOutputBuffer overloads, which are not ported; for the same reason
+//! SpdyFramerPeer::SerializeHeaders and SerializePushPromise are the framer's own methods here, without the
+//! iterator they cross-check. Left out: CreateDataFrame's checks of SerializeDataFrameHeaderWithPaddingLengthField,
+//! which is not ported, and the checks of TestSpdyVisitor's counters no call writes
+//! (zero_length_control_frame_header_data_count_ and the like), which always read 0. A StrictMock's expectations
+//! are an exact call sequence here (assert_calls!). Added: negative controls.
 
-use super::spdy_alt_svc_wire_format::AlternativeService;
+use std::ops::{Deref, DerefMut};
+
+use super::http2_frame_decoder_adapter::{
+    Http2DecoderAdapter, SpdyFramerError, SpdyFramerVisitorInterface, SpdyState,
+};
+use super::recording_headers_handler::RecordingHeadersHandler;
+use super::spdy_alt_svc_wire_format::{AlternativeService, AlternativeServiceVector};
 use super::spdy_bitmasks::STREAM_ID_MASK;
+use super::spdy_frame_builder::SpdyFrameBuilder;
 use super::spdy_framer::{CompressionOption, SpdyFramer};
+use super::spdy_headers_handler_interface::SpdyHeadersHandlerInterface;
 use super::spdy_protocol::*;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::hpack::hpack_encoder::HpackEncoder;
+use crate::quiche::http2::test_tools::http2_random::Http2Random;
+use crate::quiche::http2::test_tools::mock_spdy_framer_visitor::{
+    Call, MockSpdyFramerVisitor, assert_calls,
+};
 
 /// CompareFrame: the frame's bytes are `expected`.
 fn compare_frame(description: &str, actual_frame: &SpdySerializedFrame, expected: &[u8]) {
@@ -779,4 +793,1281 @@ fn negative_control_one_octet_off() {
     let mut wrong_payload = frame.data().to_vec();
     wrong_payload[9] ^= 1;
     assert_ne!(wrong_payload.as_slice(), frame.data());
+}
+
+/// The state TestSpdyVisitor's calls write, apart from its framer and deframer so the deframer can borrow it.
+struct TestSpdyVisitorState {
+    error_count: i32,
+    headers_frame_count: i32,
+    push_promise_frame_count: i32,
+    goaway_count: i32,
+    setting_count: i32,
+    settings_ack_sent: i32,
+    settings_ack_received: i32,
+    continuation_count: i32,
+    altsvc_count: i32,
+    priority_count: i32,
+    test_altsvc_ir: Option<SpdyAltSvcIR>,
+    unknown_frame_count: i32,
+    on_unknown_frame_result: bool,
+    last_window_update_stream: SpdyStreamId,
+    last_window_update_delta: i32,
+    last_push_promise_stream: SpdyStreamId,
+    last_push_promise_promised_stream: SpdyStreamId,
+    data_bytes: i32,
+    /// The count of RST_STREAM frames.
+    fin_frame_count: i32,
+    /// The count of HEADERS frames with END_STREAM.
+    fin_flag_count: i32,
+    /// The count of on_stream_end calls.
+    end_of_stream_count: i32,
+    data_frame_count: i32,
+    unknown_payload_len: usize,
+    header_bytes_received: usize,
+    header_stream_id: SpdyStreamId,
+    header_control_type: SpdyFrameType,
+    header_buffer_valid: bool,
+    headers_handler: Option<RecordingHeadersHandler>,
+    headers: HttpHeaderBlock,
+    header_has_priority: bool,
+    header_parent_stream_id: SpdyStreamId,
+    header_exclusive: bool,
+}
+
+/// quiche's TestSpdyVisitor: a deframer, and the visitor that counts what it reports.
+struct TestSpdyVisitor {
+    deframer: Http2DecoderAdapter,
+    /// The chunk sizes simulate_in_framer feeds, quiche's rand(): a fixed sequence.
+    random: Http2Random,
+    v: TestSpdyVisitorState,
+}
+
+impl Deref for TestSpdyVisitor {
+    type Target = TestSpdyVisitorState;
+    fn deref(&self) -> &TestSpdyVisitorState {
+        &self.v
+    }
+}
+
+impl DerefMut for TestSpdyVisitor {
+    fn deref_mut(&mut self) -> &mut TestSpdyVisitorState {
+        &mut self.v
+    }
+}
+
+impl TestSpdyVisitor {
+    /// `option` is the compression of quiche's visitor's own framer, which no case here uses.
+    fn new(_option: CompressionOption) -> Self {
+        Self {
+            deframer: Http2DecoderAdapter::new(),
+            random: Http2Random::with_key(
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            ),
+            v: TestSpdyVisitorState {
+                error_count: 0,
+                headers_frame_count: 0,
+                push_promise_frame_count: 0,
+                goaway_count: 0,
+                setting_count: 0,
+                settings_ack_sent: 0,
+                settings_ack_received: 0,
+                continuation_count: 0,
+                altsvc_count: 0,
+                priority_count: 0,
+                test_altsvc_ir: None,
+                unknown_frame_count: 0,
+                on_unknown_frame_result: false,
+                last_window_update_stream: 0,
+                last_window_update_delta: 0,
+                last_push_promise_stream: 0,
+                last_push_promise_promised_stream: 0,
+                data_bytes: 0,
+                fin_frame_count: 0,
+                fin_flag_count: 0,
+                end_of_stream_count: 0,
+                data_frame_count: 0,
+                unknown_payload_len: 0,
+                header_bytes_received: 0,
+                header_stream_id: SpdyStreamId::MAX,
+                header_control_type: SpdyFrameType::DATA,
+                header_buffer_valid: false,
+                headers_handler: None,
+                headers: HttpHeaderBlock::new(),
+                header_has_priority: false,
+                header_parent_stream_id: 0,
+                header_exclusive: false,
+            },
+        }
+    }
+
+    /// Runs `input` through the deframer in small chunks of random size, as a socket's reads might come.
+    fn simulate_in_framer(&mut self, mut input: &[u8]) {
+        const MAX_READ_SIZE: usize = 32;
+        while !input.is_empty()
+            && self.deframer.spdy_framer_error() == SpdyFramerError::SPDY_NO_ERROR
+        {
+            let bytes_read =
+                self.random.uniform(input.len().min(MAX_READ_SIZE) as u32) as usize + 1;
+            let bytes_processed = self
+                .deframer
+                .process_input(&input[..bytes_read], &mut self.v);
+            input = &input[bytes_processed..];
+        }
+    }
+}
+
+impl TestSpdyVisitorState {
+    fn init_header_streaming(
+        &mut self,
+        header_control_type: SpdyFrameType,
+        stream_id: SpdyStreamId,
+    ) {
+        assert!(
+            is_defined_frame_type(serialize_frame_type(header_control_type)),
+            "header streaming for an undefined frame type {header_control_type:?}"
+        );
+        self.header_stream_id = stream_id;
+        self.header_control_type = header_control_type;
+        self.header_buffer_valid = true;
+    }
+}
+
+impl SpdyFramerVisitorInterface for TestSpdyVisitorState {
+    fn on_error(&mut self, _error: SpdyFramerError, _detailed_error: &str) {
+        self.error_count += 1;
+    }
+
+    fn on_data_frame_header(&mut self, stream_id: SpdyStreamId, _length: usize, _fin: bool) {
+        self.data_frame_count += 1;
+        self.header_stream_id = stream_id;
+    }
+
+    fn on_stream_frame_data(&mut self, stream_id: SpdyStreamId, data: &[u8]) {
+        assert_eq!(self.header_stream_id, stream_id);
+        self.data_bytes += data.len() as i32;
+    }
+
+    fn on_stream_end(&mut self, stream_id: SpdyStreamId) {
+        assert_eq!(self.header_stream_id, stream_id);
+        self.end_of_stream_count += 1;
+    }
+
+    fn on_stream_pad_length(&mut self, stream_id: SpdyStreamId, _value: usize) {
+        assert_eq!(self.header_stream_id, stream_id);
+        // The Pad Length field counts among the data bytes.
+        self.data_bytes += 1;
+    }
+
+    fn on_stream_padding(&mut self, stream_id: SpdyStreamId, len: usize) {
+        assert_eq!(self.header_stream_id, stream_id);
+        self.data_bytes += len as i32;
+    }
+
+    fn on_header_frame_start(&mut self, _stream_id: SpdyStreamId) {
+        self.headers_handler.get_or_insert_default();
+    }
+
+    fn headers_handler(&mut self) -> &mut dyn SpdyHeadersHandlerInterface {
+        self.headers_handler
+            .as_mut()
+            .expect("on_header_frame_start made the handler")
+    }
+
+    fn on_header_frame_end(&mut self, _stream_id: SpdyStreamId) {
+        let handler = self
+            .headers_handler
+            .take()
+            .expect("on_header_frame_start made the handler");
+        self.headers = handler.decoded_block().clone();
+        self.header_bytes_received = handler.uncompressed_header_bytes();
+    }
+
+    fn on_rst_stream(&mut self, _stream_id: SpdyStreamId, _error_code: SpdyErrorCode) {
+        self.fin_frame_count += 1;
+    }
+
+    fn on_setting(&mut self, _id: SpdySettingsId, _value: u32) {
+        self.setting_count += 1;
+    }
+
+    fn on_settings_ack(&mut self) {
+        self.settings_ack_received += 1;
+    }
+
+    fn on_settings_end(&mut self) {
+        self.settings_ack_sent += 1;
+    }
+
+    fn on_ping(&mut self, unique_id: SpdyPingId, is_ack: bool) {
+        panic!("OnPing({unique_id}, {is_ack}) reached a visitor that expects no PING");
+    }
+
+    fn on_go_away(&mut self, _last_accepted_stream_id: SpdyStreamId, _error_code: SpdyErrorCode) {
+        self.goaway_count += 1;
+    }
+
+    fn on_headers(
+        &mut self,
+        stream_id: SpdyStreamId,
+        _payload_length: usize,
+        has_priority: bool,
+        _weight: i32,
+        parent_stream_id: SpdyStreamId,
+        exclusive: bool,
+        fin: bool,
+        _end: bool,
+    ) {
+        self.headers_frame_count += 1;
+        self.init_header_streaming(SpdyFrameType::HEADERS, stream_id);
+        if fin {
+            self.fin_flag_count += 1;
+        }
+        self.header_has_priority = has_priority;
+        self.header_parent_stream_id = parent_stream_id;
+        self.header_exclusive = exclusive;
+    }
+
+    fn on_window_update(&mut self, stream_id: SpdyStreamId, delta_window_size: i32) {
+        self.last_window_update_stream = stream_id;
+        self.last_window_update_delta = delta_window_size;
+    }
+
+    fn on_push_promise(
+        &mut self,
+        stream_id: SpdyStreamId,
+        promised_stream_id: SpdyStreamId,
+        _end: bool,
+    ) {
+        self.push_promise_frame_count += 1;
+        self.init_header_streaming(SpdyFrameType::PUSH_PROMISE, stream_id);
+        self.last_push_promise_stream = stream_id;
+        self.last_push_promise_promised_stream = promised_stream_id;
+    }
+
+    fn on_continuation(&mut self, _stream_id: SpdyStreamId, _payload_size: usize, _end: bool) {
+        self.continuation_count += 1;
+    }
+
+    fn on_alt_svc(
+        &mut self,
+        stream_id: SpdyStreamId,
+        origin: &[u8],
+        altsvc_vector: &AlternativeServiceVector,
+    ) {
+        let mut ir = SpdyAltSvcIR::new(stream_id);
+        if !origin.is_empty() {
+            ir.set_origin(origin);
+        }
+        for altsvc in altsvc_vector {
+            ir.add_altsvc(altsvc.clone());
+        }
+        self.test_altsvc_ir = Some(ir);
+        self.altsvc_count += 1;
+    }
+
+    fn on_priority(
+        &mut self,
+        _stream_id: SpdyStreamId,
+        _parent_stream_id: SpdyStreamId,
+        _weight: i32,
+        _exclusive: bool,
+    ) {
+        self.priority_count += 1;
+    }
+
+    fn on_priority_update(
+        &mut self,
+        _prioritized_stream_id: SpdyStreamId,
+        _priority_field_value: &[u8],
+    ) {
+    }
+
+    fn on_unknown_frame(&mut self, _stream_id: SpdyStreamId, _frame_type: u8) -> bool {
+        self.on_unknown_frame_result
+    }
+
+    fn on_unknown_frame_start(
+        &mut self,
+        _stream_id: SpdyStreamId,
+        _length: usize,
+        _frame_type: u8,
+        _flags: u8,
+    ) {
+        self.unknown_frame_count += 1;
+    }
+
+    fn on_unknown_frame_payload(&mut self, _stream_id: SpdyStreamId, payload: &[u8]) {
+        self.unknown_payload_len += payload.len();
+    }
+}
+
+/// A HEADERS frame's block decodes back into the block serialized.
+#[test]
+fn header_block_in_buffer() {
+    let mut framer = SpdyFramer::new(CompressionOption::DisableCompression);
+    let mut headers = SpdyHeadersIR::new(1);
+    headers.set_header(b"alpha", b"beta");
+    headers.set_header(b"gamma", b"charlie");
+    headers.set_header(b"cookie", b"key1=value1; key2=value2");
+    let frame = framer.serialize_headers(&headers);
+
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(frame.data());
+
+    assert_eq!(*headers.header_block(), visitor.headers);
+}
+
+/// A frame cut short yields no header block.
+#[test]
+fn undersized_header_block_in_buffer() {
+    let mut framer = SpdyFramer::new(CompressionOption::DisableCompression);
+    let mut headers = SpdyHeadersIR::new(1);
+    headers.set_header(b"alpha", b"beta");
+    headers.set_header(b"gamma", b"charlie");
+    let frame = framer.serialize_headers(&headers);
+
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(&frame.data()[..frame.size() - 2]);
+
+    assert!(visitor.headers.is_empty());
+}
+
+/// A HEADERS frame's stream dependency decodes back.
+#[test]
+fn header_stream_dependency_values() {
+    let mut framer = SpdyFramer::new(CompressionOption::DisableCompression);
+    for parent_stream_id in [0, 3] {
+        for exclusive in [true, false] {
+            let mut headers = SpdyHeadersIR::new(1);
+            headers.set_has_priority(true);
+            headers.set_parent_stream_id(parent_stream_id);
+            headers.set_exclusive(exclusive);
+            let frame = framer.serialize_headers(&headers);
+
+            let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+            visitor.simulate_in_framer(frame.data());
+
+            assert!(visitor.header_has_priority);
+            assert_eq!(parent_stream_id, visitor.header_parent_stream_id);
+            assert_eq!(exclusive, visitor.header_exclusive);
+        }
+    }
+}
+
+/// A DATA frame whose length is the default maximum frame size is no error.
+#[test]
+fn accept_max_frame_size_setting() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x40, 0x00, // Length: 2^14
+        0x00, //            Type: DATA
+        0x00, //            Flags: None
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x00, // Junk payload
+    ];
+    deframer.process_input(h2_frame_data, &mut visitor);
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 16384, 0x0, 0x0),
+            Call::DataFrameHeader(1, 16384, false),
+            Call::StreamFrameData(1, d) if d.len() == 4,
+        ]
+    );
+    assert!(!deframer.has_error());
+}
+
+/// A DATA frame longer than the default maximum frame size is SPDY_OVERSIZED_PAYLOAD.
+#[test]
+fn exceed_max_frame_size_setting() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x40, 0x01, // Length: 2^14 + 1
+        0x00, //            Type: DATA
+        0x00, //            Flags: None
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x00, // Junk payload
+    ];
+    deframer.process_input(h2_frame_data, &mut visitor);
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 16385, 0x0, 0x0),
+            Call::Error(SpdyFramerError::SPDY_OVERSIZED_PAYLOAD, _),
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(
+        SpdyFramerError::SPDY_OVERSIZED_PAYLOAD,
+        deframer.spdy_framer_error()
+    );
+}
+
+/// Past a larger maximum frame size set first, a DATA frame of that length is no error.
+#[test]
+fn accept_larger_max_frame_size_setting() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    const BIG_FRAME_SIZE: usize = (1 << 14) + 1;
+    deframer.set_max_frame_size(BIG_FRAME_SIZE);
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x40, 0x01, // Length: 2^14 + 1
+        0x00, //            Type: DATA
+        0x00, //            Flags: None
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x00, // Junk payload
+    ];
+    deframer.process_input(h2_frame_data, &mut visitor);
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, BIG_FRAME_SIZE, 0x0, 0x0),
+            Call::DataFrameHeader(1, BIG_FRAME_SIZE, false),
+            Call::StreamFrameData(1, d) if d.len() == 4,
+        ]
+    );
+    assert!(!deframer.has_error());
+}
+
+/// A DATA frame whose Pad Length exceeds its payload is SPDY_INVALID_PADDING.
+#[test]
+fn oversized_data_padding_error() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x00, //            Type: DATA
+        0x09, //            Flags: END_STREAM|PADDED
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0xff, //            PadLen: 255 trailing bytes (Too Long)
+        0x00, 0x00, 0x00, 0x00, // Padding
+    ];
+    assert!(h2_frame_data.len() > deframer.process_input(h2_frame_data, &mut visitor));
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 5, 0x0, 0x9),
+            Call::DataFrameHeader(1, 5, true),
+            Call::StreamPadding(1, 1),
+            Call::Error(SpdyFramerError::SPDY_INVALID_PADDING, _),
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(
+        SpdyFramerError::SPDY_INVALID_PADDING,
+        deframer.spdy_framer_error()
+    );
+}
+
+/// A DATA frame whose Pad Length fits its payload is no error.
+#[test]
+fn correctly_sized_data_padding_no_error() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x00, //            Type: DATA
+        0x08, //            Flags: PADDED
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x04, //            PadLen: 4 trailing bytes
+        0x00, 0x00, 0x00, 0x00, // Padding
+    ];
+    assert_eq!(
+        h2_frame_data.len(),
+        deframer.process_input(h2_frame_data, &mut visitor)
+    );
+    // No on_stream_frame_data, since there is only padding.
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 5, 0x0, 0x8),
+            Call::DataFrameHeader(1, 5, false),
+            Call::StreamPadLength(1, 4),
+            Call::StreamPadding(1, 4),
+        ]
+    );
+    assert!(!deframer.has_error());
+    assert_eq!(SpdyFramerError::SPDY_NO_ERROR, deframer.spdy_framer_error());
+}
+
+/// A HEADERS frame whose Pad Length exceeds its payload is SPDY_INVALID_PADDING, and the rest of it is consumed.
+#[test]
+fn oversized_headers_padding_error() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x01, //            Type: HEADERS
+        0x08, //            Flags: PADDED
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0xff, //            PadLen: 255 trailing bytes (Too Long)
+        0x00, 0x00, 0x00, 0x00, // Padding
+    ];
+    assert_eq!(
+        h2_frame_data.len(),
+        deframer.process_input(h2_frame_data, &mut visitor)
+    );
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 5, 0x1, 0x8),
+            Call::Headers(1, 5, false, 0, 0, false, false, false),
+            Call::HeaderFrameStart(1),
+            Call::Error(SpdyFramerError::SPDY_INVALID_PADDING, _),
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(
+        SpdyFramerError::SPDY_INVALID_PADDING,
+        deframer.spdy_framer_error()
+    );
+}
+
+/// A HEADERS frame whose Pad Length fits its payload is no error.
+#[test]
+fn correctly_sized_headers_padding_no_error() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x01, //            Type: HEADERS
+        0x08, //            Flags: PADDED
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x04, //            PadLen: 4 trailing bytes
+        0x00, 0x00, 0x00, 0x00, // Padding
+    ];
+    assert_eq!(
+        h2_frame_data.len(),
+        deframer.process_input(h2_frame_data, &mut visitor)
+    );
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 5, 0x1, 0x8),
+            Call::Headers(1, 5, false, 0, 0, false, false, false),
+            Call::HeaderFrameStart(1),
+        ]
+    );
+    assert!(!deframer.has_error());
+    assert_eq!(SpdyFramerError::SPDY_NO_ERROR, deframer.spdy_framer_error());
+}
+
+/// Reads `frame` through a new deframer and expects the error `error` from its common header alone, before the
+/// whole frame is read: the shared shape of the stream-id cases.
+fn expect_error_at_common_header(
+    frame: &[u8],
+    stream_id: SpdyStreamId,
+    frame_type: u8,
+    error: SpdyFramerError,
+) {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    assert!(frame.len() > deframer.process_input(frame, &mut visitor));
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(s, _, t, _) if *s == stream_id && *t == frame_type,
+            Call::Error(e, _) if *e == error,
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(error, deframer.spdy_framer_error());
+}
+
+/// DATA on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn data_with_stream_id_zero() {
+    let data_ir = SpdyDataIR::new(0, "hello");
+    let frame = SpdyFramer::serialize_data(&data_ir);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x0,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// HEADERS on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn headers_with_stream_id_zero() {
+    let mut headers = SpdyHeadersIR::new(0);
+    headers.set_header(b"alpha", b"beta");
+    let frame = framer().serialize_headers(&headers);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x1,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// PRIORITY on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn priority_with_stream_id_zero() {
+    let priority_ir = SpdyPriorityIR::new(0, 1, 16, true);
+    let frame = framer().serialize_frame(&priority_ir);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x2,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// RST_STREAM on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn rst_stream_with_stream_id_zero() {
+    let rst_stream_ir = SpdyRstStreamIR::new(0, SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR);
+    let frame = framer().serialize_rst_stream(&rst_stream_ir);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x3,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// SETTINGS off stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn settings_with_stream_id_not_zero() {
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x06, // Length: 6
+        0x04, //            Type: SETTINGS
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x04, //      Param: INITIAL_WINDOW_SIZE
+        0x0a, 0x0b, 0x0c, 0x0d, // Value: 168496141
+    ];
+    expect_error_at_common_header(
+        h2_frame_data,
+        1,
+        0x4,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// GOAWAY off stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn goaway_with_stream_id_not_zero() {
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x0a, // Length: 10
+        0x07, //            Type: GOAWAY
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x00, // Last: 0
+        0x00, 0x00, 0x00, 0x00, // Error: NO_ERROR
+        0x47, 0x41, //      Description
+    ];
+    expect_error_at_common_header(
+        h2_frame_data,
+        1,
+        0x7,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// CONTINUATION on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn continuation_with_stream_id_zero() {
+    let mut continuation = SpdyContinuationIR::new(0);
+    continuation.take_encoding(b"some nonsense encoding".to_vec());
+    continuation.set_end_headers(true);
+    let frame = framer().serialize_continuation(&continuation);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x9,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// PUSH_PROMISE on stream 0 is SPDY_INVALID_STREAM_ID.
+#[test]
+fn push_promise_with_stream_id_zero() {
+    let mut push_promise = SpdyPushPromiseIR::new(0, 4);
+    push_promise.set_header(b"alpha", b"beta");
+    let frame = framer().serialize_push_promise(&push_promise);
+    expect_error_at_common_header(
+        frame.data(),
+        0,
+        0x5,
+        SpdyFramerError::SPDY_INVALID_STREAM_ID,
+    );
+}
+
+/// PUSH_PROMISE promising stream 0 is SPDY_INVALID_CONTROL_FRAME.
+#[test]
+fn push_promise_with_promised_stream_id_zero() {
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let mut push_promise = SpdyPushPromiseIR::new(3, 0);
+    push_promise.set_header(b"alpha", b"beta");
+    let frame = framer().serialize_push_promise(&push_promise);
+    deframer.process_input(frame.data(), &mut visitor);
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(3, _, 0x5, _),
+            Call::Error(SpdyFramerError::SPDY_INVALID_CONTROL_FRAME, _),
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(
+        SpdyFramerError::SPDY_INVALID_CONTROL_FRAME,
+        deframer.spdy_framer_error()
+    );
+}
+
+/// A value holding a NUL decodes back whole.
+#[test]
+fn multi_value_header() {
+    let value: &[u8] = b"value1\0value2";
+    let mut header_set = HttpHeaderBlock::new();
+    header_set.insert((b"name".as_slice(), value));
+    let mut encoder = HpackEncoder::new();
+    encoder.disable_compression();
+    let buffer = encoder.encode_header_block(&header_set);
+    let mut frame = SpdyFrameBuilder::new(1024);
+    frame.begin_new_frame_with_length(
+        SpdyFrameType::HEADERS,
+        HEADERS_FLAG_PRIORITY | HEADERS_FLAG_END_HEADERS,
+        3,
+        buffer.len() + 5, // The priority fields.
+    );
+    frame.write_uint32(0); // Exclusive flag and parent stream.
+    frame.write_uint8(255); // Weight.
+    frame.write_bytes(&buffer);
+    let control_frame = frame.take();
+
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(control_frame.data());
+
+    let headers: Vec<(&[u8], &[u8])> = visitor.headers.iter().collect();
+    assert_eq!(vec![(b"name".as_slice(), value)], headers);
+}
+
+/// A block with an empty value serializes (https://crbug.com/172383).
+#[test]
+fn compress_empty_headers() {
+    let mut headers = SpdyHeadersIR::new(1);
+    headers.set_header(b"server", b"SpdyServer 1.0");
+    headers.set_header(b"date", b"Mon 12 Jan 2009 12:12:12 PST");
+    headers.set_header(b"status", b"200");
+    headers.set_header(b"version", b"HTTP/1.1");
+    headers.set_header(b"content-type", b"text/html");
+    headers.set_header(b"content-length", b"12");
+    headers.set_header(b"x-empty-header", b"");
+
+    let mut framer = SpdyFramer::new(CompressionOption::EnableCompression);
+    framer.serialize_headers(&headers);
+}
+
+/// HEADERS, DATA and RST_STREAM frames on two streams: HEADERS with PRIORITY and END_HEADERS first.
+const BASIC_H2_INPUT: [&[u8]; 9] = [
+    &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x01, //            Type: HEADERS
+        0x24, //            Flags: END_HEADERS|PRIORITY
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x00, // Parent: 0
+        0x82, //            Weight: 131
+    ],
+    &[
+        0x00, 0x00, 0x01, // Length: 1
+        0x01, //            Type: HEADERS
+        0x04, //            Flags: END_HEADERS
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x8c, //            :status: 200
+    ],
+    &[
+        0x00, 0x00, 0x0c, // Length: 12
+        0x00, //            Type: DATA
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0xde, 0xad, 0xbe, 0xef, // Payload
+        0xde, 0xad, 0xbe, 0xef, //
+        0xde, 0xad, 0xbe, 0xef, //
+    ],
+    &[
+        0x00, 0x00, 0x05, // Length: 5
+        0x01, //            Type: HEADERS
+        0x24, //            Flags: END_HEADERS|PRIORITY
+        0x00, 0x00, 0x00, 0x03, // Stream: 3
+        0x00, 0x00, 0x00, 0x00, // Parent: 0
+        0x82, //            Weight: 131
+    ],
+    &[
+        0x00, 0x00, 0x08, // Length: 8
+        0x00, //            Type: DATA
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x03, // Stream: 3
+        0xde, 0xad, 0xbe, 0xef, // Payload
+        0xde, 0xad, 0xbe, 0xef, //
+    ],
+    &[
+        0x00, 0x00, 0x04, // Length: 4
+        0x00, //            Type: DATA
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0xde, 0xad, 0xbe, 0xef, // Payload
+    ],
+    &[
+        0x00, 0x00, 0x04, // Length: 4
+        0x03, //            Type: RST_STREAM
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x00, 0x00, 0x00, 0x08, // Error: CANCEL
+    ],
+    &[
+        0x00, 0x00, 0x00, // Length: 0
+        0x00, //            Type: DATA
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x03, // Stream: 3
+    ],
+    &[
+        0x00, 0x00, 0x04, // Length: 4
+        0x03, //            Type: RST_STREAM
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x03, // Stream: 3
+        0x00, 0x00, 0x00, 0x08, // Error: CANCEL
+    ],
+];
+
+#[test]
+fn basic() {
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(&BASIC_H2_INPUT.concat());
+
+    assert_eq!(24, visitor.data_bytes);
+    assert_eq!(0, visitor.error_count);
+    assert_eq!(2, visitor.fin_frame_count);
+    assert_eq!(3, visitor.headers_frame_count);
+    assert_eq!(0, visitor.fin_flag_count);
+    assert_eq!(0, visitor.end_of_stream_count);
+    assert_eq!(4, visitor.data_frame_count);
+}
+
+/// The deframer reports nothing after the visitor stops it. quiche's visitor calls StopProcessing from inside
+/// on_data_frame_header; here the input is cut just after that frame's header, and stop_processing comes between
+/// the two process_input calls, at the same point.
+#[test]
+fn basic_with_error() {
+    let frames: &[&[u8]] = &[
+        &[
+            0x00, 0x00, 0x01, // Length: 1
+            0x01, //            Type: HEADERS
+            0x04, //            Flags: END_HEADERS
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x8c, //            :status: 200
+        ],
+        &[
+            0x00, 0x00, 0x0c, // Length: 12
+            0x00, //            Type: DATA
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0xde, 0xad, 0xbe, 0xef, // Payload
+            0xde, 0xad, 0xbe, 0xef, //
+            0xde, 0xad, 0xbe, 0xef, //
+        ],
+        &[
+            0x00, 0x00, 0x06, // Length: 6
+            0x01, //            Type: HEADERS
+            0x24, //            Flags: END_HEADERS|PRIORITY
+            0x00, 0x00, 0x00, 0x03, // Stream: 3
+            0x00, 0x00, 0x00, 0x00, // Parent: 0
+            0x82, //            Weight: 131
+            0x8c, //            :status: 200
+        ],
+        &[
+            0x00, 0x00, 0x08, // Length: 8
+            0x00, //            Type: DATA
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x03, // Stream: 3
+            0xde, 0xad, 0xbe, 0xef, // Payload
+            0xde, 0xad, 0xbe, 0xef, //
+        ],
+        &[
+            0x00, 0x00, 0x04, // Length: 4
+            0x00, //            Type: DATA
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0xde, 0xad, 0xbe, 0xef, // Payload
+        ],
+        &[
+            0x00, 0x00, 0x04, // Length: 4
+            0x03, //            Type: RST_STREAM
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x00, 0x00, 0x00, 0x08, // Error: CANCEL
+        ],
+        &[
+            0x00, 0x00, 0x00, // Length: 0
+            0x00, //            Type: DATA
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x03, // Stream: 3
+        ],
+        &[
+            0x00, 0x00, 0x04, // Length: 4
+            0x03, //            Type: RST_STREAM
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x03, // Stream: 3
+            0x00, 0x00, 0x00, 0x08, // Error: CANCEL
+        ],
+    ];
+    let h2_input = frames.concat();
+    // The end of stream 3's DATA frame header.
+    let cut = 10 + 21 + 15 + 9;
+
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    let mut processed = deframer.process_input(&h2_input[..cut], &mut visitor);
+    deframer.stop_processing(&mut visitor);
+    processed += deframer.process_input(&h2_input[cut..], &mut visitor);
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(1, 1, 0x1, 0x4),
+            Call::Headers(1, 1, false, 0, 0, false, false, true),
+            Call::HeaderFrameStart(1),
+            Call::HeaderFrameEnd(1),
+            Call::CommonHeader(1, 12, 0x0, 0x0),
+            Call::DataFrameHeader(1, 12, false),
+            Call::StreamFrameData(1, d) if d.len() == 12,
+            Call::CommonHeader(3, 6, 0x1, 0x24),
+            Call::Headers(3, 6, true, 131, 0, false, false, true),
+            Call::HeaderFrameStart(3),
+            Call::HeaderFrameEnd(3),
+            Call::CommonHeader(3, 8, 0x0, 0x0),
+            Call::DataFrameHeader(3, 8, false),
+            // The rest of the frames are not processed.
+            Call::Error(SpdyFramerError::SPDY_STOP_PROCESSING, m)
+            if m == "Ignoring further events on this connection.",
+        ]
+    );
+    assert!(processed < h2_input.len());
+}
+
+/// END_STREAM on a DATA frame ends the stream.
+#[test]
+fn fin_on_data_frame() {
+    let frames: &[&[u8]] = &[
+        &[
+            0x00, 0x00, 0x05, // Length: 5
+            0x01, //            Type: HEADERS
+            0x24, //            Flags: END_HEADERS|PRIORITY
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x00, 0x00, 0x00, 0x00, // Parent: 0
+            0x82, //            Weight: 131
+        ],
+        &[
+            0x00, 0x00, 0x01, // Length: 1
+            0x01, //            Type: HEADERS
+            0x04, //            Flags: END_HEADERS
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x8c, //            :status: 200
+        ],
+        &[
+            0x00, 0x00, 0x0c, // Length: 12
+            0x00, //            Type: DATA
+            0x00, //            Flags: none
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0xde, 0xad, 0xbe, 0xef, // Payload
+            0xde, 0xad, 0xbe, 0xef, //
+            0xde, 0xad, 0xbe, 0xef, //
+        ],
+        &[
+            0x00, 0x00, 0x04, // Length: 4
+            0x00, //            Type: DATA
+            0x01, //            Flags: END_STREAM
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0xde, 0xad, 0xbe, 0xef, // Payload
+        ],
+    ];
+    let h2_input = frames.concat();
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(&h2_input);
+
+    assert_eq!(0, visitor.error_count);
+    assert_eq!(2, visitor.headers_frame_count);
+    assert_eq!(16, visitor.data_bytes);
+    assert_eq!(0, visitor.fin_frame_count);
+    assert_eq!(0, visitor.fin_flag_count);
+    assert_eq!(1, visitor.end_of_stream_count);
+    assert_eq!(2, visitor.data_frame_count);
+}
+
+/// END_STREAM on a HEADERS frame ends the stream.
+#[test]
+fn fin_on_headers_frame() {
+    let frames: &[&[u8]] = &[
+        &[
+            0x00, 0x00, 0x05, // Length: 5
+            0x01, //            Type: HEADERS
+            0x24, //            Flags: END_HEADERS|PRIORITY
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x00, 0x00, 0x00, 0x00, // Parent: 0
+            0x82, //            Weight: 131
+        ],
+        &[
+            0x00, 0x00, 0x01, // Length: 1
+            0x01, //            Type: HEADERS
+            0x05, //            Flags: END_STREAM|END_HEADERS
+            0x00, 0x00, 0x00, 0x01, // Stream: 1
+            0x8c, //            :status: 200
+        ],
+    ];
+    let h2_input = frames.concat();
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::DisableCompression);
+    visitor.simulate_in_framer(&h2_input);
+
+    assert_eq!(0, visitor.error_count);
+    assert_eq!(2, visitor.headers_frame_count);
+    assert_eq!(0, visitor.data_bytes);
+    assert_eq!(0, visitor.fin_frame_count);
+    assert_eq!(1, visitor.fin_flag_count);
+    assert_eq!(1, visitor.end_of_stream_count);
+    assert_eq!(0, visitor.data_frame_count);
+}
+
+/// The block decompresses when handed to the deframer one byte at a time.
+#[test]
+fn unclosed_stream_data_compressors_one_byte_at_a_time() {
+    let mut framer = framer();
+    let mut headers = SpdyHeadersIR::new(1);
+    headers.set_header(b"header1", b"value1");
+    headers.set_header(b"header2", b"value2");
+    let headers_frame = framer.serialize_headers(&headers);
+
+    // quiche's array holds the literal's terminating NUL.
+    let bytes: &[u8] = b"this is a test test test test test!\0";
+    let mut data_ir = SpdyDataIR::new(1, bytes);
+    data_ir.set_fin(true);
+    let send_frame = SpdyFramer::serialize_data(&data_ir);
+
+    let mut visitor = TestSpdyVisitor::new(CompressionOption::EnableCompression);
+    for idx in 0..headers_frame.size() {
+        visitor.simulate_in_framer(&headers_frame.data()[idx..idx + 1]);
+        assert_eq!(0, visitor.error_count);
+    }
+    for idx in 0..send_frame.size() {
+        visitor.simulate_in_framer(&send_frame.data()[idx..idx + 1]);
+        assert_eq!(0, visitor.error_count);
+    }
+
+    assert_eq!(0, visitor.error_count);
+    assert_eq!(1, visitor.headers_frame_count);
+    assert_eq!(bytes.len(), visitor.data_bytes as usize);
+    assert_eq!(0, visitor.fin_frame_count);
+    assert_eq!(0, visitor.fin_flag_count);
+    assert_eq!(1, visitor.end_of_stream_count);
+    assert_eq!(1, visitor.data_frame_count);
+}
+
+#[test]
+fn window_update_frame() {
+    let window_update = SpdyWindowUpdateIR::new(1, 0x12345678);
+    let frame = SpdyFramer::serialize_window_update(&window_update);
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x04, // Length: 4
+        0x08, //            Type: WINDOW_UPDATE
+        0x00, //            Flags: none
+        0x00, 0x00, 0x00, 0x01, // Stream: 1
+        0x12, 0x34, 0x56, 0x78, // Increment: 305419896
+    ];
+    compare_frame(
+        "WINDOW_UPDATE frame, stream 1, delta 0x12345678",
+        &frame,
+        h2_frame_data,
+    );
+}
+
+/// Unexpected CONTINUATION is SPDY_UNEXPECTED_FRAME, before the whole frame is read.
+#[test]
+fn send_unexpected_continuation() {
+    let h2_frame_data: &[u8] = &[
+        0x00, 0x00, 0x12, // Length: 18
+        0x09, //            Type: CONTINUATION
+        0x04, //            Flags: END_HEADERS
+        0x00, 0x00, 0x00, 0x2a, // Stream: 42
+        0x00, //            Unindexed Entry
+        0x03, //            Name Len: 3
+        0x62, 0x61, 0x72, // bar
+        0x03, //            Value Len: 3
+        0x66, 0x6f, 0x6f, // foo
+        0x00, //            Unindexed Entry
+        0x03, //            Name Len: 3
+        0x66, 0x6f, 0x6f, // foo
+        0x03, //            Value Len: 3
+        0x62, 0x61, 0x72, // bar
+    ];
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    assert!(h2_frame_data.len() > deframer.process_input(h2_frame_data, &mut visitor));
+    assert_calls!(
+        visitor.take(),
+        [
+            Call::CommonHeader(42, 18, 0x9, 0x4),
+            Call::Error(SpdyFramerError::SPDY_UNEXPECTED_FRAME, _),
+        ]
+    );
+    assert!(deframer.has_error());
+    assert_eq!(
+        SpdyFramerError::SPDY_UNEXPECTED_FRAME,
+        deframer.spdy_framer_error()
+    );
+}
+
+#[test]
+fn sizes_test() {
+    assert_eq!(9, FRAME_HEADER_SIZE);
+    assert_eq!(9, DATA_FRAME_MINIMUM_SIZE);
+    assert_eq!(9, HEADERS_FRAME_MINIMUM_SIZE);
+    assert_eq!(14, PRIORITY_FRAME_SIZE);
+    assert_eq!(13, RST_STREAM_FRAME_SIZE);
+    assert_eq!(9, SETTINGS_FRAME_MINIMUM_SIZE);
+    assert_eq!(13, PUSH_PROMISE_FRAME_MINIMUM_SIZE);
+    assert_eq!(17, PING_FRAME_SIZE);
+    assert_eq!(17, GOAWAY_FRAME_MINIMUM_SIZE);
+    assert_eq!(13, WINDOW_UPDATE_FRAME_SIZE);
+    assert_eq!(9, CONTINUATION_FRAME_MINIMUM_SIZE);
+    assert_eq!(11, GET_ALT_SVC_FRAME_MINIMUM_SIZE);
+    assert_eq!(9, FRAME_MINIMUM_SIZE);
+
+    assert_eq!(16384, HTTP2_DEFAULT_FRAME_PAYLOAD_LIMIT);
+    assert_eq!(16393, HTTP2_DEFAULT_FRAME_SIZE_LIMIT);
+}
+
+#[test]
+fn state_to_string_test() {
+    let cases = [
+        ("ERROR", SpdyState::SPDY_ERROR),
+        ("FRAME_COMPLETE", SpdyState::SPDY_FRAME_COMPLETE),
+        ("READY_FOR_FRAME", SpdyState::SPDY_READY_FOR_FRAME),
+        (
+            "READING_COMMON_HEADER",
+            SpdyState::SPDY_READING_COMMON_HEADER,
+        ),
+        (
+            "CONTROL_FRAME_PAYLOAD",
+            SpdyState::SPDY_CONTROL_FRAME_PAYLOAD,
+        ),
+        (
+            "IGNORE_REMAINING_PAYLOAD",
+            SpdyState::SPDY_IGNORE_REMAINING_PAYLOAD,
+        ),
+        ("FORWARD_STREAM_FRAME", SpdyState::SPDY_FORWARD_STREAM_FRAME),
+        (
+            "SPDY_CONTROL_FRAME_BEFORE_HEADER_BLOCK",
+            SpdyState::SPDY_CONTROL_FRAME_BEFORE_HEADER_BLOCK,
+        ),
+        (
+            "SPDY_CONTROL_FRAME_HEADER_BLOCK",
+            SpdyState::SPDY_CONTROL_FRAME_HEADER_BLOCK,
+        ),
+        (
+            "SPDY_SETTINGS_FRAME_PAYLOAD",
+            SpdyState::SPDY_SETTINGS_FRAME_PAYLOAD,
+        ),
+        (
+            "SPDY_ALTSVC_FRAME_PAYLOAD",
+            SpdyState::SPDY_ALTSVC_FRAME_PAYLOAD,
+        ),
+    ];
+    for (name, state) in cases {
+        assert_eq!(name, Http2DecoderAdapter::state_to_string(state as i32));
+    }
+    assert_eq!(
+        "UNKNOWN_STATE",
+        Http2DecoderAdapter::state_to_string(SpdyState::SPDY_ALTSVC_FRAME_PAYLOAD as i32 + 1)
+    );
+}
+
+/// quiche also checks LAST_ERROR + 1, which a Rust enum cannot hold.
+#[test]
+fn spdy_framer_error_to_string_test() {
+    let cases = [
+        ("NO_ERROR", SpdyFramerError::SPDY_NO_ERROR),
+        ("INVALID_STREAM_ID", SpdyFramerError::SPDY_INVALID_STREAM_ID),
+        (
+            "INVALID_CONTROL_FRAME",
+            SpdyFramerError::SPDY_INVALID_CONTROL_FRAME,
+        ),
+        (
+            "CONTROL_PAYLOAD_TOO_LARGE",
+            SpdyFramerError::SPDY_CONTROL_PAYLOAD_TOO_LARGE,
+        ),
+        (
+            "DECOMPRESS_FAILURE",
+            SpdyFramerError::SPDY_DECOMPRESS_FAILURE,
+        ),
+        ("INVALID_PADDING", SpdyFramerError::SPDY_INVALID_PADDING),
+        (
+            "INVALID_DATA_FRAME_FLAGS",
+            SpdyFramerError::SPDY_INVALID_DATA_FRAME_FLAGS,
+        ),
+        ("UNEXPECTED_FRAME", SpdyFramerError::SPDY_UNEXPECTED_FRAME),
+        (
+            "INTERNAL_FRAMER_ERROR",
+            SpdyFramerError::SPDY_INTERNAL_FRAMER_ERROR,
+        ),
+        (
+            "INVALID_CONTROL_FRAME_SIZE",
+            SpdyFramerError::SPDY_INVALID_CONTROL_FRAME_SIZE,
+        ),
+        ("OVERSIZED_PAYLOAD", SpdyFramerError::SPDY_OVERSIZED_PAYLOAD),
+        ("UNKNOWN_ERROR", SpdyFramerError::LAST_ERROR),
+    ];
+    for (name, error) in cases {
+        assert_eq!(
+            name,
+            Http2DecoderAdapter::spdy_framer_error_to_string(error)
+        );
+    }
+}
+
+/// Control: the stream-id cases' expectations are armed. The same DATA frame on stream 1 reads without error,
+/// and assert_calls! refuses a list with a call missing or one call too many.
+#[test]
+fn negative_control_stream_id_and_call_list() {
+    let frame = SpdyFramer::serialize_data(&SpdyDataIR::new(1, "hello"));
+    let mut visitor = MockSpdyFramerVisitor::default();
+    let mut deframer = Http2DecoderAdapter::new();
+    assert_eq!(
+        frame.size(),
+        deframer.process_input(frame.data(), &mut visitor)
+    );
+    assert!(!deframer.has_error());
+    let calls = visitor.take();
+    assert_calls!(
+        calls,
+        [
+            Call::CommonHeader(1, 5, 0x0, 0x0),
+            Call::DataFrameHeader(1, 5, false),
+            Call::StreamFrameData(1, d) if d == b"hello",
+        ]
+    );
+    let short = std::panic::catch_unwind(|| {
+        assert_calls!(
+            calls,
+            [
+                Call::CommonHeader(1, 5, 0x0, 0x0),
+                Call::DataFrameHeader(1, 5, false)
+            ]
+        )
+    });
+    assert!(short.is_err(), "a call too many is refused");
+    let long = std::panic::catch_unwind(|| {
+        assert_calls!(
+            calls,
+            [
+                Call::CommonHeader(1, 5, 0x0, 0x0),
+                Call::DataFrameHeader(1, 5, false),
+                Call::StreamFrameData(1, _),
+                Call::StreamEnd(1),
+            ]
+        )
+    });
+    assert!(long.is_err(), "a missing call is refused");
 }
