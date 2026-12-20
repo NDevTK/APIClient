@@ -2560,6 +2560,11 @@ JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
    rest is the scheduler's, so the next entry continues this step: its dispatch is not counted again, and the
    yielding step asserts it retired nothing past its own dispatch. */
 JS_EXTERN void JS_FlowStepReask(void);
+/* Asked by a running step machine about to return JS_STEP_YIELD at a rest its own work allowance decided (a
+   layout job's resting drive, core/layout/layout_job.h). It is the mark js_step_rest_offer makes when the scheduler
+   takes a rest: the next entry continues the same dispatch, uncounted, so where the allowance ended, which follows
+   the slice, moves no work on the path. */
+JS_EXTERN void JS_FlowStepRest(void);
 /* Has the running step machine's step been marked rested — the scheduler took a rest inside it, offered by the
    step or taken by a call-root flow the step started (JS_CallAsFlow)? Such a step yields at its next point. */
 JS_EXTERN int JS_FlowStepRested(void);

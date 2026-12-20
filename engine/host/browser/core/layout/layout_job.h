@@ -129,8 +129,10 @@ void layout_job_free(LayoutJob *job);
 void layout_job_enter(LayoutJob *job);
 void layout_job_leave(LayoutJob *job);
 
-/* The driver took a rest point with `job` alive (a step machine returned JS_STEP_YIELD). Answers memoized
-   before it and served after it are what the census counts as served across a rest. */
+/* The driver takes a rest point with `job` alive: called inside the running step machine's step, which then returns
+   JS_STEP_YIELD. The step is marked rested (JS_FlowStepRest), so its next entry is not counted again and where the
+   rest fell moves no work. Answers memoized before it and served after it are what the census counts as served
+   across a rest. */
 void layout_job_rested(LayoutJob *job);
 
 /* A driven job held in a step state. The clone answers a job with an empty memo, empty records and no

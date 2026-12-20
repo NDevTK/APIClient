@@ -694,8 +694,9 @@ typedef struct JSStepHdr {
        either. */
     uint8_t reask;
     /* Raised when the scheduler takes a rest offered inside the step (js_step_rest_offer: a compile's mark, a
-       regexp's compile or match): the step yields there and its next entry continues the same dispatch, uncounted,
-       so whether an offer was taken moves no work on the path. */
+       regexp's compile or match) or the step rests on its own allowance (JS_FlowStepRest): the step yields there
+       and its next entry continues the same dispatch, uncounted, so whether a rest was taken moves no work on the
+       path. */
     uint8_t rested;
     int argc;
     int arg;             /* def->arg — the mode that used to be an init parameter */

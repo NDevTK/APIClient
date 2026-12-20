@@ -401,6 +401,7 @@ void layout_job_rested(LayoutJob *job)
            "match, so the owning machine calls layout_job_fork before it yields");
     job->rests++;
     METRIC_ADD(job_rests, 1);
+    JS_FlowStepRest();
 }
 
 static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncursors)

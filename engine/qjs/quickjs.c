@@ -28054,6 +28054,13 @@ void JS_FlowStepReask(void)
            "yields to ask its question again");
     g_step_running->reask = 1;
 }
+
+void JS_FlowStepRest(void)
+{
+    DCHECK(g_step_running != NULL,
+           "a rest was declared with no step machine running — only a running step yields at its own rest point");
+    g_step_running->rested = 1;
+}
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
 /* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
