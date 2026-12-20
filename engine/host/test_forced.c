@@ -20636,6 +20636,7 @@ int main(int argc, char **argv) {
     tf_selftest_run("gc_cycle_step_selftest");
     tf_selftest_run("gc_free_step_selftest");
     tf_selftest_run("gc_scope_pages_selftest");
+    tf_selftest_run("mint_count_selftest");
     flow_graph_selftest();
     flow_graph_closure_selftest();
     flow_graph_buffer_selftest();

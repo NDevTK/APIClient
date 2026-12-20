@@ -21,6 +21,7 @@
 #include "core/platform_object_name.h"  /* a DOM node or a realm's singleton as an operand */
 #include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
 #include "solver/mint_examples.h"   /* a dev build checks each identity names one example per path */
+#include "solver/mint_count.h"      /* the creation ordinals a path has minted, per stem */
 #include "check.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -819,8 +820,8 @@ static char *registry_key(JSContext *ctx, JSValueConst v)
 /* A page-created value's creation name, owned by the caller; one speller for intrinsic_name's reason. Unlike
    the sources above it needs an ordinal: a function body is 1:1 with its position (JS_OrphanHash), but a
    factory called three times is one site and three closures, and naming them alike would let iteration 1's
-   constraint refine 2 and 3 and lose arms. The ordinal is the running flow's count, minted at the value's
-   creation (JSConcolicHooks.mint_ordinal, installed below) and carried by the object.
+   constraint refine 2 and 3 and lose arms. The ordinal is the running flow's count of the name's tag and site,
+   minted at the value's creation (JSConcolicHooks.mint_ordinal, installed below) and carried by the object.
    One question over several classes, asked once: the per-class site composer lives in the engine (a closure's
    body locator, a RegExp's source and flags, an object's creating code position) and the class namespace rides
    the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`, `xo@`, `pl@`, `sy@`), so this file keeps no
@@ -1157,7 +1158,8 @@ static char *derived_operand_shape(JSContext *ctx, JSValueConst v)
     return r;
 }
 
-static uint32_t concolic_mint_ordinal_hook(JSContext *ctx);
+static uint32_t concolic_mint_ordinal_hook(JSContext *ctx, uint64_t stem);
+static uint64_t member_hash(const char *s);
 
 /* A RegExp operand named by the value an algorithm reads off it (QuickJS's JS_RegExpValueName), owned; NULL
    where it has none, and its creation name stands. ECMAScript §13.2.7.3 Runtime Semantics: Evaluation makes a
@@ -1165,9 +1167,9 @@ static uint32_t concolic_mint_ordinal_hook(JSContext *ctx);
    evaluation, and the second fork's arms can contradict the first's.
    Named residual. Not covered: a global or sticky expression's lastIndex, which §22.2.7.2 RegExpBuiltinExec
    ( regexp, string ) step 2 reads; the derivation is named after the example's run has written it, so each call
-   spends one of this flow's ordinals and is a name of its own. Next diff builds: the lastIndex each such operand
-   held where the machine met the unknown, kept on the step header and named in the ordinal's place. Absence
-   shows as: one `g` test repeated at one lastIndex over one unknown forking at each call. */
+   spends one of this flow's ordinals of the value name and is a name of its own. Next diff builds: the lastIndex
+   each such operand held where the machine met the unknown, kept on the step header and named in the ordinal's
+   place. Absence shows as: one `g` test repeated at one lastIndex over one unknown forking at each call. */
 static char *regexp_value_name(JSContext *ctx, JSValueConst v)
 {
     int stateful = 0;
@@ -1183,7 +1185,7 @@ static char *regexp_value_name(JSContext *ctx, JSValueConst v)
     CHECK(s != NULL, "concolic: OOM copying a regular expression's value name");
     /* A source holding a NUL is page bytes a NUL-terminated copy would truncate onto another's name. */
     if (len != strlen(s)) { JS_FreeCString(ctx, s); return NULL; }
-    r = stateful ? shapef("%s#%u", s, (unsigned)concolic_mint_ordinal_hook(ctx)) : shape_cat(s);
+    r = stateful ? shapef("%s#%u", s, (unsigned)concolic_mint_ordinal_hook(ctx, member_hash(s))) : shape_cat(s);
     JS_FreeCString(ctx, s);
     return r;
 }
@@ -1466,7 +1468,7 @@ static ConsSeg *g_pins_base = NULL;                                        /* th
    witness reads what is witnessed and not the whole head. */
 static int     *g_pins_wit = NULL;  static int g_pins_wit_n = 0, g_pins_wit_cap = 0;
 /* Whether the running flow's path has contradicted an example: a one-way latch over the path, inherited at a fork
-   and carried by the blob like `mint_ord` (cold.c's empty blob clears it and the replay raises it again). It
+   and carried by the blob like `mint` (cold.c's empty blob clears it and the replay raises it again). It
    spares every example read (two per `+` over an unknown) a cons_lookup, which is charged as work, so it answers
    for this path only: an agent-wide latch would charge a
    flow for what another flow did, at whatever point the schedule interleaved the two. */
@@ -2345,25 +2347,22 @@ static void cons_seg_unref(ConsSeg *s) {
    source read. */
 static int g_cand_delivered;
 
-/* How many creation names this flow has minted: the ordinal half of a page-created value's name (QuickJS's
-   JSConcolicHooks.mint_ordinal / JS_CreationName).
-   Per flow, because it is a fact about the executed prefix: a replay reproduces it by reproducing the prefix,
-   so a name means the same on the flow that minted it and on the flow the cold tier resumes. A per-agent
-   counter would depend on which flows were interleaved, and every replay would diverge at its first name.
-   One counter across all sites rather than one per site: it makes every (site, ordinal) pair a flow mints
-   distinct, which is what the identity needs, without a per-site map that would itself have to fork, park and
-   resume. What per-site counters would add is locality (a divergence would shift one site's ordinals, not
-   every later one's).
-   One flow never mints one ordinal twice. Two siblings minting the same one is not a collision: a value is
-   flow-private at creation, and a value created before the fork carries one name in both arms. */
-static uint32_t g_mint_ord;
+/* The creation ordinals this flow has minted, per stem (solver/mint_count.h): the ordinal half of a page-created
+   value's name (QuickJS's JSConcolicHooks.mint_ordinal / JS_CreationName), one reference.
+   Per flow, because it is a fact about the executed prefix: a replay reproduces it by reproducing the prefix, so a
+   name means the same on the flow that minted it and on the flow the cold tier resumes. Per stem, because a count
+   over one tag and site is extended only by that population's creations, so a build that mints another population
+   names this one alike, as a count over every value the engine creates would not.
+   One flow never mints one ordinal of a stem twice. Two siblings minting the same one is not a collision: a value
+   is flow-private at creation, and a value created before the fork carries one name in both arms. */
+static MintCount *g_mint_count;
 /* The environment values (solver/env_record.h's EnvApi bits) this flow's path has read, so its recipe states the
-   ones it depends on and no other. Carried by the blob like `mint_ord`; a replay raises it again. */
+   ones it depends on and no other. Carried by the blob like `mint`; a replay raises it again. */
 static unsigned g_env_read;
 /* How many times this flow's path has called each environment API (concolic.h's ConcolicEnvCall): the call half
    of each call's name. A count over one API's calls, which only the page's own execution extends, so a build that
    runs the same path names each call the same, as a count over every value the engine creates would not. Carried
-   like `mint_ord`. */
+   like `mint`. */
 static uint32_t g_env_calls[CONCOLIC_ENV_CALL_N];
 
 /* The per-flow concolic state's clear, not only the pins'. Callers: decide_enter gives a fresh flow an empty
@@ -2379,9 +2378,10 @@ void concolic_clear_pins(void) {
     if (g_pins_base) cons_seg_reach_drop(g_pins_base);
     cons_seg_unref(g_pins_base); g_pins_base = NULL;
     g_cand_delivered = 0;
-    /* The mint counter too: left set, a flow would mint an ordinal a sibling already spent and put two values
-       under one name. A fresh flow has created nothing. */
-    g_mint_ord = 0;
+    /* The mint count too: left set, a flow would mint an ordinal a sibling already spent and put two values under
+       one name. A fresh flow has created nothing. */
+    mint_count_release(g_mint_count);
+    g_mint_count = NULL;
     g_env_read = 0;
     memset(g_env_calls, 0, sizeof g_env_calls);
     g_ex_contra_any = g_pin_any = g_type_facet_any = g_prop_any = 0;
@@ -2398,12 +2398,13 @@ unsigned concolic_env_read(void) { return g_env_read; }
 /* Per-flow constraint state is swappable so interleaved flows keep their own narrowing: suspend freezes the
    live head onto the chain and returns a reference to it, the sibling's whole starting knowledge at a fork;
    park moves a switched-out flow's head into its blob; resume installs either as the live state.
-   It carries every per-flow fact this component holds: the chain (`seg`), `delivered`, and `mint_ord`, so the
+   It carries every per-flow fact this component holds: the chain (`seg`), `delivered`, and `mint`, so the
    sibling inherits the parent's count at the branch and the two arms mint forward independently. The struct
    is named after flow.h's `pin_blob` slot; its content is this component's. `head` is a parked flow's head
    (NULL in a fork's blob), with its `head_bytes` as the census counts them. */
 typedef struct {
-    ConsSeg *seg; int delivered; uint32_t mint_ord, env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any, prop_any;
+    ConsSeg *seg; int delivered; MintCount *mint; uint32_t env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read;
+    uint8_t ex_contra_any, pin_any, type_facet_any, prop_any;
     ConcolicCompose *prop_pending; char *prop_src;   /* the pending proposal, owned (concolic_propose) */
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int *head_wit; int head_wit_n, head_wit_cap;   /* the head's witness list, with the head */
@@ -2427,7 +2428,7 @@ void *concolic_pins_suspend(void) {
     b->rest = 0;
     b->mx = mint_examples_take();
     b->delivered = g_cand_delivered;
-    b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
+    b->mint = mint_count_ref(g_mint_count);   /* taken, not moved, for the same reason */
     memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
@@ -2493,7 +2494,8 @@ void *concolic_pins_park(void) {
     CHECK(b, "concolic: the path constraint could not be parked — the frontier never drops a work item, and a "
              "flow whose constraint is lost would re-fork every branch it has already decided");
     b->delivered = g_cand_delivered;
-    b->mint_ord = g_mint_ord;
+    b->mint = g_mint_count;   /* moved */
+    g_mint_count = NULL;
     memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
@@ -2537,7 +2539,7 @@ void concolic_pins_resume(void *blob) {
     /* After the clear, which resets every per-flow fact this component holds and would erase a restore made
        before it. */
     g_cand_delivered = b->delivered;
-    g_mint_ord = b->mint_ord;
+    g_mint_count = mint_count_ref(b->mint);   /* the blob keeps its own reference until it is freed */
     memcpy(g_env_calls, b->env_calls, sizeof g_env_calls);
     g_env_read = b->env_read;
     g_ex_contra_any = b->ex_contra_any; g_pin_any = b->pin_any; g_type_facet_any = b->type_facet_any;
@@ -2566,7 +2568,7 @@ void *concolic_pins_blob_empty(void) {
     b->prop_pending = NULL; b->prop_src = NULL;   /* …and proposes again at the arm that asked */
     /* Nothing minted: the replay re-creates every value it named in the same order, so a carried count would
        shift every name off the one it recorded and every replayed question would miss its key. */
-    b->mint_ord = 0;
+    b->mint = NULL;
     memset(b->env_calls, 0, sizeof b->env_calls);
     b->env_read = 0;   /* the replay reads the environment again */
     return b;
@@ -2580,6 +2582,7 @@ void concolic_pins_blob_free(void *blob) {
     if (b->seg && !b->rest) cons_seg_reach_drop(b->seg);
     cons_seg_unref(b->seg);
     mint_examples_release(b->mx);
+    mint_count_release(b->mint);
     concolic_compose_free(b->prop_pending);
     free(b->prop_src);
     free(b);
@@ -2820,10 +2823,44 @@ uint8_t *concolic_pins_seg_write(const void *seg, size_t *len) {
     return o.b;
 }
 
+/* A mint count's stems in its written form: the stem count, then each stem and its ordinals in the trie's order. */
+static void pin_mint_stems(void *ud, uint64_t stem, uint32_t ordinals) {
+    (void)stem; (void)ordinals;
+    (*(uint32_t *)ud)++;
+}
+static void pin_mint_stem(void *ud, uint64_t stem, uint32_t ordinals) {
+    PIN_PUT((PinBytes *)ud, stem);
+    PIN_PUT((PinBytes *)ud, ordinals);
+}
+static void pin_mint_count(PinBytes *o, const MintCount *m) {
+    uint32_t stems = 0;
+
+    mint_count_each(m, pin_mint_stems, &stems);
+    PIN_PUT(o, stems);
+    mint_count_each(m, pin_mint_stem, o);
+}
+/* The count pin_mint_count wrote, NULL for an empty one; a stem written twice or with no ordinals is refused. */
+static MintCount *pin_gmint_count(PinIn *in) {
+    uint32_t stems = 0;
+    MintCount *m = NULL;
+
+    PIN_GET(in, stems);
+    for (uint32_t i = 0; i < stems && !in->bad; i++) {
+        uint64_t stem = 0;
+        uint32_t ordinals = 0;
+
+        PIN_GET(in, stem);
+        PIN_GET(in, ordinals);
+        if (in->bad || ordinals == 0 || mint_count_of(m, stem) != 0) { in->bad = 1; break; }
+        mint_count_enter(&m, stem, ordinals);
+    }
+    return m;
+}
+
 uint8_t *concolic_pins_blob_write(const void *blob, size_t *len) {
     const PinBlob *b = blob;
     PinBytes o = { 0 };
-    PIN_PUT(&o, b->delivered); PIN_PUT(&o, b->mint_ord); PIN_PUT(&o, b->env_calls); PIN_PUT(&o, b->env_read);
+    PIN_PUT(&o, b->delivered); pin_mint_count(&o, b->mint); PIN_PUT(&o, b->env_calls); PIN_PUT(&o, b->env_read);
     PIN_PUT(&o, b->ex_contra_any); PIN_PUT(&o, b->pin_any); PIN_PUT(&o, b->type_facet_any);
     PIN_PUT(&o, b->prop_any);
     pin_str(&o, b->prop_src);
@@ -2962,7 +2999,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
 
     CHECK(b != NULL, "concolic: OOM rebuilding a parked path constraint");
     memset(b, 0, sizeof *b);
-    PIN_GET(&in, b->delivered); PIN_GET(&in, b->mint_ord); PIN_GET(&in, b->env_calls); PIN_GET(&in, b->env_read);
+    PIN_GET(&in, b->delivered); b->mint = pin_gmint_count(&in); PIN_GET(&in, b->env_calls); PIN_GET(&in, b->env_read);
     PIN_GET(&in, b->ex_contra_any); PIN_GET(&in, b->pin_any); PIN_GET(&in, b->type_facet_any);
     PIN_GET(&in, b->prop_any);
     b->prop_src = pin_gstr(&in);
@@ -2985,6 +3022,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
         if (e) { for (int i = 0; i < n; i++) cons_entry_free(&e[i]); free(e); free(hash); }
         concolic_compose_free(b->prop_pending);
         free(b->prop_src);
+        mint_count_release(b->mint);
         free(b);
         return NULL;
     }
@@ -3003,29 +3041,22 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
     return b;
 }
 
-/* The ordinal half of a creation name, answered at the engine's creation seam (JSConcolicHooks.mint_ordinal).
-   Nonzero is the contract, hence the pre-increment: QuickJS reads 0 as "no creation name", so the first mint is
-   1. Apart from the per-flow reset and restore points above and concolic_mint_rewind, this is the counter's only
-   writer. */
-static uint32_t concolic_mint_ordinal_hook(JSContext *ctx) {
+/* The ordinal half of a creation name, answered at the engine's creation seam (JSConcolicHooks.mint_ordinal): the
+   running flow's next ordinal of `stem`, from 1, since QuickJS reads 0 as "no creation name". Apart from the
+   per-flow reset and restore points above and concolic_mint_rewind, this is the count's only writer. */
+static uint32_t concolic_mint_ordinal_hook(JSContext *ctx, uint64_t stem) {
     (void)ctx;
-    DCHECK(g_mint_ord != UINT32_MAX,
-           "a flow's creation-ordinal counter reached its last value — the next mint would WRAP to 0, which "
-           "this engine reads as 'no name', and the one after it would start re-issuing ordinals this flow "
-           "has already spent, putting two values under one constraint key and losing an arm rather than a "
-           "fork. What this bounds is the number of NAMEABLE VALUES one flow creates — it read 'the number of "
-           "closures' while the counter was spent only on closures and RegExps, and a plain object now spends "
-           "one too, so the population is every object the page makes and is larger by orders of magnitude. "
-           "Reaching it is a statement about the width of this counter and never a reason to reset it; what it "
-           "asks for is a 64-bit ordinal, which fits all three carriers without widening JSObject's union");
-    return ++g_mint_ord;
+    return mint_count_next(&g_mint_count, stem);
 }
 /* See concolic.h. */
-uint32_t concolic_mint_mark(void) { return g_mint_ord; }
-void concolic_mint_rewind(uint32_t mark) {
-    DCHECKF(mark <= g_mint_ord, "a creation-ordinal counter was rewound to %u, past its value %u — a mark is taken "
-            "earlier on the same flow and the counter only climbs", mark, g_mint_ord);
-    g_mint_ord = mark;
+MintCount *concolic_mint_mark(void) { return mint_count_ref(g_mint_count); }
+void concolic_mint_rewind(MintCount *mark) {
+    DCHECKF(mint_count_total(mark) <= mint_count_total(g_mint_count),
+            "a creation-ordinal count was rewound to a mark of %llu ordinals, past its own %llu — a mark is taken "
+            "earlier on the same flow and the count only climbs", (unsigned long long)mint_count_total(mark),
+            (unsigned long long)mint_count_total(g_mint_count));
+    mint_count_release(g_mint_count);
+    g_mint_count = mark;
 }
 /* ECMAScript §21.3.2.28 Math.random ( ) (JSConcolicHooks.random): an environment value, named by its API and
    its call, the count of this path's earlier calls (`Math.random()#k`), so a replay and a later build name it
@@ -10388,7 +10419,7 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
  * purchase keeps its shape. Memoised on the value; borrowed from it (or the caller's `sh`), never owned here.
  * Named residual. Not covered: two identity-less values first purchased at one site (`o[f(a[i])]` over
  * unnameable `a[i]`). Next diff: the creating flow's count of prior purchases at this site beside the site,
- * riding the PinBlob like the mint counter but keyed by site. How its absence shows: a document writing an
+ * riding the PinBlob as the mint count does, keyed by site. How its absence shows: a document writing an
  * unknown key in a loop reports fewer own property names than it wrote, with one keyname entry. */
 static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh, const char *ident)
 {

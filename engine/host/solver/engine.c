@@ -7549,10 +7549,10 @@ static Flow *engine_sibling_assemble_at(JSContext *ctx, Flow *parent, JSValue *c
     return sib;
 }
 
-/* An act's arm off the running `f`, whose base flow `base` was made since `mark` (concolic_mint_mark): the arm takes
-   the counter past the base's creations, as its replay makes the base on its own turn, and `f` goes back to the mark,
-   as its replay takes no arm and makes no base. */
-static Flow *engine_act_arm_assemble_at(JSContext *ctx, Flow *f, JSValue *base, void *dblob, uint32_t mark,
+/* An act's arm off the running `f`, whose base flow `base` was made since `mark` (concolic_mint_mark, consumed): the
+   arm takes the count past the base's creations, as its replay makes the base on its own turn, and `f` goes back to
+   the mark, as its replay takes no arm and makes no base. */
+static Flow *engine_act_arm_assemble_at(JSContext *ctx, Flow *f, JSValue *base, void *dblob, MintCount *mark,
                                         int line) {
     Flow *sib;
 
@@ -10205,7 +10205,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
         act_record(f, ctx, "tool", "scroll", target, NULL, "{}");
         flow_install_base(f, ctx, user_scroll_flow(ctx, target));
     } else if (dblob != NULL) {   /* a new choice: this flow does not scroll, its sibling does */
-        const uint32_t mark = concolic_mint_mark();
+        MintCount *const mark = concolic_mint_mark();
         Flow *sib;
 
         base = user_scroll_flow(ctx, target);
@@ -10288,7 +10288,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
                "a flow inside a modelled close request is not graded driven — its requests would be graded the "
                "page's although no user sent the gesture");
     } else if (dblob != NULL) {   /* a new choice: this flow sends none, its sibling does */
-        const uint32_t mark = concolic_mint_mark();
+        MintCount *const mark = concolic_mint_mark();
         JSValue *base = close_request_flow(ctx, document);
         Flow *sib = engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__);
 
@@ -10344,7 +10344,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
         act_record(f, ctx, "attacker", "open", NULL, "window", "{}");
         flow_install_base(f, ctx, open_again_flow(ctx));
     } else if (dblob != NULL) {   /* a new choice: this flow does not open it, its sibling does */
-        const uint32_t mark = concolic_mint_mark();
+        MintCount *const mark = concolic_mint_mark();
         JSValue *base = open_again_flow(ctx);
         Flow *sib = engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__);
 

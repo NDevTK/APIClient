@@ -203,8 +203,7 @@ static JSValue js_regexp_constructor_internal(JSContext *ctx, JSValueConst ctor,
     }
     p = JS_VALUE_GET_OBJ(obj);
     re = &p->u.regexp;
-    re->pattern = JS_VALUE_GET_STRING(pattern);
-    re->bytecode = JS_VALUE_GET_STRING(bc);
+    js_regexp_attach(ctx, re, JS_VALUE_GET_STRING(pattern), JS_VALUE_GET_STRING(bc));
     /* the ctor-less form is %RegExp% building its own instance (a literal, or @@split's internal splitter) */
     re->legacy_features_enabled = JS_IsUndefined(ctor);
     return obj;
@@ -489,8 +488,7 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
            "the RegExp machine reached its initialisation without a compiled source");
     {
         JSObject *p = JS_VALUE_GET_OBJ(s->obj);
-        p->u.regexp.pattern = JS_VALUE_GET_STRING(s->pat);
-        p->u.regexp.bytecode = JS_VALUE_GET_STRING(s->bc);
+        js_regexp_attach(ctx, &p->u.regexp, JS_VALUE_GET_STRING(s->pat), JS_VALUE_GET_STRING(s->bc));
         /* [[LegacyFeaturesEnabled]] is true only when %RegExp% ITSELF is the NewTarget. A subclass instance
            must not be able to write the intrinsic's static slots — `class R extends RegExp {}` exists in
            real bundles, and the proposal's whole safety argument is that it cannot reach `RegExp.$1`. */
@@ -637,8 +635,7 @@ assign:
     if (!re) { JS_FreeValue(ctx, bc); return -1; }
     JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, re->pattern));
     JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, re->bytecode));
-    re->pattern = JS_VALUE_GET_STRING(m->pattern);   /* ownership moves into the slots */
-    re->bytecode = JS_VALUE_GET_STRING(bc);
+    js_regexp_attach(ctx, re, JS_VALUE_GET_STRING(m->pattern), JS_VALUE_GET_STRING(bc));   /* ownership moves */
     m->pattern = JS_UNDEFINED;
     if (JS_SetProperty(ctx, this_val, JS_ATOM_lastIndex, js_int32(0)) < 0)
         return -1;

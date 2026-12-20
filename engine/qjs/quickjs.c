@@ -1738,7 +1738,7 @@ typedef struct JSRegExp {
        this object — a subclass instance must not be able to write the intrinsic's static slots, which is the
        whole point of the flag: `RegExp.$1` is shared mutable state reachable from any script on the page. */
     bool legacy_features_enabled;
-    /* APIClient forced-exec: THE CREATING FLOW'S OWN COUNT OF PRIOR MINTS, which is the half of this
+    /* APIClient forced-exec: the creating flow's count of prior mints of this name's stem, the half of this
        RegExp's name neither its source nor its flags can carry — see JS_CreationName. A RegExp's SITE is the
        text the page wrote (its pattern and its flag set), which is reproducible by the replay a resumed flow
        performs and is NOT 1:1 with the object: §22.2.8.1 "lastIndex" gives every instance a property whose
@@ -1747,7 +1747,7 @@ typedef struct JSRegExp {
        ordinary object besides. Source and flags alone name a SET, and one member's constraint would refine
        another member's branch — an arm LOST rather than duplicated.
        0 IS "UNSTAMPED" AND IS NOT AN ORDINAL, exactly as it is for `func.creation_ord`: the two fields carry
-       one counter under one contract, minted through js_mint_creation_ord, and a build whose host installs no
+       one count under one contract, minted through js_mint_creation_ord, and a build whose host installs no
        mint hook writes 0 here and is byte-identical to one without this field.
        IT IS FOUR BYTES THE 64-BIT LAYOUT ALREADY HAD — the `bool` above leaves padding before `realm` there —
        AND FOUR BYTES THIS UNION DID NOT HAVE ON A 32-BIT BUILD, where `regexp` and `func` were tied at the
@@ -1783,9 +1783,9 @@ typedef struct JSRegExp {
  * §Time-travel-resume states — reproducibility by the replay a resumed flow performs, rather than
  * uniqueness-in-a-heap, which `js_malloc`/`js_free_rt` cannot give because they REUSE addresses and which no
  * park carries. The site is folded out of the running body's locator and the source line and column the opcode
- * it stands at maps to, facts of the page's bytes that any build reproduces; the ordinal is the creating flow's own count
- * of prior mints, which is a fact about the EXECUTED PREFIX and is why a fork carries it as it carries every
- * other prefix quantity.
+ * it stands at maps to, facts of the page's bytes that any build reproduces; the ordinal is the creating flow's own
+ * count of prior mints at that site, which is a fact about the EXECUTED PREFIX and is why a fork carries it as it
+ * carries every other prefix quantity.
  *
  * AND THE SITE ALONE WOULD NAME A SET, WHICH IS THE WHOLE REASON THE ORDINAL IS HERE. A body is 1:1 with its
  * position and an object is 1:N: one `{}` inside a loop is ONE site and a thousand objects. Building the site
@@ -1809,15 +1809,11 @@ typedef struct JSRegExp {
  * (js_site_position). What is paid per plain object is the walk, one memoized field read, a binary search of
  * the decoded positions, eight FNV rounds over the line and column, and a counter increment.
  *
- * AND THE ORDINAL'S WIDTH IS NOW SPENT BY A FAR LARGER POPULATION THAN IT WAS SIZED FOR, WHICH IS A SECOND
- * RESIDUAL AND NOT A CAP. `creation_ord` is 32 bits and js_mint_creation_ord DCHECKs on reaching UINT32_MAX,
- * where before this field the counter was spent only on closures and RegExps. WHAT IS NOT COVERED: a single
- * flow that creates more than 2^32 - 1 nameable values, which aborts in dev at that assert and silently
- * re-issues spent ordinals in release — two values under one constraint key, which loses an arm. WHAT THE NEXT
- * DIFF BUILDS: a 64-bit ordinal, which FITS all three carriers without widening the union (`func` goes to
- * 16/32 and `regexp` is already 20/32), plus the host hook's return type. HOW ITS ABSENCE WOULD SHOW: that
- * DCHECK firing on a long-lived flow, which is a statement about the width of this counter and never a reason
- * to reset it. */
+ * Named residual: the ordinal's width. `creation_ord` is 32 bits, and the host's count (solver/mint_count.c)
+ * CHECKs a stem's ordinals reaching UINT32_MAX rather than re-issue a spent one. Not covered: a flow that creates
+ * more than 2^32 - 1 nameable values at one tag and site. Next diff builds: a 64-bit ordinal, which fits all three
+ * carriers without widening the union (`func` goes to 16/32 and `regexp` is already 20/32), plus the host hook's
+ * return type. Absence shows as: that CHECK firing on a long-lived flow, never a reason to reset the count. */
 /* AND IT IS THE FIRST THING EVER TO PUT A NON-POINTER IN A PLAIN OBJECT'S UNION, WHICH IS A NAMED RESIDUAL AND
  * NOT A DEFECT. Two readers of `u` are class-AGNOSTIC and were sound for this class only because a plain
  * object's union was a NULL pointer. JS_ComputeMemoryUsage's `default` arm probes `p->u.opaque` and counts a
@@ -2445,7 +2441,7 @@ struct JSObject {
             struct JSFunctionBytecode *function_bytecode;
             JSVarRef **var_refs;
             JSObject *home_object; /* for 'super' access */
-            /* APIClient forced-exec: THE CREATING FLOW'S OWN COUNT OF PRIOR MINTS, which is the half of this
+            /* APIClient forced-exec: the creating flow's count of prior mints of this name's stem, the half of this
                closure's name the bytecode body cannot carry — see JS_CreationName. The body locator is 1:1
                with a POSITION and a closure is not, so a factory called three times is one locator and three
                functions; without this they would share a constraint key and one call's narrowing would refine
@@ -4638,7 +4634,7 @@ void JS_SetJobRemoveHook(JSJobRemoveHook h) { js_hook_install_check("JS_SetJobRe
 static JSValue js_concolic_none_key_value(JSContext *ctx, JSValueConst name) { return JS_UNINITIALIZED; }
 static int js_concolic_none_global_named(const char *name, int typeof_only) { return 0; }
 static int js_concolic_none_global_member_named(const char *base, const char *member) { return 0; }
-static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx) { return 0; }
+static uint32_t js_concolic_none_mint_ordinal(JSContext *ctx, uint64_t stem) { return 0; }
 #define JS_CONCOLIC_NONE_ENTRY(m) .m = js_concolic_none_##m,
 static _Thread_local JSConcolicHooks g_concolic = { JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_NONE_ENTRY) };
 
@@ -4656,33 +4652,48 @@ static _Thread_local int g_flow_fork_depth;
    there, so it is no flow's birth (js_flow_birth_retire) and draws no flow's creation ordinal. */
 static _Thread_local int g_flow_analysis_depth;
 
+static uint64_t orphan_hash_bytes(uint64_t h, const void *p, size_t n);
+static uint64_t orphan_hash_u32(uint64_t h, uint32_t v);
+static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b);
+
+/* Whether a value made now draws a creation ordinal. A compile stint's creations are held for every world that
+   reaches the bytes, a realization's for every timeline that reads its holder, and a fork assembly's are made only
+   where the fork is taken live, so none draws a world's ordinal or has a creation name: the first timeline to read
+   a lazy slot or a node realizes it for all, and a replay answers a fork from its record without assembling an arm.
+   An analysis span's are the host's bookkeeping, made by the session's state rather than the path. A host that
+   installs no hook mints nothing. A caller whose site costs a walk asks this before composing it. */
+static bool js_creation_mints(void)
+{
+    return !JS_FlowInCompileStint() && g_flow_realize_depth == 0 && g_flow_fork_depth == 0 &&
+           g_flow_analysis_depth == 0 && g_concolic.mint_ordinal != js_concolic_none_mint_ordinal;
+}
+
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
-   `object`, `array`, `cfunc` and `tail`'s `creation_ord`), so no second site can mint without the assert below; a host
-   hook answering 0 would silently unname every value made after it. The abort names no call site: the failure
-   is the hook's, identical at every caller.
+   `object`, `array`, `cfunc`, `tail`'s `creation_ord`, a realm's, a Symbol's and an element's), so no second site
+   can mint without the assert below. `tag` and `site` are the name's two halves before its `#`, exactly as
+   JS_CreationName spells them, and the host counts the ordinal per that stem: two values share a name only if they
+   share a stem, and a stem's count never repeats on a flow, so names stay distinct, while a build that mints
+   another population moves only that population's stems. 0 where js_creation_mints declines.
    It is minted at creation, not at the first ask: the value is flow-private now, so the ordinal is the running
    flow's, where an ask-time mint would let two arms of one fork stamp a shared value from two counters. An
-   ordinal spent on a value whose construction then throws (a RegExp with a bad pattern) is reproducible by the
-   replay a resumed flow performs; an identity needs reproducibility, not density. */
-static uint32_t js_mint_creation_ord(JSContext *ctx)
+   ordinal spent on a value whose construction then throws is reproducible by the replay a resumed flow performs;
+   an identity needs reproducibility, not density. */
+static uint32_t js_mint_creation_ord(JSContext *ctx, const char *tag, uint64_t site)
 {
+    uint64_t stem;
     uint32_t ord;
 
-    /* A compile stint's creations are held for every world that reaches the bytes, a realization's for every
-       timeline that reads its holder, and a fork assembly's are made only where the fork is taken live, so none
-       draws a world's counter or has a creation name: the first timeline to read a lazy slot or a node realizes it
-       for all, and a replay answers a fork from its record without assembling an arm, so a replay would otherwise
-       mint fewer ordinals than its recording and name every later value it makes apart from it. An analysis span's
-       are the host's bookkeeping, made by the session's state rather than the path. */
-    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0 || g_flow_fork_depth != 0 || g_flow_analysis_depth != 0)
+    DCHECK(tag != NULL && tag[0] && tag[1] && !tag[2], "a creation ordinal was minted under a tag that is not the "
+                                                       "two characters JS_CreationName spells before its `@`");
+    if (!js_creation_mints())
         return 0;
-    ord = g_concolic.mint_ordinal(ctx);
-
-    DCHECK(g_concolic.mint_ordinal == js_concolic_none_mint_ordinal || ord != 0,
+    stem = orphan_hash_u32(orphan_hash_u32(orphan_hash_bytes(0xcbf29ce484222325ULL, tag, 2), (uint32_t)(site >> 32)),
+                           (uint32_t)site);
+    ord = g_concolic.mint_ordinal(ctx, stem);
+    DCHECK(ord != 0,
            "the host's creation-ordinal hook answered 0, which this engine reads as 'this value has no "
-           "creation name' — so a flow whose counter reached it would silently unname every value it made "
-           "from there on, and a counter that WRAPPED to it would start handing out ordinals it has already "
-           "spent, which puts two values under one constraint key and loses an arm rather than a fork");
+           "creation name' — so a flow whose count reached it would silently unname every value it made "
+           "from there on, and a count that wrapped to it would hand out ordinals its stem has already spent");
     return ord;
 }
 
@@ -5666,7 +5677,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->flow_gen = JS_FlowGen();
     add_gc_object(rt, &ctx->header, JS_GC_OBJ_TYPE_JS_CONTEXT);
     ctx->serial = ++rt->realm_serial_last;
-    ctx->creation_ord = js_flow_base_standing() ? js_mint_creation_ord(ctx) : 0;
+    ctx->creation_ord = js_flow_base_standing() ? js_mint_creation_ord(ctx, "rl", 0) : 0;
 
     ctx->class_proto = js_malloc_rt(rt, sizeof(ctx->class_proto[0]) *
                                     rt->class_count);
@@ -9538,6 +9549,20 @@ static inline void cow_capture_vr(JSContext *ctx, void *vref) {
     if (g_time_travel.cell_write && vref) g_time_travel.cell_write(ctx, vref);
 }
 
+/* The tag JS_CreationName spells a class under whose name its own union member carries and JS_NewObjectFromShape
+   mints: an ordinary object, the array family's four, and the tail's two (a host class's platform object, an
+   engine class's narrow member). The one answer the mint and the name both read. */
+static const char *js_class_creation_tag(JSClassID class_id)
+{
+    if (class_id == JS_CLASS_OBJECT) return "ob";
+    if (class_id == JS_CLASS_ARRAY) return "ar";
+    if (class_id == JS_CLASS_DATAVIEW) return "dv";
+    if (class_id == JS_CLASS_ARGUMENTS || class_id == JS_CLASS_MAPPED_ARGUMENTS) return "ag";
+    if (is_typed_array(class_id)) return "ta";
+    DCHECK(js_class_named_tail(class_id), "a creation tag was asked of a class whose name its union does not carry");
+    return class_id >= JS_CLASS_INIT_COUNT ? "pl" : "xo";
+}
+
 static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID class_id,
                                      JSProperty *props)
 {
@@ -9609,7 +9634,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.object.creation_ord = 0;
         p->u.object.def_name = JS_ATOM_NULL;
         if (JS_RunningSiteHash(ctx, &p->u.object.site))
-            p->u.object.creation_ord = js_mint_creation_ord(ctx);
+            p->u.object.creation_ord = js_mint_creation_ord(ctx, "ob", p->u.object.site);
         break;
     case JS_CLASS_ARRAY:
         {
@@ -9624,7 +9649,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
             p->u.array.site = 0;
             p->u.array.creation_ord = 0;
             if (JS_RunningSiteHash(ctx, &p->u.array.site))
-                p->u.array.creation_ord = js_mint_creation_ord(ctx);
+                p->u.array.creation_ord = js_mint_creation_ord(ctx, "ar", p->u.array.site);
             if (!props) {
                 /* XXX: remove */
                 /* the length property is always the first one */
@@ -9670,7 +9695,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.array.site = 0;
         p->u.array.creation_ord = 0;
         if (JS_RunningSiteHash(ctx, &p->u.array.site))
-            p->u.array.creation_ord = js_mint_creation_ord(ctx);
+            p->u.array.creation_ord = js_mint_creation_ord(ctx, js_class_creation_tag(class_id), p->u.array.site);
         break;
     case JS_CLASS_ERROR:
     case JS_CLASS_NUMBER:
@@ -9692,18 +9717,9 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.regexp.pattern = NULL;
         p->u.regexp.bytecode = NULL;
         p->u.regexp.legacy_features_enabled = false;
-        /* AND THE ORDINAL HALF OF THIS OBJECT'S NAME IS MINTED HERE, FOR THE REASON [[Realm]] BELOW IS SET
-           HERE, AND IT IS A PROPERTY RATHER THAN A LIST OF ROUTES: this arm is the ALLOCATION of the class, so
-           every RegExp this runtime builds passes it whatever spelling made it — a literal, `new RegExp`, a
-           subclass reaching js_create_from_ctor, an internal splitter, a bytecode reader — and a route added
-           later cannot forget it, which a mint placed on any of those routes could.
-           THE INITIALISATION SITES CANNOT CARRY IT, which is the other half of that: RegExp.prototype.compile
-           is one of them and it REWRITES an existing object's pattern, so minting there would hand one object
-           a second ordinal and orphan every constraint recorded under its first name.
-           A NAME IS ITS SITE PLUS THIS, and the site is read at the ASK rather than stamped here (see
-           JS_CreationName): the pattern and the bytecode are attached by the caller a few lines later, and a
-           half-built RegExp answers ABSENT until they are. */
-        p->u.regexp.creation_ord = js_mint_creation_ord(ctx);
+        /* The ordinal half of its name is drawn where its source is attached (js_regexp_attach), since the name's
+           site is the source and a half-built RegExp answers absent until then. */
+        p->u.regexp.creation_ord = 0;
         /* [[Realm]] IS CREATED BY THE ALLOCATION, which is what RegExpAlloc says — the slot is in the list
            OrdinaryCreateFromConstructor is given. Setting it at the two INITIALISATION sites instead left the
            second one (a literal, and @@split's internal splitter) without a realm, so every plain `/x/` was
@@ -9722,7 +9738,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         p->u.tail.site = 0;
         p->u.tail.creation_ord = 0;
         if (JS_RunningSiteHash(ctx, &p->u.tail.site))
-            p->u.tail.creation_ord = js_mint_creation_ord(ctx);
+            p->u.tail.creation_ord = js_mint_creation_ord(ctx, js_class_creation_tag(class_id), p->u.tail.site);
     }
     JS_REF_COUNT(p) = 1;
     add_gc_object(ctx->rt, &p->header, JS_GC_OBJ_TYPE_JS_OBJECT);
@@ -10085,9 +10101,11 @@ static JSValue js_new_cfunction(JSContext *ctx, JSCFunction *func, const char *n
     p->u.cfunc.creation_ord = 0;
     p->u.cfunc.named.def_name = def_name;
     if (def_name == JS_ATOM_NULL && JS_RunningSiteHash(ctx, &site)) {
-        p->u.cfunc.creation_ord = js_mint_creation_ord(ctx);
+        const uint32_t folded = (uint32_t)(site ^ (site >> 32));   /* the site the name spells, so the stem's */
+
+        p->u.cfunc.creation_ord = js_mint_creation_ord(ctx, "cf", folded);
         if (p->u.cfunc.creation_ord != 0)   /* a compile stint mints none, and the union stays a null name */
-            p->u.cfunc.named.site = (uint32_t)(site ^ (site >> 32));
+            p->u.cfunc.named.site = folded;
     }
     p->u.cfunc.realm = JS_DupContext(ctx);
     p->u.cfunc.c_function.generic = func;
@@ -20181,7 +20199,7 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
        HERE. That function is the canonical spelling of this question and there are now three carriers of it, so
        a second copy of the contract beside one of them is the shape that drifts; what this comment owes is the
        reason the mint belongs at THIS line, which is the sentence above it. */
-    p->u.func.creation_ord = js_mint_creation_ord(ctx);
+    p->u.func.creation_ord = js_creation_mints() ? js_mint_creation_ord(ctx, "fn", orphan_hash_body(ctx->rt, b)) : 0;
     js_orphan_fn_add(ctx->rt, p, js_timeline_handle());
     if (b->closure_var_count) {
         var_refs = js_mallocz(ctx, sizeof(var_refs[0]) * b->closure_var_count);
@@ -90793,6 +90811,19 @@ static int getTimezoneOffset(int64_t time) {
     return g_local_tz_offset(time);
 }
 
+static uint64_t regexp_site_hash(JSRegExp *re);
+
+/* §22.2.3.3 RegExpInitialize ( obj, pattern, flags )'s attach of the source `pattern` and its compiled `bc` (both
+   owned, moved into the slots) to `re`, and the ordinal of the name that source spells (JS_CreationName): the site
+   exists only now. A re-initialisation (RegExp.prototype.compile) spells another site, so it draws an ordinal
+   under that one. */
+static void js_regexp_attach(JSContext *ctx, JSRegExp *re, JSString *pattern, JSString *bc)
+{
+    re->pattern = pattern;
+    re->bytecode = bc;
+    re->creation_ord = js_creation_mints() ? js_mint_creation_ord(ctx, "re", regexp_site_hash(re)) : 0;
+}
+
 #include "quickjs-builtin-regexp.inc.h"
 #include "quickjs-builtin-json.inc.h"
 #include "quickjs-builtin-reflect.inc.h"
@@ -93748,12 +93779,12 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
     return 1;
 }
 
-int JS_MintCreation(JSContext *ctx, uint64_t *site, uint32_t *ord)
+int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, uint32_t *ord)
 {
     DCHECK(site != NULL && ord != NULL, "a creation name was minted with nowhere to put its two halves");
     if (!JS_RunningSiteHash(ctx, site))
         return 0;
-    *ord = js_mint_creation_ord(ctx);
+    *ord = js_mint_creation_ord(ctx, tag, *site);
     return *ord != 0;
 }
 
@@ -94355,7 +94386,7 @@ static void js_symbol_name_creation(JSContext *ctx, JSValueConst sym)
     uint32_t ord;
 
     DCHECK(JS_VALUE_GET_TAG(sym) == JS_TAG_SYMBOL, "a creation name was minted for a Symbol that is not one");
-    if (JS_MintCreation(ctx, &site, &ord))
+    if (JS_MintCreation(ctx, "sy", &site, &ord))
         js_sym_creation_put(ctx->rt, JS_VALUE_GET_PTR(sym), site, ord);
 }
 
@@ -94374,7 +94405,7 @@ static int js_creation_parts(JSRuntime *rt, JSObject *p, const char **tag, uint6
     /* A class whose name is in the tail (js_class_named_tail): a platform object the host's class wears, or an
        engine object of a class whose own member is narrow. */
     if (js_class_named_tail(p->class_id)) {
-        *tag = p->class_id >= JS_CLASS_INIT_COUNT ? "pl" : "xo";
+        *tag = js_class_creation_tag(p->class_id);
         *site = p->u.tail.site; *ord = p->u.tail.creation_ord;
         return 1;
     }
@@ -94389,14 +94420,13 @@ static int js_creation_parts(JSRuntime *rt, JSObject *p, const char **tag, uint6
     if (p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS ||
         p->class_id == JS_CLASS_MAPPED_ARGUMENTS || p->class_id == JS_CLASS_DATAVIEW ||
         is_typed_array(p->class_id)) {
-        *tag = p->class_id == JS_CLASS_ARRAY ? "ar" : p->class_id == JS_CLASS_DATAVIEW ? "dv" :
-               p->class_id == JS_CLASS_ARGUMENTS || p->class_id == JS_CLASS_MAPPED_ARGUMENTS ? "ag" : "ta";
+        *tag = js_class_creation_tag(p->class_id);
         *site = p->u.array.site; *ord = p->u.array.creation_ord;
         return 1;
     }
-    /* A RegExp, whose site is the text the page wrote. js_regexp_constructor_internal attaches the pattern and
-       the bytecode a few lines after the allocation that minted the ordinal, and every operand of every
-       comparison reaches here, so a half-built one answers rather than asserts; js_get_regexp's DCHECK is the
+    /* A RegExp, whose site is the text the page wrote. js_regexp_attach attaches the pattern and the bytecode,
+       and draws the ordinal, after the allocation, and every operand of every comparison reaches here, so a
+       half-built one answers rather than asserts; js_get_regexp's DCHECK is the
        other question ("this must not escape its constructor"). */
     if (p->class_id == JS_CLASS_REGEXP) {
         if (!p->u.regexp.pattern || !p->u.regexp.bytecode) return -1;

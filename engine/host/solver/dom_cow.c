@@ -2282,13 +2282,13 @@ void lxb_dom_capture_stamp(lxb_dom_node_t *node)
     node->timeline = JS_TimelineStamp();
 }
 
-/* An element made where page code stands is named by that code's site and the flow's next creation ordinal, as
+/* An element made where page code stands is named by that code's site and the flow's next ordinal of it, as
    JS_CreationName names a closure or a plain object; one made at host time keeps no name here, and a parse names
    its own (lxb_html_tree_node_created). */
 void lxb_dom_capture_element_created(lxb_dom_element_t *el) {
     DCHECK(el != NULL && el->creation.kind == LXB_DOM_ELEMENT_CREATION_NONE && el->node.parent == NULL,
            "an element was announced as created twice, or after it was linked into a tree");
-    if (g_cow_ctx && JS_MintCreation(g_cow_ctx, &el->creation.site, &el->creation.ord))
+    if (g_cow_ctx && JS_MintCreation(g_cow_ctx, "el", &el->creation.site, &el->creation.ord))
         el->creation.kind = LXB_DOM_ELEMENT_CREATION_SCRIPT;
 }
 

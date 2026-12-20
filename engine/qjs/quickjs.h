@@ -3627,31 +3627,16 @@ typedef struct JSConcolicHooks {
        own_keys_pred are on one list a table carries whole: an enumeration that decided a member exists and
        could not perform that arm would enumerate nothing, the empty-List fabrication the predicate prevents. */
     int (*own_key_mint)(JSContext *ctx, JSValueConst record, int n);
-    /* THE RUNNING FLOW'S OWN COUNT OF PRIOR CREATION-NAME MINTS, asked ONCE per page-created value the engine
-       can name and never again — the half of a creation name this engine cannot compose for itself.
-       WHY IT IS A HOOK AT ALL. A creation name is (SITE, ORDINAL): the site is a program fact the engine owns
-       and composes per class (a closure's body locator, a RegExp's own source text and flags — see
-       JS_CreationName), and the ordinal is a fact about THE EXECUTED PREFIX OF ONE FLOW, which
-       only the host has — it must be inherited by a fork exactly as every other prefix quantity is, parked
-       with a suspended flow, and restored at zero for a flow the cold tier resumes, because such a flow
-       REPLAYS the document from the baseline and re-mints the same sequence. Nothing in this engine knows
-       what a flow is.
-       WHY IT IS HERE AND NOT IN JSTimeTravelHooks. That table is "before this write mutates shared heap
-       state, capture it" — every member of it is a CAPTURE and its installer is the COW layer. This is not a
-       capture and nothing about it rewinds: it is the concolic layer's identity channel, beside `key_name`
-       and `example`, and its installer is the component that owns the constraint chain the counter rides.
-       WHAT IT MUST RETURN: a NONZERO value, distinct from every other value this hook has returned to the
-       same flow since that flow's prefix began. Zero is this engine's "no name was minted", so a hook that
-       returns it silently unnames the value; a REPEAT is worse and is the failure the whole mechanism exists
-       to prevent, because two objects under one name make one flow's constraint refine the other's branch and
-       the ARM IS LOST rather than duplicated (concolic.c states that trade at the field itself: "Absence
-       costs forks; a wrong identity costs the arm").
-       NULL IS A HOST DECLINING THIS EDGE, which is JSFlowControlHooks.budget's own arrangement: the engine
-       then mints nothing, JS_CreationName answers absent for every value, and the behaviour is byte-identical
-       to a build that never had this member — one predictable branch on a thread-local pointer at each of the
-       engine's creation paths, and no per-object cost anywhere, because the ordinal a value carries is a field
-       it has either way. */
-    uint32_t (*mint_ordinal)(JSContext *ctx);
+    /* The ordinal half of a creation name, asked once per page-created value the engine can name: the running
+       flow's next ordinal of `stem`, the digest of the name's tag and site (everything JS_CreationName spells
+       before its `#`). The ordinal is a fact of one flow's executed prefix, which only the host has: a fork
+       inherits it, a park carries it, and a flow the cold tier rebuilds starts it at zero and re-mints it by
+       replaying. Counted per stem, so a build that mints another population, or mints it in another order,
+       moves no other stem's names.
+       It must return a nonzero value distinct from every other value it returned for the same stem on the same
+       flow: 0 is "no name was minted", and a repeat puts two values under one name, so one value's constraint
+       decides the other's branch and an arm is lost. The engine's default answers 0 and mints nothing. */
+    uint32_t (*mint_ordinal)(JSContext *ctx, uint64_t stem);
     /* §6.2.5.5 GetValue step 3.a's ToObject over an unknown base, asked by the property-read operators before
        their [[Get]] and by nothing else: the host notes what this session's own value does there. */
     void (*get_value_base)(JSContext *ctx, JSValueConst base);
@@ -3998,10 +3983,12 @@ JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *o
    every closure the page made. ALLOCATION-FREE, so it may be called inside an orphan take's stint.
    `fn` must be an object with a bytecode body compiled by this runtime. */
 JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
-/* The spelling of JS_OrphanHash's composition, which a host writes beside every name it persists, so a name
-   folded by an older composition is refused whole rather than met as a name no body has. 2: the script's content
-   digest and the body's position in it; 1 (never written down): the script's address, position and body text. */
-#define JS_ORPHAN_LOCATOR_SPELLING 2
+/* The spelling of the cross-session names this engine composes (JS_OrphanHash's locator, and the creation names
+   JS_CreationName folds from it), which a host writes beside every name it persists, so a name composed under
+   another spelling is refused whole rather than met as a name no value has. 3: a creation ordinal counts its own
+   tag and site; 2: the script's content digest and the body's position in it, with one ordinal count per flow;
+   1 (never written down): the script's address, position and body text. */
+#define JS_ORPHAN_LOCATOR_SPELLING 3
 /* WHERE THE PAGE'S OWN CODE IS STANDING, as a CALL SITE rather than as a body — the locator above folded over
    the nearest bytecode frame's body PLUS the source line and column of the opcode that frame is standing at, so two calls
    in one minified function are two names where JS_OrphanHash gives them one. Answers about the nearest frame
@@ -4015,10 +4002,11 @@ JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
    body and binary-searched after, so it is a fact of the page's bytes and the same under every build. */
 JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
 /* A creation name for a value the host makes on the page's behalf (an element a DOM mutator or a fragment parse
-   creates): JS_RunningSiteHash's site and an ordinal from the flow's creation counter, the two halves
-   JS_CreationName composes for a closure or a plain object. Answers 1 and writes both when a page frame stands
-   and the host minted an ordinal; 0 at host time, in a compile stint, or under a host that mints none. */
-JS_EXTERN int JS_MintCreation(JSContext *ctx, uint64_t *site, uint32_t *ord);
+   creates) under the class tag `tag` (two characters, static): JS_RunningSiteHash's site and the flow's next
+   ordinal of that tag and site, the two halves JS_CreationName composes for a closure or a plain object. Answers 1
+   and writes both when a page frame stands and the host minted an ordinal; 0 at host time, in a compile stint, or
+   under a host that mints none. */
+JS_EXTERN int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, uint32_t *ord);
 /* The call path the page's code is standing on: JS_RunningSiteHash's (body, position) pair for every bytecode frame
    on the stack, innermost first, folded into one name, so one write reached through two callers is two names
    where JS_RunningSiteHash gives it one. Answers how many frames it folded, 0 at host time, and writes `*out`
@@ -4117,14 +4105,13 @@ JS_EXTERN JSValue  JS_SymbolRegistryKey(JSContext *ctx, JSValueConst v);
  * whatever their flags are — and a RegExp is an ordinary object besides, on which a page may set own
  * properties and for which `r1 === r2` is false. Source-and-flags names a SET.
  *
- * SO THE ORDINAL IS THE OTHER HALF AND IT COMES FROM THE HOST (JSConcolicHooks.mint_ordinal), minted ONCE, AT
- * CREATION, and carried on the object for the rest of its life. AT CREATION is not an implementation detail —
- * it is what makes the name sound across a fork. A value is FLOW-PRIVATE at the instant it is created (that is
- * the same fact JS_SetFlowGen's generation records), so the ordinal a value carries came from the counter of
- * the one flow that could have been running, and two siblings that each mint ordinal k mint it for two values
- * neither of which the other flow can see. A value created BEFORE a fork was stamped out of the common prefix,
- * so both arms read one name for it. Naming at the ASK instead would break exactly that: two arms would stamp
- * one shared value from two counters, and the loser would go on minting a name the winner had already spent.
+ * So the ordinal is the other half, from the host (JSConcolicHooks.mint_ordinal): the creating flow's count of
+ * the name's tag and site, minted once at creation (a RegExp's when its source is attached, the first moment its
+ * site exists) and carried on the object for life. At creation is what makes the name sound across a fork: a
+ * value is flow-private when created (JS_SetFlowGen's generation), so its ordinal came from the one flow that
+ * could have been running, two siblings minting ordinal k mint it for values neither sees, and a value created
+ * before a fork carries the common prefix's name in both arms. Naming at the ask would let two arms stamp one
+ * shared value from two counts, the loser minting a name the winner had spent.
  *
  * WHAT IT REFUSES is what JS_OrphanHash and JS_IntrinsicName refuse, unchanged — the live address, which
  * js_malloc REUSES and which no park carries, and any index into a set allocation order decides. What is
