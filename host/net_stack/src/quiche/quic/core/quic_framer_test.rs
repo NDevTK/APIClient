@@ -1,18 +1,16 @@
 //! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1.
 //! - Named residual. Not covered: the packet header and crypter path. Each frame case drives its packet's frame
-//!   bytes, the case data unchanged, through process_ietf_frame_data, skipping the short header's three
-//!   fragments, and each Build case its frames through append_ietf_frames, sized as BuildUnsizedDataPacket
-//!   sizes them, against its packet after the header; quiche runs ProcessPacket and BuildDataPacket. The packet
-//!   half of step 10 (member 2) builds that path; the cases then move to them, and this direct drive is deleted.
-//!   Its absence shows as no case here checking a header or a decryption.
-//! - TestQuicVisitor's checks of the framer's current frame type inside each callback are not ported: the
-//!   framer is borrowed mutably while it calls the visitor.
-//! - Cases that run only for a version without IETF frames (AckFrameFirstAckBlockLengthZero, AckTruncation*,
-//!   CleanTruncation, the GOAWAY and public reset cases, and the gQUIC variants of shared cases) are not ported.
-//!   Not yet ported: the remaining read cases.
-//! - The receive timestamp cases and CheckAckPacketSizes' half that sets a maximum per ACK are not ported: no
-//!   caller in Chrome sets one, so timestamps are neither written nor read. AckReceiveTimestampsErrorByDefault
-//!   reads a hand-written ACK_RECEIVE_TIMESTAMPS frame.
+//!   bytes, the case data unchanged, through process_ietf_frame_data after its header, and each Build case its
+//!   frames through append_ietf_frames, sized as BuildUnsizedDataPacket sizes them, against its packet after the
+//!   header. Next diff: member 2 of step 10, ProcessPacket and BuildDataPacket, which the cases move to as this
+//!   direct drive is deleted. Absence shows as no case here checking a header.
+//! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
+//!   borrowed mutably while it calls the visitor; the cases only a version without IETF frames runs
+//!   (AckFrameFirstAckBlockLengthZero, AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY,
+//!   public reset, the gQUIC halves of shared cases); and the receive timestamp cases with CheckAckPacketSizes'
+//!   half that sets a maximum per ACK, which no caller in Chrome sets (AckReceiveTimestampsDisabledByDefault and
+//!   ErrorByDefault are ported). Member 2 ports the header and packet cases (StreamFrameWithVersion and those that
+//!   build or read a long header, a version, a stateless reset or a coalesced packet).
 
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
@@ -49,7 +47,7 @@ use super::quic_framer::{
     get_blocked_frame_size, get_connection_close_frame_size, get_max_streams_frame_size,
     get_new_connection_id_frame_size, get_path_challenge_frame_size, get_path_response_frame_size,
     get_rst_stream_frame_size, get_stop_sending_frame_size, get_streams_blocked_frame_size,
-    get_window_update_frame_size,
+    get_window_update_frame_size, maybe_extract_quic_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
@@ -67,6 +65,8 @@ const VAR_INT62_ONE_BYTE: u8 = 0x00;
 const VAR_INT62_TWO_BYTES: u8 = 0x40;
 const VAR_INT62_FOUR_BYTES: u8 = 0x80;
 const VAR_INT62_EIGHT_BYTES: u8 = 0xc0;
+/// kTagSize: an AEAD tag's length.
+const TAG_SIZE: i32 = 16;
 const STREAM_ID: u32 = 0x01020304;
 const STREAM_OFFSET: u64 = 0x3A98FEDC32107654;
 const PACKET_NUMBER: u64 = 0x12345678;
@@ -102,6 +102,9 @@ fn frag(error_if_missing: &'static str, fragment: &[u8]) -> Fragment {
     }
 }
 
+/// A client's short header, which carries no connection ID: type byte and 4-byte packet number.
+const CLIENT_SHORT_HEADER_FRAGMENTS: usize = 2;
+
 /// A short header, which the direct drive skips.
 fn short_header() -> Vec<Fragment> {
     vec![
@@ -121,6 +124,8 @@ fn assemble(fragments: &[Fragment]) -> Vec<u8> {
 /// TestQuicVisitor's record of what the framer reported, with each frame's data owned.
 #[derive(Default)]
 struct TestQuicVisitor {
+    /// MockFramerVisitor's OnStreamFrame returning false, which StopPacketProcessing sets.
+    stop_on_stream_frame: bool,
     error_count: usize,
     frame_count: usize,
     stream_frames: Vec<(QuicStreamFrame<'static>, Vec<u8>)>,
@@ -159,7 +164,7 @@ impl QuicFramerVisitorInterface for TestQuicVisitor {
         let owned =
             QuicStreamFrame::new(frame.stream_id, frame.fin, frame.offset, frame.data_length);
         self.stream_frames.push((owned, data));
-        true
+        !self.stop_on_stream_frame
     }
     fn on_crypto_frame(&mut self, frame: &QuicCryptoFrame<'_>) -> bool {
         self.frame_count += 1;
@@ -353,8 +358,16 @@ fn check_framing_boundaries(
 
 /// Processes `fragments`' frames with a fresh framer, returning it, the visitor and whether processing succeeded.
 fn process_fragments(fragments: &[Fragment]) -> (QuicFramer, TestQuicVisitor, bool) {
+    process_fragments_after(fragments, SHORT_HEADER_FRAGMENTS)
+}
+
+/// process_fragments for a header of `header_fragments` fragments.
+fn process_fragments_after(
+    fragments: &[Fragment],
+    header_fragments: usize,
+) -> (QuicFramer, TestQuicVisitor, bool) {
     let packet = assemble(fragments);
-    let header_len: usize = fragments[..SHORT_HEADER_FRAGMENTS]
+    let header_len: usize = fragments[..header_fragments]
         .iter()
         .map(|f| f.fragment.len())
         .sum();
@@ -367,6 +380,13 @@ fn process_fragments(fragments: &[Fragment]) -> (QuicFramer, TestQuicVisitor, bo
 /// A short-header packet followed by `frames`.
 fn packet_with(frames: Vec<Fragment>) -> Vec<Fragment> {
     let mut fragments = short_header();
+    fragments.extend(frames);
+    fragments
+}
+
+/// A packet to a client, its short header without a connection ID, followed by `frames`.
+fn client_packet_with(frames: Vec<Fragment>) -> Vec<Fragment> {
+    let mut fragments = vec![frag("", &[0x43]), frag("", &[0x12, 0x34, 0x9A, 0xBC])];
     fragments.extend(frames);
     fragments
 }
@@ -872,6 +892,40 @@ fn ack_block_acks_everything() {
         LARGEST_IETF_LARGEST_OBSERVED,
         frame.packets.num_packets_slow()
     );
+}
+
+/// With no maximum of receive timestamps per ACK, which Chrome never sets, an ACK frame is written without its
+/// receive times: as the same frame without them.
+#[test]
+fn ack_receive_timestamps_disabled_by_default() {
+    let mut ack_frame = init_ack_frame(SMALL_LARGEST_OBSERVED);
+    ack_frame.ack_delay_time = QuicTimeDelta::zero();
+    let without_times = build_frames(
+        &mut QuicFramer::new(),
+        &[QuicFrame::Ack(Box::new(ack_frame.clone()))],
+        13,
+        None,
+    );
+    let received = QuicTime::zero() + QuicTimeDelta::from_microseconds(0x29ff << 3);
+    ack_frame.received_packet_times = vec![
+        (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 5), received),
+        (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 4), received),
+    ];
+    let mut framer = QuicFramer::new();
+    let data = build_frames(
+        &mut framer,
+        &[QuicFrame::Ack(Box::new(ack_frame))],
+        13,
+        None,
+    );
+    assert_eq!(without_times, data);
+    let data = data.expect("the ACK is written");
+
+    let mut visitor = TestQuicVisitor::default();
+    assert!(process_frames(&mut framer, &mut visitor, &data, 0));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.ack_frames.len());
+    assert!(visitor.ack_frames[0].received_packet_times.is_empty());
 }
 
 /// With no maximum of receive timestamps per ACK, which Chrome never sets, an ACK_RECEIVE_TIMESTAMPS frame is
@@ -2462,4 +2516,1998 @@ fn check_ack_packet_sizes_with_two_ranges() {
     // ECN counts add three bytes.
     ack_frame.ecn_counters = Some(QuicEcnCounts::new(1, 2, 3));
     assert_eq!(vec![8, 10], get_ack_frame_sizes(&ack_frame));
+}
+
+/// A packet's frames after its first `header_len` bytes, read with a fresh framer.
+fn process_packet(packet: &[u8], header_len: usize) -> (QuicFramer, TestQuicVisitor, bool) {
+    let mut framer = QuicFramer::new();
+    let mut visitor = TestQuicVisitor::default();
+    let ok = process_frames(&mut framer, &mut visitor, packet, header_len);
+    (framer, visitor, ok)
+}
+
+/// FramerTestConnectionIdNineBytes.
+fn framer_test_connection_id_nine_bytes() -> QuicConnectionId {
+    QuicConnectionId::new(&[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x42])
+}
+
+#[test]
+fn stream_frame_2_byte_stream_id() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAM frame with LEN, FIN, and OFFSET bits set)
+        frag("", &[0x08 | 0x01 | 0x02 | 0x04]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAM frame stream id/count.",
+            &[VAR_INT62_TWO_BYTES + 0x03, 0x04],
+        ),
+        // offset
+        frag(
+            "Unable to read stream data offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+        // data length
+        frag(
+            "Unable to read stream data length.",
+            &[VAR_INT62_ONE_BYTE + 0x0c],
+        ),
+        // data
+        frag("Unable to read frame data.", b"hello world!"),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.stream_frames.len());
+    assert_eq!(0, visitor.ack_frames.len());
+    // The stream ID is the last 2 bytes of STREAM_ID.
+    let (frame, data) = &visitor.stream_frames[0];
+    assert_eq!(0x0000FFFF & STREAM_ID, frame.stream_id);
+    assert!(frame.fin);
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(b"hello world!", data.as_slice());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_STREAM_DATA,
+    );
+}
+
+#[test]
+fn stream_frame_1_byte_stream_id() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAM frame with LEN, FIN, and OFFSET bits set)
+        frag("", &[0x08 | 0x01 | 0x02 | 0x04]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAM frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x04],
+        ),
+        // offset
+        frag(
+            "Unable to read stream data offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+        // data length
+        frag(
+            "Unable to read stream data length.",
+            &[VAR_INT62_ONE_BYTE + 0x0c],
+        ),
+        // data
+        frag("Unable to read frame data.", b"hello world!"),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.stream_frames.len());
+    assert_eq!(0, visitor.ack_frames.len());
+    // The stream ID is the last byte of STREAM_ID.
+    let (frame, data) = &visitor.stream_frames[0];
+    assert_eq!(0x000000FF & STREAM_ID, frame.stream_id);
+    assert!(frame.fin);
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(b"hello world!", data.as_slice());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_STREAM_DATA,
+    );
+}
+
+#[test]
+fn ack_frame_one_ack_block_max_length() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_ACK frame)
+        frag("", &[0x02]),
+        // largest acked
+        frag(
+            "Unable to read largest acked.",
+            &[VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x78],
+        ),
+        // Zero delta time.
+        frag("Unable to read ack delay time.", &[VAR_INT62_ONE_BYTE]),
+        // Number of ack blocks after first
+        frag("Unable to read ack block count.", &[VAR_INT62_ONE_BYTE]),
+        // first ack block length.
+        frag(
+            "Unable to read first ack block length.",
+            &[VAR_INT62_TWO_BYTES + 0x12, 0x33],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    assert_eq!(1, visitor.ack_frames.len());
+    let frame = &visitor.ack_frames[0];
+    assert_eq!(QuicPacketNumber::new(PACKET_NUMBER), largest_acked(frame));
+    assert_eq!(4660, frame.packets.num_packets_slow());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_ACK_DATA,
+    );
+}
+
+#[test]
+fn rst_stream_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_RST_STREAM frame)
+        frag("", &[0x04]),
+        // stream id
+        frag(
+            "Unable to read IETF_RST_STREAM frame stream id/count.",
+            &[VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04],
+        ),
+        // application error code H3_REQUEST_CANCELLED gets translated to
+        // QuicRstStreamErrorCode::QUIC_STREAM_CANCELLED.
+        frag(
+            "Unable to read rst stream error code.",
+            &[VAR_INT62_TWO_BYTES + 0x01, 0x0c],
+        ),
+        // Final Offset
+        frag(
+            "Unable to read rst stream sent byte offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3a,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    let frame = &visitor.rst_stream_frames[0];
+    assert_eq!(STREAM_ID, frame.stream_id);
+    assert_eq!(
+        QuicRstStreamErrorCode::QUIC_STREAM_CANCELLED,
+        frame.error_code
+    );
+    assert_eq!(STREAM_OFFSET, frame.byte_offset);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_RST_STREAM_DATA,
+    );
+}
+
+#[test]
+fn connection_close_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF Transport CONNECTION_CLOSE frame)
+        frag("", &[0x1c]),
+        // error code
+        frag(
+            "Unable to read connection close error code.",
+            &[VAR_INT62_TWO_BYTES, 0x11],
+        ),
+        frag(
+            "Unable to read connection close frame type.",
+            &[VAR_INT62_TWO_BYTES + 0x12, 0x34],
+        ),
+        frag(
+            "Unable to read connection close error details.",
+            &[
+                VAR_INT62_ONE_BYTE + 0x11,
+                b'1',
+                b'1',
+                b'5',
+                b':',
+                b'b',
+                b'e',
+                b'c',
+                b'a',
+                b'u',
+                b's',
+                b'e',
+                b' ',
+                b'I',
+                b' ',
+                b'c',
+                b'a',
+                b'n',
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.connection_close_frames[0];
+    assert_eq!(0x11, frame.wire_error_code);
+    assert_eq!(b"because I can", frame.error_details.as_slice());
+    assert_eq!(0x1234, frame.transport_close_frame_type);
+    assert_eq!(QuicErrorCode(115), frame.quic_error_code);
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
+    );
+}
+
+#[test]
+fn connection_close_frame_with_unknown_error_code() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF Transport CONNECTION_CLOSE frame)
+        frag("", &[0x1c]),
+        // error code
+        frag(
+            "Unable to read connection close error code.",
+            &[VAR_INT62_FOUR_BYTES, 0x00, 0xC0, 0xDE],
+        ),
+        frag(
+            "Unable to read connection close frame type.",
+            &[VAR_INT62_TWO_BYTES + 0x12, 0x34],
+        ),
+        frag(
+            "Unable to read connection close error details.",
+            &[
+                VAR_INT62_ONE_BYTE + 0x11,
+                b'8',
+                b'4',
+                b'9',
+                b':',
+                b'b',
+                b'e',
+                b'c',
+                b'a',
+                b'u',
+                b's',
+                b'e',
+                b' ',
+                b'I',
+                b' ',
+                b'c',
+                b'a',
+                b'n',
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.connection_close_frames[0];
+    assert_eq!(b"because I can", frame.error_details.as_slice());
+    assert_eq!(0x1234, frame.transport_close_frame_type);
+    assert_eq!(0xC0DE, frame.wire_error_code);
+    assert_eq!(QuicErrorCode(849), frame.quic_error_code);
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
+    );
+}
+
+/// An IETF close's reason phrase gives up the error code it starts with.
+#[test]
+fn connection_close_frame_with_extracted_info_ignore_gquic() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF Transport CONNECTION_CLOSE frame)
+        frag("", &[0x1c]),
+        // error code
+        frag(
+            "Unable to read connection close error code.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read connection close frame type.",
+            &[VAR_INT62_TWO_BYTES + 0x12, 0x34],
+        ),
+        frag(
+            "Unable to read connection close error details.",
+            &[
+                VAR_INT62_ONE_BYTE + 0x13,
+                b'1',
+                b'7',
+                b'7',
+                b'6',
+                b'7',
+                b':',
+                b'b',
+                b'e',
+                b'c',
+                b'a',
+                b'u',
+                b's',
+                b'e',
+                b' ',
+                b'I',
+                b' ',
+                b'c',
+                b'a',
+                b'n',
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.connection_close_frames[0];
+    assert_eq!(0x11, frame.wire_error_code);
+    assert_eq!(0x1234, frame.transport_close_frame_type);
+    assert_eq!(QuicErrorCode(17767), frame.quic_error_code);
+    assert_eq!(b"because I can", frame.error_details.as_slice());
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
+    );
+}
+
+/// The CONNECTION_CLOSE/Application variant.
+#[test]
+fn application_close_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_CONNECTION_CLOSE/Application frame)
+        frag("", &[0x1d]),
+        // error code
+        frag(
+            "Unable to read connection close error code.",
+            &[VAR_INT62_TWO_BYTES, 0x11],
+        ),
+        frag(
+            "Unable to read connection close error details.",
+            &[
+                VAR_INT62_ONE_BYTE + 0x0d,
+                b'b',
+                b'e',
+                b'c',
+                b'a',
+                b'u',
+                b's',
+                b'e',
+                b' ',
+                b'I',
+                b' ',
+                b'c',
+                b'a',
+                b'n',
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.connection_close_frames[0];
+    assert_eq!(
+        QuicConnectionCloseType::IETF_QUIC_APPLICATION_CONNECTION_CLOSE,
+        frame.close_type
+    );
+    assert_eq!(QuicErrorCode(122), frame.quic_error_code);
+    assert_eq!(0x11, frame.wire_error_code);
+    assert_eq!(b"because I can", frame.error_details.as_slice());
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
+    );
+}
+
+/// An application close gives up an error code too.
+#[test]
+fn application_close_frame_extract() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_CONNECTION_CLOSE/Application frame)
+        frag("", &[0x1d]),
+        // error code
+        frag(
+            "Unable to read connection close error code.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read connection close error details.",
+            &[
+                VAR_INT62_ONE_BYTE + 0x13,
+                b'1',
+                b'7',
+                b'7',
+                b'6',
+                b'7',
+                b':',
+                b'b',
+                b'e',
+                b'c',
+                b'a',
+                b'u',
+                b's',
+                b'e',
+                b' ',
+                b'I',
+                b' ',
+                b'c',
+                b'a',
+                b'n',
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.connection_close_frames[0];
+    assert_eq!(
+        QuicConnectionCloseType::IETF_QUIC_APPLICATION_CONNECTION_CLOSE,
+        frame.close_type
+    );
+    assert_eq!(QuicErrorCode(17767), frame.quic_error_code);
+    assert_eq!(0x11, frame.wire_error_code);
+    assert_eq!(b"because I can", frame.error_details.as_slice());
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
+    );
+}
+
+#[test]
+fn max_data_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_MAX_DATA frame)
+        frag("", &[0x10]),
+        // byte offset
+        frag(
+            "Can not read MAX_DATA byte-offset",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    let frame = &visitor.window_update_frames[0];
+    assert_eq!(INVALID_STREAM_ID, frame.stream_id);
+    assert_eq!(STREAM_OFFSET, frame.max_data);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_MAX_DATA_FRAME_DATA,
+    );
+}
+
+#[test]
+fn max_stream_data_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_MAX_STREAM_DATA frame)
+        frag("", &[0x11]),
+        // stream id
+        frag(
+            "Unable to read IETF_MAX_STREAM_DATA frame stream id/count.",
+            &[VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04],
+        ),
+        // byte offset
+        frag(
+            "Can not read MAX_STREAM_DATA byte-count",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    let frame = &visitor.window_update_frames[0];
+    assert_eq!(STREAM_ID, frame.stream_id);
+    assert_eq!(STREAM_OFFSET, frame.max_data);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_MAX_STREAM_DATA_FRAME_DATA,
+    );
+}
+
+#[test]
+fn blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAM_BLOCKED frame)
+        frag("", &[0x15]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAM_DATA_BLOCKED frame stream id/count.",
+            &[VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04],
+        ),
+        // Offset
+        frag(
+            "Can not read stream blocked offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3a,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    let frame = &visitor.blocked_frames[0];
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(STREAM_ID, frame.stream_id);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_STREAM_BLOCKED_DATA,
+    );
+}
+
+/// PING has no payload, so it has no boundaries to check.
+#[test]
+fn ping_frame() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_PING frame)
+        0x01,
+    ];
+    let (framer, visitor, ok) = process_packet(&packet_ietf, 13);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.ping_frames.len());
+}
+
+#[test]
+fn handshake_done_frame() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (Handshake done frame)
+        0x1e,
+    ];
+    let (framer, visitor, ok) = process_packet(&packet, 13);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.handshake_done_frames.len());
+}
+
+#[test]
+fn parse_ack_frequency_frame() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // ack frequency frame type (which needs two bytes as it is > 0x3F)
+        0x40, 0xAF,
+        // sequence_number
+        0x11,
+        // ack_eliciting_threshold
+        0x02,
+        // max_ack_delay_us = 2'5000 us
+        0x80, 0x00, 0x61, 0xA8,
+        // reordering_threshold = 0 (ignore order)
+        0x00,
+    ];
+    let (framer, visitor, ok) = process_packet(&packet, 13);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.ack_frequency_frames.len());
+    let frame = &visitor.ack_frequency_frames[0];
+    assert_eq!(17, frame.sequence_number);
+    assert_eq!(2, frame.ack_eliciting_threshold);
+    assert_eq!(25_000, frame.requested_max_ack_delay.to_microseconds());
+    assert_eq!(0, frame.reordering_threshold);
+}
+
+#[test]
+fn parse_immediate_ack_frame() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // immediate ack frame type
+        0x1F,
+    ];
+    let (framer, visitor, ok) = process_packet(&packet, 13);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.immediate_ack_frames.len());
+}
+
+#[test]
+fn parse_reset_stream_at_frame() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // type = RESET_STREAM_AT
+        0x24,
+        // stream ID
+        0x00,
+        // application error code
+        0x1e,
+        // final size
+        0x20,
+        // reliable size
+        0x10,
+    ];
+    let mut framer = QuicFramer::new();
+    framer.set_process_reset_stream_at(true);
+    let mut visitor = TestQuicVisitor::default();
+    assert!(process_frames(&mut framer, &mut visitor, &packet, 13));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.reset_stream_at_frames.len());
+    let frame = &visitor.reset_stream_at_frames[0];
+    assert_eq!(0x00, frame.stream_id);
+    assert_eq!(0x1e, frame.error);
+    assert_eq!(0x20, frame.final_offset);
+    assert_eq!(0x10, frame.reliable_offset);
+}
+
+#[test]
+fn parse_invalid_reset_stream_at_frame() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // type = RESET_STREAM_AT
+        0x24,
+        // stream ID
+        0x00,
+        // application error code
+        0x1e,
+        // final size
+        0x20,
+        // reliable size
+        0x30,
+    ];
+    let mut framer = QuicFramer::new();
+    framer.set_process_reset_stream_at(true);
+    let mut visitor = TestQuicVisitor::default();
+    assert!(!process_frames(&mut framer, &mut visitor, &packet, 13));
+    assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, framer.error());
+    assert_eq!(0, visitor.reset_stream_at_frames.len());
+}
+
+#[test]
+fn datagram_frame() {
+    let packet_ietf = packet_with(vec![
+        // datagram frame type.
+        frag("", &[0x31]),
+        // datagram length
+        frag("Unable to read datagram length", &[0x07]),
+        // datagram data
+        frag("Unable to read datagram data", b"message"),
+        // datagram frame no length.
+        frag("", &[0x30]),
+        // datagram data
+        frag("", b"message2"),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(2, visitor.datagram_frames.len());
+    assert_eq!(7, visitor.datagram_frames[0].len());
+    assert_eq!(8, visitor.datagram_frames[1].len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_DATAGRAM_DATA,
+    );
+}
+
+#[test]
+fn crypto_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_CRYPTO frame)
+        frag("", &[0x06]),
+        // offset
+        frag(
+            "",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+        // data length
+        frag("Invalid data length.", &[VAR_INT62_ONE_BYTE + 12]),
+        // data
+        frag("Unable to read frame data.", b"hello world!"),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(1, visitor.crypto_frames.len());
+    let (frame, data) = &visitor.crypto_frames[0];
+    assert_eq!(EncryptionLevel::ENCRYPTION_FORWARD_SECURE, frame.level);
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(b"hello world!", data.as_slice());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_FRAME_DATA,
+    );
+}
+
+/// A visitor that stops after the STREAM frame leaves the ACK behind it unread, with no error.
+#[test]
+fn stop_packet_processing() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_STREAM frame with fin, length, and offset bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_TWO_BYTES, 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+
+        // frame type (ack frame)
+        0x0d,
+        // largest observed packet number
+        VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x78,
+        // Delta time
+        VAR_INT62_ONE_BYTE,
+        // Ack Block count
+        VAR_INT62_ONE_BYTE + 0x01,
+        // First block size (one packet)
+        VAR_INT62_ONE_BYTE,
+
+        // Next gap size & ack. Missing all preceding packets
+        VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
+        VAR_INT62_ONE_BYTE,
+    ];
+    let mut framer = QuicFramer::new();
+    let mut visitor = TestQuicVisitor {
+        stop_on_stream_frame: true,
+        ..TestQuicVisitor::default()
+    };
+    assert!(process_frames(&mut framer, &mut visitor, &packet_ietf, 13));
+    assert_eq!(1, visitor.stream_frames.len());
+    assert_eq!(0, visitor.ack_frames.len());
+    assert_eq!(0, visitor.error_count);
+}
+
+#[test]
+fn ietf_blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_DATA_BLOCKED)
+        frag("", &[0x14]),
+        // blocked offset
+        frag(
+            "Can not read blocked offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3a,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(STREAM_OFFSET, visitor.blocked_frames[0].offset);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_BLOCKED_DATA,
+    );
+}
+
+#[test]
+fn ietf_stream_blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAM_DATA_BLOCKED)
+        frag("", &[0x15]),
+        // blocked offset
+        frag(
+            "Unable to read IETF_STREAM_DATA_BLOCKED frame stream id/count.",
+            &[VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04],
+        ),
+        frag(
+            "Can not read stream blocked offset.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3a,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(STREAM_ID, visitor.blocked_frames[0].stream_id);
+    assert_eq!(STREAM_OFFSET, visitor.blocked_frames[0].offset);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_STREAM_BLOCKED_DATA,
+    );
+}
+
+/// The MAX_STREAMS frame `fragments` hold, after `header_fragments`, read and checked against `stream_count`
+/// and `unidirectional`, and its boundaries.
+fn check_max_streams(
+    fragments: &[Fragment],
+    header_fragments: usize,
+    stream_count: u32,
+    unidirectional: bool,
+) {
+    let (framer, visitor, ok) = process_fragments_after(fragments, header_fragments);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(stream_count, visitor.max_streams_frames[0].stream_count);
+    assert_eq!(unidirectional, visitor.max_streams_frames[0].unidirectional);
+    check_framing_boundaries(
+        fragments,
+        header_fragments,
+        QuicErrorCode::QUIC_MAX_STREAMS_DATA,
+    );
+}
+
+#[test]
+fn bidi_max_streams_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_MAX_STREAMS_BIDIRECTIONAL)
+        frag("", &[0x12]),
+        // max. streams
+        frag(
+            "Unable to read IETF_MAX_STREAMS_BIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, false);
+}
+
+#[test]
+fn unidi_max_streams_frame() {
+    let packet_ietf = client_packet_with(vec![
+        // frame type (IETF_MAX_STREAMS_UNIDIRECTIONAL)
+        frag("", &[0x13]),
+        // max. streams
+        frag(
+            "Unable to read IETF_MAX_STREAMS_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_max_streams(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+}
+
+#[test]
+fn server_unidi_max_streams_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_MAX_STREAMS_UNIDIRECTIONAL)
+        frag("", &[0x13]),
+        // max. streams
+        frag(
+            "Unable to read IETF_MAX_STREAMS_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, true);
+}
+
+#[test]
+fn client_unidi_max_streams_frame() {
+    let packet_ietf = client_packet_with(vec![
+        // frame type (IETF_MAX_STREAMS_UNIDIRECTIONAL)
+        frag("", &[0x13]),
+        // max. streams
+        frag(
+            "Unable to read IETF_MAX_STREAMS_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_max_streams(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+}
+
+/// A stream count whose stream IDs would pass the 32 bits the implementation keeps is read as it is; the
+/// four combinations of direction and initiator.
+fn check_max_streams_too_big(packet_ietf: &[u8], header_len: usize, unidirectional: bool) {
+    let (framer, visitor, ok) = process_packet(packet_ietf, header_len);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0x40000000, visitor.max_streams_frames[0].stream_count);
+    assert_eq!(unidirectional, visitor.max_streams_frames[0].unidirectional);
+}
+
+#[test]
+fn bidi_max_streams_frame_too_big() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_MAX_STREAMS_BIDIRECTIONAL)
+        0x12,
+
+        // max. streams. Max stream ID allowed is 0xffffffff
+        // This encodes a count of 0x40000000, leading to stream
+        // IDs in the range 0x1 00000000 to 0x1 00000003.
+        VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+    ];
+    check_max_streams_too_big(&packet_ietf, 13, false);
+}
+
+#[test]
+fn client_bidi_max_streams_frame_too_big() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // Test runs in client mode, no connection id
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_MAX_STREAMS_BIDIRECTIONAL)
+        0x12,
+
+        // max. streams. Max stream ID allowed is 0xffffffff
+        // This encodes a count of 0x40000000, leading to stream
+        // IDs in the range 0x1 00000000 to 0x1 00000003.
+        VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+    ];
+    check_max_streams_too_big(&packet_ietf, 5, false);
+}
+
+#[test]
+fn server_unidi_max_streams_frame_too_big() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_MAX_STREAMS_UNIDIRECTIONAL)
+        0x13,
+
+        // max. streams. Max stream ID allowed is 0xffffffff
+        // This encodes a count of 0x40000000, leading to stream
+        // IDs in the range 0x1 00000000 to 0x1 00000003.
+        VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+    ];
+    check_max_streams_too_big(&packet_ietf, 13, true);
+}
+
+#[test]
+fn client_unidi_max_streams_frame_too_big() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // Test runs in client mode, no connection id
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_MAX_STREAMS_UNDIRECTIONAL)
+        0x13,
+
+        // max. streams. Max stream ID allowed is 0xffffffff
+        // This encodes a count of 0x40000000, leading to stream
+        // IDs in the range 0x1 00000000 to 0x1 00000003.
+        VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+    ];
+    check_max_streams_too_big(&packet_ietf, 5, true);
+}
+
+#[test]
+fn max_streams_frame_zero_count() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_MAX_STREAMS_BIDIRECTIONAL)
+        0x12,
+        // max. streams == 0.
+        VAR_INT62_ONE_BYTE,
+    ];
+    let (_, _, ok) = process_packet(&packet_ietf, 13);
+    assert!(ok);
+}
+
+#[test]
+fn server_bidi_streams_blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_MAX_STREAMS_UNIDIRECTIONAL frame)
+        frag("", &[0x13]),
+        // stream count
+        frag(
+            "Unable to read IETF_MAX_STREAMS_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE],
+        ),
+    ]);
+    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 0, true);
+}
+
+/// The STREAMS_BLOCKED frame `fragments` hold, after `header_fragments`, read and checked against
+/// `stream_count` and `unidirectional`, and its boundaries.
+fn check_streams_blocked(
+    fragments: &[Fragment],
+    header_fragments: usize,
+    stream_count: u32,
+    unidirectional: bool,
+) {
+    let (framer, visitor, ok) = process_fragments_after(fragments, header_fragments);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(stream_count, visitor.streams_blocked_frames[0].stream_count);
+    assert_eq!(
+        unidirectional,
+        visitor.streams_blocked_frames[0].unidirectional
+    );
+    check_framing_boundaries(
+        fragments,
+        header_fragments,
+        QuicErrorCode::QUIC_STREAMS_BLOCKED_DATA,
+    );
+}
+
+#[test]
+fn bidi_streams_blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAMS_BLOCKED_BIDIRECTIONAL frame)
+        frag("", &[0x16]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAMS_BLOCKED_BIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, false);
+}
+
+#[test]
+fn unidi_streams_blocked_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame)
+        frag("", &[0x17]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, true);
+}
+
+#[test]
+fn client_unidi_streams_blocked_frame() {
+    let packet_ietf = client_packet_with(vec![
+        // frame type (IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame)
+        frag("", &[0x17]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE + 0x03],
+        ),
+    ]);
+    check_streams_blocked(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+}
+
+/// A STREAMS_BLOCKED count past the implementation's limit is refused; direction and initiator do not matter.
+#[test]
+fn streams_blocked_frame_too_big() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // Test runs in client mode, no connection id
+        // packet number
+        0x12, 0x34, 0x9A, 0xBC,
+        // frame type (IETF_STREAMS_BLOCKED_BIDIRECTIONAL)
+        0x16,
+
+        // max. streams. Max stream ID allowed is 0xffffffff
+        // This encodes a count of 0x40000000, leading to stream
+        // IDs in the range 0x1 00000000 to 0x1 00000003.
+        VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x01,
+    ];
+    let (framer, _, ok) = process_packet(&packet_ietf, 5);
+    assert!(!ok);
+    assert_eq!(QuicErrorCode::QUIC_STREAMS_BLOCKED_DATA, framer.error());
+    assert_eq!(
+        "STREAMS_BLOCKED stream count exceeds implementation limit.",
+        framer.detailed_error()
+    );
+}
+
+#[test]
+fn streams_blocked_frame_zero_count() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame)
+        frag("", &[0x17]),
+        // stream id
+        frag(
+            "Unable to read IETF_STREAMS_BLOCKED_UNIDIRECTIONAL frame stream id/count.",
+            &[VAR_INT62_ONE_BYTE],
+        ),
+    ]);
+    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 0, true);
+}
+
+#[test]
+fn new_connection_id_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_NEW_CONNECTION_ID frame)
+        frag("", &[0x18]),
+        // error code
+        frag(
+            "Unable to read new connection ID frame sequence number.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read new connection ID frame retire_prior_to.",
+            &[VAR_INT62_ONE_BYTE + 0x09],
+        ),
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0x08],
+        ),
+        // connection ID length
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11],
+        ),
+        frag(
+            "Can not read new connection ID frame reset token.",
+            &[
+                0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d,
+                0x5e, 0x5f,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.new_connection_id_frames[0];
+    assert_eq!(framer_test_connection_id_plus_one(), frame.connection_id);
+    assert_eq!(0x11, frame.sequence_number);
+    assert_eq!(0x09, frame.retire_prior_to);
+    assert_eq!(TEST_STATELESS_RESET_TOKEN, frame.stateless_reset_token);
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
+    );
+}
+
+#[test]
+fn new_connection_id_frame_variable_length() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_NEW_CONNECTION_ID frame)
+        frag("", &[0x18]),
+        // error code
+        frag(
+            "Unable to read new connection ID frame sequence number.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read new connection ID frame retire_prior_to.",
+            &[VAR_INT62_ONE_BYTE + 0x0a],
+        ),
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0x09],
+        ),
+        // connection ID length
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x42],
+        ),
+        frag(
+            "Can not read new connection ID frame reset token.",
+            &[
+                0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d,
+                0x5e, 0x5f,
+            ],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    let frame = &visitor.new_connection_id_frames[0];
+    assert_eq!(framer_test_connection_id_nine_bytes(), frame.connection_id);
+    assert_eq!(0x11, frame.sequence_number);
+    assert_eq!(0x0a, frame.retire_prior_to);
+    assert_eq!(TEST_STATELESS_RESET_TOKEN, frame.stateless_reset_token);
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
+    );
+}
+
+/// A NEW_CONNECTION_ID frame whose connection ID is longer than the version allows is refused.
+#[test]
+fn invalid_long_new_connection_id_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_NEW_CONNECTION_ID frame)
+        frag("", &[0x18]),
+        // error code
+        frag(
+            "Unable to read new connection ID frame sequence number.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read new connection ID frame retire_prior_to.",
+            &[VAR_INT62_ONE_BYTE + 0x0b],
+        ),
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0x40],
+        ),
+        // connection ID length
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[
+                0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0xF0, 0xD2, 0xB4, 0x96, 0x78, 0x5A,
+                0x3C, 0x1E, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0xF0, 0xD2, 0xB4, 0x96,
+                0x78, 0x5A, 0x3C, 0x1E, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0xF0, 0xD2,
+                0xB4, 0x96, 0x78, 0x5A, 0x3C, 0x1E, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+                0xF0, 0xD2, 0xB4, 0x96, 0x78, 0x5A, 0x3C, 0x1E,
+            ],
+        ),
+        frag(
+            "Can not read new connection ID frame reset token.",
+            &[
+                0xb5, 0x69, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ],
+        ),
+    ]);
+    let (framer, _, ok) = process_fragments(&packet_ietf);
+    assert!(!ok);
+    assert_eq!(
+        QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
+        framer.error()
+    );
+    assert_eq!(
+        "Invalid new connection ID length for version.",
+        framer.detailed_error()
+    );
+}
+
+/// A NEW_CONNECTION_ID frame whose retire_prior_to is above its sequence number is refused.
+#[test]
+fn invalid_retire_prior_to_new_connection_id_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_NEW_CONNECTION_ID frame)
+        frag("", &[0x18]),
+        // sequence number
+        frag(
+            "Unable to read new connection ID frame sequence number.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read new connection ID frame retire_prior_to.",
+            &[VAR_INT62_ONE_BYTE + 0x1b],
+        ),
+        frag(
+            "Unable to read new connection ID frame connection id length.",
+            &[0x08],
+        ),
+        // connection ID length
+        frag(
+            "Unable to read new connection ID frame connection id.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11],
+        ),
+        frag(
+            "Can not read new connection ID frame reset token.",
+            &[
+                0xb5, 0x69, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ],
+        ),
+    ]);
+    let (framer, _, ok) = process_fragments(&packet_ietf);
+    assert!(!ok);
+    assert_eq!(
+        QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
+        framer.error()
+    );
+    assert_eq!(
+        "Retire_prior_to > sequence_number.",
+        framer.detailed_error()
+    );
+}
+
+/// With quic_reject_empty_cid_in_ncid at its external value, an empty connection ID is refused.
+#[test]
+fn invalid_empty_new_connection_id_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_NEW_CONNECTION_ID frame)
+        frag("", &[0x18]),
+        // error code
+        frag(
+            "Unable to read new connection ID frame sequence number.",
+            &[VAR_INT62_ONE_BYTE + 0x11],
+        ),
+        frag(
+            "Unable to read new connection ID frame retire_prior_to.",
+            &[VAR_INT62_ONE_BYTE + 0x0a],
+        ),
+        frag("Connection ID with zero length", &[0x00]),
+        // connection ID length
+        frag(
+            "Can not read new connection ID frame reset token.",
+            &[
+                0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d,
+                0x5e, 0x5f,
+            ],
+        ),
+    ]);
+    let (framer, _, ok) = process_fragments(&packet_ietf);
+    assert!(!ok);
+    assert_eq!(
+        QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
+        framer.error()
+    );
+    assert_eq!(
+        "Connection IDs in NEW_CONNECTION_ID cannot be empty.",
+        framer.detailed_error()
+    );
+}
+
+#[test]
+fn new_token_frame() {
+    let packet = packet_with(vec![
+        // frame type (IETF_NEW_TOKEN frame)
+        frag("", &[0x07]),
+        // Length
+        frag(
+            "Unable to read new token length.",
+            &[VAR_INT62_ONE_BYTE + 0x08],
+        ),
+        frag(
+            "Unable to read new token data.",
+            &[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
+        ),
+    ]);
+    let expected_token_value = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
+    let (framer, visitor, ok) = process_fragments(&packet);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    assert_eq!(
+        expected_token_value.as_slice(),
+        visitor.new_token_frames[0].token.as_slice()
+    );
+    check_framing_boundaries(
+        &packet,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_NEW_TOKEN,
+    );
+}
+
+#[test]
+fn ietf_stop_sending_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_STOP_SENDING frame)
+        frag("", &[0x05]),
+        // stream id
+        frag(
+            "Unable to read IETF_STOP_SENDING frame stream id/count.",
+            &[VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04],
+        ),
+        frag(
+            "Unable to read stop sending application error code.",
+            &[VAR_INT62_FOUR_BYTES, 0x00, 0x76, 0x54],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    let frame = &visitor.stop_sending_frames[0];
+    assert_eq!(STREAM_ID, frame.stream_id);
+    assert_eq!(
+        QuicRstStreamErrorCode::QUIC_STREAM_UNKNOWN_APPLICATION_ERROR_CODE,
+        frame.error_code
+    );
+    assert_eq!(0x7654, frame.ietf_error_code);
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_STOP_SENDING_FRAME_DATA,
+    );
+}
+
+#[test]
+fn ietf_path_challenge_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_PATH_CHALLENGE)
+        frag("", &[0x1a]),
+        // data
+        frag(
+            "Can not read path challenge data.",
+            &[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        visitor.path_challenge_frames[0].data_buffer
+    );
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_PATH_CHALLENGE_DATA,
+    );
+}
+
+#[test]
+fn ietf_path_response_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_PATH_RESPONSE)
+        frag("", &[0x1b]),
+        // data
+        frag(
+            "Can not read path response data.",
+            &[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, 6, 7],
+        visitor.path_response_frames[0].data_buffer
+    );
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_PATH_RESPONSE_DATA,
+    );
+}
+
+/// `fragments` fail with `error` and `detailed_error`.
+fn check_frame_type_error(fragments: &[Fragment], error: QuicErrorCode, detailed_error: &str) {
+    let (framer, _, ok) = process_fragments(fragments);
+    assert!(!ok);
+    assert_eq!(error, framer.error());
+    assert_eq!(detailed_error, framer.detailed_error());
+}
+
+/// An unknown frame type is illegal, whatever its encoding's length.
+#[test]
+fn ietf_frame_type_encoding_error_unknown_1_byte() {
+    let packet = packet_with(vec![
+        // frame type (unknown value, single-byte encoding)
+        frag("", &[0x38]),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::QUIC_INVALID_FRAME_DATA,
+        "Illegal frame type.",
+    );
+}
+
+#[test]
+fn ietf_frame_type_encoding_error_unknown_2_bytes() {
+    let packet = packet_with(vec![
+        // frame type (unknown value, two-byte encoding)
+        frag("", &[VAR_INT62_TWO_BYTES + 0x01, 0x38]),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::QUIC_INVALID_FRAME_DATA,
+        "Illegal frame type.",
+    );
+}
+
+#[test]
+fn ietf_frame_type_encoding_error_unknown_4_bytes() {
+    let packet = packet_with(vec![
+        // frame type (unknown value, four-byte encoding)
+        frag("", &[VAR_INT62_FOUR_BYTES + 0x01, 0x00, 0x00, 0x38]),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::QUIC_INVALID_FRAME_DATA,
+        "Illegal frame type.",
+    );
+}
+
+#[test]
+fn ietf_frame_type_encoding_error_unknown_8_bytes() {
+    let packet = packet_with(vec![
+        // frame type (unknown value, eight-byte encoding)
+        frag(
+            "",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x01,
+                0x00,
+                0x00,
+                0x01,
+                0x02,
+                0x34,
+                0x56,
+                0x38,
+            ],
+        ),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::QUIC_INVALID_FRAME_DATA,
+        "Illegal frame type.",
+    );
+}
+
+/// A known frame type in more bytes than it needs is a protocol violation.
+#[test]
+fn ietf_frame_type_encoding_error_known_2_bytes() {
+    let packet = packet_with(vec![
+        // frame type (Blocked, two-byte encoding)
+        frag("", &[VAR_INT62_TWO_BYTES, 0x08]),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+        "Frame type not minimally encoded.",
+    );
+}
+
+#[test]
+fn ietf_frame_type_encoding_error_known_4_bytes() {
+    let packet = packet_with(vec![
+        // frame type (Blocked, four-byte encoding)
+        frag("", &[VAR_INT62_FOUR_BYTES, 0x00, 0x00, 0x08]),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+        "Frame type not minimally encoded.",
+    );
+}
+
+#[test]
+fn ietf_frame_type_encoding_error_known_8_bytes() {
+    let packet = packet_with(vec![
+        // frame type (Blocked, eight-byte encoding)
+        frag(
+            "",
+            &[
+                VAR_INT62_EIGHT_BYTES,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x08,
+            ],
+        ),
+    ]);
+    check_frame_type_error(
+        &packet,
+        QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+        "Frame type not minimally encoded.",
+    );
+}
+
+/// Each known frame type of quiche's list, 0x00 to 0x18 and the two DATAGRAM types, in two bytes.
+#[test]
+fn ietf_frame_type_encoding_error_known_2_bytes_all_types() {
+    for frame_type in (0x00..=0x18).chain([0x20, 0x21]) {
+        // frame type (two-byte encoding)
+        let packet = packet_with(vec![frag("", &[VAR_INT62_TWO_BYTES, frame_type])]);
+        check_frame_type_error(
+            &packet,
+            QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+            "Frame type not minimally encoded.",
+        );
+    }
+}
+
+#[test]
+fn retire_connection_id_frame() {
+    let packet_ietf = packet_with(vec![
+        // frame type (IETF_RETIRE_CONNECTION_ID frame)
+        frag("", &[0x19]),
+        // Sequence number
+        frag(
+            "Unable to read retire connection ID frame sequence number.",
+            &[VAR_INT62_TWO_BYTES + 0x11, 0x22],
+        ),
+    ]);
+    let (framer, visitor, ok) = process_fragments(&packet_ietf);
+    assert!(ok);
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
+    assert_eq!(0, visitor.stream_frames.len());
+    assert_eq!(
+        0x1122,
+        visitor.retire_connection_id_frames[0].sequence_number
+    );
+    assert_eq!(0, visitor.ack_frames.len());
+    check_framing_boundaries(
+        &packet_ietf,
+        SHORT_HEADER_FRAGMENTS,
+        QuicErrorCode::QUIC_INVALID_RETIRE_CONNECTION_ID_DATA,
+    );
+}
+
+#[test]
+fn ack_frame_with_invalid_largest_observed() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_ACK frame)
+        0x02,
+        // Largest acked
+        VAR_INT62_ONE_BYTE,
+        // Zero delta time.
+        VAR_INT62_ONE_BYTE,
+        // Ack block count 0
+        VAR_INT62_ONE_BYTE,
+        // First ack block length
+        VAR_INT62_ONE_BYTE,
+    ];
+    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    assert!(!ok);
+    assert_eq!("Largest acked is 0.", framer.detailed_error());
+}
+
+#[test]
+fn first_ack_block_just_under_flow() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_ACK frame)
+        0x02,
+        // Largest acked
+        VAR_INT62_ONE_BYTE + 0x02,
+        // Zero delta time.
+        VAR_INT62_ONE_BYTE,
+        // Ack block count 0
+        VAR_INT62_ONE_BYTE,
+        // First ack block length
+        VAR_INT62_ONE_BYTE + 0x02,
+    ];
+    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    assert!(!ok);
+    assert_eq!(
+        "Underflow with first ack block length 3 largest acked is 2.",
+        framer.detailed_error()
+    );
+}
+
+#[test]
+fn third_ack_block_just_underflow() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_ACK frame)
+        0x02,
+        // Largest acked
+        VAR_INT62_ONE_BYTE + 0x0A,
+        // Zero delta time.
+        VAR_INT62_ONE_BYTE,
+        // Ack block count 2
+        VAR_INT62_ONE_BYTE + 0x02,
+        // First ack block length
+        VAR_INT62_ONE_BYTE + 0x01,
+        // gap to next block length
+        VAR_INT62_ONE_BYTE,
+        // ack block length
+        VAR_INT62_ONE_BYTE,
+        // gap to next block length
+        VAR_INT62_ONE_BYTE,
+        // ack block length
+        VAR_INT62_ONE_BYTE + 0x05,
+    ];
+    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    assert!(!ok);
+    assert_eq!(
+        "Underflow with ack block length 6 latest ack block end is 5.",
+        framer.detailed_error()
+    );
+}
+
+#[test]
+fn test_extended_error_code_parser() {
+    let missing = QuicErrorCode::QUIC_IETF_GQUIC_ERROR_MISSING;
+    let mut frame = QuicConnectionCloseFrame::default();
+    for (details, code, rest) in [
+        (
+            "this has no error code info in it",
+            missing,
+            "this has no error code info in it",
+        ),
+        (
+            "1234this does not have the colon in it",
+            missing,
+            "1234this does not have the colon in it",
+        ),
+        (
+            "1a234:this has a colon, but a malformed error number",
+            missing,
+            "1a234:this has a colon, but a malformed error number",
+        ),
+        ("1234:this is good", QuicErrorCode(1234), "this is good"),
+        (
+            "1234 :this is not good, space between last digit and colon",
+            missing,
+            "1234 :this is not good, space between last digit and colon",
+        ),
+        // All numbers and no colon is not good.
+        ("123456789", missing, "123456789"),
+        // A corner case.
+        ("1234:", QuicErrorCode(1234), ""),
+        // Another corner case.
+        ("1234:5678", QuicErrorCode(1234), "5678"),
+        ("12345 6789:", missing, "12345 6789:"),
+        (
+            ":no numbers, is not good",
+            missing,
+            ":no numbers, is not good",
+        ),
+        (
+            "qwer:also no numbers, is not good",
+            missing,
+            "qwer:also no numbers, is not good",
+        ),
+        (
+            " 1234:this is not good, space before first digit",
+            missing,
+            " 1234:this is not good, space before first digit",
+        ),
+        ("1234:", QuicErrorCode(1234), ""),
+        ("12345678901:", missing, "12345678901:"),
+    ] {
+        frame.error_details = details.as_bytes().to_vec();
+        maybe_extract_quic_error_code(&mut frame);
+        assert_eq!(code, frame.quic_error_code, "{details}");
+        assert_eq!(rest.as_bytes(), frame.error_details.as_slice(), "{details}");
+    }
+}
+
+/// An ACK delay past what the peer's exponent can scale reads as infinite.
+#[test]
+fn overly_large_ack_delay() {
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_ACK frame)
+        0x02,
+        // largest acked
+        VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x78,
+        // ack delay time.
+        VAR_INT62_EIGHT_BYTES + 0x31, 0x00, 0x00, 0x00, 0xF3, 0xA0, 0x81, 0xE0,
+        // Nr. of additional ack blocks
+        VAR_INT62_ONE_BYTE,
+        // first ack block length.
+        VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
+    ];
+    let (_, visitor, _) = process_packet(&packet_ietf, 13);
+    assert_eq!(1, visitor.ack_frames.len());
+    assert_eq!(
+        QuicTimeDelta::infinite(),
+        visitor.ack_frames[0].ack_delay_time
+    );
+}
+
+/// An ACK frame in a 0-RTT packet is refused (RFC 9000 §12.4 Frames and Frame Types).
+#[test]
+fn error_when_unexpected_frame_type_encountered() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        // QUIC_VERSION_BYTES for RFCv1, the version under test
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x08,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x00,
+        // unexpected ietf ack frame type in 0-RTT packet
+        0x02,
+    ];
+    let mut framer = QuicFramer::new();
+    let mut visitor = TestQuicVisitor::default();
+    let mut reader = QuicDataReader::new(&packet[28..]);
+    assert!(!framer.process_ietf_frame_data(
+        &mut visitor,
+        &mut reader,
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+    ));
+    assert_eq!(QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION, framer.error());
+    assert_eq!(
+        "IETF frame type IETF_ACK is unexpected at encryption level ENCRYPTION_ZERO_RTT",
+        framer.detailed_error()
+    );
+}
+
+/// An ACK frame's ECN counts reach the visitor when the frame carries them, and their absence when not.
+#[test]
+fn report_ecn_counts_if_present() {
+    for ecn_marks in [false, true] {
+        let padding_frame = QuicPaddingFrame::new(TAG_SIZE);
+        let mut ack_frame = init_ack_frame(5);
+        ack_frame.ecn_counters = ecn_marks.then(|| QuicEcnCounts::new(100, 10000, 1000000));
+        let ecn_counters = ack_frame.ecn_counters;
+        let frames = [
+            QuicFrame::Padding(padding_frame),
+            QuicFrame::Ack(Box::new(ack_frame)),
+        ];
+        let mut framer = QuicFramer::new();
+        let raw_ack_frames =
+            build_frames(&mut framer, &frames, 13, None).expect("the frames are written");
+
+        let mut visitor = TestQuicVisitor::default();
+        assert!(process_frames(
+            &mut framer,
+            &mut visitor,
+            &raw_ack_frames,
+            0
+        ));
+        assert_eq!(1, visitor.padding_frames.len());
+        assert_eq!(1, visitor.ack_frames.len());
+        assert_eq!(1, visitor.ack_frames[0].packets.num_intervals());
+        assert_eq!(ecn_counters, visitor.ack_frames[0].ecn_counters);
+    }
 }
