@@ -24,6 +24,24 @@ pub fn constant_time_lt_w(a: CryptoWord, b: CryptoWord) -> CryptoWord {
     constant_time_msb_w(a ^ ((a ^ b) | (a.wrapping_sub(b) ^ a)))
 }
 
+/// constant_time_lt_8: constant_time_lt_w as an 8-bit mask.
+#[inline(always)]
+pub fn constant_time_lt_8(a: CryptoWord, b: CryptoWord) -> u8 {
+    constant_time_lt_w(a, b) as u8
+}
+
+/// constant_time_ge_w: whether `a >= b`.
+#[inline(always)]
+pub fn constant_time_ge_w(a: CryptoWord, b: CryptoWord) -> CryptoWord {
+    !constant_time_lt_w(a, b)
+}
+
+/// constant_time_ge_8: constant_time_ge_w as an 8-bit mask.
+#[inline(always)]
+pub fn constant_time_ge_8(a: CryptoWord, b: CryptoWord) -> u8 {
+    constant_time_ge_w(a, b) as u8
+}
+
 /// constant_time_is_zero_w: whether `a` is zero.
 #[inline(always)]
 pub fn constant_time_is_zero_w(a: CryptoWord) -> CryptoWord {
@@ -34,6 +52,18 @@ pub fn constant_time_is_zero_w(a: CryptoWord) -> CryptoWord {
 #[inline(always)]
 pub fn constant_time_eq_w(a: CryptoWord, b: CryptoWord) -> CryptoWord {
     constant_time_is_zero_w(a ^ b)
+}
+
+/// constant_time_eq_8: constant_time_eq_w as an 8-bit mask.
+#[inline(always)]
+pub fn constant_time_eq_8(a: CryptoWord, b: CryptoWord) -> u8 {
+    constant_time_eq_w(a, b) as u8
+}
+
+/// constant_time_eq_int: constant_time_eq_w over ints.
+#[inline(always)]
+pub fn constant_time_eq_int(a: i32, b: i32) -> CryptoWord {
+    constant_time_eq_w(a as CryptoWord, b as CryptoWord)
 }
 
 /// constant_time_eq_int_8: whether `a == b`, as an 8-bit mask.
@@ -97,6 +127,15 @@ mod tests {
         assert_eq!(constant_time_is_zero_w(1 << (CryptoWord::BITS - 1)), 0);
         assert_eq!(constant_time_eq_w(t, t), t);
         assert_eq!(constant_time_eq_w(t, t - 1), 0);
+        assert_eq!((constant_time_ge_w(1, 1), constant_time_ge_w(0, 1)), (t, 0));
+        assert_eq!(
+            (constant_time_lt_8(0, t), constant_time_ge_8(0, t)),
+            (0xff, 0)
+        );
+        assert_eq!(
+            (constant_time_eq_8(3, 3), constant_time_eq_int(-1, 1)),
+            (0xff, 0)
+        );
         assert_eq!(constant_time_select_w(t, 5, 7), 5);
         assert_eq!(constant_time_select_int(0, -1, 1), 1);
         assert_eq!(constant_time_select_int(t, -1, 1), -1);

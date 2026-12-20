@@ -11,37 +11,14 @@ use crate::crypto::fipsmodule::hmac::HmacCtx;
 use crate::crypto::fipsmodule::sha::sha1::{
     SHA_CBLOCK, SHA_DIGEST_LENGTH, ShaCtx, sha1_output_state,
 };
+use crate::crypto::internal::{
+    constant_time_eq_8, constant_time_eq_int, constant_time_eq_w, constant_time_ge_8,
+    constant_time_ge_w, constant_time_lt_8, value_barrier_w,
+};
 use crate::crypto::mem::crypto_memcmp;
 
 /// AES's block length.
 const AES_BLOCK_SIZE: usize = 16;
-
-/// crypto/internal.h's constant-time primitives over machine words: each returns all ones for true and zero
-/// for false, without a branch on its operands.
-fn msb(a: usize) -> usize {
-    0usize.wrapping_sub(a >> (usize::BITS - 1))
-}
-
-fn ct_lt(a: usize, b: usize) -> usize {
-    msb(a ^ ((a ^ b) | (a.wrapping_sub(b) ^ a)))
-}
-
-fn ct_ge(a: usize, b: usize) -> usize {
-    !ct_lt(a, b)
-}
-
-fn ct_is_zero(a: usize) -> usize {
-    msb(!a & a.wrapping_sub(1))
-}
-
-fn ct_eq(a: usize, b: usize) -> usize {
-    ct_is_zero(a ^ b)
-}
-
-/// value_barrier_w: hides `a` from the optimizer, so a mask is not turned back into a branch.
-fn barrier(a: usize) -> usize {
-    std::hint::black_box(a)
-}
 
 /// EVP_tls_cbc_remove_padding: for `input`, a record's last bytes whose final byte is the padding length,
 /// whether the padding is well formed (all ones or zero) and the length without it. Every one of the last 256
@@ -52,13 +29,13 @@ fn remove_padding(input: &[u8], mac_size: usize) -> Option<(usize, usize)> {
         return None;
     }
     let padding_length = usize::from(input[input.len() - 1]);
-    let mut good = ct_ge(input.len(), overhead + padding_length);
+    let mut good = constant_time_ge_w(input.len(), overhead + padding_length);
     for i in 0..input.len().min(256) {
-        let mask = ct_ge(padding_length, i);
-        let b = usize::from(input[barrier(input.len() - 1 - i)]);
+        let mask = usize::from(constant_time_ge_8(padding_length, i));
+        let b = usize::from(input[value_barrier_w(input.len() - 1 - i)]);
         good &= !(mask & (padding_length ^ b));
     }
-    let good = ct_eq(0xff, good & 0xff);
+    let good = constant_time_eq_w(0xff, good & 0xff);
     // A bad padding is taken as no padding, so the MAC's position does not reveal which check failed.
     let padding_length = good & (padding_length + 1);
     Some((good, input.len() - padding_length))
@@ -81,9 +58,9 @@ fn copy_mac(md_size: usize, input: &[u8], in_len: usize) -> [u8; SHA_DIGEST_LENG
         if j >= md_size {
             j -= md_size;
         }
-        let is_mac_start = ct_eq(i, mac_start);
+        let is_mac_start = constant_time_eq_w(i, mac_start);
         mac_started |= is_mac_start as u8;
-        let mac_ended = ct_ge(i, mac_end) as u8;
+        let mac_ended = constant_time_ge_8(i, mac_end);
         rotated[j] |= byte & mac_started & !mac_ended;
         rotate_offset |= j & is_mac_start;
         j += 1;
@@ -160,8 +137,8 @@ fn evp_sha1_final_with_secret_suffix(
         // Zero any bytes beyond `len` and add the 0x80 byte.
         for (j, b) in block.iter_mut().enumerate().skip(block_start) {
             let idx = input_idx + j - block_start;
-            let is_in_bounds = ct_lt(idx, barrier(len)) as u8;
-            let is_padding_byte = ct_eq(idx, barrier(len)) as u8;
+            let is_in_bounds = constant_time_lt_8(idx, value_barrier_w(len));
+            let is_padding_byte = constant_time_eq_8(idx, value_barrier_w(len));
             *b &= is_in_bounds;
             *b |= 0x80 & is_padding_byte;
         }
@@ -169,7 +146,7 @@ fn evp_sha1_final_with_secret_suffix(
         input_idx += SHA_CBLOCK - block_start;
 
         // Fill in the length if this is the last block.
-        let is_last_block = barrier(ct_eq(i, last_block));
+        let is_last_block = value_barrier_w(constant_time_eq_w(i, last_block));
         for (j, &l) in length_bytes.iter().enumerate() {
             block[SHA_CBLOCK - 4 + j] |= (is_last_block as u8) & l;
         }
@@ -352,8 +329,8 @@ impl TlsCbcSha1 {
             return Err(BadDecrypt);
         };
         let record_mac = copy_mac(SHA_DIGEST_LENGTH, trailer, trailer_minus_padding);
-        let good = ct_eq(crypto_memcmp(&record_mac, &mac) as usize, 0) & padding_ok;
-        if barrier(good) == 0 {
+        let good = constant_time_eq_int(crypto_memcmp(&record_mac, &mac), 0) & padding_ok;
+        if value_barrier_w(good) == 0 {
             return Err(BadDecrypt);
         }
         buf.truncate(data_len);
@@ -421,23 +398,6 @@ mod tests {
                 cases += 1;
             }
             assert_eq!(cases, 424, "{file}: every case read");
-        }
-    }
-
-    #[test]
-    fn constant_time_primitives() {
-        for (a, b) in [
-            (0, 0),
-            (1, 0),
-            (0, 1),
-            (usize::MAX, 0),
-            (5, usize::MAX),
-            (300, 300),
-        ] {
-            assert_eq!(ct_lt(a, b) != 0, a < b, "{a} < {b}");
-            assert_eq!(ct_ge(a, b) != 0, a >= b);
-            assert_eq!(ct_eq(a, b) != 0, a == b);
-            assert!(ct_lt(a, b) == 0 || ct_lt(a, b) == usize::MAX);
         }
     }
 
