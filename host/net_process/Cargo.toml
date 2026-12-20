@@ -22,6 +22,10 @@ apiclient-sandbox.workspace = true
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
 
+# MessagePumpEpoll's epoll(7) and eventfd(2) calls.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 # The pool's TLS rows: a CertBuilder chain and the TLS 1.2 test server over a loopback socket.
 apiclient-net-stack = { workspace = true, features = ["test-util"] }

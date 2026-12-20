@@ -3,7 +3,8 @@
 //! a cleartext send on the process's own stack (url_request_http_job.rs over transport_client_socket_pool.rs), a TLS
 //! send on curl's multi handle (stack.rs), which parses its server's bytes in C. Each new connection is a socket the
 //! zone connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
-//! thread, waking its wait; the stack's thread waits in curl's poll on curl's sockets and the pool's together.
+//! thread, waking its wait; the stack's thread runs a MessagePumpEpoll (message_pump_epoll.rs), whose waits take
+//! the pool's connections' watches and curl's descriptors and timer together.
 //!
 //!   apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -16,6 +17,13 @@ mod boringssl;
 mod broker;
 mod chrome_wire;
 mod curl;
+#[cfg(target_os = "linux")]
+mod message_pump_epoll;
+#[cfg(not(target_os = "linux"))]
+compile_error!(
+    "the network process's loop runs on MessagePumpEpoll, Chrome's Linux pump; this OS needs Chrome's own \
+     (MessagePumpKqueue on macOS, MessagePumpForIO on Windows) ported beside it"
+);
 mod request_check;
 mod stack;
 mod tcp_client_socket;
@@ -89,18 +97,20 @@ fn main() {
     }
     let (to_broker, connected) = mpsc::channel::<broker::Connected>();
     let mut stack = stack::Stack::new(&curl, ca, broker::Broker::new(chan.clone(), connected));
-    let waker = stack.waker();
+    // The pump's epoll set and wake event are made before the seal, so the sealed process only waits on them.
+    let pump = message_pump_epoll::MessagePumpEpoll::new();
+    let scheduler = pump.work_scheduler();
     let (to_stack, messages) = mpsc::channel::<Option<ToProcess>>();
     std::thread::scope(|s| {
         // The reader is made, and has started, before the seal, which puts the role's policy on every thread.
         let (started, running) = mpsc::channel::<()>();
-        s.spawn(|| read_channel(&chan, &to_stack, to_broker, &waker, started));
+        s.spawn(|| read_channel(&chan, &to_stack, to_broker, &scheduler, started));
         running.recv().expect("the channel's reader started");
         let sealed = locked.seal();
         if control {
             sealed.attempt_exec_for_test();
         }
-        serve(&chan, &mut stack, &messages);
+        serve(&chan, &mut stack, &messages, &pump);
     });
 }
 
@@ -140,7 +150,7 @@ fn read_channel(
     chan: &Channel,
     to_stack: &mpsc::Sender<Option<ToProcess>>,
     to_broker: mpsc::Sender<broker::Connected>,
-    waker: &stack::Waker,
+    waker: &message_pump_epoll::WorkScheduler,
     started: mpsc::Sender<()>,
 ) {
     started
@@ -165,44 +175,83 @@ fn read_channel(
                 .send((id, socket))
                 .expect("the stack's thread takes connections until the channel ends");
             // The pool waits for its connections in the loop's wait.
-            waker.wake();
+            waker.schedule_work();
             continue;
         }
         to_stack
             .send(Some(message))
             .expect("the stack's thread takes messages until the channel ends");
-        waker.wake();
+        waker.schedule_work();
     }
     to_stack
         .send(None)
         .expect("the stack's thread takes the channel's end");
-    waker.wake();
+    waker.schedule_work();
 }
 
-/// The stack's loop: every message the reader handed over started, every send run as far as its sockets allow,
-/// every ended one answered, until the zone closed the channel.
+/// The stack's loop: the pump runs `Serve` until the zone closed the channel.
 fn serve(
     chan: &Arc<Channel>,
     stack: &mut stack::Stack,
     messages: &mpsc::Receiver<Option<ToProcess>>,
+    pump: &Rc<message_pump_epoll::MessagePumpEpoll>,
 ) {
-    let answer = |a: FromProcess| {
-        let mut w = &**chan;
-        w.write_all(&a.encode())
-            .and_then(|()| w.flush())
-            .expect("the zone's channel is writable");
-    };
     let pool = transport_client_socket_pool::Pool::new(
+        pump.clone(),
         Rc::new(ssl_client_context(&InstanceParams::default())),
         Box::new(connection_inputs),
     );
-    // The cleartext sends in flight, each with whether its Written was stated.
-    let mut jobs: BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)> = BTreeMap::new();
-    // The sends whose body is still arriving, each with its body's bytes so far.
-    let mut bodies = protocol::UploadBodies::<stack::Send>::default();
-    loop {
+    pump.run(&Serve {
+        chan,
+        stack: RefCell::new(stack),
+        messages,
+        pump,
+        pool,
+        jobs: RefCell::default(),
+        bodies: RefCell::default(),
+        curl_watches: RefCell::default(),
+        curl_watcher: Rc::new(CurlWatcher),
+    });
+}
+
+/// The pump's delegate: each DoWork starts every message the reader handed over, runs every send as far as its
+/// sockets allow, and answers every ended one.
+struct Serve<'a> {
+    chan: &'a Arc<Channel>,
+    stack: RefCell<&'a mut stack::Stack>,
+    messages: &'a mpsc::Receiver<Option<ToProcess>>,
+    pump: &'a Rc<message_pump_epoll::MessagePumpEpoll>,
+    pool: Rc<transport_client_socket_pool::Pool>,
+    /// The cleartext sends in flight, each with whether its Written was stated.
+    jobs: RefCell<BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>>,
+    /// The sends whose body is still arriving, each with its body's bytes so far.
+    bodies: RefCell<protocol::UploadBodies<stack::Send>>,
+    /// One-shot watches of curl's descriptors for the next wait, made anew each DoWork.
+    curl_watches: RefCell<Vec<message_pump_epoll::FdWatchController>>,
+    curl_watcher: Rc<CurlWatcher>,
+}
+
+/// A curl descriptor's readiness ends the wait; the DoWork after it runs curl_multi_perform.
+struct CurlWatcher;
+
+impl message_pump_epoll::FdWatcher for CurlWatcher {
+    fn on_file_can_read_without_blocking(&self, _fd: std::os::fd::RawFd) {}
+    fn on_file_can_write_without_blocking(&self, _fd: std::os::fd::RawFd) {}
+}
+
+impl Serve<'_> {
+    fn answer(&self, a: FromProcess) {
+        let mut w = &**self.chan;
+        w.write_all(&a.encode())
+            .and_then(|()| w.flush())
+            .expect("the zone's channel is writable");
+    }
+
+    /// Starts every message the reader handed over; false once the zone closed the channel.
+    fn start_messages(&self) -> bool {
+        let mut stack = self.stack.borrow_mut();
         loop {
-            let (id, send) = match messages.try_recv() {
+            let (id, send) = match self.messages.try_recv() {
                 Ok(Some(ToProcess::Send {
                     id,
                     partition,
@@ -222,13 +271,14 @@ fn serve(
                     match body_length {
                         None => (id, send),
                         Some(length) => {
-                            bodies.expect(id, length, send);
+                            self.bodies.borrow_mut().expect(id, length, send);
                             continue;
                         }
                     }
                 }
                 Ok(Some(ToProcess::UploadChunk { id, bytes, last })) => {
-                    let Some((mut send, body)) = bodies.chunk(id, bytes, last) else {
+                    let Some((mut send, body)) = self.bodies.borrow_mut().chunk(id, bytes, last)
+                    else {
                         continue;
                     };
                     send.request.body = Some(body);
@@ -237,73 +287,103 @@ fn serve(
                 Ok(Some(ToProcess::Connected { .. })) => {
                     unreachable!("the reader hands Connected answers to the broker")
                 }
-                Ok(None) => return,
-                Err(mpsc::TryRecvError::Empty) => break,
+                Ok(None) => return false,
+                Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     panic!("the channel's reader ended without handing over the channel's end")
                 }
             };
             if !send.request.url.starts_with("http:") {
                 if let Err(error) = stack.start(id, &send) {
-                    answer(FromProcess::Error { id, error });
+                    self.answer(FromProcess::Error { id, error });
                 }
                 continue;
             }
             if let Some(why) = request_check::refusal(&send.request) {
-                answer(FromProcess::Error {
+                self.answer(FromProcess::Error {
                     id,
                     error: SendError::Refused(why),
                 });
                 continue;
             }
             let job = url_request_http_job::UrlRequestHttpJob::start(
-                &pool,
+                &self.pool,
                 id,
                 &send.partition,
                 send.privacy_mode,
                 &send.request,
                 send.proxy.as_deref(),
             );
-            jobs.insert(id, (job, false));
+            self.jobs.borrow_mut().insert(id, (job, false));
+        }
+    }
+}
+
+impl message_pump_epoll::Delegate for Serve<'_> {
+    fn do_work(&self) -> message_pump_epoll::NextWorkInfo {
+        use message_pump_epoll::{
+            DelayedRunTime, NextWorkInfo, WATCH_READ, WATCH_READ_WRITE, WATCH_WRITE,
+        };
+        if !self.start_messages() {
+            self.pump.quit();
+            return NextWorkInfo {
+                delayed_run_time: DelayedRunTime::Max,
+                recent_now: std::time::Instant::now(),
+            };
         }
         // The pool's connections: the zone's answer, then what the pool can serve, then the next Connect.
-        let broker = stack.broker();
-        while let Some((id, socket)) = broker.take() {
-            pool.on_connected(id, socket);
-        }
-        while pool.run() {}
-        if !broker.is_asked()
-            && let Some(send) = pool.next_connect()
         {
-            broker.ask(send);
+            let stack = self.stack.borrow();
+            let broker = stack.broker();
+            while let Some((id, socket)) = broker.take() {
+                self.pool.on_connected(id, socket);
+            }
+            while self.pool.run() {}
+            if !broker.is_asked()
+                && let Some(send) = self.pool.next_connect()
+            {
+                broker.ask(send);
+            }
         }
-        answer_jobs(&pool, &mut jobs, &answer);
-        for e in stack.perform() {
-            answer(match e {
+        answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
+        let events = self.stack.borrow_mut().perform();
+        for e in events {
+            self.answer(match e {
                 stack::Event::Written(id) => FromProcess::Written { id },
                 stack::Event::Answered(id, Ok(reply)) => FromProcess::Reply { id, reply },
                 stack::Event::Answered(id, Err(error)) => FromProcess::Error { id, error },
             });
         }
-        let interests = pool.interests();
-        let fds: Vec<_> = interests
-            .iter()
-            .filter_map(|(t, r, w)| Some((t.raw()?, *r, *w)))
-            .collect();
-        let ready = stack.wait(&fds);
-        let mut ready = ready.into_iter();
-        for (transport, _, _) in &interests {
-            if transport.raw().is_none() {
-                continue;
-            }
-            let (readable, writable) = ready.next().expect("one readiness per descriptor");
-            if readable || writable {
-                pool.on_ready(transport, readable, writable);
-            }
+        // curl's descriptors and timer for the next wait.
+        let stack = self.stack.borrow();
+        let mut watches = self.curl_watches.borrow_mut();
+        watches.clear();
+        for (fd, read, write) in stack.wait_fds() {
+            let mode = match (read, write) {
+                (true, true) => WATCH_READ_WRITE,
+                (true, false) => WATCH_READ,
+                (false, true) => WATCH_WRITE,
+                (false, false) => continue,
+            };
+            let controller = message_pump_epoll::FdWatchController::new();
+            let watcher: std::rc::Weak<dyn message_pump_epoll::FdWatcher> =
+                Rc::downgrade(&self.curl_watcher) as _;
+            self.pump
+                .watch_file_descriptor(fd, false, mode, &controller, watcher);
+            watches.push(controller);
         }
-        while pool.run() {}
-        answer_jobs(&pool, &mut jobs, &answer);
+        let recent_now = std::time::Instant::now();
+        NextWorkInfo {
+            delayed_run_time: match stack.timeout() {
+                None => DelayedRunTime::Max,
+                Some(t) if t.is_zero() => DelayedRunTime::Immediate,
+                Some(t) => DelayedRunTime::At(recent_now + t),
+            },
+            recent_now,
+        }
     }
+
+    fn do_idle_work(&self) {}
 }
 
 /// The profile's SSLClientContext: Chrome's TLS settings, and CertVerifyProcBuiltin over the Chrome Root Store with

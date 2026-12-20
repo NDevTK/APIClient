@@ -44,8 +44,8 @@ pub struct Msg {
     pub data: MsgData,
 }
 
-/// multi.h `struct curl_waitfd`: a descriptor curl_multi_poll waits on beside its own, the events asked
-/// (CURL_WAIT_POLLIN, CURL_WAIT_POLLOUT) and those that happened.
+/// multi.h `struct curl_waitfd`: a descriptor curl_multi_waitfds states curl waits on, and the events it asks
+/// (CURL_WAIT_POLLIN, CURL_WAIT_POLLOUT).
 #[repr(C)]
 pub struct WaitFd {
     pub fd: Socket,
@@ -102,14 +102,13 @@ unsafe extern "C" {
     pub fn curl_multi_add_handle(m: *mut Multi, h: *mut Curl) -> c_int;
     pub fn curl_multi_remove_handle(m: *mut Multi, h: *mut Curl) -> c_int;
     pub fn curl_multi_perform(m: *mut Multi, running: *mut c_int) -> c_int;
-    pub fn curl_multi_poll(
+    pub fn curl_multi_waitfds(
         m: *mut Multi,
-        extra: *mut WaitFd,
-        extra_n: c_uint,
-        timeout_ms: c_int,
-        n: *mut c_int,
+        ufds: *mut WaitFd,
+        size: c_uint,
+        fd_count: *mut c_uint,
     ) -> c_int;
-    pub fn curl_multi_wakeup(m: *mut Multi) -> c_int;
+    pub fn curl_multi_timeout(m: *mut Multi, timeout_ms: *mut c_long) -> c_int;
     pub fn curl_multi_info_read(m: *mut Multi, left: *mut c_int) -> *mut Msg;
     pub fn curl_multi_cleanup(m: *mut Multi) -> c_int;
     pub fn curl_share_init() -> *mut Share;

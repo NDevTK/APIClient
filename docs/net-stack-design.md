@@ -417,11 +417,12 @@ Each step is its own commits, each with its readings.
        SetHTTP11Required of a session, and the next answer of any send on that session carries the queue; the
        zone applies it to the sending world's HttpServerProperties: ZoneFetch's copy for the observed world, a
        `fork` per forced world.
-     - The loop. One thread reads the channel as now; the stack's thread waits on the handed sockets' readiness,
-       a waker and the task runner's next due time through a readiness call the sandbox crate gives (poll(2) on
-       Linux and macOS, WSAPoll on Windows), since the sealed policy allows no new thread. The runner's clock is
-       the process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network
-       behaviour no flow replays.
+     - The loop. One thread reads the channel as now; the stack's thread runs the pump Chrome runs on the OS
+       (base's MessagePumpEpoll on Linux, net_process/src/message_pump_epoll.rs; MessagePumpKqueue on macOS and
+       MessagePumpForIO on Windows are unbuilt), whose waits take the handed sockets' watches, the wake event and
+       the task runner's next due time, since the sealed policy allows no new thread. The runner's clock is the
+       process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network behaviour
+       no flow replays.
    - Order, each a diff of its own: net/filter (brotli, then gzip with zlib, then zstd); the proxy sockets; the
      loop with cleartext HTTP/1.1, deleting curl's cleartext path; TLS over HTTP/1.1 and HTTP/2 with the session
      protocol, deleting curl, its build, pins and license rows; the zone's HttpServerProperties per world.

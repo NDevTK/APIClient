@@ -56,7 +56,9 @@ fn common() -> Filter {
 /// (recvmsg), and the stack's calls on those sockets, getpeername among them for a connection's peer
 /// (TCPClientSocket's GetPeerAddress). socket(2) is answered EPERM, which the stack's resolver
 /// reads as a lookup that failed (c-ares asks a socket for the HTTPS record curl looks up before a TLS
-/// connection), and connect(2) is not allowed: the process makes no connection of its own.
+/// connection), and connect(2) is not allowed: the process makes no connection of its own. The loop's
+/// MessagePumpEpoll waits with epoll_wait and registers with epoll_ctl; its epoll set and eventfd are made before
+/// the seal. poll(2) stays for libcurl's own readiness checks until curl leaves the process.
 fn network_filter() -> Filter {
     let mut f = common();
     for nr in [
@@ -67,6 +69,8 @@ fn network_filter() -> Filter {
         libc::SYS_lseek,
         libc::SYS_poll,
         libc::SYS_eventfd2,
+        libc::SYS_epoll_ctl,
+        libc::SYS_epoll_wait,
         libc::SYS_recvmsg,
         libc::SYS_getsockname,
         libc::SYS_getpeername,

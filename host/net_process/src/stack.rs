@@ -12,7 +12,7 @@
 //! Its absence shows as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_short, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::ptr::{self, NonNull};
 
 use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
@@ -794,26 +794,6 @@ pub struct Stack {
     transfers: HashMap<usize, Transfer>,
 }
 
-/// Wakes the stack's wait from another thread (curl_multi_wakeup, which libcurl makes safe to call so).
-pub struct Waker(NonNull<curl::Multi>);
-
-// SAFETY: the waker only calls curl_multi_wakeup, which libcurl documents as callable from any thread, on a
-// multi handle that outlives it (main.rs ends the reader thread that holds it before the stack is dropped).
-unsafe impl std::marker::Send for Waker {}
-// SAFETY: as for Send; curl_multi_wakeup takes the handle by pointer and writes only its wakeup descriptor.
-unsafe impl Sync for Waker {}
-
-impl Waker {
-    pub fn wake(&self) {
-        // SAFETY: the multi handle is live for the waker's life (see the Send impl).
-        let rc = unsafe { curl::curl_multi_wakeup(self.0.as_ptr()) };
-        assert!(
-            rc == curl::code(curl::CURLM_OK),
-            "libcurl could not wake its wait: {rc}"
-        );
-    }
-}
-
 impl Stack {
     /// A stack whose connections verify servers against the CA bundle `ca_bundle`, each one asked of the zone
     /// through `broker`.
@@ -842,10 +822,6 @@ impl Stack {
             partitions: HashMap::new(),
             transfers: HashMap::new(),
         }
-    }
-
-    pub fn waker(&self) -> Waker {
-        Waker(self.multi)
     }
 
     /// The broker every connection is asked through, curl's and the process's own pool's.
@@ -916,54 +892,58 @@ impl Stack {
         done
     }
 
-    /// Waits until a transfer's socket is ready, one of curl's timers is due, one of `extra` (a descriptor, and
-    /// whether to wait for it readable and writable) is ready, or a `Waker` wakes it. Answers each of `extra`
-    /// as (readable, writable).
-    pub fn wait(&self, extra: &[(curl::Socket, bool, bool)]) -> Vec<(bool, bool)> {
-        let mut fds: Vec<curl::WaitFd> = extra
-            .iter()
-            .map(|&(fd, r, w)| {
-                let mut events = 0;
-                if r {
-                    events |= curl::CURL_WAIT_POLLIN;
-                }
-                if w {
-                    events |= curl::CURL_WAIT_POLLOUT;
-                }
-                curl::WaitFd {
-                    fd,
-                    events: c_short::try_from(events).expect("curl's wait flags fit a short"),
-                    revents: 0,
-                }
-            })
-            .collect();
-        let count =
-            std::ffi::c_uint::try_from(fds.len()).expect("the descriptors fit an unsigned int");
-        let mut n: c_int = 0;
-        // SAFETY: the multi handle is live, `fds` holds `count` initialized entries curl writes revents into
-        // during the call, and `n` is writable.
+    /// The descriptors curl_multi_perform is to be called on once ready (curl_multi_waitfds), each with
+    /// whether curl waits for it readable and writable.
+    pub fn wait_fds(&self) -> Vec<(curl::Socket, bool, bool)> {
+        let mut count: c_uint = 0;
+        // SAFETY: the multi handle is live; a zero-sized request writes only the count.
         let rc = unsafe {
-            curl::curl_multi_poll(
-                self.multi.as_ptr(),
-                fds.as_mut_ptr(),
-                count,
-                c_int::MAX,
-                &mut n,
-            )
+            curl::curl_multi_waitfds(self.multi.as_ptr(), std::ptr::null_mut(), 0, &mut count)
         };
         assert!(
             rc == curl::code(curl::CURLM_OK),
-            "libcurl-impersonate's wait failed: {rc}"
+            "libcurl-impersonate could not count its descriptors: {rc}"
+        );
+        let mut fds: Vec<curl::WaitFd> = (0..count)
+            .map(|_| curl::WaitFd {
+                fd: curl::SOCKET_BAD,
+                events: 0,
+                revents: 0,
+            })
+            .collect();
+        let mut written: c_uint = 0;
+        // SAFETY: the multi handle is live and `fds` holds `count` writable entries.
+        let rc = unsafe {
+            curl::curl_multi_waitfds(self.multi.as_ptr(), fds.as_mut_ptr(), count, &mut written)
+        };
+        assert!(
+            rc == curl::code(curl::CURLM_OK) && written == count,
+            "libcurl-impersonate's descriptors changed between two calls: {rc}, {written} of {count}"
         );
         fds.iter()
             .map(|f| {
-                let revents = i64::from(f.revents);
+                let events = i64::from(f.events);
                 (
-                    revents & curl::CURL_WAIT_POLLIN != 0,
-                    revents & curl::CURL_WAIT_POLLOUT != 0,
+                    f.fd,
+                    events & curl::CURL_WAIT_POLLIN != 0,
+                    events & curl::CURL_WAIT_POLLOUT != 0,
                 )
             })
             .collect()
+    }
+
+    /// When curl_multi_perform is next due for curl's own timers (curl_multi_timeout): None when no timer runs.
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        let mut ms: c_long = -1;
+        // SAFETY: the multi handle is live and `ms` is writable.
+        let rc = unsafe { curl::curl_multi_timeout(self.multi.as_ptr(), &mut ms) };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl-impersonate could not state its timeout: {rc}"
+        );
+        (ms >= 0).then(|| {
+            std::time::Duration::from_millis(u64::try_from(ms).expect("a non-negative timeout"))
+        })
     }
 }
 

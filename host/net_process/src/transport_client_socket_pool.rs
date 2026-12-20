@@ -5,8 +5,8 @@
 //! key, and its proxy chain. A new connection is the zone's: the pool asks it a Connect for the send, one at a
 //! time (broker.rs), and runs the connect job's handshakes over it, a SOCKS5 proxy's and an https group's TLS.
 //!
-//! The pool also keeps the connections a stream or a handshake waits on, so the loop can forward their
-//! readiness (tcp_client_socket.rs), through the TLS layer where there is one.
+//! The pool keeps the connections a stream or a handshake waits on: each one's pump watcher (tcp_client_socket.rs)
+//! reports its readiness here, and it reaches its user, through the TLS layer where there is one.
 //!
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
@@ -42,6 +42,7 @@ use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamS
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
+use crate::message_pump_epoll::MessagePumpEpoll;
 use crate::tcp_client_socket::{TcpClientSocket, Transport};
 
 pub type Socket = Box<dyn StreamSocket>;
@@ -253,6 +254,8 @@ pub struct Pool {
     /// Why the zone made no connection for a send, for its answer.
     refusals: RefCell<HashMap<u64, String>>,
     clock_start: Instant,
+    /// The loop's pump, which each connection's watchers register on.
+    pump: Rc<MessagePumpEpoll>,
     ssl_client_context: Rc<SslClientContext>,
     /// What each TLS connection reads from its environment.
     connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
@@ -304,8 +307,10 @@ impl HttpStreamFactory for SendStreamFactory {
 }
 
 impl Pool {
-    /// A pool whose TLS connections share `ssl_client_context`, each reading `connection_inputs`.
+    /// A pool whose connections are watched on `pump` and whose TLS connections share `ssl_client_context`, each
+    /// reading `connection_inputs`.
     pub fn new(
+        pump: Rc<MessagePumpEpoll>,
         ssl_client_context: Rc<SslClientContext>,
         connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
     ) -> Rc<Self> {
@@ -318,6 +323,7 @@ impl Pool {
             outcomes: RefCell::default(),
             refusals: RefCell::default(),
             clock_start: Instant::now(),
+            pump,
             ssl_client_context,
             connection_inputs,
         })
@@ -384,8 +390,14 @@ impl Pool {
             "the zone answered a connection for send {send} where send {} asked one",
             request.send
         );
+        let pool = self.this.clone();
+        let on_ready = Box::new(move |t: &Rc<Transport>, write, read| {
+            if let Some(pool) = pool.upgrade() {
+                pool.on_ready(t, write, read);
+            }
+        });
         let transport = match socket {
-            Ok(stream) => Transport::new(stream),
+            Ok(stream) => Transport::new(stream, &self.pump, on_ready),
             Err(why) => {
                 self.refusals.borrow_mut().insert(send, why);
                 Err(ERR_CONNECTION_FAILED)
@@ -451,8 +463,9 @@ impl Pool {
     ///
     /// Named residual. Not covered: SSLConnectJob's 30-second handshake timeout (kSSLHandshakeTimeout), its
     /// CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob), and an h2 connection's SpdySession. Next diff:
-    /// the poll(2) wrapper whose timers the timeout runs on. Absence shows as a TLS handshake that stalls where
-    /// Chrome's fails with ERR_TIMED_OUT; the tunnel and h2 panic, unreachable while the zone sends TLS to curl.
+    /// the timeout as a delayed task on a task runner the loop's pump runs. Absence shows as a TLS handshake that
+    /// stalls where Chrome's fails with ERR_TIMED_OUT; the tunnel and h2 panic, unreachable while the zone sends
+    /// TLS to curl.
     fn on_nested_connected(&self, request: Rc<Request>, nested: Socket, transport: Rc<Transport>) {
         let scheme = request.group.destination.0.as_str();
         if scheme != "https" {
@@ -742,36 +755,41 @@ impl Pool {
         ran
     }
 
-    /// The connections the loop waits on, with what each waits for: (transport, readable, writable).
-    pub fn interests(&self) -> Vec<(Rc<Transport>, bool, bool)> {
-        self.live
-            .borrow()
-            .iter()
-            .filter_map(|l| {
-                let (r, w) = l.connection.transport.interest();
-                (r || w).then(|| (l.connection.transport.clone(), r, w))
-            })
-            .collect()
-    }
-
-    /// The loop saw `transport` readable or writable: the operation that waited on it continues, through the
-    /// connection's TLS layer where it has one.
-    pub fn on_ready(&self, transport: &Rc<Transport>, readable: bool, writable: bool) {
-        let (connection, owner) = {
+    /// `transport`'s watcher saw a kept write end with `write` or a waiting read become possible (`read`): the
+    /// operation that waited continues, through the connection's TLS layer where it has one. An idle TLS
+    /// connection's layer still takes its transport's readiness, for the peek it posted after its handshake.
+    fn on_ready(&self, transport: &Rc<Transport>, write: Option<NetError>, read: bool) {
+        let found = {
             let live = self.live.borrow();
-            let Some(l) = live.iter().find(|l| l.connection.is(transport)) else {
-                return;
-            };
-            (l.connection.clone(), l.owner.clone())
+            live.iter()
+                .find(|l| l.connection.is(transport))
+                .map(|l| (l.connection.clone(), l.owner.clone()))
         };
-        let write = if writable {
-            transport
-                .complete_pending_write()
-                .filter(|&rv| rv != ERR_IO_PENDING)
-        } else {
-            None
+        let Some((connection, owner)) = found else {
+            let idle = self
+                .groups
+                .borrow()
+                .values()
+                .flat_map(|g| &g.idle)
+                .find(|i| i.connection.is(transport))
+                .map(|i| i.connection.tls.clone())
+                .expect("a watched connection is live or idle");
+            if let Some(tls) = idle {
+                let mut completions = Completions::default();
+                if let Some(rv) = write {
+                    completions = tls.borrow_mut().on_transport_write_complete(rv);
+                }
+                if read {
+                    completions = tls.borrow_mut().on_transport_read_ready(OK);
+                }
+                assert_eq!(
+                    completions,
+                    Completions::default(),
+                    "an idle socket has no operation of its owner's"
+                );
+            }
+            return;
         };
-        let read = readable && transport.take_read_ready();
         if let Some(tls) = connection.tls.clone() {
             // The borrow ends before any completion runs, since the stream reads and writes through it.
             let mut completions = Completions::default();
@@ -873,6 +891,7 @@ mod tests {
 
     fn pool() -> Rc<Pool> {
         Pool::new(
+            MessagePumpEpoll::new(),
             Rc::new(crate::ssl_client_context(&Default::default())),
             Box::new(crate::connection_inputs),
         )
@@ -928,23 +947,15 @@ mod tests {
         server
             .write_all(&[21, 3, 3, 0, 2, 2, alert])
             .expect("the alert is written");
-        // The server's bytes have arrived once the descriptor polls readable.
-        for (transport, r, _) in pool.interests() {
-            assert!(r, "the handshake waits on the server");
-            wait_readable(&transport);
-            pool.on_ready(&transport, true, false);
-        }
+        dispatch(pool);
     }
 
-    /// Blocks until the transport has bytes, peeking through a blocking duplicate of its descriptor.
-    fn wait_readable(transport: &Rc<Transport>) {
-        let fd = transport.raw().expect("an open connection");
-        // SAFETY: the descriptor is the transport's, open for the duration of this call.
-        let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-        let dup = std::net::TcpStream::from(borrowed.try_clone_to_owned().expect("dup"));
-        dup.set_nonblocking(false).expect("blocking duplicate");
-        dup.peek(&mut [0]).expect("the server's bytes arrive");
-        dup.set_nonblocking(true).expect("restored");
+    /// One wait of the loop's pump: the server's bytes arrive, and each watcher they reach is told.
+    fn dispatch(pool: &Pool) {
+        assert!(
+            pool.pump.wait_for_epoll_events(None),
+            "a connection waits on the server"
+        );
     }
 
     fn take_failure(pool: &Pool) -> Option<NetError> {
@@ -973,7 +984,10 @@ mod tests {
             Some(ERR_SSL_VERSION_OR_CIPHER_MISMATCH)
         );
         assert_eq!(pool.next_connect(), None);
-        assert!(pool.interests().is_empty(), "no connection is left waiting");
+        assert!(
+            pool.live.borrow().is_empty(),
+            "no connection is left waiting"
+        );
     }
 
     /// One TLS record the client wrote: its header and fragment, read from the server's end.
@@ -988,17 +1002,9 @@ mod tests {
         record
     }
 
-    /// The loop's turn once the server wrote: each connection waiting to read gets its readiness, and the pool
-    /// serves what it then can.
+    /// The loop's turn once the server wrote: the pump's watchers are told, and the pool serves what it then can.
     fn forward_readable(pool: &Pool) {
-        let interests = pool.interests();
-        assert!(!interests.is_empty(), "a connection waits on the server");
-        for (transport, readable, _) in interests {
-            if readable {
-                wait_readable(&transport);
-                pool.on_ready(&transport, true, false);
-            }
-        }
+        dispatch(pool);
         while pool.run() {}
     }
 
@@ -1024,6 +1030,7 @@ mod tests {
             ..Default::default()
         };
         Pool::new(
+            MessagePumpEpoll::new(),
             Rc::new(crate::ssl_client_context(&params)),
             Box::new(crate::connection_inputs),
         )
