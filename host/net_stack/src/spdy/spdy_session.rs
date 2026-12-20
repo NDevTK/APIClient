@@ -11,7 +11,7 @@
 //! whose values feed only the Net.SpdySessionErrorDetails2 histogram; the NetLog, histograms and GetInfoAsValue;
 //! the NetworkQualityEstimator's ping latency; NetworkChangeNotifier's default-network observer, since
 //! IsDefaultNetworkActive is true on every platform but Android; traffic annotations; socket tags. What waits on
-//! the zone's state is the named residual at on_alt_svc.
+//! TransportSecurityState is the named residual at on_alt_svc.
 
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
@@ -24,6 +24,7 @@ use super::multiplexed_session::MultiplexedSession;
 use super::spdy_buffer::{ConsumeSource, SpdyBuffer};
 use super::spdy_buffer_producer::{SimpleBufferProducer, SpdyBufferProducer};
 use super::spdy_http_utils::convert_request_priority_to_spdy_priority;
+use super::spdy_session_key::SpdySessionKey;
 use super::spdy_stream::{ShouldRequeueStream, SpdyStream, SpdyStreamType};
 use super::spdy_write_queue::{SpdyWriteQueue, is_spdy_frame_type_write_capped};
 use crate::base::completion_once_callback::CompletionOnceCallback;
@@ -34,11 +35,14 @@ use crate::base::net_errors::*;
 use crate::base::request_priority::{
     MAXIMUM_PRIORITY, MINIMUM_PRIORITY, NUM_PRIORITIES, RequestPriority,
 };
+use crate::base::session_usage::SessionUsage;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::timer::OneShotTimer;
 use crate::base::weak_ptr::{WeakPtr, WeakPtrFactory};
 use crate::from_here;
+use crate::http::alternative_service::process_alternative_services;
+use crate::http::http_server_properties::HttpServerPropertiesWriter;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_alt_svc_wire_format::AlternativeServiceVector;
@@ -51,11 +55,14 @@ use crate::quiche::http2::core::spdy_protocol::{
     SpdyFramerDebugVisitorInterface, SpdyGoAwayIR, SpdyHeadersIR, SpdyPingId, SpdySerializedFrame,
     SpdySettingsIR, SpdySettingsId, SpdyStreamId, SpdyUnknownIR,
 };
+use crate::quiche::quic::core::quic_versions::ParsedQuicVersionVector;
 use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use crate::ssl::ssl_config::NextProto;
 use crate::ssl::ssl_info::SslInfo;
 use crate::url::gurl::Gurl;
+use crate::url::scheme_host_port::SchemeHostPort;
+use crate::url::url_constants::HTTPS_SCHEME;
 
 /// The largest DATA frame payload the session sends: a 16 KiB write less the frame header.
 pub const MAX_SPDY_FRAME_CHUNK_SIZE: i32 = (16 * 1024) - 9;
@@ -115,6 +122,12 @@ pub struct SpdySessionParams {
     pub greased_http2_frame: Option<GreasedHttp2Frame>,
     pub http2_end_stream_with_data_frame: bool,
     pub enable_priority_update: bool,
+    /// Where the session writes what it learns of servers: an ALTSVC frame's alternatives and HTTP_1_1_REQUIRED.
+    pub http_server_properties: Rc<dyn HttpServerPropertiesWriter>,
+    /// The QUIC versions an Alt-Svc entry's ALPN may name, and whether HTTP/2 and QUIC alternatives are enabled.
+    pub quic_supported_versions: ParsedQuicVersionVector,
+    pub is_http2_enabled: bool,
+    pub is_quic_enabled: bool,
 }
 
 /// IsSpdySettingAtDefaultInitialValue: whether sending `value` for `setting_id` would change nothing.
@@ -382,6 +395,11 @@ enum WriteState {
 
 pub struct SpdySession {
     weak_factory: WeakPtrFactory<SpdySession>,
+    spdy_session_key: SpdySessionKey,
+    http_server_properties: Rc<dyn HttpServerPropertiesWriter>,
+    quic_supported_versions: ParsedQuicVersionVector,
+    is_http2_enabled: bool,
+    is_quic_enabled: bool,
     task_runner: Rc<SingleThreadTaskRunner>,
     /// Set while the read or write loop runs; nothing may delete the session then.
     in_io_loop: Cell<bool>,
@@ -456,6 +474,7 @@ impl SpdySession {
     /// A session not yet initialized with a socket. `time_func` is TimeFunc; Chrome's default is
     /// base::TimeTicks::Now, the runner's clock.
     pub fn new(
+        spdy_session_key: SpdySessionKey,
         params: SpdySessionParams,
         task_runner: &Rc<SingleThreadTaskRunner>,
         time_func: Box<dyn Fn() -> TimeTicks>,
@@ -480,6 +499,11 @@ impl SpdySession {
         let last_read_time = time_func();
         Rc::new_cyclic(|weak| Self {
             weak_factory: WeakPtrFactory::new(weak.clone()),
+            spdy_session_key,
+            http_server_properties: params.http_server_properties,
+            quic_supported_versions: params.quic_supported_versions,
+            is_http2_enabled: params.is_http2_enabled,
+            is_quic_enabled: params.is_quic_enabled,
             task_runner: task_runner.clone(),
             in_io_loop: Cell::new(false),
             pool: RefCell::new(None),
@@ -1998,6 +2022,14 @@ impl SpdySession {
             return;
         }
         self.make_unavailable(err);
+        // The server requires HTTP/1.1 of later connections.
+        if err == ERR_HTTP_1_1_REQUIRED {
+            let host_port_pair = self.spdy_session_key.host_port_pair();
+            self.http_server_properties.set_http11_required(
+                &SchemeHostPort::new(HTTPS_SCHEME, host_port_pair.host(), host_port_pair.port()),
+                self.spdy_session_key.network_anonymization_key(),
+            );
+        }
         if force_send_go_away
             || (err != OK
                 && err != ERR_ABORTED
@@ -2146,6 +2178,64 @@ impl SpdySession {
         } else {
             self.close_active_stream_iterator(stream_id, ERR_HTTP2_PROTOCOL_ERROR);
         }
+    }
+
+    /// OnAltSvc: an ALTSVC frame (RFC 7838 §4). On stream 0 it names its origin, which must be https and one the
+    /// connection may serve; on another stream it names none and is for that stream's https origin. A proxy
+    /// session is authoritative for no tunnelled stream's origin, so only its stream 0 is read.
+    ///
+    /// Named residual. Not covered: CanPool, VerifyDomainAuthentication and HasAcceptableTransportSecurity
+    /// (TransportSecurityState, the certificate's status, client certificates), so a stream-0 frame with a valid
+    /// https origin is not read; ParseAlps' ACCEPT_CH entries; pooled aliases and CloseOneIdleConnection. Next
+    /// diff: CanPool with TransportSecurityState. Its absence shows as an origin's stream-0 ALTSVC frame never
+    /// moving its next request to HTTP/3, where Chrome's does.
+    fn on_alt_svc(
+        &self,
+        stream_id: SpdyStreamId,
+        origin: &[u8],
+        altsvc_vector: &AlternativeServiceVector,
+    ) {
+        if self.spdy_session_key.session_usage() == SessionUsage::Proxy && stream_id != 0 {
+            return;
+        }
+        if stream_id == 0 {
+            if origin.is_empty() {
+                return;
+            }
+            let gurl = Gurl::from_bytes(origin);
+            if !gurl.is_valid() || gurl.host().is_empty() || !gurl.scheme_is(HTTPS_SCHEME) {
+                return;
+            }
+            // The residual above: CanPool would decide here.
+            return;
+        }
+        if !origin.is_empty() {
+            return;
+        }
+        let Some(stream) = self.active_streams.borrow().get(&stream_id).cloned() else {
+            return;
+        };
+        let gurl = stream.url();
+        if !gurl.scheme_is(HTTPS_SCHEME) {
+            return;
+        }
+        let scheme_host_port = SchemeHostPort::from_url(gurl);
+        self.http_server_properties.set_alternative_services(
+            &scheme_host_port,
+            self.spdy_session_key.network_anonymization_key(),
+            &process_alternative_services(
+                altsvc_vector,
+                self.is_http2_enabled,
+                self.is_quic_enabled,
+                &self.quic_supported_versions,
+                self.task_runner.now(),
+            ),
+        );
+    }
+
+    /// The key the session is pooled by.
+    pub fn spdy_session_key(&self) -> &SpdySessionKey {
+        &self.spdy_session_key
     }
 
     fn on_go_away(
@@ -2690,17 +2780,13 @@ impl BufferedSpdyFramerVisitorInterface for SessionVisitor<'_> {
             .do_drain_session(ERR_HTTP2_PROTOCOL_ERROR, "PUSH_PROMISE received", false);
     }
 
-    /// Named residual. Not covered: ALTSVC frames and HTTP_1_1_REQUIRED's SetHTTP11Required, which write the
-    /// zone's HttpServerProperties; ParseAlps' ACCEPT_CH entries; CanPool, VerifyDomainAuthentication and
-    /// HasAcceptableTransportSecurity (TransportSecurityState); pooled aliases and CloseOneIdleConnection. Next
-    /// diff: the session's report of these to the zone, beside the zone's pool. Absence shows as an origin's
-    /// Alt-Svc frame never moving its next request to HTTP/3, where Chrome's does.
     fn on_alt_svc(
         &mut self,
-        _stream_id: SpdyStreamId,
-        _origin: &[u8],
-        _altsvc_vector: &AlternativeServiceVector,
+        stream_id: SpdyStreamId,
+        origin: &[u8],
+        altsvc_vector: &AlternativeServiceVector,
     ) {
+        self.0.on_alt_svc(stream_id, origin, altsvc_vector);
     }
 
     fn on_unknown_frame(&mut self, stream_id: SpdyStreamId, frame_type: u8) -> bool {

@@ -15,6 +15,7 @@ pub mod location;
 pub mod lru_cache;
 pub mod net_errors;
 pub mod network_anonymization_key;
+pub mod network_handle;
 pub mod privacy_mode;
 pub mod proxy_chain;
 pub mod proxy_server;

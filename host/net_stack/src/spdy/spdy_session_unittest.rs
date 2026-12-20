@@ -7,6 +7,7 @@
 use super::multiplexed_session::MultiplexedSession;
 use super::spdy_buffer::SpdyBuffer;
 use super::spdy_session::*;
+use super::spdy_session_key::SpdySessionKey;
 use super::spdy_session_test_util::SpdySessionTestTaskObserver;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamType};
 use super::spdy_test_util_common::*;
@@ -4982,13 +4983,345 @@ fn send_initial_settings_on_new_spdy_session_unknown_settings() {
     run_initial_settings_test(deps, &expected_settings);
 }
 
-// Not ported yet: the AltSvcFrameTest cases ProcessAltSvcFrame, IgnoreQuicAltSvcWithUnsupportedVersion,
-// DoNotProcessAltSvcFrameForOriginNotCoveredByCert, DoNotProcessAltSvcFrameWithEmptyOriginOnStreamZero,
-// DoNotProcessAltSvcFrameWithNonEmptyOriginOnNonZeroStream, ProcessAltSvcFrameOnActiveStream,
-// ProcessAltSvcFrameOnActiveStreamWithNetworkAnonymizationKey, DoNotProcessAltSvcFrameOnStreamWithInsecureOrigin,
-// DoNotProcessAltSvcFrameOnProxySession, ProcessAltSvcFrameOnProxySessionOnStreamZero,
-// DoNotProcessAltSvcFrameOnNonExistentStream and InvalidOrigin. They read the ALTSVC frame's entries in the zone's
-// HttpServerProperties, the named residual at on_alt_svc; no zone holds those properties yet.
+// AltSvcFrameTest. Not ported yet: ProcessAltSvcFrame, IgnoreQuicAltSvcWithUnsupportedVersion,
+// DoNotProcessAltSvcFrameForOriginNotCoveredByCert and ProcessAltSvcFrameOnProxySessionOnStreamZero, whose stream-0
+// frames CanPool admits, the named residual at SpdySession::on_alt_svc.
+
+/// AltSvcFrameTest's alternative_service_: QUIC's ALPN for the default version at alternative.example.org:443,
+/// for a day. QUIC is enabled so the frames these cases ignore would otherwise be read.
+fn alt_svc_frame_test_alternative_service()
+-> crate::quiche::http2::core::spdy_alt_svc_wire_format::AlternativeService {
+    use crate::quic::quic_context::default_supported_quic_versions;
+    use crate::quiche::quic::core::quic_versions::alpn_for_version;
+    crate::quiche::http2::core::spdy_alt_svc_wire_format::AlternativeService {
+        protocol_id: alpn_for_version(default_supported_quic_versions()[0]).into_bytes(),
+        host: b"alternative.example.org".to_vec(),
+        port: 443,
+        max_age_seconds: 86400,
+        version: Vec::new(),
+    }
+}
+
+fn alt_svc_frame_test_deps() -> SpdySessionDependencies {
+    SpdySessionDependencies {
+        enable_quic: true,
+        ..SpdySessionDependencies::default()
+    }
+}
+
+/// AddSocketData and CreateSpdySession: the frame, then EOF, with no writes; the loop then runs until idle.
+fn alt_svc_frame_session(
+    altsvc_ir: &crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR,
+) -> SessionEnv {
+    let mut spdy_util = SpdyTestUtil::new();
+    let altsvc_frame = spdy_util.serialize_frame(altsvc_ir);
+    let reads = [
+        create_mock_read(&altsvc_frame, 0),
+        MockRead::result(IoMode::Async, 0, 1),
+    ];
+    let env = SessionEnv::new(&reads, &[], &alt_svc_frame_test_deps());
+    env.run_until_idle();
+    env
+}
+
+/// The session's origin, https://www.example.org.
+fn session_origin() -> crate::url::scheme_host_port::SchemeHostPort {
+    let test_url = Gurl::new(DEFAULT_URL);
+    crate::url::scheme_host_port::SchemeHostPort::new(
+        "https",
+        test_url.host(),
+        u16::try_from(test_url.effective_int_port()).expect("a URL's port"),
+    )
+}
+
+fn no_alternative_services(
+    env: &SessionEnv,
+    origin: &crate::url::scheme_host_port::SchemeHostPort,
+    key: &crate::base::network_anonymization_key::NetworkAnonymizationKey,
+) -> bool {
+    env.http_server_properties()
+        .get_alternative_service_infos(origin, key)
+        .is_empty()
+}
+
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_with_empty_origin_on_stream_zero() {
+    let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(0);
+    altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
+    let env = alt_svc_frame_session(&altsvc_ir);
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+}
+
+/// A frame on a stream other than 0 that names an origin is ignored (RFC 7838 §4).
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_with_non_empty_origin_on_non_zero_stream() {
+    let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(1);
+    altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
+    altsvc_ir.set_origin("https://mail.example.org");
+    let env = alt_svc_frame_session(&altsvc_ir);
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+}
+
+/// A request for `request_origin` on stream 1, answered by an ALTSVC frame on its stream and a REFUSED_STREAM
+/// RST_STREAM, then EOF; the session runs until idle, or until it closes with `wait_for_close`.
+fn alt_svc_frame_on_stream(
+    request_origin: &str,
+    deps: &SpdySessionDependencies,
+    wait_for_close: bool,
+) -> SessionEnv {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(1);
+    altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
+    let altsvc_frame = spdy_util.serialize_frame(&altsvc_ir);
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_REFUSED_STREAM);
+    let reads = [
+        create_mock_read(&altsvc_frame, 1),
+        create_mock_read(&rst, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let req = spdy_util.construct_spdy_get_url(request_origin, 1, MEDIUM);
+    let writes = [create_mock_write(&req, 0)];
+    let env = SessionEnv::new(&reads, &writes, deps);
+    let session = env.session();
+
+    let spdy_stream1 = create_stream_synchronously(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &Gurl::new(request_origin),
+        MEDIUM,
+    );
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(request_origin),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    if wait_for_close {
+        // WaitForSessionClose.
+        env.run_until_condition(|| session.get().is_none());
+        assert!(env.all_write_data_consumed());
+        assert!(env.all_read_data_consumed());
+    } else {
+        env.run_until_idle();
+    }
+    env
+}
+
+/// The one alternative an ALTSVC frame names, as GetAlternativeServiceInfos reads it.
+fn expect_alternative_example_org(
+    env: &SessionEnv,
+    origin: &crate::url::scheme_host_port::SchemeHostPort,
+    key: &crate::base::network_anonymization_key::NetworkAnonymizationKey,
+) {
+    let altsvc_info_vector = env
+        .http_server_properties()
+        .get_alternative_service_infos(origin, key);
+    assert_eq!(1, altsvc_info_vector.len());
+    let alternative_service = altsvc_info_vector[0].alternative_service();
+    assert_eq!(
+        Some(crate::ssl::ssl_config::NextProto::Quic),
+        alternative_service.protocol
+    );
+    assert_eq!("alternative.example.org", alternative_service.host);
+    assert_eq!(443, alternative_service.port);
+}
+
+#[test]
+fn alt_svc_frame_process_alt_svc_frame_on_active_stream() {
+    let request_origin = "https://mail.example.org";
+    let env = alt_svc_frame_on_stream(request_origin, &alt_svc_frame_test_deps(), false);
+
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+    expect_alternative_example_org(
+        &env,
+        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &Default::default(),
+    );
+}
+
+#[test]
+fn alt_svc_frame_process_alt_svc_frame_on_active_stream_with_network_anonymization_key() {
+    use crate::base::network_anonymization_key::{
+        NetworkAnonymizationKey, ScopedPartitionConnectionsByNetworkIsolationKey,
+    };
+    // SpdySessionKeys hold NetworkAnonymizationKeys only while connections are partitioned by them, and the
+    // properties, made with the session, read the feature then.
+    let _feature = ScopedPartitionConnectionsByNetworkIsolationKey::new(true);
+    let network_anonymization_key1 = NetworkAnonymizationKey::create_same_site("https://foo.test");
+    let network_anonymization_key2 = NetworkAnonymizationKey::create_same_site("https://bar.test");
+    let key = SpdySessionKey::new(
+        crate::base::host_port_pair::HostPortPair::new("www.example.org", 443),
+        crate::base::privacy_mode::PrivacyMode::Disabled,
+        crate::base::proxy_chain::ProxyChain::direct(),
+        crate::base::session_usage::SessionUsage::Destination,
+        crate::socket::socket_tag::SocketTag,
+        &network_anonymization_key1,
+        crate::dns::public::secure_dns_policy::SecureDnsPolicy::Allow,
+        false,
+        crate::base::network_handle::INVALID_NETWORK_HANDLE,
+    );
+    let deps = SpdySessionDependencies {
+        key: Some(key),
+        ..alt_svc_frame_test_deps()
+    };
+    let request_origin = "https://mail.example.org";
+    let env = alt_svc_frame_on_stream(request_origin, &deps, false);
+    let request_server =
+        crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin));
+
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &NetworkAnonymizationKey::default()
+    ));
+    expect_alternative_example_org(&env, &request_server, &network_anonymization_key1);
+
+    // The alternative is the first key's alone.
+    assert!(no_alternative_services(
+        &env,
+        &request_server,
+        &network_anonymization_key2
+    ));
+    assert!(no_alternative_services(
+        &env,
+        &request_server,
+        &NetworkAnonymizationKey::default()
+    ));
+}
+
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_on_stream_with_insecure_origin() {
+    let request_origin = "http://mail.example.org";
+    let env = alt_svc_frame_on_stream(request_origin, &alt_svc_frame_test_deps(), true);
+
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+    assert!(no_alternative_services(
+        &env,
+        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &Default::default()
+    ));
+}
+
+/// A session carrying tunnels to other destinations is not authoritative for a tunnel stream's origin.
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_on_proxy_session() {
+    let key = SpdySessionKey::new(
+        crate::base::host_port_pair::HostPortPair::new("www.example.org", 443),
+        crate::base::privacy_mode::PrivacyMode::Disabled,
+        crate::base::proxy_chain::ProxyChain::direct(),
+        crate::base::session_usage::SessionUsage::Proxy,
+        crate::socket::socket_tag::SocketTag,
+        &Default::default(),
+        crate::dns::public::secure_dns_policy::SecureDnsPolicy::Allow,
+        true,
+        crate::base::network_handle::INVALID_NETWORK_HANDLE,
+    );
+    let deps = SpdySessionDependencies {
+        key: Some(key),
+        ..alt_svc_frame_test_deps()
+    };
+    let request_origin = "https://invalid.example.org";
+    let env = alt_svc_frame_on_stream(request_origin, &deps, true);
+
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+    assert!(no_alternative_services(
+        &env,
+        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &Default::default()
+    ));
+}
+
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_on_non_existent_stream() {
+    let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(1);
+    altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
+    let env = alt_svc_frame_session(&altsvc_ir);
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+}
+
+/// An origin that parses to an invalid https GURL (crbug.com/810404).
+#[test]
+fn alt_svc_frame_invalid_origin() {
+    let origin = "https:?";
+    let origin_gurl = Gurl::new(origin);
+    assert!(!origin_gurl.is_valid());
+    assert!(origin_gurl.host().is_empty());
+    assert!(origin_gurl.scheme_is("https"));
+
+    let mut altsvc_ir = crate::quiche::http2::core::spdy_protocol::SpdyAltSvcIR::new(0);
+    altsvc_ir.add_altsvc(alt_svc_frame_test_alternative_service());
+    altsvc_ir.set_origin(origin);
+    let env = alt_svc_frame_session(&altsvc_ir);
+    assert!(no_alternative_services(
+        &env,
+        &session_origin(),
+        &Default::default()
+    ));
+}
+
+/// This crate's case: a RST_STREAM with HTTP_1_1_REQUIRED drains the session, which writes that the session's
+/// server requires HTTP/1.1 under its key (DoDrainSession).
+#[test]
+fn http_1_1_required_rst_stream_sets_http11_required() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_HTTP_1_1_REQUIRED);
+    let reads = [
+        create_mock_read(&rst, 1),
+        MockRead::result(IoMode::Async, 0, 2),
+    ];
+    let req = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req, 0)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    assert!(
+        !env.http_server_properties()
+            .requires_http11(&session_origin(), &Default::default())
+    );
+
+    let spdy_stream1 = create_stream_synchronously(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &Gurl::new(DEFAULT_URL),
+        MEDIUM,
+    );
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    env.run_until_condition(|| session.get().is_none());
+
+    assert!(
+        env.http_server_properties()
+            .requires_http11(&session_origin(), &Default::default())
+    );
+}
 
 // Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose
 // functions feed only a histogram.

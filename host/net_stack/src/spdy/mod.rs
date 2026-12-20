@@ -12,6 +12,7 @@ pub mod spdy_http_stream;
 pub mod spdy_http_utils;
 pub mod spdy_read_queue;
 pub mod spdy_session;
+pub mod spdy_session_key;
 pub mod spdy_stream;
 pub mod spdy_write_queue;
 
@@ -31,6 +32,8 @@ mod spdy_http_stream_unittest;
 mod spdy_http_utils_unittest;
 #[cfg(test)]
 mod spdy_read_queue_unittest;
+#[cfg(test)]
+mod spdy_session_key_unittest;
 #[cfg(test)]
 mod spdy_session_test_util;
 #[cfg(test)]

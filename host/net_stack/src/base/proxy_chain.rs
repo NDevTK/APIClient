@@ -27,6 +27,11 @@ impl ProxyChain {
         }
     }
 
+    /// ProxyChain(std::vector<ProxyServer>): the proxies in order.
+    pub fn from_list(proxy_server_list: Vec<ProxyServer>) -> Self {
+        Self { proxy_server_list }
+    }
+
     pub fn length(&self) -> usize {
         self.proxy_server_list.len()
     }

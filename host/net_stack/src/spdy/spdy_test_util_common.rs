@@ -20,18 +20,29 @@ use super::spdy_session::{
     DEFAULT_INITIAL_WINDOW_SIZE, GreasedHttp2Frame, SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES,
     SpdySession, SpdySessionParams, SpdySessionPool, SpdyStreamRequest,
 };
+use super::spdy_session_key::SpdySessionKey;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamDelegate, SpdyStreamType};
 use crate::base::completion_once_callback::CompletionOnceCallback;
+use crate::base::host_port_pair::HostPortPair;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::load_timing_info::{ConnectTiming, LoadTimingInfo};
 use crate::base::net_errors::*;
+use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::network_handle::INVALID_NETWORK_HANDLE;
+use crate::base::privacy_mode::PrivacyMode;
+use crate::base::proxy_chain::ProxyChain;
 use crate::base::request_priority::{
     DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL, RequestPriority,
 };
+use crate::base::session_usage::SessionUsage;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
+use crate::base::time::Clock;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::weak_ptr::WeakPtr;
+use crate::dns::public::secure_dns_policy::SecureDnsPolicy;
+use crate::http::http_server_properties::HttpServerProperties;
+use crate::quic::quic_context::default_supported_quic_versions;
 use crate::quic::quic_http_utils::convert_request_priority_to_quic_priority;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::spdy_framer::{CompressionOption, SpdyFramer};
@@ -45,6 +56,7 @@ use crate::quiche::http2::core::spdy_protocol::{
 use crate::quiche::quic::core::quic_stream_priority::{
     HttpStreamPriority, serialize_priority_field_value,
 };
+use crate::socket::socket_tag::SocketTag;
 use crate::socket::socket_test_util::{
     IoMode, MockRead, MockTcpClientSocket, MockWrite, Resumed, SequencedSocketData,
     SocketDataProvider, StaticSocketDataProvider, Task, TaskRunner,
@@ -268,6 +280,14 @@ impl SpdyTestUtil {
         self.headerless_spdy_framer.serialize_frame(&go_ir)
     }
 
+    /// SerializeFrame: any frame, through the headerless framer.
+    pub fn serialize_frame(
+        &mut self,
+        frame: &dyn crate::quiche::http2::core::spdy_protocol::SpdyFrameIR,
+    ) -> SpdySerializedFrame {
+        self.headerless_spdy_framer.serialize_frame(frame)
+    }
+
     pub fn construct_spdy_rst_stream(
         &mut self,
         stream_id: SpdyStreamId,
@@ -475,6 +495,10 @@ pub struct SpdySessionDependencies {
     pub greased_http2_frame: Option<GreasedHttp2Frame>,
     /// TimeFunc, given base::TimeTicks::Now; None is base::TimeTicks::Now.
     pub time_func: Option<Rc<dyn Fn(TimeTicks) -> TimeTicks>>,
+    /// HttpNetworkSessionParams::enable_quic, false by default.
+    pub enable_quic: bool,
+    /// The fixture's key_, the session's key; None is DEFAULT_URL's (SpdySessionTest's key_).
+    pub key: Option<SpdySessionKey>,
 }
 
 impl Default for SpdySessionDependencies {
@@ -494,11 +518,29 @@ impl Default for SpdySessionDependencies {
             enable_priority_update: false,
             greased_http2_frame: None,
             time_func: None,
+            enable_quic: false,
+            key: None,
         }
     }
 }
 
 impl SpdySessionDependencies {
+    /// SpdySessionTest's key_: DEFAULT_URL's host and port, direct, without privacy, the empty
+    /// NetworkAnonymizationKey and certificate fetches allowed.
+    pub fn default_key() -> SpdySessionKey {
+        SpdySessionKey::new(
+            HostPortPair::new("www.example.org", 443),
+            PrivacyMode::Disabled,
+            ProxyChain::direct(),
+            SessionUsage::Destination,
+            SocketTag,
+            &NetworkAnonymizationKey::default(),
+            SecureDnsPolicy::Allow,
+            false,
+            INVALID_NETWORK_HANDLE,
+        )
+    }
+
     /// AddDefaultHttp2Settings.
     fn initial_settings(&self) -> SettingsMap {
         let mut settings = self.http2_settings.clone();
@@ -772,6 +814,21 @@ impl SessionEnvInner {
 pub struct SessionEnv {
     inner: Rc<SessionEnvInner>,
     pub pool: Rc<TestPool>,
+    /// The network session's HttpServerProperties, made with the session on its runner.
+    http_server_properties: Rc<HttpServerProperties>,
+}
+
+/// The wall clock HttpServerProperties reads: the runner's, as base::Time::Now is under MOCK_TIME.
+struct RunnerClock(Rc<SingleThreadTaskRunner>);
+
+impl Clock for RunnerClock {
+    fn now(&mut self) -> Time {
+        self.0.now()
+    }
+
+    fn now_ticks(&mut self) -> TimeTicks {
+        self.0.now_ticks()
+    }
 }
 
 impl SessionEnv {
@@ -865,6 +922,10 @@ impl SessionEnv {
             session: RefCell::new(WeakPtr::null()),
         });
         let pool = Rc::new(TestPool::default());
+        let http_server_properties = Rc::new(HttpServerProperties::new(
+            Box::new(RunnerClock(runner.clone())),
+            &runner,
+        ));
         let params = SpdySessionParams {
             enable_sending_initial_data: deps.enable_sending_initial_data,
             enable_ping_based_connection_checking: deps.enable_ping,
@@ -875,6 +936,10 @@ impl SessionEnv {
             greased_http2_frame: deps.greased_http2_frame.clone(),
             http2_end_stream_with_data_frame: deps.http2_end_stream_with_data_frame,
             enable_priority_update: deps.enable_priority_update,
+            http_server_properties: http_server_properties.clone(),
+            quic_supported_versions: default_supported_quic_versions(),
+            is_http2_enabled: true,
+            is_quic_enabled: deps.enable_quic,
         };
         let time_func: Box<dyn Fn() -> TimeTicks> = {
             let runner = runner.clone();
@@ -886,7 +951,11 @@ impl SessionEnv {
                 None => Box::new(move || runner.now_ticks()),
             }
         };
-        let session = SpdySession::new(params, &runner, time_func);
+        let key = deps
+            .key
+            .clone()
+            .unwrap_or_else(SpdySessionDependencies::default_key);
+        let session = SpdySession::new(key, params, &runner, time_func);
         inner.session.replace(session.get_weak_ptr());
         pool.sessions.borrow_mut().push(session.clone());
         let pool_dyn: Rc<dyn SpdySessionPool> = pool.clone();
@@ -913,7 +982,16 @@ impl SessionEnv {
         session.initialize_with_socket_handle(connection, Rc::downgrade(&pool_dyn));
         inner.move_socket_tasks();
         session.set_time_to_buffer_small_window_updates(TimeDelta::MAX);
-        Self { inner, pool }
+        Self {
+            inner,
+            pool,
+            http_server_properties,
+        }
+    }
+
+    /// spdy_session_pool_->http_server_properties().
+    pub fn http_server_properties(&self) -> &HttpServerProperties {
+        &self.http_server_properties
     }
 
     pub fn session(&self) -> WeakPtr<SpdySession> {

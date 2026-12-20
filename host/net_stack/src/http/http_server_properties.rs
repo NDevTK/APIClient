@@ -752,6 +752,50 @@ impl State {
     }
 }
 
+/// HttpServerPropertiesWriter: the writes a session makes of what it learnt, the HttpServerProperties methods
+/// Chrome's SpdySession calls. The contract for the network process's implementation: each write returns in the
+/// Reply of the send that learnt it, and the zone applies it to the sending world's properties
+/// (docs/net-stack-design.md §3). A session's tests pass HttpServerProperties itself.
+pub trait HttpServerPropertiesWriter {
+    /// SetAlternativeServices.
+    fn set_alternative_services(
+        &self,
+        origin: &SchemeHostPort,
+        network_anonymization_key: &NetworkAnonymizationKey,
+        alternative_service_info_vector: &AlternativeServiceInfoVector,
+    );
+    /// SetHTTP11Required.
+    fn set_http11_required(
+        &self,
+        server: &SchemeHostPort,
+        network_anonymization_key: &NetworkAnonymizationKey,
+    );
+}
+
+impl HttpServerPropertiesWriter for HttpServerProperties {
+    fn set_alternative_services(
+        &self,
+        origin: &SchemeHostPort,
+        network_anonymization_key: &NetworkAnonymizationKey,
+        alternative_service_info_vector: &AlternativeServiceInfoVector,
+    ) {
+        HttpServerProperties::set_alternative_services(
+            self,
+            origin,
+            network_anonymization_key,
+            alternative_service_info_vector,
+        );
+    }
+
+    fn set_http11_required(
+        &self,
+        server: &SchemeHostPort,
+        network_anonymization_key: &NetworkAnonymizationKey,
+    ) {
+        HttpServerProperties::set_http11_required(self, server, network_anonymization_key);
+    }
+}
+
 /// The delegate BrokenAlternativeServices tells of expiries: the properties' state.
 struct ExpiryDelegate {
     state: Weak<RefCell<State>>,
