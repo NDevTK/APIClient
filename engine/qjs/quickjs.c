@@ -1842,10 +1842,11 @@ typedef struct JSObjectCreation {
         uint64_t def_realm;
     };
     uint32_t creation_ord;
-    /* The definition name of an object a realm's function list defines (JS_DEF_OBJECT: `%globalThis.Math%`),
-       an owned atom freed by free_object, JS_ATOM_NULL on every other object. It names the object in its own
-       realm (JS_IntrinsicName) and composes the names of the builtins defined on it (js_def_name). Such an
-       object has creation ordinal 0: it is named by its definition, as a builtin C function is. */
+    /* The definition name of an object a realm's function list defines (JS_DEF_OBJECT: `%globalThis.Math%`) or
+       of a function's realized prototype (js_prototype_def_name), an owned atom freed by free_object,
+       JS_ATOM_NULL on every other object. It names the object in its own realm (JS_IntrinsicName) and composes
+       the names of the builtins defined on it (js_def_name). Such an object has creation ordinal 0: it is
+       named by its definition, as a builtin C function is. */
     JSAtom def_name;
 } JSObjectCreation;
 
@@ -20218,6 +20219,27 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
     return JS_EXCEPTION;
 }
 
+/* A function's lazily realized `prototype` (ECMAScript §10.2.5 MakeConstructor step 5's object) is one per
+   function and made by whichever flow reads the slot first, so it has no creation ordinal; it is named by its
+   definition, `%<holder's creation name>.prototype%`, in the realm that realized it. A holder with no creation
+   name leaves it unnamed. */
+static void js_prototype_def_name(JSContext *ctx, JSObject *proto, JSObject *holder)
+{
+    char hb[JS_CREATION_NAME_MAX], nb[JS_INTRINSIC_NAME_MAX];
+    int n;
+
+    DCHECK(proto->class_id == JS_CLASS_OBJECT && proto->u.object.def_name == JS_ATOM_NULL,
+           "a realized prototype is not a fresh ordinary object");
+    if (JS_CreationName(ctx, js_object_value(holder), hb, sizeof hb) < 0)
+        return;
+    n = snprintf(nb, sizeof nb, "%%%s.prototype%%", hb);
+    DCHECK(n > 0 && n < (int)sizeof nb, "a realized prototype's name is longer than JS_INTRINSIC_NAME_MAX");
+    proto->u.object.def_name = JS_NewAtom(ctx, nb);
+    CHECK(proto->u.object.def_name != JS_ATOM_NULL, "OOM naming a function's realized prototype");
+    proto->u.object.def_realm = ctx->serial;
+    proto->u.object.creation_ord = 0;
+}
+
 static JSValue js_instantiate_prototype(JSContext *ctx, JSObject *p, JSAtom atom, void *opaque)
 {
     JSValue obj, this_val;
@@ -20227,6 +20249,7 @@ static JSValue js_instantiate_prototype(JSContext *ctx, JSObject *p, JSAtom atom
     obj = JS_NewObject(ctx);
     if (JS_IsException(obj))
         return JS_EXCEPTION;
+    js_prototype_def_name(ctx, JS_VALUE_GET_OBJ(obj), p);
     ret = JS_DefinePropertyValue(ctx, obj, JS_ATOM_constructor,
                                  js_dup(this_val),
                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -93939,9 +93962,10 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
         DCHECK(name != NULL, "a C function's definition name is not one js_def_name composed");
         return snprintf(buf, buf_size, "%s", name);
     }
-    /* A namespace object a realm's function list defined (ECMAScript §6.1.7.4 Well-Known Intrinsic Objects'
-       %Math%, %JSON%, %Reflect%, %Atomics%), named by its definition in the realm that defined it, which is
-       the one its definition is instantiated in once per (home, entry). */
+    /* An object named by its definition in the realm that defined it: a namespace object a realm's function
+       list defined (ECMAScript §6.1.7.4 Well-Known Intrinsic Objects' %Math%, %JSON%, %Reflect%, %Atomics%),
+       instantiated once per (home, entry), or a function's lazily realized prototype, once per function
+       (js_prototype_def_name). */
     if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
         char db[JS_INTRINSIC_NAME_MAX];
         DCHECK(p->u.object.creation_ord == 0, "a namespace object carries a creation ordinal beside its definition");
