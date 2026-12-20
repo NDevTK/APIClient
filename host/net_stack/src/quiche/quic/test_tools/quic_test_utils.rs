@@ -1,11 +1,15 @@
 //! The parts of quiche/quic/test_tools/quic_test_utils.cc at 0b2bc13f the ported tests use.
 
+use crate::quiche::quic::core::crypto::quic_crypter::QuicCrypter;
+use crate::quiche::quic::core::crypto::quic_decrypter::QuicDecrypter;
+use crate::quiche::quic::core::crypto::quic_encrypter::QuicEncrypter;
 use crate::quiche::quic::core::frames::quic_ack_frame::QuicAckFrame;
 use crate::quiche::quic::core::frames::quic_frame::QuicFrame;
 use crate::quiche::quic::core::quic_connection_id::{
     QUIC_DEFAULT_CONNECTION_ID_LENGTH, QuicConnectionId,
 };
 use crate::quiche::quic::core::quic_constants::MAX_OUTGOING_PACKET_SIZE;
+use crate::quiche::quic::core::quic_data_reader::QuicDataReader;
 use crate::quiche::quic::core::quic_framer::QuicFramer;
 use crate::quiche::quic::core::quic_packet_number::QuicPacketNumber;
 use crate::quiche::quic::core::quic_packets::{
@@ -13,7 +17,7 @@ use crate::quiche::quic::core::quic_packets::{
 };
 use crate::quiche::quic::core::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use crate::quiche::quic::core::quic_types::{
-    EncryptionLevel, PacketHeaderFormat, QuicLongHeaderType,
+    EncryptionLevel, PacketHeaderFormat, QuicLongHeaderType, QuicPacketCount,
 };
 
 /// An 8-byte connection ID holding `connection_number` big endian.
@@ -138,4 +142,137 @@ pub fn build_unsized_data_packet_sized(
         buffer,
         header,
     ))
+}
+
+/// The tag the tagging crypters append, in place of an AEAD's.
+const TAGGING_TAG_SIZE: usize = 16;
+
+/// TaggingEncrypter: leaves the plaintext as it is and appends 16 bytes of `tag`, with a header protection mask
+/// of zeros.
+pub struct TaggingEncrypter {
+    tag: u8,
+}
+
+impl TaggingEncrypter {
+    pub fn new(tag: u8) -> Self {
+        Self { tag }
+    }
+}
+
+impl QuicCrypter for TaggingEncrypter {
+    fn set_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn set_iv(&mut self, _iv: &[u8]) -> bool {
+        true
+    }
+    fn set_header_protection_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn get_key_size(&self) -> usize {
+        0
+    }
+    fn get_iv_size(&self) -> usize {
+        0
+    }
+}
+
+impl QuicEncrypter for TaggingEncrypter {
+    fn encrypt_packet(
+        &mut self,
+        _packet_number: u64,
+        _associated_data: &[u8],
+        plaintext_length: usize,
+        output: &mut [u8],
+    ) -> Option<usize> {
+        let len = plaintext_length + TAGGING_TAG_SIZE;
+        output.get_mut(plaintext_length..len)?.fill(self.tag);
+        Some(len)
+    }
+    fn generate_header_protection_mask(&mut self, _sample: &[u8]) -> Vec<u8> {
+        vec![0; 5]
+    }
+    fn get_max_plaintext_size(&self, ciphertext_size: usize) -> usize {
+        ciphertext_size - TAGGING_TAG_SIZE
+    }
+    fn get_ciphertext_size(&self, plaintext_size: usize) -> usize {
+        plaintext_size + TAGGING_TAG_SIZE
+    }
+    fn get_confidentiality_limit(&self) -> QuicPacketCount {
+        QuicPacketCount::MAX
+    }
+}
+
+/// TaggingDecrypter: decrypts what a TaggingEncrypter encrypted, refusing a ciphertext whose last 16 bytes are not
+/// all its tag, which is the ciphertext's last byte; StrictTaggingDecrypter, made by `strict`, takes only `tag`.
+#[derive(Default)]
+pub struct TaggingDecrypter {
+    strict_tag: Option<u8>,
+}
+
+impl TaggingDecrypter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// StrictTaggingDecrypter.
+    pub fn strict(tag: u8) -> Self {
+        Self {
+            strict_tag: Some(tag),
+        }
+    }
+}
+
+impl QuicCrypter for TaggingDecrypter {
+    fn set_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn set_iv(&mut self, _iv: &[u8]) -> bool {
+        true
+    }
+    fn set_header_protection_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn get_key_size(&self) -> usize {
+        0
+    }
+    fn get_iv_size(&self) -> usize {
+        0
+    }
+}
+
+impl QuicDecrypter for TaggingDecrypter {
+    fn decrypt_packet(
+        &mut self,
+        _packet_number: u64,
+        _associated_data: &[u8],
+        ciphertext: &[u8],
+        output: &mut [u8],
+    ) -> Option<usize> {
+        let output_length = ciphertext.len().checked_sub(TAGGING_TAG_SIZE)?;
+        let (plaintext, tag) = ciphertext.split_at(output_length);
+        let expected = self.strict_tag.unwrap_or(ciphertext[ciphertext.len() - 1]);
+        if tag.iter().any(|&byte| byte != expected) {
+            return None;
+        }
+        output[..output_length].copy_from_slice(plaintext);
+        Some(output_length)
+    }
+    fn generate_header_protection_mask(
+        &mut self,
+        _sample_reader: &mut QuicDataReader<'_>,
+    ) -> Vec<u8> {
+        vec![0; 5]
+    }
+    fn cipher_id(&self) -> u32 {
+        // Distinct values starting 0xFFFFFF, which no TLS cipher suite takes.
+        if self.strict_tag.is_some() {
+            0xFFFFFFF1
+        } else {
+            0xFFFFFFF0
+        }
+    }
+    fn get_integrity_limit(&self) -> QuicPacketCount {
+        QuicPacketCount::MAX
+    }
 }

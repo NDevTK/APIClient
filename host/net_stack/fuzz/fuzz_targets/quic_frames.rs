@@ -14,6 +14,8 @@
 
 #![no_main]
 
+use apiclient_net_stack::quiche::quic::core::crypto::quic_decrypter::QuicDecrypter;
+use apiclient_net_stack::quiche::quic::core::crypto::quic_encrypter::QuicEncrypter;
 use apiclient_net_stack::quiche::quic::core::frames::quic_ack_frame::QuicAckFrame;
 use apiclient_net_stack::quiche::quic::core::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
 use apiclient_net_stack::quiche::quic::core::frames::quic_blocked_frame::QuicBlockedFrame;
@@ -37,6 +39,9 @@ use apiclient_net_stack::quiche::quic::core::frames::quic_stop_sending_frame::Qu
 use apiclient_net_stack::quiche::quic::core::frames::quic_stream_frame::QuicStreamFrame;
 use apiclient_net_stack::quiche::quic::core::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use apiclient_net_stack::quiche::quic::core::frames::quic_window_update_frame::QuicWindowUpdateFrame;
+use apiclient_net_stack::quiche::quic::core::quic_connection_id::{
+    QUIC_DEFAULT_CONNECTION_ID_LENGTH, QuicConnectionId,
+};
 use apiclient_net_stack::quiche::quic::core::quic_data_reader::QuicDataReader;
 use apiclient_net_stack::quiche::quic::core::quic_data_writer::QuicDataWriter;
 use apiclient_net_stack::quiche::quic::core::quic_error_codes::QuicErrorCode;
@@ -44,9 +49,12 @@ use apiclient_net_stack::quiche::quic::core::quic_framer::{
     QuicFramer, QuicFramerVisitorInterface, maybe_extract_quic_error_code,
 };
 use apiclient_net_stack::quiche::quic::core::quic_packet_number::QuicPacketNumber;
+use apiclient_net_stack::quiche::quic::core::quic_packets::{
+    QuicEncryptedPacket, QuicPacketHeader, QuicVersionNegotiationPacket,
+};
 use apiclient_net_stack::quiche::quic::core::quic_time::QuicTimeDelta;
 use apiclient_net_stack::quiche::quic::core::quic_types::{
-    EncryptionLevel, Perspective, QuicEcnCounts,
+    EncryptionLevel, KeyUpdateReason, Perspective, QuicEcnCounts, StatelessResetToken,
 };
 use apiclient_net_stack::quiche::quic::core::quic_versions::ParsedQuicVersion;
 
@@ -136,6 +144,72 @@ impl QuicFramerVisitorInterface for Checker<'_> {
             "an error without detail"
         );
         self.errors += 1;
+    }
+    // The packet callbacks: process_ietf_frame_data, the reader driven here, calls none of them.
+    fn on_protocol_version_mismatch(&mut self, _received_version: ParsedQuicVersion) -> bool {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_packet(&mut self) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_version_negotiation_packet(&mut self, _packet: &QuicVersionNegotiationPacket) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_retry_packet(
+        &mut self,
+        _original_connection_id: QuicConnectionId,
+        _new_connection_id: QuicConnectionId,
+        _retry_token: &[u8],
+        _retry_integrity_tag: &[u8],
+        _retry_without_tag: &[u8],
+    ) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_unauthenticated_public_header(&mut self, _header: &QuicPacketHeader<'_>) -> bool {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_unauthenticated_header(&mut self, _header: &QuicPacketHeader<'_>) -> bool {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_decrypted_packet(&mut self, _length: usize, _level: EncryptionLevel) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_packet_header(&mut self, _header: &QuicPacketHeader<'_>) -> bool {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_coalesced_packet(&mut self, _packet: &QuicEncryptedPacket<'_>) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_undecryptable_packet(
+        &mut self,
+        _packet: &QuicEncryptedPacket<'_>,
+        _decryption_level: EncryptionLevel,
+        _has_decryption_key: bool,
+    ) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_packet_complete(&mut self) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn is_valid_stateless_reset_token(&self, _token: &StatelessResetToken) -> bool {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_authenticated_ietf_stateless_reset_packet(&mut self) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_key_update(&mut self, _reason: KeyUpdateReason) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn on_decrypted_first_packet_in_key_phase(&mut self) {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn advance_keys_and_create_current_one_rtt_decrypter(
+        &mut self,
+    ) -> Option<Box<dyn QuicDecrypter>> {
+        unreachable!("a frame reader called a packet callback")
+    }
+    fn create_current_one_rtt_encrypter(&mut self) -> Option<Box<dyn QuicEncrypter>> {
+        unreachable!("a frame reader called a packet callback")
     }
     fn on_stream_frame(&mut self, frame: &QuicStreamFrame<'_>) -> bool {
         let data = frame.data_buffer.expect("a read STREAM frame has its data");
@@ -317,7 +391,11 @@ impl QuicFramerVisitorInterface for Checker<'_> {
 
 /// A client's RFCv1 framer as the input's settings byte configures it, reading and writing alike.
 fn framer(settings: u8) -> QuicFramer {
-    let mut framer = QuicFramer::new(vec![ParsedQuicVersion::rfc_v1()], Perspective::IS_CLIENT);
+    let mut framer = QuicFramer::new(
+        vec![ParsedQuicVersion::rfc_v1()],
+        Perspective::IS_CLIENT,
+        QUIC_DEFAULT_CONNECTION_ID_LENGTH,
+    );
     framer.set_process_reset_stream_at(settings & 1 != 0);
     framer.set_peer_ack_delay_exponent(u32::from(settings >> 1) % 21);
     framer.set_local_ack_delay_exponent(u32::from(settings >> 1) % 21);

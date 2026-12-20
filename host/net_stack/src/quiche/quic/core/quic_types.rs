@@ -576,3 +576,35 @@ pub enum WriteStreamDataResult {
     /// The stream does not hold the data asked for.
     WRITE_FAILED,
 }
+
+/// Why a key update (RFC 9001 §6 Key Update) was performed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum KeyUpdateReason {
+    kInvalid = 0,
+    kRemote = 1,
+    kLocalForTests = 2,
+    kLocalForInteropRunner = 3,
+    kLocalAeadConfidentialityLimit = 4,
+    kLocalKeyUpdateLimitOverride = 5,
+}
+
+/// KeyUpdateReasonString.
+pub fn key_update_reason_string(reason: KeyUpdateReason) -> &'static str {
+    use KeyUpdateReason::*;
+    match reason {
+        kInvalid => "kInvalid",
+        kRemote => "kRemote",
+        kLocalForTests => "kLocalForTests",
+        kLocalForInteropRunner => "kLocalForInteropRunner",
+        kLocalAeadConfidentialityLimit => "kLocalAeadConfidentialityLimit",
+        kLocalKeyUpdateLimitOverride => "kLocalKeyUpdateLimitOverride",
+    }
+}
+
+impl fmt::Display for KeyUpdateReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(key_update_reason_string(*self))
+    }
+}

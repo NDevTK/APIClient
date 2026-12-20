@@ -1,22 +1,23 @@
 //! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1.
-//! - Named residual. Not covered: the read path's header and decryption. Each frame case drives its packet's
-//!   frame bytes, the case data unchanged, through process_ietf_frame_data after its header. Next diff: the
-//!   header reader, ProcessPacket and decryption, which the cases move to as this direct drive is deleted.
-//!   Absence shows as no case here reading a header. The Build cases build whole packets with BuildDataPacket.
+//! - Named residual. Not covered: the frame cases' packets read whole. Each frame case drives its packet's frame
+//!   bytes, the case data unchanged, through process_ietf_frame_data after its header. Next diff: they move to
+//!   ProcessPacket with their header checks as this direct drive is deleted. Absence shows as a frame case whose
+//!   header no reader checks. The header and packet cases read through ProcessPacket (the QuicFramerTest fixture).
 //! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
-//!   borrowed mutably while it calls the visitor; the cases only a version without IETF frames runs
-//!   (AckFrameFirstAckBlockLengthZero, AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY,
-//!   public reset, the gQUIC halves of shared cases); the receive timestamp cases with CheckAckPacketSizes' half
-//!   that sets a maximum per ACK, which no caller in Chrome sets (AckReceiveTimestampsDisabledByDefault and
-//!   ErrorByDefault are ported); and the builders only a server calls (BuildOldVersionNegotiationPacket,
-//!   BuildVersionNegotiationPacket*, BuildIetfStatelessResetPacket*, the version negotiation probe cases).
-//!   The header and packet cases that read a long header, a version, a stateless reset or a coalesced packet
-//!   land with the header reader.
+//!   borrowed mutably while it calls the visitor; the cases only a version without IETF frames runs, or only a
+//!   gQUIC framer's header reader (AckFrameFirstAckBlockLengthZero, AckTruncation*, CleanTruncation,
+//!   WindowUpdateFrame, STOP_WAITING, GOAWAY, public reset, LongPacketHeader, *DiversificationNonce,
+//!   ProcessAndValidateIetfConnectionIdLength*, the gQUIC halves of shared cases); the receive timestamp cases with
+//!   CheckAckPacketSizes' half that sets a maximum per ACK, which no caller in Chrome sets; SCONE's (Scone*,
+//!   TwoScone*); and what only a server calls (BuildOldVersionNegotiationPacket, BuildVersionNegotiationPacket*,
+//!   BuildIetfStatelessResetPacket*, the version negotiation probe cases, and ParsePublicHeaderDispatcher's
+//!   LongPacketHeaderWithBothConnectionIds, AllZeroPacketParsingFails and ShortHeaderWithNonDefaultConnectionIdLength).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::crypto::quic_crypter::QuicCrypter;
+use super::crypto::quic_decrypter::QuicDecrypter;
 use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
@@ -42,8 +43,10 @@ use super::frames::quic_stop_sending_frame::QuicStopSendingFrame;
 use super::frames::quic_stream_frame::QuicStreamFrame;
 use super::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
-use super::quic_connection_id::QuicConnectionId;
-use super::quic_constants::{INCLUDE_VERSION, MAX_IETF_VAR_INT, MAX_OUTGOING_PACKET_SIZE};
+use super::quic_connection_id::{QUIC_DEFAULT_CONNECTION_ID_LENGTH, QuicConnectionId};
+use super::quic_constants::{
+    INCLUDE_VERSION, MAX_IETF_VAR_INT, MAX_INCOMING_PACKET_SIZE, MAX_OUTGOING_PACKET_SIZE,
+};
 use super::quic_data_reader::QuicDataReader;
 use super::quic_error_codes::{QuicErrorCode, QuicIetfTransportErrorCodes, QuicRstStreamErrorCode};
 use super::quic_framer;
@@ -55,18 +58,25 @@ use super::quic_framer::{
     get_window_update_frame_size, maybe_extract_quic_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
-use super::quic_packets::{QuicPacket, QuicPacketHeader, get_packet_header_size};
+use super::quic_packets::{
+    QuicEncryptedPacket, QuicPacket, QuicPacketHeader, QuicVersionNegotiationPacket,
+    get_packet_header_size, get_packet_header_size_with_lengths,
+    get_start_of_encrypted_data_with_lengths,
+};
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::{QuicTime, QuicTimeDelta};
 use super::quic_types::{
-    EncryptionLevel, FLAGS_SPIN_BIT, Perspective, QuicConnectionCloseType, QuicEcnCounts,
-    QuicLongHeaderType, QuicPacketCount, QuicPacketNumberLength, QuicStreamId, StatelessResetToken,
+    EncryptionLevel, FLAGS_SPIN_BIT, KeyUpdateReason, PacketHeaderFormat, Perspective,
+    QuicConnectionCloseType, QuicEcnCounts, QuicLongHeaderType, QuicPacketCount,
+    QuicPacketNumberLength, QuicStreamId, StatelessResetToken,
 };
-use super::quic_versions::{ParsedQuicVersion, all_supported_versions};
+use super::quic_versions::{
+    ParsedQuicVersion, all_supported_versions, create_quic_version_label, unsupported_quic_version,
+};
 use crate::quiche::common::quiche_endian::QuicheVariableLengthIntegerLength;
 use crate::quiche::quic::test_tools::quic_test_utils::{
-    build_unsized_data_packet, build_unsized_data_packet_sized, init_ack_frame,
-    init_ack_frame_blocks, make_ack_frame_with_gaps, test_connection_id,
+    TaggingDecrypter, TaggingEncrypter, build_unsized_data_packet, build_unsized_data_packet_sized,
+    init_ack_frame, init_ack_frame_blocks, make_ack_frame_with_gaps, test_connection_id,
 };
 use crate::quiche::quic::test_tools::simple_data_producer::SimpleDataProducer;
 
@@ -157,10 +167,77 @@ impl QuicEncrypter for TestEncrypter {
     }
 }
 
+/// What TestDecrypter last decrypted, which the test reads after the framer took the decrypter.
+#[derive(Default)]
+struct DecrypterRecord {
+    packet_number: QuicPacketNumber,
+    associated_data: Vec<u8>,
+    ciphertext: Vec<u8>,
+}
+
+/// TestDecrypter: decryption that leaves the ciphertext as it is, recording what it was given, with a header
+/// protection mask of zeros.
+#[derive(Default)]
+struct TestDecrypter {
+    record: Rc<RefCell<DecrypterRecord>>,
+}
+
+impl QuicCrypter for TestDecrypter {
+    fn set_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn set_iv(&mut self, _iv: &[u8]) -> bool {
+        true
+    }
+    fn set_header_protection_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn get_key_size(&self) -> usize {
+        0
+    }
+    fn get_iv_size(&self) -> usize {
+        0
+    }
+}
+
+impl QuicDecrypter for TestDecrypter {
+    fn decrypt_packet(
+        &mut self,
+        packet_number: u64,
+        associated_data: &[u8],
+        ciphertext: &[u8],
+        output: &mut [u8],
+    ) -> Option<usize> {
+        let mut record = self.record.borrow_mut();
+        record.packet_number = QuicPacketNumber::new(packet_number);
+        record.associated_data = associated_data.to_vec();
+        record.ciphertext = ciphertext.to_vec();
+        output[..ciphertext.len()].copy_from_slice(ciphertext);
+        Some(ciphertext.len())
+    }
+    fn generate_header_protection_mask(
+        &mut self,
+        _sample_reader: &mut QuicDataReader<'_>,
+    ) -> Vec<u8> {
+        vec![0; 5]
+    }
+    fn cipher_id(&self) -> u32 {
+        // A distinct value starting 0xFFFFFF, which no TLS cipher suite takes.
+        0xFFFFFFF2
+    }
+    fn get_integrity_limit(&self) -> QuicPacketCount {
+        QuicPacketCount::MAX
+    }
+}
+
 /// The fixture's framer: a server's, at RFCv1 among all supported versions, with a TestEncrypter at the Initial
 /// level, whose record it returns.
 fn test_framer_and_encrypter() -> (QuicFramer, Rc<RefCell<EncrypterRecord>>) {
-    let mut framer = QuicFramer::new(all_supported_versions(), Perspective::IS_SERVER);
+    let mut framer = QuicFramer::new(
+        all_supported_versions(),
+        Perspective::IS_SERVER,
+        QUIC_DEFAULT_CONNECTION_ID_LENGTH,
+    );
     framer.set_version(ParsedQuicVersion::rfc_v1());
     let encrypter = TestEncrypter::default();
     let record = Rc::clone(&encrypter.record);
@@ -235,13 +312,35 @@ fn assemble(fragments: &[Fragment]) -> Vec<u8> {
         .collect()
 }
 
-/// TestQuicVisitor's record of what the framer reported, with each frame's data owned.
+/// TestQuicVisitor's record of what the framer reported, with each frame's data and packet owned.
 #[derive(Default)]
 struct TestQuicVisitor {
     /// MockFramerVisitor's OnStreamFrame returning false, which StopPacketProcessing sets.
     stop_on_stream_frame: bool,
+    /// accept_public_header_ and accept_packet_ false.
+    reject_public_header: bool,
+    reject_packet: bool,
     error_count: usize,
+    version_mismatch: usize,
+    packet_count: usize,
     frame_count: usize,
+    complete_packets: usize,
+    key_update_reasons: Vec<KeyUpdateReason>,
+    derive_next_key_count: u8,
+    decrypted_first_packet_in_key_phase_count: usize,
+    /// The last header reported, its token left out.
+    header: Option<QuicPacketHeader<'static>>,
+    version_negotiation_packet: Option<QuicVersionNegotiationPacket>,
+    on_retry_packet_called: bool,
+    retry_original_connection_id: Option<QuicConnectionId>,
+    retry_new_connection_id: Option<QuicConnectionId>,
+    retry_token: Option<Vec<u8>>,
+    retry_token_integrity_tag: Option<Vec<u8>>,
+    retry_without_tag: Option<Vec<u8>>,
+    coalesced_packets: Vec<Vec<u8>>,
+    undecryptable_packets: Vec<Vec<u8>>,
+    undecryptable_decryption_levels: Vec<EncryptionLevel>,
+    undecryptable_has_decryption_keys: Vec<bool>,
     stream_frames: Vec<(QuicStreamFrame<'static>, Vec<u8>)>,
     crypto_frames: Vec<(QuicCryptoFrame<'static>, Vec<u8>)>,
     ack_frames: Vec<QuicAckFrame>,
@@ -266,10 +365,108 @@ struct TestQuicVisitor {
     streams_blocked_frames: Vec<QuicStreamsBlockedFrame>,
 }
 
+/// `header` with its token left out, so the visitor can keep it past the packet.
+fn owned_header(header: &QuicPacketHeader<'_>) -> QuicPacketHeader<'static> {
+    QuicPacketHeader {
+        destination_connection_id: header.destination_connection_id.clone(),
+        possible_stateless_reset_token: header.possible_stateless_reset_token,
+        packet_number: header.packet_number,
+        packet_number_length: header.packet_number_length,
+        form: header.form,
+        type_byte: header.type_byte,
+        destination_connection_id_included: header.destination_connection_id_included,
+        source_connection_id_included: header.source_connection_id_included,
+        version_flag: header.version_flag,
+        has_possible_stateless_reset_token: header.has_possible_stateless_reset_token,
+        spin_bit: header.spin_bit,
+        version: header.version,
+        source_connection_id: header.source_connection_id.clone(),
+        remaining_packet_length: header.remaining_packet_length,
+        retry_token: &[],
+        long_packet_type: header.long_packet_type,
+        length_length: header.length_length,
+        retry_token_length_length: header.retry_token_length_length,
+    }
+}
+
 impl QuicFramerVisitorInterface for TestQuicVisitor {
     fn on_error(&mut self, framer: &QuicFramer) {
         assert_ne!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
         self.error_count += 1;
+    }
+    fn on_protocol_version_mismatch(&mut self, _received_version: ParsedQuicVersion) -> bool {
+        self.version_mismatch += 1;
+        false
+    }
+    fn on_packet(&mut self) {}
+    fn on_version_negotiation_packet(&mut self, packet: &QuicVersionNegotiationPacket) {
+        self.version_negotiation_packet = Some(packet.clone());
+    }
+    fn on_retry_packet(
+        &mut self,
+        original_connection_id: QuicConnectionId,
+        new_connection_id: QuicConnectionId,
+        retry_token: &[u8],
+        retry_integrity_tag: &[u8],
+        retry_without_tag: &[u8],
+    ) {
+        self.on_retry_packet_called = true;
+        self.retry_original_connection_id = Some(original_connection_id);
+        self.retry_new_connection_id = Some(new_connection_id);
+        self.retry_token = Some(retry_token.to_vec());
+        self.retry_token_integrity_tag = Some(retry_integrity_tag.to_vec());
+        self.retry_without_tag = Some(retry_without_tag.to_vec());
+    }
+    fn on_unauthenticated_public_header(&mut self, header: &QuicPacketHeader<'_>) -> bool {
+        self.header = Some(owned_header(header));
+        !self.reject_public_header
+    }
+    fn on_unauthenticated_header(&mut self, _header: &QuicPacketHeader<'_>) -> bool {
+        true
+    }
+    fn on_decrypted_packet(&mut self, _length: usize, _level: EncryptionLevel) {}
+    fn on_packet_header(&mut self, header: &QuicPacketHeader<'_>) -> bool {
+        self.packet_count += 1;
+        self.header = Some(owned_header(header));
+        !self.reject_packet
+    }
+    fn on_coalesced_packet(&mut self, packet: &QuicEncryptedPacket<'_>) {
+        self.coalesced_packets.push(packet.data().to_vec());
+    }
+    fn on_undecryptable_packet(
+        &mut self,
+        packet: &QuicEncryptedPacket<'_>,
+        decryption_level: EncryptionLevel,
+        has_decryption_key: bool,
+    ) {
+        self.undecryptable_packets.push(packet.data().to_vec());
+        self.undecryptable_decryption_levels.push(decryption_level);
+        self.undecryptable_has_decryption_keys
+            .push(has_decryption_key);
+    }
+    fn on_packet_complete(&mut self) {
+        self.complete_packets += 1;
+    }
+    fn is_valid_stateless_reset_token(&self, token: &StatelessResetToken) -> bool {
+        *token == TEST_STATELESS_RESET_TOKEN
+    }
+    fn on_authenticated_ietf_stateless_reset_packet(&mut self) {}
+    fn on_key_update(&mut self, reason: KeyUpdateReason) {
+        self.key_update_reasons.push(reason);
+    }
+    fn on_decrypted_first_packet_in_key_phase(&mut self) {
+        self.decrypted_first_packet_in_key_phase_count += 1;
+    }
+    fn advance_keys_and_create_current_one_rtt_decrypter(
+        &mut self,
+    ) -> Option<Box<dyn QuicDecrypter>> {
+        self.derive_next_key_count += 1;
+        Some(Box::new(TaggingDecrypter::strict(
+            self.derive_next_key_count,
+        )))
+    }
+    fn create_current_one_rtt_encrypter(&mut self) -> Option<Box<dyn QuicEncrypter>> {
+        Some(Box::new(TaggingEncrypter::new(self.derive_next_key_count)))
     }
     fn on_stream_frame(&mut self, frame: &QuicStreamFrame<'_>) -> bool {
         self.frame_count += 1;
@@ -416,6 +613,137 @@ impl QuicFramerVisitorInterface for TestQuicVisitor {
         self.frame_count += 1;
         self.streams_blocked_frames.push(*frame);
         true
+    }
+}
+
+/// QuicFramerTest's fixture: test_framer's framer with a TestDecrypter at the Initial level too, the visitor it
+/// reports to, and the records of the encrypter and of the decrypter last installed.
+struct QuicFramerTest {
+    framer: QuicFramer,
+    visitor: TestQuicVisitor,
+    decrypter: Rc<RefCell<DecrypterRecord>>,
+}
+
+impl QuicFramerTest {
+    fn new() -> Self {
+        let mut framer = test_framer();
+        let decrypter = TestDecrypter::default();
+        let record = Rc::clone(&decrypter.record);
+        framer.install_decrypter(EncryptionLevel::ENCRYPTION_INITIAL, Box::new(decrypter));
+        Self {
+            framer,
+            visitor: TestQuicVisitor::default(),
+            decrypter: record,
+        }
+    }
+
+    /// SetDecrypterLevel: a new TestDecrypter at `level`, which check_decryption reads.
+    fn set_decrypter_level(&mut self, level: EncryptionLevel) {
+        let decrypter = TestDecrypter::default();
+        self.decrypter = Rc::clone(&decrypter.record);
+        self.framer.install_decrypter(level, Box::new(decrypter));
+    }
+
+    fn process_packet(&mut self, packet: &[u8]) -> bool {
+        self.framer
+            .process_packet(&mut self.visitor, &QuicEncryptedPacket::new(packet))
+    }
+
+    /// CheckDecryption: the decrypter was given the packet number of the header the visitor saw, `encrypted`'s
+    /// header with a 4-byte packet number as associated data and the rest as ciphertext.
+    #[allow(clippy::too_many_arguments)]
+    fn check_decryption_with_lengths(
+        &self,
+        encrypted: &[u8],
+        includes_version: bool,
+        destination_connection_id_length: u8,
+        source_connection_id_length: u8,
+        retry_token_length_length: QuicheVariableLengthIntegerLength,
+        retry_token_length: usize,
+        length_length: QuicheVariableLengthIntegerLength,
+    ) {
+        let record = self.decrypter.borrow();
+        let header = self.visitor.header.as_ref().expect("a header was read");
+        assert_eq!(
+            header.packet_number, record.packet_number,
+            "Decrypted incorrect packet number."
+        );
+        let start = get_start_of_encrypted_data_with_lengths(
+            self.framer.transport_version(),
+            destination_connection_id_length,
+            source_connection_id_length,
+            includes_version,
+            QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+            retry_token_length_length,
+            retry_token_length as u64,
+            length_length,
+        );
+        assert_eq!(
+            hex(&encrypted[..start]),
+            hex(&record.associated_data),
+            "Decrypted incorrect associated data."
+        );
+        assert_eq!(
+            hex(&encrypted[start..]),
+            hex(&record.ciphertext),
+            "Decrypted incorrect ciphertext data."
+        );
+    }
+
+    /// CheckDecryption for a header without a token or Length.
+    fn check_decryption(
+        &self,
+        encrypted: &[u8],
+        includes_version: bool,
+        destination_connection_id_length: u8,
+        source_connection_id_length: u8,
+    ) {
+        self.check_decryption_with_lengths(
+            encrypted,
+            includes_version,
+            destination_connection_id_length,
+            source_connection_id_length,
+            QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+            0,
+            QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        );
+    }
+
+    /// CheckFramingBoundaries: each prefix of the packet that ends within a fragment with an error fails with it.
+    fn check_framing_boundaries(&mut self, fragments: &[Fragment], error_code: QuicErrorCode) {
+        let packet = assemble(fragments);
+        for i in 0..packet.len() {
+            let mut len = 0;
+            let mut expected_error = "";
+            for fragment in fragments {
+                len += fragment.fragment.len();
+                if i < len {
+                    expected_error = fragment.error_if_missing;
+                    break;
+                }
+            }
+            if expected_error.is_empty() {
+                continue;
+            }
+            self.check_processing_fails(&packet[..i], expected_error, error_code);
+        }
+    }
+
+    /// CheckProcessingFails.
+    fn check_processing_fails(
+        &mut self,
+        packet: &[u8],
+        expected_error: &str,
+        error_code: QuicErrorCode,
+    ) {
+        let len = packet.len();
+        assert!(!self.process_packet(packet), "len: {len}");
+        assert_eq!(expected_error, self.framer.detailed_error(), "len: {len}");
+        assert_eq!(error_code, self.framer.error(), "len: {len}");
+    }
+
+    fn header(&self) -> &QuicPacketHeader<'static> {
+        self.visitor.header.as_ref().expect("a header was read")
     }
 }
 
@@ -4873,4 +5201,999 @@ fn header_protection_masks_first_byte_and_packet_number() {
         }
         assert_eq!(hex(&expected), hex(&buffer[..length]));
     }
+}
+
+#[test]
+fn empty_packet() {
+    let mut t = QuicFramerTest::new();
+    assert!(!t.process_packet(&[]));
+    assert_eq!(QuicErrorCode::QUIC_INVALID_PACKET_HEADER, t.framer.error());
+}
+
+#[test]
+fn large_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    let mut packet = vec![0u8; MAX_INCOMING_PACKET_SIZE as usize + 1];
+    #[rustfmt::skip]
+    let header: [u8; 13] = [
+        // type (short header 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x78, 0x56, 0x34, 0x12,
+    ];
+    let header_size = get_packet_header_size_with_lengths(
+        t.framer.transport_version(),
+        8,
+        0,
+        !INCLUDE_VERSION,
+        QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+    );
+    packet[..header_size].copy_from_slice(&header);
+
+    assert!(!t.process_packet(&packet));
+    // The header was read, so an error can be sent.
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert_eq!(QuicErrorCode::QUIC_PACKET_TOO_LARGE, t.framer.error());
+    assert_eq!("Packet too large.", t.framer.detailed_error());
+    // The packet was not visited.
+    assert_eq!(0, t.visitor.packet_count);
+}
+
+#[test]
+fn parse_public_header() {
+    #[rustfmt::skip]
+    let packet49: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // padding frame
+        0x00,
+    ];
+    let framer = test_framer();
+    let mut reader = QuicDataReader::new(&packet49);
+    let parsed = quic_framer::parse_public_header(&mut reader, QUIC_DEFAULT_CONNECTION_ID_LENGTH)
+        .expect("the header parses");
+    assert_eq!(packet49[0], parsed.first_byte);
+    assert!(parsed.version_present);
+    assert!(parsed.has_length_prefix);
+    assert_eq!(
+        create_quic_version_label(framer.version()),
+        parsed.version_label
+    );
+    assert_eq!(framer.version(), parsed.parsed_version);
+    assert_eq!(
+        framer_test_connection_id().to_string_view(),
+        parsed.destination_connection_id
+    );
+    assert!(parsed.source_connection_id.is_empty());
+    assert_eq!(
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        parsed.retry_token_length_length
+    );
+    assert!(parsed.retry_token.is_empty());
+    assert_eq!(
+        PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET,
+        parsed.format
+    );
+    assert_eq!(QuicLongHeaderType::HANDSHAKE, parsed.long_packet_type);
+}
+
+#[test]
+fn parse_public_header_prox_bad_source_connection_id_length() {
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        b'P', b'R', b'O', b'X',
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length (bogus)
+        0xEE,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // padding frame
+        0x00,
+    ];
+    let mut reader = QuicDataReader::new(&packet);
+    let parsed = quic_framer::parse_public_header(&mut reader, QUIC_DEFAULT_CONNECTION_ID_LENGTH)
+        .expect("the header parses");
+    assert_eq!(packet[0], parsed.first_byte);
+    assert!(parsed.version_present);
+    assert!(parsed.has_length_prefix);
+    // "PROX"
+    assert_eq!(0x50524F58, parsed.version_label);
+    assert_eq!(unsupported_quic_version(), parsed.parsed_version);
+    assert_eq!(
+        framer_test_connection_id().to_string_view(),
+        parsed.destination_connection_id
+    );
+    assert!(parsed.source_connection_id.is_empty());
+    assert_eq!(
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        parsed.retry_token_length_length
+    );
+    assert!(parsed.retry_token.is_empty());
+    assert_eq!(
+        PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET,
+        parsed.format
+    );
+}
+
+#[test]
+fn client_connection_id_from_short_header_to_client() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.framer
+        .set_expected_client_connection_id_length(QUIC_DEFAULT_CONNECTION_ID_LENGTH);
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x13, 0x37, 0x42, 0x33,
+        // padding frame
+        0x00,
+    ];
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!("", t.framer.detailed_error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+}
+
+/// A short header from client to server omits the client connection ID.
+#[test]
+fn client_connection_id_from_short_header_to_server() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x13, 0x37, 0x42, 0x33,
+        // padding frame
+        0x00,
+    ];
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!("", t.framer.detailed_error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+}
+
+#[test]
+fn packet_header_with_0_byte_connection_id() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let packet_hp = vec![
+        // type (short header, 4 byte packet number)
+        frag("Unable to read first byte.", &[0x43]),
+        // connection_id
+        // packet number
+        frag("", &[0x12, 0x34, 0x56, 0x78]),
+    ];
+    assert!(!t.process_packet(&assemble(&packet_hp)));
+    assert_eq!(QuicErrorCode::QUIC_MISSING_PAYLOAD, t.framer.error());
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(&packet_hp, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+#[test]
+fn packet_header_with_version_flag() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    let packet49 = vec![
+        // type (long header with packet type ZERO_RTT_PROTECTED and 4 bytes
+        // packet number)
+        frag("Unable to read first byte.", &[0xD3]),
+        // version tag
+        frag(
+            "Unable to read protocol version.",
+            &[0x00, 0x00, 0x00, 0x01],
+        ),
+        // destination connection ID length
+        frag("Unable to read destination connection ID.", &[0x08]),
+        // destination connection ID
+        frag(
+            "Unable to read destination connection ID.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10],
+        ),
+        // source connection ID length
+        frag("Unable to read source connection ID.", &[0x00]),
+        // long header packet length
+        frag("Unable to read long header payload length.", &[0x04]),
+        // packet number
+        frag(
+            "Long header payload length longer than packet.",
+            &[0x12, 0x34, 0x56, 0x78],
+        ),
+    ];
+    assert!(!t.process_packet(&assemble(&packet49)));
+    assert_eq!(QuicErrorCode::QUIC_MISSING_PAYLOAD, t.framer.error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert!(t.header().version_flag);
+    assert_eq!(ParsedQuicVersion::rfc_v1(), t.header().version);
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(&packet49, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+#[test]
+fn packet_header_with_4_byte_packet_number() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(PACKET_NUMBER - 2));
+    let packet_hp = vec![
+        // type (short header, 4 byte packet number)
+        frag("Unable to read first byte.", &[0x43]),
+        // connection_id
+        frag(
+            "Unable to read destination connection ID.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10],
+        ),
+        // packet number
+        frag("", &[0x12, 0x34, 0x56, 0x78]),
+    ];
+    assert!(!t.process_packet(&assemble(&packet_hp)));
+    assert_eq!(QuicErrorCode::QUIC_MISSING_PAYLOAD, t.framer.error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(&packet_hp, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+#[test]
+fn packet_header_with_2_byte_packet_number() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(PACKET_NUMBER - 2));
+    let packet_hp = vec![
+        // type (short header, 2 byte packet number)
+        frag("Unable to read first byte.", &[0x41]),
+        // connection_id
+        frag(
+            "Unable to read destination connection ID.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10],
+        ),
+        // packet number
+        frag("", &[0x56, 0x78]),
+        // padding
+        frag("", &[0x00, 0x00]),
+    ];
+    assert!(t.process_packet(&assemble(&packet_hp)));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumberLength::PACKET_2BYTE_PACKET_NUMBER,
+        t.header().packet_number_length
+    );
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(&packet_hp, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+#[test]
+fn packet_header_with_1_byte_packet_number() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(PACKET_NUMBER - 2));
+    let packet_hp = vec![
+        // type (8 byte connection_id and 1 byte packet number)
+        frag("Unable to read first byte.", &[0x40]),
+        // connection_id
+        frag(
+            "Unable to read destination connection ID.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10],
+        ),
+        // packet number
+        frag("", &[0x78]),
+        // padding
+        frag("", &[0x00, 0x00, 0x00]),
+    ];
+    assert!(t.process_packet(&assemble(&packet_hp)));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        t.header().packet_number_length
+    );
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(&packet_hp, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+/// A packet from the past leaves later packet numbers decoded from the largest received.
+#[test]
+fn packet_number_decreases_then_increases() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    let mut header = QuicPacketHeader {
+        destination_connection_id: framer_test_connection_id(),
+        version_flag: false,
+        packet_number: QuicPacketNumber::new(PACKET_NUMBER - 2),
+        ..QuicPacketHeader::default()
+    };
+    let frames = [QuicFrame::Padding(QuicPaddingFrame::default())];
+    for (packet_number, packet_number_length) in [
+        (
+            PACKET_NUMBER - 2,
+            QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        ),
+        // A 1-byte packet number.
+        (
+            PACKET_NUMBER,
+            QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        ),
+        // A 2-byte packet number 256 packets ago.
+        (
+            PACKET_NUMBER - 256,
+            QuicPacketNumberLength::PACKET_2BYTE_PACKET_NUMBER,
+        ),
+        // Another 1-byte packet number.
+        (
+            PACKET_NUMBER - 1,
+            QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        ),
+    ] {
+        header.packet_number = QuicPacketNumber::new(packet_number);
+        header.packet_number_length = packet_number_length;
+        t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+        let data = build_unsized_data_packet(&mut t.framer, &header, &frames, None)
+            .expect("the packet is built");
+        t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+        assert!(t.process_packet(data.data()));
+        assert_eq!(
+            framer_test_connection_id(),
+            t.header().destination_connection_id
+        );
+        assert_eq!(packet_number_length, t.header().packet_number_length);
+        assert_eq!(
+            QuicPacketNumber::new(packet_number),
+            t.header().packet_number
+        );
+    }
+}
+
+/// A Long header of RFCv2 reaches a server framer at RFCv1, which asks its visitor.
+#[test]
+fn large_public_flag_with_mismatched_versions() {
+    const PAYLOAD_SIZE: usize = 5;
+    const AAD_SIZE: usize = 20;
+    let mut t = QuicFramerTest::new();
+    #[rustfmt::skip]
+    let mut packetv2: Vec<u8> = vec![
+        // type (long header, ZERO_RTT_PROTECTED, 4-byte packet number)
+        0xE3,
+        // version tag = QUICv2
+        0x6b, 0x33, 0x43, 0xcf,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // packet length
+        (PAYLOAD_SIZE + 20) as u8,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (padding frame)
+        0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    packetv2.resize(100, 0);
+    t.framer.set_encrypter(
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+        Box::new(TaggingEncrypter::new(0x70)),
+    );
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+        Box::new(TaggingDecrypter::new()),
+    );
+    let final_size = t.framer.encrypt_in_place(
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+        QuicPacketNumber::new(0x12345678),
+        AAD_SIZE,
+        PAYLOAD_SIZE + AAD_SIZE,
+        &mut packetv2,
+    );
+    assert!(t.process_packet(&packetv2[..final_size]));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(0, t.visitor.frame_count);
+    assert_eq!(1, t.visitor.version_mismatch);
+}
+
+#[test]
+fn stream_frame_with_version() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    let packet_ietf = vec![
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        frag("", &[0xD3]),
+        // version tag
+        frag("", &[0x00, 0x00, 0x00, 0x01]),
+        // destination connection ID length
+        frag("", &[0x08]),
+        // destination connection ID
+        frag("", &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10]),
+        // source connection ID length
+        frag("", &[0x00]),
+        // long header packet length
+        frag("", &[0x1E]),
+        // packet number
+        frag("", &[0x12, 0x34, 0x56, 0x78]),
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        frag("", &[0x08 | 0x01 | 0x02 | 0x04]),
+        // stream id
+        frag(
+            "Long header payload length longer than packet.",
+            &[VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04],
+        ),
+        // offset
+        frag(
+            "Long header payload length longer than packet.",
+            &[
+                VAR_INT62_EIGHT_BYTES + 0x3A,
+                0x98,
+                0xFE,
+                0xDC,
+                0x32,
+                0x10,
+                0x76,
+                0x54,
+            ],
+        ),
+        // data length
+        frag(
+            "Long header payload length longer than packet.",
+            &[VAR_INT62_ONE_BYTE + 0x0c],
+        ),
+        // data
+        frag(
+            "Long header payload length longer than packet.",
+            b"hello world!",
+        ),
+    ];
+    let encrypted = assemble(&packet_ietf);
+    assert!(t.process_packet(&encrypted));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    t.check_decryption_with_lengths(
+        &encrypted,
+        INCLUDE_VERSION,
+        8,
+        0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_1,
+    );
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    let (frame, data) = &t.visitor.stream_frames[0];
+    // The stream ID is STREAM_ID's last 3 bytes.
+    assert_eq!(0x00FFFFFF & STREAM_ID, frame.stream_id);
+    assert!(frame.fin);
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(b"hello world!", data.as_slice());
+
+    t.check_framing_boundaries(&packet_ietf, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+}
+
+#[test]
+fn reject_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.visitor.reject_packet = true;
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (STREAM Frame with FIN, LEN, and OFFSET bits set)
+        0x10 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+    ];
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    t.check_decryption(&packet, !INCLUDE_VERSION, 8, 0);
+    assert_eq!(0, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+}
+
+#[test]
+fn reject_public_header() {
+    let mut t = QuicFramerTest::new();
+    t.visitor.reject_public_header = true;
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 1 byte packet number)
+        0x40,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x01,
+    ];
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(!t.header().packet_number.is_initialized());
+}
+
+/// quiche installs a NullDecrypter at the Initial level, which a short header packet does not reach; the fixture's
+/// TestDecrypter stays there in its place.
+#[test]
+fn ietf_stateless_reset_packet() {
+    let mut t = QuicFramerTest::new();
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short packet, 1 byte packet number)
+        0x50,
+        // Random bytes
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        // stateless reset token
+        0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
+        0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+    ];
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    // No 1-RTT decrypter: the packet does not decrypt.
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+}
+
+/// As ietf_stateless_reset_packet, the NullDecrypter left out.
+#[test]
+fn ietf_stateless_reset_packet_invalid_stateless_reset_token() {
+    let mut t = QuicFramerTest::new();
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short packet, 1 byte packet number)
+        0x50,
+        // Random bytes
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        0x01, 0x11, 0x02, 0x22, 0x03, 0x33, 0x04, 0x44,
+        // stateless reset token
+        0xB6, 0x69, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    assert!(!t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_DECRYPTION_FAILURE, t.framer.error());
+}
+
+#[test]
+fn version_negotiation_packet_client() {
+    let mut t = QuicFramerTest::new();
+    let mut packet49 = vec![
+        // type (long header)
+        frag("", &[0x8F]),
+        // version tag
+        frag("", &[0x00, 0x00, 0x00, 0x00]),
+        frag("", &[0x08]),
+        // connection_id
+        frag("", &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10]),
+        frag("", &[0x00]),
+        // Supported versions
+        frag(
+            "Unable to read supported version in negotiation.",
+            &[0x00, 0x00, 0x00, 0x01, b'Q', b'2', b'.', b'0'],
+        ),
+    ];
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    assert!(t.process_packet(&assemble(&packet49)));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    let versions = &t
+        .visitor
+        .version_negotiation_packet
+        .as_ref()
+        .expect("a Version Negotiation packet was read")
+        .versions;
+    assert_eq!(1, versions.len());
+    assert_eq!(ParsedQuicVersion::rfc_v1(), versions[0]);
+
+    // Without the last version, every cut of the packet is invalid.
+    let last = &mut packet49.last_mut().expect("a fragment").fragment;
+    last.truncate(last.len() - 4);
+    t.check_framing_boundaries(
+        &packet49,
+        QuicErrorCode::QUIC_INVALID_VERSION_NEGOTIATION_PACKET,
+    );
+}
+
+#[test]
+fn version_negotiation_packet_server() {
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    #[rustfmt::skip]
+    let packet2: Vec<u8> = vec![
+        // public flags (long header with all ignored bits set)
+        0xFF,
+        // version
+        0x00, 0x00, 0x00, 0x00,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11,
+        // source connection ID length
+        0x00,
+        // supported versions
+        0x00, 0x00, 0x00, 0x01,
+        b'Q', b'2', b'.', b'0',
+    ];
+    assert!(!t.process_packet(&packet2));
+    assert_eq!(
+        QuicErrorCode::QUIC_INVALID_VERSION_NEGOTIATION_PACKET,
+        t.framer.error()
+    );
+    assert_eq!(
+        "Server received version negotiation packet.",
+        t.framer.detailed_error()
+    );
+    assert!(t.visitor.version_negotiation_packet.is_none());
+}
+
+#[test]
+fn parse_ietf_retry_packet() {
+    let mut t = QuicFramerTest::new();
+    // Only a server sends a Retry packet.
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    #[rustfmt::skip]
+    let packet_with_tag: Vec<u8> = vec![
+        // public flags (long header with packet type RETRY)
+        0xF0,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x00,
+        // source connection ID length
+        0x08,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11,
+        // retry token
+        b'H', b'e', b'l', b'l', b'o', b' ', b't', b'h', b'i', b's',
+        b' ', b'i', b's', b' ', b'R', b'E', b'T', b'R', b'Y', b'!',
+        // retry token integrity tag
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+    ];
+    assert!(t.process_packet(&packet_with_tag));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert!(t.visitor.on_retry_packet_called);
+    let expected_integrity_tag: [u8; 16] = [
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
+        0x0f,
+    ];
+    assert_eq!(
+        hex(&expected_integrity_tag),
+        hex(t.visitor.retry_token_integrity_tag.as_deref().unwrap()),
+        "retry integrity tag"
+    );
+    assert_eq!(
+        hex(&packet_with_tag[..35]),
+        hex(t.visitor.retry_without_tag.as_deref().unwrap()),
+        "retry without tag"
+    );
+    assert_eq!(
+        Some(framer_test_connection_id_plus_one()),
+        t.visitor.retry_new_connection_id
+    );
+    assert_eq!(
+        Some(b"Hello this is RETRY!".as_slice()),
+        t.visitor.retry_token.as_deref()
+    );
+
+    // A server drops a Retry packet without acting on it.
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    t.visitor.retry_original_connection_id = None;
+    t.visitor.retry_new_connection_id = None;
+    t.visitor.retry_token = None;
+    t.visitor.retry_token_integrity_tag = None;
+    t.visitor.retry_without_tag = None;
+    t.visitor.on_retry_packet_called = false;
+    assert!(!t.process_packet(&packet_with_tag));
+    assert_eq!(QuicErrorCode::QUIC_INVALID_PACKET_HEADER, t.framer.error());
+    assert_eq!(
+        "Client-initiated RETRY is invalid.",
+        t.framer.detailed_error()
+    );
+    assert!(!t.visitor.on_retry_packet_called);
+    assert!(t.visitor.retry_new_connection_id.is_none());
+    assert!(t.visitor.retry_token.is_none());
+    assert!(t.visitor.retry_token_integrity_tag.is_none());
+    assert!(t.visitor.retry_without_tag.is_none());
+}
+
+#[test]
+fn client_receives_wrong_version() {
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    #[rustfmt::skip]
+    let packetv2: Vec<u8> = vec![
+        // type (long header, ZERO_RTT_PROTECTED, 4-byte packet number)
+        0xE3,
+        // version tag = QUICv2
+        0x6b, 0x33, 0x43, 0xcf,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // packet length
+        0x09, // packet_number + payload = 9
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (padding frame)
+        0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    assert!(!t.process_packet(&packetv2));
+    assert_eq!(QuicErrorCode::QUIC_PACKET_WRONG_VERSION, t.framer.error());
+    assert_eq!(
+        "Client received unexpected version.",
+        t.framer.detailed_error()
+    );
+}
+
+#[test]
+fn client_receives_unknown_version() {
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // public flags (long header with packet type INITIAL)
+        0xC3,
+        // version that is different from the framer's version
+        b'Q', b'0', b'4', b'3',
+        // connection ID lengths
+        0x05,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x01,
+        // padding frame
+        0x00,
+    ];
+    assert!(!t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_PACKET_WRONG_VERSION, t.framer.error());
+    assert_eq!(
+        "Client received unexpected version.",
+        t.framer.detailed_error()
+    );
+}
+
+#[test]
+fn packet_header_with_variable_length_connection_id() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    let connection_id =
+        QuicConnectionId::new(&[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x42]);
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(PACKET_NUMBER - 2));
+    t.framer
+        .set_expected_server_connection_id_length_for_tests(connection_id.length());
+    let packet_with_padding = vec![
+        // type (8 byte connection_id and 1 byte packet number)
+        frag("Unable to read first byte.", &[0x40]),
+        // connection_id
+        frag(
+            "Unable to read destination connection ID.",
+            &[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x42],
+        ),
+        // packet number
+        frag("", &[0x78]),
+        // padding
+        frag("", &[0x00, 0x00, 0x00]),
+    ];
+    assert!(t.process_packet(&assemble(&packet_with_padding)));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(connection_id, t.header().destination_connection_id);
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        t.header().packet_number_length
+    );
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+
+    t.check_framing_boundaries(
+        &packet_with_padding,
+        QuicErrorCode::QUIC_INVALID_PACKET_HEADER,
+    );
+}
+
+#[test]
+fn client_connection_id_from_long_header_to_client() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_HANDSHAKE);
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    #[rustfmt::skip]
+    let packet49: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x00,
+        // padding frame
+        0x00,
+    ];
+    assert!(t.process_packet(&packet49));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!("", t.framer.detailed_error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+}
+
+#[test]
+fn client_connection_id_from_long_header_to_server() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_HANDSHAKE);
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    #[rustfmt::skip]
+    let packet49: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // connection ID lengths
+        0x00, 0x08,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x00,
+        // padding frame
+        0x00,
+    ];
+    assert!(t.process_packet(&packet49));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!("", t.framer.detailed_error());
+    assert_eq!(framer_test_connection_id(), t.header().source_connection_id);
+}
+
+#[test]
+fn spin_bit() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(PACKET_NUMBER - 2));
+    #[rustfmt::skip]
+    let packet: Vec<u8> = vec![
+        // type (short header, 1 byte packet number, spin bit on)
+        0x40 | FLAGS_SPIN_BIT,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x78,
+        // padding
+        0x00, 0x00, 0x00,
+    ];
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(
+        framer_test_connection_id(),
+        t.header().destination_connection_id
+    );
+    assert!(!t.header().version_flag);
+    assert_eq!(
+        QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        t.header().packet_number_length
+    );
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        t.header().packet_number
+    );
+    assert!(t.header().spin_bit);
 }

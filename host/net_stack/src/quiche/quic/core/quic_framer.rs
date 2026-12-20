@@ -1,14 +1,20 @@
 //! quiche/quic/core/quic_framer.cc at 0b2bc13f: the packet number encoding (RFC 9000 §17.1 Packet Number Encoding
-//! and Decoding), the frame readers, the frame writers and the frame sizes, and the packet writers with packet
-//! protection. quiche's static members are this module's functions. Chrome's client runs RFCv1 alone, so only the
-//! IETF arms are ported: gQUIC's flags, stream ID, offset and ACK block encodings (GetPacketNumberFlags,
-//! ReadAckPacketNumberLength, GetStreamIdSize, GetStreamOffsetSize, GetAckFrameInfo, the STOP_WAITING and GOAWAY
-//! sizes and the gQUIC Append* writers) have no counterpart, and AppendTypeByte and AppendStreamFrame are
-//! AppendIetfFrameType and AppendIetfStreamFrame. Nor are the ACK receive timestamps: no caller in Chrome sets a
-//! maximum per ACK, so none are read or written. Nor is what only a server calls: BuildVersionNegotiationPacket,
-//! BuildIetfStatelessResetPacket, the version negotiation probes and ParsePublicHeaderDispatcher. ParsePublicHeader
-//! itself is the client's header reader too: ProcessIetfPacketHeader calls it for every IETF QUIC packet.
+//! and Decoding), the frame readers, the frame writers and the frame sizes, the packet writers with packet
+//! protection, and the packet readers with header protection removal, decryption and key update. quiche's static
+//! members are this module's functions. Chrome's client runs RFCv1 alone, so only the IETF arms are ported, a
+//! framer's own version being IETF QUIC: gQUIC's flags, stream ID, offset and ACK block encodings
+//! (GetPacketNumberFlags, ReadAckPacketNumberLength, GetStreamIdSize, GetStreamOffsetSize, GetAckFrameInfo, the
+//! STOP_WAITING and GOAWAY sizes and the gQUIC Append* writers) have no counterpart, AppendTypeByte and
+//! AppendStreamFrame are AppendIetfFrameType and AppendIetfStreamFrame, and neither are gQUIC's header and frame
+//! readers (ParsePublicHeaderGoogleQuic, ProcessIetfHeaderTypeByte, ProcessAndValidateIetfConnectionIdLength,
+//! ProcessFrameData), its diversification nonce, nor SetDecrypter and SetAlternativeDecrypter. Nor are the ACK
+//! receive timestamps: no caller in Chrome sets a maximum per ACK, so none are read or written. Nor is what only a
+//! server calls: BuildVersionNegotiationPacket, BuildIetfStatelessResetPacket, the version negotiation probes,
+//! ParsePublicHeaderDispatcher and TryDecryptInitialPacketDispatcher. ParsePublicHeader itself is the client's
+//! header reader too: ProcessIetfPacketHeader calls it for every packet. Nor is SCONE, whose packets nothing in
+//! net/quic asks to parse, nor RecordDroppedPacketReason's histogram.
 
+use super::crypto::quic_decrypter::QuicDecrypter;
 use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
@@ -38,8 +44,8 @@ use super::quic_connection_id::{
 };
 use super::quic_constants::{
     CONNECTION_ID_LENGTH_SIZE, DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID,
-    MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT, MAX_QUIC_STREAM_ID,
-    first_sending_packet_number,
+    MAX_INCOMING_PACKET_SIZE, MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT,
+    MAX_QUIC_STREAM_ID, RETRY_INTEGRITY_TAG_LENGTH, first_sending_packet_number,
 };
 use super::quic_data_reader::QuicDataReader;
 use super::quic_data_writer::QuicDataWriter;
@@ -48,21 +54,29 @@ use super::quic_error_codes::{
     ietf_reset_stream_error_code_to_rst_stream_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
-use super::quic_packets::{QuicPacket, QuicPacketHeader, get_server_connection_id_as_sender};
+use super::quic_packets::{
+    QuicEncryptedPacket, QuicPacket, QuicPacketHeader, QuicVersionNegotiationPacket,
+    get_client_connection_id_as_recipient, get_included_destination_connection_id_length,
+    get_included_source_connection_id_length, get_server_connection_id_as_recipient,
+    get_server_connection_id_as_sender, get_start_of_encrypted_data_with_lengths,
+};
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::QuicTimeDelta;
 use super::quic_types::{
     EncryptionLevel, FLAGS_FIXED_BIT, FLAGS_KEY_PHASE_BIT, FLAGS_LONG_HEADER, FLAGS_SPIN_BIT,
     IETF_STREAM_FRAME_FIN_BIT, IETF_STREAM_FRAME_LEN_BIT, IETF_STREAM_FRAME_OFF_BIT,
-    PacketNumberSpace, Perspective, QUIC_PATH_FRAME_BUFFER_SIZE, QuicByteCount,
-    QuicConnectionCloseType, QuicEcnCounts, QuicIetfFrameType, QuicLongHeaderType, QuicPacketCount,
-    QuicPacketLength, QuicPacketNumberLength, QuicStreamId, QuicStreamOffset,
-    STATELESS_RESET_TOKEN_LENGTH, WriteStreamDataResult, encryption_level_to_string,
-    is_ietf_ack_frame, is_ietf_stream_frame, quic_ietf_frame_type_string,
+    KeyUpdateReason, PacketHeaderFormat, PacketNumberSpace, Perspective,
+    QUIC_PATH_FRAME_BUFFER_SIZE, QuicByteCount, QuicConnectionCloseType, QuicEcnCounts,
+    QuicIetfFrameType, QuicLongHeaderType, QuicPacketCount, QuicPacketLength,
+    QuicPacketNumberLength, QuicStreamId, QuicStreamOffset, STATELESS_RESET_TOKEN_LENGTH,
+    StatelessResetToken, WriteStreamDataResult, encryption_level_to_string, is_ietf_ack_frame,
+    is_ietf_stream_frame, quic_ietf_frame_type_string,
 };
 use super::quic_versions::{
-    ParsedQuicVersion, ParsedQuicVersionVector, QuicTransportVersion, create_quic_version_label,
-    parsed_quic_version_to_string, parsed_quic_version_vector_to_string,
+    ParsedQuicVersion, ParsedQuicVersionVector, QuicTransportVersion, QuicVersionLabel,
+    create_quic_version_label, parse_quic_version_label, parsed_quic_version_to_string,
+    parsed_quic_version_vector_to_string, quic_version_label_uses_4bit_connection_id_length,
+    unsupported_quic_version, version_is_ietf_quic,
 };
 use crate::quiche::common::quiche_data_writer::{QuicheDataWriter, VAR_INT62_MAX_VALUE};
 use crate::quiche::common::quiche_endian::{
@@ -453,11 +467,49 @@ pub fn get_ietf_stream_frame_type_byte(
     type_byte
 }
 
-/// The frame callbacks of quiche's QuicFramerVisitorInterface, in its order. A callback returning false stops
-/// the packet's processing without an error. The packet callbacks land with the packet half.
+/// quiche's QuicFramerVisitorInterface, in its order, without gQUIC's STOP_WAITING, GOAWAY and receive timestamp
+/// callbacks and SCONE's OnSconePacket. A callback returning false stops the packet's processing without an
+/// error.
 pub trait QuicFramerVisitorInterface {
     /// The framer met an error, which `framer.error()` and `framer.detailed_error()` state.
     fn on_error(&mut self, framer: &QuicFramer);
+    /// A server's framer read a long header of `received_version`, not its own. True to go on, once the visitor
+    /// has set the framer's version to it; false drops the packet.
+    fn on_protocol_version_mismatch(&mut self, received_version: ParsedQuicVersion) -> bool;
+    /// A packet arrived, before anything of it is read.
+    fn on_packet(&mut self);
+    /// A client's framer read a Version Negotiation packet.
+    fn on_version_negotiation_packet(&mut self, packet: &QuicVersionNegotiationPacket);
+    /// A client's framer read a Retry packet: `new_connection_id` is its Source Connection ID; under IETF QUIC
+    /// `original_connection_id` is empty, and `retry_without_tag` is the packet before its Retry Integrity Tag.
+    fn on_retry_packet(
+        &mut self,
+        original_connection_id: QuicConnectionId,
+        new_connection_id: QuicConnectionId,
+        retry_token: &[u8],
+        retry_integrity_tag: &[u8],
+        retry_without_tag: &[u8],
+    );
+    /// The header before its packet number was read, unauthenticated.
+    fn on_unauthenticated_public_header(&mut self, header: &QuicPacketHeader<'_>) -> bool;
+    /// The header with its packet number was read, unauthenticated.
+    fn on_unauthenticated_header(&mut self, header: &QuicPacketHeader<'_>) -> bool;
+    /// A packet of `length` bytes decrypted at `level`.
+    fn on_decrypted_packet(&mut self, length: usize, level: EncryptionLevel);
+    /// The decrypted packet's header.
+    fn on_packet_header(&mut self, header: &QuicPacketHeader<'_>) -> bool;
+    /// The bytes after the packet being read, which its long header's Length leaves out, start a packet whose
+    /// header was read and names the same destination connection ID (RFC 9000 §12.2 Coalescing Packets). The
+    /// visitor copies it and processes it after this one.
+    fn on_coalesced_packet(&mut self, packet: &QuicEncryptedPacket<'_>);
+    /// A packet whose header protection or payload did not decrypt at `decryption_level`;
+    /// `has_decryption_key` tells whether that level's key was installed.
+    fn on_undecryptable_packet(
+        &mut self,
+        packet: &QuicEncryptedPacket<'_>,
+        decryption_level: EncryptionLevel,
+        has_decryption_key: bool,
+    );
     fn on_stream_frame(&mut self, frame: &QuicStreamFrame<'_>) -> bool;
     fn on_crypto_frame(&mut self, frame: &QuicCryptoFrame<'_>) -> bool;
     /// An ACK frame starts; its ranges follow, from the largest down.
@@ -491,8 +543,25 @@ pub trait QuicFramerVisitorInterface {
     fn on_ack_frequency_frame(&mut self, frame: &QuicAckFrequencyFrame) -> bool;
     fn on_immediate_ack_frame(&mut self, frame: &QuicImmediateAckFrame) -> bool;
     fn on_reset_stream_at_frame(&mut self, frame: &QuicResetStreamAtFrame) -> bool;
+    /// The packet's frames were all read.
+    fn on_packet_complete(&mut self);
+    /// Whether `token` is the peer's stateless reset token.
+    fn is_valid_stateless_reset_token(&self, token: &StatelessResetToken) -> bool;
+    /// A short header packet that did not decrypt ended in the peer's stateless reset token (RFC 9000 §10.3
+    /// Stateless Reset).
+    fn on_authenticated_ietf_stateless_reset_packet(&mut self);
     fn on_max_streams_frame(&mut self, frame: &QuicMaxStreamsFrame) -> bool;
     fn on_streams_blocked_frame(&mut self, frame: &QuicStreamsBlockedFrame) -> bool;
+    /// A key update was performed, by either end (RFC 9001 §6 Key Update).
+    fn on_key_update(&mut self, reason: KeyUpdateReason);
+    /// The first packet of a key phase, the first phase among them, decrypted.
+    fn on_decrypted_first_packet_in_key_phase(&mut self);
+    /// The 1-RTT decrypter of the next key phase, the keys advanced one phase; None when it cannot be made.
+    fn advance_keys_and_create_current_one_rtt_decrypter(
+        &mut self,
+    ) -> Option<Box<dyn QuicDecrypter>>;
+    /// The 1-RTT encrypter of the phase the last advance_keys_and_create_current_one_rtt_decrypter reached.
+    fn create_current_one_rtt_encrypter(&mut self) -> Option<Box<dyn QuicEncrypter>>;
 }
 
 /// QuicFramer's state, for an IETF QUIC connection. The visitor is a parameter of each call rather than a pointer
@@ -505,10 +574,34 @@ pub struct QuicFramer {
     version: ParsedQuicVersion,
     supported_versions: ParsedQuicVersionVector,
     perspective: Perspective,
-    /// The encrypter of each encryption level, indexed by EncryptionLevel.
+    /// The encrypter and the decrypter of each encryption level, indexed by EncryptionLevel.
     encrypter: [Option<Box<dyn QuicEncrypter>>; EncryptionLevel::NUM_ENCRYPTION_LEVELS],
-    /// The key phase a short header carries (RFC 9001 §6 Key Update).
+    decrypter: [Option<Box<dyn QuicDecrypter>>; EncryptionLevel::NUM_ENCRYPTION_LEVELS],
+    /// Whether the 1-RTT keys may update (RFC 9001 §6 Key Update), and whether they have.
+    support_key_update_for_connection: bool,
+    key_update_performed: bool,
+    /// The key phase this endpoint's short headers carry and its 1-RTT keys belong to.
     current_key_phase_bit: bool,
+    /// The 1-RTT decrypters of the previous key phase, kept for reordered packets until discarded, and of the
+    /// next, made when a packet first claims that phase.
+    previous_decrypter: Option<Box<dyn QuicDecrypter>>,
+    next_decrypter: Option<Box<dyn QuicDecrypter>>,
+    /// The first packet received in the current key phase: a later one in the other phase starts a key update,
+    /// an earlier one belongs to the previous phase.
+    current_key_phase_first_received_packet_number: QuicPacketNumber,
+    /// The packets since the last that decrypted, each of which claimed the next key phase.
+    potential_peer_key_update_attempt_count: QuicPacketCount,
+    /// The largest packet number decrypted, overall and in each packet number space once multiple spaces are
+    /// supported; packet number decoding counts from it (RFC 9000 §A.3 Sample Packet Number Decoding Algorithm).
+    largest_packet_number: QuicPacketNumber,
+    largest_decrypted_packet_numbers:
+        [QuicPacketNumber; PacketNumberSpace::NUM_PACKET_NUMBER_SPACES],
+    supports_multiple_packet_number_spaces: bool,
+    /// The lengths of the server's and the client's connection IDs, which a short header does not state.
+    expected_server_connection_id_length: u8,
+    expected_client_connection_id_length: u8,
+    /// Whether a received Retry packet is ignored, as once one was accepted.
+    drop_incoming_retry_packets: bool,
     /// The packet number length of the header last written, which header protection masks.
     last_written_packet_number_length: usize,
     /// The type of the frame being read, and of the one before it; 0 outside a packet's frames.
@@ -524,8 +617,13 @@ pub struct QuicFramer {
 }
 
 impl QuicFramer {
-    /// A framer for `perspective`'s end, at the first of `supported_versions`, which is IETF QUIC's.
-    pub fn new(supported_versions: ParsedQuicVersionVector, perspective: Perspective) -> Self {
+    /// A framer for `perspective`'s end, at the first of `supported_versions`, which is IETF QUIC's, whose server
+    /// connection IDs take `expected_server_connection_id_length` bytes.
+    pub fn new(
+        supported_versions: ParsedQuicVersionVector,
+        perspective: Perspective,
+        expected_server_connection_id_length: u8,
+    ) -> Self {
         assert!(
             !supported_versions.is_empty(),
             "a framer supports a version"
@@ -539,7 +637,20 @@ impl QuicFramer {
             supported_versions,
             perspective,
             encrypter: Default::default(),
+            decrypter: Default::default(),
+            support_key_update_for_connection: false,
+            key_update_performed: false,
             current_key_phase_bit: false,
+            previous_decrypter: None,
+            next_decrypter: None,
+            current_key_phase_first_received_packet_number: QuicPacketNumber::default(),
+            potential_peer_key_update_attempt_count: 0,
+            largest_packet_number: QuicPacketNumber::default(),
+            largest_decrypted_packet_numbers: Default::default(),
+            supports_multiple_packet_number_spaces: false,
+            expected_server_connection_id_length,
+            expected_client_connection_id_length: 0,
+            drop_incoming_retry_packets: false,
             last_written_packet_number_length: 0,
             current_received_frame_type: 0,
             previously_received_frame_type: 0,
@@ -596,6 +707,18 @@ impl QuicFramer {
     #[cfg(test)]
     pub(crate) fn set_perspective_for_tests(&mut self, perspective: Perspective) {
         self.perspective = perspective;
+    }
+
+    /// QuicFramerPeer::SetLargestPacketNumber.
+    #[cfg(test)]
+    pub(crate) fn set_largest_packet_number_for_tests(&mut self, packet_number: QuicPacketNumber) {
+        self.largest_packet_number = packet_number;
+    }
+
+    /// QuicFramerPeer::SetExpectedServerConnectionIDLength.
+    #[cfg(test)]
+    pub(crate) fn set_expected_server_connection_id_length_for_tests(&mut self, length: u8) {
+        self.expected_server_connection_id_length = length;
     }
 
     pub fn first_sending_packet_number(&self) -> QuicPacketNumber {
@@ -1422,7 +1545,7 @@ impl QuicFramer {
     }
 
     /// ProcessNewConnectionIdFrame (RFC 9000 §19.15 NEW_CONNECTION_ID Frames): the connection ID is non-empty and
-    /// at most 20 bytes, QuicUtils::IsConnectionIdValidForVersion's bound for an IETF version.
+    /// valid for the framer's version.
     fn process_new_connection_id_frame(
         &mut self,
         reader: &mut QuicDataReader<'_>,
@@ -1451,7 +1574,7 @@ impl QuicFramer {
             self.set_detailed_error("Connection IDs in NEW_CONNECTION_ID cannot be empty.");
             return None;
         }
-        if frame.connection_id.length() > QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH {
+        if !is_connection_id_valid_for_ietf_version(&frame.connection_id) {
             self.set_detailed_error("Invalid new connection ID length for version.");
             return None;
         }
@@ -1475,6 +1598,1068 @@ impl QuicFramer {
             INVALID_CONTROL_FRAME_ID,
             sequence_number,
         ))
+    }
+}
+
+/// kConnectionIdLengthAdjustment, kDestinationConnectionIdLengthMask and kSourceConnectionIdLengthMask: a long
+/// header without length prefixes states each connection ID's length less 3 in a nibble of one byte.
+const CONNECTION_ID_LENGTH_ADJUSTMENT: u8 = 3;
+const DESTINATION_CONNECTION_ID_LENGTH_MASK: u8 = 0xF0;
+const SOURCE_CONNECTION_ID_LENGTH_MASK: u8 = 0x0F;
+
+/// kProxVersionLabel, "PROX": a version whose long headers do not follow QUIC's invariants.
+const PROX_VERSION_LABEL: QuicVersionLabel = 0x50524F58;
+
+/// QuicUtils::IsConnectionIdValidForVersion at an IETF QUIC version, the framer's: at most 20 bytes (RFC 9000
+/// §17.2 Long Header Packets).
+fn is_connection_id_valid_for_ietf_version(connection_id: &QuicConnectionId) -> bool {
+    connection_id.length() <= QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH
+}
+
+/// GetIetfPacketHeaderFormat: the form a first byte's header form bit states.
+fn get_ietf_packet_header_format(type_byte: u8) -> PacketHeaderFormat {
+    if is_long_header(type_byte) {
+        PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET
+    } else {
+        PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET
+    }
+}
+
+/// GetLongHeaderType: the type a long header's first byte states in bits 4 and 5, which RFCv2 renumbers (RFC 9369
+/// §3.2 Long Header Packet Types).
+pub fn get_long_header_type(r#type: u8, version: ParsedQuicVersion) -> QuicLongHeaderType {
+    debug_assert!(is_long_header(r#type), "{type:#04x} is a short header's");
+    let v2 = version.uses_v2_packet_types();
+    match (r#type & 0x30) >> 4 {
+        0 if v2 => QuicLongHeaderType::RETRY,
+        0 => QuicLongHeaderType::INITIAL,
+        1 if v2 => QuicLongHeaderType::INITIAL,
+        1 => QuicLongHeaderType::ZERO_RTT_PROTECTED,
+        2 if v2 => QuicLongHeaderType::ZERO_RTT_PROTECTED,
+        2 => QuicLongHeaderType::HANDSHAKE,
+        _ if v2 => QuicLongHeaderType::HANDSHAKE,
+        _ => QuicLongHeaderType::RETRY,
+    }
+}
+
+/// The packet number length a first byte's low two bits state: in the clear in gQUIC's long header, and once
+/// header protection is removed in IETF QUIC's.
+fn packet_number_length_from_type_byte(r#type: u8) -> QuicPacketNumberLength {
+    match r#type & 0x03 {
+        0 => QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        1 => QuicPacketNumberLength::PACKET_2BYTE_PACKET_NUMBER,
+        2 => QuicPacketNumberLength::PACKET_3BYTE_PACKET_NUMBER,
+        _ => QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+    }
+}
+
+/// GetPacketNumberSpace: the packet number space of a packet with `header`, before it is decrypted. A header of a
+/// packet that has none, which no caller passes, is a bug: None on the release arm.
+fn get_packet_number_space(header: &QuicPacketHeader<'_>) -> Option<PacketNumberSpace> {
+    match header.form {
+        PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET => {
+            Some(PacketNumberSpace::APPLICATION_DATA)
+        }
+        PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET => match header.long_packet_type {
+            QuicLongHeaderType::INITIAL => Some(PacketNumberSpace::INITIAL_DATA),
+            QuicLongHeaderType::HANDSHAKE => Some(PacketNumberSpace::HANDSHAKE_DATA),
+            QuicLongHeaderType::ZERO_RTT_PROTECTED => Some(PacketNumberSpace::APPLICATION_DATA),
+            other => {
+                apiclient_check::dfail!(&format!(
+                    "Try to get packet number space of long header type: {other}"
+                ));
+                None
+            }
+        },
+        PacketHeaderFormat::GOOGLE_QUIC_Q043_PACKET => {
+            apiclient_check::dfail!("Try to get packet number space of Google QUIC packet");
+            None
+        }
+    }
+}
+
+/// QuicUtils::GetPacketNumberSpace: the packet number space of a packet decrypted at `level`.
+fn get_packet_number_space_of_level(level: EncryptionLevel) -> PacketNumberSpace {
+    match level {
+        EncryptionLevel::ENCRYPTION_INITIAL => PacketNumberSpace::INITIAL_DATA,
+        EncryptionLevel::ENCRYPTION_HANDSHAKE => PacketNumberSpace::HANDSHAKE_DATA,
+        EncryptionLevel::ENCRYPTION_ZERO_RTT | EncryptionLevel::ENCRYPTION_FORWARD_SECURE => {
+            PacketNumberSpace::APPLICATION_DATA
+        }
+    }
+}
+
+/// GetEncryptionLevel: the level a packet with `header` is protected at. A header of a packet that is not
+/// protected, which no caller passes, is a bug: None on the release arm.
+fn get_encryption_level(header: &QuicPacketHeader<'_>) -> Option<EncryptionLevel> {
+    match header.form {
+        PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET => {
+            Some(EncryptionLevel::ENCRYPTION_FORWARD_SECURE)
+        }
+        PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET => match header.long_packet_type {
+            QuicLongHeaderType::INITIAL => Some(EncryptionLevel::ENCRYPTION_INITIAL),
+            QuicLongHeaderType::HANDSHAKE => Some(EncryptionLevel::ENCRYPTION_HANDSHAKE),
+            QuicLongHeaderType::ZERO_RTT_PROTECTED => Some(EncryptionLevel::ENCRYPTION_ZERO_RTT),
+            other => {
+                apiclient_check::dfail!(&format!("No encryption used with type {other}"));
+                None
+            }
+        },
+        PacketHeaderFormat::GOOGLE_QUIC_Q043_PACKET => {
+            apiclient_check::dfail!("Cannot determine EncryptionLevel from Google QUIC header");
+            None
+        }
+    }
+}
+
+/// IsVersionNegotiation: whether `header` is a Version Negotiation packet's (RFC 9000 §17.2.1 Version Negotiation
+/// Packet).
+fn is_version_negotiation(header: &QuicPacketHeader<'_>) -> bool {
+    header.form == PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET
+        && header.long_packet_type == QuicLongHeaderType::VERSION_NEGOTIATION
+}
+
+/// What ParsePublicHeader reads of a packet's header, up to the long header's token; the connection IDs and the
+/// token borrow from the packet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PublicHeader<'a> {
+    pub first_byte: u8,
+    pub format: PacketHeaderFormat,
+    pub version_present: bool,
+    /// Whether the long header's connection IDs carry length prefixes, as every IETF QUIC version's do.
+    pub has_length_prefix: bool,
+    pub version_label: QuicVersionLabel,
+    pub parsed_version: ParsedQuicVersion,
+    pub destination_connection_id: &'a [u8],
+    pub source_connection_id: &'a [u8],
+    /// INVALID_PACKET_TYPE for a short header and for a version this endpoint does not know.
+    pub long_packet_type: QuicLongHeaderType,
+    pub retry_token_length_length: QuicheVariableLengthIntegerLength,
+    pub retry_token: &'a [u8],
+}
+
+/// PacketIsIetfQuic: whether a long header labelled `version_label` follows QUIC's invariants (RFC 8999), its
+/// connection IDs length-prefixed. A version this endpoint does not know is taken to, except the old versions with
+/// 4-bit connection ID lengths, old version negotiation probes and the PROX version, which `reader`'s next byte,
+/// the one that would be the destination connection ID's length, tells apart.
+fn packet_is_ietf_quic(
+    reader: &QuicDataReader<'_>,
+    parsed_version: ParsedQuicVersion,
+    version_label: QuicVersionLabel,
+    first_byte: u8,
+) -> bool {
+    if parsed_version.is_known() {
+        return parsed_version.is_ietf_quic();
+    }
+    if quic_version_label_uses_4bit_connection_id_length(version_label) {
+        return false;
+    }
+    if reader.is_done_reading() {
+        return true;
+    }
+    let connection_id_length_byte = reader.peek_byte();
+    // An older version negotiation probe of WriteClientVersionNegotiationProbePacket's.
+    if first_byte == 0xc0
+        && connection_id_length_byte & 0x0f == 0
+        && connection_id_length_byte >= 0x50
+        && version_label == 0xcabadaba
+    {
+        return false;
+    }
+    if connection_id_length_byte & 0x0f == 0
+        && connection_id_length_byte >= 0x20
+        && version_label == PROX_VERSION_LABEL
+    {
+        return false;
+    }
+    true
+}
+
+/// ParseLongHeaderConnectionIds: a long header's destination and source connection IDs, each after a length byte
+/// when `has_length_prefix`, and otherwise after one byte holding both lengths in nibbles.
+fn parse_long_header_connection_ids<'a>(
+    reader: &mut QuicDataReader<'a>,
+    has_length_prefix: bool,
+    version_label: QuicVersionLabel,
+) -> Result<(&'a [u8], &'a [u8]), &'static str> {
+    if has_length_prefix {
+        let Some(destination_connection_id) = reader.read_string_piece8() else {
+            return Err("Unable to read destination connection ID.");
+        };
+        let Some(source_connection_id) = reader.read_string_piece8() else {
+            // PROX does not follow the invariants, so what is read as the source connection ID's length may be a
+            // payload byte; its source connection ID is then empty.
+            if version_label == PROX_VERSION_LABEL {
+                return Ok((destination_connection_id, &[]));
+            }
+            return Err("Unable to read source connection ID.");
+        };
+        return Ok((destination_connection_id, source_connection_id));
+    }
+    let Some(connection_id_lengths_byte) = reader.read_uint8() else {
+        return Err("Unable to read connection ID lengths.");
+    };
+    let adjust = |length: u8| {
+        if length == 0 {
+            0
+        } else {
+            length + CONNECTION_ID_LENGTH_ADJUSTMENT
+        }
+    };
+    let destination_connection_id_length =
+        adjust((connection_id_lengths_byte & DESTINATION_CONNECTION_ID_LENGTH_MASK) >> 4);
+    let source_connection_id_length =
+        adjust(connection_id_lengths_byte & SOURCE_CONNECTION_ID_LENGTH_MASK);
+    let Some(destination_connection_id) =
+        reader.read_string_piece(usize::from(destination_connection_id_length))
+    else {
+        return Err("Unable to read destination connection ID.");
+    };
+    let Some(source_connection_id) =
+        reader.read_string_piece(usize::from(source_connection_id_length))
+    else {
+        return Err("Unable to read source connection ID.");
+    };
+    Ok((destination_connection_id, source_connection_id))
+}
+
+/// ParsePublicHeader: an IETF header's first byte and, for a short header, its destination connection ID of
+/// `expected_destination_connection_id_length` bytes, or for a long header (RFC 9000 §17.2 Long Header Packets)
+/// its version, connection IDs, type and an Initial packet's token. It reads no further than what is not
+/// protected. On failure, the detailed error; the error code is QUIC_INVALID_PACKET_HEADER. gQUIC's header
+/// (ParsePublicHeaderGoogleQuic, quiche's ietf_format false) is not ported.
+pub fn parse_public_header<'a>(
+    reader: &mut QuicDataReader<'a>,
+    expected_destination_connection_id_length: u8,
+) -> Result<PublicHeader<'a>, &'static str> {
+    let Some(first_byte) = reader.read_uint8() else {
+        return Err("Unable to read first byte.");
+    };
+    let mut parsed = PublicHeader {
+        first_byte,
+        format: get_ietf_packet_header_format(first_byte),
+        version_present: false,
+        has_length_prefix: false,
+        version_label: 0,
+        parsed_version: unsupported_quic_version(),
+        destination_connection_id: &[],
+        source_connection_id: &[],
+        long_packet_type: QuicLongHeaderType::INVALID_PACKET_TYPE,
+        retry_token_length_length:
+            QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        retry_token: &[],
+    };
+    if parsed.format == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET {
+        let Some(destination_connection_id) =
+            reader.read_string_piece(usize::from(expected_destination_connection_id_length))
+        else {
+            return Err("Unable to read destination connection ID.");
+        };
+        parsed.destination_connection_id = destination_connection_id;
+        return Ok(parsed);
+    }
+    parsed.version_present = true;
+    // ProcessVersionLabel.
+    let Some(version_label) = reader.read_uint32() else {
+        return Err("Unable to read protocol version.");
+    };
+    parsed.version_label = version_label;
+    if version_label == 0 {
+        parsed.long_packet_type = QuicLongHeaderType::VERSION_NEGOTIATION;
+    }
+    parsed.parsed_version = parse_quic_version_label(version_label);
+    parsed.has_length_prefix =
+        packet_is_ietf_quic(reader, parsed.parsed_version, version_label, first_byte);
+    (
+        parsed.destination_connection_id,
+        parsed.source_connection_id,
+    ) = parse_long_header_connection_ids(reader, parsed.has_length_prefix, version_label)?;
+    if !parsed.parsed_version.is_known() {
+        // Nothing past the connection IDs is common to every version.
+        return Ok(parsed);
+    }
+    parsed.long_packet_type = get_long_header_type(first_byte, parsed.parsed_version);
+    // Only an IETF Initial packet carries a token (RFC 9000 §17.2.2 Initial Packet).
+    if parsed.long_packet_type != QuicLongHeaderType::INITIAL
+        || !parsed.parsed_version.is_ietf_quic()
+    {
+        return Ok(parsed);
+    }
+    let retry_token_length_length = reader.peek_var_int62_length();
+    let Some(retry_token_length) = reader.read_var_int62() else {
+        return Err("Unable to read retry token length.");
+    };
+    parsed.retry_token_length_length = retry_token_length_length;
+    let Some(retry_token) = usize::try_from(retry_token_length)
+        .ok()
+        .and_then(|length| reader.read_string_piece(length))
+    else {
+        return Err("Unable to read retry token.");
+    };
+    parsed.retry_token = retry_token;
+    Ok(parsed)
+}
+
+/// Which 1-RTT decrypter DecryptPayload opens a packet with.
+enum OneRttKeyPhase {
+    Current,
+    Next,
+    Previous,
+}
+
+/// The packet readers: ProcessPacket and what it calls, header protection removal and decryption, and the
+/// decrypters with the key update they perform (RFC 9001 §6 Key Update).
+impl QuicFramer {
+    /// InstallDecrypter: `decrypter` decrypts at `level` from now on.
+    pub fn install_decrypter(&mut self, level: EncryptionLevel, decrypter: Box<dyn QuicDecrypter>) {
+        self.decrypter[level as usize] = Some(decrypter);
+    }
+
+    pub fn remove_decrypter(&mut self, level: EncryptionLevel) {
+        self.decrypter[level as usize] = None;
+    }
+
+    pub fn has_decrypter_of_encryption_level(&self, level: EncryptionLevel) -> bool {
+        self.decrypter[level as usize].is_some()
+    }
+
+    /// GetDecrypter.
+    pub fn get_decrypter(&self, level: EncryptionLevel) -> Option<&dyn QuicDecrypter> {
+        self.decrypter[level as usize].as_deref()
+    }
+
+    /// SetKeyUpdateSupportForConnection: whether a packet in the other key phase updates the 1-RTT keys.
+    pub fn set_key_update_support_for_connection(&mut self, enabled: bool) {
+        self.support_key_update_for_connection = enabled;
+    }
+
+    /// DiscardPreviousOneRttKeys: a packet of the previous key phase no longer decrypts (RFC 9001 §6.5 Receiving
+    /// with Different Keys).
+    pub fn discard_previous_one_rtt_keys(&mut self) {
+        debug_assert!(self.support_key_update_for_connection);
+        self.previous_decrypter = None;
+    }
+
+    /// PotentialPeerKeyUpdateAttemptCount: the packets since the last that decrypted, each of which claimed the
+    /// next key phase.
+    pub fn potential_peer_key_update_attempt_count(&self) -> QuicPacketCount {
+        self.potential_peer_key_update_attempt_count
+    }
+
+    /// DoKeyUpdate: the 1-RTT keys move to the next key phase, made by `visitor`, the current decrypter kept as the
+    /// previous one (RFC 9001 §6 Key Update). False when `visitor` cannot make the next keys, which is a bug.
+    pub fn do_key_update(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        reason: KeyUpdateReason,
+    ) -> bool {
+        debug_assert!(self.support_key_update_for_connection);
+        if self.next_decrypter.is_none() {
+            // A local key update makes the next decrypter here; a peer's made it when its packet arrived.
+            self.next_decrypter = visitor.advance_keys_and_create_current_one_rtt_decrypter();
+        }
+        let next_encrypter = visitor.create_current_one_rtt_encrypter();
+        let (Some(next_decrypter), Some(next_encrypter)) =
+            (self.next_decrypter.take(), next_encrypter)
+        else {
+            apiclient_check::dfail!("Failed to create next crypters");
+            return false;
+        };
+        self.key_update_performed = true;
+        self.current_key_phase_bit = !self.current_key_phase_bit;
+        self.current_key_phase_first_received_packet_number.clear();
+        let forward_secure = EncryptionLevel::ENCRYPTION_FORWARD_SECURE as usize;
+        self.previous_decrypter = self.decrypter[forward_secure].replace(next_decrypter);
+        self.encrypter[forward_secure] = Some(next_encrypter);
+        visitor.on_key_update(reason);
+        true
+    }
+
+    /// SetExpectedClientConnectionIdLength: the length of the client connection IDs a short header to this end
+    /// carries, when this end is the client.
+    pub fn set_expected_client_connection_id_length(&mut self, length: u8) {
+        self.expected_client_connection_id_length = length;
+    }
+
+    /// GetExpectedServerConnectionIdLength.
+    pub fn get_expected_server_connection_id_length(&self) -> u8 {
+        self.expected_server_connection_id_length
+    }
+
+    pub fn set_drop_incoming_retry_packets(&mut self, drop_incoming_retry_packets: bool) {
+        self.drop_incoming_retry_packets = drop_incoming_retry_packets;
+    }
+
+    /// EnableMultiplePacketNumberSpacesSupport: each packet number space decodes its packet numbers from its own
+    /// largest (RFC 9000 §12.3 Packet Numbers). Enabling it twice, or once a packet was read, is a bug.
+    pub fn enable_multiple_packet_number_spaces_support(&mut self) {
+        if self.supports_multiple_packet_number_spaces {
+            apiclient_check::dfail!("Multiple packet number spaces has already been enabled");
+            return;
+        }
+        if self.largest_packet_number.is_initialized() {
+            apiclient_check::dfail!(
+                "Try to enable multiple packet number spaces support after any packet has been received."
+            );
+            return;
+        }
+        self.supports_multiple_packet_number_spaces = true;
+    }
+
+    /// ProcessPacket: reads `packet`, a datagram or a packet coalesced in one, telling `visitor` what it holds.
+    /// False when it cannot be read or decrypted, which `error` and `detailed_error` state, or when
+    /// on_unauthenticated_header stops it; quiche's Retry reader also fails a short Retry packet without an error.
+    pub fn process_packet(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        packet: &QuicEncryptedPacket<'_>,
+    ) -> bool {
+        let mut reader = QuicDataReader::new(packet.data());
+        visitor.on_packet();
+        let mut header = QuicPacketHeader::default();
+        if !self.process_ietf_packet_header(&mut reader, &mut header) {
+            debug_assert!(!self.detailed_error.is_empty());
+            return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+        }
+        if !visitor.on_unauthenticated_public_header(&header) {
+            return true;
+        }
+        if is_version_negotiation(&header) {
+            if self.perspective == Perspective::IS_CLIENT {
+                return self.process_version_negotiation_packet(visitor, &mut reader, &header);
+            }
+            self.set_detailed_error("Server received version negotiation packet.");
+            return self.raise_error(
+                visitor,
+                QuicErrorCode::QUIC_INVALID_VERSION_NEGOTIATION_PACKET,
+            );
+        }
+        if header.version_flag && header.version != self.version {
+            if self.perspective == Perspective::IS_CLIENT {
+                // Only a Version Negotiation packet may carry another version.
+                self.set_detailed_error("Client received unexpected version.");
+                return self.raise_error(visitor, QuicErrorCode::QUIC_PACKET_WRONG_VERSION);
+            }
+            if !visitor.on_protocol_version_mismatch(header.version) {
+                return true;
+            }
+        }
+        if header.long_packet_type == QuicLongHeaderType::RETRY {
+            return self.process_retry_packet(visitor, &mut reader, &header);
+        }
+        if packet.length() as QuicByteCount <= MAX_INCOMING_PACKET_SIZE {
+            let mut buffer = [0u8; MAX_INCOMING_PACKET_SIZE as usize];
+            return self.process_ietf_data_packet(
+                visitor,
+                &mut reader,
+                &mut header,
+                packet,
+                &mut buffer,
+            );
+        }
+        let mut large_buffer = vec![0u8; packet.length()];
+        let rv = self.process_ietf_data_packet(
+            visitor,
+            &mut reader,
+            &mut header,
+            packet,
+            &mut large_buffer,
+        );
+        if rv {
+            apiclient_check::dfail!(&format!(
+                "QUIC should never successfully process packets larger than kMaxIncomingPacketSize. packet size:{}",
+                packet.length()
+            ));
+        }
+        rv
+    }
+
+    /// ProcessVersionNegotiationPacket (RFC 9000 §17.2.1 Version Negotiation Packet): the versions the server
+    /// lists, those this endpoint knows of, at least one label read.
+    fn process_version_negotiation_packet(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        reader: &mut QuicDataReader<'_>,
+        header: &QuicPacketHeader<'_>,
+    ) -> bool {
+        debug_assert_eq!(Perspective::IS_CLIENT, self.perspective);
+        let mut packet = QuicVersionNegotiationPacket::new(
+            get_server_connection_id_as_recipient(header, self.perspective).clone(),
+        );
+        loop {
+            let Some(version_label) = reader.read_uint32() else {
+                self.set_detailed_error("Unable to read supported version in negotiation.");
+                return self.raise_error(
+                    visitor,
+                    QuicErrorCode::QUIC_INVALID_VERSION_NEGOTIATION_PACKET,
+                );
+            };
+            let parsed_version = parse_quic_version_label(version_label);
+            if parsed_version != unsupported_quic_version() {
+                packet.versions.push(parsed_version);
+            }
+            if reader.is_done_reading() {
+                break;
+            }
+        }
+        visitor.on_version_negotiation_packet(&packet);
+        true
+    }
+
+    /// ProcessRetryPacket (RFC 9000 §17.2.5 Retry Packet): the token and the Retry Integrity Tag after it, which
+    /// the visitor checks. Unless retries are dropped, a packet too short for both fails without an error code.
+    fn process_retry_packet(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        reader: &mut QuicDataReader<'_>,
+        header: &QuicPacketHeader<'_>,
+    ) -> bool {
+        debug_assert_eq!(Perspective::IS_CLIENT, self.perspective);
+        if self.drop_incoming_retry_packets {
+            return true;
+        }
+        let bytes_remaining = reader.bytes_remaining();
+        if bytes_remaining <= RETRY_INTEGRITY_TAG_LENGTH {
+            self.set_detailed_error("Retry packet too short to parse integrity tag.");
+            return false;
+        }
+        let Some(retry_token) =
+            reader.read_string_piece(bytes_remaining - RETRY_INTEGRITY_TAG_LENGTH)
+        else {
+            self.set_detailed_error("Failed to read retry token.");
+            return false;
+        };
+        let retry_without_tag = reader.previously_read_payload();
+        let integrity_tag = reader.read_remaining_payload();
+        debug_assert_eq!(integrity_tag.len(), RETRY_INTEGRITY_TAG_LENGTH);
+        visitor.on_retry_packet(
+            QuicConnectionId::default(),
+            header.source_connection_id.clone(),
+            retry_token,
+            integrity_tag,
+            retry_without_tag,
+        );
+        true
+    }
+
+    /// MaybeProcessCoalescedPacket: the bytes after the `remaining_bytes_length` left in `encrypted_reader` that
+    /// `header`'s Length leaves out go to the visitor as a coalesced packet when its header reads and names the same
+    /// destination connection ID (RFC 9000 §12.2 Coalescing Packets). Otherwise they are dropped: an endpoint may
+    /// pad its Initial packets with bytes that are no packet.
+    fn maybe_process_coalesced_packet(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        encrypted_reader: &QuicDataReader<'_>,
+        remaining_bytes_length: u64,
+        header: &QuicPacketHeader<'_>,
+    ) {
+        if header.remaining_packet_length >= remaining_bytes_length {
+            return;
+        }
+        let remaining_data = encrypted_reader.peek_remaining_payload();
+        debug_assert_eq!(remaining_data.len() as u64, remaining_bytes_length);
+        let coalesced_data = &remaining_data[header.remaining_packet_length as usize..];
+        let mut coalesced_reader = QuicDataReader::new(coalesced_data);
+        let mut coalesced_header = QuicPacketHeader::default();
+        if !self.process_ietf_packet_header(&mut coalesced_reader, &mut coalesced_header) {
+            return;
+        }
+        if coalesced_header.destination_connection_id != header.destination_connection_id {
+            return;
+        }
+        visitor.on_coalesced_packet(&QuicEncryptedPacket::new(coalesced_data));
+    }
+
+    /// MaybeProcessIetfLength: an Initial, 0-RTT or Handshake packet's Length, which ends `encrypted_reader` at
+    /// the packet's end, the bytes after it handed on as a coalesced packet.
+    fn maybe_process_ietf_length(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        encrypted_reader: &mut QuicDataReader<'_>,
+        header: &mut QuicPacketHeader<'_>,
+    ) -> bool {
+        if !version_is_ietf_quic(header.version.transport_version)
+            || header.form != PacketHeaderFormat::IETF_QUIC_LONG_HEADER_PACKET
+            || !matches!(
+                header.long_packet_type,
+                QuicLongHeaderType::INITIAL
+                    | QuicLongHeaderType::HANDSHAKE
+                    | QuicLongHeaderType::ZERO_RTT_PROTECTED
+            )
+        {
+            return true;
+        }
+        header.length_length = encrypted_reader.peek_var_int62_length();
+        let Some(remaining_packet_length) = encrypted_reader.read_var_int62() else {
+            self.set_detailed_error("Unable to read long header payload length.");
+            return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+        };
+        header.remaining_packet_length = remaining_packet_length;
+        let remaining_bytes_length = encrypted_reader.bytes_remaining() as u64;
+        if header.remaining_packet_length > remaining_bytes_length {
+            self.set_detailed_error("Long header payload length longer than packet.");
+            return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+        }
+        self.maybe_process_coalesced_packet(
+            visitor,
+            encrypted_reader,
+            remaining_bytes_length,
+            header,
+        );
+        if !encrypted_reader.truncate_remaining(header.remaining_packet_length as usize) {
+            self.set_detailed_error("Length TruncateRemaining failed.");
+            apiclient_check::dfail!("Length TruncateRemaining failed.");
+            return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+        }
+        true
+    }
+
+    /// ProcessIetfDataPacket: removes an Initial, 0-RTT, Handshake or 1-RTT packet's header protection, decrypts
+    /// it into `decrypted_buffer` and reads its frames (RFC 9001 §5.5 Receiving Protected Packets). A client's
+    /// short header packet that does not decrypt is a stateless reset when it ends in the peer's token.
+    fn process_ietf_data_packet<'a>(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        encrypted_reader: &mut QuicDataReader<'a>,
+        header: &mut QuicPacketHeader<'a>,
+        packet: &QuicEncryptedPacket<'_>,
+        decrypted_buffer: &mut [u8],
+    ) -> bool {
+        debug_assert!(!header.has_possible_stateless_reset_token);
+        header.length_length = QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0;
+        header.remaining_packet_length = 0;
+        if header.form == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET
+            && self.perspective == Perspective::IS_CLIENT
+        {
+            // A stateless reset ends in its token (RFC 9000 §10.3.1 Detecting a Stateless Reset).
+            let remaining = encrypted_reader.peek_remaining_payload();
+            if let Some(token) = remaining
+                .len()
+                .checked_sub(STATELESS_RESET_TOKEN_LENGTH)
+                .map(|start| &remaining[start..])
+            {
+                header.has_possible_stateless_reset_token = true;
+                header.possible_stateless_reset_token.copy_from_slice(token);
+            }
+        }
+        if !self.maybe_process_ietf_length(visitor, encrypted_reader, header) {
+            return false;
+        }
+
+        let base_packet_number = if self.supports_multiple_packet_number_spaces {
+            let Some(pn_space) = get_packet_number_space(header) else {
+                return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+            };
+            self.largest_decrypted_packet_numbers[pn_space as usize]
+        } else {
+            self.largest_packet_number
+        };
+        let Some(expected_decryption_level) = get_encryption_level(header) else {
+            return self.raise_error(visitor, QuicErrorCode::QUIC_INVALID_PACKET_HEADER);
+        };
+        let mut full_packet_number = 0;
+        let mut associated_data = Vec::new();
+        let version = self.version;
+        let hp_removed = match self.decrypter[expected_decryption_level as usize].as_deref_mut() {
+            Some(decrypter) => Self::remove_header_protection(
+                encrypted_reader,
+                packet,
+                decrypter,
+                version,
+                base_packet_number,
+                header,
+                &mut full_packet_number,
+                &mut associated_data,
+            ),
+            None => false,
+        };
+        if !hp_removed {
+            if self.is_ietf_stateless_reset_packet(visitor, header) {
+                visitor.on_authenticated_ietf_stateless_reset_packet();
+                return true;
+            }
+            let has_decryption_key =
+                self.has_decrypter_of_encryption_level(expected_decryption_level);
+            visitor.on_undecryptable_packet(
+                &QuicEncryptedPacket::new(encrypted_reader.full_payload()),
+                expected_decryption_level,
+                has_decryption_key,
+            );
+            self.set_detailed_error(format!(
+                "Unable to decrypt {} header protection{}.",
+                encryption_level_to_string(expected_decryption_level),
+                if has_decryption_key {
+                    ""
+                } else {
+                    " (missing key)"
+                }
+            ));
+            return self.raise_error(visitor, QuicErrorCode::QUIC_DECRYPTION_FAILURE);
+        }
+        header.packet_number = QuicPacketNumber::new(full_packet_number);
+
+        if !visitor.on_unauthenticated_header(header) {
+            self.set_detailed_error("Visitor asked to stop processing of unauthenticated header.");
+            return false;
+        }
+
+        let encrypted = encrypted_reader.read_remaining_payload();
+        let Some((decrypted_length, decrypted_level)) = self.decrypt_payload(
+            visitor,
+            packet.length(),
+            encrypted,
+            &associated_data,
+            header,
+            decrypted_buffer,
+        ) else {
+            if self.is_ietf_stateless_reset_packet(visitor, header) {
+                visitor.on_authenticated_ietf_stateless_reset_packet();
+                return true;
+            }
+            let has_decryption_key =
+                self.has_decrypter_of_encryption_level(expected_decryption_level);
+            visitor.on_undecryptable_packet(
+                &QuicEncryptedPacket::new(encrypted_reader.full_payload()),
+                expected_decryption_level,
+                has_decryption_key,
+            );
+            self.set_detailed_error(format!(
+                "Unable to decrypt {} payload with reconstructed packet number {} (largest decrypted was {}){}.",
+                encryption_level_to_string(expected_decryption_level),
+                header.packet_number,
+                base_packet_number,
+                if has_decryption_key { "" } else { " (missing key)" }
+            ));
+            return self.raise_error(visitor, QuicErrorCode::QUIC_DECRYPTION_FAILURE);
+        };
+
+        if packet.length() as QuicByteCount > MAX_INCOMING_PACKET_SIZE {
+            self.set_detailed_error("Packet too large.");
+            return self.raise_error(visitor, QuicErrorCode::QUIC_PACKET_TOO_LARGE);
+        }
+
+        // The largest packet number moves only once the packet is authenticated.
+        if self.supports_multiple_packet_number_spaces {
+            self.largest_decrypted_packet_numbers
+                [get_packet_number_space_of_level(decrypted_level) as usize]
+                .update_max(header.packet_number);
+        } else {
+            self.largest_packet_number.update_max(header.packet_number);
+        }
+
+        if !visitor.on_packet_header(header) {
+            return true;
+        }
+
+        let mut reader = QuicDataReader::new(&decrypted_buffer[..decrypted_length]);
+        self.current_received_frame_type = 0;
+        self.previously_received_frame_type = 0;
+        let frames_read = self.process_ietf_frame_data(
+            visitor,
+            &mut reader,
+            expected_decryption_level,
+            decrypted_level,
+        );
+        self.current_received_frame_type = 0;
+        self.previously_received_frame_type = 0;
+        if !frames_read {
+            debug_assert_ne!(QuicErrorCode::QUIC_NO_ERROR, self.error);
+            debug_assert!(!self.detailed_error.is_empty());
+            return false;
+        }
+        visitor.on_packet_complete();
+        true
+    }
+
+    /// IsIetfStatelessResetPacket: whether `header`, a short header's, ends in the peer's stateless reset token.
+    pub fn is_ietf_stateless_reset_packet(
+        &self,
+        visitor: &dyn QuicFramerVisitorInterface,
+        header: &QuicPacketHeader<'_>,
+    ) -> bool {
+        if header.has_possible_stateless_reset_token && self.perspective != Perspective::IS_CLIENT {
+            apiclient_check::dfail!(
+                "has_possible_stateless_reset_token can only be true at client side."
+            );
+        }
+        header.form == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET
+            && header.has_possible_stateless_reset_token
+            && visitor.is_valid_stateless_reset_token(&header.possible_stateless_reset_token)
+    }
+
+    /// ProcessIetfPacketHeader: the header up to what header protection covers, through ParsePublicHeader, with
+    /// its connection IDs' lengths and the fixed bit checked (RFC 9000 §17 Packet Formats). False, with the
+    /// detailed error set, when it cannot be read or is invalid. quiche's arm for a framer whose own version is
+    /// gQUIC (ProcessIetfHeaderTypeByte, ProcessAndValidateIetfConnectionIdLength) is not ported.
+    fn process_ietf_packet_header<'a>(
+        &mut self,
+        reader: &mut QuicDataReader<'a>,
+        header: &mut QuicPacketHeader<'a>,
+    ) -> bool {
+        let expected_destination_connection_id_length = match self.perspective {
+            Perspective::IS_CLIENT => self.expected_client_connection_id_length,
+            Perspective::IS_SERVER => self.expected_server_connection_id_length,
+        };
+        let parsed = match parse_public_header(reader, expected_destination_connection_id_length) {
+            Ok(parsed) => parsed,
+            Err(detailed_error) => {
+                self.set_detailed_error(detailed_error);
+                return false;
+            }
+        };
+        header.type_byte = parsed.first_byte;
+        header.form = parsed.format;
+        header.version_flag = parsed.version_present;
+        header.version = parsed.parsed_version;
+        header.long_packet_type = parsed.long_packet_type;
+        header.retry_token_length_length = parsed.retry_token_length_length;
+        header.retry_token = parsed.retry_token;
+        header.destination_connection_id = QuicConnectionId::new(parsed.destination_connection_id);
+        header.source_connection_id = QuicConnectionId::new(parsed.source_connection_id);
+        header.destination_connection_id_included = QuicConnectionIdIncluded::CONNECTION_ID_PRESENT;
+        header.source_connection_id_included = if header.version_flag {
+            QuicConnectionIdIncluded::CONNECTION_ID_PRESENT
+        } else {
+            QuicConnectionIdIncluded::CONNECTION_ID_ABSENT
+        };
+
+        if !self.validate_received_connection_ids(header) {
+            return false;
+        }
+        if header.version_flag
+            && header.long_packet_type != QuicLongHeaderType::VERSION_NEGOTIATION
+            && header.type_byte & FLAGS_FIXED_BIT == 0
+        {
+            self.set_detailed_error("Fixed bit is 0 in long header.");
+            return false;
+        }
+        if !header.version_flag && header.type_byte & FLAGS_FIXED_BIT == 0 {
+            self.set_detailed_error("Fixed bit is 0 in short header.");
+            return false;
+        }
+        if !header.version_flag {
+            header.spin_bit = header.type_byte & FLAGS_SPIN_BIT != 0;
+            return true;
+        }
+        if header.long_packet_type == QuicLongHeaderType::RETRY {
+            if self.perspective == Perspective::IS_SERVER {
+                self.set_detailed_error("Client-initiated RETRY is invalid.");
+                return false;
+            }
+            return true;
+        }
+        // A gQUIC long header states its packet number length in the clear.
+        if header.version.is_known() && !header.version.is_ietf_quic() {
+            header.packet_number_length = packet_number_length_from_type_byte(header.type_byte);
+        }
+        true
+    }
+
+    /// ValidateReceivedConnectionIds: the connection IDs a header carries are valid for the framer's version. A
+    /// short header carries only the recipient's own.
+    fn validate_received_connection_ids(&mut self, header: &QuicPacketHeader<'_>) -> bool {
+        let short_header = header.form == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET;
+        if !(self.perspective == Perspective::IS_CLIENT && short_header)
+            && !is_connection_id_valid_for_ietf_version(get_server_connection_id_as_recipient(
+                header,
+                self.perspective,
+            ))
+        {
+            self.set_detailed_error("Received server connection ID with invalid length.");
+            return false;
+        }
+        if !(self.perspective == Perspective::IS_SERVER && short_header)
+            && !is_connection_id_valid_for_ietf_version(get_client_connection_id_as_recipient(
+                header,
+                self.perspective,
+            ))
+        {
+            self.set_detailed_error("Received client connection ID with invalid length.");
+            return false;
+        }
+        true
+    }
+
+    /// RemoveHeaderProtection (RFC 9001 §5.4 Header Protection): unmasks the first byte's low bits, 4 of a long
+    /// header's and 5 of a short header's, and the packet number after it in `reader`, with the mask `decrypter`
+    /// makes from the ciphertext 4 bytes after the packet number starts (§5.4.2 Header Protection Sample). The
+    /// full packet number is decoded from `base_packet_number` into `full_packet_number`, and the unmasked header
+    /// goes to `associated_data`. False when there is no sample or mask, or the packet number is cut off.
+    #[allow(clippy::too_many_arguments)]
+    fn remove_header_protection(
+        reader: &mut QuicDataReader<'_>,
+        packet: &QuicEncryptedPacket<'_>,
+        decrypter: &mut dyn QuicDecrypter,
+        version: ParsedQuicVersion,
+        base_packet_number: QuicPacketNumber,
+        header: &mut QuicPacketHeader<'_>,
+        full_packet_number: &mut u64,
+        associated_data: &mut Vec<u8>,
+    ) -> bool {
+        let mut sample_reader = QuicDataReader::new(reader.peek_remaining_payload());
+        if sample_reader.read_string_piece(4).is_none() {
+            return false;
+        }
+        let mask = decrypter.generate_header_protection_mask(&mut sample_reader);
+        let Some((&mask_byte, pn_mask)) = mask.split_first() else {
+            return false;
+        };
+        let bitmask = if is_long_header(header.type_byte) {
+            0x0f
+        } else {
+            0x1f
+        };
+        header.type_byte ^= mask_byte & bitmask;
+        header.packet_number_length = packet_number_length_from_type_byte(header.type_byte);
+        let packet_number_length = header.packet_number_length as usize;
+
+        let mut pn_buffer = [0u8; QuicPacketNumberLength::IETF_MAX_PACKET_NUMBER_LENGTH as usize];
+        for (i, unmasked) in pn_buffer[..packet_number_length].iter_mut().enumerate() {
+            let Some(&pn_mask_byte) = pn_mask.get(i) else {
+                return false;
+            };
+            let Some(protected_pn_byte) = reader.read_uint8() else {
+                return false;
+            };
+            *unmasked = protected_pn_byte ^ pn_mask_byte;
+        }
+        let Some(wire_packet_number) = QuicDataReader::new(&pn_buffer[..packet_number_length])
+            .read_bytes_to_uint64(packet_number_length)
+        else {
+            return false;
+        };
+        *full_packet_number = calculate_packet_number_from_wire(
+            header.packet_number_length,
+            base_packet_number,
+            wire_packet_number,
+        );
+
+        // The associated data is the header as sent, its first byte and packet number unmasked.
+        let start_of_encrypted_data = get_start_of_encrypted_data_with_lengths(
+            version.transport_version,
+            get_included_destination_connection_id_length(header),
+            get_included_source_connection_id_length(header),
+            header.version_flag,
+            header.packet_number_length,
+            header.retry_token_length_length,
+            header.retry_token.len() as QuicByteCount,
+            header.length_length,
+        );
+        let Some(ad) = packet.data().get(..start_of_encrypted_data) else {
+            apiclient_check::dfail!(&format!(
+                "the header's {start_of_encrypted_data} bytes are past the packet's {}",
+                packet.length()
+            ));
+            return false;
+        };
+        if ad.len() < 1 + packet_number_length {
+            return false;
+        }
+        associated_data.clear();
+        associated_data.extend_from_slice(ad);
+        associated_data[0] = header.type_byte;
+        let pn_start = associated_data.len() - packet_number_length;
+        associated_data[pn_start..].copy_from_slice(&pn_buffer[..packet_number_length]);
+        true
+    }
+
+    /// DecryptPayload: `encrypted` decrypted into `decrypted_buffer` at the level of `header`'s packet,
+    /// `associated_data` authenticated. A short header in the other key phase opens with the next key phase's
+    /// decrypter, and a key update follows once it decrypts, when it is newer than the first packet of the
+    /// current phase or no update was made yet; an older one opens with the previous phase's (RFC 9001 §6.5
+    /// Receiving with Different Keys). The plaintext's length and level, or None.
+    fn decrypt_payload(
+        &mut self,
+        visitor: &mut dyn QuicFramerVisitorInterface,
+        udp_packet_length: usize,
+        encrypted: &[u8],
+        associated_data: &[u8],
+        header: &QuicPacketHeader<'_>,
+        decrypted_buffer: &mut [u8],
+    ) -> Option<(usize, EncryptionLevel)> {
+        let level = get_encryption_level(header)?;
+        self.decrypter[level as usize].as_ref()?;
+        let mut key_phase = false;
+        let mut key_phase_parsed = false;
+        let mut attempt_key_update = false;
+        let mut key_phase_decrypter = OneRttKeyPhase::Current;
+        if self.support_key_update_for_connection
+            && header.form == PacketHeaderFormat::IETF_QUIC_SHORT_HEADER_PACKET
+        {
+            debug_assert_eq!(level, EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+            key_phase = header.type_byte & FLAGS_KEY_PHASE_BIT != 0;
+            key_phase_parsed = true;
+            if key_phase != self.current_key_phase_bit {
+                let first = self.current_key_phase_first_received_packet_number;
+                if (first.is_initialized() && header.packet_number > first)
+                    || (!first.is_initialized() && !self.key_update_performed)
+                {
+                    if self.next_decrypter.is_none() {
+                        self.next_decrypter =
+                            visitor.advance_keys_and_create_current_one_rtt_decrypter();
+                        if self.next_decrypter.is_none() {
+                            apiclient_check::dfail!("Failed to create next_decrypter");
+                            return None;
+                        }
+                    }
+                    attempt_key_update = true;
+                    self.potential_peer_key_update_attempt_count += 1;
+                    key_phase_decrypter = OneRttKeyPhase::Next;
+                } else if self.previous_decrypter.is_some() {
+                    key_phase_decrypter = OneRttKeyPhase::Previous;
+                } else {
+                    // A packet of the previous phase whose keys were discarded.
+                    return None;
+                }
+            }
+        }
+        let decrypter = match key_phase_decrypter {
+            OneRttKeyPhase::Current => self.decrypter[level as usize].as_deref_mut(),
+            OneRttKeyPhase::Next => self.next_decrypter.as_deref_mut(),
+            OneRttKeyPhase::Previous => self.previous_decrypter.as_deref_mut(),
+        }?;
+        let decrypted_length = decrypter.decrypt_packet(
+            header.packet_number.to_uint64(),
+            associated_data,
+            encrypted,
+            decrypted_buffer,
+        )?;
+        visitor.on_decrypted_packet(udp_packet_length, level);
+        let first = self.current_key_phase_first_received_packet_number;
+        if level == EncryptionLevel::ENCRYPTION_ZERO_RTT
+            && first.is_initialized()
+            && header.packet_number > first
+        {
+            self.set_detailed_error(format!(
+                "Decrypted a 0-RTT packet with a packet number {} which is higher than a 1-RTT packet number {first}",
+                header.packet_number
+            ));
+            self.raise_error(
+                visitor,
+                QuicErrorCode::QUIC_INVALID_0RTT_PACKET_NUMBER_OUT_OF_ORDER,
+            );
+            return None;
+        }
+        self.potential_peer_key_update_attempt_count = 0;
+        if attempt_key_update {
+            if !self.do_key_update(visitor, KeyUpdateReason::kRemote) {
+                self.set_detailed_error("Key update failed due to internal error");
+                self.raise_error(visitor, QuicErrorCode::QUIC_INTERNAL_ERROR);
+                return None;
+            }
+            debug_assert_eq!(self.current_key_phase_bit, key_phase);
+        }
+        // The first packet of the current phase is known only once one arrives, a local update among them.
+        if key_phase_parsed
+            && !self
+                .current_key_phase_first_received_packet_number
+                .is_initialized()
+            && key_phase == self.current_key_phase_bit
+        {
+            self.current_key_phase_first_received_packet_number = header.packet_number;
+            visitor.on_decrypted_first_packet_in_key_phase();
+        }
+        Some((decrypted_length, level))
     }
 }
 
@@ -2427,9 +3612,8 @@ impl QuicFramer {
         writer: &mut QuicDataWriter<'_>,
         length_field_offset: Option<&mut usize>,
     ) -> bool {
-        // QuicUtils::IsConnectionIdValidForVersion under IETF QUIC: at most 20 bytes.
         let server_connection_id = get_server_connection_id_as_sender(header, self.perspective);
-        if server_connection_id.length() > QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH {
+        if !is_connection_id_valid_for_ietf_version(server_connection_id) {
             apiclient_check::dfail!(&format!(
                 "AppendIetfPacketHeader: attempted to use connection ID {server_connection_id} which is invalid \
                  with version {}",
