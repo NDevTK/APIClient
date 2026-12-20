@@ -256,6 +256,20 @@ static JSValue cssd_block(JSContext *ctx, JSValueConst v)
     return JS_ThrowTypeError(ctx, "not a CSSStyleDeclaration");
 }
 
+/* The record of `obj`, a block this file minted, or JS_UNDEFINED for anything else; nothing is thrown. OWNED. */
+static JSValue cssd_block_peek(JSContext *ctx, JSValueConst obj)
+{
+    JSAtom k;
+    JSValue slots = JS_UNDEFINED;
+
+    if (!JS_IsObject(obj)) return JS_UNDEFINED;
+    k = JS_ValueToAtom(ctx, g_decl_key);
+    CHECK(k != JS_ATOM_NULL, "the CSS declaration block key could not be interned");
+    if (JS_GetOwnSlot(ctx, &slots, obj, k) <= 0) slots = JS_UNDEFINED;
+    JS_FreeAtom(ctx, k);
+    return slots;
+}
+
 /* §6.6's COMPUTED FLAG and READONLY FLAG. Both are written once by the creator and never change, so they are
    read as the booleans they are rather than inferred from which other field is set. */
 static bool cssd_flag(JSContext *ctx, JSValueConst block, const char *name)
@@ -495,7 +509,15 @@ static char *cssd_decl_source_name(const lxb_css_rule_declaration_t *d, const ch
  * ahead of order of appearance, so in `padding: 10px !important; padding-left: 20px` the important declaration
  * wins and the later one never enters the block — which is what
  * `css/cssom/cssstyledeclaration-csstext-important.html` asserts and every engine does. */
-typedef struct { char *name; char *value; bool important; } CssDecl;
+typedef struct {
+    char *name;
+    char *value;   /* numbers in CSSOM's form, which a page reads */
+    /* The same value with its numbers exact (LXB_CSS_NUMBER_FORM_EXACT), which is what the cascade parses again
+       (Chrome lays out `height: 10.015625px` at 10.015625px and reads it back as `10.0156px`). NULL exactly when
+       `value` is. */
+    char *exact;
+    bool important;
+} CssDecl;
 
 /* WHICH RULE'S BLOCK is being collected — css_style_declaration.h's `CssomBlockContext`, which states the three
    restrictions and why the question belongs to the rule rather than to any reader. This is the one place a
@@ -505,10 +527,6 @@ typedef struct {
     CssDecl *v;
     unsigned n, cap;
     CssomBlockContext context;
-    /* The form of the values' numbers: CSSOM's (zero) for what a page reads, exact for the cascade, which parses a
-       value again and must get back the double declared (Chrome lays out `height: 10.015625px` at 10.015625px
-       and reads it back as `10.0156px`). */
-    lxb_css_number_form_t form;
     /* The text is a rule's block as this engine stored it, not a declaration list a page wrote: a context's
        refusal of `!important` is a rule about parsing a declaration list (CSS Animations 1 §3, CSS Anchor
        Positioning 1 §6.4), so it does not reach a flag §6.6.1's setProperty set from its `priority`. */
@@ -523,16 +541,18 @@ static void cssd_decls_free(CssDecls *d)
 {
     unsigned i;
 
-    for (i = 0; i < d->n; i++) { free(d->v[i].name); free(d->v[i].value); }
+    for (i = 0; i < d->n; i++) { free(d->v[i].name); free(d->v[i].value); free(d->v[i].exact); }
     free(d->v);
     d->v = NULL;
     d->n = d->cap = 0;
 }
 
-/* Takes ownership of `name` and `value`. `value` may be NULL: CSS Syntax admits a declaration whose value is
-   empty, which is why §6.6's step 4 is conditional. */
-static void cssd_decls_append(CssDecls *d, char *name, char *value, bool important)
+/* Takes ownership of `name`, `value` and `exact`, the one value in its two number forms. `value` may be NULL: CSS Syntax
+   admits a declaration whose value is empty, which is why §6.6's step 4 is conditional. */
+static void cssd_decls_append(CssDecls *d, char *name, char *value, char *exact, bool important)
 {
+    DCHECK((value == NULL) == (exact == NULL),
+           "a declaration entered its block with a value in one number form and none in the other");
     if (d->n == d->cap) {
         d->cap = d->cap ? d->cap * 2 : 8;
         d->v = lexbor_realloc(d->v, d->cap * sizeof(*d->v));
@@ -541,6 +561,7 @@ static void cssd_decls_append(CssDecls *d, char *name, char *value, bool importa
     }
     d->v[d->n].name = name;
     d->v[d->n].value = value;
+    d->v[d->n].exact = exact;
     d->v[d->n].important = important;
     d->n++;
 }
@@ -561,6 +582,7 @@ static void cssd_decls_remove_at(CssDecls *d, unsigned at)
     DCHECK(at < d->n, "a declaration was removed from past the end of its own block");
     free(d->v[at].name);
     free(d->v[at].value);
+    free(d->v[at].exact);
     memmove(d->v + at, d->v + at + 1, (d->n - at - 1) * sizeof(*d->v));
     d->n--;
 }
@@ -732,8 +754,8 @@ static char *cssd_math_specified(const char *name, char *value, lxb_css_number_f
 
 /* ONE PARSED LONGHAND DECLARATION joining the block's, under the collapse rule the note above states: an
    earlier important declaration is not replaced, and any other earlier one is REMOVED so the survivor takes
-   this declaration's place. Takes ownership of `value`. */
-static void cssd_decls_collect(CssDecls *d, const char *name, char *value, bool important)
+   this declaration's place. Takes ownership of `value` and `exact`, its two number forms. */
+static void cssd_decls_collect(CssDecls *d, const char *name, char *value, char *exact, bool important)
 {
     int at = cssd_decls_index(d, name);
 
@@ -794,12 +816,13 @@ static void cssd_decls_collect(CssDecls *d, const char *name, char *value, bool 
                "re-judge in this file — and make it ask this property's own production");
     }
 #endif
-    value = cssd_math_specified(name, value, d->form);
+    value = cssd_math_specified(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
+    exact = cssd_math_specified(name, exact, LXB_CSS_NUMBER_FORM_EXACT);
     if (at >= 0) {
-        if (d->v[at].important && !important) { free(value); return; }
+        if (d->v[at].important && !important) { free(value); free(exact); return; }
         cssd_decls_remove_at(d, (unsigned)at);
     }
-    cssd_decls_append(d, cssd_strdup(name), value, important);
+    cssd_decls_append(d, cssd_strdup(name), value, exact, important);
 }
 
 /* ---- css-values-4 §10's MATH FUNCTIONS AS A DECLARATION'S VALUE -------------------------------------------
@@ -1080,12 +1103,16 @@ static bool cssd_shorthand_pending(const char *name, const char *value)
 
 /* THE LONGHAND DECLARATIONS ONE DECLARATION PRODUCES, collected into the block. A declaration sets a longhand
    either by BEING it or by being a SHORTHAND of it, and CSS Syntax drops an INVALID declaration whole — so a
-   shorthand whose value fails one component's grammar sets none of them, rather than the ones before it. */
-static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const char *value, bool important)
+   shorthand whose value fails one component's grammar sets none of them, rather than the ones before it. `value`
+   and `exact` are the declaration's value in its two number forms, each expanded in its own. */
+static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const char *value, const char *exact,
+                                           bool important)
 {
     const char *const *lh;
-    char *values[CSS_SHORTHAND_MAX_LONGHANDS];
+    char *values[CSS_SHORTHAND_MAX_LONGHANDS], *exacts[CSS_SHORTHAND_MAX_LONGHANDS];
     unsigned n, i;
+
+    DCHECK((value == NULL) == (exact == NULL), "a declaration was collected with its value in one number form only");
 
     /* The rule's own restriction, asked of the DECLARATION AS WRITTEN and before the expansion below. Before
        it, because a shorthand a restriction admits expands to longhands it may not name — `text-decoration` is
@@ -1102,7 +1129,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        collected verbatim, which is the whole of what this context means. */
     if (d->context == CSSOM_BLOCK_FEATURE_VALUES || d->context == CSSOM_BLOCK_VIEW_TRANSITION ||
         d->context == CSSOM_BLOCK_COUNTER_STYLE) {
-        cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, important);
+        cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, exact ? cssd_strdup(exact) : NULL, important);
         return;
     }
     /* CSS 2.1 §4.2 "Rules for handling parsing errors": "User agents must ignore a declaration with an unknown
@@ -1117,17 +1144,21 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
         /* THE DECLARATION IS THE LONGHAND, and its value has been through a grammar only if lexbor's registry
            TYPES it. For the properties it does not carry, css_shorthand.h owns that grammar — the same one its
            shorthand expansion applies to each component — and an invalid value is a DROPPED declaration. */
-        char *v;
+        char *v, *ve;
 
         /* A css-fonts-4 §4.4 descriptor has been through its own grammar at cssd_decl_take, and the
            property grammar of the same name would refuse its ranges. */
         if (!value || !css_shorthand_validates_longhand(name) ||
             (cssd_block_is_descriptor_body(d->context) && css_font_face_property_descriptor(name))) {
-            cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, important);
+            cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, exact ? cssd_strdup(exact) : NULL,
+                               important);
             return;
         }
         v = css_shorthand_longhand_value(name, value);
-        if (v) cssd_decls_collect(d, name, v, important);
+        ve = css_shorthand_longhand_value(name, exact);
+        DCHECK((v == NULL) == (ve == NULL), "a longhand's grammar admitted its value in one number form only");
+        if (v && ve) cssd_decls_collect(d, name, v, ve, important);
+        else { free(v); free(ve); }
         return;
     }
     CHECK(n <= CSS_SHORTHAND_MAX_LONGHANDS,
@@ -1148,26 +1179,29 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        declaration on — so the two cannot come to disagree about what a function token is and leave a
        shorthand admitted at the gate and expanded here with a `var(` still in it. */
     if (value != NULL && cssd_shorthand_pending(name, value)) {
-        for (i = 0; i < n; i++) cssd_decls_collect(d, lh[i], css_pending_make(name, value), important);
+        for (i = 0; i < n; i++)
+            cssd_decls_collect(d, lh[i], css_pending_make(name, value), css_pending_make(name, exact), important);
         return;
     }
     /* A shorthand with NO VALUE matches no shorthand's grammar — every one of them names at least one
        component — so it sets nothing, exactly as an out-of-grammar value does.
        Named residual: the shorthands whose grammar the host owns (`font`, `background`, `animation`,
        `grid-template`, ...) and css_shorthand_longhand_value write a number they re-spell in CSSOM's six-digit
-       form whatever `d->form` asks, as do a presentational hint's and an `el.style` write's values, which reach
-       the cascade through cssom_parse_a_css_value and the style attribute. The next diff hands those grammars
-       the form. Its absence shows as a box laid out at a length rounded to six significant digits where the
-       page wrote more through one of those routes. */
+       form whatever form they are asked, as do a presentational hint's values. The next diff hands those
+       grammars the form. Its absence shows as a box laid out at a length rounded to six significant digits
+       where the page wrote more through one of those routes. */
     for (i = 0; i < n; i++) {
-        values[i] = value ? css_shorthand_component(name, value, lh[i], d->form) : NULL;
-        if (!values[i]) break;
+        values[i] = value ? css_shorthand_component(name, value, lh[i], LXB_CSS_NUMBER_FORM_CSSOM) : NULL;
+        exacts[i] = exact ? css_shorthand_component(name, exact, lh[i], LXB_CSS_NUMBER_FORM_EXACT) : NULL;
+        DCHECK((values[i] == NULL) == (exacts[i] == NULL),
+               "a shorthand's expansion admitted its value in one number form only");
+        if (!values[i] || !exacts[i]) { free(values[i]); free(exacts[i]); break; }
     }
     if (i < n) {
-        while (i > 0) free(values[--i]);
+        while (i > 0) { i--; free(values[i]); free(exacts[i]); }
         return;
     }
-    for (i = 0; i < n; i++) cssd_decls_collect(d, lh[i], values[i], important);
+    for (i = 0; i < n; i++) cssd_decls_collect(d, lh[i], values[i], exacts[i], important);
 }
 
 /* IS THIS LEXBOR RULE A DECLARATION THIS ENGINE HOLDS, AND WHAT ARE ITS NAME AND VALUE — asked ONCE, by every
@@ -1235,8 +1269,8 @@ static const char *cssd_host_alias_target(const char *name)
     return cssom_supported_css_property_named(target);
 }
 
-static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text, size_t len,
-                           CssomBlockContext context, lxb_css_number_form_t form, char **pname, char **pvalue)
+static bool cssd_decl_take_in(const lxb_css_rule_declaration_t *d, const char *text, size_t len,
+                              CssomBlockContext context, lxb_css_number_form_t form, char **pname, char **pvalue)
 {
     char *name, *value;
 
@@ -1415,6 +1449,25 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
     return true;
 }
 
+/* The take above in both number forms: `*pvalue` in CSSOM's and `*pexact` exact, under one name. Only lexbor's
+   typed serialization reads the form, so the two takes agree on the name and on whether the declaration is one. */
+static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text, size_t len,
+                           CssomBlockContext context, char **pname, char **pvalue, char **pexact)
+{
+    char *ename = NULL;
+    bool took = cssd_decl_take_in(d, text, len, context, LXB_CSS_NUMBER_FORM_CSSOM, pname, pvalue);
+    bool etook = cssd_decl_take_in(d, text, len, context, LXB_CSS_NUMBER_FORM_EXACT, &ename, pexact);
+
+    DCHECKF(took == etook && (!took || strcmp(*pname, ename) == 0),
+            "a declaration was taken as `%s` in CSSOM's number form and as `%s` in the exact form",
+            took ? *pname : "(none)", etook ? ename : "(none)");
+    free(ename);
+    if (took && etook) return true;
+    if (took) { free(*pname); free(*pvalue); }
+    if (etook) free(*pexact);
+    return false;
+}
+
 /* §6.6's PARSE A CSS DECLARATION BLOCK, from what lexbor's parser produced: every declaration expanded to its
    longhands and collapsed to one per property. This is the ONE builder — the serialization, `length`, `item`,
    every property read and every write go through it, so no two of them can disagree about what the block
@@ -1424,16 +1477,17 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
 static size_t cssd_decls_take_one(const lxb_css_rule_t *r, const char *text, size_t len, CssDecls *out)
 {
     const lxb_css_rule_declaration_t *d;
-    char *name, *value;
+    char *name, *value, *exact;
     size_t taken;
 
     if (r->type != LXB_CSS_RULE_DECLARATION) return 0;
     d = lxb_css_rule_declaration(r);
-    if (!cssd_decl_take(d, text, len, out->context, out->form, &name, &value)) return 0;
+    if (!cssd_decl_take(d, text, len, out->context, &name, &value, &exact)) return 0;
     taken = strlen(name) + (value ? strlen(value) : 0);
-    cssd_decls_collect_declaration(out, name, value, d->important);
+    cssd_decls_collect_declaration(out, name, value, exact, d->important);
     free(name);
     free(value);
+    free(exact);
     return taken;
 }
 
@@ -1576,7 +1630,7 @@ static char *cssd_property_value(const CssDecls *d, const char *name)
         else if (d->v[at].important != important) { ok = false; break; }
         values[i] = d->v[at].value;
     }
-    if (ok) out = css_shorthand_serialize_value_in(name, (const char *const *)values, d->form);
+    if (ok) out = css_shorthand_serialize_value_in(name, (const char *const *)values, LXB_CSS_NUMBER_FORM_CSSOM);
     return out;
 }
 
@@ -1607,25 +1661,52 @@ static bool cssd_property_important(const CssDecls *d, const char *name)
     return all;
 }
 
+static bool cssd_decls_load(JSContext *ctx, JSValueConst block, const char *cur, size_t curlen, CssDecls *out);
+
+/* The record of the CSSOM §7.1 [SameObject] block `el.style` minted for `el`, or JS_UNDEFINED where no page asked
+   for one; read off the wrapper's slot without minting either. OWNED. */
+static JSValue cssd_inline_block_peek(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValueConst w = node_wrap_peek(lxb_dom_interface_node(el));
+    JSValue cur = JS_UNDEFINED, block;
+    JSAtom k;
+
+    if (!JS_IsObject(w)) return JS_UNDEFINED;
+    k = JS_ValueToAtom(ctx, g_inline_key);
+    CHECK(k != JS_ATOM_NULL, "the inline-style slot key could not be interned");
+    if (JS_GetOwnSlot(ctx, &cur, w, k) <= 0) cur = JS_UNDEFINED;
+    JS_FreeAtom(ctx, k);
+    block = cssd_block_peek(ctx, cur);
+    DCHECK(JS_IsUndefined(cur) || JS_IsObject(block),
+           "an element's inline-style slot holds something that is not a declaration block this file minted");
+    JS_FreeValue(ctx, cur);
+    return block;
+}
+
 /* css-cascade-5 §6.1's ELEMENT-ATTACHED declarations — the contents of the style attribute, which is
    per-flow because the attribute it reads is — added to `s` at Order of Appearance position `seq`, each with
    its index in the block so two members of a css-logical-1 §4 pair declared in it are ordered against each
-   other. The block is parsed once per element. css-cascade-5 §6.1 puts them in the author origin, after every
-   style sheet in Order of Appearance and in no explicit layer, and compares their importance before their
-   attached-ness. Values carry their numbers exactly, as every value the cascade parses again does. */
+   other. css-cascade-5 §6.1 puts them in the author origin, after every style sheet in Order of Appearance and
+   in no explicit layer, and compares their importance before their attached-ness. They are the element's §7.1
+   block's declarations (its value store, while the attribute holds the projection a CSSOM write filed beside
+   it), else the attribute's text parsed; values carry their numbers exactly. */
 static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssLayerOrder *order,
                                 uint32_t seq)
 {
     size_t len = 0;
     const char *text = cssd_inline_text(el, &len);
-    CssDecls d = { .form = LXB_CSS_NUMBER_FORM_EXACT };
+    JSContext *ctx = document_realm_of(lxb_dom_interface_node(el));
+    JSValue block = ctx != NULL ? cssd_inline_block_peek(ctx, el) : JS_UNDEFINED;
+    CssDecls d = { 0 };
     uint32_t j;
 
-    cssd_decls_from_text(text, len, &d);
+    if (!JS_IsObject(block) || !cssd_decls_load(ctx, block, text, len, &d))
+        cssd_decls_from_text(text, len, &d);
+    if (ctx != NULL) JS_FreeValue(ctx, block);
     for (j = 0; j < d.n; j++)
-        if (d.v[j].value)
+        if (d.v[j].exact)
             css_cascaded_style_add(s, d.v[j].name, CSS_ORIGIN_AUTHOR, d.v[j].important, true,
-                                   css_layer_order_root(order), 0, seq, j, d.v[j].value);
+                                   css_layer_order_root(order), 0, seq, j, d.v[j].exact);
     cssd_decls_free(&d);
 }
 
@@ -2013,7 +2094,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 const CssLayerNode *layer = view->layer[at->rule];
                 lxb_css_selector_specificity_t spec = 0;
                 uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
-                CssDecls rd = { .form = LXB_CSS_NUMBER_FORM_EXACT };
+                CssDecls rd = { 0 };
                 uint32_t j;
 
                 DCHECK((r->type == LXB_CSS_RULE_STYLE) == (layer != NULL),
@@ -2064,8 +2145,8 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                    index. css-logical-1 §4's pair is two names in one such block. Numbers are exact. */
                 cssd_decls_from_list(st->declarations, view->text, strlen(view->text), &rd);
                 for (j = 0; j < rd.n; j++)
-                    if (rd.v[j].value)
-                        css_match_result_add(m, rd.v[j].name, rd.v[j].value, rd.v[j].important, layer,
+                    if (rd.v[j].exact)
+                        css_match_result_add(m, rd.v[j].name, rd.v[j].exact, rd.v[j].important, layer,
                                              (uint32_t)spec, proximity, at->seq + at->rule, j);
                 cssd_decls_free(&rd);
             }
@@ -2134,7 +2215,14 @@ static void cssd_append_declaration(CssBuf *out, bool *first, const char *name, 
 /* ONE PASS OF §6.6's SHORTHAND LOOP: can `shorthand` stand for a group of `d`'s not-yet-serialized
    declarations, and if so write it and mark them. FALSE is the spec's "continue with the steps labeled
    shorthand loop" — every one of its five refusals is below, in the order the algorithm states them. */
-static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorthand, CssBuf *out, bool *first)
+/* A declaration's value in number form `form`. BORROWED. */
+static const char *cssd_decl_value_in(const CssDecl *v, lxb_css_number_form_t form)
+{
+    return form == LXB_CSS_NUMBER_FORM_EXACT ? v->exact : v->value;
+}
+
+static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorthand, CssBuf *out, bool *first,
+                               lxb_css_number_form_t form)
 {
     const char *const *lh;
     const char *values[CSS_SHORTHAND_MAX_LONGHANDS];
@@ -2174,7 +2262,7 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
            why §6.6's step 4 is conditional) — and no shorthand's grammar has a component that can be empty, so
            there is no value the shorthand could carry that would mean this. */
         if (!d->v[at[i]].value) return false;
-        values[i] = d->v[at[i]].value;
+        values[i] = cssd_decl_value_in(&d->v[at[i]], form);
     }
     lo = hi = at[0];
     for (i = 1; i < n; i++) {
@@ -2211,7 +2299,7 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
     }
     /* "Let value be the result of invoking serialize a CSS value with current longhands. If value is the empty
        string, continue with the steps labeled shorthand loop." */
-    value = css_shorthand_serialize_value_in(shorthand, (const char *const *)values, d->form);
+    value = css_shorthand_serialize_value_in(shorthand, (const char *const *)values, form);
     if (!value) return false;
     cssd_append_declaration(out, first, shorthand, value, important);
     free(value);
@@ -2224,12 +2312,15 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
    CSSOM §6.4's serialize-a-CSS-rule reads as its "null if there are no such declarations". */
 /* §6.6's serialize a CSS declaration block, held between its declaration loop's iterations: the next index, the
    already-serialized marks (owned) and the text so far (owned). */
-typedef struct { CssBuf out; bool first; bool *done; unsigned i; } CssdSerialize;
+typedef struct { CssBuf out; bool first; bool *done; unsigned i; lxb_css_number_form_t form; } CssdSerialize;
 
-static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z)
+/* Values are written in number form `form`: CSSOM's for what a page reads, exact for text the engine parses
+   again. */
+static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z, lxb_css_number_form_t form)
 {
     memset(z, 0, sizeof *z);
     z->first = true;
+    z->form = form;
     if (d->n == 0) return;
     z->done = lexbor_calloc(d->n, sizeof(*z->done));
     CHECK(z->done != NULL, "cssom: OOM serializing a declaration block — a dropped already-serialized mark would "
@@ -2258,7 +2349,7 @@ static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
            property, and every longhand no recorded shorthand sets — answers 0 and goes straight out. */
         nsh = css_shorthand_shorthands_of(d->v[i].name, sh, CSS_SHORTHAND_MAX_OF);
         for (s = 0; s < nsh && !emitted; s++)
-            emitted = cssd_try_shorthand(d, done, sh[s], out, first);
+            emitted = cssd_try_shorthand(d, done, sh[s], out, first, z->form);
         if (emitted) return true;
         /* css-values-5 "Substitution in Shorthand Properties": "Pending-substitution values must be
            serialized as the empty string, if an API allows them to be observed." REACHED ONLY WHERE THE
@@ -2268,7 +2359,8 @@ static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
            pending longhands and one real one, no shorthand can absorb them, and each pending one goes out
            under its own name with an empty value. */
         cssd_append_declaration(out, first, d->v[i].name,
-                                css_pending_is(d->v[i].value) ? "" : d->v[i].value, d->v[i].important);
+                                css_pending_is(d->v[i].value) ? "" : cssd_decl_value_in(&d->v[i], z->form),
+                                d->v[i].important);
         done[i] = true;
     }
     return true;
@@ -2296,7 +2388,7 @@ static char *cssd_serialize_decls(const CssDecls *d)
 {
     CssdSerialize z;
 
-    cssd_serialize_begin(d, &z);
+    cssd_serialize_begin(d, &z, LXB_CSS_NUMBER_FORM_CSSOM);
     while (cssd_serialize_step(d, &z)) {}
     return cssd_serialize_end(d, &z);
 }
@@ -2562,7 +2654,6 @@ static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *pare
 
     DCHECK(p->rule == NULL, "a style rule's block was begun while another's was still being built");
     memset(p, 0, sizeof *p);
-    p->d.form = LXB_CSS_NUMBER_FORM_EXACT;
     p->rule = r;
     p->parent = parent;
     p->top = top;
@@ -2584,7 +2675,7 @@ static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void 
     DCHECK(p->rule != NULL && cb != NULL, "a style rule's block was continued with none pending or no report");
     while (!p->serializing) {
         if (p->next == NULL) {
-            cssd_serialize_begin(&p->d, &p->z);
+            cssd_serialize_begin(&p->d, &p->z, LXB_CSS_NUMBER_FORM_EXACT);
             p->serializing = true;
             break;
         }
@@ -4694,9 +4785,11 @@ static void cssd_declarations_write(JSContext *ctx, JSValueConst block, const ch
  * whole. The standard is obeyed and the STORAGE is what must stop being that string.
  *
  * SO THE DECLARATIONS ARE KEPT AS VALUES, AND THE TEXT IS THE PROJECTION. A write serializes as before and
- * writes the backing as before — §6.6's "update style attribute" is unchanged, so `getAttribute('style')`,
- * `cssText` and the cascade's element-attached layer read byte-identically what they read before — and it
- * additionally files the declarations THEMSELVES beside the bytes it wrote.
+ * writes the backing as before — §6.6's "update style attribute" is unchanged, so `getAttribute('style')` and
+ * `cssText` read byte-identically what they read before — and it additionally files the declarations
+ * THEMSELVES, in both number forms, beside the bytes it wrote. The cascade's element-attached layer reads them
+ * (`cssd_inline_collect`), so a lossy projection (CSSOM's six-digit numbers, Chrome's `transition: 1s` for a
+ * zero duration before a delay) changes what a page reads and not what the element computes.
  *
  * IT IS A JS ARRAY ON THE BLOCK'S OWN RECORD, for the reason `cssd_taint_set`'s record states in full: an
  * ordinary property write is what the per-flow COW delta captures, so the store forks, parks and resumes for
@@ -4715,14 +4808,11 @@ static void cssd_declarations_write(JSContext *ctx, JSValueConst block, const ch
  * ANSWER to a question this store can answer, and there is none: where the projection matches, the text is not
  * consulted at all.
  *
- * WHAT IT DOES NOT REACH, NAMED. The cascade's element-attached layer (`cssd_inline_collect`) reads the
- * element's `style` attribute directly and has no block in hand, so a declaration this store holds and the
- * projection hides is invisible to the cascade. That population is EMPTY for every value a page can spell and
- * is exactly the population §6.6.1's no-example write will create. WHAT THE NEXT DIFF BUILDS: the fork and its
- * record entry (`cssd_value`'s ordered (2) and (3)), after which the cascade's inline collector must ask the
- * BLOCK rather than the attribute for an element that has one. HOW ITS ABSENCE WOULD SHOW, as an observation:
- * a block that declares a property through `el.style` and a `getComputedStyle` of the same element that does
- * not, on one element, with no write to the attribute in between. */
+ * Named residual. Not covered: a style rule's block. The author cascade parses the sheet's emission, which
+ * carries each rule's projection, so what a rule's store holds and its projection hides (exact numbers, a
+ * transition's zero duration before a delay) does not reach the cascade. Next diff: the emission records each
+ * style rule's stored declarations beside its layer and the match takes them. Its absence shows as a value a
+ * page wrote through `rule.style` computing otherwise than the same value written through `el.style`. */
 #define CSSD_DECLS_FIELD      "declarations"
 /* The bytes the write that filed those declarations left in the backing — the whole of the staleness test. */
 #define CSSD_DECLS_TEXT_FIELD "declarationsProjection"
@@ -4745,15 +4835,17 @@ static void cssd_decls_store(JSContext *ctx, JSValueConst block, const CssDecls 
     CHECK(JS_IsObject(arr),
           "cssom: the declaration block's value store could not be allocated — a dropped one would silently "
           "return the block to a backing that cannot hold a value no page can spell");
-    /* THREE ENTRIES PER DECLARATION AND NOT AN OBJECT PER DECLARATION, because the three are ONE fact written
-       in ONE step — the same reason the unknown record below writes its two in one call — and because a
-       declaration's VALUE is the field that must be able to be absent: `JS_NULL` is a declaration the block
-       holds and has no bytes for, which is the capability the text backing did not have. */
+    /* Four entries per declaration rather than an object per declaration, because the four are one fact
+       written in one step (as the unknown record below writes its two in one call), and because a value must
+       be able to be absent: `JS_NULL` is a declaration the block holds and has no bytes for. The fourth is the
+       value with its numbers exact, which the cascade reads and the CSSOM-form projection cannot give back. */
     for (i = 0; i < d->n; i++) {
-        JS_DefinePropertyValueUint32(ctx, arr, i * 3u,      JS_NewString(ctx, d->v[i].name), JS_PROP_C_W_E);
-        JS_DefinePropertyValueUint32(ctx, arr, i * 3u + 1u,
+        JS_DefinePropertyValueUint32(ctx, arr, i * 4u,      JS_NewString(ctx, d->v[i].name), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, i * 4u + 1u,
                                      d->v[i].value ? JS_NewString(ctx, d->v[i].value) : JS_NULL, JS_PROP_C_W_E);
-        JS_DefinePropertyValueUint32(ctx, arr, i * 3u + 2u, JS_NewBool(ctx, d->v[i].important), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, i * 4u + 2u, JS_NewBool(ctx, d->v[i].important), JS_PROP_C_W_E);
+        JS_DefinePropertyValueUint32(ctx, arr, i * 4u + 3u,
+                                     d->v[i].exact ? JS_NewString(ctx, d->v[i].exact) : JS_NULL, JS_PROP_C_W_E);
     }
     JS_SetPropertyStr(ctx, block, CSSD_DECLS_FIELD, arr);
     JS_SetPropertyStr(ctx, block, CSSD_DECLS_TEXT_FIELD, JS_NewString(ctx, proj));
@@ -4796,43 +4888,52 @@ static bool cssd_decls_load(JSContext *ctx, JSValueConst block, const char *cur,
        rather than read past. Refusing is a real answer and not a hole: the caller parses the backing's text,
        which is exactly what every block without a store does, so the release arm of this assert is a DEFINED
        narrower answer rather than a block with some of its declarations missing. */
-    if (n % 3u != 0) shaped = false;
-    for (i = 0; shaped && i + 2u < n; i += 3u) {
+    if (n % 4u != 0) shaped = false;
+    for (i = 0; shaped && i + 3u < n; i += 4u) {
         JSValue jn = JS_GetPropertyUint32(ctx, arr, i);
         JSValue jv = JS_GetPropertyUint32(ctx, arr, i + 1u);
         JSValue ji = JS_GetPropertyUint32(ctx, arr, i + 2u);
+        JSValue je = JS_GetPropertyUint32(ctx, arr, i + 3u);
 
-        shaped = JS_IsString(jn) && (JS_IsString(jv) || JS_IsNull(jv)) && JS_IsBool(ji);
+        shaped = JS_IsString(jn) && (JS_IsString(jv) || JS_IsNull(jv)) && JS_IsBool(ji) &&
+                 JS_IsString(je) == JS_IsString(jv) && (JS_IsString(je) || JS_IsNull(je));
         JS_FreeValue(ctx, jn);
         JS_FreeValue(ctx, jv);
         JS_FreeValue(ctx, ji);
+        JS_FreeValue(ctx, je);
     }
     DCHECK(shaped,
-           "the declaration block's value store is not a run of (name, value-or-null, important) triples — "
+           "the declaration block's value store is not a run of (name, value-or-null, important, exact value) "
+           "quadruples, the exact value null exactly where the value is — "
            "the array is written in one loop by this file alone, on a record whose own slot no page can "
            "reach, so a malformed one is this component disagreeing with itself. A declaration with no NAME "
            "is one no member could ever ask for again, and a value that is neither bytes nor the stated "
            "absence of them is a third state this store has no reading for");
     if (!shaped) { JS_FreeValue(ctx, arr); return false; }
-    for (i = 0; i + 2u < n; i += 3u) {
+    for (i = 0; i + 3u < n; i += 4u) {
         JSValue jn = JS_GetPropertyUint32(ctx, arr, i);
         JSValue jv = JS_GetPropertyUint32(ctx, arr, i + 1u);
         JSValue ji = JS_GetPropertyUint32(ctx, arr, i + 2u);
+        JSValue je = JS_GetPropertyUint32(ctx, arr, i + 3u);
         const char *name = JS_ToCString(ctx, jn);
         const char *value = JS_IsString(jv) ? JS_ToCString(ctx, jv) : NULL;
+        const char *exact = JS_IsString(je) ? JS_ToCString(ctx, je) : NULL;
 
-        CHECK(name != NULL && (value != NULL || JS_IsNull(jv)),
+        CHECK(name != NULL && (value != NULL || JS_IsNull(jv)) && (exact != NULL || JS_IsNull(je)),
               "cssom: OOM reading a declaration back out of the block's value store — a dropped one would "
               "take the declaration with it, and this loop has already refused to be a partial read");
         /* APPENDED AND NOT COLLECTED, because the stored list has ALREADY been through the collapse and the
            ORDER is part of what it stores: §6.6's shorthand loop asks what sits BETWEEN two longhands, so a
            decode that re-ran the collector would answer a different serialization for the same block. */
-        cssd_decls_append(out, cssd_strdup(name), value ? cssd_strdup(value) : NULL, JS_ToBool(ctx, ji));
+        cssd_decls_append(out, cssd_strdup(name), value ? cssd_strdup(value) : NULL,
+                          exact ? cssd_strdup(exact) : NULL, JS_ToBool(ctx, ji));
         JS_FreeCString(ctx, name);
         if (value) JS_FreeCString(ctx, value);
+        if (exact) JS_FreeCString(ctx, exact);
         JS_FreeValue(ctx, jn);
         JS_FreeValue(ctx, jv);
         JS_FreeValue(ctx, ji);
+        JS_FreeValue(ctx, je);
     }
     JS_FreeValue(ctx, arr);
 #if APICLIENT_DEV
@@ -4932,8 +5033,8 @@ static void cssd_declarations_put(JSContext *ctx, JSValueConst block, const CssD
    so `setProperty('a;color', 'red')` written into it would parse back as two declarations; the parse here is
    required to produce exactly ONE, named exactly `name`. §6.6.1's note that "value can not include
    !important" is the same check from the other side: a value that parsed as important is not this value.
-   OWNED. */
-char *cssom_parse_a_css_value(const char *name, const char *value)
+   OWNED. In number form `form`: CSSOM's for the member's own answer, exact for the value the cascade reads. */
+static char *cssd_parse_value_in(const char *name, const char *value, lxb_css_number_form_t form)
 {
     lxb_css_memory_t *mem = NULL;
     lxb_css_rule_declaration_list_t *list;
@@ -4980,8 +5081,8 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
            write does not lose it: `css_rule_set_block_text` re-serializes the whole block through the rule's
            own context afterwards, which is the second of the two moments a restricted block's text is
            DECIDED. */
-        if (!d->important && cssd_decl_take(d, text.s, text.n, CSSOM_BLOCK_UNRESTRICTED, LXB_CSS_NUMBER_FORM_CSSOM,
-                                            &dname, &dvalue)) {
+        if (!d->important && cssd_decl_take_in(d, text.s, text.n, CSSOM_BLOCK_UNRESTRICTED, form,
+                                               &dname, &dvalue)) {
             DCHECK(dname != NULL,
                    "cssd_decl_take answered TRUE with no property name — a declaration this engine holds is "
                    "one whose name §6.6.1's set a CSS declaration compares case-sensitively, so a nameless "
@@ -5007,7 +5108,7 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
         /* A shorthand reaches here the same way, and its grammar is its expansion's: the value parses only if
            the expansion sets its first longhand (`CSS.supports("outline", "hidden")` is false). */
         const char *const *lh = css_shorthand_longhands(name, &n);
-        char *v = lh != NULL ? css_shorthand_component(name, out, lh[0], LXB_CSS_NUMBER_FORM_CSSOM) : NULL;
+        char *v = lh != NULL ? css_shorthand_component(name, out, lh[0], form) : NULL;
 
         if (lh != NULL && v == NULL) {
             free(out);
@@ -5018,6 +5119,11 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
     return out;
 }
 
+char *cssom_parse_a_css_value(const char *name, const char *value)
+{
+    return cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
+}
+
 /* §6.6.1's SET A CSS DECLARATION, over the block's declarations. Its constraints are the whole algorithm — the
    spec states no steps at all, only what must hold afterwards — and this is the second of the two algorithms
    its own note offers, which is also what both shipping engines do: the target declaration keeps the POSITION
@@ -5025,15 +5131,18 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
    in which case it is removed and appended so that it ends up "at an index after all of those".
    That last clause is not decoration: CSS Logical §4 makes such a pair share a computed value "determined by
    cascading the declarations of both properties together as one", so leaving the target where it stood would
-   set a value the very next read resolves to the other member's. Takes ownership of `value`. */
-static void cssd_decls_set(CssDecls *d, const char *name, char *value, bool important)
+   set a value the very next read resolves to the other member's. Takes ownership of `value` and `exact`, its two
+   number forms. */
+static void cssd_decls_set(CssDecls *d, const char *name, char *value, char *exact, bool important)
 {
     int at = cssd_decls_index(d, name);
     CssLogicalGroup group = CSS_LOGICAL_GROUP_NONE;
     bool physical = true, move = false;
     unsigned j;
 
-    value = cssd_math_specified(name, value, d->form);
+    DCHECK(value != NULL && exact != NULL, "a write set a declaration with its value missing in a number form");
+    value = cssd_math_specified(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
+    exact = cssd_math_specified(name, exact, LXB_CSS_NUMBER_FORM_EXACT);
     if (at >= 0) {
         group = css_logical_group_of(name, &physical);
         for (j = (unsigned)at + 1; group != CSS_LOGICAL_GROUP_NONE && j < d->n; j++) {
@@ -5046,13 +5155,15 @@ static void cssd_decls_set(CssDecls *d, const char *name, char *value, bool impo
         }
         if (!move) {
             free(d->v[at].value);
+            free(d->v[at].exact);
             d->v[at].value = value;
+            d->v[at].exact = exact;
             d->v[at].important = important;
             return;
         }
         cssd_decls_remove_at(d, (unsigned)at);
     }
-    cssd_decls_append(d, cssd_strdup(name), value, important);
+    cssd_decls_append(d, cssd_strdup(name), value, exact, important);
 }
 
 /* THE DECLARATIONS ONE WRITE DECIDED, reported back by name. §6.6.1's setProperty step 8 expands a SHORTHAND
@@ -5083,15 +5194,17 @@ static void cssd_decls_set_property(CssDecls *d, const char *name, const char *v
                                     CssdSetNames *set)
 {
     const char *const *lh;
-    char *values[CSS_SHORTHAND_MAX_LONGHANDS];
-    char *parsed;
+    char *values[CSS_SHORTHAND_MAX_LONGHANDS], *exacts[CSS_SHORTHAND_MAX_LONGHANDS];
+    char *parsed, *pexact;
     unsigned n, i;
 
-    parsed = cssom_parse_a_css_value(name, value);
-    if (!parsed) return;
+    parsed = cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
+    pexact = cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_EXACT);
+    DCHECK((parsed == NULL) == (pexact == NULL), "a value parsed for its property in one number form only");
+    if (!parsed || !pexact) { free(parsed); free(pexact); return; }
     lh = css_shorthand_longhands(name, &n);
     if (!lh) {
-        cssd_decls_set(d, name, parsed, important);
+        cssd_decls_set(d, name, parsed, pexact, important);
         cssd_set_names_add(set, name);
         return;
     }
@@ -5105,22 +5218,30 @@ static void cssd_decls_set_property(CssDecls *d, const char *name, const char *v
        longhands through one door and none through the other. */
     if (cssd_shorthand_pending(name, parsed)) {
         for (i = 0; i < n; i++) {
-            cssd_decls_set(d, lh[i], css_pending_make(name, parsed), important);
+            cssd_decls_set(d, lh[i], css_pending_make(name, parsed), css_pending_make(name, pexact), important);
             cssd_set_names_add(set, lh[i]);
         }
         free(parsed);
+        free(pexact);
         return;
     }
     for (i = 0; i < n; i++) {
         values[i] = css_shorthand_component(name, parsed, lh[i], LXB_CSS_NUMBER_FORM_CSSOM);
-        if (!values[i]) break;
+        exacts[i] = css_shorthand_component(name, pexact, lh[i], LXB_CSS_NUMBER_FORM_EXACT);
+        DCHECK((values[i] == NULL) == (exacts[i] == NULL),
+               "a shorthand's expansion admitted a written value in one number form only");
+        if (!values[i] || !exacts[i]) { free(values[i]); free(exacts[i]); break; }
     }
     free(parsed);
+    free(pexact);
     if (i < n) {                       /* the shorthand's own grammar refused it: the call is abandoned */
-        while (i > 0) free(values[--i]);
+        while (i > 0) { i--; free(values[i]); free(exacts[i]); }
         return;
     }
-    for (i = 0; i < n; i++) { cssd_decls_set(d, lh[i], values[i], important); cssd_set_names_add(set, lh[i]); }
+    for (i = 0; i < n; i++) {
+        cssd_decls_set(d, lh[i], values[i], exacts[i], important);
+        cssd_set_names_add(set, lh[i]);
+    }
 }
 
 /* §6.6.1's STEPS 8 AND 9 FOR A VALUE WITH NO BYTES, which is the one write that must not go through the entry
@@ -5148,14 +5269,14 @@ static void cssd_decls_set_unspellable(CssDecls *d, const char *name, bool impor
 
     lh = css_shorthand_longhands(name, &n);
     if (!lh) {
-        cssd_decls_set(d, name, cssd_strdup(""), important);
+        cssd_decls_set(d, name, cssd_strdup(""), cssd_strdup(""), important);
         cssd_set_names_add(set, name);
         return;
     }
     CHECK(n <= CSS_SHORTHAND_MAX_LONGHANDS,
           "cssom: a shorthand's longhand list outgrew the array §6.6.1's setProperty expands through");
     for (i = 0; i < n; i++) {
-        cssd_decls_set(d, lh[i], cssd_strdup(""), important);
+        cssd_decls_set(d, lh[i], cssd_strdup(""), cssd_strdup(""), important);
         cssd_set_names_add(set, lh[i]);
     }
 }
@@ -6800,7 +6921,7 @@ static void cssd_computed_name(CssDecls *d, const char *name)
     /* A COMPUTED BLOCK'S DECLARATIONS ARE NOT STORED and its resolved values are derived per read, so the entry
        is the NAME alone — every member that can meet a computed block answers from css_resolved_value before it
        reaches the declarations. */
-    cssd_decls_append(d, cssd_strdup(name), NULL, false);
+    cssd_decls_append(d, cssd_strdup(name), NULL, NULL, false);
 }
 
 static void cssd_computed_names(CssDecls *d)
