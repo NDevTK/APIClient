@@ -7258,6 +7258,9 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
             JS_FreeCString(ctx, mname);
         }
         JS_FreeValue(ctx, pex);
+        /* The identity above was composed from the parent's own field, so a nameless parent's reason is carried
+           here, at the mint that consumes it. */
+        if (!c->ident) nameless_carry(c);
         r = nsrc ? concolic_alloc(ctx, nsrc, nsrc, nsrc, c->root_whose, ident, held ? mex : JS_UNDEFINED)
                  : concolic_alloc(ctx, shape, shape, c->root, c->root_whose, ident, held ? mex : JS_UNDEFINED);
         free(nsrc);
@@ -8901,6 +8904,8 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
     f = reclaim_malloc((size_t)(argc + 2) * sizeof *f);
     CHECK(owned && f, "concolic: OOM identifying a call over an unknown value");
     f[0] = c->ident;
+    /* A nameless callee's reason, carried to the result; a nameless argument's, noted below, replaces it. */
+    if (!c->ident) nameless_carry(c);
     {
         char *args = NULL;
         for (i = 0; i < argc; i++) {

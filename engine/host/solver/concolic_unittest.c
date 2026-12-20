@@ -413,3 +413,36 @@ static void string_limit_concat_selftest(JSContext *ctx)
 }
 
 TF_SELFTEST_CTX(string_limit_concat_selftest);
+
+/* A nameless value's reason reaches what is read off it: `new URL(x).origin`'s receiver is a derivation over an
+ * operand with no creation ordinal, and its member and a call of it state that operand's reason, never UNNOTED.
+ * The object below is made with no page frame, so it has no creation ordinal. concolic_ident_c is not asked of
+ * the derivation before the read: it notes the reason itself, which would stand in for the read's own carry. */
+static void nameless_carry_selftest(JSContext *ctx)
+{
+    JSValue x, o, d, m;
+    JSValueConst ops[2];
+    const char *tag = NULL;
+
+    x = concolic_new(ctx, "{nameless.x}", "nameless.x", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING,
+                     JS_NewString(ctx, "a"));
+    o = JS_NewObject(ctx);
+    CHECK(!JS_IsException(o), "the nameless-carry self-test could not make its object");
+    ops[0] = o;
+    ops[1] = x;
+    d = concolic_new_derived(ctx, "nameless", ops, 2, JS_UNDEFINED);
+    CHECKF(concolic_is(d) && concolic_nameless(d, &tag) == CONCOLIC_NAMELESS_NO_ORDINAL,
+           "a derivation over an object with no creation ordinal states reason %d, not NO_ORDINAL",
+           concolic_is(d) ? (int)concolic_nameless(d, &tag) : -1);
+    m = JS_GetPropertyStr(ctx, d, "origin");
+    CHECKF(concolic_is(m) && concolic_nameless(m, &tag) == CONCOLIC_NAMELESS_NO_ORDINAL,
+           "a member read off a derivation whose reason is NO_ORDINAL states reason %d: the read composed its "
+           "identity from the parent's field and did not carry the parent's reason to its mint",
+           concolic_is(m) ? (int)concolic_nameless(m, &tag) : -1);
+    JS_FreeValue(ctx, m);
+    JS_FreeValue(ctx, d);
+    JS_FreeValue(ctx, o);
+    JS_FreeValue(ctx, x);
+}
+
+TF_SELFTEST_CTX(nameless_carry_selftest);

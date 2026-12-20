@@ -21131,6 +21131,7 @@ int main(int argc, char **argv) {
     tf_selftest_run_ctx("pin_algo_selftest", ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
     tf_selftest_run_ctx("pin_subject_selftest", ctx);  /* …and it names the value compared, never a source it was derived from */
     tf_selftest_run_ctx("string_limit_concat_selftest", ctx);   /* the concolic `+` throws where its length bound passes the limit */
+    tf_selftest_run_ctx("nameless_carry_selftest", ctx);   /* a nameless receiver's reason reaches its member */
     tf_selftest_run("looseeq_selftest");          /* …and that SET is a real narrowing, filed as the predicate that held */
     tf_selftest_run("tree_construction_write_selftest");   /* §13.2.6's DOM writes, and the character merge's bytes */
     /* HTML §7.5.2 "Loading HTML documents"' parser over the Document that now has its realm and navigable: the
