@@ -28,6 +28,7 @@ use crate::ssl::key_share::SslKeyShare;
 use crate::ssl::ssl_config::{TLS1_2_VERSION, TLS1_3_VERSION};
 use crate::ssl::ssl_privkey::{ssl_parse_peer_subject_public_key_info, ssl_public_key_verify};
 use crate::ssl::tls_cbc::TlsCbcSha1;
+use crate::test::file_test::FileTest;
 
 fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2), "{s}");
@@ -755,76 +756,14 @@ fn acvp_mlkem768() {
     c.finish();
 }
 
-/// One test of a BoringSSL FileTest file (crypto/test/file_test.h): its `key: value` or `key = value`
-/// attributes, and the `[key: value]` instructions in force for it.
-struct FileTestCase {
-    line: usize,
-    attributes: BTreeMap<String, String>,
-    instructions: BTreeMap<String, String>,
-}
-
-impl FileTestCase {
-    fn bytes(&self, key: &str) -> Vec<u8> {
-        let value = self
-            .attributes
-            .get(key)
-            .or_else(|| self.instructions.get(key));
-        hex(value.unwrap_or_else(|| panic!("line {}: no {key}", self.line)))
-    }
-
-    fn attribute(&self, key: &str) -> &str {
-        self.attributes
-            .get(key)
-            .unwrap_or_else(|| panic!("line {}: no {key}", self.line))
-    }
-}
-
-/// The tests of BoringSSL's FileTest file `file` at the revision testing/net_stack_vectors.sh pins. Tests are
-/// separated by blank lines and `#` starts a comment; an instruction block that follows a test replaces the
-/// instructions in force.
-fn boringssl_file_tests(file: &str) -> Vec<FileTestCase> {
+/// BoringSSL's FileTest file `file`, at the revision testing/net_stack_vectors.sh pins, run case by case
+/// through test/file_test.rs's FileTest as FileTestGTest runs it.
+fn boringssl_file_test(file: &str, run_test: impl FnMut(&FileTest)) {
     let root = std::env::var("NET_STACK_VECTORS")
         .expect("NET_STACK_VECTORS names the directory testing/net_stack_vectors.sh fetched");
     let path = format!("{root}/boringssl/{file}");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let split = |line: &str| {
-        let at = line
-            .find([':', '='])
-            .unwrap_or_else(|| panic!("{path}: `{line}` is not a key and value"));
-        (
-            line[..at].trim().to_owned(),
-            line[at + 1..].trim().to_owned(),
-        )
-    };
-    let mut tests = Vec::new();
-    let mut instructions = BTreeMap::new();
-    let mut current: Option<FileTestCase> = None;
-    let mut after_test = false;
-    for (n, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            tests.extend(current.take());
-        } else if line.starts_with('#') {
-        } else if let Some(instruction) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            if after_test {
-                instructions.clear();
-                after_test = false;
-            }
-            let (key, value) = split(instruction);
-            instructions.insert(key, value);
-        } else {
-            after_test = true;
-            let test = current.get_or_insert_with(|| FileTestCase {
-                line: n + 1,
-                attributes: BTreeMap::new(),
-                instructions: instructions.clone(),
-            });
-            let (key, value) = split(line);
-            test.attributes.insert(key, value);
-        }
-    }
-    tests.extend(current);
-    tests
+    FileTest::run(file, &text, run_test);
 }
 
 /// KeccakTestVectors: SHA3-256, SHA3-512, and 512 bytes of SHAKE128 and SHAKE256 output, over each input of
@@ -834,8 +773,8 @@ fn boringssl_file_tests(file: &str) -> Vec<FileTestCase> {
 fn boringssl_keccak_tests() {
     let file = "crypto/fipsmodule/keccak/keccak_tests.txt";
     let mut c = Census::new(file);
-    for t in boringssl_file_tests(file) {
-        let input = t.bytes("Input");
+    boringssl_file_test(file, |t| {
+        let input = t.get_bytes("Input");
         let ok = [
             (KeccakConfig::Sha3_256, "SHA3-256", 32),
             (KeccakConfig::Sha3_512, "SHA3-512", 64),
@@ -843,13 +782,14 @@ fn boringssl_keccak_tests() {
             (KeccakConfig::Shake256, "SHAKE-256", 512),
         ]
         .into_iter()
-        .all(|(config, key, len)| {
+        .map(|(config, key, len)| {
             let mut out = vec![0; len];
             boringssl_keccak(&mut out, &input, config);
-            out == t.bytes(key)
-        });
-        c.expect("expected", ok, t.line);
-    }
+            out == t.get_bytes(key)
+        })
+        .collect::<Vec<_>>();
+        c.expect("expected", ok.iter().all(|&ok| ok), t.start_line());
+    });
     c.finish();
 }
 
@@ -859,10 +799,10 @@ fn boringssl_keccak_tests() {
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn boringssl_mlkem768() {
-    let keygen = |t: &FileTestCase, seed: Vec<u8>, pk: &str, sk: &str| {
+    let keygen = |seed: Vec<u8>, pk: Vec<u8>, sk: Vec<u8>| {
         let key = mlkem768_private_key_from_seed(&seed).expect("a 64-byte seed");
-        mlkem768_marshal_public_key(key.public_key()) == t.bytes(pk).as_slice()
-            && mlkem768_marshal_private_key(&key) == t.bytes(sk)
+        mlkem768_marshal_public_key(key.public_key()) == pk.as_slice()
+            && mlkem768_marshal_private_key(&key) == sk
     };
     for file in [
         "crypto/mlkem/mlkem768_keygen_tests.txt",
@@ -872,53 +812,64 @@ fn boringssl_mlkem768() {
         "crypto/mlkem/mlkem768_nist_decap_tests.txt",
     ] {
         let mut c = Census::new(file);
-        for t in boringssl_file_tests(file) {
+        boringssl_file_test(file, |t| {
             let (expectation, ok) = match file {
                 "crypto/mlkem/mlkem768_keygen_tests.txt" => (
                     "expected",
-                    keygen(&t, t.bytes("seed"), "public_key", "private_key"),
+                    keygen(
+                        t.get_bytes("seed"),
+                        t.get_bytes("public_key"),
+                        t.get_bytes("private_key"),
+                    ),
                 ),
-                "crypto/mlkem/mlkem768_nist_keygen_tests.txt" => (
-                    "expected",
-                    keygen(&t, [t.bytes("d"), t.bytes("z")].concat(), "ek", "dk"),
-                ),
+                "crypto/mlkem/mlkem768_nist_keygen_tests.txt" => {
+                    let (z, d) = (t.get_bytes("z"), t.get_bytes("d"));
+                    let ok = keygen([d, z].concat(), t.get_bytes("ek"), t.get_bytes("dk"));
+                    ("expected", ok)
+                }
                 "crypto/mlkem/mlkem768_encap_tests.txt" => {
-                    let result = t.attribute("result");
-                    let ok = match mlkem768_parse_public_key(&t.bytes("public_key")) {
+                    let entropy = t.get_bytes("entropy");
+                    let public_key = t.get_bytes("public_key");
+                    let ciphertext = t.get_bytes("ciphertext");
+                    let shared_secret = t.get_bytes("shared_secret");
+                    let result = t.get("result");
+                    let ok = match mlkem768_parse_public_key(&public_key) {
                         None => result == "fail",
                         Some(key) => {
-                            let entropy = t.bytes("entropy");
                             let (ct, k) = mlkem768_encap_external_entropy(
                                 &key,
                                 entropy.as_slice().try_into().expect("32 bytes of entropy"),
                             );
                             result == "pass"
-                                && ct.as_slice() == t.bytes("ciphertext")
-                                && k.as_slice() == t.bytes("shared_secret")
+                                && ct.as_slice() == ciphertext
+                                && k.as_slice() == shared_secret
                         }
                     };
                     (result, ok)
                 }
                 "crypto/mlkem/mlkem768_decap_tests.txt" => {
-                    let result = t.attribute("result");
-                    let k = mlkem768_parse_private_key(&t.bytes("private_key"))
-                        .and_then(|key| mlkem768_decap_slice(&t.bytes("ciphertext"), &key));
+                    let private_key = t.get_bytes("private_key");
+                    let ciphertext = t.get_bytes("ciphertext");
+                    let shared_secret = t.get_bytes("shared_secret");
+                    let result = t.get("result");
+                    let k = mlkem768_parse_private_key(&private_key)
+                        .and_then(|key| mlkem768_decap_slice(&ciphertext, &key));
                     let ok = match k {
                         None => result == "fail",
-                        Some(k) => result == "pass" && k == t.bytes("shared_secret"),
+                        Some(k) => result == "pass" && k == shared_secret,
                     };
                     (result, ok)
                 }
                 _ => {
-                    let key = mlkem768_parse_private_key(&t.bytes("dk")).expect("a valid dk");
-                    (
-                        "expected",
-                        mlkem768_decap_slice(&t.bytes("c"), &key) == Some(t.bytes("k")),
-                    )
+                    let (ciphertext, k) = (t.get_bytes("c"), t.get_bytes("k"));
+                    let dk = t.get_instruction_bytes("dk");
+                    let key = mlkem768_parse_private_key(&dk).expect("a valid dk");
+                    let ok = mlkem768_decap_slice(&ciphertext, &key) == Some(k);
+                    ("expected", ok)
                 }
             };
-            c.expect(expectation, ok, t.line);
-        }
+            c.expect(expectation, ok, t.start_line());
+        });
         c.finish();
     }
 }
