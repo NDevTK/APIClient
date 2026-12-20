@@ -5,7 +5,10 @@
    longhands' and shorthand's grammar, specified serialization and computed values matched Chrome 155's for every
    value the page tries. css-transition-fork: after a fork, each world reads the transition its own style change
    set. css-legacy-name-alias: Compat §3.4.1's aliases of the engine's own properties declare and read back as
-   Chrome 155's do. transition-event: TransitionEvent's constructor and attributes as Chrome 155's. */
+   Chrome 155's do. transition-event: TransitionEvent's constructor and attributes as Chrome 155's.
+   css-declaration-store: what `el.style` and `rule.style` writes project into text and what the element computes
+   from the block's value store, as Chrome 155's. css-declaration-store-fork: after a fork, each world computes the
+   transition its own write stored. */
 static void probes_csstransition(const char *js, Probe *tab, int *n) {
     const char *fk_why = NULL;
     int fk_tt = 1;
@@ -16,11 +19,22 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
              "no world on the other arm read its own opacity transition");
     fold_row(&fk_tt, &fk_why, param_value_count(js, "/api/csstransitionfork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one");
+    const char *sf_why = NULL;
+    int sf_tt = 1;
+
+    fold_row(&sf_tt, &sf_why, param_value_is(js, "/api/cssstorefork", "r", "R"),
+             "no world where the storage read pinned `r` computed the delay its own write stored");
+    fold_row(&sf_tt, &sf_why, param_value_is(js, "/api/cssstorefork", "r", "X"),
+             "no world on the other arm computed the delay its own write stored");
+    fold_row(&sf_tt, &sf_why, param_value_count(js, "/api/cssstorefork", "r") == 2,
+             "the fork did not end in exactly two worlds: a BAD world computed another world's value or a stale one");
     const Probe rows[] = {
         { "css-transition-properties", strstr(js, "CSSTRANSITIONOK") != NULL, "/api/csstransition", SESS_EXPLORE },
         { "css-transition-fork", fk_tt, "/api/csstransitionfork", SESS_EXPLORE, fk_why },
         { "css-legacy-name-alias", strstr(js, "CSSALIASOK") != NULL, "/api/csslegacyalias", SESS_EXPLORE },
         { "transition-event", strstr(js, "TRANSITIONEVENTOK") != NULL, "/api/transitionevent", SESS_EXPLORE },
+        { "css-declaration-store", strstr(js, "CSSSTOREOK") != NULL, "/api/cssstore", SESS_EXPLORE },
+        { "css-declaration-store-fork", sf_tt, "/api/cssstorefork", SESS_EXPLORE, sf_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

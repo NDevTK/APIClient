@@ -1,16 +1,15 @@
-/* The transition document: CSS Transitions' five longhands and the `transition` shorthand, read through the grammar
-   (CSS.supports and a rule's specified serialization) and getComputedStyle on an element and on its child, which
-   inherits none of them; the shorthand's computed value, list coordination, the easing functions' serializations
-   and math functions in times and steps(). The expected string is Chrome for Testing 155.0.8059.84's for this
-   page's own bytes, with fetch mocked.
-   The fork paragraph reads a computed `transition`, then branches on a storage read the page never stored, so the
-   branch forks two worlds; each sets its own inline transition and reads it again, reporting R or X where the
-   reads are Chrome's for its arm, and BAD where a world read the other's value or a stale one.
-   The alias paragraph declares Compat §3.4.1's legacy name aliases of the transition, animation, box-shadow, filter
-   and background-origin properties through a rule, CSSOM's webkit-cased attribute and setProperty. The last
-   paragraph constructs TransitionEvents.
-   One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
-   defines before including it. */
+/* The transition document: CSS Transitions' longhands and `transition` shorthand through the grammar (CSS.supports,
+   a rule's specified serialization) and getComputedStyle on an element and its child, which inherits none; list
+   coordination, the easing functions and math functions in times and steps(). The expected strings are Chrome for
+   Testing 155.0.8059.84's for this page's own bytes, with fetch mocked. The fork paragraph branches on a storage
+   read the page never stored; each world sets its own inline transition and reads it back (R or X, BAD for another
+   world's value or a stale one). The alias paragraph declares Compat §3.4.1's legacy aliases of the transition,
+   animation, box-shadow, filter and background-origin properties three ways; the next constructs TransitionEvents.
+   The store paragraph writes `transition: 0s 1s` and a width finer than CSSOM's six digits through `el.style` and
+   a rule's `style`, and reads the projection beside what the element computes and lays out, then rewrites the
+   attribute with the same bytes and with one more; its fork paragraph has each world write and read back its own
+   zero-duration transition. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
+   TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #define ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #ifndef TF_CANVAS_INK
@@ -126,6 +125,24 @@ static const char HTML_CSSTRANSITION[] =
     "transitionend opacity 1.5 ::before true false false null true [object TransitionEvent]|[\"\",0,\"\",null]|"
     "TypeError|TypeError|e TypeError|a TypeError|P -2|g TypeError' ? 'TRANSITIONEVENTOK' : 'TRANSITIONEVENTBAD:"
     "' + encodeURIComponent(ev)));</script>"
+    "<script>var sx = document.createElement('div'), sy = document.createElement('div'), so = [], ss = document."
+    "createElement('style'); document.head.appendChild(ss); ss.textContent = '#sxr { color: red }'; sy.id = 'sxr"
+    "'; sx.style.height = '1px'; sy.style.height = '1px'; document.body.appendChild(sx); document.body.appendChi"
+    "ld(sy); sx.style.transition = '0s 1s'; sx.style.width = '10.015625px'; so.push(sx.getAttribute('style') + '"
+    "|' + getComputedStyle(sx).transitionDuration + ' ' + getComputedStyle(sx).transitionDelay + '|' + sx.getBou"
+    "ndingClientRect().width); var sr = ss.sheet.cssRules[0]; sr.style.transition = '0s 2s, 3s'; sr.style.width "
+    "= '20.015625px'; so.push(sr.style.cssText + '|' + getComputedStyle(sy).transitionDuration + ' ' + getComput"
+    "edStyle(sy).transitionDelay + '|' + sy.getBoundingClientRect().width); sx.setAttribute('style', sx.getAttri"
+    "bute('style')); so.push(getComputedStyle(sx).transitionDuration + ' ' + getComputedStyle(sx).transitionDela"
+    "y); sx.setAttribute('style', sx.getAttribute('style') + ' '); so.push(getComputedStyle(sx).transitionDurati"
+    "on + ' ' + getComputedStyle(sx).transitionDelay); var sv = so.join('~'); fetch('/api/cssstore?v=' + (sv ==="
+    " 'height: 1px; transition: 1s; width: 10.0156px;|0s 1s|10.015625~color: red; transition: 2s, 3s; width: 20."
+    "0156px;|0s, 3s 2s, 0s|20.015625~0s 1s~1s 0s' ? 'CSSSTOREOK' : 'CSSSTOREBAD:' + encodeURIComponent(sv)));</s"
+    "cript><script>var sf = document.createElement('div'); document.body.appendChild(sf); var sfv = localStorage"
+    ".getItem('store'); sf.style.transition = sfv === 'r' ? '0s 1s' : '0s 2s'; var sfr = sf.getAttribute('style'"
+    ") + '|' + getComputedStyle(sf).transitionDuration + ' ' + getComputedStyle(sf).transitionDelay; fetch('/api"
+    "/cssstorefork?r=' + (sfr === 'transition: 1s;|0s 1s' ? 'R' : sfr === 'transition: 2s;|0s 2s' ? 'X' : 'BAD')"
+    ");</script>"
     TF_CANVAS_INK
     "</body></html>";
 
