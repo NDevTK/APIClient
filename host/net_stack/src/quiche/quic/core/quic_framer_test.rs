@@ -4511,3 +4511,28 @@ fn report_ecn_counts_if_present() {
         assert_eq!(ecn_counters, visitor.ack_frames[0].ecn_counters);
     }
 }
+
+/// Not a quiche case: an infinite ACK delay is sized as it is written, as the largest variable-length integer,
+/// whatever this endpoint's exponent, and reads back infinite.
+#[test]
+fn ack_frame_infinite_delay_sized_as_written() {
+    for exponent in [0, 1, 3, 20] {
+        let ack_frame = init_ack_frame(5);
+        assert!(ack_frame.ack_delay_time.is_infinite());
+        let frames = [QuicFrame::Ack(Box::new(ack_frame))];
+        let mut framer = QuicFramer::new();
+        framer.set_local_ack_delay_exponent(exponent);
+        framer.set_peer_ack_delay_exponent(exponent);
+        let size = framer.get_serialized_frame_length(&frames[0], 100, true, true);
+        // The type, largest acked, delay, range count and first range.
+        assert_eq!(1 + 1 + 8 + 1 + 1, size, "exponent {exponent}");
+        let data =
+            build_frames_sized(&mut framer, &frames, size, None).expect("the ACK is written");
+        assert_eq!(size, data.len());
+
+        let mut visitor = TestQuicVisitor::default();
+        assert!(process_frames(&mut framer, &mut visitor, &data, 0));
+        assert!(visitor.ack_frames[0].ack_delay_time.is_infinite());
+        assert_eq!(5, visitor.ack_frames[0].packets.num_packets_slow());
+    }
+}

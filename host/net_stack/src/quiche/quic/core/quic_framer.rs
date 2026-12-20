@@ -241,13 +241,27 @@ pub fn get_datagram_frame_size(last_frame_in_packet: bool, length: QuicByteCount
         + length as usize
 }
 
+/// The ACK Delay field (RFC 9000 §19.3 ACK Frames): the delay in microseconds scaled down by `exponent`, or the
+/// largest variable-length integer for an infinite delay. quiche's sizers shift an infinite delay itself, which
+/// for an exponent of 0 is past a variable-length integer (a QUIC_BUG there, under-counting the field the writer
+/// writes); the sizers and the writer share this one value, which is quiche's for every exponent from 1 to 33.
+fn ack_delay_field(ack_frame: &QuicAckFrame, exponent: u32) -> u64 {
+    if ack_frame.ack_delay_time.is_infinite() {
+        return VAR_INT62_MAX_VALUE;
+    }
+    debug_assert!(
+        ack_frame.ack_delay_time.to_microseconds() >= 0,
+        "a negative ACK delay, {}",
+        ack_frame.ack_delay_time.to_microseconds()
+    );
+    (ack_frame.ack_delay_time.to_microseconds() as u64) >> exponent
+}
+
 /// GetMinAckFrameSize: the bytes of `ack_frame` cut to its first ACK range, the smallest it can be truncated to.
 pub fn get_min_ack_frame_size(ack_frame: &QuicAckFrame, local_ack_delay_exponent: u32) -> usize {
     var_int62_len(select_ack_frame_type(ack_frame.ecn_counters.is_some()).0)
         + var_int62_len(largest_acked(ack_frame).to_uint64())
-        + var_int62_len(
-            (ack_frame.ack_delay_time.to_microseconds() >> local_ack_delay_exponent) as u64,
-        )
+        + var_int62_len(ack_delay_field(ack_frame, local_ack_delay_exponent))
         // An ACK range count of 0.
         + var_int62_len(0)
         + var_int62_len(if ack_frame.packets.empty() {
@@ -1467,10 +1481,7 @@ impl QuicFramer {
         let mut ack_frame_size =
             var_int62_len(select_ack_frame_type(frame.ecn_counters.is_some()).0)
                 + var_int62_len(largest_acked.to_uint64())
-                + var_int62_len(
-                    (frame.ack_delay_time.to_microseconds() as u64)
-                        >> self.local_ack_delay_exponent,
-                );
+                + var_int62_len(ack_delay_field(frame, self.local_ack_delay_exponent));
         if frame.packets.empty() || frame.packets.max() != largest_acked {
             // Writing the frame fails, and the connection closes.
             apiclient_check::dfail!("Malformed ack frame");
@@ -1800,13 +1811,7 @@ impl QuicFramer {
             self.set_detailed_error("No room for largest-acked in ack frame");
             return false;
         }
-        let mut ack_delay_time_us = VAR_INT62_MAX_VALUE;
-        if !frame.ack_delay_time.is_infinite() {
-            debug_assert!(frame.ack_delay_time.to_microseconds() >= 0);
-            ack_delay_time_us =
-                (frame.ack_delay_time.to_microseconds() as u64) >> self.local_ack_delay_exponent;
-        }
-        if !writer.write_var_int62(ack_delay_time_us) {
+        if !writer.write_var_int62(ack_delay_field(frame, self.local_ack_delay_exponent)) {
             self.set_detailed_error("No room for ack-delay in ack frame");
             return false;
         }
