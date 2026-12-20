@@ -162,7 +162,7 @@ mod common {
             let raiser = stop.then(|| {
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_millis(200));
-                    apiclient_sandbox::platform::raise_stop();
+                    apiclient_sandbox::platform::raise_close_request();
                 })
             });
             let first = pump.next_any();
