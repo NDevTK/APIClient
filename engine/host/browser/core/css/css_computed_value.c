@@ -4956,6 +4956,19 @@ static JSValue css_resolved_value_held(JSContext *ctx, lxb_dom_element_t *el, co
     return css_resolved_longhand_held(ctx, el, name);
 }
 
+/* css-sizing-3 §3.2 "Sizing Values"' `auto` on a minimum size: "For backwards-compatibility, the resolved value
+   of this keyword is zero for boxes of all [CSS2] display types ... It also resolves to zero when no box is
+   generated." Chrome 155.0.8059.84 keeps `auto` exactly on a flex or grid item and reads zero everywhere else,
+   an `aspect-ratio` box included (ComputedStyleUtils::MinWidthOrMinHeightAuto; lane scratchpad
+   css31-chrome/minauto-chrome155.txt), so the item test is the box parent's display. */
+static bool resolved_min_size_keeps_auto(lxb_dom_element_t *el)
+{
+    CssDisplay pd;
+
+    if (!resolved_display_generates_a_box(el)) return false;
+    return cv_box_parent_display_held(lxb_dom_interface_node(el), &pd) && display_is_flex_or_grid_container(pd);
+}
+
 /* css-logical-1 §4 "Flow-Relative Box Model Properties": "[CSSOM] APIs that return computed values (such as
    getComputedStyle()) must return the same value for each individual property in such a pair", so a
    flow-relative longhand resolves as its physical partner, paired by `el`'s own computed writing mode. A
@@ -4979,6 +4992,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
     name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
     case CSS_RESOLVED_COMPUTED:
+        if ((strcmp(name, "min-width") == 0 || strcmp(name, "min-height") == 0) &&
+            css_computed_length_is(el, name, CSS_KEYWORD_AUTO) && !resolved_min_size_keeps_auto(el))
+            return css_resolved_px(ctx, css_px(0.0));
         break;
     case CSS_RESOLVED_USED_IF_RENDERED:
         /* "If the property applies to the element and the resolved value of the display property is not none
