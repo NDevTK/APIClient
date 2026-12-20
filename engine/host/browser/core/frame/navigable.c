@@ -5406,7 +5406,12 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        argument takes the same branch. */
     url_is_null = !url_is_unknown && (url == NULL || *url == '\0');
     /* AND THE ARRIVAL ITSELF, at step 4's condition — see the block above the conversion. */
-    if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE) solve_url_sink(ctx, argv[0]);
+    if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
+        if (url) JS_FreeCString(ctx, url);
+        if (target) JS_FreeCString(ctx, target);
+        if (features) JS_FreeCString(ctx, features);
+        return JS_STEP_YIELD;
+    }
     /* THE ONE THING THIS MEMBER MUST NOT HAND ON, asserted where it is handed on. §7.3.1.7's rules for choosing
        a navigable do not read the url at all, so an unknown destination changes nothing about WHICH navigable
        this call answers with — what it changes is that there is no address to navigate that navigable TO, and

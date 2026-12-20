@@ -548,7 +548,10 @@ int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSVa
        the exploring flow on a guess tears down the Document that flow is exploring for an address the run
        never computed, while the real §7.4.2.2 runs in the CANDIDATE flow over the attacker's real bytes,
        which is §Re-execution discharging the constraint rather than modelling it. */
-    if (*phase == LINK_CHOOSE) solve_url_sink(ctx, hrefv);   /* once, at the behaviour's first entry */
+    if (*phase == LINK_CHOOSE && solve_url_sink(ctx, hrefv)) {   /* once, at the behaviour's first entry */
+        JS_FreeValue(ctx, hrefv);
+        return JS_STEP_YIELD;
+    }
     DCHECK(href_is_unknown || JS_IsString(hrefv),
            "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
            "that, and it reads the same attribute");

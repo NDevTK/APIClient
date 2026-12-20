@@ -3475,12 +3475,16 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
     JS_FreeValue(ctx, body);
     free(rs);
 }
-void solve_url_sink(JSContext *ctx, JSValueConst arg) {
+bool solve_url_sink(JSContext *ctx, JSValueConst arg) {
     ThreadWorkAnalysis a;
+    const Flow *f = flow_running();
+    bool before = f && f->cand_measured;
 
+    DCHECK(!before, "a candidate that emitted its measurement wrote another URL sink before it retired");
     thread_work_analysis_begin(&a);
     url_sink_at(ctx, arg);
     thread_work_analysis_end(&a);
+    return f && f->cand_measured;
 }
 void solve_html_sink(JSContext *ctx, JSValueConst arg) {
     ThreadWorkAnalysis a;

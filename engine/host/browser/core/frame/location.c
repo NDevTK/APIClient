@@ -1021,8 +1021,7 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
 static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_is_whole_url)
 {
     if (!value_is_whole_url) return false;
-    solve_url_sink(ctx, val);
-    return concolic_is(val) != 0;
+    return solve_url_sink(ctx, val) || concolic_is(val) != 0;
 }
 
 /* THE ASSIGNED VALUE, AS BYTES — which by this line is the SEVEN COMPONENT SETTERS' value and nothing else,

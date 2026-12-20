@@ -13,6 +13,8 @@
 #ifndef ENGINE_HOST_SOLVER_SOLVE_H
 #define ENGINE_HOST_SOLVER_SOLVE_H
 
+#include <stdbool.h>
+
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
@@ -124,7 +126,9 @@ void solve_free(void);
    fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice. */
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
-void solve_url_sink(JSContext *ctx, JSValueConst arg);
+/* Answers true where the running candidate emitted its measurement at this write, so its run ends here: a caller
+   inside a step machine yields before it asks anything else, and the driver's offer parks the flow to retire. */
+bool solve_url_sink(JSContext *ctx, JSValueConst arg);
 /* A sink write, named by the call path the page's code stood on when it handed the sink its value
    (JS_RunningCallPathHash). `frames` 0 is host time, which no page frame names. */
 typedef struct { int frames; uint64_t path; } SolveWriteSite;
