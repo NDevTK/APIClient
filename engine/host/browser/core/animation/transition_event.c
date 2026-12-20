@@ -36,9 +36,10 @@ static JSValue te_attach(JSContext *ctx, JSValue ev, JSValueConst name, JSValueC
     JSValueConst v[4] = { name, elapsed, pseudo, animation };
 
     if (JS_IsException(ev)) return ev;
-    DCHECK(JS_IsString(name) && JS_IsNumber(elapsed) && JS_IsString(pseudo) && JS_IsNull(animation),
+    DCHECK(JS_IsString(name) && JS_IsNumber(elapsed) && JS_IsString(pseudo) &&
+           (JS_IsNull(animation) || css_transitions_is(ctx, animation)),
            "a TransitionEvent's attributes reached it unconverted — the constructor's dictionary states a "
-           "CSSOMString, a double, a CSSOMString and a CSSTransition?, and no CSSTransition exists to pass");
+           "CSSOMString, a double, a CSSOMString and a CSSTransition?");
     slots = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(slots), "TransitionEvent: OOM allocating its slots");
     for (i = 0; i < 4; i++) JS_SetPropertyStr(ctx, slots, TE_SLOT[i], JS_DupValue(ctx, v[i]));
