@@ -32,7 +32,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_net::{PrivacyMode, Request, SendError};
-use apiclient_net_stack::base::message_loop::message_pump_epoll;
+use apiclient_net_stack::base::message_loop::message_pump::{
+    DelayedRunTime, Delegate, NextWorkInfo,
+};
+use apiclient_net_stack::base::message_loop::{MessagePumpForIo, WorkScheduler};
 use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
 use apiclient_net_stack::base::time::{Time, TimeDelta, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
@@ -84,7 +87,7 @@ fn main() {
     let (to_broker, connected) = mpsc::channel::<broker::Connected>();
     let broker = broker::Broker::new(chan.clone(), connected);
     // The pump's epoll set and wake event are made before the seal, so the sealed process only waits on them.
-    let pump = message_pump_epoll::MessagePumpEpoll::new();
+    let pump = MessagePumpForIo::new();
     let scheduler = pump.work_scheduler();
     let (to_stack, messages) = mpsc::channel::<Option<ToProcess>>();
     std::thread::scope(|s| {
@@ -136,7 +139,7 @@ fn read_channel(
     chan: &Channel,
     to_stack: &mpsc::Sender<Option<ToProcess>>,
     to_broker: mpsc::Sender<broker::Connected>,
-    waker: &message_pump_epoll::WorkScheduler,
+    waker: &WorkScheduler,
     started: mpsc::Sender<()>,
 ) {
     started
@@ -189,7 +192,7 @@ fn serve(
     chan: &Arc<Channel>,
     broker: &broker::Broker,
     messages: &mpsc::Receiver<Option<ToProcess>>,
-    pump: &Rc<message_pump_epoll::MessagePumpEpoll>,
+    pump: &Rc<MessagePumpForIo>,
 ) {
     let anchors = match messages.recv() {
         Ok(Some(ToProcess::Configure {
@@ -231,7 +234,7 @@ struct Serve<'a> {
     chan: &'a Arc<Channel>,
     broker: &'a broker::Broker,
     messages: &'a mpsc::Receiver<Option<ToProcess>>,
-    pump: &'a Rc<message_pump_epoll::MessagePumpEpoll>,
+    pump: &'a Rc<MessagePumpForIo>,
     clock: LoopClock,
     pool: Rc<Pool>,
     /// The sends in flight, each with whether its Written was stated.
@@ -379,9 +382,8 @@ impl Serve<'_> {
     }
 }
 
-impl message_pump_epoll::Delegate for Serve<'_> {
-    fn do_work(&self) -> message_pump_epoll::NextWorkInfo {
-        use message_pump_epoll::{DelayedRunTime, NextWorkInfo};
+impl Delegate for Serve<'_> {
+    fn do_work(&self) -> NextWorkInfo {
         if !self.start_messages() {
             self.pump.quit();
             return NextWorkInfo {

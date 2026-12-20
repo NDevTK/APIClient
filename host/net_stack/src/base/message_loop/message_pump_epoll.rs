@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use super::message_pump::Delegate;
 
 /// WatchableIOMessagePumpPosix::Mode.
 pub const WATCH_READ: i32 = 1 << 0;
@@ -26,44 +28,6 @@ const WAKE_KEY: u64 = u64::MAX;
 pub trait FdWatcher {
     fn on_file_can_read_without_blocking(&self, fd: RawFd);
     fn on_file_can_write_without_blocking(&self, fd: RawFd);
-}
-
-/// MessagePump::Delegate's part this pump calls.
-pub trait Delegate {
-    /// Runs the work that is ready, and says when the next is due.
-    fn do_work(&self) -> NextWorkInfo;
-    /// Called once no work is ready, before the pump waits.
-    fn do_idle_work(&self);
-}
-
-/// NextWorkInfo's delayed_run_time: null (immediate), a time, or TimeTicks::Max (none).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DelayedRunTime {
-    Immediate,
-    At(Instant),
-    Max,
-}
-
-/// MessagePump::Delegate::NextWorkInfo.
-#[derive(Clone, Copy, Debug)]
-pub struct NextWorkInfo {
-    pub delayed_run_time: DelayedRunTime,
-    pub recent_now: Instant,
-}
-
-impl NextWorkInfo {
-    pub fn is_immediate(&self) -> bool {
-        self.delayed_run_time == DelayedRunTime::Immediate
-    }
-
-    /// The delay until the next work, None for TimeDelta::Max.
-    pub fn remaining_delay(&self) -> Option<Duration> {
-        match self.delayed_run_time {
-            DelayedRunTime::Immediate => panic!("an immediate NextWorkInfo has no delay"),
-            DelayedRunTime::At(t) => Some(t.saturating_duration_since(self.recent_now)),
-            DelayedRunTime::Max => None,
-        }
-    }
 }
 
 /// InterestParams.
@@ -577,8 +541,10 @@ impl MessagePumpEpoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::message_loop::message_pump::{DelayedRunTime, NextWorkInfo};
     use std::io::Write;
     use std::os::unix::net::UnixStream;
+    use std::time::Instant;
 
     /// The fixture's socket pair: the receiver non-blocking, as SetUp makes it.
     fn pair() -> (UnixStream, UnixStream) {

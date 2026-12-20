@@ -14,4 +14,8 @@ pub mod stream_socket_handle;
 #[cfg(target_os = "linux")]
 pub mod tcp_client_socket;
 #[cfg(target_os = "linux")]
+pub mod tcp_socket;
+#[cfg(target_os = "linux")]
+pub mod tcp_socket_posix;
+#[cfg(target_os = "linux")]
 pub mod transport_client_socket_pool;

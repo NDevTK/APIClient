@@ -59,8 +59,9 @@ use crate::ssl::ssl_info::SslInfo;
 use crate::ssl::ssl_session::SslSession;
 use crate::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
-use crate::base::message_loop::message_pump_epoll::MessagePumpEpoll;
-use crate::socket::tcp_client_socket::{TcpClientSocket, Transport};
+use crate::base::message_loop::MessagePumpForIo;
+use crate::socket::tcp_client_socket::TcpClientSocket;
+use crate::socket::tcp_socket::TcpSocket;
 use crate::spdy::spdy_session_pool::SpdySessionPool;
 
 pub type Socket = Box<dyn StreamSocket>;
@@ -241,7 +242,7 @@ impl StreamSocket for SslSocket {
 /// A connection the loop waits on: the zone's socket, and the TLS layer over it for an https group.
 #[derive(Clone)]
 struct Connection {
-    transport: Rc<Transport>,
+    transport: Rc<TcpSocket>,
     tls: Option<Rc<RefCell<SslClientSocketImpl>>>,
     /// What the zone keeps for a TLS connection, from the Connected that handed it.
     record: Option<Rc<ZoneRecord>>,
@@ -287,7 +288,7 @@ impl Drop for ZoneRecord {
 }
 
 impl Connection {
-    fn is(&self, transport: &Rc<Transport>) -> bool {
+    fn is(&self, transport: &Rc<TcpSocket>) -> bool {
         Rc::ptr_eq(&self.transport, transport)
     }
 }
@@ -412,7 +413,7 @@ pub struct Pool {
     abandoned_challenges: RefCell<HashSet<u64>>,
     clock_start: Instant,
     /// The loop's pump, which each connection's watchers register on.
-    pump: Rc<MessagePumpEpoll>,
+    pump: Rc<MessagePumpForIo>,
     /// The loop's task runner, which runs the connect jobs' timers.
     task_runner: Rc<SingleThreadTaskRunner>,
     /// The HTTP/2 sessions over this pool's connections.
@@ -484,7 +485,7 @@ impl Pool {
     /// A pool whose connections are watched on `pump`, whose timers run on `task_runner`, and whose TLS
     /// connections share `ssl_client_context`, each reading `connection_inputs`.
     pub fn new(
-        pump: Rc<MessagePumpEpoll>,
+        pump: Rc<MessagePumpForIo>,
         task_runner: Rc<SingleThreadTaskRunner>,
         ssl_client_context: Rc<SslClientContext>,
         connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
@@ -595,7 +596,7 @@ impl Pool {
             return;
         }
         let pool = self.this.clone();
-        let on_ready = Box::new(move |t: &Rc<Transport>, write, read| {
+        let on_ready = Box::new(move |t: &Rc<TcpSocket>, write, read| {
             if let Some(pool) = pool.upgrade() {
                 pool.on_ready(t, write, read);
             }
@@ -650,7 +651,7 @@ impl Pool {
             );
         }
         let transport = match socket {
-            Ok(stream) => Transport::new(stream, &self.pump, on_ready),
+            Ok(stream) => TcpSocket::new(stream, &self.pump, on_ready),
             Err(no) => {
                 assert!(
                     no.error < 0 && no.error != ERR_IO_PENDING,
@@ -744,7 +745,7 @@ impl Pool {
         &self,
         request: Rc<Request>,
         tunnel: Rc<RefCell<HttpProxyClientSocket>>,
-        transport: Rc<Transport>,
+        transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
         rv: NetError,
     ) {
@@ -909,7 +910,7 @@ impl Pool {
     /// ConnectJob's timer over `transport`'s handshake, which fires ConnectJob::OnTimeout.
     fn start_connect_job_timer(
         &self,
-        transport: &Rc<Transport>,
+        transport: &Rc<TcpSocket>,
         delay: TimeDelta,
     ) -> Rc<OneShotTimer> {
         let timer = Rc::new(OneShotTimer::new(&self.task_runner));
@@ -930,7 +931,7 @@ impl Pool {
         &self,
         request: Rc<Request>,
         socks: Rc<RefCell<Socks5ClientSocket>>,
-        transport: Rc<Transport>,
+        transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
         rv: NetError,
     ) {
@@ -954,7 +955,7 @@ impl Pool {
         &self,
         request: Rc<Request>,
         nested: Socket,
-        transport: Rc<Transport>,
+        transport: Rc<TcpSocket>,
         record: Option<Rc<ZoneRecord>>,
     ) {
         let scheme = request.group.destination.0.as_str();
@@ -1006,7 +1007,7 @@ impl Pool {
     /// ConnectJob::OnTimeout during a TLS handshake or a CONNECT exchange: the job's socket goes and its request
     /// fails with ERR_TIMED_OUT, which no legacy fallback retries (the timer completes the job past
     /// DoSSLConnectComplete).
-    fn on_connect_job_timeout(&self, transport: &Rc<Transport>) {
+    fn on_connect_job_timeout(&self, transport: &Rc<TcpSocket>) {
         let entry = {
             let mut live = self.live.borrow_mut();
             let index = live
@@ -1442,7 +1443,7 @@ impl Pool {
     /// `transport`'s watcher saw a kept write end with `write` or a waiting read become possible (`read`): the
     /// operation that waited continues, through the connection's TLS layer where it has one. An idle TLS
     /// connection's layer still takes its transport's readiness, for the peek it posted after its handshake.
-    fn on_ready(&self, transport: &Rc<Transport>, write: Option<NetError>, read: bool) {
+    fn on_ready(&self, transport: &Rc<TcpSocket>, write: Option<NetError>, read: bool) {
         let found = {
             let live = self.live.borrow();
             live.iter()
@@ -1659,7 +1660,7 @@ mod tests {
 
     fn pool() -> Rc<Pool> {
         Pool::new(
-            MessagePumpEpoll::new(),
+            MessagePumpForIo::new(),
             mock_time_runner(),
             Rc::new(ssl_client_context(&Default::default())),
             Box::new(connection_inputs),
@@ -1924,7 +1925,7 @@ mod tests {
             ..Default::default()
         };
         Pool::new(
-            MessagePumpEpoll::new(),
+            MessagePumpForIo::new(),
             mock_time_runner(),
             Rc::new(ssl_client_context(&params)),
             Box::new(connection_inputs),
