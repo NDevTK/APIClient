@@ -2458,6 +2458,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/protoname.h"
 #include "fixture/symname.h"
 #include "fixture/symcold.h"
+#include "fixture/realmname.h"
 #include "fixture/propkeyunk.h"
 #include "fixture/fdunkname.h"
 #include "fixture/mruid.h"
@@ -3135,6 +3136,7 @@ TF_DOCS[] = {
     { "protoname", HTML_PROTONAME },
     { "symname", HTML_SYMNAME },
     { "symcold", HTML_SYMCOLD },
+    { "realmname", HTML_REALMNAME },
     { "propkeyunk", HTML_PROPKEYUNK },
     { "fdunkname", HTML_FDUNKNAME },
     { "mruid", HTML_MRUID },

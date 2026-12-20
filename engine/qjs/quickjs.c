@@ -1044,6 +1044,9 @@ struct JSContext {
     JSGCObjectHeader header; /* must come first */
     JSRuntime *rt;
     uint64_t serial;         /* minted at creation from rt->realm_serial_last; never reused */
+    /* The running flow's creation ordinal at the realm's creation (js_mint_creation_ord), which names it among the
+       realms a path makes; 0 for a realm made outside any flow or where no ordinal is minted. */
+    uint32_t creation_ord;
     uint32_t flow_gen;       /* the fork generation the realm was created at (JSObject's flow_gen) */
     struct list_head link;
     JSAgentRecord *agent;    /* realm.[[AgentSignifier]]: set once by JS_SetRealmAgent, owned by rt */
@@ -3320,6 +3323,7 @@ static void flow_marks_free_check(JSRuntime *rt, const JSGCObjectHeader *gp, con
 static void js_baseline_forget(JSRuntime *rt, JSGCObjectHeader *h);
 static void js_baseline_forget_symbol(JSRuntime *rt, const JSAtomStruct *p);
 static void js_sym_creation_drop(JSRuntime *rt, const JSAtomStruct *p);
+static bool js_flow_base_standing(void);
 static void js_symbol_name_creation(JSContext *ctx, JSValueConst sym);
 static void js_baseline_free(JSRuntime *rt);
 static void js_compiled_free(JSRuntime *rt);
@@ -5662,6 +5666,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     ctx->flow_gen = JS_FlowGen();
     add_gc_object(rt, &ctx->header, JS_GC_OBJ_TYPE_JS_CONTEXT);
     ctx->serial = ++rt->realm_serial_last;
+    ctx->creation_ord = js_flow_base_standing() ? js_mint_creation_ord(ctx) : 0;
 
     ctx->class_proto = js_malloc_rt(rt, sizeof(ctx->class_proto[0]) *
                                     rt->class_count);
@@ -27887,6 +27892,7 @@ static bool js_flow_preempt(int ykind)
    global would race across threads (test A's base vs test B's, spuriously firing s != base). Per-thread makes each
    test's base its own; single-threaded it is just a global. */
 static _Thread_local JSAsyncFunctionState *g_flow_base_gen = NULL;
+static bool js_flow_base_standing(void) { return g_flow_base_gen != NULL; }
 
 /* A flow's code stands while its base is installed and the base's runtime has a frame: JS_FlowResume leaves the
    base installed after a park, until JS_FlowFree (and JS_FreeRuntime drops only the runtime), so the base alone
@@ -94146,6 +94152,50 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
         if (collides) return -1;
     }
     return snprintf(buf, buf_size, want_proto ? "%%%s.prototype%%" : "%%%s%%", name);
+}
+
+/* The realm whose definition or class slot holds `v`: a builtin's and a namespace object's own, else the first realm
+   whose registry names it, asked of `ctx` first. NULL where none does. */
+static JSContext *js_intrinsic_realm(JSContext *ctx, JSValueConst v)
+{
+    char nb[JS_INTRINSIC_NAME_MAX];
+    JSContext *r = NULL;
+    JSObject *p;
+
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+        p = JS_VALUE_GET_OBJ(v);
+        if (p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 &&
+            p->u.cfunc.named.def_name != JS_ATOM_NULL)
+            return p->u.cfunc.realm;
+        if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
+            while ((r = JS_NextRealm(ctx->rt, r)) != NULL && r->serial != p->u.object.def_realm) { }
+            return r;
+        }
+    }
+    if (JS_IntrinsicName(ctx, v, nb, sizeof nb) >= 0) return ctx;
+    /* A value the page made is named by its creation and is no realm's intrinsic, so the other realms' registries
+       are not walked for it. */
+    if (JS_CreationName(ctx, v, nb, sizeof nb) >= 0) return NULL;
+    while ((r = JS_NextRealm(ctx->rt, r)) != NULL)
+        if (r != ctx && JS_IntrinsicName(r, v, nb, sizeof nb) >= 0) return r;
+    return NULL;
+}
+
+int JS_IntrinsicNameAny(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
+{
+    JSContext *r;
+    int n;
+
+    /* A well-known symbol is the runtime's, one for every realm. */
+    if (JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL) return JS_IntrinsicName(ctx, v, buf, buf_size);
+    r = js_intrinsic_realm(ctx, v);
+    /* A realm a path made is named by its creation ordinal; one made outside any flow has no name, so its
+       intrinsics are named only where it is the asker's own realm, as JS_IntrinsicName names them. */
+    if (r == NULL || (r != ctx && r->creation_ord == 0)) return -1;
+    n = JS_IntrinsicName(r, v, buf, buf_size);
+    DCHECK(n >= 0, "a realm js_intrinsic_realm chose does not name the intrinsic it chose it for");
+    if (r->creation_ord == 0 || (size_t)n >= buf_size) return n;
+    return n + snprintf(buf + n, buf_size - (size_t)n, "@rl%u", (unsigned)r->creation_ord);
 }
 
 /* ── A REGEXP'S SITE ──────────────────────────────────────────────────────────────────────────────────────────

@@ -4064,6 +4064,10 @@ JS_EXTERN void     JS_FlowNetSiteAhead(const JSValue *flow, JSNetSiteAhead *out)
    flow base under it may ask. `v` is borrowed. Returns snprintf's length, which the caller checks against its
    buffer, or -1 where `v` is not an intrinsic of this realm (no name, never an error). */
 JS_EXTERN int      JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size);
+/* JS_IntrinsicName over every realm of `ctx`'s runtime: an intrinsic of the realm that holds it, qualified by that
+   realm's creation ordinal (`%Function.prototype.apply%@rl7`) where a flow made the realm, so another realm's
+   builtin has a name one realm's would not share. A realm made outside any flow names its intrinsics only to itself. */
+JS_EXTERN int      JS_IntrinsicNameAny(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size);
 /* The longest name the above can compose, so a caller's buffer cannot truncate one: a slot's name is `%` + one
    registry name + at most `.prototype` + `%` (a _Static_assert in quickjs.c ties it to the atom-spelling
    buffer), and a builtin's definition name is asserted to fit where js_def_name composes it. A shortened name is

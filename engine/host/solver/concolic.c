@@ -759,8 +759,9 @@ static char *literal_tok(JSContext *ctx, JSValueConst v, ConcolicLit *pkind)
 }
 
 /* An intrinsic's name, owned by the caller. The one speller, because the name is spent as an operand's identity
-   and as its display shape. The registry is QuickJS's (JS_IntrinsicName): a realm's class_proto/class_ctor
-   arrays, its global object, and the well-known symbols below JS_ATOM_END. Each is fixed at its definition, so
+   and as its display shape. The registry is QuickJS's (JS_IntrinsicNameAny over JS_IntrinsicName): each realm's
+   class_proto/class_ctor arrays, definitions and global object, qualified by the realm where a flow made it, and the
+   well-known symbols below JS_ATOM_END. Each is fixed at its definition, so
    the name is reproducible by the replay a resumed flow performs, which an address is not (addresses are reused
    and no park carries one).
    NULL where the value is no intrinsic. A page-created closure, RegExp or ordinary object is named by
@@ -768,7 +769,7 @@ static char *literal_tok(JSContext *ctx, JSValueConst v, ConcolicLit *pkind)
 static char *intrinsic_name(JSContext *ctx, JSValueConst v)
 {
     char buf[JS_INTRINSIC_NAME_MAX];
-    int n = JS_IntrinsicName(ctx, v, buf, sizeof buf);
+    int n = JS_IntrinsicNameAny(ctx, v, buf, sizeof buf);
     char *r;
 
     if (n < 0) return NULL;
