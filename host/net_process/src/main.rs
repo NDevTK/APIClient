@@ -1,9 +1,10 @@
-//! The network process: the zone's only route to the network. It answers the zone's messages (apiclient_net::protocol)
-//! on its sandbox channel until the channel ends. A send runs once its body has arrived and is answered as it ends,
-//! on the process's own stack: url_request_http_job.rs over transport_client_socket_pool.rs, HTTP/1.1 or, where
-//! TLS negotiates h2, HTTP/2. Each new connection is a socket the zone connected and handed over (broker.rs). One
-//! thread reads the channel and hands each message to the stack's thread, waking its wait; the stack's thread runs
-//! a MessagePumpEpoll (net_stack's base/message_loop/message_pump_epoll.rs), whose waits take the pool's connections' watches and the stack's
+//! The network process: the zone's only route to the network. It answers the zone's messages
+//! (apiclient_net::protocol) on its sandbox channel until the channel ends. A send runs once its body has arrived
+//! and is answered as it ends, on the process's own stack: url_loader.rs runs net_stack's URLRequestHttpJob over
+//! its transport pool, HTTP/1.1 or, where TLS negotiates h2, HTTP/2. Each new connection is a socket the zone
+//! connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
+//! thread, waking its wait; the stack's thread runs a MessagePumpEpoll (net_stack's
+//! base/message_loop/message_pump_epoll.rs), whose waits take the pool's connections' watches and the stack's
 //! task runner's next due time.
 //!
 //!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name>]
@@ -20,8 +21,7 @@ compile_error!(
      (MessagePumpKqueue on macOS, MessagePumpForIO on Windows) ported beside it"
 );
 mod request_check;
-mod transport_client_socket_pool;
-mod url_request_http_job;
+mod url_loader;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -49,9 +49,11 @@ use apiclient_net_stack::services::cert_verifier::cert_verifier_service_factory:
     get_static_ct_log_list, update_ct_log_list,
 };
 use apiclient_net_stack::socket::ssl_client_socket_impl::{ConnectionInputs, SslClientContext};
+use apiclient_net_stack::socket::transport_client_socket_pool::{Pool, PoolNotice};
 use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
 use apiclient_net_stack::ssl::client_hello::Platform;
 use apiclient_net_stack::ssl::ssl_config::SslContextConfig;
+use apiclient_net_stack::url_request::url_request_http_job::UrlRequestHttpJob;
 use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
 
@@ -204,7 +206,7 @@ fn serve(
         ..Default::default()
     };
     let clock = LoopClock::new();
-    let pool = transport_client_socket_pool::Pool::new(
+    let pool = Pool::new(
         pump.clone(),
         clock.task_runner.clone(),
         Rc::new(ssl_client_context(&instance_params)),
@@ -231,9 +233,9 @@ struct Serve<'a> {
     messages: &'a mpsc::Receiver<Option<ToProcess>>,
     pump: &'a Rc<message_pump_epoll::MessagePumpEpoll>,
     clock: LoopClock,
-    pool: Rc<transport_client_socket_pool::Pool>,
+    pool: Rc<Pool>,
     /// The sends in flight, each with whether its Written was stated.
-    jobs: RefCell<BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>>,
+    jobs: RefCell<BTreeMap<u64, (UrlRequestHttpJob, bool)>>,
     /// The sends whose body is still arriving, each with its body's bytes so far.
     bodies: RefCell<protocol::UploadBodies<Send>>,
     /// A write found the zone's end of the channel closed.
@@ -364,7 +366,7 @@ impl Serve<'_> {
                 });
                 continue;
             }
-            let job = url_request_http_job::UrlRequestHttpJob::start(
+            let job = url_loader::start(
                 &self.pool,
                 id,
                 &send.partition,
@@ -401,8 +403,20 @@ impl message_pump_epoll::Delegate for Serve<'_> {
         }
         answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
         // The TLS connections' sessions and ends, which the zone keeps or drops.
-        for m in self.pool.take_zone_messages() {
-            self.answer(m);
+        for notice in self.pool.take_notices() {
+            self.answer(match notice {
+                PoolNotice::Sessions {
+                    connection,
+                    sessions,
+                } => FromProcess::Sessions {
+                    connection,
+                    sessions,
+                },
+                PoolNotice::Released { connection } => FromProcess::Released { connection },
+                PoolNotice::ProxyAuthChallenge { id, head } => {
+                    FromProcess::ProxyAuthChallenge { id, head }
+                }
+            });
         }
         if self.zone_ended.get() {
             self.pump.quit();
@@ -486,8 +500,8 @@ fn connection_inputs() -> ConnectionInputs {
 
 /// Each send's Written once its request is all sent, and its answer once it ended.
 fn answer_jobs(
-    pool: &transport_client_socket_pool::Pool,
-    jobs: &mut BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>,
+    pool: &Pool,
+    jobs: &mut BTreeMap<u64, (UrlRequestHttpJob, bool)>,
     answer: &dyn Fn(FromProcess),
 ) {
     let mut ended = Vec::new();
@@ -496,7 +510,7 @@ fn answer_jobs(
             *stated = true;
             answer(FromProcess::Written { id });
         }
-        if let Some(a) = job.take_answer(|| pool.take_refusal(id)) {
+        if let Some(a) = url_loader::take_answer(job, pool, id) {
             ended.push((id, a));
         }
     }

@@ -22,10 +22,11 @@ How each claim was obtained:
   socket/'s TCP client socket over a connection the zone connected and handed over. It opens no socket and
   resolves no name.
 - Modules follow //net's directories, one file per Chromium or BoringSSL component, named as there.
-- host/net_process is the process around it: its main, the broker that asks the zone for connections, and the
-  request checks, as Chrome's network service is the process around //net. Its transport pool and
-  URLRequestHttpJob read the zone's protocol types, which apiclient-net defines over this crate; they move here
-  once that translation is cut out into the process's loader, as services/network's URLLoader is.
+- host/net_process is the process around it: its main, the broker that asks the zone for connections, the
+  request checks, and the loader (url_loader.rs), as Chrome's network service is the process around //net and
+  its URLLoader turns a mojom request into a URLRequest. The loader alone reads the zone's protocol types; the
+  transport pool states what the zone keeps as PoolNotice, and the protocol re-exports the pool's connect types
+  (ConnectCause, Handed, Tls, NoConnection).
 
 | module | counterpart | job |
 |---|---|---|

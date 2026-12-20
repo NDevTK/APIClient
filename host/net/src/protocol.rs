@@ -19,6 +19,10 @@ use std::collections::BTreeMap;
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
+/// The connect handshake's types are the transport pool's, whose Connected answer and Connect question they are.
+pub use apiclient_net_stack::socket::transport_client_socket_pool::{
+    ConnectCause, Handed, NoConnection, Tls,
+};
 
 const MAGIC: &[u8; 4] = b"ACNP";
 pub const VERSION: u16 = 17;
@@ -118,66 +122,6 @@ pub enum ToProcess {
     /// The zone's answer to send `id`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
     /// the send's response, whose body Read refuses with ERR_TUNNEL_CONNECTION_FAILED.
     CancelAuth { id: u64 },
-}
-
-/// Why a send asks a new connection, which for a tunnel through an HTTP proxy decides the zone's controller
-/// (HttpProxyConnectJob holds one per job).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectCause {
-    /// A connect job's first connection: the send's first, or SSLConnectJob's after ResetStateForRestart, whose
-    /// new HttpProxyConnectJob makes a new controller.
-    Job,
-    /// DoRestartWithAuthComplete's reconnect within the job, the kept connection unable to carry the next round
-    /// (ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH): the controller is kept as it is.
-    AuthReconnect,
-    /// DoRestartWithAuthComplete's one retry after the connection closed under the credentials: the controller
-    /// runs OnConnectionClosed first.
-    AuthReconnectAfterClose,
-}
-
-/// Why the zone made no connection for a send: the net error its connect reported, as Chrome's
-/// TransportConnectJob would (MapConnectError, or ERR_NAME_NOT_RESOLVED for a name that did not resolve), and the
-/// zone's account of it for the send's record.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoConnection {
-    pub error: i32,
-    pub why: String,
-}
-
-/// A connection the zone made for a send: `socket` (on the protocol, the hand-off's bytes), what its TLS carries,
-/// and for a tunnel through an HTTP proxy the `Proxy-Authorization` value its first CONNECT carries, which the
-/// zone computed for that one CONNECT (HttpProxyClientSocket's DoGenerateAuthToken, the zone's half).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Handed<S> {
-    pub socket: S,
-    pub tls: Tls,
-    pub proxy_authorization: Option<Vec<u8>>,
-}
-
-impl<S> Handed<S> {
-    /// The same connection, its socket mapped by `f`.
-    pub fn map<T>(self, f: impl FnOnce(S) -> T) -> Handed<T> {
-        Handed {
-            socket: f(self.socket),
-            tls: self.tls,
-            proxy_authorization: self.proxy_authorization,
-        }
-    }
-}
-
-/// What a handed connection carries for its TLS (docs/net-stack-design.md §3). While a TLS connection lives the
-/// process states each session it makes (Sessions), and then its end once (Released), after which the zone drops
-/// what it kept for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Tls {
-    /// A cleartext send's connection: the zone keeps nothing for it.
-    Cleartext,
-    /// A TLS send's connection, numbered `connection`, offered `session` (SSL_SESSION_to_bytes) when the zone's
-    /// cache holds one for its key. The zone keeps the connection's key until it is Released.
-    Offer {
-        connection: u64,
-        session: Option<Vec<u8>>,
-    },
 }
 
 /// A message from the network process to the zone.

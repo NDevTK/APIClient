@@ -24,8 +24,9 @@ pub mod spdy;
 pub mod ssl;
 pub mod third_party;
 pub mod url;
+pub mod url_request;
 
-#[cfg(any(test, feature = "test-util"))]
+#[cfg(test)]
 pub mod test;
 #[cfg(test)]
 mod vectors;

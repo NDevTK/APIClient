@@ -20,49 +20,48 @@ use std::net::TcpStream;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use apiclient_net_stack::base::host_port_pair::HostPortPair;
-use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
-use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::network_anonymization_key::NetworkAnonymizationKey;
-use apiclient_net_stack::base::network_handle::INVALID_NETWORK_HANDLE;
-use apiclient_net_stack::base::privacy_mode::PrivacyMode;
-use apiclient_net_stack::base::proxy_chain::ProxyChain;
-use apiclient_net_stack::base::request_priority::RequestPriority;
-use apiclient_net_stack::base::session_usage::SessionUsage;
-use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
-use apiclient_net_stack::base::time::{Clock, Time, TimeDelta, TimeTicks};
-use apiclient_net_stack::base::timer::OneShotTimer;
-use apiclient_net_stack::base::weak_ptr::WeakPtr;
-use apiclient_net_stack::dns::public::secure_dns_policy::SecureDnsPolicy;
-use apiclient_net_stack::from_here;
-use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
-use apiclient_net_stack::http::http_network_transaction::{
+use crate::base::host_port_pair::HostPortPair;
+use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::net_errors::*;
+use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::network_handle::INVALID_NETWORK_HANDLE;
+use crate::base::privacy_mode::PrivacyMode;
+use crate::base::proxy_chain::ProxyChain;
+use crate::base::request_priority::RequestPriority;
+use crate::base::session_usage::SessionUsage;
+use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
+use crate::base::time::{Clock, Time, TimeDelta, TimeTicks};
+use crate::base::timer::OneShotTimer;
+use crate::base::weak_ptr::WeakPtr;
+use crate::dns::public::secure_dns_policy::SecureDnsPolicy;
+use crate::from_here;
+use crate::http::http_basic_stream::HttpBasicStream;
+use crate::http::http_network_transaction::{
     HttpNetworkTransaction, HttpStreamFactory, HttpStreamRequest,
 };
-use apiclient_net_stack::http::http_proxy_client_socket::HttpProxyClientSocket;
-use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
-use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
-use apiclient_net_stack::http::http_stream::HttpStream;
-use apiclient_net_stack::socket::socket_tag::SocketTag;
-use apiclient_net_stack::socket::socks5_client_socket::Socks5ClientSocket;
-use apiclient_net_stack::socket::ssl_client_socket_impl::{
+use crate::http::http_proxy_client_socket::HttpProxyClientSocket;
+use crate::http::http_request_info::HttpRequestInfo;
+use crate::http::http_response_info::HttpResponseInfo;
+use crate::http::http_stream::HttpStream;
+use crate::socket::socket_tag::SocketTag;
+use crate::socket::socks5_client_socket::Socks5ClientSocket;
+use crate::socket::ssl_client_socket_impl::{
     Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
 };
-use apiclient_net_stack::socket::stream_socket::StreamSocket;
-use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
-use apiclient_net_stack::spdy::spdy_http_stream::SpdyHttpStream;
-use apiclient_net_stack::spdy::spdy_session::SpdySession;
-use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
-use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
-use apiclient_net_stack::ssl::ssl_info::SslInfo;
+use crate::socket::stream_socket::StreamSocket;
+use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
+use crate::spdy::spdy_http_stream::SpdyHttpStream;
+use crate::spdy::spdy_session::SpdySession;
+use crate::spdy::spdy_session_key::SpdySessionKey;
+use crate::ssl::ssl_config::{NextProto, SslConfig};
+use crate::ssl::ssl_info::SslInfo;
 
-use apiclient_net::protocol::{ConnectCause, FromProcess, Handed, NoConnection, Tls};
-use apiclient_net_stack::ssl::ssl_session::SslSession;
-use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
+use crate::ssl::ssl_session::SslSession;
+use crate::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
-use apiclient_net_stack::base::message_loop::message_pump_epoll::MessagePumpEpoll;
-use apiclient_net_stack::socket::tcp_client_socket::{TcpClientSocket, Transport};
-use apiclient_net_stack::spdy::spdy_session_pool::SpdySessionPool;
+use crate::base::message_loop::message_pump_epoll::MessagePumpEpoll;
+use crate::socket::tcp_client_socket::{TcpClientSocket, Transport};
+use crate::spdy::spdy_session_pool::SpdySessionPool;
 
 pub type Socket = Box<dyn StreamSocket>;
 pub type Stream = HttpBasicStream<Socket>;
@@ -79,6 +78,82 @@ const K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT: TimeDelta = TimeDelta::from_secon
 /// ssl_connect_job.cc's kSSLHandshakeTimeout: the time SSLConnectJob allows the TLS handshake, its timer's only
 /// run (DoSSLConnect's ResetTimer).
 const K_SSL_HANDSHAKE_TIMEOUT: TimeDelta = TimeDelta::from_seconds(30);
+
+/// Why a send asks a new connection, which for a tunnel through an HTTP proxy decides the zone's controller
+/// (HttpProxyConnectJob holds one per job).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectCause {
+    /// A connect job's first connection: the send's first, or SSLConnectJob's after ResetStateForRestart, whose
+    /// new HttpProxyConnectJob makes a new controller.
+    Job,
+    /// DoRestartWithAuthComplete's reconnect within the job, the kept connection unable to carry the next round
+    /// (ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH): the controller is kept as it is.
+    AuthReconnect,
+    /// DoRestartWithAuthComplete's one retry after the connection closed under the credentials: the controller
+    /// runs OnConnectionClosed first.
+    AuthReconnectAfterClose,
+}
+
+/// Why the zone made no connection for a send: the net error its connect reported, as Chrome's
+/// TransportConnectJob would (MapConnectError, or ERR_NAME_NOT_RESOLVED for a name that did not resolve), and the
+/// zone's account of it for the send's record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoConnection {
+    pub error: i32,
+    pub why: String,
+}
+
+/// A connection the zone made for a send: `socket` (on the protocol, the hand-off's bytes), what its TLS carries,
+/// and for a tunnel through an HTTP proxy the `Proxy-Authorization` value its first CONNECT carries, which the
+/// zone computed for that one CONNECT (HttpProxyClientSocket's DoGenerateAuthToken, the zone's half).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed<S> {
+    pub socket: S,
+    pub tls: Tls,
+    pub proxy_authorization: Option<Vec<u8>>,
+}
+
+impl<S> Handed<S> {
+    /// The same connection, its socket mapped by `f`.
+    pub fn map<T>(self, f: impl FnOnce(S) -> T) -> Handed<T> {
+        Handed {
+            socket: f(self.socket),
+            tls: self.tls,
+            proxy_authorization: self.proxy_authorization,
+        }
+    }
+}
+
+/// What a handed connection carries for its TLS (docs/net-stack-design.md §3). While a TLS connection lives the
+/// process states each session it makes (Sessions), and then its end once (Released), after which the zone drops
+/// what it kept for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tls {
+    /// A cleartext send's connection: the zone keeps nothing for it.
+    Cleartext,
+    /// A TLS send's connection, numbered `connection`, offered `session` (SSL_SESSION_to_bytes) when the zone's
+    /// cache holds one for its key. The zone keeps the connection's key until it is Released.
+    Offer {
+        connection: u64,
+        session: Option<Vec<u8>>,
+    },
+}
+
+/// What the pool states to the zone, which the network process sends it as the protocol's messages of the same
+/// names, in the order stated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PoolNotice {
+    /// Sessions (SSL_SESSION_to_bytes) the TLS connection numbered `connection` made since it last stated any.
+    Sessions {
+        connection: u64,
+        sessions: Vec<Vec<u8>>,
+    },
+    /// The TLS connection numbered `connection` is gone: it states no more sessions.
+    Released { connection: u64 },
+    /// Send `id`'s CONNECT met a 407: `head` is the response's head after SanitizeProxyAuth, in
+    /// HttpResponseHeaders' raw form. The tunnel's connection is kept until the zone answers.
+    ProxyAuthChallenge { id: u64, head: Vec<u8> },
+}
 
 /// The clock HttpStreamParser stamps request and response times with.
 pub struct SystemClock {
@@ -180,7 +255,7 @@ struct ZoneRecord {
     connection: u64,
     offered: RefCell<Option<SslSession>>,
     tls: RefCell<Option<Rc<RefCell<SslClientSocketImpl>>>>,
-    to_zone: Rc<RefCell<VecDeque<FromProcess>>>,
+    to_zone: Rc<RefCell<VecDeque<PoolNotice>>>,
 }
 
 impl ZoneRecord {
@@ -194,7 +269,7 @@ impl ZoneRecord {
             .expect("a connection's sessions are taken outside its TLS layer's calls")
             .take_new_sessions();
         if !sessions.is_empty() {
-            self.to_zone.borrow_mut().push_back(FromProcess::Sessions {
+            self.to_zone.borrow_mut().push_back(PoolNotice::Sessions {
                 connection: self.connection,
                 sessions: sessions.iter().map(ssl_session_to_bytes).collect(),
             });
@@ -205,7 +280,7 @@ impl ZoneRecord {
 impl Drop for ZoneRecord {
     fn drop(&mut self) {
         self.flush();
-        self.to_zone.borrow_mut().push_back(FromProcess::Released {
+        self.to_zone.borrow_mut().push_back(PoolNotice::Released {
             connection: self.connection,
         });
     }
@@ -346,7 +421,7 @@ pub struct Pool {
     /// What each TLS connection reads from its environment.
     connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
     /// The Sessions and Released messages the connections' records stated, for the loop to send.
-    to_zone: Rc<RefCell<VecDeque<FromProcess>>>,
+    to_zone: Rc<RefCell<VecDeque<PoolNotice>>>,
 }
 
 /// HttpStreamRequest: cancelled when the transaction drops it.
@@ -485,8 +560,8 @@ impl Pool {
         Some(next)
     }
 
-    /// The Sessions and Released messages to send the zone, in the order the connections stated them.
-    pub fn take_zone_messages(&self) -> Vec<FromProcess> {
+    /// What the pool states to the zone, in the order the connections and tunnels stated it.
+    pub fn take_notices(&self) -> Vec<PoolNotice> {
         self.to_zone.borrow_mut().drain(..).collect()
     }
 
@@ -515,7 +590,7 @@ impl Pool {
             {
                 self.to_zone
                     .borrow_mut()
-                    .push_back(FromProcess::Released { connection });
+                    .push_back(PoolNotice::Released { connection });
             }
             return;
         }
@@ -684,7 +759,7 @@ impl Pool {
                 .expect("a 407 the tunnel answered ERR_PROXY_AUTH_REQUESTED for has its head");
             self.to_zone
                 .borrow_mut()
-                .push_back(FromProcess::ProxyAuthChallenge {
+                .push_back(PoolNotice::ProxyAuthChallenge {
                     id: request.send,
                     head,
                 });
@@ -1552,29 +1627,27 @@ fn destination_host(group: &GroupId) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::url_request_http_job::UrlRequestHttpJob;
-    use apiclient_net::tls_sessions::TlsSessions;
-    use apiclient_net_stack::base::auth::AuthCredentials;
-    use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
-    use apiclient_net_stack::cert::x509_util::parse_all_valid_certs;
-    use apiclient_net_stack::http::http_auth::{Scheme, Target};
-    use apiclient_net_stack::http::http_auth_cache::HttpAuthCache;
-    use apiclient_net_stack::http::http_auth_controller::HttpAuthController;
-    use apiclient_net_stack::http::http_auth_handler_factory::HttpAuthHandlerRegistryFactory;
-    use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
-    use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
-    use apiclient_net_stack::http::proxy_client_socket::{
+    use crate::base::auth::AuthCredentials;
+    use crate::cert::cert_verify_proc::InstanceParams;
+    use crate::cert::x509_util::parse_all_valid_certs;
+    use crate::http::http_auth::{Scheme, Target};
+    use crate::http::http_auth_cache::HttpAuthCache;
+    use crate::http::http_auth_controller::HttpAuthController;
+    use crate::http::http_auth_handler_factory::HttpAuthHandlerRegistryFactory;
+    use crate::http::http_connection_info::HttpConnectionInfo;
+    use crate::http::http_response_headers::HttpResponseHeaders;
+    use crate::http::http_response_info::HttpResponseInfo;
+    use crate::http::proxy_client_socket::{
         handle_proxy_auth_challenge, proxy_authorization_for_round,
     };
-    use apiclient_net_stack::quiche::http2::core::recording_headers_handler::RecordingHeadersHandler;
-    use apiclient_net_stack::quiche::http2::hpack::hpack_decoder_adapter::HpackDecoderAdapter;
-    use apiclient_net_stack::ssl::ssl_config::TLS1_2_VERSION;
-    use apiclient_net_stack::test::cert_builder::CertBuilder;
-    use apiclient_net_stack::test::tls12_server::{
-        ServerKey, Tls12Server, p256_key, record, sealed,
-    };
-    use apiclient_net_stack::url::gurl::Gurl;
-    use apiclient_net_stack::url::scheme_host_port::SchemeHostPort;
+    use crate::quiche::http2::core::recording_headers_handler::RecordingHeadersHandler;
+    use crate::quiche::http2::hpack::hpack_decoder_adapter::HpackDecoderAdapter;
+    use crate::ssl::ssl_config::TLS1_2_VERSION;
+    use crate::test::cert_builder::CertBuilder;
+    use crate::test::tls12_server::{ServerKey, Tls12Server, p256_key, record, sealed};
+    use crate::url::gurl::Gurl;
+    use crate::url::scheme_host_port::SchemeHostPort;
+    use crate::url_request::url_request_http_job::UrlRequestHttpJob;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -1588,8 +1661,8 @@ mod tests {
         Pool::new(
             MessagePumpEpoll::new(),
             mock_time_runner(),
-            Rc::new(crate::ssl_client_context(&Default::default())),
-            Box::new(crate::connection_inputs),
+            Rc::new(ssl_client_context(&Default::default())),
+            Box::new(connection_inputs),
         )
     }
 
@@ -1609,9 +1682,7 @@ mod tests {
                 proxy_chain: ProxyChain::direct(),
             },
             request_info: Rc::new(HttpRequestInfo {
-                url: apiclient_net_stack::url::gurl::Gurl::new(&format!(
-                    "{scheme}://example.test/"
-                )),
+                url: crate::url::gurl::Gurl::new(&format!("{scheme}://example.test/")),
                 method: b"GET".to_vec(),
                 extra_headers: Default::default(),
                 upload_data_stream: None,
@@ -1776,17 +1847,72 @@ mod tests {
         while pool.run() {}
     }
 
-    fn get(url: &str) -> apiclient_net::Request {
-        apiclient_net::Request {
-            method: "GET".into(),
-            url: url.into(),
-            headers: vec![apiclient_net::Header {
-                name: b"User-Agent".to_vec(),
-                value: b"t".to_vec(),
-            }],
-            body: None,
-            priority: RequestPriority::Medium,
+    /// A GET of `url` with one header, as the loader builds a request without a body.
+    fn get(url: &str) -> HttpRequestInfo {
+        let mut extra_headers = crate::http::http_request_headers::HttpRequestHeaders::new();
+        extra_headers.set_header(b"User-Agent", b"t");
+        HttpRequestInfo {
+            url: Gurl::new(url),
+            method: b"GET".to_vec(),
+            extra_headers,
+            upload_data_stream: None,
             priority_incremental: false,
+            privacy_mode: PrivacyMode::Disabled,
+        }
+    }
+
+    /// The SSLClientContext the network process makes, over `instance_params`.
+    fn ssl_client_context(instance_params: &InstanceParams) -> SslClientContext {
+        use crate::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
+        use crate::cert::crl_set::CrlSet;
+        use crate::cert::ev_root_ca_metadata::EvRootCaMetadata;
+        use crate::cert::internal::platform_trust_store::PlatformTrustStore;
+        use crate::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
+        use crate::cert::internal::trust_store_chrome::TrustStoreChrome;
+        use crate::cert::multi_log_ct_verifier::MultiLogCtVerifier;
+        use crate::components::certificate_transparency::ct_known_logs::get_log_list_timestamp;
+        use crate::services::cert_verifier::cert_verifier_service_factory::{
+            get_static_ct_log_list, update_ct_log_list,
+        };
+        use crate::ssl::cipher_suites::has_aes_hardware;
+        use crate::ssl::client_hello::Platform;
+        use crate::ssl::ssl_config::SslContextConfig;
+        let (ct_logs, ct_policy_enforcer) =
+            update_ct_log_list(&get_static_ct_log_list(), get_log_list_timestamp());
+        SslClientContext {
+            config: SslContextConfig::chrome(),
+            platform: Platform {
+                aes_hardware: has_aes_hardware(),
+            },
+            cert_verifier: Rc::new(CertVerifyProcBuiltin::new(
+                CrlSet::builtin_crl_set(),
+                Box::new(MultiLogCtVerifier::new(&ct_logs)),
+                Rc::new(ct_policy_enforcer),
+                create_ssl_system_trust_store_chrome_root(
+                    TrustStoreChrome::new(),
+                    PlatformTrustStore::empty(),
+                ),
+                instance_params,
+                EvRootCaMetadata::compiled(),
+            )),
+        }
+    }
+
+    /// The OS's random source and the system clock, as the network process reads them.
+    fn connection_inputs() -> ConnectionInputs {
+        let since_epoch = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("the clock is after 1970")
+        };
+        ConnectionInputs {
+            rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+            current_time: Box::new(move || since_epoch().as_secs()),
+            verify_time: Time::from_milliseconds_since_unix_epoch(
+                i64::try_from(since_epoch().as_millis())
+                    .expect("milliseconds since 1970 fit an i64"),
+            ),
+            network_time: None,
         }
     }
 
@@ -1800,8 +1926,8 @@ mod tests {
         Pool::new(
             MessagePumpEpoll::new(),
             mock_time_runner(),
-            Rc::new(crate::ssl_client_context(&params)),
-            Box::new(crate::connection_inputs),
+            Rc::new(ssl_client_context(&params)),
+            Box::new(connection_inputs),
         )
     }
 
@@ -1810,16 +1936,16 @@ mod tests {
             pool,
             id,
             "https://example.test",
-            PrivacyMode::Disabled,
-            &get("https://example.test/a"),
-            None,
+            get("https://example.test/a"),
+            RequestPriority::Medium,
+            ProxyChain::direct(),
         )
     }
 
     /// A leaf for example.test under an intermediate and a root, valid now, the leaf's key the test server's.
     fn example_test_chain() -> [Arc<[u8]>; 3] {
         let (leaf, intermediate, root) =
-            CertBuilder::create_simple_chain3(crate::connection_inputs().verify_time);
+            CertBuilder::create_simple_chain3(connection_inputs().verify_time);
         leaf.set_key(p256_key());
         leaf.set_subject_alt_name("example.test");
         [
@@ -1907,21 +2033,21 @@ mod tests {
                 .expect("the client's record opens")
         };
         assert_eq!(open(read_record(&mut server)), head);
-        assert!(job.take_answer(|| None).is_none(), "the reply is not in");
+        assert!(job.take_answer().is_none(), "the reply is not in");
         let reply = record(23, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         server
             .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
             .expect("the server's Finished and reply");
         let answered = |job: &UrlRequestHttpJob| loop {
-            if let Some(answer) = job.take_answer(|| None) {
+            if let Some(answer) = job.take_answer() {
                 break answer.expect("the send is answered");
             }
             forward_readable(&pool);
         };
         let first = answered(&job);
         assert_eq!(
-            (first.status, first.protocol, first.body.as_slice()),
-            (200, apiclient_net::Protocol::Http11, &b"ok"[..])
+            (first.status, first.connection_info, first.body.as_slice()),
+            (200, HttpConnectionInfo::Http1_1, &b"ok"[..])
         );
 
         let job = start(4);
@@ -1939,6 +2065,42 @@ mod tests {
         assert_eq!(answered(&job).status, 204);
     }
 
+    /// The zone's TLS session records for one key, as apiclient-net's TlsSessions keeps them (its own tests hold
+    /// the keying): each connection it numbered until Released, and the newest session any of them made.
+    #[derive(Default)]
+    struct ZoneSessions {
+        next: u64,
+        live: HashSet<u64>,
+        newest: Option<Vec<u8>>,
+    }
+
+    impl ZoneSessions {
+        fn offer(&mut self) -> (u64, Option<Vec<u8>>) {
+            self.next += 1;
+            self.live.insert(self.next);
+            (self.next, self.newest.clone())
+        }
+
+        fn learn(&mut self, connection: u64, sessions: &[Vec<u8>]) -> Result<(), String> {
+            if !self.live.contains(&connection) {
+                return Err(format!("connection {connection} was not handed"));
+            }
+            self.newest = sessions.last().cloned().or(self.newest.take());
+            Ok(())
+        }
+
+        fn release(&mut self, connection: u64) -> Result<(), String> {
+            self.live
+                .remove(&connection)
+                .then_some(())
+                .ok_or(format!("connection {connection} was not handed"))
+        }
+
+        fn connections(&self) -> usize {
+            self.live.len()
+        }
+    }
+
     /// A TLS session crosses to the zone and back. The first connection's server issues a ticket (a
     /// NewSessionTicket before its Finished); the session it makes is stated against the connection the zone
     /// numbered, which the zone keeps under the connection's key. The server then closes that connection, whose
@@ -1948,30 +2110,24 @@ mod tests {
     fn tls_session_returns_to_the_zone_and_resumes() {
         let [leaf, intermediate, root] = example_test_chain();
         let pool = tls_pool(Some(root));
-        let mut zone = TlsSessions::default();
-        let offer = |zone: &mut TlsSessions| {
-            let (connection, session) = zone.offer(
-                HostPortPair::new("example.test", 443),
-                "https://example.test",
-                PrivacyMode::Disabled,
-                &ProxyChain::direct(),
-                apiclient_net_stack::base::ip_address::IpAddress::from_bytes(&[127, 0, 0, 1]),
-            );
+        let mut zone = ZoneSessions::default();
+        let offer = |zone: &mut ZoneSessions| {
+            let (connection, session) = zone.offer();
             Tls::Offer {
                 connection,
                 session,
             }
         };
-        let tell_zone = |zone: &mut TlsSessions| {
-            for m in pool.take_zone_messages() {
+        let tell_zone = |zone: &mut ZoneSessions| {
+            for m in pool.take_notices() {
                 match m {
-                    FromProcess::Sessions {
+                    PoolNotice::Sessions {
                         connection,
                         sessions,
                     } => zone
                         .learn(connection, &sessions)
                         .expect("the zone keeps them"),
-                    FromProcess::Released { connection } => {
+                    PoolNotice::Released { connection } => {
                         zone.release(connection).expect("the zone handed it")
                     }
                     m => panic!("the pool stated {m:?} to the zone"),
@@ -2001,7 +2157,7 @@ mod tests {
         server
             .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
             .expect("the server's last flight and reply");
-        while job.take_answer(|| None).is_none() {
+        while job.take_answer().is_none() {
             forward_readable(&pool);
         }
         tell_zone(&mut zone);
@@ -2030,7 +2186,7 @@ mod tests {
         let hello = read_record(&mut server);
         let mut tls = Tls12Server::new();
         tls.adopt_hello(&hello);
-        let client_hello = apiclient_net_stack::ssl::ParsedClientHello::new(&hello[5..]);
+        let client_hello = crate::ssl::ParsedClientHello::new(&hello[5..]);
         assert_eq!(
             client_hello.extension(35),
             Some(&b"ticket-1"[..]),
@@ -2049,7 +2205,7 @@ mod tests {
             .open_tls12(22, TLS1_2_VERSION, &read_record(&mut server)[5..])
             .expect("the client's Finished opens");
         assert_eq!(finished[4..], client_verify[..], "the client's Finished");
-        while job.take_answer(|| None).is_none() {
+        while job.take_answer().is_none() {
             let head = opener
                 .open_tls12(23, TLS1_2_VERSION, &read_record(&mut server)[5..])
                 .expect("the request opens");
@@ -2087,7 +2243,7 @@ mod tests {
 
     /// The client's HTTP/2 bytes, read from its TLS records as frames.
     struct H2Reader {
-        opener: apiclient_net_stack::ssl::ssl_aead_ctx::SslAeadContext,
+        opener: crate::ssl::ssl_aead_ctx::SslAeadContext,
         bytes: Vec<u8>,
     }
 
@@ -2239,15 +2395,15 @@ mod tests {
             .expect("the server's Finished and reply");
         let answered = |job: &UrlRequestHttpJob| loop {
             settle(&pool);
-            if let Some(answer) = job.take_answer(|| None) {
+            if let Some(answer) = job.take_answer() {
                 break answer.expect("the send is answered");
             }
             dispatch(&pool);
         };
         let first = answered(&job);
         assert_eq!(
-            (first.status, first.protocol, first.body.as_slice()),
-            (200, apiclient_net::Protocol::H2, &b"ok"[..])
+            (first.status, first.connection_info, first.body.as_slice()),
+            (200, HttpConnectionInfo::Http2, &b"ok"[..])
         );
         assert_eq!(answered(&queued).status, 204);
 
@@ -2274,9 +2430,12 @@ mod tests {
             pool,
             id,
             "https://example.test",
-            PrivacyMode::Disabled,
-            &get("https://example.test/a"),
-            Some("http://proxy.test:3128"),
+            get("https://example.test/a"),
+            RequestPriority::Medium,
+            ProxyChain::single(crate::base::proxy_server::ProxyServer::new(
+                crate::base::proxy_server::Scheme::Http,
+                HostPortPair::new("proxy.test", 3128),
+            )),
         )
     }
 
@@ -2299,8 +2458,8 @@ mod tests {
 
     /// The send's error once it failed.
     fn failure(job: &UrlRequestHttpJob) -> String {
-        match job.take_answer(|| None) {
-            Some(Err(apiclient_net::SendError::Network(error))) => error,
+        match job.take_answer() {
+            Some(Err(error)) => error_to_string(error),
             other => panic!("the send failed, and it answered {other:?}"),
         }
     }
@@ -2319,14 +2478,8 @@ mod tests {
         };
         pool.on_connected(7, Err(refused));
         while pool.run() {}
-        let answer = job.take_answer(|| pool.take_refusal(7));
-        assert_eq!(
-            answer,
-            Some(Err(apiclient_net::SendError::Network(format!(
-                "{}: the zone made no connection: refused",
-                error_to_string(ERR_PROXY_CONNECTION_FAILED)
-            ))))
-        );
+        assert_eq!(job.take_answer(), Some(Err(ERR_PROXY_CONNECTION_FAILED)));
+        assert_eq!(pool.take_refusal(7).as_deref(), Some("refused"));
     }
 
     /// A tunnel through an HTTP proxy: the CONNECT's 200 stands the tunnel, and the TLS handshake and the
@@ -2364,7 +2517,7 @@ mod tests {
             .expect("the reply");
         loop {
             forward_readable(&pool);
-            if let Some(answer) = job.take_answer(|| None) {
+            if let Some(answer) = job.take_answer() {
                 assert_eq!(answer.expect("the send is answered").status, 204);
                 break;
             }
@@ -2478,10 +2631,10 @@ mod tests {
         /// with the person's foo:bar (ResetAuth) and restarted on the kept connection with the next round's field.
         fn answer(&mut self, pool: &Pool, send: u64) {
             let heads: Vec<Vec<u8>> = pool
-                .take_zone_messages()
+                .take_notices()
                 .into_iter()
                 .filter_map(|m| match m {
-                    FromProcess::ProxyAuthChallenge { id, head } if id == send => Some(head),
+                    PoolNotice::ProxyAuthChallenge { id, head } if id == send => Some(head),
                     _ => None,
                 })
                 .collect();
@@ -2531,7 +2684,7 @@ mod tests {
         let mut first = proxy_407("Content-Length: 10\r\n");
         first.extend_from_slice(b"0123456789");
         answer_connect(&pool, &mut proxy, &first);
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
         let mut zone = ZoneAuth::new();
         zone.answer(&pool, 12);
         read_connect(&mut proxy, CONNECT_AUTH);
@@ -2540,7 +2693,7 @@ mod tests {
             .expect("the 200");
         forward_readable(&pool);
         assert!(tunnel_stands(&pool));
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
     }
 
     /// DoRestartWithAuthComplete's has_restarted_: a connection that closes under the credentials is replaced
@@ -2591,7 +2744,7 @@ mod tests {
             .write_all(&proxy_407("Content-Length: 0\r\n"))
             .expect("the second 407");
         forward_readable(&pool);
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
         zone.answer(&pool, 13);
         read_connect(&mut proxy, CONNECT_AUTH);
         proxy
@@ -2635,9 +2788,9 @@ mod tests {
         assert!(tunnel_stands(&pool));
         assert!(
             !pool
-                .take_zone_messages()
+                .take_notices()
                 .iter()
-                .any(|m| matches!(m, FromProcess::ProxyAuthChallenge { .. })),
+                .any(|m| matches!(m, PoolNotice::ProxyAuthChallenge { .. })),
             "no challenge was stated"
         );
     }
@@ -2651,7 +2804,7 @@ mod tests {
         pool.run();
         let mut proxy = connect(&pool, 15);
         answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
         pool.proxy_auth_failed(15, ERR_PROXY_AUTH_UNSUPPORTED);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_UNSUPPORTED));
@@ -2666,7 +2819,7 @@ mod tests {
         pool.run();
         let mut proxy = connect(&pool, 16);
         answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
         pool.cancel_auth(16);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
@@ -2706,7 +2859,7 @@ mod tests {
                 pool.task_runner
                     .fast_forward_by(K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT - tiny_time);
                 while pool.run() {}
-                assert!(job.take_answer(|| None).is_none(), "{phase:?}");
+                assert!(job.take_answer().is_none(), "{phase:?}");
                 if expired {
                     pool.task_runner.fast_forward_by(tiny_time);
                     while pool.run() {}
@@ -2730,7 +2883,7 @@ mod tests {
             pool.task_runner
                 .fast_forward_by(TimeDelta::from_seconds(24 * 60 * 60));
             while pool.run() {}
-            assert!(job.take_answer(|| None).is_none(), "{phase:?}");
+            assert!(job.take_answer().is_none(), "{phase:?}");
             let mut zone = ZoneAuth::new();
             zone.answer(&pool, send);
             if new_connection {
@@ -2797,7 +2950,7 @@ mod tests {
         pool.task_runner
             .fast_forward_by(K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT - tiny_time);
         while pool.run() {}
-        assert!(job.take_answer(|| None).is_none());
+        assert!(job.take_answer().is_none());
         pool.task_runner.fast_forward_by(tiny_time);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_TIMED_OUT));
@@ -2820,10 +2973,10 @@ mod tests {
         let mut server = connect(&pool, 5);
         serve_first_flight(&pool, &mut server, &leaf, &intermediate, false);
         assert_eq!(read_record(&mut server), [21, 3, 3, 0, 2, 2, 46]);
-        let Some(Err(apiclient_net::SendError::Network(error))) = job.take_answer(|| None) else {
+        let Some(Err(error)) = job.take_answer() else {
             panic!("the send failed");
         };
-        assert_eq!(error, error_to_string(ERR_CERT_AUTHORITY_INVALID));
+        assert_eq!(error, ERR_CERT_AUTHORITY_INVALID);
         assert_eq!(pool.next_connect().map(|(send, _)| send), None);
     }
 
@@ -2851,8 +3004,8 @@ mod tests {
         );
         assert!(
             matches!(
-                pool.take_zone_messages().as_slice(),
-                [FromProcess::Released { connection: 6 }]
+                pool.take_notices().as_slice(),
+                [PoolNotice::Released { connection: 6 }]
             ),
             "the zone is told the connection ended"
         );

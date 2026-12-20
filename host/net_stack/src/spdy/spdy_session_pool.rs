@@ -103,7 +103,7 @@ impl SpdySessionPool {
     }
 
     /// The number of sessions not yet removed.
-    #[cfg(any(test, feature = "test-util"))]
+    #[cfg(test)]
     pub fn session_count(&self) -> usize {
         self.sessions.sessions.borrow().len()
     }

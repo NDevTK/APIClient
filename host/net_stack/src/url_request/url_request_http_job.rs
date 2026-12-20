@@ -1,30 +1,26 @@
-//! One send through the process's own stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84)
-//! below the zone: an HttpNetworkTransaction over the pool's streams, its body read to the end through
-//! SetUpSourceStream's decoders (net/filter), and the reply the zone takes back. The zone computed every field;
-//! the transaction adds only BuildRequestHeaders' framing. The request's priority puts nothing on an HTTP/1.1
-//! wire.
+//! One request through the stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84) below the network
+//! service's URLLoader (net_process/src/url_loader.rs): an HttpNetworkTransaction over the pool's streams, its
+//! body read to the end through SetUpSourceStream's decoders (net/filter), and the response the loader takes
+//! back. The zone computed every field; the transaction adds only BuildRequestHeaders' framing. The request's
+//! priority puts nothing on an HTTP/1.1 wire.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
-use apiclient_net_stack::base::completion_once_callback::CompletionOnceCallback;
-use apiclient_net_stack::base::elements_upload_data_stream::ElementsUploadDataStream;
-use apiclient_net_stack::base::io_buffer::IoBuffer;
-use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::upload_bytes_element_reader::UploadBytesElementReader;
-use apiclient_net_stack::filter::filter_source_stream::{
+use crate::base::completion_once_callback::CompletionOnceCallback;
+use crate::base::io_buffer::IoBuffer;
+use crate::base::net_errors::*;
+use crate::base::proxy_chain::ProxyChain;
+use crate::base::request_priority::RequestPriority;
+use crate::filter::filter_source_stream::{
     create_decoding_source_stream, get_content_encoding_types,
 };
-use apiclient_net_stack::filter::source_stream::SourceStream;
-use apiclient_net_stack::filter::source_stream_type::SourceStreamType;
-use apiclient_net_stack::http::http_connection_info::HttpConnectionInfo;
-use apiclient_net_stack::http::http_network_transaction::HttpNetworkTransaction;
-use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
-use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
-use apiclient_net_stack::url::gurl::Gurl;
-
-use crate::transport_client_socket_pool::{GroupId, Pool, SendStreamFactory};
+use crate::filter::source_stream::SourceStream;
+use crate::filter::source_stream_type::SourceStreamType;
+use crate::http::http_connection_info::HttpConnectionInfo;
+use crate::http::http_network_transaction::HttpNetworkTransaction;
+use crate::http::http_request_info::HttpRequestInfo;
+use crate::socket::transport_client_socket_pool::{GroupId, Pool, SendStreamFactory};
 
 /// kMaxNestedSourceStreamDepth: more codings than this fail the job (ERR_CONTENT_DECODING_INIT_FAILED).
 const K_MAX_NESTED_SOURCE_STREAM_DEPTH: usize = 10;
@@ -79,47 +75,31 @@ pub struct UrlRequestHttpJob {
     buf: IoBuffer,
 }
 
-/// The request the transaction sends: the zone's fields, and the body as an in-memory element, as the network
-/// service reads a body of bytes (url_loader_util.cc's CreateUploadDataStream).
-fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo {
-    let mut extra_headers = HttpRequestHeaders::new();
-    for h in &request.headers {
-        extra_headers.set_header(&h.name, &h.value);
-    }
-    let upload_data_stream = request.body.as_ref().map(|body| {
-        let stream: Rc<
-            RefCell<dyn apiclient_net_stack::base::upload_data_stream::UploadDataStream>,
-        > = ElementsUploadDataStream::create_with_reader(Box::new(UploadBytesElementReader::new(
-            body.clone(),
-        )));
-        stream
-    });
-    HttpRequestInfo {
-        url: Gurl::new(&request.url),
-        method: request.method.as_bytes().to_vec(),
-        extra_headers,
-        upload_data_stream,
-        priority_incremental: request.priority_incremental,
-        privacy_mode,
-    }
+/// The response a job that ended OK read: the final head's status, the protocol it came over, its fields as
+/// the server sent them in arrival order, and the body decoded through its content codings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub connection_info: HttpConnectionInfo,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
 }
 
 impl UrlRequestHttpJob {
-    /// Starts send `id` of `request` in `partition` at `privacy_mode`, its connections through `proxy`, on `pool`.
+    /// Starts send `id` of `info` at `priority` in `partition`, its connections through `proxy_chain`, on `pool`.
     pub fn start(
         pool: &Rc<Pool>,
         id: u64,
         partition: &str,
-        privacy_mode: PrivacyMode,
-        request: &Request,
-        proxy: Option<&str>,
+        info: HttpRequestInfo,
+        priority: RequestPriority,
+        proxy_chain: ProxyChain,
     ) -> UrlRequestHttpJob {
-        let info = request_info(request, privacy_mode);
         let scheme = info.url.scheme();
         assert!(
             info.url.is_valid() && (scheme == "http" || scheme == "https"),
-            "the zone sent {} to the HTTP stack",
-            request.url
+            "the loader sent {} to the HTTP stack",
+            info.url.spec()
         );
         let group = GroupId {
             destination: (
@@ -128,16 +108,16 @@ impl UrlRequestHttpJob {
                 u16::try_from(info.url.effective_int_port())
                     .expect("a valid http or https URL's port fits 16 bits"),
             ),
-            privacy_mode,
+            privacy_mode: info.privacy_mode,
             partition: partition.to_owned(),
-            proxy_chain: apiclient_net::proxy::proxy_chain(proxy),
+            proxy_chain,
         };
         let factory = Rc::new(SendStreamFactory {
             pool: pool.clone(),
             send: id,
             group,
         });
-        let transaction = HttpNetworkTransaction::new(request.priority, factory);
+        let transaction = HttpNetworkTransaction::new(priority, factory);
         let state = Rc::new(RefCell::new(JobState {
             body: Vec::new(),
             done: None,
@@ -167,65 +147,52 @@ impl UrlRequestHttpJob {
         self.transaction.request_sent()
     }
 
-    /// The reply once the job ended; None while it runs. `refusal` is the zone's reason for a connection it
-    /// did not make, if any.
+    /// The response once the job ended, or the error that ended it; None while it runs.
     ///
     /// Named residual. Not covered: a body that fails after its head, which Chrome's URLLoader delivers as the
-    /// head and then the error; here the send answers the error alone. Next diff: the Reply carries the error
+    /// head and then the error; here the job answers the error alone. Next diff: the response carries the error
     /// that ended its body, through the zone to the engine's body stream. Its absence shows as a no-cors fetch()
     /// rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
-    pub fn take_answer(
-        &self,
-        refusal: impl FnOnce() -> Option<String>,
-    ) -> Option<Result<Reply, SendError>> {
+    pub fn take_answer(&self) -> Option<Result<Response, NetError>> {
         let done = self.state.borrow().done?;
         let answer = if done == OK {
-            self.reply()
+            self.response()
         } else {
-            Err(network_error(done, refusal()))
+            Err(done)
         };
         self.transaction.destroy();
         Some(answer)
     }
 
-    /// The reply: the final head's status, protocol and fields as the server sent them, and the body decoded
+    /// The response: the final head's status, protocol and fields as the server sent them, and the body decoded
     /// through its content codings (SetUpSourceStream). Chrome reads no trailer field.
-    fn reply(&self) -> Result<Reply, SendError> {
+    fn response(&self) -> Result<Response, NetError> {
         let response = self.transaction.get_response_info();
         let response = response.borrow();
         let headers = response
             .headers
             .as_ref()
             .expect("a job that ended OK read its final head");
-        let protocol = match response.connection_info {
-            HttpConnectionInfo::Http0_9 => Protocol::Http09,
-            HttpConnectionInfo::Http1_0 => Protocol::Http10,
-            HttpConnectionInfo::Http1_1 => Protocol::Http11,
-            HttpConnectionInfo::Http2 => Protocol::H2,
-            HttpConnectionInfo::Unknown => {
-                panic!("a stream that read a final head states its protocol")
-            }
-        };
+        assert!(
+            response.connection_info != HttpConnectionInfo::Unknown,
+            "a stream that read a final head states its protocol"
+        );
         let mut fields = Vec::new();
         let mut iter = 0;
         while let Some((name, value)) = headers.enumerate_header_lines(&mut iter) {
-            fields.push(Header {
-                name: name.to_vec(),
-                value: value.to_vec(),
-            });
+            fields.push((name.to_vec(), value.to_vec()));
         }
         let types = get_content_encoding_types(headers);
         if types.len() > K_MAX_NESTED_SOURCE_STREAM_DEPTH {
-            return Err(network_error(ERR_CONTENT_DECODING_INIT_FAILED, None));
+            return Err(ERR_CONTENT_DECODING_INIT_FAILED);
         }
         let raw = std::mem::take(&mut self.state.borrow_mut().body);
-        let body = decode(raw, &types).map_err(|e| network_error(e, None))?;
-        Ok(Reply {
+        let body = decode(raw, &types)?;
+        Ok(Response {
             status: u16::try_from(headers.response_code())
                 .expect("a parsed status line's code fits three digits"),
-            protocol,
+            connection_info: response.connection_info,
             headers: fields,
-            trailers: Vec::new(),
             body,
         })
     }
@@ -326,17 +293,4 @@ fn decode(raw: Vec<u8>, types: &[SourceStreamType]) -> Result<Vec<u8>, NetError>
         }
         out.extend_from_slice(&buf.span()[..usize::try_from(rv).expect("a positive count")]);
     }
-}
-
-/// A network error's answer: ErrorToString, with the zone's reason where it made no connection.
-fn network_error(error: NetError, refusal: Option<String>) -> SendError {
-    SendError::Network(match refusal {
-        Some(why) => {
-            format!(
-                "{}: the zone made no connection: {why}",
-                error_to_string(error)
-            )
-        }
-        None => error_to_string(error),
-    })
 }
