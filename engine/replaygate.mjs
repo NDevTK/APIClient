@@ -45,8 +45,13 @@ function run(doc, mode, extra) {
   /* The wall-clock backstop (exit 124) is a distinct signal: the run neither passed nor failed, so it is reported as
      a timeout and leaves the document unscored for that mode rather than failing it. */
   const timedOut = r.status === 124;
-  const stop = text.split("\n").filter((l) => /DCHECK|DFAIL|CHECK failed|@WHY|INCOMPLETE/.test(l)).pop();
-  return { ok, timedOut, rc: r.status, why: ok ? "" : timedOut ? `timed out at ${timeout} s` : (stop ?? `exit ${r.status}`).trim().slice(0, 200), log };
+  /* A resumed residue no pick can reach states NOT ASKED (test_forced exits 1): the replay was not exercised,
+     so like the backstop it leaves the mode unscored rather than failing it. */
+  const notAsked = mode === "resume" && /^NOT ASKED/m.test(text);
+  const stop = text.split("\n").filter((l) => /DCHECK|DFAIL|CHECK failed|@WHY|INCOMPLETE|^FAIL: /.test(l)).pop();
+  return { ok, timedOut: timedOut || notAsked, rc: r.status,
+           why: ok ? "" : timedOut ? `timed out at ${timeout} s` : notAsked ? "not asked: no pick reached the residue"
+             : (stop ?? `exit ${r.status}`).trim().slice(0, 200), log };
 }
 
 const rows = [];
@@ -72,7 +77,7 @@ for (const doc of docs) {
               (scored && !pass ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}` : ""));
 }
 
-const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? "timed out (unscored)" : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
+const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `${r.why} (unscored)` : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
 const md = [`# Replay gate`, ``, `Binary: ${resolve(bin)}`, ``,
   `| document | plain | ram-share 1 | cold park | resume, other build |`, `|---|---|---|---|---|`,
   ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} |`),
