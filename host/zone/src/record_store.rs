@@ -1345,7 +1345,8 @@ mod tests {
             let mut v = serde_json::json!({"identity": id, "sink": sink, "source": "location.hash",
                                "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
                                "delivery": "url-fragment", "deliveryPrefix": "#",
-                               "attack": {"url": "https://a.test/#x"}, "recipeDigest": "ab", "recipe": "00"});
+                               "assumes": [], "attack": {"url": "https://a.test/#x"}, "recipeDigest": "ab",
+                               "recipe": "00"});
             if sink == "request" {
                 v["requestLeft"] = serde_json::json!({"method": "GET", "url": "https://attacker.test/x",
                                                       "addressClass": "concrete", "destination": "",
@@ -1671,7 +1672,7 @@ mod tests {
         let finding = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef",
                                          "sink": "innerHTML", "source": "location.hash",
                                          "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
-                                         "attack": {}, "recipeDigest": "ab", "recipe": "00"});
+                                         "assumes": [], "attack": {}, "recipeDigest": "ab", "recipe": "00"});
         assert!(
             s.records(&one, &format!("{FINDING_SPELLING}\n{finding}\n"))
                 .is_empty()

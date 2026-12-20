@@ -389,6 +389,8 @@ pub struct FindingRow {
     pub pinned_sources: Option<String>,
     /// The person's acts the fire was verified under, as JSON text; None for a bare delivery.
     pub acts: Option<String>,
+    /// The state the fired path assumed: its priced decisions, empty for a path that assumed nothing.
+    pub assumes: Vec<Assumption>,
     /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
     pub attack: String,
     pub recipe_digest: String,

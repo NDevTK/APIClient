@@ -420,6 +420,9 @@ fn finding(f: &FindingRow) -> Record {
     if let Some(p) = &f.delivery.precondition {
         facts.push(format!("precondition {p}"));
     }
+    if !f.assumes.is_empty() {
+        facts.push("assumes state".to_owned());
+    }
     facts.push("fire-verified".to_owned());
     let routes = f.delivery.message_routes.iter().flatten();
     facets.extend(routes.map(|r| (Facet::Route, r.clone())));
@@ -447,7 +450,7 @@ fn finding(f: &FindingRow) -> Record {
             credentialed,
             false,
             f.acts.is_some(),
-            f.delivery.precondition.is_some(),
+            !f.assumes.is_empty(),
         ],
         input: 5,
         verification: 0,
@@ -889,6 +892,7 @@ mod tests {
             delivery: FindingDelivery::default(),
             pinned_sources: None,
             acts: None,
+            assumes: vec![],
             attack: "[]".to_owned(),
             recipe_digest: "ab".to_owned(),
             recipe: "00".to_owned(),
@@ -1044,7 +1048,7 @@ mod tests {
 
     /// A request finding lists as the request that left, and its egress signals are facets and facts a filter
     /// reads: the picker holds its method, destination signal and credentials mode, and the credentialed filter
-    /// passes it and no sink finding.
+    /// passes it and no sink finding. A finding whose fired path assumed state passes the assumes filter.
     #[test]
     fn a_request_finding_lists_its_request() {
         let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
@@ -1060,7 +1064,14 @@ mod tests {
                 url_authority: UrlAuthority::Found("token".to_owned()),
             }),
         ));
-        feed.upsert(finding_row(2, None));
+        let Row::Finding(mut sink) = finding_row(2, None) else {
+            unreachable!()
+        };
+        sink.assumes = vec![apiclient_view::surface::Assumption {
+            kind: "absent-arm".to_owned(),
+            name: "window.__x".to_owned(),
+        }];
+        feed.upsert(Row::Finding(sink));
         l.fold(&feed);
         let shown = l.view(10, &feed);
         let rows: Vec<(&str, &str)> = shown
@@ -1096,5 +1107,11 @@ mod tests {
         l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 10)
             .unwrap();
         assert_eq!(addresses(&l.view(10, &feed)), ["https://attacker.test/x"]);
+        // The assumes-state filter passes the finding whose fired path assumed state, and only it.
+        let shown = l.view(10, &feed);
+        l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 10)
+            .unwrap();
+        l.act(PanelIntent::Fact(Fact::Assumes), &shown, 10).unwrap();
+        assert_eq!(addresses(&l.view(10, &feed)), ["html"]);
     }
 }

@@ -5,7 +5,7 @@ use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass};
 use serde_json::{Map, Value};
 
-use crate::api_row::url_authority;
+use crate::api_row::{assumption_set, url_authority};
 use crate::egress_policy::destination_signal;
 use crate::row_json::{Read, count, member, object, str_of, text_if, texts};
 
@@ -108,6 +108,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         delivery: delivery(o)?,
         pinned_sources: json_if("pinnedSources"),
         acts: json_if("acts"),
+        assumes: assumption_set(member(o, "assumes")?)?,
         attack: member(o, "attack")?.to_string(),
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,
@@ -121,7 +122,8 @@ mod tests {
 
     fn row(sink: &str, left: Option<Value>) -> Map<String, Value> {
         let mut v = serde_json::json!({"sink": sink, "source": "location.hash", "poc": "x", "firesOn": "request",
-                                       "searched": 1, "attack": [], "recipeDigest": "ab", "recipe": "00"});
+                                       "searched": 1, "assumes": [], "attack": [], "recipeDigest": "ab",
+                                       "recipe": "00"});
         if let Some(l) = left {
             v["requestLeft"] = l;
         }
@@ -172,6 +174,26 @@ mod tests {
         assert_eq!(r.destination_signal, "value");
         assert_eq!(r.url_authority, UrlAuthority::Unknown);
         assert_eq!(read_row(&row("html", None)).unwrap().request, None);
+    }
+
+    /// A finding states the one assumption set its fired path rested on, each kind one of flow.c's three words;
+    /// a row with no `assumes`, or a kind outside them, is refused.
+    #[test]
+    fn a_finding_states_its_assumed_state() {
+        let mut o = row("html", None);
+        o["assumes"] = serde_json::json!([{"kind": "absent-arm", "name": "window.__x"}]);
+        let f = read_row(&o).expect("a finding with an assumption");
+        assert_eq!(
+            f.assumes
+                .iter()
+                .map(|a| (a.kind.as_str(), a.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("absent-arm", "window.__x")]
+        );
+        o["assumes"] = serde_json::json!([{"kind": "guess", "name": "x"}]);
+        assert!(read_row(&o).expect_err("refused").contains("assumes.kind"));
+        o.remove("assumes");
+        assert!(read_row(&o).expect_err("refused").contains("assumes"));
     }
 
     /// `requestLeft` is refused by name on the wrong class, absent on a request finding, or with a word the engine

@@ -484,6 +484,20 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     }
     delivery(l, &f.delivery);
     l.opt("pinned sources", &f.pinned_sources);
+    l.heading("Assumed state");
+    let v: Vec<String> = f
+        .assumes
+        .iter()
+        .map(|x| format!("{} {}", x.kind, x.name))
+        .collect();
+    l.field(
+        "fired path",
+        &if v.is_empty() {
+            "nothing: observed state".to_owned()
+        } else {
+            v.join(", ")
+        },
+    );
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
     recipe(l, &f.recipe_digest, &f.recipe);
