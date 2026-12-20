@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub struct LruCache<K: Ord + Clone, V> {
     max_size: usize,
     /// Each entry's value and its place in the recency order, a larger stamp being more recent.
@@ -65,6 +66,24 @@ impl<K: Ord + Clone, V> LruCache<K, V> {
         self.ordering.insert(stamp, key.clone());
         let (_, v) = self.index.entry(key).or_insert((stamp, value));
         Some(v)
+    }
+
+    /// Peek: the value under `key`, leaving the recency order as it is.
+    pub fn peek(&self, key: &K) -> Option<&V> {
+        self.index.get(key).map(|(_, value)| value)
+    }
+
+    /// Swap: exchanges the contents of the two caches, their maximum sizes included.
+    pub fn swap(&mut self, other: &mut Self) {
+        std::mem::swap(self, other);
+    }
+
+    /// The entries from begin() to end(): the most recent first.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&K, &V)> {
+        self.ordering.values().rev().map(|key| {
+            let (_, value) = &self.index[key];
+            (key, value)
+        })
     }
 
     /// Erase: the entry under `key`, if any.
@@ -135,6 +154,22 @@ mod tests {
         );
         assert_eq!(c.get(&3), Some(&mut 31));
         assert_eq!(c.get(&4), Some(&mut 40));
+        let order: Vec<_> = c.iter().map(|(k, _)| *k).collect();
+        assert_eq!(order, [4, 3, 5], "begin() is the most recent");
+        assert_eq!(c.peek(&5), Some(&50));
+        assert_eq!(
+            c.iter().next().map(|(k, _)| *k),
+            Some(4),
+            "Peek leaves the order"
+        );
+        let mut other = LruCache::new(7);
+        other.put(9, 90);
+        c.swap(&mut other);
+        assert_eq!(
+            (c.size(), c.max_size(), other.size(), other.max_size()),
+            (1, 7, 3, 3)
+        );
+        c.swap(&mut other);
         c.erase_if(|k, _| *k == 4);
         assert_eq!((c.size(), c.get(&4)), (2, None));
         c.clear();

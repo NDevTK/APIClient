@@ -2,7 +2,7 @@
 //! from 1601; this one counts from the Unix epoch, which changes no comparison or difference. The stack reads no
 //! clock: every Time arrives from the zone, which records it as a flow's input.
 
-use std::ops::{Add, Sub};
+use std::ops::{Add, Mul, Sub};
 
 /// base::TimeDelta: a signed duration in microseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -45,6 +45,11 @@ impl TimeDelta {
     /// base::Seconds, which clamps at the representable range.
     pub const fn from_seconds(s: i64) -> Self {
         Self(s.saturating_mul(1_000_000))
+    }
+
+    /// base::Minutes.
+    pub const fn from_minutes(m: i64) -> Self {
+        Self::from_seconds(m * 60)
     }
 
     /// base::Days.
@@ -182,6 +187,14 @@ impl Add for TimeDelta {
             "{self:?} + {rhs:?} adds infinities of opposite signs"
         );
         rhs
+    }
+}
+
+/// TimeDelta::operator*: the product, clamped as ClampedNumeric's multiplication clamps.
+impl Mul<i64> for TimeDelta {
+    type Output = TimeDelta;
+    fn mul(self, rhs: i64) -> TimeDelta {
+        TimeDelta(self.0.saturating_mul(rhs))
     }
 }
 

@@ -1,6 +1,10 @@
 //! Chromium net/base/features.cc at 155.0.8059.84: the features the stack reads, at their defaults. A feature a
 //! field trial turns on in shipping Chrome is a measured difference, recorded where it is read.
 
+use std::cell::Cell;
+
+use super::time::TimeDelta;
+
 /// kSelfSignedLocalNetworkInterstitial: FEATURE_DISABLED_BY_DEFAULT.
 pub const SELF_SIGNED_LOCAL_NETWORK_INTERSTITIAL: bool = false;
 
@@ -25,3 +29,63 @@ pub const ALPS_PARSING: bool = true;
 
 /// kAlpsClientHintParsing: FEATURE_ENABLED_BY_DEFAULT.
 pub const ALPS_CLIENT_HINT_PARSING: bool = true;
+
+/// kInitialDelayForBrokenAlternativeService and kMaxDelayForBrokenAlternativeService, both
+/// FEATURE_DISABLED_BY_DEFAULT, each with its TimeDelta param: Some(the param) while the feature is enabled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BrokenAlternativeServiceFeatures {
+    pub initial_delay_for_broken_alternative_service: Option<TimeDelta>,
+    pub max_delay_for_broken_alternative_service: Option<TimeDelta>,
+}
+
+thread_local! {
+    static BROKEN_ALTERNATIVE_SERVICE_FEATURES: Cell<BrokenAlternativeServiceFeatures> =
+        Cell::new(BrokenAlternativeServiceFeatures::default());
+}
+
+fn broken_alternative_service_features() -> BrokenAlternativeServiceFeatures {
+    BROKEN_ALTERNATIVE_SERVICE_FEATURES.with(Cell::get)
+}
+
+/// FeatureList::IsEnabled(kInitialDelayForBrokenAlternativeService).
+pub fn initial_delay_for_broken_alternative_service_enabled() -> bool {
+    broken_alternative_service_features()
+        .initial_delay_for_broken_alternative_service
+        .is_some()
+}
+
+/// kInitialDelayForBrokenAlternativeServiceParam.Get(): the param, or its default of 300 seconds while the
+/// feature is disabled.
+pub fn initial_delay_for_broken_alternative_service_param() -> TimeDelta {
+    broken_alternative_service_features()
+        .initial_delay_for_broken_alternative_service
+        .unwrap_or(TimeDelta::from_seconds(300))
+}
+
+/// kMaxDelayForBrokenAlternativeServiceParam.Get(): the param, or its default of 2 days while the feature is
+/// disabled.
+pub fn max_delay_for_broken_alternative_service_param() -> TimeDelta {
+    broken_alternative_service_features()
+        .max_delay_for_broken_alternative_service
+        .unwrap_or(TimeDelta::from_days(2))
+}
+
+/// The broken alternative service features this thread reads, replaced until the guard drops, as
+/// base::test::ScopedFeatureList replaces them for a gtest.
+pub struct ScopedBrokenAlternativeServiceFeatures {
+    previous: BrokenAlternativeServiceFeatures,
+}
+
+impl ScopedBrokenAlternativeServiceFeatures {
+    pub fn new(features: BrokenAlternativeServiceFeatures) -> Self {
+        Self {
+            previous: BROKEN_ALTERNATIVE_SERVICE_FEATURES.with(|f| f.replace(features)),
+        }
+    }
+}
+
+impl Drop for ScopedBrokenAlternativeServiceFeatures {
+    fn drop(&mut self) {
+        BROKEN_ALTERNATIVE_SERVICE_FEATURES.with(|f| f.set(self.previous));
+    }
+}
