@@ -100,12 +100,10 @@ pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
 }
 
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
-    let mut all: Vec<&Path> = read.to_vec();
-    all.extend(policy::files(role).iter().map(Path::new));
     lockdown::lockdown(
         kept(role),
         &landlock::Grants {
-            read: &all,
+            read,
             tcp_connect: false,
         },
     );

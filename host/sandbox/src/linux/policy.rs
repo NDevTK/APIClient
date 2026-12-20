@@ -1,21 +1,12 @@
-//! Each role's Linux policy, as Chromium's sandbox/policy/linux states one per process type: the files it reads
-//! and its seccomp-bpf allowlist. No role keeps the host's network: each has a network namespace of its own, and
-//! the network role speaks only over sockets the zone connected and handed it (socket.rs). An allowlist is the set of syscalls
+//! Each role's Linux policy, as Chromium's sandbox/policy/linux states one per process type: its seccomp-bpf
+//! allowlist; no role reads a file its program does not name. No role keeps the host's network: each has a
+//! network namespace of its own, and the network role speaks only over sockets the zone connected and handed it
+//! (socket.rs). An allowlist is the set of syscalls
 //! strace(1) recorded the role's process making after the point it seals, plus the abort path; nothing in one
 //! runs another program, maps executable memory, or opens a file for writing.
 
 use super::seccomp::{ArgMask, Filter};
 use crate::Role;
-
-/// The files `role` reads besides the ones its program names. The network stack's traces opened the certificate
-/// directory OpenSSL-style hashed lookups (`<hash>.0`) read; a file that does not exist is granted nothing and its
-/// open still answers ENOENT. The resolver's configuration is not among them: the zone resolves every name.
-pub(super) fn files(role: Role) -> &'static [&'static str] {
-    match role {
-        Role::Network => &["/etc/ssl/certs"],
-        Role::Engine | Role::Chrome => &[],
-    }
-}
 
 /// The rules every role shares: the allocator's memory calls without PROT_EXEC, the runtime's signals,
 /// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK).
@@ -51,46 +42,34 @@ fn common() -> Filter {
     f
 }
 
-/// The network process, traced over testing/wire_native.mjs's replay, one send through an HTTP proxy and
-/// one direct send: files opened read-only, the channel's reads with the sockets the zone hands beside them
-/// (recvmsg), and the stack's calls on those sockets, getpeername among them for a connection's peer
-/// (TCPClientSocket's GetPeerAddress). socket(2) is answered EPERM, which the broker's sandbox control
-/// (`--sandbox-control lookup:`) reads as refused, and connect(2) is not allowed: the process makes no connection
-/// of its own. The loop's
+/// The network process, traced over HTTP/2 and HTTP/1.1 over TLS, cleartext HTTP, a CONNECT tunnel through an
+/// HTTP proxy, a send through a SOCKS5 proxy, and refused, closed, non-TLS, untrusted and 407 connections: the
+/// channel's reads with the sockets the zone hands beside them (recvmsg), and the stack's calls on those
+/// sockets, getpeername among them for a connection's peer (TCPClientSocket's GetPeerAddress). The loop's
 /// MessagePumpEpoll waits with epoll_wait and registers with epoll_ctl; its epoll set and eventfd are made before
-/// the seal.
+/// the seal. The process opens no file and no socket, and connect(2) is not allowed. The broker's sandbox
+/// control (`--sandbox-control lookup:`) is a name lookup, which reads its refusal: socket(2), openat and
+/// newfstatat answer EPERM, as Chromium's baseline policy answers a filesystem call (fs_denied_errno), and
+/// glibc's resolver calls uname.
 fn network_filter() -> Filter {
     let mut f = common();
     for nr in [
         libc::SYS_read,
         libc::SYS_write,
-        libc::SYS_fstat,
-        libc::SYS_newfstatat,
-        libc::SYS_lseek,
-        libc::SYS_eventfd2,
         libc::SYS_epoll_ctl,
         libc::SYS_epoll_wait,
         libc::SYS_recvmsg,
-        libc::SYS_getsockname,
         libc::SYS_getpeername,
-        libc::SYS_getsockopt,
-        libc::SYS_setsockopt,
         libc::SYS_sendto,
         libc::SYS_recvfrom,
         libc::SYS_uname,
     ] {
         f.allow(nr);
     }
-    f.allow_if(
-        libc::SYS_openat,
-        &[ArgMask::clear(
-            2,
-            (libc::O_ACCMODE | libc::O_CREAT | libc::O_TRUNC | libc::O_APPEND | libc::O_TMPFILE)
-                as u64,
-        )],
-    );
-    f.errno(libc::SYS_socket, libc::EPERM);
-    for cmd in [libc::F_GETFL, libc::F_SETFL, libc::F_SETFD] {
+    for nr in [libc::SYS_socket, libc::SYS_openat, libc::SYS_newfstatat] {
+        f.errno(nr, libc::EPERM);
+    }
+    for cmd in [libc::F_GETFL, libc::F_SETFL] {
         f.allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, cmd as u64)]);
     }
     f
@@ -118,5 +97,133 @@ pub(super) fn filter(role: Role) -> Filter {
         // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
         // calls and no other.
         Role::Engine | Role::Chrome => engine_filter(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How a forked child ends after making syscall `nr` (arguments zero) under `role`'s filter: the signal
+    /// that killed it, or the errno its call answered (0 for success).
+    #[derive(Debug, PartialEq)]
+    enum Under {
+        Killed(i32),
+        Answered(i32),
+    }
+
+    fn under_filter(role: Role, nr: libc::c_long, args: [libc::c_long; 3]) -> Under {
+        let prog = filter(role).program();
+        let fprog = libc::sock_fprog {
+            len: u16::try_from(prog.len()).expect("the filter's length fits sock_fprog's u16"),
+            filter: prog.as_ptr().cast_mut(),
+        };
+        // SAFETY: the child makes only async-signal-safe calls (prctl, syscall, _exit) on memory the parent
+        // made before the fork.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed: {}", std::io::Error::last_os_error());
+        if pid == 0 {
+            // SAFETY: `fprog` points at `prog`, alive in this child's copy of the parent's memory; the syscall's
+            // arguments are integers.
+            unsafe {
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                    || libc::syscall(libc::SYS_seccomp, libc::SECCOMP_SET_MODE_FILTER, 0, &fprog)
+                        != 0
+                {
+                    libc::_exit(255);
+                }
+                let r = libc::syscall(nr, args[0], args[1], args[2], 0, 0, 0);
+                libc::_exit(if r == -1 {
+                    *libc::__errno_location()
+                } else {
+                    0
+                });
+            }
+        }
+        let mut status = 0;
+        // SAFETY: `pid` is this process's own child.
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        if libc::WIFSIGNALED(status) {
+            return Under::Killed(libc::WTERMSIG(status));
+        }
+        let code = libc::WEXITSTATUS(status);
+        assert_ne!(code, 255, "the child could not install the filter");
+        Under::Answered(code)
+    }
+
+    /// The calls no traced path of the network process makes end it, each one armed against a call its policy
+    /// allows (getpid) and calls it answers EPERM.
+    #[test]
+    fn network_policy_kills_what_no_path_reaches() {
+        let mut wrong = Vec::new();
+        for (name, nr, args, want) in [
+            (
+                "fstat",
+                libc::SYS_fstat,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "lseek",
+                libc::SYS_lseek,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "eventfd2",
+                libc::SYS_eventfd2,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "getsockname",
+                libc::SYS_getsockname,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "getsockopt",
+                libc::SYS_getsockopt,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "setsockopt",
+                libc::SYS_setsockopt,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "fcntl F_SETFD",
+                libc::SYS_fcntl,
+                [0, libc::F_SETFD.into(), 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            ("getpid", libc::SYS_getpid, [0, 0, 0], Under::Answered(0)),
+            (
+                "openat",
+                libc::SYS_openat,
+                [0, 0, 0],
+                Under::Answered(libc::EPERM),
+            ),
+            (
+                "newfstatat",
+                libc::SYS_newfstatat,
+                [0, 0, 0],
+                Under::Answered(libc::EPERM),
+            ),
+            (
+                "socket",
+                libc::SYS_socket,
+                [0, 0, 0],
+                Under::Answered(libc::EPERM),
+            ),
+        ] {
+            let got = under_filter(Role::Network, nr, args);
+            if got != want {
+                wrong.push(format!("{name}: {got:?}, not {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }
