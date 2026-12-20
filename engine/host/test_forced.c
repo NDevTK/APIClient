@@ -20984,6 +20984,8 @@ int main(int argc, char **argv) {
     /* FILE API §6.3's four arms, over known bytes. It needs only a realm — see the function for why this
        half of the FileReader is the half a C fixture can hold to an answer at all. */
     tf_selftest_run_ctx("file_reader_package_selftest", ctx);
+    /* css-values-4 §3's interpolation per type, against Chrome 155's readings; needs the property index. */
+    tf_selftest_run_ctx("css_interpolation_selftest", ctx);
     /* WEB IDL §3.2.25's ARMS, over the real conversion — the half `engine/uniongate.mjs` states it cannot
        reach. Here rather than earlier because its families need the realm above, which installs `document` and
        `Response`. */

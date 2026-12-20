@@ -11,6 +11,7 @@
 #include "core/animation/animation.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_interpolation.h"
 #include "core/animation/css_transitions.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_keyword.h"
@@ -26,59 +27,6 @@
 static JSRuntime *g_rt;
 static JSClassID g_class;              /* CSSTransition's prototype slot; instances are Animation's class */
 static JSValue g_key = JS_UNDEFINED;   /* the private Symbol an element's transition record lives under */
-
-/* The longhands Chrome 155.0.8059.84 interpolates (`interpolable: true` in its
-   third_party/blink/renderer/core/css/css_properties.json5), sorted by code point. A property outside it is
-   discrete or not animatable, so Level 1 §3's "transitionable" is false for every pair of its values.
-   Named residual. Not covered: a pair of values of an interpolable property that Chrome's interpolation types
-   cannot merge (`width: auto` to `10px`, `box-shadow` with and without `inset`), which are not transitionable
-   either. Next diff: css-values-4 §3 "Combining Values" per computed shape, which answers per pair. Its absence
-   shows as a CSSTransition for such a pair where Chrome starts none. */
-static const char *const INTERPOLABLE[] = {
-    "-webkit-border-horizontal-spacing", "-webkit-border-vertical-spacing", "-webkit-mask-box-image-outset",
-    "-webkit-mask-box-image-slice", "-webkit-mask-box-image-source", "-webkit-mask-box-image-width",
-    "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-perspective-origin-x",
-    "-webkit-perspective-origin-y", "-webkit-text-emphasis-color", "-webkit-text-fill-color",
-    "-webkit-text-stroke-color", "-webkit-text-stroke-width", "-webkit-transform-origin-x",
-    "-webkit-transform-origin-y", "-webkit-transform-origin-z", "accent-color", "aspect-ratio", "backdrop-filter",
-    "background-color", "background-image", "background-position-x", "background-position-y", "background-size",
-    "baseline-shift", "border-bottom-color", "border-bottom-left-radius", "border-bottom-right-radius",
-    "border-bottom-width", "border-image-outset", "border-image-slice", "border-image-source", "border-image-width",
-    "border-left-color", "border-left-width", "border-right-color", "border-right-width", "border-shape",
-    "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-width", "bottom",
-    "box-shadow", "caret-color", "clip", "clip-path", "color", "column-count", "column-gap", "column-height",
-    "column-rule-color", "column-rule-edge-inset-end", "column-rule-edge-inset-start",
-    "column-rule-interior-inset-end", "column-rule-interior-inset-start", "column-rule-width", "column-width",
-    "contain-intrinsic-height", "contain-intrinsic-width", "corner-bottom-left-shape", "corner-bottom-right-shape",
-    "corner-top-left-shape", "corner-top-right-shape", "cx", "cy", "d", "fill", "fill-opacity", "filter",
-    "flex-basis", "flex-grow", "flex-shrink", "flood-color", "flood-opacity", "font-palette", "font-size",
-    "font-size-adjust", "font-stretch", "font-style", "font-variation-settings", "font-weight", "grid-column-gap",
-    "grid-row-gap", "grid-template-columns", "grid-template-rows", "height", "inset-shadow", "left",
-    "letter-spacing", "lighting-color", "line-height", "list-style-image", "margin-bottom", "margin-left",
-    "margin-right", "margin-top", "mask-image", "mask-position", "mask-size", "math-depth", "max-height",
-    "max-width", "min-height", "min-width", "object-position", "object-view-box", "offset-anchor",
-    "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "order", "outline-color",
-    "outline-offset", "outline-width", "padding-bottom", "padding-left", "padding-right", "padding-top",
-    "perspective", "perspective-origin", "r", "right", "rotate", "row-gap", "row-rule-color",
-    "row-rule-edge-inset-end", "row-rule-edge-inset-start", "row-rule-interior-inset-end",
-    "row-rule-interior-inset-start", "row-rule-width", "rx", "ry", "scale", "scroll-margin-bottom",
-    "scroll-margin-left", "scroll-margin-right", "scroll-margin-top", "scroll-padding-bottom",
-    "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "shape-image-threshold", "shape-margin",
-    "shape-outside", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
-    "stroke-miterlimit", "stroke-opacity", "stroke-width", "tab-size", "text-decoration-color",
-    "text-decoration-inset", "text-decoration-thickness", "text-emphasis-color", "text-indent",
-    "text-shadow", "text-size-adjust", "text-underline-offset", "top", "transform", "transform-origin", "translate",
-    "vertical-align", "view-transition-class", "view-transition-group", "view-transition-name", "visibility",
-    "width", "word-spacing", "x", "y", "z-index", "zoom",
-};
-
-static int ct_cmp(const void *k, const void *e) { return strcmp((const char *)k, *(const char *const *)e); }
-
-static bool ct_interpolable(const char *name)
-{
-    return bsearch(name, INTERPOLABLE, sizeof INTERPOLABLE / sizeof INTERPOLABLE[0], sizeof INTERPOLABLE[0],
-                   ct_cmp) != NULL;
-}
 
 static JSValue ct_get(JSContext *ctx, JSValueConst obj, const char *k) { return JS_GetPropertyStr(ctx, obj, k); }
 
@@ -176,7 +124,8 @@ static double ct_combined(const CtLists *l, int i, double *duration, double *del
 
 static void ct_match_one(JSContext *ctx, JSValueConst match, const char *prop, int i)
 {
-    if (css_computed_models(prop) && ct_interpolable(prop)) JS_SetPropertyStr(ctx, match, prop, JS_NewInt32(ctx, i));
+    if (css_computed_models(prop) && css_interpolation_property_interpolable(prop))
+        JS_SetPropertyStr(ctx, match, prop, JS_NewInt32(ctx, i));
 }
 
 /* Level 1 §3's matching transition-property value of every longhand, as property -> item index: the last item
@@ -194,14 +143,13 @@ static JSValue ct_match(JSContext *ctx, const CtLists *l)
 
     CHECK(!JS_IsException(match), "an element's matching transition-property values could not be allocated");
     for (i = 0; i < l->property.n; i++) {
-        const char *item = l->property.v[i];
+        const char *item = l->property.v[i], *all;
         const char *const *lh;
         double duration, delay;
 
         if (strcmp(item, "none") == 0 || ct_combined(l, i, &duration, &delay) <= 0) continue;
         if (strcmp(item, "all") == 0) {
-            for (k = 0; k < sizeof INTERPOLABLE / sizeof INTERPOLABLE[0]; k++)
-                ct_match_one(ctx, match, INTERPOLABLE[k], i);
+            for (k = 0; (all = css_interpolation_property_at(k)) != NULL; k++) ct_match_one(ctx, match, all, i);
             continue;
         }
         lh = css_shorthand_longhands(item, &n);
@@ -359,7 +307,8 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, con
         run = JS_UNDEFINED;
     }
     if (!JS_IsObject(run)) {
-        if (b != NULL && strcmp(b, after) != 0 && ct_interpolable(prop) && (c == NULL || strcmp(c, after) != 0) &&
+        if (b != NULL && strcmp(b, after) != 0 && css_interpolation_merges(prop, b, after) &&
+            (c == NULL || strcmp(c, after) != 0) &&
             idx >= 0) {
             JSValue g = ct_get(ctx, rec, "generation");
             int32_t gen = 0;
