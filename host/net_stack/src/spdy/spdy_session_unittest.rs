@@ -1,15 +1,8 @@
-//! Chromium net/spdy/spdy_session_unittest.cc at 155.0.8059.84. The cases below are ported, in the file's order;
-//! the rest land with member 8's piece 7 (docs/net-stack-design.md step 6). HasSpdySession(pool, key) reads the
-//! test pool's available sessions, which hold the one session a test makes. Each test runs on mock time, so
-//! SpdySessionTest's real-time cases see a delayed task run when the loop waits for it, as a real loop would.
-//!
-//! Not ported, with the reason:
-//! - NetworkChangeWithActiveStreams: SpdySessionPool::OnIPAddressChanged, the pool's, which lands with the zone's
-//!   pool.
-//! - Initialize, NetLogOnSessionGoaway, NetLogOnSessionEOF: they read only the NetLog.
-//! - HeadersCompressionHistograms: it reads only a histogram.
-//! - MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose functions
-//!   feed only a histogram.
+//! Chromium net/spdy/spdy_session_unittest.cc at 155.0.8059.84, in the file's order; a case not ported is named
+//! where it would be, with the reason. The rest land with member 8's piece 7 (docs/net-stack-design.md step 6).
+//! HasSpdySession(pool, key) reads the test pool's available sessions, which hold the one session a test makes.
+//! Each test runs on mock time, so SpdySessionTest's real-time cases see a delayed task run when the loop waits
+//! for it, as a real loop would.
 
 use super::spdy_session::*;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamType};
@@ -23,7 +16,7 @@ use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_protocol::{
     SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
 };
-use crate::socket::socket_test_util::{IoMode, MockRead};
+use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -602,6 +595,9 @@ fn headers_after_go_away() {
     env.run_until_idle();
     assert!(session.get().is_none());
 }
+
+// Not ported: NetworkChangeWithActiveStreams, which runs SpdySessionPool::OnIPAddressChanged; it lands with the
+// zone's pool.
 
 /// SpdySessionTestWithMockTime.ClientPing. The NetworkQualityEstimator's ping count is not ported.
 #[test]
@@ -1444,6 +1440,962 @@ fn change_stream_request_priority() {
     // The completed request's stream has the new priority.
     assert_eq!(HIGHEST, stream1.get().unwrap().priority());
 }
+
+// Not ported: Initialize, NetLogOnSessionGoaway and NetLogOnSessionEOF read only the NetLog, and
+// HeadersCompressionHistograms only a histogram. GetRemoteEndpointDisconnectedDrainsSessionSynchronously waits for
+// SpdySession::GetRemoteEndpoint, which lands with its reader, SpdyHttpStream (piece 8); its instance with
+// kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect on is not ported, the feature being off by default.
+
+/// HEADERS go out by priority, not by the order they were queued in: the HIGHEST stream queued second gets id 1.
+#[test]
+fn out_of_order_headers() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req_highest = spdy_util.construct_spdy_get(1, HIGHEST);
+    let req_lowest = spdy_util.construct_spdy_get(3, LOWEST);
+    let writes = [
+        create_mock_write(&req_highest, 0),
+        create_mock_write(&req_lowest, 1),
+    ];
+
+    let resp_highest = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body_highest = spdy_util.construct_spdy_data_frame(1, true);
+    let resp_lowest = spdy_util.construct_spdy_get_reply(&[], 3);
+    let body_lowest = spdy_util.construct_spdy_data_frame(3, true);
+    let reads = [
+        create_mock_read(&resp_highest, 2),
+        create_mock_read(&body_highest, 3),
+        create_mock_read(&resp_lowest, 4),
+        create_mock_read(&body_lowest, 5),
+        MockRead::result(IoMode::Async, 0, 6), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream_lowest =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(spdy_stream_lowest.get().is_some());
+    assert_eq!(0, spdy_stream_lowest.get().unwrap().stream_id());
+    let delegate_lowest = StreamDelegateDoNothing::new(&spdy_stream_lowest);
+    set_delegate(&spdy_stream_lowest, &delegate_lowest);
+
+    let spdy_stream_highest = create_stream_synchronously(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        HIGHEST,
+    );
+    assert!(spdy_stream_highest.get().is_some());
+    assert_eq!(0, spdy_stream_highest.get().unwrap().stream_id());
+    let delegate_highest = StreamDelegateDoNothing::new(&spdy_stream_highest);
+    set_delegate(&spdy_stream_highest, &delegate_highest);
+
+    // Queue the lower priority one first.
+    spdy_stream_lowest.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream_highest.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    env.run_until_idle();
+
+    assert!(spdy_stream_lowest.get().is_none());
+    assert!(spdy_stream_highest.get().is_none());
+    assert_eq!(3, delegate_lowest.stream_id());
+    assert_eq!(1, delegate_highest.stream_id());
+}
+
+/// A HIGHEST stream cancelled before its HEADERS are written never gets an id; the LOWEST one gets id 1.
+#[test]
+fn cancel_stream() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req2 = spdy_util.construct_spdy_get(1, LOWEST);
+    let writes = [create_mock_write(&req2, 0)];
+
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body2 = spdy_util.construct_spdy_data_frame(1, true);
+    let reads = [
+        create_mock_read(&resp2, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&body2, 3),
+        MockRead::result(IoMode::Async, 0, 4), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 = create_stream_synchronously(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        HIGHEST,
+    );
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+    let delegate2 = StreamDelegateDoNothing::new(&spdy_stream2);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    spdy_stream1.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream1.get().is_none());
+
+    assert_eq!(0, delegate1.stream_id());
+
+    env.run_until_idle();
+
+    assert_eq!(0, delegate1.stream_id());
+    assert_eq!(1, delegate2.stream_id());
+
+    spdy_stream2.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream2.get().is_none());
+}
+
+/// Two created streams that close themselves again on close, and a session close: nothing blows up
+/// (crbug.com/139518).
+#[test]
+fn close_session_with_two_created_self_closing_streams() {
+    // No data is sent.
+    let writes = [MockWrite::result(IoMode::Async, 0, 1)]; // EOF
+    let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, HIGHEST);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, LOWEST);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    let delegate1 = ClosingDelegate::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    let delegate2 = ClosingDelegate::new(&spdy_stream2);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The streams are not yet activated, so they have no id.
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    // Closing the session does not crash.
+    session
+        .get()
+        .unwrap()
+        .close_session_on_error(ERR_ABORTED, "", false);
+
+    assert!(spdy_stream1.get().is_none());
+    assert!(spdy_stream2.get().is_none());
+
+    assert!(delegate1.stream_is_closed());
+    assert!(delegate2.stream_is_closed());
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// Two created streams that close each other on close, and a session close: nothing blows up.
+#[test]
+fn close_session_with_two_created_mutually_closing_streams() {
+    let env = SessionEnv::new(&[], &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, HIGHEST);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, LOWEST);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    // The first stream closes the second.
+    let delegate1 = ClosingDelegate::new(&spdy_stream2);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    // The second stream closes the first.
+    let delegate2 = ClosingDelegate::new(&spdy_stream1);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The streams are not yet activated, so they have no id.
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    // Closing the session does not crash.
+    session
+        .get()
+        .unwrap()
+        .close_session_on_error(ERR_ABORTED, "", false);
+
+    assert!(spdy_stream1.get().is_none());
+    assert!(spdy_stream2.get().is_none());
+
+    assert!(delegate1.stream_is_closed());
+    assert!(delegate2.stream_is_closed());
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// Two activated streams that close themselves again on close, and a session close: nothing blows up.
+#[test]
+fn close_session_with_two_activated_self_closing_streams() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let req2 = spdy_util.construct_spdy_get(3, MEDIUM);
+    let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
+
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    let delegate1 = ClosingDelegate::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    let delegate2 = ClosingDelegate::new(&spdy_stream2);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The streams are not yet activated, so they have no id.
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    env.run_until_idle();
+
+    assert_eq!(1, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(3, spdy_stream2.get().unwrap().stream_id());
+
+    // Closing the session does not crash.
+    session
+        .get()
+        .unwrap()
+        .close_session_on_error(ERR_ABORTED, "", false);
+
+    assert!(spdy_stream1.get().is_none());
+    assert!(spdy_stream2.get().is_none());
+
+    assert!(delegate1.stream_is_closed());
+    assert!(delegate2.stream_is_closed());
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// Two activated streams that close each other on close, and a session close: nothing blows up.
+#[test]
+fn close_session_with_two_activated_mutually_closing_streams() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let req2 = spdy_util.construct_spdy_get(3, MEDIUM);
+    let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
+
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    // The first stream closes the second.
+    let delegate1 = ClosingDelegate::new(&spdy_stream2);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    // The second stream closes the first.
+    let delegate2 = ClosingDelegate::new(&spdy_stream1);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    spdy_stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The streams are not yet activated, so they have no id.
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(0, spdy_stream2.get().unwrap().stream_id());
+
+    env.run_until_idle();
+
+    assert_eq!(1, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(3, spdy_stream2.get().unwrap().stream_id());
+
+    // Closing the session does not crash.
+    session
+        .get()
+        .unwrap()
+        .close_session_on_error(ERR_ABORTED, "", false);
+
+    assert!(spdy_stream1.get().is_none());
+    assert!(spdy_stream2.get().is_none());
+
+    assert!(delegate1.stream_is_closed());
+    assert!(delegate2.stream_is_closed());
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// SessionClosingDelegate: closes a session when its stream closes, in place of StreamDelegateBase's OnClose.
+struct SessionClosing {
+    session_to_close: WeakPtr<SpdySession>,
+}
+
+impl StreamDelegateKind for SessionClosing {
+    fn on_close(delegate: &StreamDelegateBase<Self>, _status: NetError) {
+        delegate
+            .kind()
+            .session_to_close
+            .get()
+            .expect("the session is alive")
+            .close_session_on_error(ERR_HTTP2_PROTOCOL_ERROR, "Error", false);
+    }
+}
+
+type SessionClosingDelegate = StreamDelegateBase<SessionClosing>;
+
+/// Cancelling an activated stream whose delegate closes the session: nothing blows up (crbug.com/263691).
+#[test]
+fn close_activated_stream_that_closes_session() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, MEDIUM);
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_CANCEL);
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR,
+        "Error",
+    );
+    // The GOAWAY is of a higher priority than the RST_STREAM, and is written first though queued second.
+    let writes = [
+        create_mock_write(&req, 0),
+        create_mock_write(&goaway, 1),
+        create_mock_write(&rst, 3),
+    ];
+
+    let reads = [MockRead::result(IoMode::Async, 0, 2)]; // EOF
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream.get().is_some());
+    assert_eq!(0, spdy_stream.get().unwrap().stream_id());
+
+    let delegate = SessionClosingDelegate::with_kind(
+        &spdy_stream,
+        SessionClosing {
+            session_to_close: session.clone(),
+        },
+    );
+    set_delegate(&spdy_stream, &delegate);
+
+    spdy_stream.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    assert_eq!(0, spdy_stream.get().unwrap().stream_id());
+
+    env.run_until_idle();
+
+    assert_eq!(1, spdy_stream.get().unwrap().stream_id());
+
+    // Closing the stream, which closes the session, does not crash.
+    spdy_stream.get().unwrap().cancel(ERR_ABORTED);
+
+    assert!(spdy_stream.get().is_none());
+    assert!(delegate.stream_is_closed());
+
+    // Write the RST_STREAM and the GOAWAY.
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// HeadersSentDelegate: StreamDelegateDoNothing that runs its quit closure once the request headers are sent.
+struct HeadersSent {
+    quit: Rc<Cell<bool>>,
+}
+
+impl StreamDelegateKind for HeadersSent {
+    fn on_headers_sent(delegate: &StreamDelegateBase<Self>) {
+        delegate.record_headers_sent();
+        delegate.kind().quit.set(true);
+    }
+}
+
+type HeadersSentDelegate = StreamDelegateBase<HeadersSent>;
+
+/// Queued capped frames past the limit when a stream's WINDOW_UPDATE is enqueued drain the session
+/// (crbug.com/503420443).
+#[test]
+fn window_update_exceeds_capped_frames_limit() {
+    // A capped frames limit of 1.
+    let deps = SpdySessionDependencies {
+        session_max_queued_capped_frames: 1,
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, LOWEST);
+    let req2 = spdy_util.construct_spdy_get(3, LOWEST);
+    let req3 = spdy_util.construct_spdy_get(5, LOWEST);
+    let rst1 = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_CANCEL);
+    let rst2 = spdy_util.construct_spdy_rst_stream(3, SpdyErrorCode::ERROR_CODE_CANCEL);
+
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR,
+        "Exceeded max queued capped frames",
+    );
+
+    let writes = [
+        create_mock_write(&req1, 0),
+        create_mock_write(&req2, 1),
+        create_mock_write(&req3, 2),
+        create_mock_write(&rst1, 3),
+        create_mock_write(&rst2, 4),
+        create_mock_write(&goaway, 5),
+    ];
+
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 6),
+        MockRead::result(IoMode::Async, 0, 7), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    // Create three streams.
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream2.get().is_some());
+    let stream3 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream3.get().is_some());
+
+    let delegate1 = StreamDelegateDoNothing::new(&stream1);
+    set_delegate(&stream1, &delegate1);
+
+    let delegate2 = StreamDelegateDoNothing::new(&stream2);
+    set_delegate(&stream2, &delegate2);
+
+    let quit = Rc::new(Cell::new(false));
+    let delegate3 = HeadersSentDelegate::with_kind(&stream3, HeadersSent { quit: quit.clone() });
+    set_delegate(&stream3, &delegate3);
+
+    for stream in [&stream1, &stream2, &stream3] {
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+            SpdySendStatus::NoMoreDataToSend,
+        );
+    }
+
+    // Wait for every stream's headers to be sent.
+    env.run_until(|| quit.get());
+
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert_eq!(3, stream2.get().unwrap().stream_id());
+    assert_eq!(5, stream3.get().unwrap().stream_id());
+
+    // Cancelling the first two streams enqueues two capped frames (RST_STREAM), past the limit of 1.
+    stream1.get().unwrap().cancel(ERR_ABORTED);
+    stream2.get().unwrap().cancel(ERR_ABORTED);
+
+    // A window update on the third stream enqueues a third capped frame, which drains the session.
+    stream3.get().unwrap().increase_recv_window_size(40000);
+
+    // The third stream closes as the session drains.
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate3.wait_for_close(&env));
+}
+
+/// Queued capped frames past the limit when SendData's preface PING is enqueued drain the session, after the
+/// call returns (crbug.com/507365348). With a limit of 1, the two streams' RST_STREAM frames fill the queue, and
+/// the PING an idle connection's SendData enqueues drains the session asynchronously.
+#[test]
+fn send_data_exceeds_capped_frames_limit_via_preface_ping() {
+    let g_time_delta = Rc::new(Cell::new(TimeDelta::default()));
+    let deps = SpdySessionDependencies {
+        session_max_queued_capped_frames: 1,
+        enable_ping: true,
+        time_func: Some(the_near_future(&g_time_delta)),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, LOWEST);
+    let req2 = spdy_util.construct_spdy_get(3, LOWEST);
+    let req3 = spdy_util.construct_spdy_post(DEFAULT_URL, 5, UPLOAD_DATA_SIZE as i64, LOWEST, &[]);
+
+    let rst1 = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_CANCEL);
+    let rst2 = spdy_util.construct_spdy_rst_stream(3, SpdyErrorCode::ERROR_CODE_CANCEL);
+
+    let writes = [
+        create_mock_write(&req1, 1),
+        create_mock_write(&req2, 2),
+        create_mock_write(&req3, 3),
+        create_mock_write(&rst1, 4),
+        create_mock_write(&rst2, 5),
+    ];
+
+    let reads = [MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0)];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream2.get().is_some());
+    let stream3 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream3.get().is_some());
+
+    let delegate1 = StreamDelegateDoNothing::new(&stream1);
+    set_delegate(&stream1, &delegate1);
+
+    let delegate2 = StreamDelegateDoNothing::new(&stream2);
+    set_delegate(&stream2, &delegate2);
+
+    let quit = Rc::new(Cell::new(false));
+    let delegate3 = HeadersSentDelegate::with_kind(&stream3, HeadersSent { quit: quit.clone() });
+    set_delegate(&stream3, &delegate3);
+
+    stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+    stream3.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_post_header_block(DEFAULT_URL, UPLOAD_DATA_SIZE as i64),
+        SpdySendStatus::MoreDataToSend,
+    );
+
+    env.run_until(|| quit.get());
+
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert_eq!(3, stream2.get().unwrap().stream_id());
+    assert_eq!(5, stream3.get().unwrap().stream_id());
+
+    stream1.get().unwrap().cancel(ERR_ABORTED);
+    stream2.get().unwrap().cancel(ERR_ABORTED);
+
+    // The connection looks idle, so the next SendData sends a preface PING.
+    g_time_delta.set(
+        g_time_delta.get()
+            + TimeDelta::from_seconds(SPDY_DEFAULT_CONNECTION_AT_RISK_OF_LOSS_SECONDS + 1),
+    );
+
+    let body = string_io_buffer(UPLOAD_DATA.as_bytes());
+    stream3
+        .get()
+        .unwrap()
+        .send_data(&body, UPLOAD_DATA_SIZE, SpdySendStatus::NoMoreDataToSend);
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate3.wait_for_close(&env));
+}
+
+// Not ported yet: VerifyDomainAuthentication, which reads CanPool over TransportSecurityState, the named residual
+// at on_alt_svc.
+
+/// With SETTINGS_MAX_CONCURRENT_STREAMS of 1, three requests run one after another, each created as the one
+/// before closes.
+#[test]
+fn close_two_stalled_create_stream() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut new_settings = SettingsMap::new();
+    let max_concurrent_streams = 1;
+    new_settings.insert(SETTINGS_MAX_CONCURRENT_STREAMS, max_concurrent_streams);
+
+    let settings_ack = spdy_util.construct_spdy_settings_ack();
+    let req1 = spdy_util.construct_spdy_get(1, LOWEST);
+    spdy_util.update_with_stream_destruction(1);
+    let req2 = spdy_util.construct_spdy_get(3, LOWEST);
+    spdy_util.update_with_stream_destruction(3);
+    let req3 = spdy_util.construct_spdy_get(5, LOWEST);
+    let writes = [
+        create_mock_write(&settings_ack, 1),
+        create_mock_write(&req1, 2),
+        create_mock_write(&req2, 5),
+        create_mock_write(&req3, 8),
+    ];
+
+    // The socket reads a SETTINGS frame that sets the concurrent stream limit to 1.
+    let settings_frame = spdy_util.construct_spdy_settings(&new_settings);
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body1 = spdy_util.construct_spdy_data_frame(1, true);
+
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 3);
+    let body2 = spdy_util.construct_spdy_data_frame(3, true);
+
+    let resp3 = spdy_util.construct_spdy_get_reply(&[], 5);
+    let body3 = spdy_util.construct_spdy_data_frame(5, true);
+
+    let reads = [
+        create_mock_read(&settings_frame, 0),
+        create_mock_read(&resp1, 3),
+        create_mock_read(&body1, 4),
+        create_mock_read(&resp2, 6),
+        create_mock_read(&body2, 7),
+        create_mock_read(&resp3, 9),
+        create_mock_read(&body3, 10),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 11),
+        MockRead::result(IoMode::Async, 0, 12), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    // Read the SETTINGS frame.
+    env.run_until_idle();
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    let callback2 = TestCompletionCallback::new();
+    let request2 = SpdyStreamRequest::new();
+    assert_eq!(
+        ERR_IO_PENDING,
+        request2.start_request(
+            SpdyStreamType::RequestResponse,
+            &session,
+            &test_url,
+            false,
+            LOWEST,
+            callback2.callback(),
+            false,
+            TimeDelta::default(),
+        )
+    );
+
+    let callback3 = TestCompletionCallback::new();
+    let request3 = SpdyStreamRequest::new();
+    assert_eq!(
+        ERR_IO_PENDING,
+        request3.start_request(
+            SpdyStreamType::RequestResponse,
+            &session,
+            &test_url,
+            false,
+            LOWEST,
+            callback3.callback(),
+            false,
+            TimeDelta::default(),
+        )
+    );
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(1, live().num_created_streams_for_test());
+    assert_eq!(2, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Run until the first stream is activated and then closed.
+    assert_eq!(0, delegate1.stream_id());
+    env.run_until_idle();
+    assert!(spdy_stream1.get().is_none());
+    assert_eq!(1, delegate1.stream_id());
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(1, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    // Run ProcessPendingStreamRequests()' task, which creates the second stream.
+    env.run_until_idle();
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(1, live().num_created_streams_for_test());
+    assert_eq!(1, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    let stream2 = request2.release_stream();
+    let delegate2 = StreamDelegateDoNothing::new(&stream2);
+    set_delegate(&stream2, &delegate2);
+    stream2.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Run until the second stream is activated and then closed.
+    assert_eq!(0, delegate2.stream_id());
+    env.run_until_idle();
+    assert!(stream2.get().is_none());
+    assert_eq!(3, delegate2.stream_id());
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(0, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    // Run ProcessPendingStreamRequests()' task, which creates the third stream.
+    env.run_until_idle();
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(1, live().num_created_streams_for_test());
+    assert_eq!(0, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    let stream3 = request3.release_stream();
+    let delegate3 = StreamDelegateDoNothing::new(&stream3);
+    set_delegate(&stream3, &delegate3);
+    stream3.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Run until the third stream is activated and then closed.
+    assert_eq!(0, delegate3.stream_id());
+    env.run_until_idle();
+    assert!(stream3.get().is_none());
+    assert_eq!(5, delegate3.stream_id());
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(0, live().num_created_streams_for_test());
+    assert_eq!(0, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    env.resume();
+    env.run_until_idle();
+}
+
+/// Cancelling each stream at the limit lets the next waiting request create its stream.
+#[test]
+fn cancel_two_stalled_create_stream() {
+    let reads = [
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0), // Stall forever.
+    ];
+    let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    // Leave room for only one more stream.
+    for _ in 0..INITIAL_MAX_CONCURRENT_STREAMS - 1 {
+        let spdy_stream =
+            create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+        assert!(spdy_stream.get().is_some());
+    }
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, LOWEST);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    let callback2 = TestCompletionCallback::new();
+    let request2 = SpdyStreamRequest::new();
+    assert_eq!(
+        ERR_IO_PENDING,
+        request2.start_request(
+            SpdyStreamType::Bidirectional,
+            &session,
+            &test_url,
+            false,
+            LOWEST,
+            callback2.callback(),
+            false,
+            TimeDelta::default(),
+        )
+    );
+
+    let callback3 = TestCompletionCallback::new();
+    let request3 = SpdyStreamRequest::new();
+    assert_eq!(
+        ERR_IO_PENDING,
+        request3.start_request(
+            SpdyStreamType::Bidirectional,
+            &session,
+            &test_url,
+            false,
+            LOWEST,
+            callback3.callback(),
+            false,
+            TimeDelta::default(),
+        )
+    );
+
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(
+        INITIAL_MAX_CONCURRENT_STREAMS,
+        live().num_created_streams_for_test()
+    );
+    assert_eq!(2, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    // Cancelling the first stream lets the second be created.
+    assert!(spdy_stream1.get().is_some());
+    spdy_stream1.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream1.get().is_none());
+
+    assert_eq!(OK, callback2.wait_for_result(&env));
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(
+        INITIAL_MAX_CONCURRENT_STREAMS,
+        live().num_created_streams_for_test()
+    );
+    assert_eq!(1, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    // Cancelling the second stream lets the third be created.
+    let spdy_stream2 = request2.release_stream();
+    spdy_stream2.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream2.get().is_none());
+
+    assert_eq!(OK, callback3.wait_for_result(&env));
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(
+        INITIAL_MAX_CONCURRENT_STREAMS,
+        live().num_created_streams_for_test()
+    );
+    assert_eq!(0, live().pending_create_stream_queue_size_for_test(LOWEST));
+
+    // Cancel the third stream.
+    let spdy_stream3 = request3.release_stream();
+    spdy_stream3.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream3.get().is_none());
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(
+        INITIAL_MAX_CONCURRENT_STREAMS - 1,
+        live().num_created_streams_for_test()
+    );
+    assert_eq!(0, live().pending_create_stream_queue_size_for_test(LOWEST));
+}
+
+/// A StartRequest that is the first to find the socket closed fails at once, and the other streams are told of
+/// their closing in a posted task, not on the request's stack.
+#[test]
+fn spdy_stream_request_start_request_asynchronously_notifies_other_streams() {
+    let env = SessionEnv::new_static(&[], &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    // A stream of the session, with a delegate to watch it.
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    let delegate = StreamDelegateDoNothing::new(&spdy_stream);
+    set_delegate(&spdy_stream, &delegate);
+
+    // Close the socket with no read or write event, so StartRequest is the first to notice.
+    env.set_silently_closed();
+
+    // can_send_early skips confirming the handshake, which would not look at the connection.
+    let request = SpdyStreamRequest::new();
+    let rv = request.start_request(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        true,
+        LOWEST,
+        Box::new(|_| panic!("a synchronous completion runs no callback")),
+        false,
+        TimeDelta::default(),
+    );
+    // The request fails at once.
+    assert_eq!(ERR_CONNECTION_CLOSED, rv);
+
+    // The session is going away and unavailable, but still exists.
+    assert!(session.get().unwrap().is_going_away());
+    assert!(!env.pool.has_spdy_session(&session));
+    // The first stream was not closed synchronously; a task to close it was posted.
+    assert!(!delegate.stream_is_closed());
+
+    // Wait for the stream to close.
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate.wait_for_close(&env));
+}
+
+// Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose
+// functions feed only a histogram.
 
 #[test]
 fn map_framer_error_to_net_error_maps_value() {

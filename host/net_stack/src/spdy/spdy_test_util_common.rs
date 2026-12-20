@@ -33,8 +33,8 @@ use crate::quiche::http2::core::spdy_framer::{CompressionOption, SpdyFramer};
 use crate::quiche::http2::core::spdy_protocol::{
     SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE, SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_HEADER_LIST_SIZE, SettingsMap, SpdyDataIR, SpdyErrorCode, SpdyGoAwayIR,
-    SpdyHeadersIR, SpdyPingIR, SpdyPushPromiseIR, SpdySerializedFrame, SpdySettingsIR,
-    SpdyStreamId, spdy3_priority_to_http2_weight,
+    SpdyHeadersIR, SpdyPingIR, SpdyPushPromiseIR, SpdyRstStreamIR, SpdySerializedFrame,
+    SpdySettingsIR, SpdyStreamId, spdy3_priority_to_http2_weight,
 };
 use crate::socket::socket_test_util::{
     IoMode, MockRead, MockTcpClientSocket, MockWrite, Resumed, SequencedSocketData,
@@ -46,6 +46,7 @@ use crate::url::gurl::Gurl;
 
 pub const DEFAULT_URL: &str = "https://www.example.org/";
 pub const UPLOAD_DATA: &str = "hello!";
+pub const UPLOAD_DATA_SIZE: usize = UPLOAD_DATA.len();
 
 /// http_network_session.h's kSpdyMaxHeaderTableSize and kSpdyMaxHeaderListSize, and
 /// http_network_session.cc's kSpdyDisablePush.
@@ -133,19 +134,30 @@ impl SpdyTestUtil {
         }
     }
 
-    /// ConstructHeaderBlock: the request pseudo-headers in Chrome's order.
-    pub fn construct_header_block(method: &str, url: &str) -> HttpHeaderBlock {
+    /// ConstructHeaderBlock: the request pseudo-headers in Chrome's order, and content-length when given.
+    pub fn construct_header_block(
+        method: &str,
+        url: &str,
+        content_length: Option<i64>,
+    ) -> HttpHeaderBlock {
         let (scheme, host, path) = parse_url(url);
         let mut headers = HttpHeaderBlock::new();
         headers.insert((b":method", method.as_bytes()));
         headers.insert((b":authority", host.as_bytes()));
         headers.insert((b":scheme", scheme.as_bytes()));
         headers.insert((b":path", path.as_bytes()));
+        if let Some(content_length) = content_length {
+            headers.insert((b"content-length", content_length.to_string().as_bytes()));
+        }
         headers
     }
 
     pub fn construct_get_header_block(url: &str) -> HttpHeaderBlock {
-        Self::construct_header_block("GET", url)
+        Self::construct_header_block("GET", url, None)
+    }
+
+    pub fn construct_post_header_block(url: &str, content_length: i64) -> HttpHeaderBlock {
+        Self::construct_header_block("POST", url, Some(content_length))
     }
 
     pub fn construct_spdy_settings(&mut self, settings: &SettingsMap) -> SpdySerializedFrame {
@@ -190,6 +202,15 @@ impl SpdyTestUtil {
     ) -> SpdySerializedFrame {
         let go_ir = SpdyGoAwayIR::new(last_good_stream_id, error_code, desc);
         self.headerless_spdy_framer.serialize_frame(&go_ir)
+    }
+
+    pub fn construct_spdy_rst_stream(
+        &mut self,
+        stream_id: SpdyStreamId,
+        error_code: SpdyErrorCode,
+    ) -> SpdySerializedFrame {
+        let rst_ir = SpdyRstStreamIR::new(stream_id, error_code);
+        self.headerless_spdy_framer.serialize_rst_stream(&rst_ir)
     }
 
     pub fn construct_spdy_push_promise(
@@ -255,6 +276,31 @@ impl SpdyTestUtil {
     ) -> SpdySerializedFrame {
         let block = Self::construct_get_header_block(DEFAULT_URL);
         self.construct_spdy_headers(stream_id, block, request_priority, true)
+    }
+
+    /// ConstructSpdyPost: a POST's HEADERS, without END_STREAM.
+    pub fn construct_spdy_post(
+        &mut self,
+        url: &str,
+        stream_id: SpdyStreamId,
+        content_length: i64,
+        request_priority: RequestPriority,
+        extra_headers: &[&str],
+    ) -> SpdySerializedFrame {
+        let mut block = Self::construct_post_header_block(url, content_length);
+        append_to_header_block(extra_headers, &mut block);
+        self.construct_spdy_headers(stream_id, block, request_priority, false)
+    }
+
+    /// UpdateWithStreamDestruction: a closed stream is no longer a dependency for later requests.
+    pub fn update_with_stream_destruction(&mut self, stream_id: SpdyStreamId) {
+        for ids in self.priority_to_stream_id_list.values_mut() {
+            if let Some(index) = ids.iter().position(|&id| id == stream_id) {
+                ids.remove(index);
+                return;
+            }
+        }
+        unreachable!("stream {stream_id} was constructed");
     }
 
     /// ConstructSpdyHeaders: a request's HEADERS, its parent the newest stream of the same or a higher priority,
@@ -669,6 +715,11 @@ impl SessionEnv {
         }
     }
 
+    /// SocketDataProvider::set_silently_closed.
+    pub fn set_silently_closed(&self) {
+        self.inner.data.borrow_mut().set_silently_closed();
+    }
+
     pub fn all_read_data_consumed(&self) -> bool {
         self.inner.data.borrow().all_read_data_consumed()
     }
@@ -810,6 +861,10 @@ pub trait StreamDelegateKind: Sized + 'static {
     fn on_data_received(delegate: &StreamDelegateBase<Self>, buffer: Option<SpdyBuffer>) {
         delegate.queue_received_data(buffer);
     }
+
+    fn on_close(delegate: &StreamDelegateBase<Self>, status: NetError) {
+        delegate.record_close(status);
+    }
 }
 
 /// StreamDelegateBase: records what the stream reports, and its close status for WaitForClose.
@@ -825,7 +880,8 @@ pub struct StreamDelegateBase<K> {
 }
 
 impl<K: StreamDelegateKind> StreamDelegateBase<K> {
-    fn with_kind(stream: &WeakPtr<SpdyStream>, kind: K) -> Rc<Self> {
+    /// A delegate of `kind`, for a test's own delegate class.
+    pub fn with_kind(stream: &WeakPtr<SpdyStream>, kind: K) -> Rc<Self> {
         Rc::new(Self {
             stream: RefCell::new(stream.clone()),
             stream_id: Cell::new(0),
@@ -849,6 +905,10 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
         self.stream.borrow().get().is_none()
     }
 
+    pub fn stream_id(&self) -> SpdyStreamId {
+        self.stream_id.get()
+    }
+
     /// TakeReceivedData: the bytes received so far, drained.
     pub fn take_received_data(&self) -> String {
         let mut queue = self.received_data_queue.borrow_mut();
@@ -860,12 +920,16 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
         String::from_utf8(received_data).expect("the test's data is text")
     }
 
+    pub fn kind(&self) -> &K {
+        &self.kind
+    }
+
     /// The stream, for a delegate that writes from a callback.
     fn stream(&self) -> Rc<SpdyStream> {
         self.stream.borrow().get().expect("the stream is alive")
     }
 
-    fn record_headers_sent(&self) {
+    pub fn record_headers_sent(&self) {
         self.stream_id.set(self.stream().stream_id());
         assert_ne!(self.stream_id.get(), 0);
         self.send_headers_completed.set(true);
@@ -874,6 +938,15 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
     fn record_response_headers(&self, response_headers: &HttpHeaderBlock) {
         assert!(self.send_headers_completed.get());
         self.response_headers.replace(response_headers.clone());
+    }
+
+    /// StreamDelegateBase::OnClose. The stream's load timing is its named residual, so none is recorded.
+    pub fn record_close(&self, status: NetError) {
+        let stream = self.stream.borrow().get();
+        let Some(stream) = stream else { return };
+        self.stream_id.set(stream.stream_id());
+        self.stream.replace(WeakPtr::null());
+        self.callback.set_result(status);
     }
 
     fn queue_received_data(&self, buffer: Option<SpdyBuffer>) {
@@ -905,13 +978,8 @@ impl<K: StreamDelegateKind> SpdyStreamDelegate for StreamDelegateBase<K> {
 
     fn on_trailers(&self, _trailers: &HttpHeaderBlock) {}
 
-    /// OnClose. The stream's load timing is its named residual, so none is recorded.
     fn on_close(&self, status: NetError) {
-        let stream = self.stream.borrow().get();
-        let Some(stream) = stream else { return };
-        self.stream_id.set(stream.stream_id());
-        self.stream.replace(WeakPtr::null());
-        self.callback.set_result(status);
+        K::on_close(self, status);
     }
 
     fn can_grease_frame_type(&self) -> bool {
@@ -956,6 +1024,47 @@ impl StreamDelegateSendImmediate {
                 data: data.to_vec(),
             },
         )
+    }
+}
+
+/// ClosingDelegate: closes its stream when the stream closes.
+pub struct ClosingDelegate {
+    stream: WeakPtr<SpdyStream>,
+}
+
+impl ClosingDelegate {
+    pub fn new(stream: &WeakPtr<SpdyStream>) -> Rc<Self> {
+        assert!(stream.get().is_some());
+        Rc::new(Self {
+            stream: stream.clone(),
+        })
+    }
+
+    pub fn stream_is_closed(&self) -> bool {
+        self.stream.get().is_none()
+    }
+}
+
+impl SpdyStreamDelegate for ClosingDelegate {
+    fn on_headers_sent(&self) {}
+
+    fn on_early_hints_received(&self, _headers: &HttpHeaderBlock) {}
+
+    fn on_headers_received(&self, _response_headers: &HttpHeaderBlock) {}
+
+    fn on_data_received(&self, _buffer: Option<SpdyBuffer>) {}
+
+    fn on_data_sent(&self) {}
+
+    fn on_trailers(&self, _trailers: &HttpHeaderBlock) {}
+
+    /// OnClose: the stream may still be alive, if this is its delegate.
+    fn on_close(&self, _status: NetError) {
+        self.stream.get().expect("the stream is alive").close();
+    }
+
+    fn can_grease_frame_type(&self) -> bool {
+        false
     }
 }
 

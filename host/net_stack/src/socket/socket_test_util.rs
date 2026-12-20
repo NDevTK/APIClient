@@ -230,6 +230,10 @@ pub trait SocketDataProvider {
     fn on_write(&mut self, data: &[u8]) -> (IoMode, NetError);
     fn all_read_data_consumed(&self) -> bool;
     fn all_write_data_consumed(&self) -> bool;
+    /// silently_closed: the connection closed with no read or write to report it, so the socket is no longer
+    /// connected.
+    fn silently_closed(&self) -> bool;
+    fn set_silently_closed(&mut self);
 }
 
 /// StaticSocketDataHelper::VerifyWriteData: the bytes written begin with the next write's data, skipping pauses;
@@ -257,6 +261,7 @@ pub struct StaticSocketDataProvider {
     writes: Vec<MockWrite>,
     read_index: usize,
     write_index: usize,
+    silently_closed: bool,
 }
 
 impl StaticSocketDataProvider {
@@ -266,6 +271,7 @@ impl StaticSocketDataProvider {
             writes: writes.to_vec(),
             read_index: 0,
             write_index: 0,
+            silently_closed: false,
         }
     }
 }
@@ -308,6 +314,14 @@ impl SocketDataProvider for StaticSocketDataProvider {
     fn all_write_data_consumed(&self) -> bool {
         self.write_index == self.writes.len()
     }
+
+    fn silently_closed(&self) -> bool {
+        self.silently_closed
+    }
+
+    fn set_silently_closed(&mut self) {
+        self.silently_closed = true;
+    }
 }
 
 /// SequencedSocketData: reads and writes that happen in the order of their sequence numbers, which run from 0
@@ -321,6 +335,7 @@ pub struct SequencedSocketData {
     read_state: IoState,
     write_state: IoState,
     tasks: TaskRunner,
+    silently_closed: bool,
 }
 
 impl SequencedSocketData {
@@ -361,6 +376,7 @@ impl SequencedSocketData {
             read_state: IoState::Idle,
             write_state: IoState::Idle,
             tasks: tasks.clone(),
+            silently_closed: false,
         }
     }
 
@@ -555,6 +571,14 @@ impl SocketDataProvider for SequencedSocketData {
     fn all_write_data_consumed(&self) -> bool {
         self.write_index == self.writes.len()
     }
+
+    fn silently_closed(&self) -> bool {
+        self.silently_closed
+    }
+
+    fn set_silently_closed(&mut self) {
+        self.silently_closed = true;
+    }
 }
 
 /// MockTCPClientSocket over a socket data provider, connected (CreateConnectedSocket). Its ReadIfReady and
@@ -700,7 +724,7 @@ impl StreamSocket for MockTcpClientSocket {
     }
 
     fn is_connected(&self) -> bool {
-        self.connected && !self.peer_closed_connection
+        self.connected && !self.peer_closed_connection && !self.data.borrow().silently_closed()
     }
 
     /// IsConnectedAndIdle: SequencedSocketData::IsIdle without busy_before_sync_reads_ is always idle.
