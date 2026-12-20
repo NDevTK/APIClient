@@ -329,10 +329,10 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
 /* EVERY DETECTED SINK as a JSON ARRAY (caller frees). Two entry shapes, because a sink is in one of two states
    and they must never be confused:
      fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"requestLeft":{..}][,"cspBlocks":".."]
-                      [,"trustedTypes":"script"]
-                      ,"searched":N[,"deliveryProbed":B][,"sourceEncodes":".."][,"sourceDelivers":".."]
-                      [,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."][,"precondition":".."]
-                      [,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]][,"pinnedSources":[..]]}`
+                      [,"trustedTypes":"script"],"searched":N[,"deliveryProbed":B][,"sourceEncodes":".."]
+                      [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
+                      [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
+                      [,"pinnedSources":[..]],"assumes":[..]}`
      parked search  `{"sink":..,"source":..,"search":"parked","tried":N,"resumed":R,"resumedWithdrawn":RW,
                       "reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
@@ -572,6 +572,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     finding: `{method, url, addressClass, destination, credentials}`, `addressClass` and
                     `credentials` in core/fetch/fetch.h's spellings and `destination` Fetch §2.2.5 Requests'
                     destination, the empty string included. The trusted zone computes the egress signals from it.
+     `assumes`      the application state the fired path assumed, always present: its priced decisions as one
+                    set in endpoint.h's `assumes` entry grammar, `[]` for a path that assumed nothing.
      `cspBlocks`    the page's serialized CSP, present only when it kills THIS vector. Absent = CSP §4.2.3
                     "Should element's inline type behavior be blocked by Content Security Policy?" returned
                     "Allowed", or the class has no inline check: an `eval` fires only past §4.4.1
@@ -647,9 +649,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     since a fired search has a PoC. A delivery needs a document at `equals` that posts the
                     payload to the victim, a gadget; nothing in this record yet names one.
    The engine owns this whole vocabulary. A delivery layer switches on these tokens and may say it cannot
-   PERFORM one, but it never decides which source uses which — that was a `{hash}|{search}|{pm}|{reply}` table
-   in the offscreen matching a display shape this engine has never emitted, which is why live verify could not
-   build a PoC for any finding it produces. */
+   perform one, but it never decides which source uses which. */
 int solve_json_array(JsonBuf *b, JSContext *ctx);   /* written at the end of `b`; 0 when `b` was lost */
 /* The fire-verified findings stored since the take last reached the end, for the trusted zone's record store: the
    line SOLVE_TAKE_SPELLING, then one line per finding, each a row as solve_json_array writes it with `identity`

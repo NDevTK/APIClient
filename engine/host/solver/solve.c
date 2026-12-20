@@ -398,12 +398,14 @@ static void candidate_measured(void);
    stated. */
 typedef struct { char *method, *url, *destination; FetchCredentialsMode credentials; FetchAddressClass address; }
         RequestLeft;
-/* `left` is a request finding's leaving request; its `method` is NULL for every other class. `first` is whether no
+/* `left` is a request finding's leaving request; its `method` is NULL for every other class. `assumes` is the
+   fired path's priced decisions as flow_priced_set gives them, `nassumes` of them, owned. `first` is whether no
    earlier finding held its NOVELTY_FINDING identity when it was stored: the one the zone's take states for that
    identity. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
-                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; int first; }
+                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; char **assumes; int nassumes;
+                 int first; }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -2112,6 +2114,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, source)) { free(acts); return; }
     if (g_sinks_n >= g_sinks_cap) { g_sinks_cap = g_sinks_cap ? g_sinks_cap * 2 : 8; g_sinks = realloc(g_sinks, (size_t)g_sinks_cap * sizeof(Finding)); CHECK(g_sinks, "solve: OOM @S store"); }
     Finding *f = &g_sinks[g_sinks_n++];
+    int nassumes = 0;
+    char **assumes = flow_priced_set(flow_running(), &nassumes);
     /* Born whole, for sink_search's reason: `g_sinks` is realloc'd and never zeroed. Every blank here is 0 or
        NULL, so the literal names only what is computed. */
     *f = (Finding){
@@ -2125,6 +2129,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .gates = gates_json(),
         .attack = attack_json(ctx, flow_running()),
         .left = cls == SINK_REQUEST ? request_left_of(g_request_left) : (RequestLeft){ 0 },
+        .assumes = assumes,
+        .nassumes = nassumes,
     };
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
@@ -4716,6 +4722,8 @@ static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
     if (f->gates) {
         json_buf_raw(b, ","); json_buf_key(b, "pinnedSources"); json_buf_raw(b, f->gates);
     }
+    /* The application state the fired path assumed: its priced decisions, one `assumes` set. */
+    json_buf_raw(b, ","); json_buf_key(b, "assumes"); endpoint_assume_set_json(b, f->assumes, f->nassumes);
     if (f->acts) {
         json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, f->acts);
     }
@@ -5086,6 +5094,8 @@ void solve_free(void) {
         free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
         free(g_sinks[i].recipe);
         free(g_sinks[i].left.method); free(g_sinks[i].left.url); free(g_sinks[i].left.destination);
+        for (int k = 0; k < g_sinks[i].nassumes; k++) free(g_sinks[i].assumes[k]);
+        free(g_sinks[i].assumes);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
     g_sinks_taken = 0;

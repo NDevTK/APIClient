@@ -376,6 +376,9 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        operand's ToString and its type, since `x == undefined` and `x == "undefined"` differ. A failed loose
        equality proves what a failed `===` does and is filed in `excludes`, so there is no `holds:false` here. */
 int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
+/* Writes assumption set `e` (`n` entries of flow_priced_set's form) as `[{"kind":..,"name":..},...]`, the grammar
+   of one `assumes` set. */
+void    endpoint_assume_set_json(JsonBuf *b, char *const *e, int n);
 /* The rows that changed since the take last reached the end, for the trusted zone's record store: the line
    ENDPOINT_TAKE_SPELLING, then one line per changed record in the order it first changed, each a row as
    endpoint_json_array writes it, or `{identity, asset: true}` for a record whose address turned out to be a static

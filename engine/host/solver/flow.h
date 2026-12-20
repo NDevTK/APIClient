@@ -2555,6 +2555,11 @@ const char *flow_priced_name(const char *name);
 /* What a priced decision of `f`'s path took: an absent name read past its throw, an arm taking absent state as
    present, or an arm against an environment unknown's example. */
 typedef enum { FLOW_PRICED_READ = 0, FLOW_PRICED_ASSUMED_ARM, FLOW_PRICED_ENV_ARM } FlowPricedKind;
+/* The one spelling of a priced decision's kind a record states: `absent-read`, `absent-arm`, `environment-arm`. */
+const char *flow_priced_token(FlowPricedKind kind);
+/* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
+   bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
+char **flow_priced_set(const Flow *f, int *n);
 /* Visits each of `f`'s priced decisions, reads first and then each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);

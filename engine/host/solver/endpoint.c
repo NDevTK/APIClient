@@ -2558,25 +2558,21 @@ static const char *const ep_input_token[] = { "any", "type", "domain", "exact" }
    attacker source its path constrained. */
 typedef struct { int creds, dest, common, asked; char *delivery; EpAssumeSet as; EpInput *in; int nin; } EpSight;
 
-static const char *const ep_priced_token[] = { "absent-read", "absent-arm", "environment-arm" };
+void endpoint_assume_set_json(JsonBuf *b, char *const *e, int n) {
+    json_buf_raw(b, "[");
+    for (int j = 0; j < n; j++) {
+        const char *sep = strchr(e[j], '\x1f');
+        char kind[24];
 
-static void sight_assume_visit(FlowPricedKind kind, const char *name, void *ud) {
-    EpAssumeSet *a = ud;
-    char **g = realloc(a->e, (size_t)(a->n + 1) * sizeof *g);
-    size_t kl, nl;
-    CHECK(g, "endpoint: OOM recording a sighting's assumptions");
-    a->e = g;
-    CHECK(kind >= FLOW_PRICED_READ && kind <= FLOW_PRICED_ENV_ARM, "endpoint: a priced decision of no kind");
-    kl = strlen(ep_priced_token[kind]); nl = strlen(name);
-    a->e[a->n] = malloc(kl + 1 + nl + 1);
-    CHECK(a->e[a->n], "endpoint: OOM recording a sighting's assumptions");
-    memcpy(a->e[a->n], ep_priced_token[kind], kl);
-    a->e[a->n][kl] = '\x1f';
-    memcpy(a->e[a->n] + kl + 1, name, nl + 1);
-    a->n++;
+        CHECK(sep && (size_t)(sep - e[j]) < sizeof kind, "endpoint: an assumption entry has no kind");
+        memcpy(kind, e[j], (size_t)(sep - e[j])); kind[sep - e[j]] = 0;
+        if (j) json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, kind);
+        json_buf_raw(b, ","); json_buf_key(b, "name"); json_buf_str(b, sep + 1);
+        json_buf_raw(b, "}");
+    }
+    json_buf_raw(b, "]");
 }
-
-static int sight_str_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 
 static void assume_set_free(EpAssumeSet *a) {
     for (int i = 0; i < a->n; i++) free(a->e[i]);
@@ -2726,17 +2722,7 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, JSValueConst url, co
         concolic_input_constrained_each(sight_input_visit, sg);
         if (sg->nin > 1) qsort(sg->in, (size_t)sg->nin, sizeof *sg->in, sight_input_cmp);
     }
-    if (asked) {
-        const Flow *f = flow_running();
-        int n = flow_priced_each(f, sight_assume_visit, &sg->as), u, i;
-        DCHECK(n == sg->as.n, "a flow's priced decisions and the names they were visited with disagree in number");
-        if (sg->as.n > 1) qsort(sg->as.e, (size_t)sg->as.n, sizeof *sg->as.e, sight_str_cmp);
-        for (i = 1, u = sg->as.n ? 1 : 0; i < sg->as.n; i++) {
-            if (!strcmp(sg->as.e[u - 1], sg->as.e[i])) { free(sg->as.e[i]); continue; }
-            sg->as.e[u++] = sg->as.e[i];
-        }
-        sg->as.n = u;
-    }
+    if (asked) sg->as.e = flow_priced_set(flow_running(), &sg->as.n);
 }
 
 /* Merges a sighting into its record (see the struct for each rule); takes the sighting's owned fields. */
@@ -4049,18 +4035,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, "[");
         for (int k = 0; k < e->nasm; k++) {
             if (k) json_buf_raw(b, ",");
-            json_buf_raw(b, "[");
-            for (int j = 0; j < e->asets[k].n; j++) {
-                const char *x = e->asets[k].e[j], *sep = strchr(x, '\x1f');
-                char kind[24];
-                CHECK(sep && (size_t)(sep - x) < sizeof kind, "endpoint: an assumption entry has no kind");
-                memcpy(kind, x, (size_t)(sep - x)); kind[sep - x] = 0;
-                if (j) json_buf_raw(b, ",");
-                json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, kind);
-                json_buf_raw(b, ","); json_buf_key(b, "name"); json_buf_str(b, sep + 1);
-                json_buf_raw(b, "}");
-            }
-            json_buf_raw(b, "]");
+            endpoint_assume_set_json(b, e->asets[k].e, e->asets[k].n);
         }
         json_buf_raw(b, "]");
     }

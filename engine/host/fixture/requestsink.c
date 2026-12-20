@@ -41,10 +41,12 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
     const char *mk_why[4] = { NULL, NULL, NULL, NULL }, *pr_why[2] = { NULL, NULL }, *pl_why[2] = { NULL, NULL };
     int mk_tt[4] = { 1, 1, 1, 1 }, pr_tt[2] = { 1, 1 }, pl_tt[2] = { 1, 1 }, i, seen, marked, plain;
     const char *to_why = NULL, *tn_why = NULL, *tf_why = NULL, *go_why = NULL, *fg_why = NULL, *gs_why = NULL;
-    const char *tl_why = NULL, *gl_why = NULL;
+    const char *tl_why = NULL, *gl_why = NULL, *fl_why = NULL, *fa_why = NULL, *ta_why = NULL;
     int to_tt = 1, tn_tt = 1, tf_tt = 1, go_tt = 1, fg_tt = 1, gs_tt = 1, tl_tt = 1, gl_tt = 1;
-    char to_src[1024] = "", go_src[1024] = "";
+    int fl_tt = 1, fa_tt = 1, ta_tt = 1;
+    char to_src[1024] = "", go_src[1024] = "", fl_src[1024] = "";
     int has_go = s_rooted_source(js, "request", "[go]", go_src, sizeof go_src);
+    int has_fl = s_rooted_source(js, "request", "[f]", fl_src, sizeof fl_src);
 
     fold_row(&to_tt, &to_why, s_rooted_source(js, "request", LOCATION_HASH_SRC, to_src, sizeof to_src),
              "NOT REACHED: no request-class record is rooted in the fragment, so the fetch to an address the "
@@ -68,6 +70,16 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
              has_go && s_field(js, "request", go_src, "\"requestLeft\":{\"method\":\"POST\",\"url\":\"") &&
                  s_field(js, "request", go_src, "\"destination\":\"\",\"credentials\":\"omit\"}"),
              "the click-sent request's finding does not state it left as an uncredentialed POST fetch()");
+    /* A finding states the state its fired path assumed: the request behind the absent `__rqFlag` the arm that
+       took it as present, and the fragment's request, whose path reads nothing absent, none. */
+    fold_row(&fl_tt, &fl_why, has_fl && s_stage(js, "request", fl_src) == S_FIRED,
+             "NOT REACHED: the request behind the absent global did not fire");
+    fold_row(&fa_tt, &fa_why,
+             has_fl && s_field(js, "request", fl_src, "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"") &&
+                 s_field(js, "request", fl_src, "__rqFlag"),
+             "the finding behind the absent global does not state the arm that took it as present");
+    fold_row(&ta_tt, &ta_why, to_src[0] && s_field(js, "request", to_src, "\"assumes\":[]"),
+             "the fragment-addressed request's finding states an assumption its path never made");
     for (i = 0; i < 4; i++) {
         rq_marks(js, marked_at[i], &seen, &marked, &plain);
         fold_row(&mk_tt[i], &mk_why[i], seen > 0, "NOT REACHED: there is no record of this address");
@@ -109,6 +121,9 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
         { "rq-go-fired-with-act", go_tt, "rqGoBtn", SESS_EXPLORE, go_why },
         { "rq-to-left-stated", tl_tt, "rqTo", SESS_EXPLORE, tl_why, .gate = "rq-to-fired" },
         { "rq-go-left-stated", gl_tt, "rqGoBtn", SESS_EXPLORE, gl_why },
+        { "rq-flag-fired", fl_tt, "__rqFlag", SESS_EXPLORE, fl_why },
+        { "rq-flag-assumes", fa_tt, "__rqFlag", SESS_EXPLORE, fa_why, .gate = "rq-flag-fired" },
+        { "rq-to-assumes-none", ta_tt, "rqTo", SESS_EXPLORE, ta_why, .gate = "rq-to-fired" },
         { "rq-go-record-same-origin", gs_tt, "rqGoBtn", SESS_EXPLORE, gs_why },
         { "rq-id-marked", mk_tt[0], "rqId", SESS_EXPLORE, mk_why[0] },
         { "rq-other-marked", mk_tt[1], "rqH", SESS_EXPLORE, mk_why[1] },

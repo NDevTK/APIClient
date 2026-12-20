@@ -3070,6 +3070,49 @@ int flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const cha
     return flow_priced(f);
 }
 
+const char *flow_priced_token(FlowPricedKind kind) {
+    switch (kind) {
+    case FLOW_PRICED_READ:        return "absent-read";
+    case FLOW_PRICED_ASSUMED_ARM: return "absent-arm";
+    case FLOW_PRICED_ENV_ARM:     return "environment-arm";
+    }
+    CHECK_FAIL("a priced decision of no kind was spelled");
+}
+
+typedef struct { char **e; int n; } PricedSet;
+
+static void priced_set_visit(FlowPricedKind kind, const char *name, void *ud) {
+    PricedSet *a = ud;
+    const char *tok = flow_priced_token(kind);
+    size_t kl = strlen(tok), nl = strlen(name);
+    char **g = realloc(a->e, (size_t)(a->n + 1) * sizeof *g);
+
+    CHECK(g, "flow: OOM collecting a path's assumptions");
+    a->e = g;
+    a->e[a->n] = malloc(kl + 1 + nl + 1);
+    CHECK(a->e[a->n], "flow: OOM collecting a path's assumptions");
+    memcpy(a->e[a->n], tok, kl);
+    a->e[a->n][kl] = '\x1f';
+    memcpy(a->e[a->n] + kl + 1, name, nl + 1);
+    a->n++;
+}
+
+static int priced_entry_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+
+char **flow_priced_set(const Flow *f, int *n) {
+    PricedSet a = { NULL, 0 };
+    int seen = flow_priced_each(f, priced_set_visit, &a), u = a.n ? 1 : 0;
+
+    DCHECK(seen == a.n, "a flow's priced decisions and the names they were visited with disagree in number");
+    if (a.n > 1) qsort(a.e, (size_t)a.n, sizeof *a.e, priced_entry_cmp);
+    for (int i = 1; i < a.n; i++) {
+        if (!strcmp(a.e[u - 1], a.e[i])) { free(a.e[i]); continue; }
+        a.e[u++] = a.e[i];
+    }
+    *n = u;
+    return a.e;
+}
+
 /* A priced count moved: the member stands in the class of its new count at the same code site, which moves no
    service, since the service is the code site's. */
 static void flow_priced_moved(Flow *f) {
