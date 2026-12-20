@@ -446,7 +446,7 @@ impl NetProcess {
                 }
                 return Ok(None);
             }
-            FromProcess::Connect { id } => {
+            FromProcess::Connect { id, cause } => {
                 let Some(Out {
                     partition, peer, ..
                 }) = self.out.get(&id)
@@ -462,10 +462,17 @@ impl NetProcess {
                         c.send
                     ));
                 }
+                if cause != protocol::ConnectCause::Job && !self.proxy_auth.may_reconnect(id) {
+                    return Err(format!(
+                        "the network process asked send {id} a connection for {cause:?}, though no challenge of \
+                         its tunnel was answered"
+                    ));
+                }
                 self.connecting = Some(broker::Connecting::start(
                     &self.resolver,
                     partition,
                     id,
+                    cause,
                     peer.clone(),
                     self.waker.clone(),
                 ));
@@ -639,6 +646,7 @@ impl NetProcess {
                         HostPortPair::new(host, port),
                         &out.partition,
                         out.credentials,
+                        c.cause,
                     );
                     field.map(|f| {
                         record_proxy_authorization(out, f.identity);

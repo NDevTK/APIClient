@@ -11,7 +11,7 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::{Arc, mpsc};
 
-use apiclient_net::protocol::{FromProcess, Handed, NoConnection};
+use apiclient_net::protocol::{ConnectCause, FromProcess, Handed, NoConnection};
 use apiclient_sandbox::Channel;
 
 /// A Connected answer as the channel's reader hands it over: the send it answers, and the connection, whose socket
@@ -34,9 +34,9 @@ impl Broker {
         }
     }
 
-    fn write_connect(&self, send: u64) {
+    fn write_connect(&self, send: u64, cause: ConnectCause) {
         (&*self.chan)
-            .write_all(&FromProcess::Connect { id: send }.encode())
+            .write_all(&FromProcess::Connect { id: send, cause }.encode())
             .and_then(|()| (&*self.chan).flush())
             .expect("the zone's channel is writable");
     }
@@ -46,13 +46,13 @@ impl Broker {
         self.asked.get().is_some()
     }
 
-    /// Asks the zone a connection for send `send`, whose answer `take` hands over.
-    pub fn ask(&self, send: u64) {
+    /// Asks the zone a connection for send `send`, for `cause`, whose answer `take` hands over.
+    pub fn ask(&self, send: u64, cause: ConnectCause) {
         assert!(
             self.asked.replace(Some(send)).is_none(),
             "one Connect is out at a time"
         );
-        self.write_connect(send);
+        self.write_connect(send, cause);
     }
 
     /// The answer to the pool's Connect, once it arrived.

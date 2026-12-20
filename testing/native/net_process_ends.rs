@@ -13,7 +13,7 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
-use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess, UploadBodies};
+use apiclient_net::protocol::{ConnectCause, FromProcess, MessageReader, ToProcess, UploadBodies};
 use apiclient_net::{
     Header, MAX_URL_CHARS, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
 };
@@ -76,7 +76,13 @@ fn stand_in(mode: &str) -> ! {
                     ToProcess::Send { id, .. } => {
                         let ask = if mode == "honest" { id } else { id + 1000 };
                         (&chan)
-                            .write_all(&FromProcess::Connect { id: ask }.encode())
+                            .write_all(
+                                &FromProcess::Connect {
+                                    id: ask,
+                                    cause: ConnectCause::Job,
+                                }
+                                .encode(),
+                            )
                             .expect("the zone's channel writes");
                     }
                     ToProcess::UploadChunk { .. } => panic!("the broker's rows send no body"),

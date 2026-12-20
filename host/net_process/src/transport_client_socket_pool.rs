@@ -55,7 +55,7 @@ use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
-use apiclient_net::protocol::{FromProcess, Handed, NoConnection, Tls};
+use apiclient_net::protocol::{ConnectCause, FromProcess, Handed, NoConnection, Tls};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
@@ -249,6 +249,8 @@ struct Request {
     /// HttpProxyConnectJob's has_restarted_: a tunnel whose connection closed under RestartWithAuth was retried
     /// once, on a new connection.
     tunnel_restarted: Cell<bool>,
+    /// Why the request's next Connect is asked, which the zone's controller follows.
+    connect_cause: Cell<ConnectCause>,
     /// The request took an HTTP/2 session while the zone was making its connection, which is closed on arrival
     /// (Job::OnSpdySessionAvailable's ResetAndCloseSocket).
     connect_cancelled: Cell<bool>,
@@ -391,6 +393,7 @@ impl HttpStreamFactory for SendStreamFactory {
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
             tunnel_restarted: Cell::new(false),
+            connect_cause: Cell::new(ConnectCause::Job),
             connect_cancelled: Cell::new(false),
             negotiated_protocol: negotiated_protocol.clone(),
         }));
@@ -465,17 +468,20 @@ impl Pool {
         self.refusals.borrow_mut().remove(&send)
     }
 
-    /// The send whose Connect is to be asked of the zone now: one at a time, the zone answering each before
-    /// the next.
-    pub fn next_connect(&self) -> Option<u64> {
+    /// The send whose Connect is to be asked of the zone now, and why: one at a time, the zone answering each
+    /// before the next.
+    pub fn next_connect(&self) -> Option<(u64, ConnectCause)> {
         let mut asked = self.asked.borrow_mut();
         if asked.is_some() {
             return None;
         }
         let request = self.connect_queue.borrow_mut().pop_front()?;
-        let send = request.send;
+        let next = (
+            request.send,
+            request.connect_cause.replace(ConnectCause::Job),
+        );
         *asked = Some(request);
-        Some(send)
+        Some(next)
     }
 
     /// The Sessions and Released messages to send the zone, in the order the connections stated them.
@@ -795,6 +801,7 @@ impl Pool {
             result = ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
         }
         let mut reconnect = result == ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
+        let mut cause = ConnectCause::AuthReconnect;
         if !request.tunnel_restarted.get()
             && [
                 ERR_CONNECTION_CLOSED,
@@ -806,9 +813,11 @@ impl Pool {
         {
             reconnect = true;
             request.tunnel_restarted.set(true);
+            cause = ConnectCause::AuthReconnectAfterClose;
         }
         if reconnect {
             tunnel.borrow_mut().disconnect();
+            request.connect_cause.set(cause);
             self.connect_queue.borrow_mut().push_back(request);
             return;
         }
@@ -974,8 +983,11 @@ impl Pool {
                 ]
                 .contains(&rv)
             {
-                // ResetStateForRestart, then the transport connect again: the zone is asked a new connection.
+                // ResetStateForRestart, then the transport connect again: the zone is asked a new connection for
+                // a new job, whose HttpProxyConnectJob starts with no restart and a new controller.
                 request.tls_fallback.set(false);
+                request.tunnel_restarted.set(false);
+                request.connect_cause.set(ConnectCause::Job);
                 self.connect_queue.borrow_mut().push_back(request);
                 return;
             }
@@ -1610,6 +1622,7 @@ mod tests {
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
             tunnel_restarted: Cell::new(false),
+            connect_cause: Cell::new(ConnectCause::Job),
             connect_cancelled: Cell::new(false),
             negotiated_protocol: Rc::default(),
         })
@@ -1618,13 +1631,15 @@ mod tests {
     /// The zone's connection for `send`: a loopback socket, made non-blocking as the sandbox's hand-off makes
     /// it, handed with `tls`, and the server's end.
     fn connect_with(pool: &Pool, send: u64, tls: Tls) -> std::net::TcpStream {
-        connect_with_authorization(pool, send, tls, None)
+        connect_with_authorization(pool, send, ConnectCause::Job, tls, None)
     }
 
-    /// connect_with, the connection's first CONNECT carrying `proxy_authorization` as the zone computed it.
+    /// connect_with for a Connect asked for `cause`, the connection's first CONNECT carrying
+    /// `proxy_authorization` as the zone computed it.
     fn connect_with_authorization(
         pool: &Pool,
         send: u64,
+        cause: ConnectCause,
         tls: Tls,
         proxy_authorization: Option<&[u8]>,
     ) -> std::net::TcpStream {
@@ -1632,7 +1647,7 @@ mod tests {
         let client =
             std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connects");
         client.set_nonblocking(true).expect("non-blocking");
-        assert_eq!(pool.next_connect(), Some(send));
+        assert_eq!(pool.next_connect(), Some((send, cause)));
         pool.on_connected(
             send,
             Ok(Handed {
@@ -1712,7 +1727,7 @@ mod tests {
             take_failure(&pool),
             Some(ERR_SSL_VERSION_OR_CIPHER_MISMATCH)
         );
-        assert_eq!(pool.next_connect(), None);
+        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
         assert!(
             pool.live.borrow().is_empty(),
             "no connection is left waiting"
@@ -1727,7 +1742,7 @@ mod tests {
             let pool = pool();
             pool.request_socket(request_for(scheme, 1));
             assert!(!pool.run(), "nothing is handed over before a connection");
-            assert_eq!(pool.next_connect(), Some(1));
+            assert_eq!(pool.next_connect().map(|(send, _)| send), Some(1));
             let refused = NoConnection {
                 error: ERR_CONNECTION_REFUSED,
                 why: "refused".into(),
@@ -1738,7 +1753,7 @@ mod tests {
                 Some(ERR_CONNECTION_REFUSED),
                 "{scheme}"
             );
-            assert_eq!(pool.next_connect(), None);
+            assert_eq!(pool.next_connect().map(|(send, _)| send), None);
         }
     }
 
@@ -1911,7 +1926,7 @@ mod tests {
         let job = start(4);
         while pool.run() {}
         assert_eq!(
-            pool.next_connect(),
+            pool.next_connect().map(|(send, _)| send),
             None,
             "the idle TLS socket serves the send"
         );
@@ -2205,7 +2220,7 @@ mod tests {
         let (flags, stream, _) = client.headers(&mut server, &mut decoder);
         assert_eq!((flags, stream), (0x25, 3), "the queued send's stream");
         assert_eq!(
-            pool.next_connect(),
+            pool.next_connect().map(|(send, _)| send),
             None,
             "the queued send's Connect was dropped"
         );
@@ -2237,7 +2252,11 @@ mod tests {
 
         let job = start_get(&pool, 5);
         settle(&pool);
-        assert_eq!(pool.next_connect(), None, "the session serves the send");
+        assert_eq!(
+            pool.next_connect().map(|(send, _)| send),
+            None,
+            "the session serves the send"
+        );
         let (flags, stream, _) = client.headers(&mut server, &mut decoder);
         assert_eq!((flags, stream), (0x25, 5));
         let reply = h2_frame(1, 5, 5, &[0x89]);
@@ -2292,7 +2311,7 @@ mod tests {
         let pool = tls_pool(None);
         let job = start_proxied_get(&pool, 7);
         pool.run();
-        assert_eq!(pool.next_connect(), Some(7));
+        assert_eq!(pool.next_connect().map(|(send, _)| send), Some(7));
         let refused = NoConnection {
             error: ERR_CONNECTION_REFUSED,
             why: "refused".into(),
@@ -2523,6 +2542,38 @@ mod tests {
         assert!(job.take_answer(|| None).is_none());
     }
 
+    /// DoRestartWithAuthComplete's has_restarted_: a connection that closes under the credentials is replaced
+    /// once, its Connect asking the controller to run OnConnectionClosed; the new connection's CONNECT closing
+    /// before its head fails the send, with no further connection.
+    #[test]
+    fn need_auth_connection_closed_is_retried_once() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 17);
+        pool.run();
+        let mut proxy = connect(&pool, 17);
+        answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
+        let mut zone = ZoneAuth::new();
+        zone.answer(&pool, 17);
+        read_connect(&mut proxy, CONNECT_AUTH);
+        drop(proxy);
+        forward_readable(&pool);
+        while pool.run() {}
+        zone.auth.on_connection_closed();
+        let field = zone.round();
+        let tls = Tls::Offer {
+            connection: 117,
+            session: None,
+        };
+        let cause = ConnectCause::AuthReconnectAfterClose;
+        let mut proxy = connect_with_authorization(&pool, 17, cause, tls, field.as_deref());
+        read_connect(&mut proxy, CONNECT_AUTH);
+        drop(proxy);
+        forward_readable(&pool);
+        while pool.run() {}
+        assert_eq!(pool.next_connect(), None, "the job restarted once");
+        assert_eq!(failure(&job), error_to_string(ERR_EMPTY_RESPONSE));
+    }
+
     /// NeedAuthTwice (HTTP, ASYNC): the first credentials are rejected by a second 407, which is stated again,
     /// and the next restart's 200 stands the tunnel.
     #[test]
@@ -2573,7 +2624,8 @@ mod tests {
         };
         let field = zone.round();
         assert!(field.is_some(), "the cache's entry is sent preemptively");
-        let mut proxy = connect_with_authorization(&pool, 14, tls, field.as_deref());
+        let mut proxy =
+            connect_with_authorization(&pool, 14, ConnectCause::Job, tls, field.as_deref());
         read_connect(&mut proxy, CONNECT_AUTH);
         proxy
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -2689,7 +2741,13 @@ mod tests {
                     connection: 100 + send,
                     session: None,
                 };
-                proxy = connect_with_authorization(&pool, send, tls, field.as_deref());
+                proxy = connect_with_authorization(
+                    &pool,
+                    send,
+                    ConnectCause::AuthReconnect,
+                    tls,
+                    field.as_deref(),
+                );
             }
             read_connect(&mut proxy, CONNECT_AUTH);
             tunnel_timeout(&pool, phase == TimeoutPhase::SecondProxyHandshake);
@@ -2765,7 +2823,7 @@ mod tests {
             panic!("the send failed");
         };
         assert_eq!(error, error_to_string(ERR_CERT_AUTHORITY_INVALID));
-        assert_eq!(pool.next_connect(), None);
+        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
     }
 
     /// ssl_connect_job_unittest.cc's SSLTimeoutSyncConnect: the transport is handed at once and the server never
@@ -2785,7 +2843,11 @@ mod tests {
         pool.task_runner.fast_forward_by(tiny_time);
         assert_eq!(take_failure(&pool), Some(ERR_TIMED_OUT));
         assert!(pool.live.borrow().is_empty(), "the connection is let go");
-        assert_eq!(pool.next_connect(), None, "a timeout is not retried");
+        assert_eq!(
+            pool.next_connect().map(|(send, _)| send),
+            None,
+            "a timeout is not retried"
+        );
         assert!(
             matches!(
                 pool.take_zone_messages().as_slice(),
@@ -2818,6 +2880,6 @@ mod tests {
         let server = connect(&pool, 2);
         answer_hello_with_alert(&pool, server, 51);
         assert_eq!(take_failure(&pool), Some(ERR_SSL_DECRYPT_ERROR_ALERT));
-        assert_eq!(pool.next_connect(), None);
+        assert_eq!(pool.next_connect().map(|(send, _)| send), None);
     }
 }

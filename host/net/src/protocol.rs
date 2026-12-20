@@ -21,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -120,6 +120,21 @@ pub enum ToProcess {
     CancelAuth { id: u64 },
 }
 
+/// Why a send asks a new connection, which for a tunnel through an HTTP proxy decides the zone's controller
+/// (HttpProxyConnectJob holds one per job).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectCause {
+    /// A connect job's first connection: the send's first, or SSLConnectJob's after ResetStateForRestart, whose
+    /// new HttpProxyConnectJob makes a new controller.
+    Job,
+    /// DoRestartWithAuthComplete's reconnect within the job, the kept connection unable to carry the next round
+    /// (ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH): the controller is kept as it is.
+    AuthReconnect,
+    /// DoRestartWithAuthComplete's one retry after the connection closed under the credentials: the controller
+    /// runs OnConnectionClosed first.
+    AuthReconnectAfterClose,
+}
+
 /// Why the zone made no connection for a send: the net error its connect reported, as Chrome's
 /// TransportConnectJob would (MapConnectError, or ERR_NAME_NOT_RESOLVED for a name that did not resolve), and the
 /// zone's account of it for the send's record.
@@ -176,9 +191,10 @@ pub enum FromProcess {
         id: u64,
         error: SendError,
     },
-    /// Send `id` needs a new connection: the zone connects one to the peer it decided for that send.
+    /// Send `id` needs a new connection, for `cause`: the zone connects one to the peer it decided for that send.
     Connect {
         id: u64,
+        cause: ConnectCause,
     },
     /// Every byte of send `id`'s request, its head and its body, has been handed to the connection's transport,
     /// so nothing of it remains for the process to send but what the transport holds. At most once per send,
@@ -793,9 +809,14 @@ impl FromProcess {
                 w.bytes(why.as_bytes());
                 w.frame()
             }
-            FromProcess::Connect { id } => {
+            FromProcess::Connect { id, cause } => {
                 let mut w = Writer::new(CONNECT);
                 w.u64(*id);
+                w.u8(match cause {
+                    ConnectCause::Job => 0,
+                    ConnectCause::AuthReconnect => 1,
+                    ConnectCause::AuthReconnectAfterClose => 2,
+                });
                 w.frame()
             }
             FromProcess::Written { id } => {
@@ -870,7 +891,15 @@ impl FromProcess {
                 };
                 FromProcess::Error { id, error }
             }
-            CONNECT => FromProcess::Connect { id: r.u64()? },
+            CONNECT => FromProcess::Connect {
+                id: r.u64()?,
+                cause: match r.u8()? {
+                    0 => ConnectCause::Job,
+                    1 => ConnectCause::AuthReconnect,
+                    2 => ConnectCause::AuthReconnectAfterClose,
+                    k => return Err(Malformed(format!("connect cause {k}"))),
+                },
+            },
             WRITTEN => FromProcess::Written { id: r.u64()? },
             SESSIONS => {
                 let connection = r.u64()?;
@@ -1070,7 +1099,18 @@ mod tests {
                 id: 9,
                 error: SendError::Network("reset".into()),
             },
-            FromProcess::Connect { id: 8 },
+            FromProcess::Connect {
+                id: 8,
+                cause: ConnectCause::Job,
+            },
+            FromProcess::Connect {
+                id: 8,
+                cause: ConnectCause::AuthReconnect,
+            },
+            FromProcess::Connect {
+                id: 8,
+                cause: ConnectCause::AuthReconnectAfterClose,
+            },
             FromProcess::Written { id: 8 },
             FromProcess::Sessions {
                 connection: 4,

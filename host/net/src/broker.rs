@@ -21,7 +21,7 @@ use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT
 use apiclient_sandbox::pump::Waker;
 
 use crate::net_errors_posix::map_connect_error;
-use crate::protocol::NoConnection;
+use crate::protocol::{ConnectCause, NoConnection};
 
 /// TransportConnectJob's timeout for the whole connection (kTransportConnectJobTimeoutInSeconds).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);
@@ -102,9 +102,10 @@ pub(crate) struct Made {
     pub resolved: Vec<SocketAddr>,
 }
 
-/// One connection being made for a send.
+/// One connection being made for a send, for the cause its Connect stated.
 pub(crate) struct Connecting {
     pub send: u64,
+    pub cause: ConnectCause,
     pub peer: Peer,
     rx: mpsc::Receiver<Result<Made, NoConnection>>,
 }
@@ -115,6 +116,7 @@ impl Connecting {
         resolver: &Resolver,
         partition: &str,
         send: u64,
+        cause: ConnectCause,
         peer: Peer,
         waker: Waker,
     ) -> Connecting {
@@ -128,7 +130,12 @@ impl Connecting {
             let _ = tx.send(made);
             waker.wake();
         });
-        Connecting { send, peer, rx }
+        Connecting {
+            send,
+            cause,
+            peer,
+            rx,
+        }
     }
 
     /// The outcome, once made; None while the thread is still connecting.

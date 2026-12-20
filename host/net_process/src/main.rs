@@ -398,9 +398,9 @@ impl message_pump_epoll::Delegate for Serve<'_> {
         }
         while self.pool.run() {}
         if !self.broker.is_asked()
-            && let Some(send) = self.pool.next_connect()
+            && let Some((send, cause)) = self.pool.next_connect()
         {
-            self.broker.ask(send);
+            self.broker.ask(send, cause);
         }
         answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
         // The TLS connections' sessions and ends, which the zone keeps or drops.
