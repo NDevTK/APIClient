@@ -454,6 +454,62 @@ static const char *const BASELINE_SOURCE_KEYWORDS[] = { "first", "last" };
    own `Initial:` line, which is the one case whole_initial exists for. */
 static const char *const VERTICAL_ALIGN_INITIAL[] = { "auto", "baseline", "0px" };
 
+/* css-ui-4 §3.1 "Outlines Shorthand: the outline property"'s longhands in Chrome 155's order, which its
+   serialization writes (`red solid 1px`, where the spec's canonical order is the grammar's), each with its
+   registry row and its initial value. */
+static const char *const LH_OUTLINE[] = { "outline-color", "outline-style", "outline-width" };
+static const uintptr_t OUTLINE_ROW[] = {
+    LXB_CSS_PROPERTY_OUTLINE_COLOR, LXB_CSS_PROPERTY_OUTLINE_STYLE, LXB_CSS_PROPERTY_OUTLINE_WIDTH,
+};
+static const char *const OUTLINE_INITIAL[] = { "currentcolor", "none", "medium" };
+
+/* §3.1's `<'outline-width'> || <'outline-style'> || <'outline-color'>` read as Chrome 155 reads it
+   (css_parsing_utils::ConsumeShorthandGreedilyViaLonghands): each component goes to the first longhand in
+   LH_OUTLINE's order not yet set whose own registry grammar admits it, and a component none admits, or a
+   CSS-wide keyword among components, makes the declaration invalid (NULL). An omitted longhand takes its
+   initial value. The answer is longhand `term`'s registry serialization, numbers in `form`. OWNED. */
+static char *outline_component(const char *value, unsigned term, lxb_css_number_form_t form)
+{
+    const char *w[3];
+    size_t wl[3];
+    char *got[3] = { NULL, NULL, NULL };
+    CssValueParse vp;
+    unsigned t;
+    int n, i;
+    bool ok = true;
+
+    DCHECK(term < CSS_SH_N(LH_OUTLINE), "the outline expansion was asked for a longhand outside its three");
+    n = css_shorthand_components(value, w, wl, 3);
+    if (n < 1) return NULL;
+    css_value_parse_begin(&vp);
+    for (i = 0; i < n && ok; i++) {
+        char *comp = css_sh_dupn(w[i], wl[i]);
+
+        ok = false;
+        for (t = 0; t < CSS_SH_N(LH_OUTLINE) && !ok && !css_wide_keyword(comp); t++) {
+            const lxb_css_rule_declaration_t *d;
+
+            if (got[t] != NULL) continue;
+            d = css_value_parse(&vp, OUTLINE_ROW[t], w[i], wl[i]);
+            if (d == NULL) continue;
+            got[t] = css_value_parse_serialize(&vp, d->u.user, OUTLINE_ROW[t], form);
+            CHECK(got[t] != NULL, "cssom: OOM serializing an outline longhand");
+            ok = true;
+        }
+        free(comp);
+    }
+    css_value_parse_end(&vp);
+    for (t = 0; t < CSS_SH_N(LH_OUTLINE); t++) {
+        if (t == term) continue;
+        free(got[t]);
+    }
+    if (!ok) {
+        free(got[term]);
+        return NULL;
+    }
+    return got[term] != NULL ? got[term] : css_sh_strdup(OUTLINE_INITIAL[term]);
+}
+
 static const char *const LH_VERTICAL_ALIGN[] = { "baseline-source", "alignment-baseline", "baseline-shift" };
 
 /* WHICH OF §4.2's THREE TERMS the component value `w` is — 0 the source, 1 the alignment baseline, 2 the
@@ -826,7 +882,7 @@ static bool flex_triple(const char *value, CssShSpan out[3])
  * lexbor shorthand row, assigns a position keyword to the type term once position is taken. Its absence shows as
  * `list-style: inside outside` dropped where Chrome sets both longhands. */
 /* §3.6's `Value:` line order — POSITION, IMAGE, TYPE — which is the order the serialization reads positionally
-   and the expansion writes, with each longhand's own `Initial:` line beside it: §3.5 "Positioning Markers: The
+   and the expansion writes, with each longhand's own `Initial:` line beside it: css-lists-3 §3.5 "Positioning Markers: The
    list-style-position property"' `outside`, §3.3 "Image Markers: the list-style-image property"' `none` and
    §3.4 "Text-based Markers: the list-style-type property"' `disc`. */
 static const char *const LH_LIST_STYLE[] = { "list-style-position", "list-style-image", "list-style-type" };
@@ -1046,6 +1102,16 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
         return vertical_align_component(value, term);
     }
 
+    /* ---- css-ui-4 §3.1's `outline` ------------------------------------------------------------------------- */
+    if (strcmp(shorthand, "outline") == 0) {
+        unsigned t;
+
+        for (t = 0; t < CSS_SH_N(LH_OUTLINE) && strcmp(longhand, LH_OUTLINE[t]) != 0; t++) {}
+        if (t == CSS_SH_N(LH_OUTLINE)) return NULL;   /* `outline` does not set that longhand */
+        /* css-cascade-5 §3 "Shorthand Properties": a CSS-wide keyword sets every sub-property to itself. */
+        if (css_wide_keyword(value)) return css_sh_strdup(value);
+        return outline_component(value, t, form);
+    }
     /* ---- css-backgrounds-3 §3.2, §3.3 and §3.4's BORDER SHORTHANDS ---------------------------------------- */
     /* §3.4's reset of `border-image`, ahead of the side/part split because these five longhands carry the side
        nowhere in their names. A CSS-wide keyword is the whole value and is handed on the same way the triple's
@@ -1537,6 +1603,14 @@ static const CssShorthandRow SHORTHANDS[] = {
        for all of them at once. */
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
+    /* css-ui-4 §3.1. Named residual: Chrome 155 writes a component the declaration gave explicitly even at its
+       initial value (`outline: medium` reads `medium`, `outline: none 0 currentcolor` reads `currentcolor none
+       0px`) and drops an explicit `initial` longhand beside the others (`solid 1px`), and the stored longhand
+       text does not say which values were explicit, so the `||` rule omits every initial term and an
+       all-initial outline reads `none`. The next diff keeps the parsed declaration, with Chrome's
+       implicit-initial mark, in place of its re-parsed text. Absence shows as such an outline serializing
+       otherwise than Chrome's. */
+    { "outline",       LH_OUTLINE,        3, CSS_SH_ALL_OF,    "red solid 1px", OUTLINE_INITIAL, "none" },
     /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
        specified serialization writes them. */
     { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
@@ -2584,11 +2658,9 @@ bool css_shorthand_complete_for(const char *longhand)
            .backgroundColor` is a USED value and every used-value consumer asserts this predicate first — which
            means a `background: red` two lines above the read was not merely unexpanded, it was UNREACHABLE,
            and the answer would have been `transparent` with a real colour to show for it;
-         outline-color and caret-color are NOT here, and each names one missing shorthand: `outline-color`
-           needs css-ui-4 §3.1 "Outlines Shorthand: the outline property" and `caret-color` needs its §5.2.4
-           "Insertion caret shorthand: caret". Neither is in the table above, and neither longhand is in
-           lexbor's property registry either, so a row alone would not finish them — the cascade has no value
-           to read for a property nothing types, which is the one way this pair differs from §2.10's eight;
+         caret-color is NOT here: it needs css-ui-4 §5.2.4 "Insertion caret shorthand: caret", which is not in
+           the table above, and the longhand is not in lexbor's property registry either, so a row alone would
+           not finish it — the cascade has no value to read for a property nothing types;
          the twelve border side longhands — THREE shorthands set each and all three are in the table above:
            `border-width` (or `border-style`, or `border-color`), `border-<side>` and `border`, which is
            css-backgrounds-3 §3.3, §3.2, §3.1 and §3.4. `border-image` sets no width, style or color longhand
@@ -2731,7 +2803,7 @@ bool css_shorthand_complete_for(const char *longhand)
        IT IS NOW IN THE TABLE ABOVE. That row is the whole of what these entries were waiting on. §3.6 states
        the relation in its own words ("The list-style property is a shorthand notation for setting the three
        properties list-style-type, list-style-image, and list-style-position at the same place in the style
-       sheet"), while §3.5 "Positioning Markers: The list-style-position property", §3.3 "Image Markers: the
+       sheet"), while css-lists-3 §3.5 "Positioning Markers: The list-style-position property", §3.3 "Image Markers: the
        list-style-image property" and §3.4 "Text-based Markers: the list-style-type property" each declare one
        of them as a standalone longhand with its own `Value:`, `Initial:` and `Computed value:` lines. No module
        states a second container over them: css-lists-3 §3.7 "The marker-side property"' `marker-side` and §4's
@@ -2813,6 +2885,10 @@ bool css_shorthand_complete_for(const char *longhand)
         "clip-path",
         /* css-ui-4 §5.1.1, declared standalone. */
         "cursor",
+        /* css-ui-4 §3.1's `outline`, in the table above, is the only shorthand over its three; §3.5's
+           outline-offset is declared standalone (§3.1: "The shorthand purposefully omits the outline-offset
+           property"). */
+        "outline-color", "outline-style", "outline-width", "outline-offset",
         /* css-backgrounds-3 §6.1 and css-text-decor-4 §4, each declared standalone. */
         "box-shadow", "text-shadow",
         /* `pointer-events` — NO shorthand in CSS sets it. css-ui-4 §6.2 "Exclusion from Hit-testing: the

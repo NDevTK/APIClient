@@ -1463,19 +1463,12 @@ static CssLength css_border_width_inherited(lxb_dom_element_t *el, int side, Css
     return inherited;
 }
 
-static bool computed_border_width(lxb_dom_element_t *el, const char *name, int side, char *spec, CssLength *out)
+/* css-backgrounds-3 §3.3's `<line-width>` computed: "absolute length, snapped as a border width", which
+   css-ui-4 §3.2 states for `outline-width` too. CONSUMES `spec`. */
+static bool computed_line_width(lxb_dom_element_t *el, const char *name, char *spec, CssLength *out)
 {
     CssLength len;
 
-    /* §8.5.1's second clause is a NUMBER and not a snapped one: "0 if the border style is none or hidden" —
-       zero is an integer number of device pixels at every ratio, so it is the same 0 on every display and it
-       derives from no environment fact. That is the initial state of almost every element, which is why the
-       device pixel ratio does not reach most of the tree. */
-    if (css_border_width_off(el, side)) {
-        free(spec);
-        *out = css_cv_px(css_px(0.0));
-        return true;
-    }
     if (!computed_length(el, name, spec, &len)) return false;
     /* css-backgrounds-3 §3.3: "The thin, medium, and thick keywords are equivalent to 1px, 3px, and 5px,
        respectively." CSS 2.1 §8.5.1 left the three UA-dependent; the level-3 sentence pins them. */
@@ -1500,6 +1493,36 @@ static bool computed_border_width(lxb_dom_element_t *el, const char *name, int s
            "a NEGATIVE `border-*-width` reached the computed value past computed_length's range clamp — "
            "css-backgrounds-3 §3.3's `<line-width>` is `<length [0,∞]>`, and the row's range is what clamps a "
            "math function's result, so the row and the grammar have come apart");
+    len.px = css_length_snap_line_width(css_cv_realm(el), len.px);
+    *out = len;
+    return true;
+}
+
+static bool computed_border_width(lxb_dom_element_t *el, const char *name, int side, char *spec, CssLength *out)
+{
+    /* §8.5.1's second clause is a NUMBER and not a snapped one: "0 if the border style is none or hidden" —
+       zero is an integer number of device pixels at every ratio, so it is the same 0 on every display and it
+       derives from no environment fact. That is the initial state of almost every element, which is why the
+       device pixel ratio does not reach most of the tree. */
+    if (css_border_width_off(el, side)) {
+        free(spec);
+        *out = css_cv_px(css_px(0.0));
+        return true;
+    }
+    return computed_line_width(el, name, spec, out);
+}
+
+/* css-ui-4 §3.5's outline-offset. Its `Computed value:` line is "absolute length or inset keyword"; Chrome 155
+   snaps the length as a border width (2.5px reads 2px, 0.3px 1px, -0.7px -1px), and the engine follows Chrome.
+   CONSUMES `spec`. */
+static bool computed_outline_offset(lxb_dom_element_t *el, char *spec, CssLength *out)
+{
+    CssLength len;
+
+    if (!computed_length(el, "outline-offset", spec, &len)) return false;
+    DCHECKF(len.kind == CSS_LENGTH_ABSOLUTE, "`outline-offset` computed to length kind %u; lexbor's row admits a "
+            "<length> and nothing else", (unsigned)len.kind);
+    if (len.kind != CSS_LENGTH_ABSOLUTE) return false;
     len.px = css_length_snap_line_width(css_cv_realm(el), len.px);
     *out = len;
     return true;
@@ -1891,6 +1914,10 @@ static bool cv_length_of(lxb_dom_element_t *el, CssPropertyId id, char *spec, Cs
     int side = cv_border_width_side(id);
 
     if (side >= 0) return computed_border_width(el, name, side, spec, out);
+    /* css-ui-4 §3.2: outline-width's style does not zero it, unlike §8.5.1's border widths (Chrome 155 computes
+       `outline-width: 3px` under `outline-style: none` to 3px). */
+    if (id == CSS_PROPERTY_OUTLINE_WIDTH) return computed_line_width(el, name, spec, out);
+    if (id == CSS_PROPERTY_OUTLINE_OFFSET) return computed_outline_offset(el, spec, out);
     if (id == CSS_PROPERTY_FONT_SIZE) return computed_font_size(el, spec, out);
     return computed_length(el, name, spec, out);
 }
@@ -4395,6 +4422,16 @@ static bool cv_color_of(lxb_dom_element_t *el, CssPropertyId id, const char *spe
     CssColor current, *cur = NULL;
 
     out->currentcolor = false;
+    /* Chrome 155's focus ring colour, which its outline-color grammar alone admits: rgb(16, 16, 16) under a
+       light used color scheme and rgb(238, 238, 238) under a dark one (measured). */
+    if (css_cv_kw_is(spec, "-webkit-focus-ring-color")) {
+        double v = (css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK ? 238.0 : 16.0) / 255.0;
+
+        DCHECKF(id == CSS_PROPERTY_OUTLINE_COLOR, "`%s` holds -webkit-focus-ring-color, which only outline-color's "
+                "grammar admits", css_property_name(id));
+        out->color = css_color_make(CSS_COLOR_SPACE_SRGB, v, v, v, 1.0, 0u, true);
+        return true;
+    }
     if (css_cv_kw_is(spec, "currentcolor")) {
         if (id == CSS_PROPERTY_COLOR) {
             out->color = cv_color_inherited(el);
@@ -4491,9 +4528,8 @@ static bool cv_used_color_derive(lxb_dom_element_t *el, const char *name, CssCol
     if (id == CSS_PROPERTY_INVALID || css_property_shape(id) != CSS_COMPUTED_SHAPE_COLOR) {
         DFAILF("`%s`: CSSOM §9 asks a used colour this engine has no computed colour for. The logical border "
                "colours (`border-block-start-color` and the rest) map to a physical side through css-logical "
-               "§2's writing-mode mapping, which is to be built; `outline-color` and `caret-color` need css-ui-4 "
-               "§3.1's `outline` and §5.2.4's `caret` shorthands and registry rows, and `outline-color: invert` "
-               "§9's computed-value escape. Give the property a COLOR row once its value is cascaded", name);
+               "§2's writing-mode mapping, which is to be built; `caret-color` needs css-ui-4 §5.2.4's `caret` "
+               "shorthand and a registry row. Give the property a COLOR row once its value is cascaded", name);
         return false;
     }
     c = css_computed_color(el, name);
@@ -4571,6 +4607,35 @@ static bool resolved_display_generates_a_box_ask(lxb_dom_element_t *el)
    value with nothing to say the longhands that DID set it were never looked at. */
 static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name);
 
+/* css-ui-4 §3.1's `outline` as Chrome 155 resolves it: the used colour, the style and the width, space-separated,
+   initial or not (`rgb(1, 2, 3) none 3px`). The width is snapped to device pixels, so the string is minted over
+   its length and carries that fact. */
+static JSValue css_resolved_outline(JSContext *ctx, lxb_dom_element_t *el)
+{
+    CssColor color;
+    char ctext[CSS_COLOR_FUNCTION_MAX], op[CSS_COLOR_FUNCTION_MAX + 64], *wtext, *text;
+    CssLength w = css_computed_length(el, "outline-width");
+    const char *style = css_keyword_name(css_computed_keyword(el, "outline-style"));
+    size_t len;
+    JSValue v;
+
+    DCHECKF(w.kind == CSS_LENGTH_ABSOLUTE, "`outline-width` computed to length kind %u", (unsigned)w.kind);
+    if (!css_used_color_in_space(el, "outline-color", &color) || w.kind != CSS_LENGTH_ABSOLUTE)
+        return JS_NewStringLen(ctx, "", 0);
+    css_color_serialize_computed(&color, ctext);
+    wtext = css_length_serialize_px(w.px.px);
+    len = strlen(ctext) + strlen(style) + strlen(wtext) + 3;
+    text = malloc(len);
+    CHECK(text != NULL, "cssom: OOM serializing the resolved `outline`");
+    snprintf(text, len, "%s %s %s", ctext, style, wtext);
+    free(wtext);
+    v = JS_NewString(ctx, text);
+    free(text);
+    /* The string reads the colour and the style too, so both are operands of the crossing, by value. */
+    snprintf(op, sizeof op, "serialize %s %s <number>px", ctext, style);
+    return viewport_env_derived(w.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
+}
+
 static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, const char *name,
                                       const char *const *lh, unsigned n)
 {
@@ -4583,6 +4648,7 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
 
     CHECK(n <= CSS_SHORTHAND_MAX_LONGHANDS,
           "cssom: a shorthand's longhand list outgrew the array §9's resolved value sized from it");
+    if (strcmp(name, "outline") == 0) return css_resolved_outline(ctx, el);
     for (i = 0; i < n && all; i++) {
         DCHECK(!css_shorthand_is_shorthand(lh[i]),
                "a shorthand's longhand list names another shorthand; §6.6.1's step maps a shorthand to longhands");

@@ -209,6 +209,14 @@ styles = {
     "border-bottom-color": {"values": [], "initial": "&(lxb_css_property_border_bottom_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
     "border-left-color": {"values": [], "initial": "&(lxb_css_property_border_left_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
 
+    # css-ui-4 §3.2 "Outline Thickness: the outline-width property", §3.4 "Outline Colors: the outline-color
+    # property" and §3.5 "Offsetting the Outline: the outline-offset property", as Chrome 155 parses them:
+    # outline-color is `<color> | -webkit-focus-ring-color` with `auto` refused and initial `currentcolor`, and
+    # outline-offset is `<length>` with `inset` refused. outline-style is a keyword row below.
+    "outline-color": {"values": ["-webkit-focus-ring-color"], "initial": "&(lxb_css_property_outline_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
+    "outline-width": {"values": ["thin", "medium", "thick", "_length", "_math"], "initial": "&(lxb_css_property_outline_width_t) {.type = LXB_CSS_VALUE_MEDIUM}"},
+    "outline-offset": {"values": ["_length", "_math"], "initial": "&(lxb_css_property_outline_offset_t) {.type = LXB_CSS_VALUE__LENGTH, .length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}"},
+
     "background-color": {"values": [], "initial": "&(lxb_css_property_background_color_t) {.type = LXB_CSS_COLOR_TRANSPARENT}"},
     # css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `<bg-position>#`, each item
     # css-values-4 §8.3 "2D Positioning: the <position> type" or §2.6's three-value form. `Initial: 0% 0%`.
@@ -285,6 +293,9 @@ styles = {
     "border-right-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
     "border-bottom-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
     "border-left-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    # css-ui-4 §3.3 "Outline Patterns: the outline-style property": `auto | <outline-line-style>`, which is
+    # <line-style> without `hidden`.
+    "outline-style": {"values": ["auto", "none", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
     # css-tables-3 §3.5.3, §3.5.1 and §3.5.2.
     "caption-side": {"values": ["top", "bottom"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_TOP}"},
     "table-layout": {"values": ["auto", "fixed"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},

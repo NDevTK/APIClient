@@ -149,6 +149,9 @@ struct lxb_css_rule_declaration {
         lxb_css_property_border_right_color_t    *border_right_color;
         lxb_css_property_border_bottom_color_t   *border_bottom_color;
         lxb_css_property_border_left_color_t     *border_left_color;
+        lxb_css_property_outline_color_t         *outline_color;
+        lxb_css_property_outline_width_t         *outline_width;
+        lxb_css_property_outline_offset_t        *outline_offset;
         lxb_css_property_border_top_left_radius_t         *border_top_left_radius;
         lxb_css_property_border_top_right_radius_t        *border_top_right_radius;
         lxb_css_property_border_bottom_right_radius_t     *border_bottom_right_radius;

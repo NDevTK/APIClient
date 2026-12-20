@@ -122,6 +122,13 @@ typedef lxb_css_value_color_t lxb_css_property_border_right_color_t;
 typedef lxb_css_value_color_t lxb_css_property_border_bottom_color_t;
 typedef lxb_css_value_color_t lxb_css_property_border_left_color_t;
 
+/* css-ui-4 §3's outline longhands. outline-color's `type` may also be LXB_CSS_VALUE__WEBKIT_FOCUS_RING_COLOR;
+   outline-width's is thin, medium, thick, a length or a math function; outline-offset's a length or a math
+   function. */
+typedef lxb_css_value_color_t lxb_css_property_outline_color_t;
+typedef lxb_css_value_length_type_t lxb_css_property_outline_width_t;
+typedef lxb_css_value_length_type_t lxb_css_property_outline_offset_t;
+
 /* css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties": a corner's horizontal and vertical
    radius. A CSS-wide keyword is held in `h.type` and `v` copies it. */
 typedef struct {
@@ -983,6 +990,41 @@ lxb_css_property_border_left_color_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_border_left_color_serialize(const void *style,
                                              lexbor_serialize_cb_f cb, void *ctx);
+
+/* Outline-color, outline-width, outline-offset. */
+
+LXB_API void *
+lxb_css_property_outline_color_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_outline_color_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_outline_color_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_outline_width_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_outline_width_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_outline_width_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_outline_offset_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_outline_offset_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_outline_offset_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx);
 
 /* Border-top-left-radius. */
 

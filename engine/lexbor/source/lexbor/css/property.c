@@ -1510,6 +1510,73 @@ lxb_css_property_border_left_color_serialize(const void *style,
     return lxb_css_value_color_serialize(style, cb, ctx);
 }
 
+/* Outline-color. */
+
+LXB_API void *
+lxb_css_property_outline_color_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_outline_color_t));
+}
+
+LXB_API void *
+lxb_css_property_outline_color_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy)
+{
+    lxb_css_value_color_destroy(memory->mraw, style);
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_outline_color_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_color_serialize(style, cb, ctx);
+}
+
+/* Outline-width. */
+
+LXB_API void *
+lxb_css_property_outline_width_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_outline_width_t));
+}
+
+LXB_API void *
+lxb_css_property_outline_width_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_outline_width_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_type_sr(style, cb, ctx);
+}
+
+/* Outline-offset. */
+
+LXB_API void *
+lxb_css_property_outline_offset_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_outline_offset_t));
+}
+
+LXB_API void *
+lxb_css_property_outline_offset_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_outline_offset_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_type_sr(style, cb, ctx);
+}
+
 /* Border-radius: css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties". */
 
 

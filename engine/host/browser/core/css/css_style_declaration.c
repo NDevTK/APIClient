@@ -854,16 +854,17 @@ static bool cssd_has_math_function(const char *value)
 /* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
    "Line Colors: the border-color properties", css-text-decor-4 §2.3 "Text Decoration Color: the
-   text-decoration-color property", and SVG 2 §14.2.4.2 "Properties"' stop-color.
+   text-decoration-color property", SVG 2 §14.2.4.2 "Properties"' stop-color, and css-ui-4 §3.4 "Outline
+   Colors: the outline-color property".
    Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
-   outline-color, caret-color) is not covered. The next diff generates a value-type column into lexbor's
+   caret-color) is not covered. The next diff generates a value-type column into lexbor's
    property registry from engine/lexbor/utils/lexbor/css/names.py and reads it here. Its absence shows as
    css_used_color's DCHECK firing when a painter reads such a property. */
 bool css_property_value_is_color(const char *name)
 {
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
-        "border-left-color", "text-decoration-color", "stop-color",
+        "border-left-color", "text-decoration-color", "stop-color", "outline-color",
     };
     size_t i;
 
@@ -4976,6 +4977,17 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
 
         free(out);
         out = v;
+    } else if (out && !cssd_shorthand_pending(name, out)) {
+        /* A shorthand reaches here the same way, and its grammar is its expansion's: the value parses only if
+           the expansion sets its first longhand (`CSS.supports("outline", "hidden")` is false). */
+        const char *const *lh = css_shorthand_longhands(name, &n);
+        char *v = lh != NULL ? css_shorthand_component(name, out, lh[0], LXB_CSS_NUMBER_FORM_CSSOM) : NULL;
+
+        if (lh != NULL && v == NULL) {
+            free(out);
+            out = NULL;
+        }
+        free(v);
     }
     return out;
 }

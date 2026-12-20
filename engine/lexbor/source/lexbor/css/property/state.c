@@ -2820,6 +2820,101 @@ lxb_css_property_state_border_left_color(lxb_css_parser_t *parser,
     return lxb_css_property_state_color(parser, token, ctx);
 }
 
+/* css-ui-4 §3.4's outline-color as Chrome 155 parses it: a <color>, or its -webkit-focus-ring-color keyword,
+   which Chrome admits in this property and not in `color`. */
+bool
+lxb_css_property_state_outline_color(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length)
+           == LXB_CSS_OUTLINE_COLOR__WEBKIT_FOCUS_RING_COLOR)
+    {
+        declar->u.outline_color->type = LXB_CSS_OUTLINE_COLOR__WEBKIT_FOCUS_RING_COLOR;
+
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state_color(parser, token, ctx);
+}
+
+/* css-ui-4 §3.2's outline-width (`<line-width>`, css-backgrounds-3 §3.3: "Negative values are invalid") when
+   `line_width`, else §3.5's outline-offset as Chrome 155 parses it (`<length>`). A math function's result is
+   clamped to the range at computed-value time. */
+static bool
+lxb_css_property_state_outline_length(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                      lxb_css_value_length_type_t *lt, bool line_width)
+{
+    bool res;
+    lxb_css_value_type_t type;
+
+    if (lxb_css_property_state_value_math(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH,
+                                          &lt->type, &lt->math, &res)) {
+        return res;
+    }
+
+    if (lxb_css_property_state_length(parser, token, &lt->length)) {
+        if (line_width && lt->length.num < 0) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        lt->type = LXB_CSS_VALUE__LENGTH;
+        return lxb_css_parser_success(parser);
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length);
+    switch (type) {
+        case LXB_CSS_VALUE_INITIAL:
+        case LXB_CSS_VALUE_INHERIT:
+        case LXB_CSS_VALUE_UNSET:
+        case LXB_CSS_VALUE_REVERT:
+            break;
+
+        case LXB_CSS_VALUE_THIN:
+        case LXB_CSS_VALUE_MEDIUM:
+        case LXB_CSS_VALUE_THICK:
+            if (line_width) {
+                break;
+            }
+            /* fall through */
+
+        default:
+            return lxb_css_parser_failed(parser);
+    }
+
+    lt->type = type;
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}
+
+bool
+lxb_css_property_state_outline_width(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_outline_length(parser, token, declar->u.outline_width, true);
+}
+
+bool
+lxb_css_property_state_outline_offset(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_outline_length(parser, token, declar->u.outline_offset, false);
+}
+
 bool
 lxb_css_property_state_background_color(lxb_css_parser_t *parser,
                                         const lxb_css_syntax_token_t *token, void *ctx)
