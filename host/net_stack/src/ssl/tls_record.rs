@@ -31,24 +31,42 @@ pub const SSL3_MT_CCS: u8 = 1;
 pub const SSL3_AL_WARNING: u8 = 1;
 pub const SSL3_AL_FATAL: u8 = 2;
 
-/// RFC 8446 §6 AlertDescription values this client sends or reads by name (BoringSSL's SSL_AD_*).
+/// RFC 8446 §6 AlertDescription values, by BoringSSL's SSL_AD_* names (include/openssl/ssl.h).
 pub const SSL_AD_CLOSE_NOTIFY: u8 = 0;
 pub const SSL_AD_UNEXPECTED_MESSAGE: u8 = 10;
 pub const SSL_AD_BAD_RECORD_MAC: u8 = 20;
-pub const SSL_AD_CERTIFICATE_UNKNOWN: u8 = 46;
-pub const SSL_AD_HANDSHAKE_FAILURE: u8 = 40;
+pub const SSL_AD_DECRYPTION_FAILED: u8 = 21;
 pub const SSL_AD_RECORD_OVERFLOW: u8 = 22;
+pub const SSL_AD_DECOMPRESSION_FAILURE: u8 = 30;
+pub const SSL_AD_HANDSHAKE_FAILURE: u8 = 40;
+pub const SSL_AD_NO_CERTIFICATE: u8 = 41;
+pub const SSL_AD_BAD_CERTIFICATE: u8 = 42;
+pub const SSL_AD_UNSUPPORTED_CERTIFICATE: u8 = 43;
+pub const SSL_AD_CERTIFICATE_REVOKED: u8 = 44;
+pub const SSL_AD_CERTIFICATE_EXPIRED: u8 = 45;
+pub const SSL_AD_CERTIFICATE_UNKNOWN: u8 = 46;
 pub const SSL_AD_ILLEGAL_PARAMETER: u8 = 47;
+pub const SSL_AD_UNKNOWN_CA: u8 = 48;
+pub const SSL_AD_ACCESS_DENIED: u8 = 49;
 pub const SSL_AD_DECODE_ERROR: u8 = 50;
 pub const SSL_AD_DECRYPT_ERROR: u8 = 51;
+pub const SSL_AD_EXPORT_RESTRICTION: u8 = 60;
 pub const SSL_AD_PROTOCOL_VERSION: u8 = 70;
+pub const SSL_AD_INSUFFICIENT_SECURITY: u8 = 71;
 pub const SSL_AD_INTERNAL_ERROR: u8 = 80;
+pub const SSL_AD_INAPPROPRIATE_FALLBACK: u8 = 86;
 pub const SSL_AD_USER_CANCELLED: u8 = 90;
 pub const SSL_AD_NO_RENEGOTIATION: u8 = 100;
 pub const SSL_AD_MISSING_EXTENSION: u8 = 109;
 pub const SSL_AD_UNSUPPORTED_EXTENSION: u8 = 110;
+pub const SSL_AD_CERTIFICATE_UNOBTAINABLE: u8 = 111;
+pub const SSL_AD_UNRECOGNIZED_NAME: u8 = 112;
+pub const SSL_AD_BAD_CERTIFICATE_STATUS_RESPONSE: u8 = 113;
+pub const SSL_AD_BAD_CERTIFICATE_HASH_VALUE: u8 = 114;
 pub const SSL_AD_UNKNOWN_PSK_IDENTITY: u8 = 115;
 pub const SSL_AD_CERTIFICATE_REQUIRED: u8 = 116;
+pub const SSL_AD_NO_APPLICATION_PROTOCOL: u8 = 120;
+pub const SSL_AD_ECH_REQUIRED: u8 = 121;
 
 /// The consecutive empty records (kMaxEmptyRecords) and warning alerts (kMaxWarningAlerts) a peer may send
 /// before the connection ends, so a peer cannot keep the reader looping without making progress.
