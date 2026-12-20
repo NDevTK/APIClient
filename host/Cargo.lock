@@ -146,6 +146,7 @@ dependencies = [
  "apiclient-check",
  "apiclient-net-stack",
  "apiclient-sandbox",
+ "libc",
 ]
 
 [[package]]

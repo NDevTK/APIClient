@@ -54,7 +54,7 @@ use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
-use apiclient_net::protocol::{FromProcess, Handed, Tls};
+use apiclient_net::protocol::{FromProcess, Handed, NoConnection, Tls};
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
@@ -480,8 +480,10 @@ impl Pool {
     }
 
     /// The zone's answer to the Connect for `send`: the connected socket with what its TLS carries and a tunnel's
-    /// first `Proxy-Authorization`, or why there is none.
-    pub fn on_connected(&self, send: u64, socket: Result<Handed<TcpStream>, String>) {
+    /// first `Proxy-Authorization`, or why there is none: its connect's net error, which a proxy's connect job
+    /// reports as ERR_PROXY_CONNECTION_FAILED (HttpProxyConnectJob's and SOCKSConnectJob's
+    /// DoTransportConnectComplete for the chain's first proxy).
+    pub fn on_connected(&self, send: u64, socket: Result<Handed<TcpStream>, NoConnection>) {
         let request = self
             .asked
             .borrow_mut()
@@ -552,7 +554,7 @@ impl Pool {
                 tls: Tls::Cleartext,
                 ..
             }) => (Ok(stream), None),
-            Err(why) => (Err(why), None),
+            Err(no) => (Err(no), None),
         };
         if socket.is_ok() {
             assert_eq!(
@@ -563,14 +565,24 @@ impl Pool {
         }
         let transport = match socket {
             Ok(stream) => Transport::new(stream, &self.pump, on_ready),
-            Err(why) => {
-                self.refusals.borrow_mut().insert(send, why);
-                Err(ERR_CONNECTION_FAILED)
+            Err(no) => {
+                assert!(
+                    no.error < 0 && no.error != ERR_IO_PENDING,
+                    "the zone answered send {send}'s connection with {}, which is no error",
+                    no.error
+                );
+                self.refusals.borrow_mut().insert(send, no.why);
+                Err(no.error)
             }
         };
         let transport = match transport {
             Ok(t) => t,
             Err(error) => {
+                let error = if proxy.is_direct() {
+                    error
+                } else {
+                    ERR_PROXY_CONNECTION_FAILED
+                };
                 self.connect_job_failed(request, error);
                 return;
             }
@@ -1674,7 +1686,8 @@ mod tests {
         );
     }
 
-    /// The zone's refusal of a connection fails the request, http or https; neither has a TLS record.
+    /// The zone's refusal of a connection fails the request with its connect's error, http or https; neither has
+    /// a TLS record.
     #[test]
     fn refused_connection_fails_the_send() {
         for scheme in ["http", "https"] {
@@ -1682,8 +1695,16 @@ mod tests {
             pool.request_socket(request_for(scheme, 1));
             assert!(!pool.run(), "nothing is handed over before a connection");
             assert_eq!(pool.next_connect(), Some(1));
-            pool.on_connected(1, Err("refused".into()));
-            assert_eq!(take_failure(&pool), Some(ERR_CONNECTION_FAILED), "{scheme}");
+            let refused = NoConnection {
+                error: ERR_CONNECTION_REFUSED,
+                why: "refused".into(),
+            };
+            pool.on_connected(1, Err(refused));
+            assert_eq!(
+                take_failure(&pool),
+                Some(ERR_CONNECTION_REFUSED),
+                "{scheme}"
+            );
             assert_eq!(pool.next_connect(), None);
         }
     }
@@ -2229,6 +2250,30 @@ mod tests {
             Some(Err(apiclient_net::SendError::Network(error))) => error,
             other => panic!("the send failed, and it answered {other:?}"),
         }
+    }
+
+    /// HttpProxyConnectJob's DoTransportConnectComplete: a proxy the zone could not connect fails the send with
+    /// ERR_PROXY_CONNECTION_FAILED, whatever its connect's error, and the zone's account of it is the answer's.
+    #[test]
+    fn a_proxy_not_connected_fails_the_send() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 7);
+        pool.run();
+        assert_eq!(pool.next_connect(), Some(7));
+        let refused = NoConnection {
+            error: ERR_CONNECTION_REFUSED,
+            why: "refused".into(),
+        };
+        pool.on_connected(7, Err(refused));
+        while pool.run() {}
+        let answer = job.take_answer(|| pool.take_refusal(7));
+        assert_eq!(
+            answer,
+            Some(Err(apiclient_net::SendError::Network(format!(
+                "{}: the zone made no connection: refused",
+                error_to_string(ERR_PROXY_CONNECTION_FAILED)
+            ))))
+        );
     }
 
     /// A tunnel through an HTTP proxy: the CONNECT's 200 stands the tunnel, and the TLS handshake and the

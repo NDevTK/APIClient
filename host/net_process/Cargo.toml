@@ -33,5 +33,11 @@ name = "net_process_proxy_auth"
 path = "../../testing/native/net_process_proxy_auth.rs"
 harness = false
 
+# A connect's net error, typed from the zone's errno to the send's answer, through the sealed network process.
+[[test]]
+name = "net_process_connect_errors"
+path = "../../testing/native/net_process_connect_errors.rs"
+harness = false
+
 [lints]
 workspace = true

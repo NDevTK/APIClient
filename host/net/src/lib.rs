@@ -4,6 +4,7 @@
 //! (host/src/fetch.rs) is its caller.
 
 mod broker;
+pub mod net_errors_posix;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
@@ -566,7 +567,7 @@ impl NetProcess {
     }
 
     /// Answers the process's Connect with `made`: the socket handed beside the answer, or why there is none.
-    fn hand(&mut self, made: Result<broker::Made, String>) {
+    fn hand(&mut self, made: Result<broker::Made, protocol::NoConnection>) {
         let c = self
             .connecting
             .take()
@@ -583,8 +584,11 @@ impl NetProcess {
             c.send,
             c.peer
         );
-        let socket = made.and_then(|m| -> Result<_, String> {
-            let at = m.stream.peer_addr().map_err(|e| format!("the connection closed: {e}"))?;
+        let socket = made.and_then(|m| -> Result<_, protocol::NoConnection> {
+            let at = m.stream.peer_addr().map_err(|e| protocol::NoConnection {
+                error: net_errors_posix::map_io_error(&e),
+                why: format!("the connection closed: {e}"),
+            })?;
             assert!(
                 m.resolved.contains(&at) && at.port() == decided.port,
                 "the connection for send {} reached {at}, none of {:?} its peer {decided:?} resolved to",
@@ -639,7 +643,10 @@ impl NetProcess {
             };
             let h = peer
                 .hand_off(m.stream)
-                .map_err(|e| format!("the socket could not be handed to the network process: {e}"))?;
+                .map_err(|e| protocol::NoConnection {
+                    error: net_errors_posix::map_io_error(&e),
+                    why: format!("the socket could not be handed to the network process: {e}"),
+                })?;
             Ok((h, tls, proxy_authorization))
         });
         let id = c.send;

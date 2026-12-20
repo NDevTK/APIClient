@@ -1,4 +1,4 @@
-//! The network process protocol, version 14: a message crosses a pipe as frames, each a u32 little-endian payload
+//! The network process protocol, version 15: a message crosses a pipe as frames, each a u32 little-endian payload
 //! length and the payload: a byte saying whether another piece of the message follows (1) or not (0), and the
 //! piece. A message is the magic `ACNP`, the version as a u16, a kind byte and the kind's fields; an integer is
 //! little-endian, a byte string its u64 length and its bytes. The zone's first message is one Configure. Every
@@ -20,7 +20,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 14;
+pub const VERSION: u16 = 15;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -103,7 +103,7 @@ pub enum ToProcess {
     /// socket, or why the zone made no connection.
     Connected {
         id: u64,
-        socket: Result<Handed<Vec<u8>>, String>,
+        socket: Result<Handed<Vec<u8>>, NoConnection>,
     },
     /// The zone's answer to send `id`'s ProxyAuthChallenge: CONNECT again on the kept connection, carrying
     /// `proxy_authorization` (HttpProxyConnectJob's RestartWithAuthCredentials).
@@ -114,6 +114,15 @@ pub enum ToProcess {
     /// The zone's answer to send `id`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
     /// the challenge's result.
     ProxyAuthFailed { id: u64, error: i32 },
+}
+
+/// Why the zone made no connection for a send: the net error its connect reported, as Chrome's
+/// TransportConnectJob would (MapConnectError, or ERR_NAME_NOT_RESOLVED for a name that did not resolve), and the
+/// zone's account of it for the send's record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoConnection {
+    pub error: i32,
+    pub why: String,
 }
 
 /// A connection the zone made for a send: `socket` (on the protocol, the hand-off's bytes), what its TLS carries,
@@ -606,9 +615,10 @@ impl ToProcess {
                         }
                         w.optional_bytes(handed.proxy_authorization.as_deref());
                     }
-                    Err(why) => {
+                    Err(no) => {
                         w.u8(0);
-                        w.bytes(why.as_bytes());
+                        w.0.extend_from_slice(&no.error.to_le_bytes());
+                        w.bytes(no.why.as_bytes());
                     }
                 }
                 w.frame()
@@ -721,7 +731,10 @@ impl ToProcess {
                             proxy_authorization,
                         })
                     }
-                    0 => Err(r.string()?),
+                    0 => Err(NoConnection {
+                        error: i32::from_le_bytes(r.take(4)?.try_into().expect("four bytes")),
+                        why: r.string()?,
+                    }),
                     b => return Err(Malformed(format!("a connection flag of {b}"))),
                 },
             },
@@ -1021,7 +1034,10 @@ mod tests {
             ToProcess::ProxyAuthFailed { id: 9, error: -407 },
             ToProcess::Connected {
                 id: 8,
-                socket: Err("refused".into()),
+                socket: Err(NoConnection {
+                    error: -102,
+                    why: "refused".into(),
+                }),
             },
         ];
         for m in to {

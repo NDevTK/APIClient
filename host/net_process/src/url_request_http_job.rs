@@ -326,12 +326,12 @@ fn decode(raw: Vec<u8>, types: &[SourceStreamType]) -> Result<Vec<u8>, NetError>
 /// A network error's answer: ErrorToString, with the zone's reason where it made no connection.
 fn network_error(error: NetError, refusal: Option<String>) -> SendError {
     SendError::Network(match refusal {
-        Some(why) if error == ERR_CONNECTION_FAILED => {
+        Some(why) => {
             format!(
                 "{}: the zone made no connection: {why}",
                 error_to_string(error)
             )
         }
-        _ => error_to_string(error),
+        None => error_to_string(error),
     })
 }

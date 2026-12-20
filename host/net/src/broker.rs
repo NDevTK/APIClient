@@ -17,7 +17,11 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT, NetError};
 use apiclient_sandbox::pump::Waker;
+
+use crate::net_errors_posix::map_connect_error;
+use crate::protocol::NoConnection;
 
 /// TransportConnectJob's timeout for the whole connection (kTransportConnectJobTimeoutInSeconds).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);
@@ -66,14 +70,27 @@ impl Resolver {
     }
 }
 
-/// The addresses the system's resolver answers for `peer` (getaddrinfo), in the order they are tried.
-fn lookup(peer: &Peer) -> Result<Vec<SocketAddr>, String> {
+/// The addresses the system's resolver answers for `peer` (getaddrinfo), in the order they are tried; a name that
+/// did not resolve is ERR_NAME_NOT_RESOLVED (AddressInfo::Get).
+///
+/// Named residual. Not covered: AddressInfo::Get's ERR_NAME_RESOLUTION_FAILED for a getaddrinfo error other than
+/// EAI_NONAME or EAI_NODATA, which std's lookup does not report. Next diff: the zone's lookup as
+/// HostResolverSystemTask's getaddrinfo, its error code read. Its absence shows as a resolver failure (EAI_AGAIN
+/// with no network) recorded ERR_NAME_NOT_RESOLVED where Chrome's reads ERR_NAME_RESOLUTION_FAILED.
+fn lookup(peer: &Peer) -> Result<Vec<SocketAddr>, NoConnection> {
+    let not_resolved = |why: String| NoConnection {
+        error: ERR_NAME_NOT_RESOLVED,
+        why,
+    };
     let all: Vec<SocketAddr> = (peer.host.as_str(), peer.port)
         .to_socket_addrs()
-        .map_err(|e| format!("{} did not resolve: {e}", peer.host))?
+        .map_err(|e| not_resolved(format!("{} did not resolve: {e}", peer.host)))?
         .collect();
     if all.is_empty() {
-        return Err(format!("{} resolved to no address", peer.host));
+        return Err(not_resolved(format!(
+            "{} resolved to no address",
+            peer.host
+        )));
     }
     Ok(all)
 }
@@ -89,7 +106,7 @@ pub(crate) struct Made {
 pub(crate) struct Connecting {
     pub send: u64,
     pub peer: Peer,
-    rx: mpsc::Receiver<Result<Made, String>>,
+    rx: mpsc::Receiver<Result<Made, NoConnection>>,
 }
 
 impl Connecting {
@@ -115,7 +132,7 @@ impl Connecting {
     }
 
     /// The outcome, once made; None while the thread is still connecting.
-    pub fn poll(&self) -> Option<Result<Made, String>> {
+    pub fn poll(&self) -> Option<Result<Made, NoConnection>> {
         match self.rx.try_recv() {
             Ok(m) => Some(m),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -126,31 +143,42 @@ impl Connecting {
     }
 
     /// The outcome, waiting for it.
-    pub fn wait(&self) -> Result<Made, String> {
+    pub fn wait(&self) -> Result<Made, NoConnection> {
         self.rx
             .recv()
             .expect("a connection's thread answers before it ends")
     }
 }
 
-/// Connects to the first of `resolved` that accepts within the connection's timeout.
-fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, String> {
+/// Connects to the first of `resolved` that accepts within the connection's timeout. Without one, the error is
+/// the last attempt's (TransportConnectSubJob's), through MapConnectError; the timeout running out is
+/// ConnectJob::OnTimeout's ERR_TIMED_OUT.
+fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection> {
     let end = Instant::now() + CONNECT_TIMEOUT;
     let mut why = Vec::new();
+    let mut error: NetError = ERR_TIMED_OUT;
     for a in &resolved {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
+            error = ERR_TIMED_OUT;
             break;
         }
         match TcpStream::connect_timeout(a, left) {
             Ok(stream) => return Ok(Made { stream, resolved }),
-            Err(e) => why.push(format!("{a}: {e}")),
+            Err(e) => {
+                // connect_timeout's own expiry carries no errno: it is the job's timeout.
+                error = e.raw_os_error().map_or(ERR_TIMED_OUT, map_connect_error);
+                why.push(format!("{a}: {e}"));
+            }
         }
     }
-    Err(format!(
-        "no connection to {}:{} ({})",
-        peer.host,
-        peer.port,
-        why.join("; ")
-    ))
+    Err(NoConnection {
+        error,
+        why: format!(
+            "no connection to {}:{} ({})",
+            peer.host,
+            peer.port,
+            why.join("; ")
+        ),
+    })
 }

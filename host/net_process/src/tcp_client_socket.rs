@@ -10,6 +10,7 @@ use std::net::{IpAddr, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 
+use apiclient_net::net_errors_posix::map_io_error;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
@@ -19,25 +20,6 @@ use apiclient_net_stack::ssl::ssl_info::SslInfo;
 use crate::message_pump_epoll::{
     FdWatchController, FdWatcher, MessagePumpEpoll, WATCH_READ, WATCH_WRITE,
 };
-
-/// MapSystemError (net_errors_posix.cc), for the errors a connected socket's recv and send answer. The rest of
-/// its table names file and handle errors no socket call returns; Chrome's default for an unlisted one is
-/// ERR_FAILED.
-pub fn map_system_error(e: &std::io::Error) -> NetError {
-    match e.kind() {
-        ErrorKind::WouldBlock => ERR_IO_PENDING,
-        ErrorKind::PermissionDenied => ERR_ACCESS_DENIED,
-        ErrorKind::NetworkDown => ERR_INTERNET_DISCONNECTED,
-        ErrorKind::TimedOut => ERR_TIMED_OUT,
-        ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => ERR_CONNECTION_RESET,
-        ErrorKind::ConnectionAborted => ERR_CONNECTION_ABORTED,
-        ErrorKind::ConnectionRefused => ERR_CONNECTION_REFUSED,
-        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => ERR_ADDRESS_UNREACHABLE,
-        ErrorKind::NotConnected => ERR_SOCKET_NOT_CONNECTED,
-        ErrorKind::OutOfMemory => ERR_OUT_OF_MEMORY,
-        _ => ERR_FAILED,
-    }
-}
 
 /// What a connection's owner is told on its readiness: the kept write's result, once the socket took it or
 /// failed, and whether a waiting read may be issued again.
@@ -71,7 +53,7 @@ impl Transport {
         pump: &Rc<MessagePumpEpoll>,
         on_ready: OnReady,
     ) -> Result<Rc<Self>, NetError> {
-        let peer = stream.peer_addr().map_err(|e| map_system_error(&e))?;
+        let peer = stream.peer_addr().map_err(|e| map_io_error(&e))?;
         let address = match peer.ip() {
             IpAddr::V4(a) => IpAddress::from_bytes(&a.octets()),
             IpAddr::V6(a) => IpAddress::from_bytes(&a.octets()),
@@ -130,7 +112,7 @@ impl Transport {
             Err(e) if e.kind() == ErrorKind::WouldBlock => ERR_IO_PENDING,
             Err(e) => {
                 *pending = None;
-                map_system_error(&e)
+                map_io_error(&e)
             }
         }
     }
@@ -197,7 +179,7 @@ impl StreamSocket for TcpClientSocket {
                 t.watch(WATCH_READ);
                 ERR_IO_PENDING
             }
-            Err(e) => map_system_error(&e),
+            Err(e) => map_io_error(&e),
         }
     }
 
@@ -222,7 +204,7 @@ impl StreamSocket for TcpClientSocket {
                 t.watch(WATCH_WRITE);
                 ERR_IO_PENDING
             }
-            Err(e) => map_system_error(&e),
+            Err(e) => map_io_error(&e),
         }
     }
 
