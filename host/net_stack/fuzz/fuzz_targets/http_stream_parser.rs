@@ -90,6 +90,10 @@ impl StreamSocket for ScriptedSocket {
         Ok(IpEndPoint::new(IpAddress::from_bytes(&[192, 0, 2, 1]), 80))
     }
 
+    fn was_ever_used(&self) -> bool {
+        false
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

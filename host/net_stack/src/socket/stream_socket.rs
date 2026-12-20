@@ -35,6 +35,11 @@ pub trait StreamSocket {
     /// GetPeerAddress: the address the stream is connected to; ERR_SOCKET_NOT_CONNECTED once it is not.
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError>;
 
+    /// WasEverUsed: whether this socket ever carried the data of its user, which a layered socket counts from
+    /// its own reads and writes, not its handshake's. The pool reads it to tell a reused idle socket from one
+    /// never used.
+    fn was_ever_used(&self) -> bool;
+
     /// GetSSLInfo: what a TLS socket established; None for a stream that is not TLS.
     fn get_ssl_info(&self) -> Option<SslInfo>;
 
@@ -73,6 +78,10 @@ impl<S: StreamSocket + ?Sized> StreamSocket for Box<S> {
 
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
         (**self).get_peer_address()
+    }
+
+    fn was_ever_used(&self) -> bool {
+        (**self).was_ever_used()
     }
 
     fn get_ssl_info(&self) -> Option<SslInfo> {

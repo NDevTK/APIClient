@@ -100,10 +100,6 @@ impl Socks5ClientSocket {
         rv
     }
 
-    pub fn was_ever_used(&self) -> bool {
-        self.was_ever_used
-    }
-
     /// The transport's owner: a handshake read that answered ERR_IO_PENDING may be issued again (OK) or failed.
     /// Connect's result once it completes.
     pub fn on_transport_read_ready(&mut self, result: NetError) -> Option<NetError> {
@@ -383,6 +379,11 @@ impl StreamSocket for Socks5ClientSocket {
     }
 
     /// GetSSLInfo: the transport's.
+    /// WasEverUsed: counted from Read and Write once connected, as SOCKS5ClientSocket's was_ever_used_ is.
+    fn was_ever_used(&self) -> bool {
+        self.was_ever_used
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         self.transport_socket.get_ssl_info()
     }

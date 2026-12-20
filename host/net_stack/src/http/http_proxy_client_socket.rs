@@ -498,6 +498,11 @@ impl StreamSocket for HttpProxyClientSocket {
     }
 
     /// GetSSLInfo: none, even over TLS to the proxy; this socket is the tunnel to the origin.
+    /// WasEverUsed: the tunnel's transport's.
+    fn was_ever_used(&self) -> bool {
+        self.socket.was_ever_used()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

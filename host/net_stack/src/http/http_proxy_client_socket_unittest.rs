@@ -75,6 +75,10 @@ impl StreamSocket for SharedSocket {
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
         self.0.borrow().get_peer_address()
     }
+    fn was_ever_used(&self) -> bool {
+        self.0.borrow().was_ever_used()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

@@ -118,7 +118,7 @@ struct IdleSocket {
 impl IdleSocket {
     /// IdleSocket::IsUsable: a used socket must be connected with nothing unread; an unused one connected.
     fn is_usable(&self) -> bool {
-        if self.transport.was_ever_used() {
+        if self.socket.was_ever_used() {
             self.socket.is_connected_and_idle()
         } else {
             self.socket.is_connected()
@@ -260,7 +260,7 @@ impl Pool {
         let now = Instant::now();
         for group in self.groups.borrow_mut().values_mut() {
             group.idle.retain_mut(|idle| {
-                let timeout = if idle.transport.was_ever_used() {
+                let timeout = if idle.socket.was_ever_used() {
                     K_USED_IDLE_SOCKET_TIMEOUT
                 } else {
                     K_UNUSED_IDLE_SOCKET_TIMEOUT
@@ -473,10 +473,10 @@ impl Pool {
         let index = group
             .idle
             .iter()
-            .rposition(|idle| idle.transport.was_ever_used())
+            .rposition(|idle| idle.socket.was_ever_used())
             .or((!group.idle.is_empty()).then_some(0))?;
         let idle = group.idle.remove(index);
-        let reuse_type = if idle.transport.was_ever_used() {
+        let reuse_type = if idle.socket.was_ever_used() {
             SocketReuseType::ReusedIdle
         } else {
             SocketReuseType::UnusedIdle

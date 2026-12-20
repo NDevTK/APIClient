@@ -198,6 +198,10 @@ impl StreamSocket for TcpClientSocket {
         Ok(self.0.peer.clone())
     }
 
+    fn was_ever_used(&self) -> bool {
+        self.0.was_ever_used()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

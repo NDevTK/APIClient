@@ -652,6 +652,10 @@ impl StreamSocket for TestSocket {
         self.socket.borrow().get_peer_address()
     }
 
+    fn was_ever_used(&self) -> bool {
+        self.socket.borrow().was_ever_used()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }
@@ -691,6 +695,10 @@ impl StreamSocket for FakeSpdySessionClientSocket {
     }
 
     /// TLS 1.3 with TLS_CHACHA20_POLY1305_SHA256.
+    fn was_ever_used(&self) -> bool {
+        false
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         let mut ssl_info = SslInfo::default();
         ssl_connection_status_set_version(SslVersion::Tls1_3, &mut ssl_info.connection_status);

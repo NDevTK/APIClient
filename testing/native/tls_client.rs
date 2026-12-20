@@ -179,6 +179,11 @@ impl StreamSocket for TcpTransport {
         Ok(IpEndPoint::new(address, peer.port()))
     }
 
+    /// Every write sends the hello's bytes first, and nothing is read before the first write.
+    fn was_ever_used(&self) -> bool {
+        !self.wire.borrow().hello_prefix.is_empty()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

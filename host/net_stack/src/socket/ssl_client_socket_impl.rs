@@ -835,6 +835,10 @@ impl StreamSocket for SslClientSocketImpl {
         self.stream_socket.get_peer_address()
     }
 
+    fn was_ever_used(&self) -> bool {
+        SslClientSocketImpl::was_ever_used(self)
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         SslClientSocketImpl::get_ssl_info(self)
     }

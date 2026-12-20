@@ -40,6 +40,8 @@ pub struct MockData {
     pub write_results: VecDeque<TransportWrite>,
     pub writes: Vec<Vec<u8>>,
     pub disconnected: bool,
+    /// A read or write carried bytes (WasEverUsed).
+    pub used: bool,
 }
 
 impl MockData {
@@ -86,6 +88,7 @@ impl StreamSocket for MockTransport {
                 if n < bytes.len() {
                     d.reads.push_front(TransportRead::Data(bytes[n..].to_vec()));
                 }
+                d.used |= n > 0;
                 n as NetError
             }
             Some(TransportRead::Eof) => 0,
@@ -98,7 +101,10 @@ impl StreamSocket for MockTransport {
         let mut d = self.data.borrow_mut();
         d.writes.push(buf.to_vec());
         match d.write_results.pop_front().unwrap_or(TransportWrite::All) {
-            TransportWrite::All => buf.len() as NetError,
+            TransportWrite::All => {
+                d.used = true;
+                buf.len() as NetError
+            }
             TransportWrite::Pending => ERR_IO_PENDING,
             TransportWrite::Error(e) => e,
         }
@@ -122,6 +128,10 @@ impl StreamSocket for MockTransport {
             return Err(ERR_SOCKET_NOT_CONNECTED);
         }
         Ok(mock_peer_address())
+    }
+
+    fn was_ever_used(&self) -> bool {
+        self.data.borrow().used
     }
 
     fn get_ssl_info(&self) -> Option<SslInfo> {
@@ -620,10 +630,6 @@ impl MockTcpClientSocket {
         }
     }
 
-    pub fn was_ever_used(&self) -> bool {
-        self.was_used_to_convey_data
-    }
-
     /// OnReadComplete: the read the data provider completed; the ReadIfReady callback's result.
     pub fn on_read_complete(&mut self, data: MockRead) -> NetError {
         assert!(self.pending_read_if_ready_callback, "a read is pending");
@@ -745,6 +751,10 @@ impl StreamSocket for MockTcpClientSocket {
             return Err(ERR_SOCKET_NOT_CONNECTED);
         }
         Ok(mock_peer_address())
+    }
+
+    fn was_ever_used(&self) -> bool {
+        self.was_used_to_convey_data
     }
 
     fn get_ssl_info(&self) -> Option<SslInfo> {

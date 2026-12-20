@@ -99,6 +99,10 @@ impl StreamSocket for ScriptedSocket {
         ))
     }
 
+    fn was_ever_used(&self) -> bool {
+        false
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }

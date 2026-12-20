@@ -36,6 +36,10 @@ impl StreamSocket for SharedSocket {
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
         self.0.borrow().get_peer_address()
     }
+    fn was_ever_used(&self) -> bool {
+        self.0.borrow().was_ever_used()
+    }
+
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
     }
@@ -154,6 +158,9 @@ fn complete_handshake() {
     assert!(!env.user_sock.is_connected());
     assert_eq!(env.wait_for_connect(), OK);
     assert!(env.user_sock.is_connected());
+    // The handshake used the transport, not the tunnel: an idle tunnel is still unused to the pool.
+    assert!(env.tcp_sock.was_ever_used());
+    assert!(!env.user_sock.was_ever_used());
 
     assert_eq!(env.user_sock.write(payload_write), ERR_IO_PENDING);
     assert_eq!(
