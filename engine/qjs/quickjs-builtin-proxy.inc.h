@@ -1104,10 +1104,10 @@ int JS_AddIntrinsicProxy(JSContext *ctx)
         rt->class_array[JS_CLASS_PROXY].call = js_proxy_call;
     }
 
-    /* additional fields: name, length */
-    obj1 = JS_NewCFunction3(ctx, js_proxy_constructor, "Proxy", 2,
-                            JS_CFUNC_constructor, 0,
-                            ctx->function_proto, countof(js_proxy_funcs) + 2);
+    /* additional fields: name, length. Named `%Proxy%` (ECMAScript §6.1.7.4) by its definition before its list is
+       installed, so `%Proxy.revocable%` composes from it: its class brands as `Object` and holds no class slot. */
+    obj1 = js_new_cfunction(ctx, js_proxy_constructor, "Proxy", 2, JS_CFUNC_constructor, 0,
+                            ctx->function_proto, countof(js_proxy_funcs) + 2, JS_NewAtom(ctx, "%Proxy%"));
     if (JS_IsException(obj1))
         return -1;
     JS_SetConstructorBit(ctx, obj1, true);
