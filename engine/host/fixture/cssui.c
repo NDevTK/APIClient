@@ -5,7 +5,8 @@
    serialization and inherited computed value matched Chrome 155's for every value the page tries.
    css-cursor-fork: after a fork, each world resolves the `cursor` its own style change set. css-outline-property:
    css-ui-4 §3's outline longhands and shorthand matched Chrome 155's grammar, serializations and computed values.
-   css-outline-fork: each of the same two worlds resolves the outline its own style change set. */
+   css-outline-fork: each of the same two worlds resolves the outline its own style change set.
+   css-outline-initial: an omitted or `initial` outline component reads back and serializes as Chrome 155's. */
 static void probes_cssui(const char *js, Probe *tab, int *n) {
     const char *fk_why = NULL;
     int fk_tt = 1;
@@ -31,6 +32,7 @@ static void probes_cssui(const char *js, Probe *tab, int *n) {
         { "css-cursor-fork", fk_tt, "/api/cssuifork", SESS_EXPLORE, fk_why },
         { "css-outline-property", strstr(js, "CSSOUTLINEOK") != NULL, "/api/cssoutline", SESS_EXPLORE },
         { "css-outline-fork", ol_tt, "/api/cssoutlinefork", SESS_EXPLORE, ol_why },
+        { "css-outline-initial", strstr(js, "CSSOUTLINEINITIALOK") != NULL, "/api/cssoutlineinitial", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

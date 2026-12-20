@@ -461,13 +461,12 @@ static const char *const LH_OUTLINE[] = { "outline-color", "outline-style", "out
 static const uintptr_t OUTLINE_ROW[] = {
     LXB_CSS_PROPERTY_OUTLINE_COLOR, LXB_CSS_PROPERTY_OUTLINE_STYLE, LXB_CSS_PROPERTY_OUTLINE_WIDTH,
 };
-static const char *const OUTLINE_INITIAL[] = { "currentcolor", "none", "medium" };
-
 /* §3.1's `<'outline-width'> || <'outline-style'> || <'outline-color'>` read as Chrome 155 reads it
    (css_parsing_utils::ConsumeShorthandGreedilyViaLonghands): each component goes to the first longhand in
    LH_OUTLINE's order not yet set whose own registry grammar admits it, and a component none admits, or a
-   CSS-wide keyword among components, makes the declaration invalid (NULL). An omitted longhand takes its
-   initial value. The answer is longhand `term`'s registry serialization, numbers in `form`. OWNED. */
+   CSS-wide keyword among components, makes the declaration invalid (NULL). An omitted longhand is `initial`,
+   Chrome's implicit initial value, which getPropertyValue reads back as `initial` (css24-chrome/ii1.html). The
+   answer is longhand `term`'s registry serialization, numbers in `form`. OWNED. */
 static char *outline_component(const char *value, unsigned term, lxb_css_number_form_t form)
 {
     const char *w[3];
@@ -507,7 +506,7 @@ static char *outline_component(const char *value, unsigned term, lxb_css_number_
         free(got[term]);
         return NULL;
     }
-    return got[term] != NULL ? got[term] : css_sh_strdup(OUTLINE_INITIAL[term]);
+    return got[term] != NULL ? got[term] : css_sh_strdup("initial");
 }
 
 static const char *const LH_VERTICAL_ALIGN[] = { "baseline-source", "alignment-baseline", "baseline-shift" };
@@ -1461,6 +1460,7 @@ typedef enum {
     CSS_SH_GRID_PLACEMENT,  /* css-grid-1 §8.4's three placement shorthands, whose grammar is
                                core/css/css_grid_placement.h's */
     CSS_SH_CONTAINER,       /* CSS Conditional 5 §5.3's `container`, whose grammar is core/css/css_container.h's */
+    CSS_SH_OUTLINE,         /* css-ui-4 §3.1's `outline`: each longhand that is `initial` left out (Chrome's) */
     CSS_SH_LEXBOR           /* a shorthand lexbor's property registry carries: its grammar, its longhands and
                                both directions between them are the registry row's */
 } CssShKind;
@@ -1603,14 +1603,8 @@ static const CssShorthandRow SHORTHANDS[] = {
        for all of them at once. */
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
-    /* css-ui-4 §3.1. Named residual: Chrome 155 writes a component the declaration gave explicitly even at its
-       initial value (`outline: medium` reads `medium`, `outline: none 0 currentcolor` reads `currentcolor none
-       0px`) and drops an explicit `initial` longhand beside the others (`solid 1px`), and the stored longhand
-       text does not say which values were explicit, so the `||` rule omits every initial term and an
-       all-initial outline reads `none`. The next diff keeps the parsed declaration, with Chrome's
-       implicit-initial mark, in place of its re-parsed text. Absence shows as such an outline serializing
-       otherwise than Chrome's. */
-    { "outline",       LH_OUTLINE,        3, CSS_SH_ALL_OF,    "red solid 1px", OUTLINE_INITIAL, "none" },
+    /* css-ui-4 §3.1. */
+    { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
     /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
        specified serialization writes them. */
     { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
@@ -1892,6 +1886,16 @@ static char *css_sh_join(const char *const *parts, unsigned n)
    answers with the initial VALUE (`medium`, `none`, `currentcolor`) — so there is no shorthand here that has to
    tolerate a mixture containing it. Returns 1 when it answered, 0 when no longhand carries a keyword at all,
    and -1 for the mixture. */
+/* Is every CSS-wide keyword among `v`'s `n` values `initial`? */
+static bool css_sh_wide_only_initial(const char *const *v, unsigned n)
+{
+    unsigned i;
+
+    for (i = 0; i < n; i++)
+        if (css_wide_keyword(v[i]) && strcmp(v[i], "initial") != 0) return false;
+    return true;
+}
+
 static int css_sh_wide_value(const char *const *v, unsigned n, char **out)
 {
     unsigned i;
@@ -1942,6 +1946,20 @@ static char *css_sh_two_axis_value(const char *const *v)
    so the answer is the SHORTHAND's own `Initial:` line where its definition states one and §6.7.2's "cannot
    exactly represent the values" arm where it does not. See the row's `whole_initial` for why that is the
    difference between the two rows rather than a preference. */
+/* css-ui-4 §3.1's `outline` as Chrome 155 serializes it (StylePropertySerializer::GetShorthandValue): the longhands
+   in LH_OUTLINE's order, each that is `initial` left out, whether the expansion omitted it or a declaration wrote
+   it (`outline: medium` reads `medium`, `outline: none 0 currentcolor` reads `currentcolor none 0px`). OWNED. */
+static char *css_sh_outline_value(const char *const *v)
+{
+    const char *parts[3];
+    unsigned n = 0, i;
+
+    for (i = 0; i < CSS_SH_N(parts); i++)
+        if (strcmp(v[i], "initial") != 0) parts[n++] = v[i];
+    DCHECK(n > 0, "an all-`initial` outline reached its serializer past the CSS-wide keyword's own answer");
+    return css_sh_join(parts, n);
+}
+
 static char *css_sh_all_of_value(const char *const *v, const char *const *initial, unsigned terms,
                                  const char *whole_initial)
 {
@@ -2090,6 +2108,10 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     /* Chrome 155 writes `gap` over an `initial` longhand beside a value (`row-gap: initial; column-gap: 1px`
        reads back `gap: initial 1px`), so lexbor's `gap` composer, which states that rule, decides the mixture. */
     if (w < 0 && strcmp(row->name, "gap") == 0) return css_sh_lexbor_value(row, values, form);
+    /* Chrome 155 admits `initial` beside other values into `outline` (AllowInitialInShorthand), and no other
+       CSS-wide keyword. */
+    if (w < 0 && row->kind == CSS_SH_OUTLINE && css_sh_wide_only_initial(values, row->n))
+        return css_sh_outline_value(values);
     if (w != 0) return w > 0 ? wide : NULL;
     switch (row->kind) {
     case CSS_SH_FOUR_SIDE: return css_sh_four_side_value(values);
@@ -2109,6 +2131,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     case CSS_SH_GRID:       return css_grid_template_value(true, values);
     case CSS_SH_GRID_PLACEMENT: return css_grid_placement_value(row->name, values);
     case CSS_SH_CONTAINER:  return css_container_shorthand_serialize(values);
+    case CSS_SH_OUTLINE:    return css_sh_outline_value(values);
     default:
         DCHECK(row->kind == CSS_SH_BORDER,
                "a shorthand row carries a value-serialization kind this switch does not implement");

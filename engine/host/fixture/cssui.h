@@ -9,7 +9,7 @@
    (measured with the storage item set to `w` and unset), so a world reading the other world's value, or a
    value read before the style change, reports BAD.
    The outline fork (first, before any read forks on the device pixel ratio) is the cursor pin's, reading style and
-   colour only; the outline paragraph reads cssText, `outline` and the computed longhands (css-ui-4 §3).
+   colour only; the outline paragraphs read cssText, `outline` and the longhands, omitted ones `initial` (css-ui-4 §3).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSUI_H
@@ -140,6 +140,19 @@ static const char HTML_CSSUI[] =
     " none 3px/rgb(238, 238, 238)/none/3px/0px|rgb(1, 2, 3) none 3px/0px;outline: red solid 5px;|red solid 5px|"
     "5px;outline: red solid 5px;;true,false,false,false,false,false,false,false,false,true,true,false;true,true"
     ",true,true,true' ? 'CSSOUTLINEOK' : 'CSSOUTLINEBAD:' + encodeURIComponent(olv)));</script>"
+    "<script>var oq = document.createElement('div'), oo = []; document.body.appendChild(oq); [['outline', 'mediu"
+    "m'], ['outline', 'none 0 currentcolor'], ['outline', 'red'], ['outline', 'solid']].forEach(function (d) { o"
+    "q.style.cssText = ''; oq.style.setProperty(d[0], d[1]); var oc = getComputedStyle(oq); oo.push(oq.style.css"
+    "Text + ',' + oq.style.outlineColor + ',' + oq.style.outlineStyle + ',' + oq.style.outlineWidth + ',' + oc.o"
+    "utlineStyle + ' ' + oc.outlineWidth); }); oq.style.cssText = 'outline: 1px solid red'; oq.style.outlineColo"
+    "r = 'initial'; oo.push(oq.style.cssText); oq.style.cssText = 'outline-color: initial; outline-style: initia"
+    "l; outline-width: initial'; oo.push(oq.style.cssText + ',' + oq.style.outline); oq.style.cssText = 'outline"
+    ": 1px solid red; outline-color: inherit'; oo.push(oq.style.cssText + ',' + oq.style.outline); var ov = oo.j"
+    "oin('|'); fetch('/api/cssoutlineinitial?v=' + (ov === 'outline: medium;,initial,initial,medium,none 3px|out"
+    "line: currentcolor none 0px;,currentcolor,none,0px,none 0px|outline: red;,red,initial,initial,none 3px|outl"
+    "ine: solid;,initial,solid,initial,solid 3px|outline: solid 1px;|outline: initial;,initial|outline-style: so"
+    "lid; outline-width: 1px; outline-color: inherit;,' ? 'CSSOUTLINEINITIALOK' : 'CSSOUTLINEINITIALBAD:' + enco"
+    "deURIComponent(ov)));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
