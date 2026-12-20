@@ -899,15 +899,17 @@ static ColdParked g_parked_census;
    and bound to it by position as 'o' is: every counter in FLOW_PATH_COUNTERS' order, unsigned decimal. A rebuilt
    flow replays its path from the baseline and re-derives them, so the reader hands them to flow_resume_arm as the
    point the replay's stand series is compared against, never as the flow's own counters. */
+static const FlowPathCounters *park_reached(const Flow *f);
 static void park_rec_counters(const Flow *f)
 {
+    const FlowPathCounters *pc = park_reached(f);
     char rec[32];
     int first = 1;
 
     park_open_rec();
     park_str("k");
 #define PARK_COUNTER_WRITE(type, name)                                                       \
-    snprintf(rec, sizeof rec, "%s%llu", first ? "" : ",", (unsigned long long)(uint64_t)f->pc.name); \
+    snprintf(rec, sizeof rec, "%s%llu", first ? "" : ",", (unsigned long long)(uint64_t)pc->name); \
     park_str(rec);                                                                           \
     first = 0;
     FLOW_PATH_COUNTERS(PARK_COUNTER_WRITE)
@@ -2049,13 +2051,24 @@ static uint32_t park_timeline_name(uint32_t handle, void *opaque)
     (void)opaque;
     return name ? name : JS_TIMELINE_UNPLACED;
 }
+/* The counters a member's path had reached: its own, or for a member re-executing below its recorded coordinate,
+   the recorded ones its replay re-derives (flow_rebuild_begin's `reached`), since it stands mid-replay. */
+static const FlowPathCounters *park_reached(const Flow *f)
+{
+    return flow_in_prefix(f) ? &f->resume_pc : &f->pc;
+}
+
 static void park_rec_worlds(const Flow *f)
 {
     const uint32_t *chain;
     uint32_t n = world_chain(f->world, &chain), k = 0, parent;
     char rec[40];
-    const int64_t clock = engine_reply_clock(f), entry = world_branch_at(f->world);
-    const int owed = flow_ask_owed(f);
+    const FlowPathCounters *pc = park_reached(f);
+    /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. */
+    const int owed = !f->resume_stub && (pc->reask_slot != 0 || pc->rereach_path != 0);
+    const int64_t clock = pc == &f->pc ? engine_reply_clock(f) : pc->path_work + pc->reply_skip,
+                  entry = world_branch_at(f->world),
+                  ask = (pc->reask_slot != 0 ? pc->reask_path : pc->rereach_path) + pc->reply_skip;
 
     while (k < n && !park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k]))) k++;
     /* A live member's world is a leaf (a fork retires the point it branched at), so no earlier chain holds it. */
@@ -2074,11 +2087,11 @@ static void park_rec_worlds(const Flow *f)
     }
     /* A member stands at or past its world's entry, or below it re-running toward the ask the world was entered
        at; both sides read the member's own arm state. */
-    DCHECKF(owed ? clock <= entry && entry == flow_ask_clock(f) : clock >= entry,
+    DCHECKF(owed ? clock <= entry && entry == ask : clock >= entry,
             "a member parked at reply clock %lld holds a world entered at %lld, %s (its ask's clock %lld) — a member "
             "below its world's entry is an arm re-running toward the ask that world was entered at",
             (long long)clock, (long long)entry, owed ? "re-running toward an ask" : "owing no ask",
-            (long long)(owed ? flow_ask_clock(f) : -1));
+            (long long)(owed ? ask : -1));
     snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, owed);
     park_str(rec);
     g_parked_census.chains++;
@@ -3359,6 +3372,9 @@ static void park_member_shape_gaps(Flow *f, ParkCrossKinds *k)
 {
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
     if (park_stub_replays(f)) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
+    /* A member re-executing below its recorded coordinate stands mid-replay: what its delta holds is a prefix its
+       recipe rebuilds, not the state its counters are written as (park_reached), so it replays again. */
+    else if (flow_in_prefix(f)) park_cross_kind(k, "replay below its coordinate");
     else if (f->delta) {
         CowDeltaKinds c;
 
