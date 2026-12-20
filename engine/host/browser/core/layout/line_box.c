@@ -1587,11 +1587,11 @@ static void lb_fill_compare_facts(const LbFill *held, const LbFill *fresh)
 }
 #endif
 
-/* Whether an ask's next step fits the resting drive's line box items; outside one, or under a drive nested in a
-   body, it always does. */
+/* Whether an ask's next step fits the resting drive's allowance; outside one, or under a drive nested in a body,
+   it always does. */
 static bool lb_left(void)
 {
-    return layout_job_line_items_left();
+    return !layout_job_allowance_spent();
 }
 
 /* The fill's lines: css-sizing-3 §2.1's walk, then §9.4.2's distribution, then a dev build's second derivation.
@@ -1805,9 +1805,9 @@ static bool lb_fill_band_pull(LbFill *f)
             /* A line a forced break closed at its first piece is shifted once its content is known. */
             lb_fill_shift(f, f->extents, lines[f->extents].size);
             if (!lb_fill_floats_on_line(f, f->extents, lines[f->extents], lines[f->extents].to, true)) return false;
-            layout_job_line_metrics_spend(lb_line_walk_begin(&f->walk, f->style, lines[f->extents], &f->shifts));
+            layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, lines[f->extents], &f->shifts));
             f->walking = true;
-            layout_job_line_items_spend(1);
+            layout_job_line_items_charge(1);
         }
         while (!lb_line_walk_done(&f->walk)) {
             size_t i = f->walk.i;
@@ -1815,8 +1815,8 @@ static bool lb_fill_band_pull(LbFill *f)
             if (!lb_left()) return false;
             if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
                 return false;
-            layout_job_line_metrics_spend(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
-            layout_job_line_items_spend(1);
+            layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
+            layout_job_line_items_charge(1);
         }
         lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
         v->top = f->top;
@@ -1877,11 +1877,11 @@ static bool lb_fill_measure_pull(LbFill *f)
             f->stepping = false;
             if (n == 0) {
                 DCHECK(!lb_left() || layout_job_deferred(),
-                       "an atomic inline's operands answered \"not yet\" with the line box items unspent and no "
+                       "an atomic inline's operands answered \"not yet\" with the drive's allowance unspent and no "
                        "question deferred; their \"not yet\" is the allowance or a deferred question");
                 return false;
             }
-            layout_job_line_items_spend(n);
+            layout_job_line_items_charge(n);
         }
         lb_collect_end(&f->col, f->style, f->run);
         f->phase = LB_FILL_WALK;
@@ -1890,7 +1890,7 @@ static bool lb_fill_measure_pull(LbFill *f)
         while (!text_run_measure_finish_done(&f->m)) {
             if (!lb_left()) return false;
             text_run_measure_finish_step(&f->m);
-            layout_job_line_items_spend(1);
+            layout_job_line_items_charge(1);
         }
     }
     return true;
@@ -1916,7 +1916,7 @@ static bool lb_fill_lines_pull(LbFill *f)
             if (text_run_fill_done(&f->dist)) break;
             if (!lb_left()) return false;
             text_run_fill_step(&f->dist, &f->m);
-            layout_job_line_items_spend(1);
+            layout_job_line_items_charge(1);
         }
         f->n = text_run_fill_end(&f->dist, &f->m, &f->lines);
         if (f->bands) {
@@ -1977,15 +1977,15 @@ static bool lb_fill_extents_pull(LbFill *f)
 
             if (!f->walking) {
                 if (!lb_left()) return false;
-                layout_job_line_metrics_spend(lb_line_walk_begin(&f->walk, f->style, f->lines[f->extents],
+                layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, f->lines[f->extents],
                                                                  &f->shifts));
                 f->walking = true;
-                layout_job_line_items_spend(1);
+                layout_job_line_items_charge(1);
             }
             while (!lb_line_walk_done(&f->walk)) {
                 if (!lb_left()) return false;
-                layout_job_line_metrics_spend(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
-                layout_job_line_items_spend(1);
+                layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
+                layout_job_line_items_charge(1);
             }
             lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
             v->top = f->top;
@@ -2027,7 +2027,7 @@ static bool lb_fill_atomics_pull(LbFill *f, size_t upto)
             METRIC_ADD(fill_rests, 1);
             return false;
         }
-        layout_job_line_items_spend(1);
+        layout_job_line_items_charge(1);
         if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
             return false;
         f->atomics++;
@@ -2071,7 +2071,7 @@ static LbFill *lb_fill_rederive(LbEntry *e, lxb_dom_element_t *style, BlockFlowR
 }
 
 /* The fill of `style`'s run at `avail`, held by the current job's record and created on the first ask. NULL
-   when it would be begun with the resting drive's line box items spent. */
+   when it would be begun with the resting drive's allowance spent. */
 static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
 {
     LineBoxRecord *r = layout_job_line_boxes();
@@ -2355,7 +2355,7 @@ static bool lb_span_pull(LbFill *f)
 
             if (!lb_left()) return false;
             j = f->span_item++;
-            layout_job_line_items_spend(1);
+            layout_job_line_items_charge(1);
             /* Only a character item's box is taken: the anonymous inline box around a text run has no element to
                be reached through, so it is this walk's. An edge, a forced break and an atomic inline belong to
                elements CSSOM View §2's element walk places (core/layout/flow_position.h) and composes directly:
@@ -2370,7 +2370,7 @@ static bool lb_span_pull(LbFill *f)
             f->span_strut_of = text_run_measure_item_style(&f->m, j);
             f->span_strut_line = i;
             f->span_strut = lb_raised(lb_strut_extent(f->span_strut_of), lb_line_shift(f, i, f->span_strut_of));
-            layout_job_line_metrics_spend(1);
+            layout_job_line_metrics_charge(1);
             b = f->span_strut;
             f->span_lo = css_px_min(f->span_lo, css_px_sub(css_px_add(top, e.above), b.above));
             f->span_hi = css_px_max(f->span_hi, css_px_add(css_px_add(top, e.above), b.below));

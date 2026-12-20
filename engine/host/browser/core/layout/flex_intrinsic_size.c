@@ -16,7 +16,7 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/intrinsic_block_size.h"
 #include "core/layout/intrinsic_size.h"
-#include "core/layout/layout_job.h"   /* the line box items an ask spends */
+#include "core/layout/layout_job.h"   /* the line box items an ask charges */
 #include "core/layout/replaced_element.h"
 #include "core/layout/used_value.h"   /* whether the container's block size is automatic */
 #include "core/timing/thread_work.h"
@@ -680,7 +680,7 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         lxb_dom_node_t *next;
         FlexItemChildKind kind;
 
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
         kind = flex_item_child_kind(el, c);
         if (kind == FLEX_ITEM_CHILD_TEXT) {
@@ -698,7 +698,7 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         }
         DCHECK(next != c, "a flex container's intrinsic size walk did not advance past a child");
         w->at = next;
-        layout_job_line_items_spend(1);
+        layout_job_line_items_charge(1);
     }
     w->answered = true;
     return true;

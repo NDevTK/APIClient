@@ -91,7 +91,7 @@ LineBoxAvailableWidth line_box_available_width_stated(CssPx px);
 
 /* A layout job's line box record: one fill per (`style`, run, stated width), owned by the job and released
    with its memo. A fill is held from its first ask, complete or not: an ask finds its lines complete
-   (`served`), begins it (`built`), continues it (`resumed`) or, under a resting drive whose line box items are
+   (`served`), begins it (`built`), continues it (`resumed`) or, under a resting drive whose allowance is
    spent, leaves it unbegun (`deferred`). `release` asserts the four sum to `asks` and one entry per fill, and
    frees every fill. */
 struct LbEntry;
@@ -167,7 +167,7 @@ CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBo
    inside the padding box (CSS 2 §8.1) and so invisible to the extreme. */
 /* An ask: asked after `line_box_atomics_ask`, and on the block axis after `line_box_extents_ask`, for the same
    key. The block axis is a walk over the items, held by the job's line box record and taken one item at a time
-   under a resting drive's line box items: false ("not yet") when those were spent, with `*lo` and `*hi`
+   under a resting drive's allowance: false ("not yet") when it was spent, with `*lo` and `*hi`
    unwritten. The inline axis is a walk over the lines and always answers. */
 bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                bool vertical, CssPx *lo, CssPx *hi);
@@ -298,7 +298,7 @@ size_t line_box_inline_fragments(lxb_dom_element_t *el, lxb_dom_element_t **esta
 /* The fill of `style`'s run and the walks it reads for its atomic inline-level boxes (CSS 2.2 §10.8 step 1's
    margin box of an `inline-block` and its §10.8.1 baseline), asked without a drive before the line boxes are
    measured. False ("not yet") when one walk was deferred, with the question suspended on the current job, or
-   when a resting drive's line box items (core/layout/layout_job.h) were spent, with the fill held part-taken by
+   when a resting drive's allowance (core/layout/layout_job.h) was spent, with the fill held part-taken by
    the job's line box record; either way asking again continues. The scan over the atomic inlines holds its
    place in the fill too, so no caller keeps a cursor. */
 bool line_box_atomics_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);

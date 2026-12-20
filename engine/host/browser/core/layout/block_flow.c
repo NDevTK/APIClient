@@ -393,7 +393,7 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
             if (nd->type == LXB_DOM_NODE_TYPE_ELEMENT) {
                 lxb_dom_element_t *e = lxb_dom_interface_element(nd);
 
-                if (recorded && (!layout_job_scan_take() || !cssom_style_ask(e))) {
+                if (recorded && (layout_job_allowance_spent() || !cssom_style_ask(e))) {
                     flow_placement_float_scan_hold(root, nd);
                     return false;
                 }
@@ -1097,7 +1097,7 @@ bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
         bool enter = false;
 
         if (!box_tree_child_is_generated(s.at) && s.at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-            (!layout_job_scan_take() || !cssom_style_ask(lxb_dom_interface_element(s.at.node)))) {
+            (layout_job_allowance_spent() || !cssom_style_ask(lxb_dom_interface_element(s.at.node)))) {
             flow_placement_inline_scan_hold(el, &s);
             return false;
         }

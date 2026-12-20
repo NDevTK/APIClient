@@ -38,8 +38,8 @@
  * border-box origin through CSS 2.1 §10.1's second case and through §9.4.2's line boxes (the establishing box,
  * its anonymous-box enumeration and its origin; core/layout/flow_position.h's and line_box.h's asks)
  * propagates "not yet" to the walk step, the questions it deferred stay suspended on the job across the rest,
- * and the next activation computes them before it retries the node. A resting drive also stops once it has
- * laid out rest_unit_items(REST_UNIT_LAYOUT_BOXES) boxes in one activation, so a node whose derivation is wide
+ * and the next activation computes them before it retries the node. A resting drive also stops once its
+ * activation has spent rest_unit_items(REST_UNIT_LAYOUT_WORK) of engine work, so a node whose derivation is wide
  * rests mid-node, and a body whose child list is long rests mid-walk, rather than only a deep one. */
 
 /* NAMED RESIDUAL, cycles that cross no question kind. Not covered: the layout call graph has recursion
@@ -277,18 +277,18 @@ void layout_job_drive_end(LayoutJobDrive *d);
    the step asks again over their answers; it answers false when an allowance was spent computing them, and the
    step then rests asking nothing, since an ask could meet one of them still suspended
    (a driver whose loop drives first may discard the answer, which that drive repeats). `spent` answers whether
-   this activation has laid out its rest_unit_items(REST_UNIT_LAYOUT_BOXES) boxes, examined its
-   rest_unit_items(REST_UNIT_LAYOUT_ELEMENT_SCAN) elements, taken its rest_unit_items(REST_UNIT_LAYOUT_LINE_ITEMS)
-   line box items, derived its rest_unit_items(REST_UNIT_LAYOUT_LINE_METRICS) box metrics, tested its
+   this activation has spent rest_unit_items(REST_UNIT_LAYOUT_WORK) of engine work, tested its
    rest_unit_items(REST_UNIT_CASCADE_RULES) style rules or emitted its rest_unit_items(REST_UNIT_CASCADE_EMITS)
-   rules; `end` on a resting drive first computes the questions left suspended (block_flow_drive_deferred) until
+   rules, or holds a declined match; `end` on a resting drive first computes the questions left suspended (block_flow_drive_deferred) until
    none is left or an allowance is spent, leaves the rest in place for the next activation, and asserts none is
    computing. So an ask under a resting drive answers "not yet" by suspending a question or by spending an
    allowance, and its step rests either way. */
 bool layout_job_drive_begin_resting(LayoutJobDrive *d);
 bool layout_job_drive_spent(const LayoutJobDrive *d);
 /* Whether the innermost drive is a resting one whose allowance is spent: the one condition, besides a suspended
-   question (layout_job_deferred), under which an ask under it answers "not yet". */
+   question (layout_job_deferred), under which an ask under it answers "not yet". A walk over a page-grown sequence
+   (a line box fill's items, a scan of a box's descendants for CSS 2.2 §9.5's floats or §9.4.2's establishing
+   condition) reads it before each step and holds its place where it answers true. */
 bool layout_job_allowance_spent(void);
 /* Whether a question is left suspended above the drive's mark: what an ask that answered "not yet" leaves
    when the drive's allowances are not what stopped it. */
@@ -299,14 +299,12 @@ bool layout_job_drive_pending(const LayoutJobDrive *d);
    since. */
 bool layout_job_deferred(void);
 
-/* Whether a line box fill (core/layout/line_box.h) may take another step in this activation, and the items and
-   box metrics a step took. Outside a resting drive, or under a drive nested inside a body, a fill runs to
-   completion: `left` answers true and the spends count nothing. */
-bool layout_job_line_items_left(void);
 /* Whether a resting drive is innermost, the one condition under which the allowances above are spent. */
 bool layout_job_rests_innermost(void);
-void layout_job_line_items_spend(size_t n);
-void layout_job_line_metrics_spend(size_t n);
+/* The items and box metrics a step of a line box fill (core/layout/line_box.h) took, charged as
+   core/timing/thread_work.h's line work, a metric as THREAD_WORK_LINE_ITEMS_PER_METRIC items. */
+void layout_job_line_items_charge(size_t n);
+void layout_job_line_metrics_charge(size_t n);
 
 /* ---- the stacked questions --------------------------------------------------------------------------------- */
 
@@ -341,15 +339,9 @@ void layout_job_bf_stage(size_t at, const lxb_dom_element_t *el, const LayoutBfC
 bool layout_job_bf_resume(size_t at, const lxb_dom_element_t *el, LayoutBfCursor *c);
 
 /* The body at `at`'s walk is about to lay out a box with no question of its own (CSS 2.2 §9.2.1.1's anonymous
-   block box). It answers false when a resting drive is innermost and has spent its items, and the body then
-   stages and suspends; otherwise it takes one item when a resting drive is innermost. */
+   block box). It answers false when a resting drive is innermost and has spent its allowance, and the body then
+   stages and suspends. */
 bool layout_job_bf_step(size_t at);
-
-/* A scan of core/layout/block_flow.h (CSS 2.2 §9.5's float search, §9.4.2's establishing condition) is about to
-   examine one element. It answers false when a resting drive is innermost and has spent its items, and the scan
-   then holds its place and answers "not yet"; otherwise it takes one element when a resting drive is
-   innermost. */
-bool layout_job_scan_take(void);
 
 /* A read its caller states is served: everything it reads was answered by an ask `asker` made earlier in the
    job. `end` asserts the read laid out no box, took no line item and tested no style rule (the census kinds

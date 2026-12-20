@@ -61,7 +61,7 @@
 /* Layout, per 1024 items of each kind's input: a CSS 2.1 §9.4.1 question answered (core/layout/layout_job.h's
    BF_BOX and BF_WALK memo entries), a line box item taken (a character collected with its advance measured, so
    a glyph run is priced by its characters, a css-sizing-3 §2.1 walk position or a §9.4.2 fill position, with a
-   box's §10.8.1 metrics counted as REST_UNIT_LAYOUT_LINE_METRICS' hundred items), and a style rule's selector
+   box's §10.8.1 metrics counted as THREAD_WORK_LINE_ITEMS_PER_METRIC items), and a style rule's selector
    tested against an element by the author origin's match, an element itself counting as
    THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT tests. A relative least-squares fit of each kind's own span CPU over
    its inputs on five fixture documents (5c3814b1, dev) gave 42.4 us a question with 0.236 us an item, and
@@ -72,8 +72,8 @@
 #define THREAD_WORK_UNITS_PER_KI_LINE_ITEMS 1024
 #define THREAD_WORK_UNITS_PER_KI_SELECTOR_TESTS 686
 #define THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT 5
-/* What one box metric derivation is in line items (solver/rest_unit.h's LINE_METRICS: "one costs what a
-   hundred of those do"). */
+/* What one box metric derivation is in line items: a strut's three font metric derivations, or an atomic
+   inline's split margin box, cost what a hundred items do. */
 #define THREAD_WORK_LINE_ITEMS_PER_METRIC 100
 /* A CSSOM build, per KiB of the serialized rule text its rule objects are made from (core/css/css_rule.c's
    build_top: a rule's selector or prelude and its block, serialized by the parse and built into an object),

@@ -20,7 +20,7 @@
 #include "core/layout/button_label.h"
 #include "core/layout/flow_placement.h"   /* where a stopped children style ask holds its place */
 #include "core/layout/generated_content.h"
-#include "core/layout/layout_job.h"       /* the resting drive and its scan allowance */
+#include "core/layout/layout_job.h"       /* the resting drive and its allowance */
 #include "core/layout/list_marker.h"
 #include "core/layout/table_box.h"        /* §17.2's box types the third stage is stated over */
 
@@ -473,7 +473,7 @@ bool box_tree_children_style_ask(lxb_dom_element_t *box)
     }
     while (box_tree_child_exists(c)) {
         if (!box_tree_child_is_generated(c) && c.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-            (!layout_job_scan_take() || !cssom_style_ask(lxb_dom_interface_element(c.node))))
+            (layout_job_allowance_spent() || !cssom_style_ask(lxb_dom_interface_element(c.node))))
             return false;
         flow_placement_children_style_hold(box, c);
         if (!box_tree_next_sibling_ask(box, c)) return false;

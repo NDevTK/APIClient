@@ -123,7 +123,7 @@ IntrinsicInlineSizes intrinsic_inline_run_sizes(lxb_dom_element_t *el, BlockFlow
 
 /* Whether `el`'s intrinsic inline sizes, or one run's, are ready to read: false ("not yet") when the element's
    question was pushed onto the job's stack for the drive loop to compute (core/layout/layout_job.h), or when a
-   resting drive's line box items ran out first, with the measurement held for the next ask. The two readers
+   resting drive's allowance ran out first, with the measurement held for the next ask. The two readers
    above are drives over these asks, so a body that can propagate "not yet" asks first and the read is served. */
 bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
 bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run);

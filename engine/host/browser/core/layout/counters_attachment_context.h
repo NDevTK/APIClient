@@ -30,7 +30,7 @@ void counters_attachment_record_release(CountersAttachmentRecord *r);
 
 /* Walks the held job's counters through `pe`, a ::before or ::after record that generates a box, which builds
    its text. `ask` asks every style the walk reads before reading it, under the caller's resting drive: false
-   ("not yet") at the first that parked or past the drive's scan allowance, the walk's place held. */
+   ("not yet") at the first that parked or past the drive's allowance, the walk's place held. */
 bool counters_attachment_walk_to(lxb_dom_element_t *pe, bool ask);
 
 /* §4.7: the values counter() (`only_last`) or counters() of counter `name` (`len` bytes) read at `pe`, the

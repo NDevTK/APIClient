@@ -24,8 +24,7 @@
 
 typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 
-/* `opened` is whether the body has run: an entry pushed deferred has not, and the drive's first run of it
-   lays out its box. `staged` is whether `cur` holds the walk the body stopped at. `ctx` is the grid row
+/* `staged` is whether `cur` holds the walk the body stopped at. `ctx` is the grid row
    context the question was asked in, which its body runs in wherever a drive computes it; `outer` is the
    context the job returns to when the body answers or suspends. `reads` is the context reads
    (layout_job_context_taint) the body's own activations made, and `reads_at` the job's count when the current
@@ -33,7 +32,7 @@ typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 typedef struct {
     LayoutQuestion q;
     LjState        state;
-    bool           opened, staged;
+    bool           staged;
     unsigned       ctx, outer;
     uint64_t       reads, reads_at;
     LayoutBfCursor cur;
@@ -80,11 +79,7 @@ struct LayoutJob {
     size_t    base;      /* the innermost open drive's mark; entries below it belong to drives further out */
     unsigned  nest;      /* computing LAYOUT_Q_BF_BOX entries above `base` */
     unsigned  drives;    /* drives open on this job */
-    size_t    quota;     /* boxes a resting drive may still lay out in this activation */
-    size_t    scan;      /* elements a resting drive's scans may still examine in this activation */
-    size_t    line_items;   /* items a resting drive's line box fills may still take in this activation */
-    size_t    line_metrics; /* box metrics its line box walks may still derive in this activation */
-    size_t    rules;     /* style rules its author matches may still test in this activation */
+    size_t    rules;     /* style rules a resting drive's author matches may still test in this activation */
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
     int64_t   work_end;     /* the engine work count at which a resting drive's activation has spent its work */
     bool      resting;   /* a resting drive is open, as the job's outermost */
@@ -265,7 +260,6 @@ static size_t lj_push(LayoutJob *job, LayoutQuestion q, LjState state)
     }
     job->stack[job->n].q = q;
     job->stack[job->n].state = state;
-    job->stack[job->n].opened = state == LJ_COMPUTING;
     job->stack[job->n].staged = false;
     job->stack[job->n].ctx = job->stack[job->n].outer = job->ctx;
     job->stack[job->n].reads = job->stack[job->n].reads_at = 0;
@@ -722,10 +716,6 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->base = 0;
     job->nest = 0;
     job->drives++;
-    job->quota = rest_unit_items(REST_UNIT_LAYOUT_BOXES);
-    job->scan = rest_unit_items(REST_UNIT_LAYOUT_ELEMENT_SCAN);
-    job->line_items = rest_unit_items(REST_UNIT_LAYOUT_LINE_ITEMS);
-    job->line_metrics = rest_unit_items(REST_UNIT_LAYOUT_LINE_METRICS);
     job->rules = rest_unit_items(REST_UNIT_CASCADE_RULES);
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
     job->work_end = engine_work_retired() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
@@ -734,12 +724,12 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     return !job->undrained;
 }
 
-/* Whether one of the activation's seven allowances is spent: six counts and its engine work. */
+/* Whether the activation is to rest: its engine work is spent, the cascade's two counts are, or a match declined.
+   Layout's own rest point is the work alone: its host work is charged in the opcode unit as it happens
+   (core/timing/thread_work.h), so an activation rests at the first check after it has charged its allowance. */
 static bool lj_allowance_spent(const LayoutJob *job)
 {
-    return job->quota == 0 || job->scan == 0 || job->line_items == 0 || job->line_metrics == 0 ||
-           job->rules == 0 || job->emits == 0 || layout_job_declined(job) ||
-           engine_work_retired() >= job->work_end;
+    return job->rules == 0 || job->emits == 0 || layout_job_declined(job) || engine_work_retired() >= job->work_end;
 }
 
 bool layout_job_drive_pending(const LayoutJobDrive *d)
@@ -761,7 +751,7 @@ bool layout_job_drive_spent(const LayoutJobDrive *d)
     return d->rests && lj_allowance_spent(d->job);
 }
 
-/* Whether a box is deferred because a resting drive spent its items. Only while the resting drive is the
+/* Whether a box is deferred because a resting drive spent its allowance. Only while the resting drive is the
    innermost: a drive nested inside a body computes what it defers before returning, so deferring there buys
    no rest. */
 static bool lj_quota_spent(const LayoutJob *job)
@@ -788,44 +778,18 @@ bool layout_job_rests_innermost(void)
     return job->resting && job->drives == 1;
 }
 
-bool layout_job_line_items_left(void)
-{
-    LayoutJob *job = lj_current();
-
-    if (!(job->resting && job->drives == 1)) return true;
-    return !lj_quota_spent(job);
-}
-
-void layout_job_line_items_spend(size_t n)
+void layout_job_line_items_charge(size_t n)
 {
     LayoutJob *job = lj_current();
 
     thread_work_charge(THREAD_WORK_LAYOUT_LINE, n);
-    if (!(job->resting && job->drives == 1)) return;
-    LJ_TAKE_PRICED();
-    job->line_items = n < job->line_items ? job->line_items - n : 0;
-    METRIC_ADD(line_items, n);
+    if (job->resting && job->drives == 1) METRIC_ADD(line_items, n);
 }
 
-void layout_job_line_metrics_spend(size_t n)
+void layout_job_line_metrics_charge(size_t n)
 {
-    LayoutJob *job = lj_current();
-
+    (void)lj_current();
     thread_work_charge(THREAD_WORK_LAYOUT_LINE, n * THREAD_WORK_LINE_ITEMS_PER_METRIC);
-    if (!(job->resting && job->drives == 1)) return;
-    LJ_TAKE_PRICED();
-    job->line_metrics = n < job->line_metrics ? job->line_metrics - n : 0;
-}
-
-bool layout_job_scan_take(void)
-{
-    LayoutJob *job = lj_current();
-
-    if (!(job->resting && job->drives == 1)) return true;
-    if (lj_quota_spent(job)) return false;
-    LJ_TAKE_PRICED();
-    job->scan--;
-    return true;
 }
 
 void layout_job_served_begin(LayoutJobServed *s, const char *asker)
@@ -947,13 +911,6 @@ bool layout_job_emit_take(void)
     return true;
 }
 
-static void lj_quota_take(LayoutJob *job)
-{
-    if (!(job->resting && job->drives == 1)) return;
-    LJ_TAKE_PRICED();
-    job->quota--;
-}
-
 bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
 {
     LayoutJob *job = d->job;
@@ -970,7 +927,7 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
             "because every other entry is closed by its own frame",
             e->state == LJ_COMPUTING ? "computing" : "suspended", (int)e->q.kind);
     DCHECK(!layout_job_drive_spent(d),
-           "a resting drive was continued after it spent its boxes; its driver rests instead");
+           "a resting drive was continued after it spent its allowance; its driver rests instead");
     if (job->resting && job->drives > 1 && !thread_work_residency_open()) {
         DCHECK(d->gap != NULL && d->file == job->drive_file && d->line == job->drive_line,
                "a nested drive under a resting job is not the job's innermost drive, or carries no record of its "
@@ -1000,10 +957,6 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
     e->reads_at = job->taints;
     job->ctx = e->ctx;
     job->nest++;
-    /* A resumed body continues a box already counted; a deferred contribution lays out its box now. A stack
-       counts its steps rather than itself. */
-    if (!e->opened && e->q.kind == LAYOUT_Q_BF_BOX) lj_quota_take(job);
-    e->opened = true;
     *q = e->q;
     *at = job->n - 1;
     return true;
@@ -1231,9 +1184,7 @@ bool layout_job_bf_step(size_t at)
     DCHECKF(at + 1 == job->n && job->stack[at].state == LJ_COMPUTING,
             "a stack walk counted a box for entry %zu of a stack of %zu; only the computing body on top "
             "walks", at, job->n);
-    if (lj_quota_spent(job)) return false;
-    lj_quota_take(job);
-    return true;
+    return !lj_quota_spent(job);
 }
 
 /* ---- the open chain ------------------------------------------------------------------------------------- */

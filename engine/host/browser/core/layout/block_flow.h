@@ -209,8 +209,8 @@ BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild
    contents' context (`block_flow_context_root`), and the walk down skips every subtree that establishes its own,
    so a float inside an absolutely positioned box, another float, an `inline-block` or a `table-cell` is in that
    box's context. It walks the whole context once per job, held per context root in the current job's placement
-   record (core/layout/flow_placement.h). False ("not yet") when a resting drive spent its elements
-   (core/layout/layout_job.h's layout_job_scan_take), with its place held for the next ask. */
+   record (core/layout/flow_placement.h). False ("not yet") when a resting drive spent its allowance
+   (core/layout/layout_job.h's layout_job_allowance_spent), with its place held for the next ask. */
 bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v, size_t *n);
 
 /* Whether node `a` precedes node `b` in tree order (an ancestor precedes its descendants): the order §9.5.1's
@@ -366,8 +366,8 @@ BlockFlowRun block_flow_anonymous_cell_run(const TableBoxCell *cell);
    The content, not the child list: CSS 2.2 §9.2.1.1's second paragraph makes an in-flow block-level box inside
    an inline box "a sibling of those anonymous boxes", so such a container answers false.
    The ask classifies one member per step (the container's sequence and, through each inline box, its
-   descendants), asking each member's style first and taking one element of a resting drive's scan allowance
-   (core/layout/layout_job.h's layout_job_scan_take); the answer and a stopped scan's place are held per
+   descendants), asking each member's style first while a resting drive's allowance is unspent
+   (core/layout/layout_job.h's layout_job_allowance_spent); the answer and a stopped scan's place are held per
    container in the job's placement record (core/layout/flow_placement.h). False ("not yet") with `*out`
    unwritten when a resting drive stopped it. The read drives the ask to its answer under a drive of its own. */
 bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out);

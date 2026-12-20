@@ -21,29 +21,6 @@
    [14] scan must become a pull itself, not that this number is wrong. */
 #define REST_UNIT_XML_CONSTRUCTS_N   1u
 
-/* Boxes a resting drive lays out per rest point, 4. The floor is the cost of resting, which a body pays as one
-   staged walk. The ceiling is bound (2), measured by the scrolling-area bracket the drive runs inside: a box's
-   own work between its asks, with the fill of an inline formatting context it holds counted apart
-   (REST_UNIT_LAYOUT_LINE_ITEMS). */
-#define REST_UNIT_LAYOUT_BOXES_N   4u
-
-/* Elements a resting drive's scans examine per rest point, 32. The floor is the rest's own cost, which a
-   scan pays as one held place; the ceiling is bound (2): an element whose cascaded style is built
-   by its first read costs a few hundred microseconds. */
-#define REST_UNIT_LAYOUT_ELEMENT_SCAN_N   32u
-
-/* Items a resting drive's line box fill takes per rest point, 256. The floor is the rest's own cost: the body
-   holding the fill is replayed, which one item does not amortize. The ceiling is bound (2): with box metrics
-   counted apart (REST_UNIT_LAYOUT_LINE_METRICS), an item costs at most a few advance measures; 256 measured
-   70-700 us of CPU in a dev build at load ~20. */
-#define REST_UNIT_LAYOUT_LINE_ITEMS_N   256u
-
-/* Box metrics a resting drive's line box walks derive per rest point, 32. The floor is the rest's cost, as for
-   the items. The ceiling is bound (2), measured on a 333-word paragraph under scrollIntoView at load ~20 in a dev
-   build: 256 items that each derived a strut cost 8.6-12.1 ms of CPU, about 40 us apiece, so 32 stay near
-   1.3 ms. */
-#define REST_UNIT_LAYOUT_LINE_METRICS_N   32u
-
 /* Style rules a resting build of one element's author match tests per rest point, 4096. The floor is the rest's
    cost: a re-entry re-reads the held matches of the box tests' ancestors and finds the sheet's parse by its
    text. The ceiling is bound (2): a test is 0.67 units by core/timing/thread_work.h's selector rate, so 4096
@@ -67,11 +44,14 @@
    490 units per KiB, 8 KiB charge 3920, under a tenth of the quantum and under the drive's work allowance. */
 #define REST_UNIT_CSS_PARSE_BYTES_N   8192u
 
-/* Engine work a resting drive spends per activation, a quarter of the quantum. The ceiling is bound (2) less one
-   body's work past the last pick, which the drive cannot interrupt, and the unit's work outside the drive (its
-   target's box tests and the reads that follow the last answer); a quarter leaves the other three quarters of
-   the slice for those, so the unit stays under the quantum the bracket asserts. The floor is the rest's cost, a
-   yield and a re-entry per activation. */
+/* Engine work a resting drive spends per activation, a quarter of the quantum: layout's one rest granularity, so
+   an activation rests at the first box, line item or scanned element after its charged work crosses it. The
+   ceiling is bound (2) less one body's work past the last pick, which the drive cannot interrupt, and the unit's
+   work outside the drive (its target's box tests and the reads that follow the last answer); a quarter leaves
+   the other three quarters of the slice for those, so the unit stays under the quantum the bracket asserts. The
+   floor is the rest's cost: a yield, a re-rank and a re-entry whose suspended bodies re-run their asks against
+   the memo, none of it work. A finer unit buys a nearer offer the bound already makes small, at a cost the
+   currency does not see, so the value is the ceiling's. */
 #define REST_UNIT_LAYOUT_WORK_N   (ENGINE_QUANTUM_WORK / 4)
 
 /* Descendants folded into a scrolling area per rest point. The floor is the cost of asking, which one
@@ -133,11 +113,7 @@ size_t rest_unit_items(RestUnitKind kind)
     switch (kind) {
     case REST_UNIT_INPUT_BYTES:      n = REST_UNIT_INPUT_BYTES_N;      break;
     case REST_UNIT_XML_CONSTRUCTS:   n = REST_UNIT_XML_CONSTRUCTS_N;   break;
-    case REST_UNIT_LAYOUT_BOXES:     n = REST_UNIT_LAYOUT_BOXES_N;     break;
-    case REST_UNIT_LAYOUT_ELEMENT_SCAN: n = REST_UNIT_LAYOUT_ELEMENT_SCAN_N; break;
     case REST_UNIT_LAYOUT_DESCENDANTS: n = REST_UNIT_LAYOUT_DESCENDANTS_N; break;
-    case REST_UNIT_LAYOUT_LINE_ITEMS: n = REST_UNIT_LAYOUT_LINE_ITEMS_N; break;
-    case REST_UNIT_LAYOUT_LINE_METRICS: n = REST_UNIT_LAYOUT_LINE_METRICS_N; break;
     case REST_UNIT_CASCADE_RULES: n = REST_UNIT_CASCADE_RULES_N; break;
     case REST_UNIT_CASCADE_EMITS: n = REST_UNIT_CASCADE_EMITS_N; break;
     case REST_UNIT_CSS_PARSE_BYTES: n = REST_UNIT_CSS_PARSE_BYTES_N; break;

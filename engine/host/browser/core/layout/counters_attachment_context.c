@@ -464,7 +464,7 @@ static void ca_visit_pseudo(struct CaWalk *w, lxb_dom_element_t *pe, bool genera
 /* The asks a step reads before it reads them; false at the first that parked. */
 static bool ca_ask(lxb_dom_element_t *el, bool ask)
 {
-    return !ask || (layout_job_scan_take() && cssom_style_ask(el));
+    return !ask || (!layout_job_allowance_spent() && cssom_style_ask(el));
 }
 
 /* One step of the walk from the innermost frame: false ("not yet") where `ask` and a style parked. */

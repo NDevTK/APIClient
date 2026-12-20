@@ -397,7 +397,7 @@ void element_scrolling_measure_viewport(ElementScrollingMeasure *m, JSContext *d
 }
 
 /* The boxes the walk folds are the rest unit's items (REST_UNIT_LAYOUT_DESCENDANTS), and the bracket measures
-   them against the slice; the unit also ends when the drive spends its boxes (REST_UNIT_LAYOUT_BOXES). */
+   them against the slice; the unit also ends when the drive spends its work (REST_UNIT_LAYOUT_WORK). */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m)
 {
     DCHECK(m->axis <= ES_Y, "a scrolling box's measurement was continued after both axes were measured");

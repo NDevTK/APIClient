@@ -38,10 +38,22 @@ in its flow's member call. `solver/dom_cow.c` asserts this.
 3. That body stages its cursor and suspends (`layout_job_suspend`).
 4. The drive loop computes the topmost suspended question.
 
-The resting drive stops when the activation's engine work reaches the rest unit. Host layout work is charged in
-the opcode unit by its input (`thread_work_charge`). The item-count allowances are rest granularities that
-converge on that one currency. At a rest, `layout_job_leave` asserts the job holds only suspended entries, so a
-rest carries no C state.
+The resting drive stops when the activation's engine work reaches the rest unit, `REST_UNIT_LAYOUT_WORK` in
+`solver/rest_unit.c`. Layout runs no opcodes, so that work is its host work, charged in the opcode unit by its
+input as it happens (`thread_work_charge`): a question body by the box, a line box fill by its items and box
+metrics, a scan by the style asks of the elements it reads, a cascade build by its selector tests. A body, a fill
+or a scan reads `layout_job_allowance_spent` before each step and holds its place where it answers true. No count
+of boxes, items or elements decides a rest, so a rest falls at the same work on every page and on every host.
+
+The unit is chosen in work as every rest unit is. Its ceiling is bound (2): one activation, plus the body past
+its last check, which the drive cannot interrupt, plus its driver's own reads, stays under the scheduler's
+quantum; a quarter of the quantum leaves the other three quarters for those. Its floor is a rest's cost: a
+yield, a re-rank and a re-entry whose suspended bodies re-run their asks against the memo. That cost is not
+work, so a finer unit buys a nearer offer the ceiling already bounds with CPU the currency does not see; the
+unit is the ceiling's. The cascade's rule and emit counts (`REST_UNIT_CASCADE_RULES`, `REST_UNIT_CASCADE_EMITS`)
+still stop an activation beside the work; they are the cascade's to move into work.
+
+At a rest, `layout_job_leave` asserts the job holds only suspended entries, so a rest carries no C state.
 
 ## What is converted, in order of the cut it makes
 

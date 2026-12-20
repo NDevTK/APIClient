@@ -841,14 +841,14 @@ static bool is_label_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t
             h->meas->collected = true;
             break;
         }
-        if (rests && !layout_job_line_items_left()) return false;
+        if (rests && layout_job_allowance_spent()) return false;
         text_run_measure_text_step(&h->meas->m, &h->meas->text);
-        if (rests) layout_job_line_items_spend(1);
+        if (rests) layout_job_line_items_charge(1);
     }
     while (!text_run_measure_finish_done(&h->meas->m)) {
-        if (rests && !layout_job_line_items_left()) return false;
+        if (rests && layout_job_allowance_spent()) return false;
         text_run_measure_finish_step(&h->meas->m);
-        if (rests) layout_job_line_items_spend(1);
+        if (rests) layout_job_line_items_charge(1);
     }
     h->sizes.min_content = text_run_measure_min_content(&h->meas->m);
     h->sizes.max_content = text_run_measure_max_content(&h->meas->m);
@@ -920,14 +920,14 @@ static bool is_menu_label_steps(lxb_dom_element_t *select, IsHeld *h, bool rests
             h->meas->collected = true;
             break;
         }
-        if (rests && !layout_job_line_items_left()) return false;
+        if (rests && layout_job_allowance_spent()) return false;
         text_run_measure_text_step(&h->meas->m, &h->meas->text);
-        if (rests) layout_job_line_items_spend(1);
+        if (rests) layout_job_line_items_charge(1);
     }
     while (!text_run_measure_finish_done(&h->meas->m)) {
-        if (rests && !layout_job_line_items_left()) return false;
+        if (rests && layout_job_allowance_spent()) return false;
         text_run_measure_finish_step(&h->meas->m);
-        if (rests) layout_job_line_items_spend(1);
+        if (rests) layout_job_line_items_charge(1);
     }
     if (text_run_measure_max_content(&h->meas->m).px > k->widest)
         k->widest = text_run_measure_max_content(&h->meas->m).px;
@@ -980,14 +980,14 @@ static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
             if (!is_menu_label_steps(select, h, rests)) return false;
             continue;
         }
-        if (rests && !layout_job_line_items_left()) return false;
+        if (rests && layout_job_allowance_spent()) return false;
         if (k->collecting) {
             const char *t;
             size_t n;
 
             if (!html_option_text_done(&k->text)) {
                 html_option_text_step(&k->text);
-                if (rests) layout_job_line_items_spend(1);
+                if (rests) layout_job_line_items_charge(1);
                 continue;
             }
             t = html_option_text_result(&k->text, &n);
@@ -1008,7 +1008,7 @@ static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
             k->summary = true;
             continue;
         }
-        if (rests) layout_job_line_items_spend(1);
+        if (rests) layout_job_line_items_charge(1);
         if (k->at->type == LXB_DOM_NODE_TYPE_ELEMENT && k->at->ns == LXB_NS_HTML &&
             lxb_html_tree_node_is(k->at, LXB_TAG_OPTION)) {
             size_t len = 0;
@@ -1165,7 +1165,7 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
     if (h->meas == NULL) {
         /* Collected before any of it is measured: [UAX14]'s rules read forward past the boundary they decide
            (LB25 by three characters, LB9 across any number of marks); see core/layout/text_run.h. */
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         h->meas = is_measure_new();
         k = h->meas;
         text_run_measure_init(&k->m);
@@ -1179,7 +1179,7 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
     while (!k->collected) {
         size_t n;
 
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         if (k->walk.done && !k->in_text) {
             inline_run_walk_end(&k->walk);
             text_run_measure_finish_begin(&k->m);
@@ -1188,17 +1188,17 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
         }
         n = is_collect_step(k);
         if (n == 0) {
-            DCHECK(!layout_job_line_items_left() || layout_job_deferred(),
-                   "an atomic inline's intrinsic sizes answered \"not yet\" with the line box items unspent and no "
+            DCHECK(layout_job_allowance_spent() || layout_job_deferred(),
+                   "an atomic inline's intrinsic sizes answered \"not yet\" with the drive's allowance unspent and no "
                    "question deferred (a grid's tracks are one); their \"not yet\" is one of those two");
             return false;
         }
-        layout_job_line_items_spend(n);
+        layout_job_line_items_charge(n);
     }
     while (!text_run_measure_finish_done(&k->m)) {
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         text_run_measure_finish_step(&k->m);
-        layout_job_line_items_spend(1);
+        layout_job_line_items_charge(1);
     }
     h->sizes.min_content = css_px_max(text_run_measure_min_content(&k->m), k->floats.min);
     h->sizes.max_content = css_px_max(text_run_measure_max_content(&k->m), k->floats.rows);
@@ -1732,7 +1732,7 @@ static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
         lxb_dom_node_t *brk;
         BlockFlowRun run;
 
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         brk = block_flow_next_block_box(el, h->prev);
         run.after = h->prev;
         run.end = brk;
@@ -1742,7 +1742,7 @@ static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
                                               : !intrinsic_inline_sizes_ask(lxb_dom_interface_element(brk)))
             return false;
         h->prev = brk;
-        layout_job_line_items_spend(1);
+        layout_job_line_items_charge(1);
     }
 }
 
@@ -1772,21 +1772,21 @@ static bool is_table_steps(TableRef table, IsHeld *h)
     IsTable *t;
 
     if (h->table == NULL) {
-        if (!layout_job_line_items_left() || !table_box_ask(table)) return false;
+        if (layout_job_allowance_spent() || !table_box_ask(table)) return false;
         h->table = lexbor_calloc(1, sizeof *h->table);
         CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
         table_grid_build(table, &h->table->grid);
         h->table->ncaptions = table_box_captions(table, &h->table->captions);
         DCHECK(h->table->captions != NULL || h->table->ncaptions == 0,
                "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array");
-        layout_job_line_items_spend(h->table->grid.ncells + h->table->ncaptions + 1);
+        layout_job_line_items_charge(h->table->grid.ncells + h->table->ncaptions + 1);
     }
     t = h->table;
     while (t->at < t->grid.ncells + t->ncaptions) {
         const TableBoxCell *cell = t->at < t->grid.ncells ? &t->grid.cells[t->at].box : NULL;
         bool ready;
 
-        if (!layout_job_line_items_left()) return false;
+        if (layout_job_allowance_spent()) return false;
         /* A caption or an element cell is measured as its element; §17.2.1's anonymous cell as its range's
            run of its container's content (core/layout/block_flow.h's `block_flow_anonymous_cell_run`). */
         if (cell == NULL)
@@ -1797,7 +1797,7 @@ static bool is_table_steps(TableRef table, IsHeld *h)
             ready = intrinsic_inline_run_sizes_ask(cell->container, block_flow_anonymous_cell_run(cell));
         if (!ready) return false;
         t->at++;
-        layout_job_line_items_spend(1);
+        layout_job_line_items_charge(1);
     }
     is_table_release(h);
     return true;

@@ -57,32 +57,6 @@ typedef enum {
        yields to the scheduler after each unit. Cost: one box's derivation, which lays out what it asks, so the
        document sizes it; bound (2) is asserted around each unit. */
     REST_UNIT_LAYOUT_DESCENDANTS,
-    /* One box laid out under a resting drive in one activation (core/layout/layout_job.h): a question body
-       opened, or an anonymous block box a body's stack walk lays out. Past this many an ask is deferred or the
-       walk stages and suspends, and the step machine that owns the drive rests. Cost: one box's own work
-       between its asks; bound (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket the drive runs
-       inside. */
-    REST_UNIT_LAYOUT_BOXES,
-    /* One element classified under a resting drive by a scan of a box's descendants (core/layout/block_flow.h):
-       CSS 2.2 §9.5's search of a block formatting context for its floats, §9.4.2's establishing condition
-       over a block container's content, or the style ask over a box's child sequence (core/layout/box_tree.h).
-       Each walks the whole population where it finds nothing. Past this many
-       the scan holds its place and the drive rests. Cost: one element's `display`, `position` and `float`, the
-       first read of which builds its cascaded style; bound (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS
-       bracket. */
-    REST_UNIT_LAYOUT_ELEMENT_SCAN,
-    /* One item of an inline formatting context's collection (core/layout/text_run.h: a character, a box edge,
-       a forced break or an atomic inline) taken by a step of its fill under a resting drive
-       (core/layout/line_box.h): css-sizing-3 §2.1's walk, CSS 2.2 §9.4.2's distribution or §10.8's line box
-       extents. Past this many the fill is held and the drive rests. Cost: a few advance measures and one
-       `white-space` read; bound (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket. */
-    REST_UNIT_LAYOUT_LINE_ITEMS,
-    /* One inline box's CSS 2.2 §10.8.1 metrics derived by a resting drive's line box walks (core/layout/
-       line_box.h): a strut's `A'` and `D'` from the box's first available font and used `line-height`, or an
-       atomic inline's split margin box. Counted apart from REST_UNIT_LAYOUT_LINE_ITEMS because one costs what a
-       hundred of those do, and how many a line derives is the document's choice (a box per character).
-       Cost: three font metric derivations or one memoized layout answer; bound (2) as above. */
-    REST_UNIT_LAYOUT_LINE_METRICS,
     /* One style rule tested against one element by the author origin's match (core/css/css_match_result.h),
        built under a resting drive. Past this many the build parks its position in the job's cascade record and
        the drive rests. Cost: one selector match, whose compound and attribute tests the sheet chooses; bound
@@ -99,10 +73,11 @@ typedef enum {
        REST_UNIT_LAYOUT_DESCENDANTS bracket. */
     REST_UNIT_CSS_PARSE_BYTES,
     /* One unit of engine work (opcodes and host charges, core/timing/thread_work.h) a resting drive spends in
-       one activation, beside the six counts above: a body the drive takes, resumed or new, a cascade it
-       reads and a walk step all spend it, so an activation whose work is in no counted item still stops at
-       the drive's next pick. Cost: one unit, by definition; bound (2) is asserted by the
-       REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+       one activation (core/layout/layout_job.h): layout's rest granularity, beside the cascade's two counts
+       above. A box's question body, a line box item and metric, a scanned element's style ask and a cascade the
+       drive builds each charge their work as they run, so a body, a fill or a scan checks the allowance before
+       its next step and holds its place where it is spent, and the step machine that owns the drive rests.
+       Cost: one unit, by definition; bound (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket. */
     REST_UNIT_LAYOUT_WORK,
     /* One unit of the cycle collector's work (quickjs.h's JS_GCStep: an object or an edge visited, or a slot a
        teardown releases) in one collector step, of the trial or of the freeing. The slice the collector holds
