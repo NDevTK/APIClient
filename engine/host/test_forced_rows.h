@@ -475,6 +475,12 @@ long tf_census_row(const char *js, const char *census, const char *key);
 int s_fired_with(const char *js, const char *sink, const char *const *needles, int n);
 
 
+/* The entry point row (solver/entry_point.h) whose line holds every one of the `n` `needles`, or NULL for none,
+   from the rows as the zone's record store keeps them: each identity's latest line. Each call first drains
+   entry_point_take, whose one reader this host, having no zone, is; one document runs per invocation, so the rows
+   are its. Asserts no two rows hold the needles. Borrowed until the next call. */
+const char *tf_entry_row(const char *const *needles, int n);
+
 /* A document's rows: appends the Probe records its statements answer, computed from the result record `js`. */
 typedef void (*TfRowsFn)(const char *js, Probe *tab, int *n);
 /* Enters `fn` into the table probes_eval walks, ordered by `file` so every link of the program walks it in one

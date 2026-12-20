@@ -2,6 +2,7 @@
 /* The probe rows' shared half (test_forced_rows.h). */
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "solver/entry_point.h"
 
 /* The registered rows functions, sorted by their file; registration order breaks a tie. */
 static struct { TfRowsFn fn; const char *file; } *g_tf_rows;
@@ -1898,3 +1899,64 @@ static int tf_json_has_string(const TfJson *v, const char *s) {
 }
 
 int tf_result_has_string(const char *js, const char *s) { return tf_json_has_string(tf_result(js), s); }
+
+/* The entry point rows the take handed out: each identity's latest line, owned, in the order identities were first
+   taken. */
+static struct { char *identity, *line; } *g_tf_entries;
+static size_t g_tf_entries_n, g_tf_entries_cap;
+
+/* The row line `line` of `n` bytes, kept over its identity's earlier line. */
+static void tf_entry_keep(const char *line, size_t n) {
+    static const char K[] = "{\"identity\":\"";
+    const char *id = line + sizeof K - 1, *q = n > sizeof K - 1 ? memchr(id, '"', n - (sizeof K - 1)) : NULL;
+    char *kept = strndup(line, n), *ident;
+    size_t r;
+
+    CHECKF(q && !strncmp(line, K, sizeof K - 1), "an entry point row does not open with its identity: %.*s",
+           (int)n, line);
+    ident = strndup(id, (size_t)(q - id));
+    CHECK(kept && ident, "test_forced: OOM keeping an entry point row");
+    for (r = 0; r < g_tf_entries_n && strcmp(g_tf_entries[r].identity, ident); r++) {}
+    if (r < g_tf_entries_n) {
+        free(ident);
+        free(g_tf_entries[r].line);
+        g_tf_entries[r].line = kept;
+        return;
+    }
+    if (g_tf_entries_n == g_tf_entries_cap) {
+        g_tf_entries_cap = g_tf_entries_cap ? 2 * g_tf_entries_cap : 16;
+        g_tf_entries = realloc(g_tf_entries, g_tf_entries_cap * sizeof *g_tf_entries);
+        CHECK(g_tf_entries, "test_forced: OOM keeping an entry point row");
+    }
+    g_tf_entries[g_tf_entries_n].identity = ident;
+    g_tf_entries[g_tf_entries_n++].line = kept;
+}
+
+const char *tf_entry_row(const char *const *needles, int n) {
+    const char *page, *hit = NULL;
+
+    while (*(page = entry_point_take())) {
+        const char *p = strchr(page, '\n');
+
+        CHECKF(p && (size_t)(p - page) == strlen(ENTRY_TAKE_SPELLING) &&
+                   !strncmp(page, ENTRY_TAKE_SPELLING, (size_t)(p - page)),
+               "an entry point take page does not open with " ENTRY_TAKE_SPELLING ": %.40s", page);
+        for (p++; *p;) {
+            const char *e = strchr(p, '\n');
+
+            CHECK(e, "an entry point take page's last row has no line end");
+            tf_entry_keep(p, (size_t)(e - p));
+            p = e + 1;
+        }
+    }
+    for (size_t r = 0; r < g_tf_entries_n; r++) {
+        int k = 0;
+
+        while (k < n && strstr(g_tf_entries[r].line, needles[k])) k++;
+        if (k < n) continue;
+        DCHECKF(!hit, "two entry point rows hold the needles a row names one entry point by: %s and %s", hit,
+                g_tf_entries[r].line);
+        hit = g_tf_entries[r].line;
+    }
+    return hit;
+}
