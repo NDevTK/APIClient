@@ -721,11 +721,15 @@ static JSValue js_gc_now(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return JS_UNDEFINED;
 }
 
-/* `gapSite(which)`: cross one of this fixture's own DFAIL constructs and return, as a release build does at any
-   DFAIL; a dev build aborts there. A fixture's own surface, defined in both builds so their globals are one. */
+const char tf_gap_site_file[] = __FILE__;
+
+/* `gapSite(which[, detail])`: cross one of this fixture's own DFAIL constructs and return, as a release build does
+   at any DFAIL; a dev build aborts there. Construct 4 is a DFAILF_DETAIL tallied by `detail`. A fixture's own
+   surface, defined in both builds so their globals are one. */
 static JSValue js_gap_site(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     int32_t which = -1;
     char why[96];
+    const char *detail;
 
     (void)this_val;
     if (argc < 1 || JS_ToInt32(ctx, &which, argv[0]) < 0) return JS_EXCEPTION;
@@ -737,7 +741,12 @@ static JSValue js_gap_site(JSContext *ctx, JSValueConst this_val, int argc, JSVa
         snprintf(why, sizeof why, "%s", TF_GAP_COMPOSED);
         DFAIL(why);
         break;
-    default: return JS_ThrowRangeError(ctx, "gapSite takes 0, 1, 2 or 3");
+    case 4:
+        if (argc < 2 || !(detail = JS_ToCString(ctx, argv[1]))) return JS_EXCEPTION;
+        DFAILF_DETAIL(detail, TF_GAP_DETAIL, detail);
+        JS_FreeCString(ctx, detail);
+        break;
+    default: return JS_ThrowRangeError(ctx, "gapSite takes 0, 1, 2, 3 or 4");
     }
     return JS_UNDEFINED;
 }

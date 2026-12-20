@@ -1143,9 +1143,9 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
         if (css_shipped_property_is(name))
-            DFAILF("a page declares `%s`, a property Chrome 155 ships and this engine has not built, so the "
-                   "declaration is dropped as an unknown one. Build the property (its grammar, computed value and "
-                   "every effect), or the supported property it aliases", name);
+            DFAILF_DETAIL(name, "a page declares `%s`, a property Chrome 155 ships and this engine has not built, "
+                          "so the declaration is dropped as an unknown one. Build the property (its grammar, computed "
+                          "value and every effect), or the supported property it aliases", name);
         return;
     }
     lh = css_shorthand_longhands(name, &n);

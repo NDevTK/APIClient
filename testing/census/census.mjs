@@ -368,13 +368,26 @@ export function table(outDir) {
       if (!gaps.has(gk)) gaps.set(gk, { siteFile: g.siteFile, message: g.message, seeds: [], reached: 0 });
       const row = gaps.get(gk);
       row.seeds.push(s.id); row.reached += g.reached;
+      /* A DFAILF_DETAIL construct tallies its crossings by the input each named (solver/gap_report.h). */
+      if (g.details !== undefined) {
+        if (!Array.isArray(g.details) || !Number.isInteger(g.detailsUnkept))
+          throw new Error(`seed ${s.id}: a gap row's details are not {details: [...], detailsUnkept}`);
+        row.details ??= new Map(); row.detailsUnkept = (row.detailsUnkept ?? 0) + g.detailsUnkept;
+        for (const d of g.details) {
+          if (!row.details.has(d.detail)) row.details.set(d.detail, { detail: d.detail, seeds: [], reached: 0 });
+          const dr = row.details.get(d.detail);
+          dr.seeds.push(s.id); dr.reached += d.reached;
+        }
+      }
     }
   }
   const bySeeds = (a, b) => b.seeds.length - a.seeds.length || a.file?.localeCompare?.(b.file) || 0;
   const doc = {
     revisions, regimes: [...new Set(seeds.map((s) => s.regime))], seeds: seeds.length, terminals,
     crashes: [...crashes.values()].sort(bySeeds),
-    gaps: [...gaps.values()].sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached),
+    gaps: [...gaps.values()].sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached)
+      .map((g) => g.details ? { ...g, details: [...g.details.values()]
+        .sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached || a.detail.localeCompare(b.detail)) } : g),
     perSeed: seeds.map((s) => ({ id: s.id, terminal: s.terminal.kind, crash: crashKey(s.terminal), wallS: s.wallS,
                                  seedStatus: s.seed ? s.seed.status : null, sends: s.sends.length,
                                  declined: s.declined.length, surface: s.surface,
@@ -405,6 +418,12 @@ export function table(outDir) {
   else {
     L.push('| seeds | reached | siteFile | message | reached by |', '|---|---|---|---|---|');
     for (const g of doc.gaps) L.push(`| ${g.seeds.length} | ${g.reached} | ${g.siteFile} | ${g.message.slice(0, 200)} | ${g.seeds.join(' ')} |`);
+    for (const g of doc.gaps.filter((x) => x.details)) {
+      L.push('', `### Inputs that reached ${g.siteFile}: ${g.message.slice(0, 120)}`, '',
+             `${g.details.length} distinct; ${g.detailsUnkept} crossings had no room for their detail.`, '',
+             '| seeds | reached | detail | reached by |', '|---|---|---|---|');
+      for (const d of g.details) L.push(`| ${d.seeds.length} | ${d.reached} | ${d.detail.replace(/\|/g, '\\|')} | ${d.seeds.join(' ')} |`);
+    }
   }
   L.push('', '## Per seed', '', '| seed | terminal | wall s | seed status | sends | declined | fetch call sites | sinks | page errors | load1 |',
          '|---|---|---|---|---|---|---|---|---|---|');

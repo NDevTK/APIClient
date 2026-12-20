@@ -301,6 +301,9 @@ APICLIENT_PRINTF(1, 2)
 static inline int apiclient_assert_fmt_check(const char *fmt, ...) { (void) fmt; return 0; }
 #define APICLIENT_FMT_UNUSED(...) ((void) sizeof apiclient_assert_fmt_check(__VA_ARGS__))
 
+/* A DFAILF_DETAIL's detail, typed as the string its tally copies. */
+static inline const char *apiclient_gap_detail_check(const char *detail) { return detail; }
+
 #if !APICLIENT_DCHECK_AUDIT
 #define CHECK(cond, msg)  do { if (!(cond)) { APICLIENT_ASSERT_EMIT("@E", #cond, (msg)); abort(); } } while (0)
 #define CHECK_FAIL(msg)   do { APICLIENT_ASSERT_EMIT("@E", "unreachable", (msg)); abort(); } while (0)
@@ -323,6 +326,11 @@ static inline int apiclient_assert_fmt_check(const char *fmt, ...) { (void) fmt;
 #define DCHECKF(cond, ...) \
   do { if (!APICLIENT_UNPRICED(cond)) { APICLIENT_ASSERT_EMITF("@WHY", #cond, __VA_ARGS__); abort(); } } while (0)
 #define DFAILF(...)        do { APICLIENT_ASSERT_EMITF("@WHY", "unreachable", __VA_ARGS__); abort(); } while (0)
+/* DFAILF_DETAIL — a DFAILF whose release crossings are also tallied by `detail`, a string naming which input
+   reached it (quickjs-gap.h's apiclient_gap_details), so a result lists the inputs under one construct. Unlike a
+   DFAILF's arguments, `detail` is evaluated in release, once; the format should state it for the dev record. */
+#define DFAILF_DETAIL(detail, ...) \
+  do { (void) sizeof apiclient_gap_detail_check(detail); DFAILF(__VA_ARGS__); } while (0)
 /* DCHECK_PRICED — no unpriced span is open here: this code is engine work, a rest or a write no assert's
    condition and no dev-only derivation may reach. It reads the depth before any span of its own. */
 #define DCHECK_PRICED(msg) \
@@ -336,6 +344,9 @@ static inline int apiclient_assert_fmt_check(const char *fmt, ...) { (void) fmt;
 #define DCHECKF(cond, ...) do { (void)sizeof(cond); APICLIENT_FMT_UNUSED(__VA_ARGS__); } while (0)
 #define DFAILF(...)        do { APICLIENT_FMT_UNUSED(__VA_ARGS__); \
                                 APICLIENT_GAP_REACH(APICLIENT_GAP_FORMAT(__VA_ARGS__, 0)); } while (0)
+#define DFAILF_DETAIL(detail, ...) \
+  do { APICLIENT_FMT_UNUSED(__VA_ARGS__); \
+       APICLIENT_GAP_REACH_DETAIL(APICLIENT_GAP_FORMAT(__VA_ARGS__, 0), apiclient_gap_detail_check(detail)); } while (0)
 #endif
 
 /* COUNTOF(a) — THE EXTENT OF AN ARRAY, AND A COMPILE ERROR ON A POINTER.

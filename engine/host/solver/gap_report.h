@@ -21,7 +21,9 @@
 /* The list as a JSON array in first-reach order, one `{siteFile, siteLine, message, composed, reached}` per
    construct: `siteFile` and `message` are its identity (`message` is a DFAIL's literal or a DFAILF's format),
    `siteLine` locates it, and `reached` counts crossings. `composed` is true where the site handed DFAIL a text it built, and
-   `message` is then that text as the first reach wrote it. Caller frees. NULL when the allocator refused the
+   `message` is then that text as the first reach wrote it. A DFAILF_DETAIL construct adds `details`, its
+   crossings by the input each named (`{detail, reached}` in first-reach order), and `detailsUnkept`, the
+   crossings whose detail found no room. Caller frees. NULL when the allocator refused the
    composition, which result.c's at-rest loop answers by selling and composing again. */
 int gap_report_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 

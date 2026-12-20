@@ -712,11 +712,14 @@ char *rf_recipe_of(const char *js, size_t *n);
 #define TF_REFIRE_FILTERED "188888888888888"
 
 
-/* The four constructs `gapSite` crosses, as the result document's `_instanceGaps` states each: a DFAIL's literal,
-   a DFAILF's format, and for a text the site composed, that text as its first reach wrote it. */
+/* The five constructs `gapSite` crosses, as the result document's `_instanceGaps` states each: a DFAIL's literal,
+   a DFAILF's format (a DFAILF_DETAIL's too), and for a text the site composed, that text as its first reach wrote
+   it. */
 #define TF_GAP_FIRST "the fixture's gapSite(0) was crossed: a construct only the release-only gapsite document reaches"
 #define TF_GAP_SECOND "the fixture's gapSite(1) was crossed: a construct only the release-only gapsite document reaches"
 #define TF_GAP_FORMAT "the fixture's gapSite(%d) was crossed, stated by its format"
 #define TF_GAP_COMPOSED "the fixture's gapSite(3) was crossed, stated by a text the site composed"
+extern const char tf_gap_site_file[];   /* the file gapSite's constructs state, as test_forced.c is compiled */
+#define TF_GAP_DETAIL "the fixture's gapSite(4) was crossed with `%s`, tallied by that detail"
 
 #endif /* ENGINE_HOST_TEST_FORCED_ROWS_H */

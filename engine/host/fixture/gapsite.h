@@ -1,7 +1,8 @@
-/* The gap-site document: a page whose one function crosses four DFAIL constructs the fixture owns
+/* The gap-site document: a page whose one function crosses five DFAIL constructs the fixture owns
    (test_forced.c's `gapSite`) and then fetches, so a release run both records the sites and shows it went on.
    The first construct is crossed twice with the second between, so the rows read a count and a first-reach
-   order; the third is a DFAILF and the fourth hands DFAIL a text it composed. A release document only: a dev
+   order; the third is a DFAILF, the fourth hands DFAIL a text it composed, and the fifth is a DFAILF_DETAIL
+   crossed under two details, one of them twice. A release document only: a dev
    build aborts at the first crossing, so TF_DOCS lists it where APICLIENT_DEV is 0.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -17,6 +18,7 @@ static const char HTML_GAPSITE[] =
     "function gapArm() {"
     "  gapSite(0); gapSite(1); gapSite(0);"
     "  gapSite(2); gapSite(3);"
+    "  gapSite(4, 'gap'); gapSite(4, 'object-fit'); gapSite(4, 'gap');"
     "  fetch('/api/gap-continued');"
     "}"
     "gapArm();"

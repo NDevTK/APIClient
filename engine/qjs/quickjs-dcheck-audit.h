@@ -6,7 +6,8 @@
    The markers are `const`: they add no memory effect to the function that holds them. A CHECK's failure arm and
    an `abort()` are unreachable here, so an aborting path adds none either and an accessor that CHECKs still infers
    as a reader. Both check headers include <stdlib.h> before this one.
-   A DFAIL's message is evaluated in release too (quickjs-gap.h), so it is evaluated here outside any region. */
+   A DFAIL's message and a DFAILF_DETAIL's detail are evaluated in release too (quickjs-gap.h), so each is
+   evaluated here outside any region. */
 #ifndef QUICKJS_DCHECK_AUDIT_H
 #define QUICKJS_DCHECK_AUDIT_H
 
@@ -23,6 +24,7 @@ __attribute__((const, nothrow)) int apiclient_dcheck_audit_leave(int id, ...);
                                 APICLIENT_DCHECK_AUDIT_SITE(__COUNTER__, 1, __VA_ARGS__); } while (0)
 #define DFAIL(msg)         ((void) (msg))
 #define DFAILF(...)        APICLIENT_DCHECK_AUDIT_SITE(__COUNTER__, 1, __VA_ARGS__)
+#define DFAILF_DETAIL(detail, ...) do { (void) (detail); DFAILF(__VA_ARGS__); } while (0)
 #define DCHECK_PRICED(msg) ((void) 0)
 
 #define abort() __builtin_unreachable()

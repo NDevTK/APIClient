@@ -81,7 +81,7 @@ const ws = (s) => String(s).replace(/\s+/g, ' ').trim();
    put the message run at the first argument after the cond. */
 const MACROS = [
   ['DCHECKF', 1], ['DCHECKF_ONCE', 1], ['DCHECK', 1], ['CHECKF', 1], ['CHECK', 1],
-  ['DFAILF', 0], ['DFAIL', 0], ['CHECK_FAILF', 0], ['CHECK_FAIL', 0],
+  ['DFAILF_DETAIL', 0], ['DFAILF', 0], ['DFAIL', 0], ['CHECK_FAILF', 0], ['CHECK_FAIL', 0],
 ];
 
 /* ONE PASS OVER THE SOURCE: COMMENTS OUT, STRING RUNS JOINED, CHAR LITERALS LEFT ALONE. A `/*` inside a string

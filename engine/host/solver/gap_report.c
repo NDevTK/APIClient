@@ -19,6 +19,39 @@ static void gap_composed_text(JsonBuf *b, const struct apiclient_gap_site *s)
     json_buf_str(b, cut);
 }
 
+/* A DFAILF_DETAIL site's tally: `"details":[{detail, reached}…]` in first-reach order and `"detailsUnkept"`. Read
+   under the tally's lock, so the rows are one sample. */
+static void gap_details(JsonBuf *b, struct apiclient_gap_details *d)
+{
+    unsigned long long unkept;
+    size_t i;
+    char num[32];
+
+    while (__atomic_test_and_set(&d->lock, __ATOMIC_ACQUIRE)) { }
+    json_buf_raw(b, ",");
+    json_buf_key(b, "details");
+    json_buf_raw(b, "[");
+    for (i = 0; i < d->kept; i++) {
+        CHECK(d->rows[i].reached > 0 && d->rows[i].text[0] != '\0',
+              "a kept gap detail states no crossing or no text — apiclient_gap_tally writes both before it counts "
+              "a row as kept, so this tally holds a row it did not write");
+        json_buf_raw(b, i == 0 ? "{" : ",{");
+        json_buf_key(b, "detail");
+        json_buf_str(b, d->rows[i].text);
+        json_buf_raw(b, ",");
+        json_buf_key(b, "reached");
+        snprintf(num, sizeof num, "%llu", d->rows[i].reached);
+        json_buf_raw(b, num);
+        json_buf_raw(b, "}");
+    }
+    unkept = d->unkept;
+    __atomic_clear(&d->lock, __ATOMIC_RELEASE);
+    json_buf_raw(b, "],");
+    json_buf_key(b, "detailsUnkept");
+    snprintf(num, sizeof num, "%llu", unkept);
+    json_buf_raw(b, num);
+}
+
 int gap_report_json(JsonBuf *b)
 {
     /* The head before the count: a site is numbered before it is linked, so every site reachable from this
@@ -75,6 +108,7 @@ int gap_report_json(JsonBuf *b)
         json_buf_key(b, "reached");
         snprintf(num, sizeof num, "%llu", __atomic_load_n(&s->reached, __ATOMIC_RELAXED));
         json_buf_raw(b, num);
+        if (s->details != NULL) gap_details(b, s->details);
         json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");

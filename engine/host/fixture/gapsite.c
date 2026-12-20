@@ -2,28 +2,32 @@
 
 /* The gapsite document is a member of the release build only: its page crosses DFAIL constructs. */
 #if !APICLIENT_DEV
-/* The row of the document's `_instanceGaps` that states a construct of this file and ends in `tail` (the row's
-   bytes from its `"message"` key through its closing brace), or NULL. No message here holds a brace. */
+/* The row of the document's `_instanceGaps` that states a construct of gapSite's file (tf_gap_site_file) and ends
+   in `tail` (the row's bytes from its `"message"` key through its closing brace), or NULL: the tail is followed
+   by the next row or by the list's close. No message here holds a brace. */
 static const char *tf_gap_row(const char *js, const char *tail) {
-    static const char open[] = "{\"siteFile\":\"" __FILE__ "\",\"siteLine\":";
     const char *g = strstr(js, "\"_instanceGaps\":["), *row;
+    char open[512];
 
     if (!g) return NULL;
+    snprintf(open, sizeof open, "{\"siteFile\":\"%s\",\"siteLine\":", tf_gap_site_file);
     for (row = strstr(g, open); row; row = strstr(row + 1, open)) {
-        const char *end = strchr(row, '}'), *m = strstr(row, tail);
+        const char *m = strstr(row, tail), *after = m ? m + strlen(tail) : NULL, *next = strstr(row + 1, open);
 
-        if (m && end && m + strlen(tail) == end + 1) return row;
+        if (m && (next == NULL || m < next) && (*after == ']' || strncmp(after, ",{\"siteFile\":", 13) == 0))
+            return row;
     }
     return NULL;
 }
 
-/* The rows of the `gapsite` document (fixture/gapsite.h): the page went on past four DFAIL constructs, and the
+/* The rows of the `gapsite` document (fixture/gapsite.h): the page went on past five DFAIL constructs, and the
    result document lists each by file and message with its count, in the order they were first reached. */
 static void probes_gapsite(const char *js, Probe *tab, int *n) {
     const char *first = tf_gap_row(js, "\"message\":\"" TF_GAP_FIRST "\",\"composed\":false,\"reached\":2}");
     const char *second = tf_gap_row(js, "\"message\":\"" TF_GAP_SECOND "\",\"composed\":false,\"reached\":1}");
     const char *c_why = NULL, *g_why = NULL, *l_why = NULL, *o_why = NULL, *f_why = NULL, *t_why = NULL;
-    int c_tt = 1, g_tt = 1, l_tt = 1, o_tt = 1, f_tt = 1, t_tt = 1;
+    const char *d_why = NULL;
+    int c_tt = 1, g_tt = 1, l_tt = 1, o_tt = 1, f_tt = 1, t_tt = 1, d_tt = 1;
 
     fold_row(&c_tt, &c_why, !!strstr(js, "\"/api/gap-continued\""),
              "NOT REACHED: there is no /api/gap-continued record, so the page did not go on past its gap sites");
@@ -40,6 +44,12 @@ static void probes_gapsite(const char *js, Probe *tab, int *n) {
     fold_row(&t_tt, &t_why,
              !!tf_gap_row(js, "\"message\":\"" TF_GAP_COMPOSED "\",\"composed\":true,\"reached\":1}"),
              "the construct handed a composed text is not listed by that text and marked composed");
+    fold_row(&d_tt, &d_why,
+             !!tf_gap_row(js, "\"message\":\"" TF_GAP_DETAIL "\",\"composed\":false,\"reached\":3,\"details\":["
+                              "{\"detail\":\"gap\",\"reached\":2},{\"detail\":\"object-fit\",\"reached\":1}],"
+                              "\"detailsUnkept\":0}"),
+             "the DFAILF_DETAIL construct is not listed once by its format with its three crossings tallied as "
+             "`gap` twice and `object-fit` once, in first-reach order");
     const Probe rows[] = {
         { "gap-continued", c_tt, "gapArm", SESS_EXPLORE, c_why },
         { "gap-field", g_tt, "gapArm", SESS_EXPLORE, g_why },
@@ -47,6 +57,7 @@ static void probes_gapsite(const char *js, Probe *tab, int *n) {
         { "gap-first-reach-order", o_tt, "gapArm", SESS_EXPLORE, o_why, .gate = "gap-listed-with-count" },
         { "gap-format-identity", f_tt, "gapArm", SESS_EXPLORE, f_why, .gate = "gap-field" },
         { "gap-composed-text", t_tt, "gapArm", SESS_EXPLORE, t_why, .gate = "gap-field" },
+        { "gap-detail-tally", d_tt, "gapArm", SESS_EXPLORE, d_why, .gate = "gap-field" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

@@ -38,6 +38,28 @@ struct apiclient_gap_site {
     unsigned long long reached;        /* crossings, a lifetime counter of the instance */
     unsigned long long order;          /* 1 for the site this instance reached first; 0 until reached */
     struct apiclient_gap_site *next;   /* the site linked before this one */
+    struct apiclient_gap_details *details;   /* a DFAILF_DETAIL site's tally; NULL at every other site */
+};
+
+/* The room a DFAILF_DETAIL site keeps: distinct details, and the bytes of each one's text with its terminator. */
+#define APICLIENT_GAP_DETAILS 512
+#define APICLIENT_GAP_DETAIL_CAP 64
+
+/* One detail of a site and its crossings. */
+struct apiclient_gap_detail {
+    char text[APICLIENT_GAP_DETAIL_CAP];
+    unsigned long long reached;
+};
+
+/* A DFAILF_DETAIL site's crossings tallied by the value it names (a property, an element), in first-reach order.
+   The construct stays one site; its details say which inputs reached it. A detail longer than its room, or one
+   arriving with every row taken, is counted in `unkept`, so the rows plus `unkept` sum to the site's crossings.
+   `lock` serialises a tally and a reader, for the threads run-test262 runs. */
+struct apiclient_gap_details {
+    struct apiclient_gap_detail rows[APICLIENT_GAP_DETAILS];
+    size_t kept;
+    unsigned long long unkept;
+    char lock;
 };
 
 /* Every site this instance has reached, newest first, and how many were numbered. */
@@ -73,6 +95,22 @@ static inline void apiclient_gap_reach(struct apiclient_gap_site *site, const ch
                                         __ATOMIC_RELEASE, __ATOMIC_RELAXED)) { }
 }
 
+/* Tally one crossing of a DFAILF_DETAIL site under `detail`. The site's own count was taken by apiclient_gap_reach. */
+static inline void apiclient_gap_tally(struct apiclient_gap_details *d, const char *detail)
+{
+    size_t n = strlen(detail), i;
+
+    while (__atomic_test_and_set(&d->lock, __ATOMIC_ACQUIRE)) { }
+    for (i = 0; i < d->kept && strcmp(d->rows[i].text, detail) != 0; i++) { }
+    if (i < d->kept) d->rows[i].reached++;
+    else if (n < APICLIENT_GAP_DETAIL_CAP && d->kept < APICLIENT_GAP_DETAILS) {
+        memcpy(d->rows[i].text, detail, n + 1);
+        d->rows[i].reached = 1;
+        d->kept++;
+    } else d->unkept++;
+    __atomic_clear(&d->lock, __ATOMIC_RELEASE);
+}
+
 /* The release form of DFAIL(msg): the construct's static record, and one crossing of it. `msg` is evaluated
    once, as the dev form evaluates it. A string literal is a constant expression and becomes the record's
    identity; anything else leaves `message` NULL and gives the site room for its text. */
@@ -80,8 +118,22 @@ static inline void apiclient_gap_reach(struct apiclient_gap_site *site, const ch
     static char apiclient_gap_text_[__builtin_constant_p(msg) ? 1 : APICLIENT_GAP_TEXT_CAP]; \
     static struct apiclient_gap_site apiclient_gap_site_ = { \
         __FILE__, __builtin_constant_p(msg) ? (msg) : (const char *) 0, \
-        apiclient_gap_text_, sizeof apiclient_gap_text_, 0, __LINE__, 0, 0, (struct apiclient_gap_site *) 0 }; \
+        apiclient_gap_text_, sizeof apiclient_gap_text_, 0, __LINE__, 0, 0, (struct apiclient_gap_site *) 0, \
+        (struct apiclient_gap_details *) 0 }; \
     apiclient_gap_reach(&apiclient_gap_site_, (msg)); \
+  } while (0)
+
+/* The release form of DFAILF_DETAIL: a literal `msg` (the format) as the construct's identity, and the crossing
+   tallied under `detail`, a NUL-terminated string evaluated once. */
+#define APICLIENT_GAP_REACH_DETAIL(msg, detail) do { \
+    static char apiclient_gap_text_[1]; \
+    static struct apiclient_gap_details apiclient_gap_details_; \
+    static struct apiclient_gap_site apiclient_gap_site_ = { \
+        __FILE__, (msg), apiclient_gap_text_, sizeof apiclient_gap_text_, 0, __LINE__, 0, 0, \
+        (struct apiclient_gap_site *) 0, &apiclient_gap_details_ }; \
+    const char *apiclient_gap_detail_ = (detail); \
+    apiclient_gap_reach(&apiclient_gap_site_, (msg)); \
+    apiclient_gap_tally(&apiclient_gap_details_, apiclient_gap_detail_); \
   } while (0)
 
 /* A DFAIL construct's record declared at the expansion of a shared helper's caller, for a helper whose DFAIL
@@ -90,7 +142,7 @@ static inline void apiclient_gap_reach(struct apiclient_gap_site *site, const ch
 #define APICLIENT_GAP_CALLER_SITE(name, msg) \
     static char name##_text_[1]; \
     static struct apiclient_gap_site name = { __FILE__, (msg), name##_text_, sizeof name##_text_, 0, __LINE__, 0, 0, \
-                                              (struct apiclient_gap_site *) 0 }
+                                              (struct apiclient_gap_site *) 0, (struct apiclient_gap_details *) 0 }
 
 /* A DFAILF's format, the first of its arguments. */
 #define APICLIENT_GAP_FORMAT(fmt, ...) fmt
