@@ -579,6 +579,13 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
 
 static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read };
 
+bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
+{
+    DCHECK(node != NULL && node->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "an element-state pseudo-class was asked of a node that is not an element");
+    return host_element_state(node, id, NULL);
+}
+
 const lxb_selectors_host_cb_t *selector_match_host_cb(void) { return &HOST_CB; }
 
 /* THE ONE ARENA, AND WHY ONE IS ENOUGH: there is NO REST POINT INSIDE A MATCH. lxb_selectors_match_node is a

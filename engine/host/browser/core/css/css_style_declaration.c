@@ -3965,6 +3965,15 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     svg_origin);
+    /* Chrome 155's html.css `:focus-visible { outline: auto 1px -webkit-focus-ring-color }`, the focus indication
+       HTML §15 leaves to the user agent (measured: a focused button, input and link compute `rgb(16, 16, 16)
+       auto 1px`, css23-chrome/ol2-chrome155.txt, lane scratchpad). */
+    if (selector_match_element_state(lxb_dom_interface_node(el), LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE)) {
+        css_cascaded_style_add_held(s, "outline-style", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "auto");
+        css_cascaded_style_add_held(s, "outline-width", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "1px");
+        css_cascaded_style_add_held(s, "outline-color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "-webkit-focus-ring-color");
+    }
 }
 
 /* THE TABLE'S OWN INVARIANT, asserted once per instance beside the shorthand table's. ONE `{tag, prop}` PAIR

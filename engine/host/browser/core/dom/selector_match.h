@@ -144,6 +144,10 @@ void selector_pred_settle(JSContext *ctx, const SelectorPred *p, bool holds);
 bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, const lxb_css_selector_list_t *list,
                          lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);
 
+/* Whether the element-state pseudo-class `id` (`:focus-visible`, `:checked`, ...) matches element `node`: the
+   predicate a selector's compound asks, for a reader that asks it without a selector (a UA rule written in C). */
+bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id);
+
 /* The same question for `node`'s pseudo-element `pseudo` (Selectors 4 §3.6.1): only the selectors whose subject
    compound names `pseudo` match, with `node` as their originating element. `pseudo` _UNDEF is
    selector_match_node. */
