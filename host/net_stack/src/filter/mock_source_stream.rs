@@ -26,25 +26,19 @@ struct QueuedResult {
 
 /// MockSourceStream.
 pub struct MockSourceStream {
-    read_one_byte_at_a_time: Cell<bool>,
-    always_report_has_more_bytes: Cell<bool>,
     results: RefCell<VecDeque<QueuedResult>>,
     awaiting_completion: Cell<bool>,
     dest_buffer: RefCell<Option<(IoBuffer, usize)>>,
     callback: RefCell<Option<CompletionOnceCallback>>,
-    expect_all_input_consumed: Cell<bool>,
 }
 
 impl MockSourceStream {
     pub fn new() -> Self {
         Self {
-            read_one_byte_at_a_time: Cell::new(false),
-            always_report_has_more_bytes: Cell::new(true),
             results: RefCell::new(VecDeque::new()),
             awaiting_completion: Cell::new(false),
             dest_buffer: RefCell::new(None),
             callback: RefCell::new(None),
-            expect_all_input_consumed: Cell::new(true),
         }
     }
 
@@ -57,14 +51,6 @@ impl MockSourceStream {
             assert!(data.len() <= 32 * 1024, "a read of {} bytes", data.len());
         }
         let mut results = self.results.borrow_mut();
-        if !data.is_empty() && self.read_one_byte_at_a_time.get() {
-            results.extend(data.iter().map(|&b| QueuedResult {
-                data: vec![b],
-                error: OK,
-                mode,
-            }));
-            return;
-        }
         results.push_back(QueuedResult {
             data: data.to_vec(),
             error,
@@ -99,24 +85,6 @@ impl MockSourceStream {
             r.error
         });
     }
-
-    pub fn set_read_one_byte_at_a_time(&self, read_one_byte_at_a_time: bool) {
-        self.read_one_byte_at_a_time.set(read_one_byte_at_a_time);
-    }
-
-    pub fn set_always_report_has_more_bytes(&self, always_report_has_more_bytes: bool) {
-        self.always_report_has_more_bytes
-            .set(always_report_has_more_bytes);
-    }
-
-    pub fn awaiting_completion(&self) -> bool {
-        self.awaiting_completion.get()
-    }
-
-    pub fn set_expect_all_input_consumed(&self, expect_all_input_consumed: bool) {
-        self.expect_all_input_consumed
-            .set(expect_all_input_consumed);
-    }
 }
 
 impl Drop for MockSourceStream {
@@ -125,12 +93,10 @@ impl Drop for MockSourceStream {
             return;
         }
         assert!(!self.awaiting_completion.get(), "a read is still pending");
-        if self.expect_all_input_consumed.get() {
-            assert!(
-                self.results.borrow().is_empty(),
-                "every queued result was read"
-            );
-        }
+        assert!(
+            self.results.borrow().is_empty(),
+            "every queued result was read"
+        );
     }
 }
 
@@ -165,8 +131,9 @@ impl SourceStream for MockSourceStream {
         String::new()
     }
 
+    /// always_report_has_more_bytes_ at its default.
     fn may_have_more_bytes(&self) -> bool {
-        self.always_report_has_more_bytes.get() || !self.results.borrow().is_empty()
+        true
     }
 
     fn source_type(&self) -> SourceStreamType {
