@@ -17,7 +17,7 @@
 import { createServer } from 'node:net';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { createSocket } from 'node:dgram';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -712,8 +712,26 @@ function compareHellos(a, b) {
 // so runs testing/variations/fieldtrial_testing_config.json's experiments, which a person's Chrome does not run
 // by default; --disable-field-trial-config leaves every feature at its default state. Chrome is stopped with its process tree once its requests have
 // had time to arrive: through the process group it was started in, or on Windows, which has none, by taskkill.
+// The managed policies a Linux Chrome binary reads, printed to stderr with each capture: a policy file there
+// changes the wire (EncryptedClientHelloEnabled false drops ECH GREASE from every ClientHello, AuthSchemes
+// changes the schemes a 401 can answer with), so a reading names what its Chrome ran under. The directory is the
+// kPolicyPath the binary's branding compiled in (components/policy/core/common/policy_paths.cc: Google Chrome,
+// Chrome for Testing or Chromium).
+function reportManagedPolicies(chrome) {
+  if (process.platform !== 'linux') return;
+  const binary = readFileSync(chrome);
+  const dirs = ['/etc/opt/chrome_for_testing/policies', '/etc/opt/chrome/policies', '/etc/chromium/policies']
+    .filter((d) => binary.includes(d));
+  if (dirs.length !== 1) throw new Error(`${chrome} names ${dirs.length} known policy directories: ${dirs}`);
+  const managed = join(dirs[0], 'managed');
+  const files = existsSync(managed) ? readdirSync(managed).filter((f) => f.endsWith('.json')).sort() : [];
+  console.error(`[wire_capture] Chrome's managed policies (${managed}): ${files.length ? '' : 'none'}`);
+  for (const f of files) console.error(`[wire_capture]   ${f}: ${readFileSync(join(managed, f), 'utf8').trim().slice(0, 300)}`);
+}
+
 async function captureChrome(chrome, out, port) {
   const { spawn, spawnSync } = await import('node:child_process');
+  reportManagedPolicies(chrome);
   serve(port, out);
   const hosts = SITE ? SITE.hosts : ['wire.test'];
   const profile = mkdtempSync(join(tmpdir(), 'wire-capture-profile-'));
