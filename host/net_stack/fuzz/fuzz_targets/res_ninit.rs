@@ -1,6 +1,6 @@
 //! res_ninit, this crate's reproduction of glibc's resolv.conf reader. The input is three two-byte lengths, for
 //! the host name, LOCALDOMAIN and RES_OPTIONS (0xffff where the variable is unset), those values, then the file;
-//! an input too short for its lengths reads as a missing file with no host name.
+//! an input too short for its lengths reads as a file that could not be opened with no host name.
 //!
 //! Nothing panics. An initialized state holds one to MAXNS nameservers on port 53, at most MAXDNSRCH search names
 //! that fit dnsrch's 256-byte buffer, and ndots, retrans and retry within their caps, with RES_INIT and
@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
             res_options,
             ResolvConf::Contents(file),
         ),
-        None => (&[][..], None, None, ResolvConf::Missing),
+        None => (&[][..], None, None, ResolvConf::OpenFailed),
     };
     let input = ResInitInput {
         resolv_conf,

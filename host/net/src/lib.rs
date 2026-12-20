@@ -4,6 +4,7 @@
 //! (host/src/fetch.rs) is its caller.
 
 mod broker;
+pub mod dns_config_service_linux;
 pub mod host_resolver_system_task;
 pub mod protocol;
 pub mod proxy;

@@ -60,12 +60,13 @@ const OPTIONS: [(&[u8], u64); 10] = [
     (b"no-aaaa", RES_NOAAAA),
 ];
 
-/// What reading /etc/resolv.conf gave. A missing file configures the defaults; any other read failure fails
-/// res_ninit.
+/// What reading /etc/resolv.conf gave. A file that could not be opened, for any reason the oracle measured
+/// (missing, a dangling or looping link, a path through a file, no permission), configures the defaults; one
+/// opened whose read then failed (a directory) fails res_ninit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolvConf<'a> {
     Contents(&'a [u8]),
-    Missing,
+    OpenFailed,
     ReadFailed,
 }
 
@@ -346,7 +347,7 @@ fn sortlist_never_returns(value: &[u8]) -> bool {
 pub fn res_ninit(input: &ResInitInput) -> ResNinit {
     let contents: &[u8] = match input.resolv_conf {
         ResolvConf::Contents(contents) => contents,
-        ResolvConf::Missing => &[],
+        ResolvConf::OpenFailed => &[],
         ResolvConf::ReadFailed => return ResNinit::Failed,
     };
 

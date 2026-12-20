@@ -5,8 +5,9 @@ usage (root, Linux): cc -O1 -o <probe> resprobe.c && python3 -I oracle.py <probe
 Runs glibc's res_ninit (resprobe.c) on each case of <cases.py>'s CASES in its own namespaces (run_case.sh) and
 writes one JSON line per case: the inputs, every byte string in hex, and what glibc set, null where res_ninit
 failed, or "never_returns" where it still spun after a minute. The first line names the glibc version. A case
-is (name, resolv.conf, host name, environment): resolv.conf is bytes, None for a missing file, or 'READ_FAILED'
-for a directory at the path.
+is (name, resolv.conf, host name, environment): resolv.conf is bytes, None for a missing file, or one of
+run_case.sh's other modes in capitals ('READ_FAILED', 'DANGLING_LINK', 'LINK_LOOP', 'THROUGH_FILE',
+'NO_PERMISSION').
 """
 import json
 import os
@@ -28,8 +29,8 @@ with tempfile.TemporaryDirectory() as scratch, open(out_path, 'w') as out:
         names.add(name)
         if content is None:
             mode, resolv_conf = 'missing', 'missing'
-        elif content == 'READ_FAILED':
-            mode, resolv_conf = 'read_failed', 'read_failed'
+        elif isinstance(content, str):
+            mode = resolv_conf = content.lower()
         else:
             mode, resolv_conf = 'file', content.hex()
             with open(conf, 'wb') as f:

@@ -86,7 +86,9 @@ fn matches_glibc_res_ninit() {
         let name = row.find_string("name").expect("a name");
         let contents;
         let resolv_conf = match row.find_string("resolv_conf").expect("a file") {
-            "missing" => ResolvConf::Missing,
+            "missing" | "dangling_link" | "link_loop" | "through_file" | "no_permission" => {
+                ResolvConf::OpenFailed
+            }
             "read_failed" => ResolvConf::ReadFailed,
             hex => {
                 contents = hex_decode(hex);
@@ -117,6 +119,6 @@ fn matches_glibc_res_ninit() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 376);
+    assert_eq!(rows, 380);
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

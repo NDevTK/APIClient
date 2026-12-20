@@ -1,5 +1,5 @@
-# The res_ninit cases oracle.py runs: (name, resolv.conf as bytes, None where missing or 'READ_FAILED' where
-# a directory, host name, environment).
+# The res_ninit cases oracle.py runs: (name, resolv.conf as bytes, None where missing or one of run_case.sh's
+# other modes in capitals, host name, environment).
 CASES = [
     ('empty', b'', 'vm', {}),
     ('missing', None, 'vm', {}),
@@ -377,4 +377,8 @@ CASES = [
     ('sortlist_eof_no_newline', b'sortlist  \t a b c\t', 'vm', {}),
     ('sortlist_valid_pairs', b'sortlist 130.155.160.0/255.255.240.0 130.155.0.0&x\nnameserver 2.2.2.2\n', 'vm', {}),
     ('sortlist_upper_kw_vt', b'SORTLIST a\x0b\n', 'vm', {}),
+    ('open_failed_dangling_link', 'DANGLING_LINK', 'h.example.com', {}),
+    ('open_failed_link_loop', 'LINK_LOOP', 'vm', {}),
+    ('open_failed_through_file', 'THROUGH_FILE', 'vm', {}),
+    ('open_failed_no_permission', 'NO_PERMISSION', 'vm', {'RES_OPTIONS': 'rotate'}),
 ]
