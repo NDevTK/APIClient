@@ -1282,6 +1282,12 @@ impl SpdyUnknownIR {
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }
+
+    /// quiche's protected set_length, which its framer test reaches through a subclass.
+    #[cfg(test)]
+    pub(crate) fn set_length(&mut self, length: usize) {
+        self.length = length;
+    }
 }
 
 impl SpdyFrameIR for SpdyUnknownIR {
