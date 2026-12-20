@@ -391,6 +391,8 @@ pub struct FindingRow {
     pub acts: Option<String>,
     /// The state the fired path assumed: its priced decisions, empty for a path that assumed nothing.
     pub assumes: Vec<Assumption>,
+    /// The minimal input class per attacker source, sorted by source bytewise.
+    pub input_class: Vec<SourceInput>,
     /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
     pub attack: String,
     pub recipe_digest: String,

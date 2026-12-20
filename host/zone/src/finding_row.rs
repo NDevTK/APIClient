@@ -5,7 +5,7 @@ use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass};
 use serde_json::{Map, Value};
 
-use crate::api_row::{assumption_set, url_authority};
+use crate::api_row::{assumption_set, input_rows, url_authority};
 use crate::egress_policy::destination_signal;
 use crate::row_json::{Read, count, member, object, str_of, text_if, texts};
 
@@ -109,6 +109,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         pinned_sources: json_if("pinnedSources"),
         acts: json_if("acts"),
         assumes: assumption_set(member(o, "assumes")?)?,
+        input_class: input_rows(member(o, "inputClass")?)?,
         attack: member(o, "attack")?.to_string(),
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,
@@ -118,12 +119,13 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::surface::UrlAuthority;
+    use apiclient_view::surface::{InputClass, UrlAuthority};
 
     fn row(sink: &str, left: Option<Value>) -> Map<String, Value> {
         let mut v = serde_json::json!({"sink": sink, "source": "location.hash", "poc": "x", "firesOn": "request",
                                        "searched": 1, "assumes": [], "attack": [], "recipeDigest": "ab",
-                                       "recipe": "00"});
+                                       "recipe": "00",
+                                       "inputClass": [{"source": "location.hash", "class": "domain"}]});
         if let Some(l) = left {
             v["requestLeft"] = l;
         }
@@ -176,8 +178,8 @@ mod tests {
         assert_eq!(read_row(&row("html", None)).unwrap().request, None);
     }
 
-    /// A finding states the one assumption set its fired path rested on, each kind one of flow.c's three words;
-    /// a row with no `assumes`, or a kind outside them, is refused.
+    /// A finding states the one assumption set its fired path rested on, each kind one of flow.c's three words,
+    /// and its input classes; a row with no `assumes`, a kind outside them, or no `inputClass` is refused.
     #[test]
     fn a_finding_states_its_assumed_state() {
         let mut o = row("html", None);
@@ -190,10 +192,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("absent-arm", "window.__x")]
         );
+        assert_eq!(f.input_class[0].class, InputClass::Domain);
         o["assumes"] = serde_json::json!([{"kind": "guess", "name": "x"}]);
         assert!(read_row(&o).expect_err("refused").contains("assumes.kind"));
         o.remove("assumes");
         assert!(read_row(&o).expect_err("refused").contains("assumes"));
+        let mut o = row("html", None);
+        o.remove("inputClass");
+        assert!(read_row(&o).expect_err("refused").contains("inputClass"));
     }
 
     /// `requestLeft` is refused by name on the wrong class, absent on a request finding, or with a word the engine

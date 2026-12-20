@@ -420,10 +420,27 @@ fn finding(f: &FindingRow) -> Record {
     if let Some(p) = &f.delivery.precondition {
         facts.push(format!("precondition {p}"));
     }
+    facts.extend(
+        f.input_class
+            .iter()
+            .map(|i| format!("{}: {}", i.source, input_word(i.class))),
+    );
     if !f.assumes.is_empty() {
         facts.push("assumes state".to_owned());
     }
     facts.push("fire-verified".to_owned());
+    let input = f
+        .input_class
+        .iter()
+        .map(|i| input_rank(i.class))
+        .max()
+        .unwrap_or(0);
+    facets.insert((Facet::Input, input_value(input).to_owned()));
+    facets.extend(
+        f.input_class
+            .iter()
+            .map(|i| (Facet::Source, i.source.clone())),
+    );
     let routes = f.delivery.message_routes.iter().flatten();
     facets.extend(routes.map(|r| (Facet::Route, r.clone())));
     let kinds = f.acts.as_deref().map(act_kinds).unwrap_or_default();
@@ -452,7 +469,7 @@ fn finding(f: &FindingRow) -> Record {
             f.acts.is_some(),
             !f.assumes.is_empty(),
         ],
-        input: 5,
+        input,
         verification: 0,
         facets,
     }
@@ -893,6 +910,7 @@ mod tests {
             pinned_sources: None,
             acts: None,
             assumes: vec![],
+            input_class: vec![],
             attack: "[]".to_owned(),
             recipe_digest: "ab".to_owned(),
             recipe: "00".to_owned(),

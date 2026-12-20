@@ -112,11 +112,17 @@ fn assumes(v: &Value) -> Read<Option<Vec<Vec<Assumption>>>> {
         .map(Some)
 }
 
-/// endpoint.h's `inputClass`, refused unless sorted by source bytewise with no source twice.
+/// endpoint.h's `inputClass`: null where no flow composed a sighting.
 fn input_class(v: &Value) -> Read<Option<Vec<SourceInput>>> {
     if v.is_null() {
         return Ok(None);
     }
+    input_rows(v).map(Some)
+}
+
+/// An `inputClass` array (endpoint.h's grammar, which a finding shares), refused unless sorted by source bytewise
+/// with no source twice.
+pub fn input_rows(v: &Value) -> Read<Vec<SourceInput>> {
     let rows = array(v, "inputClass")?
         .iter()
         .map(|r| {
@@ -132,7 +138,7 @@ fn input_class(v: &Value) -> Read<Option<Vec<SourceInput>>> {
     if rows.windows(2).any(|w| w[0].source >= w[1].source) {
         return Err("`inputClass` is not sorted by source or names one twice".to_owned());
     }
-    Ok(Some(rows))
+    Ok(rows)
 }
 
 /// One end of `bounds`: at most one of the inclusive and the exclusive keyword.

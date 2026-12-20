@@ -498,6 +498,13 @@ fn finding(l: &mut Lines, f: &FindingRow) {
             v.join(", ")
         },
     );
+    l.heading("Minimal input class");
+    if f.input_class.is_empty() {
+        l.field("sources", "none: the fire needs no attacker input");
+    }
+    for i in &f.input_class {
+        l.field(&i.source, input(i.class));
+    }
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
     recipe(l, &f.recipe_digest, &f.recipe);
