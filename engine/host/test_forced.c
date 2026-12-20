@@ -17850,8 +17850,11 @@ static int fixture_resume_hook(void) {
 /* A named document's resumed session's hook (`--doc <name> --cold-resume <path>`): its moment is the resume's own
    question answered for the members a pick has rebuilt or restored, each of them having met its parked stand series
    or departed (flow.h's flow_resume_standing), and it parks there; the stubs no pick reached are parked again
-   unwritten, for `--cold-repark`'s next session. Sampled at the exploring hook's cadence. */
+   unwritten, for `--cold-repark`'s next session. Sampled at the exploring hook's cadence. The moment's reading of
+   flow_resume_stand is the verdict's (`g_resumed_doc_stand`): the park after it installs each restoring stub no
+   pick reached, which hands that stub its counters and runs nothing. */
 static int g_resumed_doc_moment;
+static struct { long armed, met, left; } g_resumed_doc_stand;
 static int fixture_resumed_doc_hook(void) {
     static long next;
     long armed, met, left, stubs, unmet;
@@ -17865,6 +17868,11 @@ static int fixture_resumed_doc_hook(void) {
            "\"left\":%ld}\n", engine_sched_events(), flow_count(), stubs, unmet, armed, met, left);
     fflush(stdout);
     g_resumed_doc_moment = armed > 0 && unmet == 0;
+    if (g_resumed_doc_moment) {
+        g_resumed_doc_stand.armed = armed;
+        g_resumed_doc_stand.met = met;
+        g_resumed_doc_stand.left = left;
+    }
     return g_resumed_doc_moment;
 }
 
@@ -33145,12 +33153,23 @@ int main(int argc, char **argv) {
        nothing about this run; the verdict is that the agent's life reached its end, and any defect on that
        path has already aborted through its own DCHECK. */
     /* A named document's resumed session asks none of its document's rows, which are its exploring session's: its
-       statement is that the residue was read, its members were handed their parked counters, every one whose
-       series reached the parked move count agreed with it, and the moment came. */
+       statement is that the residue was read, the members a pick rebuilt or restored were handed their parked
+       counters, every one whose series reached the parked move count agreed with it, and the moment came. Those
+       are the moment's counts; the park after it moves no series. */
     long rs_armed = 0, rs_met = 0, rs_left = 0;
     int h_ok;
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    if (resumed_doc && g_resumed_doc_moment) {
+        DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
+                    rs_armed >= g_resumed_doc_stand.armed,
+                "a resumed member's stand series reached its parked move count after the moment (met %ld, left %ld "
+                "at the moment; %ld, %ld at the session's end), or a hand was taken back (%ld armed, then %ld) — "
+                "the hook's moment parks the frontier, and the park runs no member",
+                g_resumed_doc_stand.met, g_resumed_doc_stand.left, rs_met, rs_left, g_resumed_doc_stand.armed,
+                rs_armed);
+        rs_armed = g_resumed_doc_stand.armed;
+    }
     h_ok = lifecycle ? 1
          : resumed_doc ? !g_cr.refused && rs_armed > 0 && rs_left == 0 && g_resumed_doc_moment
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
@@ -33173,8 +33192,9 @@ int main(int argc, char **argv) {
                "in the @H stream above, and `@HUNASKED` names them at every sample including the ones where "
                "other rows were still 0\n", unasked);
     else if (h_ok && resumed_doc)
-        printf("PASS: the residue at %s resumed into `%s`: %ld members were handed their parked counters, and the "
-               "%ld whose series reached the parked move count agreed with it%s\n", cold_resume_path, doc_name,
+        printf("PASS: the residue at %s resumed into `%s`: %ld members a pick rebuilt or restored were handed their "
+               "parked counters, and the %ld whose series reached the parked move count agreed with it%s\n",
+               cold_resume_path, doc_name,
                rs_armed, rs_met, cold_repark_path ? "; the frontier was written again at --cold-repark" : "");
     else if (h_ok)
         printf("%s\n", cold_doc
