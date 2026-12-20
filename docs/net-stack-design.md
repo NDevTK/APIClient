@@ -176,6 +176,42 @@ Each step is its own commits, each with its readings.
         Http2PriorityDependencies and spdy_http_utils.
      8. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
         zone (§3).
+        - The object graph is Chrome's. Each session, stream, stream delegate and HTTP stream lives in an Rc,
+          each WeakPtr is a Weak, and methods take &self over Cell and RefCell fields, because calls re-enter
+          the object that made them: a delegate's OnClose closes its own stream, and a buffer's Discard callback
+          resumes stalled sends. No borrow is held across a call that can re-enter, so a re-entry Chrome does
+          not make fails at the borrow. A CompletionOnceCallback is a boxed FnOnce, run where Chrome runs it.
+        - The deframer and the serializer. BufferedSpdyFramer keeps its deframer (Http2DecoderAdapter and the
+          frame fields it holds) and its serializer (SpdyFramer with the HPACK encoder) in two cells, and its
+          methods take &self. A deframer callback then serializes as SpdySession's do (CreateWindowUpdate,
+          CreatePingFrame, SerializeFrame, UpdateHeaderEncoderTableSize), and re-entering the deframer from its
+          own callback fails at its borrow. frames_received is a Cell beside them, since IsReused may be asked
+          from a callback. The session's visitor borrows the session and is also the deframer's debug visitor,
+          which records last_compressed_frame_len_. The serializer's debug visitor only feeds a histogram
+          (Net.SpdyHeadersCompressionPercentage), so none is set.
+        - Tasks and time. Chrome's PostTask, PostDelayedTask and OneShotTimer go to a task runner the session
+          is given, which runs due tasks in posting order. The network process's loop runs it on ticks the
+          zone supplies, and the tests run it on mock time, as TaskEnvironment's MOCK_TIME does.
+        - The pool's calls a session makes (MakeSessionUnavailable, RemoveUnavailableSession) are a trait the
+          network process implements, which tells the zone.
+        - Pieces, in order, each with its unittest cases:
+          1. spdy_session's error maps (SpdyProtocolErrorDetails, MapFramerErrorToProtocolError,
+             MapFramerErrorToNetError, MapRstStreamStatusToProtocolError, MapNetErrorToGoAwayStatus) and its
+             constants, with their four tests.
+          2. BufferedSpdyFramer's two cells, with its unittest unchanged.
+          3. base's task runner and OneShotTimer, with mock time for the tests.
+          4. alps_decoder with alps_decoder_test, which ParseAlps reads.
+          5. The test tools: spdy_test_util_common (SpdyTestUtil's frames, the session parameters
+             SpdySessionDependencies sets, CreateSpdySession over a SequencedSocketData and a test pool) and
+             spdy_stream_test_util's delegates.
+          6. SpdySession, SpdyStream and SpdyStreamRequest, which call each other, with spdy_stream_unittest and
+             spdy_session_unittest's stream, GOAWAY and PING cases.
+          7. The rest of spdy_session_unittest, by area: flow control and stalls, read yielding, broken
+             connection detection, initial SETTINGS, ALTSVC and ALPS, greased frames and PRIORITY_UPDATE.
+          8. MultiplexedSessionHandle, MultiplexedHttpStream and SpdyHttpStream, with spdy_http_stream_unittest.
+        - A case that reads only the NetLog or a histogram, or the pool's own state (aliases,
+          CloseOneIdleConnection, CanPool over TransportSecurityState), is listed in its test file as not
+          ported, with that reason; the pool's cases land with the zone's pool.
      - wire_capture's comparison gains the request-body, DATA-size and WINDOW_UPDATE rows below.
      - wire_native over testing/h2_flow_site.mjs reads 0 differences.
    - The wire tests. These rows are measured from a local capture, one run, with this command:
