@@ -34,6 +34,7 @@ use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::timer::OneShotTimer;
 use crate::base::weak_ptr::{WeakPtr, WeakPtrFactory};
+use crate::from_here;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_alt_svc_wire_format::AlternativeServiceVector;
@@ -1019,6 +1020,7 @@ impl SpdySession {
     fn start_heartbeat_timer(&self) {
         let weak = self.get_weak_ptr();
         self.heartbeat_timer.start(
+            from_here!(),
             self.heartbeat_interval.get(),
             Box::new(move || {
                 if let Some(session) = weak.get() {
@@ -1055,11 +1057,14 @@ impl SpdySession {
         }
         self.pool.replace(Some(pool));
         let weak = self.get_weak_ptr();
-        self.task_runner.post_task(Box::new(move || {
-            if let Some(session) = weak.get() {
-                session.pump_read_loop(ReadState::DoRead, OK);
-            }
-        }));
+        self.task_runner.post_task(
+            from_here!(),
+            Box::new(move || {
+                if let Some(session) = weak.get() {
+                    session.pump_read_loop(ReadState::DoRead, OK);
+                }
+            }),
+        );
     }
 
     /// TryCreateStream: OK with a stream, ERR_IO_PENDING with the request queued at the stream limit, or an
@@ -1203,11 +1208,14 @@ impl SpdySession {
             }
             // The request completes asynchronously, as a pending request always does.
             let weak = self.get_weak_ptr();
-            self.task_runner.post_task(Box::new(move || {
-                if let Some(session) = weak.get() {
-                    session.complete_stream_request(&pending_request);
-                }
-            }));
+            self.task_runner.post_task(
+                from_here!(),
+                Box::new(move || {
+                    if let Some(session) = weak.get() {
+                        session.complete_stream_request(&pending_request);
+                    }
+                }),
+            );
         }
     }
 
@@ -1333,11 +1341,14 @@ impl SpdySession {
                     || (self.time_func)() > yield_after_time)
             {
                 let weak = self.get_weak_ptr();
-                self.task_runner.post_task(Box::new(move || {
-                    if let Some(session) = weak.get() {
-                        session.pump_read_loop(ReadState::DoRead, OK);
-                    }
-                }));
+                self.task_runner.post_task(
+                    from_here!(),
+                    Box::new(move || {
+                        if let Some(session) = weak.get() {
+                            session.pump_read_loop(ReadState::DoRead, OK);
+                        }
+                    }),
+                );
                 result = ERR_IO_PENDING;
                 break;
             }
@@ -1419,11 +1430,14 @@ impl SpdySession {
             assert!(self.in_flight_write.borrow().is_none());
             self.write_state.set(WriteState::DoWrite);
             let weak = self.get_weak_ptr();
-            self.task_runner.post_task(Box::new(move || {
-                if let Some(session) = weak.get() {
-                    session.pump_write_loop(WriteState::DoWrite, OK);
-                }
-            }));
+            self.task_runner.post_task(
+                from_here!(),
+                Box::new(move || {
+                    if let Some(session) = weak.get() {
+                        session.pump_write_loop(WriteState::DoWrite, OK);
+                    }
+                }),
+            );
         }
     }
 
@@ -1563,7 +1577,8 @@ impl SpdySession {
     fn notify_requests_of_confirmation(&self, rv: NetError) {
         let callbacks = self.waiting_for_confirmation_callbacks.take();
         for callback in callbacks {
-            self.task_runner.post_task(Box::new(move || callback(rv)));
+            self.task_runner
+                .post_task(from_here!(), Box::new(move || callback(rv)));
         }
         self.in_confirm_handshake.set(false);
     }
@@ -1764,12 +1779,13 @@ impl SpdySession {
     fn post_check_ping_status(&self, last_check_time: TimeTicks, delay: TimeDelta) {
         let weak = self.get_weak_ptr();
         self.task_runner.post_delayed_task(
-            delay,
+            from_here!(),
             Box::new(move || {
                 if let Some(session) = weak.get() {
                     session.check_ping_status(last_check_time);
                 }
             }),
+            delay,
         );
     }
 
@@ -1959,11 +1975,14 @@ impl SpdySession {
     fn do_drain_session_async(&self, err: NetError, description: String, force_send_go_away: bool) {
         self.make_unavailable(err);
         let weak = self.get_weak_ptr();
-        self.task_runner.post_task(Box::new(move || {
-            if let Some(session) = weak.get() {
-                session.do_drain_session(err, &description, force_send_go_away);
-            }
-        }));
+        self.task_runner.post_task(
+            from_here!(),
+            Box::new(move || {
+                if let Some(session) = weak.get() {
+                    session.do_drain_session(err, &description, force_send_go_away);
+                }
+            }),
+        );
     }
 
     fn complete_stream_request(&self, pending_request: &WeakPtr<SpdyStreamRequest>) {
@@ -2428,6 +2447,18 @@ impl SpdySession {
 
     pub(crate) fn num_created_streams_for_test(&self) -> usize {
         self.created_streams.borrow().len()
+    }
+
+    pub(crate) fn session_send_window_size_for_test(&self) -> i32 {
+        self.session_send_window_size.get()
+    }
+
+    pub(crate) fn session_recv_window_size_for_test(&self) -> i32 {
+        self.session_recv_window_size.get()
+    }
+
+    pub(crate) fn session_unacked_recv_window_bytes_for_test(&self) -> i32 {
+        self.session_unacked_recv_window_bytes.get()
     }
 }
 

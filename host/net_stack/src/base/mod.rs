@@ -9,6 +9,7 @@ pub mod io_buffer;
 pub mod ip_address;
 pub mod ip_endpoint;
 pub mod json;
+pub mod location;
 pub mod lru_cache;
 pub mod net_errors;
 pub mod network_anonymization_key;

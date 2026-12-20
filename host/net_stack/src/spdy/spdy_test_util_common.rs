@@ -496,11 +496,14 @@ impl SessionEnvInner {
             let task = self.socket_tasks.borrow_mut().pop_front();
             let Some(task) = task else { break };
             let env = Rc::downgrade(self);
-            self.runner.post_task(Box::new(move || {
-                if let Some(env) = env.upgrade() {
-                    env.run_socket_task(task);
-                }
-            }));
+            self.runner.post_task(
+                crate::from_here!(),
+                Box::new(move || {
+                    if let Some(env) = env.upgrade() {
+                        env.run_socket_task(task);
+                    }
+                }),
+            );
         }
     }
 

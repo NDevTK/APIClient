@@ -5,6 +5,7 @@
 //! for it, as a real loop would.
 
 use super::spdy_session::*;
+use super::spdy_session_test_util::SpdySessionTestTaskObserver;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamType};
 use super::spdy_test_util_common::*;
 use crate::base::net_errors::*;
@@ -14,7 +15,7 @@ use crate::base::weak_ptr::WeakPtr;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_protocol::{
-    SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
+    FRAME_HEADER_SIZE, SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
 };
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
@@ -29,6 +30,23 @@ const HIGHEST: RequestPriority = RequestPriority::Highest;
 fn the_near_future(g_time_delta: &Rc<Cell<TimeDelta>>) -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
     let g_time_delta = g_time_delta.clone();
     Rc::new(move |now| now + g_time_delta.get())
+}
+
+/// SlowReads: each read of the time is YIELD_AFTER_DURATION_MILLISECONDS twice over later than the last.
+fn slow_reads(g_time_delta: &Rc<Cell<TimeDelta>>) -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
+    let g_time_delta = g_time_delta.clone();
+    Rc::new(move |now| {
+        g_time_delta.set(
+            g_time_delta.get()
+                + TimeDelta::from_milliseconds(2 * YIELD_AFTER_DURATION_MILLISECONDS),
+        );
+        now + g_time_delta.get()
+    })
+}
+
+/// InstantaneousReads: the time SetUp read, the runner's start, whatever time it is.
+fn instantaneous_reads() -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
+    Rc::new(|_now| TimeTicks::default())
 }
 
 /// Two streams' GET requests, sent; the GOAWAY cases' common start.
@@ -830,7 +848,8 @@ fn detect_broken_connection_ping() {
     let quit = Rc::new(Cell::new(false));
     {
         let quit = quit.clone();
-        env.runner().post_task(Box::new(move || quit.set(true)));
+        env.runner()
+            .post_task(crate::from_here!(), Box::new(move || quit.set(true)));
     }
     env.run_until(|| quit.get());
     assert!(!ping_in_flight());
@@ -2392,6 +2411,485 @@ fn spdy_stream_request_start_request_asynchronously_notifies_other_streams() {
 
     // Wait for the stream to close.
     assert_eq!(ERR_CONNECTION_CLOSED, delegate.wait_for_close(&env));
+}
+
+/// DoReadLoop reads 32 KiB less one byte without yielding: it posts no task of its own.
+#[test]
+fn read_data_without_yielding() {
+    let deps = SpdySessionDependencies {
+        time_func: Some(instantaneous_reads()),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    // A frame of a quarter of YIELD_AFTER_BYTES_READ, less a frame header.
+    assert_eq!(32 * 1024, YIELD_AFTER_BYTES_READ);
+    let payload_size = YIELD_AFTER_BYTES_READ as usize / 4 - FRAME_HEADER_SIZE;
+    let payload = vec![b'a'; payload_size];
+
+    let partial_data_frame = spdy_util.construct_spdy_data_frame_with(1, &payload, false);
+    let finish_data_frame =
+        spdy_util.construct_spdy_data_frame_with(1, &payload[payload_size - 1..], true);
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+
+    // One byte less than the read limit, to check that DoRead reads up to 32 KiB.
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&partial_data_frame, 3),
+        create_mock_read_mode(&partial_data_frame, 4, IoMode::Synchronous),
+        create_mock_read_mode(&partial_data_frame, 5, IoMode::Synchronous),
+        create_mock_read_mode(&finish_data_frame, 6, IoMode::Synchronous),
+        MockRead::result(IoMode::Async, 0, 7), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The observer checks that DoReadLoop posts no task.
+    let observer =
+        SpdySessionTestTaskObserver::new(env.runner(), "spdy_session.rs", "do_read_loop");
+
+    // Run until the first read.
+    assert_eq!(0, delegate1.stream_id());
+    env.run_until_idle();
+    assert_eq!(1, delegate1.stream_id());
+    assert_eq!(0, observer.executed_count());
+
+    // Read all the data; DoReadLoop posts no task.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream1.get().is_none());
+
+    // No task ran, so DoRead read all the data available.
+    assert_eq!(0, observer.executed_count());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// DoReadLoop yields once more than YIELD_AFTER_DURATION_MILLISECONDS have passed; the time function makes the
+/// response look slow to read.
+#[test]
+fn test_yielding_slow_reads() {
+    let g_time_delta = Rc::new(Cell::new(TimeDelta::default()));
+    let deps = SpdySessionDependencies {
+        time_func: Some(slow_reads(&g_time_delta)),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, 0, 2), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The observer checks that DoReadLoop posts a task.
+    let observer =
+        SpdySessionTestTaskObserver::new(env.runner(), "spdy_session.rs", "do_read_loop");
+
+    assert_eq!(0, delegate1.stream_id());
+    assert_eq!(0, observer.executed_count());
+
+    // Read all the data; DoReadLoop posts a task.
+    env.run_until_idle();
+    assert_eq!(1, delegate1.stream_id());
+    assert!(spdy_stream1.get().is_none());
+
+    // One task ran: DoRead yielded once, though data was there to read.
+    assert_eq!(1, observer.executed_count());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// A DoRead that takes long but completes synchronously (crbug.com/531570).
+#[test]
+fn test_yielding_slow_synchronous_reads() {
+    let g_time_delta = Rc::new(Cell::new(TimeDelta::default()));
+    let deps = SpdySessionDependencies {
+        time_func: Some(slow_reads(&g_time_delta)),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    let partial_data_frame = spdy_util.construct_spdy_data_frame_with(1, b"foo ", false);
+    let finish_data_frame = spdy_util.construct_spdy_data_frame_with(1, b"bar", true);
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read_mode(&partial_data_frame, 3, IoMode::Async),
+        create_mock_read_mode(&partial_data_frame, 4, IoMode::Synchronous),
+        create_mock_read_mode(&partial_data_frame, 5, IoMode::Synchronous),
+        create_mock_read_mode(&finish_data_frame, 6, IoMode::Synchronous),
+        MockRead::result(IoMode::Async, 0, 7), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Run until the first read.
+    assert_eq!(0, delegate1.stream_id());
+    env.run_until_idle();
+    assert_eq!(1, delegate1.stream_id());
+
+    // Read all the data; DoReadLoop posts a task.
+    env.resume();
+    env.run_until_idle();
+    assert_eq!("foo foo foo bar", delegate1.take_received_data());
+    assert!(spdy_stream1.get().is_none());
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// DoReadLoop yields after 32 KiB and one byte were read, though the socket had more data to read.
+#[test]
+fn test_yielding_during_read_data() {
+    let deps = SpdySessionDependencies {
+        time_func: Some(instantaneous_reads()),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    // A frame of a quarter of YIELD_AFTER_BYTES_READ, less a frame header.
+    assert_eq!(32 * 1024, YIELD_AFTER_BYTES_READ);
+    let payload_size = YIELD_AFTER_BYTES_READ as usize / 4 - FRAME_HEADER_SIZE;
+    let payload = vec![b'a'; payload_size];
+
+    let partial_data_frame = spdy_util.construct_spdy_data_frame_with(1, &payload, false);
+    let finish_data_frame = spdy_util.construct_spdy_data_frame_with(1, b"h", true);
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+
+    // One byte more than the read limit, to check that DoRead yields.
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&partial_data_frame, 3),
+        create_mock_read_mode(&partial_data_frame, 4, IoMode::Synchronous),
+        create_mock_read_mode(&partial_data_frame, 5, IoMode::Synchronous),
+        create_mock_read_mode(&partial_data_frame, 6, IoMode::Synchronous),
+        create_mock_read_mode(&finish_data_frame, 7, IoMode::Synchronous),
+        MockRead::result(IoMode::Async, 0, 8), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The observer checks that DoReadLoop posts a task.
+    let observer =
+        SpdySessionTestTaskObserver::new(env.runner(), "spdy_session.rs", "do_read_loop");
+
+    // Run until the first read.
+    assert_eq!(0, delegate1.stream_id());
+    env.run_until_idle();
+    assert_eq!(1, delegate1.stream_id());
+    assert_eq!(0, observer.executed_count());
+
+    // Read all the data; DoReadLoop posts a task.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream1.get().is_none());
+
+    // One task ran: DoRead yielded once, though data was there to read.
+    assert_eq!(1, observer.executed_count());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// Yielding and asynchronous reads together: 26 KiB of synchronous reads, then an asynchronous one, so DoRead
+/// returns ERR_IO_PENDING and the loop returns without a task; once that read completes, the rest is read
+/// synchronously, and the loop yields once past 32 KiB.
+#[test]
+fn test_yielding_during_async_read_data() {
+    let deps = SpdySessionDependencies {
+        time_func: Some(instantaneous_reads()),
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    // A frame of a quarter of YIELD_AFTER_BYTES_READ, less a frame header.
+    assert_eq!(32 * 1024, YIELD_AFTER_BYTES_READ);
+    let eightk_payload_size = YIELD_AFTER_BYTES_READ as usize / 4 - FRAME_HEADER_SIZE;
+    let eightk_payload = vec![b'a'; eightk_payload_size];
+
+    // A 2 KiB frame.
+    let twok_payload_size = eightk_payload_size - 6 * 1024;
+    let twok_payload = vec![b'a'; twok_payload_size];
+
+    let eightk_data_frame = spdy_util.construct_spdy_data_frame_with(1, &eightk_payload, false);
+    let twok_data_frame = spdy_util.construct_spdy_data_frame_with(1, &twok_payload, false);
+    let finish_data_frame = spdy_util.construct_spdy_data_frame_with(1, b"h", true);
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&eightk_data_frame, 3),
+        create_mock_read_mode(&eightk_data_frame, 4, IoMode::Synchronous),
+        create_mock_read_mode(&eightk_data_frame, 5, IoMode::Synchronous),
+        create_mock_read_mode(&twok_data_frame, 6, IoMode::Synchronous),
+        create_mock_read_mode(&eightk_data_frame, 7, IoMode::Async),
+        create_mock_read_mode(&eightk_data_frame, 8, IoMode::Synchronous),
+        create_mock_read_mode(&eightk_data_frame, 9, IoMode::Synchronous),
+        create_mock_read_mode(&eightk_data_frame, 10, IoMode::Synchronous),
+        create_mock_read_mode(&twok_data_frame, 11, IoMode::Synchronous),
+        create_mock_read_mode(&finish_data_frame, 12, IoMode::Synchronous),
+        MockRead::result(IoMode::Async, 0, 13), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // The observer watches DoReadLoop's posted tasks.
+    let observer =
+        SpdySessionTestTaskObserver::new(env.runner(), "spdy_session.rs", "do_read_loop");
+
+    // Run until the first read.
+    assert_eq!(0, delegate1.stream_id());
+    env.run_until_idle();
+    assert_eq!(1, delegate1.stream_id());
+    assert_eq!(0, observer.executed_count());
+
+    // Read all the data; DoReadLoop posts a task.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream1.get().is_none());
+
+    // One task ran: DoRead yielded once, though data was there to read.
+    assert_eq!(1, observer.executed_count());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// A GOAWAY read within DoReadLoop: nothing blows up.
+#[test]
+fn go_away_while_in_do_read_loop() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req1, 0)];
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body1 = spdy_util.construct_spdy_data_frame(1, true);
+    let goaway = spdy_util.construct_spdy_go_away(0);
+
+    let reads = [
+        create_mock_read(&resp1, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&body1, 3),
+        create_mock_read(&goaway, 4),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    let delegate1 = StreamDelegateDoNothing::new(&spdy_stream1);
+    set_delegate(&spdy_stream1, &delegate1);
+    assert!(spdy_stream1.get().is_some());
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+
+    spdy_stream1.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Run until the first read.
+    assert_eq!(0, spdy_stream1.get().unwrap().stream_id());
+    env.run_until_idle();
+    assert_eq!(1, spdy_stream1.get().unwrap().stream_id());
+
+    // Run until the GOAWAY.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream1.get().is_none());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+    assert!(session.get().is_none());
+}
+
+/// A new session has HTTP/2's flow control on the session, at the default window.
+#[test]
+fn protocol_negotiation() {
+    let reads = [MockRead::result(IoMode::Synchronous, 0, 0)]; // EOF
+    let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = session.get().unwrap();
+
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live.session_send_window_size_for_test()
+    );
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live.session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live.session_unacked_recv_window_bytes_for_test());
+}
+
+// Not ported: CloseOneIdleConnection, CloseOneIdleConnectionWithAlias, CloseSessionOnIdleWhenPoolStalled and
+// SpdySessionKeyPrivacyMode, which read the pool's own state (its idle sessions, aliases and keys); they land with
+// the zone's pool.
+
+/// StreamCreatingDelegate: creates another stream when its stream closes, in place of StreamDelegateBase's OnClose.
+struct StreamCreating {
+    session: WeakPtr<SpdySession>,
+}
+
+impl StreamDelegateKind for StreamCreating {
+    fn on_close(delegate: &StreamDelegateBase<Self>, _status: NetError) {
+        let url = Gurl::new(DEFAULT_URL);
+        let _ = create_stream_synchronously(
+            SpdyStreamType::RequestResponse,
+            &delegate.kind().session,
+            &url,
+            MEDIUM,
+        );
+    }
+}
+
+type StreamCreatingDelegate = StreamDelegateBase<StreamCreating>;
+
+/// A stream created when another is reset: nothing blows up (crbug.com/263690).
+#[test]
+fn create_stream_on_stream_reset() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, MEDIUM);
+    let writes = [create_mock_write(&req, 0)];
+
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_REFUSED_STREAM);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        create_mock_read(&rst, 2),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 3),
+        MockRead::result(IoMode::Async, 0, 4), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(spdy_stream.get().is_some());
+    assert_eq!(0, spdy_stream.get().unwrap().stream_id());
+
+    let delegate = StreamCreatingDelegate::with_kind(
+        &spdy_stream,
+        StreamCreating {
+            session: session.clone(),
+        },
+    );
+    set_delegate(&spdy_stream, &delegate);
+
+    spdy_stream.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    assert_eq!(0, spdy_stream.get().unwrap().stream_id());
+
+    env.run_until_idle();
+
+    assert_eq!(1, spdy_stream.get().unwrap().stream_id());
+
+    // The stream's reset makes the delegate create another stream.
+    env.resume();
+    env.run_until_idle();
+
+    assert!(spdy_stream.get().is_none());
+    assert!(delegate.stream_is_closed());
+    assert_eq!(0, live().num_active_streams_for_test());
+    assert_eq!(1, live().num_created_streams_for_test());
+
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
 }
 
 // Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose

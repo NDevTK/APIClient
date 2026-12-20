@@ -14,6 +14,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
 
+use super::location::Location;
 use super::time::{Time, TimeDelta, TimeTicks};
 
 /// base::OnceClosure.
@@ -27,8 +28,16 @@ enum TaskState {
     Ran,
 }
 
-/// TestOrderedPendingTask: a task, its time to run and its posting ordinal.
+/// TaskObserver (base/task/task_observer.h), added to the runner as to CurrentThread: told of each task it runs,
+/// by the task's posted_from, the PendingTask field these observers read.
+pub trait TaskObserver {
+    fn will_process_task(&self, posted_from: &Location, was_blocked_or_low_priority: bool);
+    fn did_process_task(&self, posted_from: &Location);
+}
+
+/// TestOrderedPendingTask: a task, where it was posted from, its time to run and its posting ordinal.
 struct PendingTask {
+    posted_from: Location,
     time_to_run: TimeTicks,
     ordinal: u64,
     state: Rc<Cell<TaskState>>,
@@ -80,6 +89,7 @@ pub struct SingleThreadTaskRunner {
     now_ticks: Cell<TimeTicks>,
     next_task_ordinal: Cell<u64>,
     tasks: RefCell<BinaryHeap<PendingTask>>,
+    task_observers: RefCell<Vec<Rc<dyn TaskObserver>>>,
 }
 
 impl SingleThreadTaskRunner {
@@ -90,6 +100,7 @@ impl SingleThreadTaskRunner {
             now_ticks: Cell::new(start_ticks),
             next_task_ordinal: Cell::new(0),
             tasks: RefCell::new(BinaryHeap::new()),
+            task_observers: RefCell::new(Vec::new()),
         })
     }
 
@@ -103,30 +114,52 @@ impl SingleThreadTaskRunner {
         self.now.get()
     }
 
-    pub fn post_task(&self, task: OnceClosure) {
-        self.post_delayed_task(TimeDelta::default(), task);
+    pub fn post_task(&self, from_here: Location, task: OnceClosure) {
+        self.post_delayed_task(from_here, task, TimeDelta::default());
     }
 
-    pub fn post_delayed_task(&self, delay: TimeDelta, task: OnceClosure) {
-        self.post(delay, task);
+    pub fn post_delayed_task(&self, from_here: Location, task: OnceClosure, delay: TimeDelta) {
+        self.post(from_here, task, delay);
     }
 
     /// PostCancelableDelayedTask.
     pub fn post_cancelable_delayed_task(
         &self,
-        delay: TimeDelta,
+        from_here: Location,
         task: OnceClosure,
+        delay: TimeDelta,
     ) -> DelayedTaskHandle {
         DelayedTaskHandle {
-            state: self.post(delay, task),
+            state: self.post(from_here, task, delay),
         }
     }
 
-    fn post(&self, delay: TimeDelta, task: OnceClosure) -> Rc<Cell<TaskState>> {
+    /// CurrentThread::AddTaskObserver.
+    pub fn add_task_observer(&self, task_observer: Rc<dyn TaskObserver>) {
+        self.task_observers.borrow_mut().push(task_observer);
+    }
+
+    /// CurrentThread::RemoveTaskObserver.
+    pub fn remove_task_observer(&self, task_observer: &Rc<dyn TaskObserver>) {
+        let mut observers = self.task_observers.borrow_mut();
+        let index = observers
+            .iter()
+            .position(|o| Rc::ptr_eq(o, task_observer))
+            .expect("a removed observer was added");
+        observers.remove(index);
+    }
+
+    fn post(
+        &self,
+        from_here: Location,
+        task: OnceClosure,
+        delay: TimeDelta,
+    ) -> Rc<Cell<TaskState>> {
         let ordinal = self.next_task_ordinal.get();
         self.next_task_ordinal.set(ordinal + 1);
         let state = Rc::new(Cell::new(TaskState::Pending));
         self.tasks.borrow_mut().push(PendingTask {
+            posted_from: from_here,
             time_to_run: self.now_ticks() + delay,
             ordinal,
             state: state.clone(),
@@ -220,7 +253,14 @@ impl SingleThreadTaskRunner {
             // A task posted with a negative delay is due before the clock; the clock does not go back.
             self.forward_clock_until_tick_time(task.time_to_run);
             task.state.set(TaskState::Ran);
+            let observers = self.task_observers.borrow().clone();
+            for observer in &observers {
+                observer.will_process_task(&task.posted_from, false);
+            }
             (task.task)();
+            for observer in &observers {
+                observer.did_process_task(&task.posted_from);
+            }
         }
     }
 
@@ -256,18 +296,28 @@ mod tests {
     fn basic() {
         let mock_time_task_runner = runner();
         let counter = Rc::new(Cell::new(0));
-        mock_time_task_runner.post_task(counter_task(&counter, 1));
-        mock_time_task_runner.post_task(counter_task(&counter, 32));
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_seconds(3), counter_task(&counter, 256));
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_seconds(1), counter_task(&counter, 64));
+        mock_time_task_runner.post_task(crate::from_here!(), counter_task(&counter, 1));
+        mock_time_task_runner.post_task(crate::from_here!(), counter_task(&counter, 32));
         mock_time_task_runner.post_delayed_task(
-            TimeDelta::from_seconds(20 * 60),
-            counter_task(&counter, 1024),
+            crate::from_here!(),
+            counter_task(&counter, 256),
+            TimeDelta::from_seconds(3),
         );
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_days(20), counter_task(&counter, 4096));
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 64),
+            TimeDelta::from_seconds(1),
+        );
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 1024),
+            TimeDelta::from_seconds(20 * 60),
+        );
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 4096),
+            TimeDelta::from_days(20),
+        );
 
         let mut expected_value = 0;
         assert_eq!(expected_value, counter.get());
@@ -296,8 +346,11 @@ mod tests {
     #[test]
     fn cancel_pending_task() {
         let task_runner = runner();
-        let task1 =
-            task_runner.post_cancelable_delayed_task(TimeDelta::from_seconds(1), Box::new(|| {}));
+        let task1 = task_runner.post_cancelable_delayed_task(
+            crate::from_here!(),
+            Box::new(|| {}),
+            TimeDelta::from_seconds(1),
+        );
         assert!(task_runner.has_pending_task());
         assert_eq!(1, task_runner.get_pending_task_count());
         assert_eq!(
@@ -307,13 +360,19 @@ mod tests {
         task1.cancel_task();
         assert!(!task_runner.has_pending_task());
 
-        let task2 =
-            task_runner.post_cancelable_delayed_task(TimeDelta::from_seconds(1), Box::new(|| {}));
+        let task2 = task_runner.post_cancelable_delayed_task(
+            crate::from_here!(),
+            Box::new(|| {}),
+            TimeDelta::from_seconds(1),
+        );
         task2.cancel_task();
         assert_eq!(0, task_runner.get_pending_task_count());
 
-        let task3 =
-            task_runner.post_cancelable_delayed_task(TimeDelta::from_seconds(1), Box::new(|| {}));
+        let task3 = task_runner.post_cancelable_delayed_task(
+            crate::from_here!(),
+            Box::new(|| {}),
+            TimeDelta::from_seconds(1),
+        );
         task3.cancel_task();
         assert_eq!(TimeDelta::MAX, task_runner.next_pending_task_delay());
     }
@@ -322,8 +381,11 @@ mod tests {
     fn no_fast_forward_to_cancelled_task() {
         let task_runner = runner();
         let start_time = task_runner.now_ticks();
-        let task =
-            task_runner.post_cancelable_delayed_task(TimeDelta::from_seconds(1), Box::new(|| {}));
+        let task = task_runner.post_cancelable_delayed_task(
+            crate::from_here!(),
+            Box::new(|| {}),
+            TimeDelta::from_seconds(1),
+        );
         assert_eq!(
             TimeDelta::from_seconds(1),
             task_runner.next_pending_task_delay()
@@ -337,10 +399,11 @@ mod tests {
     fn advance_mock_tick_clock_does_not_run_tasks() {
         let task_runner = runner();
         let start_time = task_runner.now_ticks();
-        task_runner.post_task(Box::new(|| panic!("a task ran")));
+        task_runner.post_task(crate::from_here!(), Box::new(|| panic!("a task ran")));
         task_runner.post_delayed_task(
-            TimeDelta::from_seconds(1),
+            crate::from_here!(),
             Box::new(|| panic!("a task ran")),
+            TimeDelta::from_seconds(1),
         );
 
         task_runner.advance_tick_clock(TimeDelta::from_seconds(3));
@@ -356,22 +419,35 @@ mod tests {
         let mock_time_task_runner = runner();
         let counter = Rc::new(Cell::new(0));
 
-        mock_time_task_runner.post_task(counter_task(&counter, 1));
-        mock_time_task_runner.post_task(counter_task(&counter, 32));
+        mock_time_task_runner.post_task(crate::from_here!(), counter_task(&counter, 1));
+        mock_time_task_runner.post_task(crate::from_here!(), counter_task(&counter, 32));
 
-        let task1 = mock_time_task_runner
-            .post_cancelable_delayed_task(TimeDelta::default(), counter_task(&counter, 16));
-
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_seconds(3), counter_task(&counter, 256));
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_seconds(1), counter_task(&counter, 64));
-        mock_time_task_runner.post_delayed_task(
-            TimeDelta::from_seconds(20 * 60),
-            counter_task(&counter, 1024),
+        let task1 = mock_time_task_runner.post_cancelable_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 16),
+            TimeDelta::default(),
         );
-        mock_time_task_runner
-            .post_delayed_task(TimeDelta::from_days(20), counter_task(&counter, 4096));
+
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 256),
+            TimeDelta::from_seconds(3),
+        );
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 64),
+            TimeDelta::from_seconds(1),
+        );
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 1024),
+            TimeDelta::from_seconds(20 * 60),
+        );
+        mock_time_task_runner.post_delayed_task(
+            crate::from_here!(),
+            counter_task(&counter, 4096),
+            TimeDelta::from_days(20),
+        );
         task1.cancel_task();
 
         let mut expected_value = 0;

@@ -9,12 +9,15 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use super::location::Location;
 use super::single_thread_task_runner::{DelayedTaskHandle, OnceClosure, SingleThreadTaskRunner};
 use super::time::TimeDelta;
 
-/// What the timer's posted task reaches: the user task, the delay and the posted task's handle.
+/// What the timer's posted task reaches: where Start was called, the user task, the delay and the posted task's
+/// handle.
 struct TimerState {
     task_runner: Rc<SingleThreadTaskRunner>,
+    posted_from: Cell<Option<Location>>,
     delay: Cell<TimeDelta>,
     user_task: RefCell<Option<OnceClosure>>,
     delayed_task_handle: RefCell<Option<DelayedTaskHandle>>,
@@ -56,13 +59,18 @@ impl TimerState {
         debug_assert!(!self.is_running(), "one task is scheduled at a time");
         let delay = delay.max(TimeDelta::default());
         let state: Weak<Self> = Rc::downgrade(self);
+        let posted_from = self
+            .posted_from
+            .get()
+            .expect("a started timer has its Location");
         let handle = self.task_runner.post_cancelable_delayed_task(
-            delay,
+            posted_from,
             Box::new(move || {
                 if let Some(state) = state.upgrade() {
                     state.on_scheduled_task_invoked();
                 }
             }),
+            delay,
         );
         self.delayed_task_handle.replace(Some(handle));
     }
@@ -92,6 +100,7 @@ impl OneShotTimer {
         Self {
             state: Rc::new(TimerState {
                 task_runner: task_runner.clone(),
+                posted_from: Cell::new(None),
                 delay: Cell::new(TimeDelta::default()),
                 user_task: RefCell::new(None),
                 delayed_task_handle: RefCell::new(None),
@@ -104,8 +113,10 @@ impl OneShotTimer {
         self.state.is_running()
     }
 
-    /// Start: runs `user_task` `delay` from now, replacing a task already scheduled.
-    pub fn start(&self, delay: TimeDelta, user_task: OnceClosure) {
+    /// Start: runs `user_task` `delay` from now, replacing a task already scheduled; the task is posted from
+    /// `posted_from`.
+    pub fn start(&self, posted_from: Location, delay: TimeDelta, user_task: OnceClosure) {
+        self.state.posted_from.set(Some(posted_from));
         self.state.user_task.replace(Some(user_task));
         self.state.delay.set(delay);
         self.state.reset();
@@ -164,7 +175,7 @@ mod tests {
         let task_environment = task_environment();
         let receiver = Receiver::default();
         let timer = OneShotTimer::new(&task_environment);
-        timer.start(TEST_DELAY, receiver.on_called());
+        timer.start(crate::from_here!(), TEST_DELAY, receiver.on_called());
 
         task_environment.fast_forward_by(TEST_DELAY);
         assert!(receiver.was_called());
@@ -179,13 +190,16 @@ mod tests {
 
         // DeleteSoon: this runs before the timer expires.
         let doomed = timer.clone();
-        task_environment.post_task(Box::new(move || drop(doomed.borrow_mut().take())));
+        task_environment.post_task(
+            crate::from_here!(),
+            Box::new(move || drop(doomed.borrow_mut().take())),
+        );
 
         timer
             .borrow()
             .as_ref()
             .expect("the timer lives until the task runs")
-            .start(TEST_DELAY, receiver.on_called());
+            .start(crate::from_here!(), TEST_DELAY, receiver.on_called());
 
         task_environment.fast_forward_by(TEST_DELAY);
         assert!(!receiver.was_called());
@@ -200,6 +214,7 @@ mod tests {
         let owned = timer.clone();
         let on_called = receiver.on_called();
         timer.borrow().as_ref().expect("the timer is alive").start(
+            crate::from_here!(),
             TEST_DELAY,
             Box::new(move || {
                 on_called();
@@ -218,7 +233,7 @@ mod tests {
         let task_environment = task_environment();
         let timer = OneShotTimer::new(&task_environment);
         assert!(!timer.is_running());
-        timer.start(TEST_DELAY, Box::new(|| {}));
+        timer.start(crate::from_here!(), TEST_DELAY, Box::new(|| {}));
         assert!(timer.is_running());
         timer.stop();
         assert!(!timer.is_running());
@@ -230,9 +245,9 @@ mod tests {
         let receiver1 = Receiver::default();
         let receiver2 = Receiver::default();
         let timer = OneShotTimer::new(&task_environment);
-        timer.start(TEST_DELAY, receiver1.on_called());
+        timer.start(crate::from_here!(), TEST_DELAY, receiver1.on_called());
         timer.stop();
-        timer.start(LONG_TEST_DELAY, receiver2.on_called());
+        timer.start(crate::from_here!(), LONG_TEST_DELAY, receiver2.on_called());
         task_environment.fast_forward_by(LONG_TEST_DELAY);
         assert!(!receiver1.was_called());
         assert!(receiver2.was_called());
@@ -243,7 +258,7 @@ mod tests {
         let task_environment = task_environment();
         let receiver = Receiver::default();
         let timer = OneShotTimer::new(&task_environment);
-        timer.start(TEST_DELAY, receiver.on_called());
+        timer.start(crate::from_here!(), TEST_DELAY, receiver.on_called());
         timer.reset();
         task_environment.fast_forward_by(TEST_DELAY);
         assert!(receiver.was_called());
@@ -254,7 +269,7 @@ mod tests {
         let task_environment = task_environment();
         let timer = OneShotTimer::new(&task_environment);
 
-        timer.start(TEST_DELAY, Box::new(|| {}));
+        timer.start(crate::from_here!(), TEST_DELAY, Box::new(|| {}));
         assert_eq!(1, task_environment.get_pending_task_count());
 
         timer.stop();

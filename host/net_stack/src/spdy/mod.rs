@@ -27,6 +27,8 @@ mod spdy_http_utils_unittest;
 #[cfg(test)]
 mod spdy_read_queue_unittest;
 #[cfg(test)]
+mod spdy_session_test_util;
+#[cfg(test)]
 mod spdy_session_unittest;
 #[cfg(test)]
 pub(crate) mod spdy_test_util_common;
