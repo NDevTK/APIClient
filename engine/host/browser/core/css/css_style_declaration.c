@@ -4048,6 +4048,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "clip-path", "none" },
     /* css-ui-4 §5.1.1 "Styling the Cursor: the cursor property", `Initial: auto`; lexbor's registry has none. */
     { "cursor", "auto" },
+    /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
+       text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
+    { "box-shadow", "none" }, { "text-shadow", "none" },
     /* CSS 2.1 §17.6.1 The separated borders model gives `border-spacing` `0`, a length whose unit css-values-4
        §6 "Distance Units: the <length> type" makes optional ("For zero lengths the unit identifier is
        optional"); core/css/css_computed_value.h's entry turns it into the two absolute lengths §17.6.1's

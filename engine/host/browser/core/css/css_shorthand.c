@@ -14,6 +14,7 @@
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
 #include "core/css/css_cursor.h"
+#include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
 #include "core/css/css_grid_placement.h"
@@ -230,12 +231,14 @@ bool css_shorthand_number(const char *w, size_t n, double *out)
  * A MATH FUNCTION IS THE OTHER SPELLING §5.4 ADMITS and is not a literal dimension at all, so it is handed to
  * the wide predicate, which type-checks it through core/css/css_math.h — the one judgement this entry has no
  * business making a second time. */
-static bool sh_length_component(const char *w, size_t n, bool percentage_too)
+bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *number_n)
 {
     size_t k = 0;
     double v;
     char probe[64];
 
+    DCHECK(number_n != NULL, "a length component was split with nowhere to put its number's length");
+    *number_n = 0;
     if (n == 0) return false;
     /* §5.4's other spelling. The `(` is CSS Syntax's own one-character difference between a FUNCTION and an
        IDENT, which is the same test core/css/css_length.c makes at the same fork and for the same reason. */
@@ -261,11 +264,19 @@ static bool sh_length_component(const char *w, size_t n, bool percentage_too)
         }
     }
     if (!css_shorthand_number(w, k, &v)) return false;
+    *number_n = k;
     if (k == n) return v == 0.0;                        /* §6: the unit is optional only for zero */
     /* §5.5 "Percentages: the <percentage> type" is a SIBLING production of §6's `<length>` and never one, so
        it is admitted only where the caller's own grammar writes `<length-percentage>`. */
     if (percentage_too && n - k == 1 && w[k] == '%') return true;
     return css_length_is_length_unit(w + k, n - k);
+}
+
+static bool sh_length_component(const char *w, size_t n, bool percentage_too)
+{
+    size_t k;
+
+    return css_shorthand_length(w, n, percentage_too, &k);
 }
 
 /* CSS 2.1 §8.3's four-side rotation, which css-backgrounds-3 states for `border-width`, `border-style` and
@@ -1212,6 +1223,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "clip-path") == 0) return true;
     /* css-ui-4 §5.1.1's `cursor`; core/css/css_cursor.h owns its grammar. */
     if (strcmp(longhand, "cursor") == 0) return true;
+    /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
+    if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
        carries `background-color` and none of the other seven, so §2.10's component owns their grammars and
        lexbor's parser owns the colour's. The question is FORWARDED rather than answered here, because the list
@@ -1276,6 +1289,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         return css_filter_specified(value);
     if (strcmp(longhand, "clip-path") == 0) return css_clip_path_specified(value);
     if (strcmp(longhand, "cursor") == 0) return css_cursor_specified(value);
+    if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
+    if (strcmp(longhand, "text-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_TEXT);
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
     if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
@@ -2785,6 +2800,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "clip-path",
         /* css-ui-4 §5.1.1, declared standalone. */
         "cursor",
+        /* css-backgrounds-3 §6.1 and css-text-decor-4 §4, each declared standalone. */
+        "box-shadow", "text-shadow",
         /* `pointer-events` — NO shorthand in CSS sets it. css-ui-4 §6.2 "Exclusion from Hit-testing: the
            pointer-events property" declares it as a standalone property with its own `Value:` line
            (`auto | none`) and its own `Computed value:` line, and the module states no shorthand over it:

@@ -25,6 +25,7 @@
 #include "core/css/css_defaulting.h"
 #include "core/css/css_display.h"
 #include "core/css/css_cursor.h"
+#include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_face_descriptors.h"
@@ -3869,6 +3870,23 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        rule), and the host window's pointer shape over the hovered element. The next diff fetches the url as
        Blink's ElementStyleResources does a pending cursor image; its absence shows as a page's cursor image
        never requested. */
+    /* css-backgrounds-3 §6.1 and css-text-decor-4 §4: `Computed value: either the keyword none or a list, each
+       item consisting of four absolute lengths plus a computed color and optionally also a inset keyword`; a
+       text shadow holds three lengths (core/css/css_shadow.h).
+       Named residual: nothing paints a shadow. Not covered: css-backgrounds-3 §6.1.1 "Shadow Shape, Spread, and
+       Knockout" and §6.1.2 "Blurring Shadow Edges", and text shadows. The next diff adds a blurred-shadow mark
+       to core/paint/display_list.h that core/paint/box_paint.c emits under the box's background. Its absence
+       shows as a painted frame with no shadow ink where the computed value is not `none`. */
+    case CSS_PROPERTY_BOX_SHADOW:
+    case CSS_PROPERTY_TEXT_SHADOW: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        char *out = css_shadow_computed(css_cv_realm(el), &font, css_element_color_scheme(el), spec,
+                                        id == CSS_PROPERTY_BOX_SHADOW ? CSS_SHADOW_BOX : CSS_SHADOW_TEXT);
+
+        free(spec);
+        return out;
+    }
     case CSS_PROPERTY_CURSOR: {
         char *out = css_cursor_computed(spec, css_element_color_scheme(el));
 
@@ -4129,6 +4147,10 @@ CssResolvedKind css_resolved_kind(const char *name)
     /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
        stop-color): "The resolved value of a <color> is its used value". */
     if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
+    /* And for the <color> inside a <shadow> (css-text-decor-4 §4's `text-shadow`, which §9 does not list beside
+       `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads
+       `rgb(255, 0, 0) 3px 4px 0px`, and a child inherits the keyword and reads its own `color`. */
+    if (strcmp(name, "text-shadow") == 0) return CSS_RESOLVED_USED;
     return CSS_RESOLVED_COMPUTED;
 }
 
@@ -4470,10 +4492,9 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
            "list. That list is this file's own table, read from §9's text, so a name outside it is a caller "
            "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
            "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
-    DCHECK(strcmp(name, "box-shadow") != 0,
-           "CSSOM §9's used colour was asked for `box-shadow`, which is the one member of §9's used-value list "
-           "that is not a `<color>` — see the DFAIL in `css_resolved_value`'s own arm, which names the "
-           "`<shadow>` grammar that is missing and what builds it");
+    DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0,
+           "CSSOM §9's used colour was asked for a shadow, whose value is a list of `<shadow>`s and not one "
+           "`<color>`: css_shadow_resolved answers it in `css_resolved_value`'s own arm");
     return cv_used_color_derive(el, name, out);
 }
 
@@ -4826,17 +4847,24 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         CssColor color;
         char text[CSS_COLOR_FUNCTION_MAX];
 
-        if (strcmp(name, "box-shadow") == 0) {
-            DFAIL("CSSOM §9 puts `box-shadow` in the same unconditional used-value list as the colors, and it "
-                  "is the one member that is not a `<color>`: css-backgrounds-3 §7.2 makes it a comma-separated "
-                  "list of shadows, each two to four LENGTHS plus a colour plus an optional `inset`, and the "
-                  "used value resolves the colour of each (a shadow with no colour is `currentcolor`) and "
-                  "absolutizes each length. Every piece it needs exists — `css_used_color` above resolves the "
-                  "colour and css_length.h absolutizes the lengths — and what does not is the GRAMMAR: "
-                  "`<shadow>#` is a list this file does not parse and lexbor's registry hands back as one "
-                  "serialized string. BUILD the `<shadow>` list as its own component, since css-backgrounds "
-                  "§7.2's serialization order (colour, offsets, blur, spread, `inset`) is a rule of its own");
-            break;
+        if (strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
+            /* The computed lengths are absolute already, so what the used value adds is each `currentcolor`
+               resolved against the used `color`. */
+            char *v = css_computed_value(el, name), *text;
+
+            DCHECKF(v != NULL, "the computed `%s` came back as no value; its initial-value row is `none`", name);
+            if (v == NULL || !cv_used_color_derive(el, "color", &color)) {
+                free(v);
+                break;
+            }
+            text = css_shadow_resolved(v, &color);
+            free(v);
+            {
+                JSValue r = JS_NewString(ctx, text);
+
+                free(text);
+                return r;
+            }
         }
         /* A FALSE ANSWER LEAVES THE SWITCH, which is what each of the arms that moved into `css_used_color`
            already did: its two DFAILs name the absence in dev, and in release the `break` below is the same

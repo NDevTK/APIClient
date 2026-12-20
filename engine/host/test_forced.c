@@ -2142,6 +2142,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/reachwrap.h"
 #include "fixture/csstokenrest.h"
 #include "fixture/cssui.h"
+#include "fixture/cssshadow.h"
 #include "fixture/compilererest.h"
 #include "fixture/compilelabelrest.h"
 #include "fixture/compileparenrest.h"
@@ -2796,6 +2797,7 @@ TF_DOCS[] = {
     { "reachwrap", HTML_REACHWRAP },
     { "csstokenrest", HTML_CSSTOKENREST },
     { "cssui", HTML_CSSUI },
+    { "cssshadow", HTML_CSSSHADOW },
     { "compilererest", HTML_COMPILERE_REST },
     { "compilelabelrest", HTML_COMPILELABELREST },
     { "compileparenrest", HTML_COMPILEPARENREST },

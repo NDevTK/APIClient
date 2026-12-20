@@ -220,7 +220,11 @@ static bool cur_image(CursorWalk *w, lxb_css_syntax_token_t *t, int pick, Cursor
 }
 
 /* The whole grammar over `value`: the specified value where `pick` is -1, the computed one otherwise (a
-   light-dark() picked by `pick`, a prefixed keyword unprefixed). NULL for a value outside it. OWNED. */
+   light-dark() picked by `pick`, a prefixed keyword unprefixed). NULL for a value outside it. OWNED.
+   Named residual: the walk runs to completion over one declaration's value, as every host-owned longhand
+   grammar does. Not covered: yielding at the work quantum inside a value, which is page-grown input. The
+   next diff makes css_shorthand_longhand_value's grammars step machines that park between component values.
+   Its absence shows as one turn charged a whole long value with no suspend point offered. */
 static char *cur_walk(const char *value, int pick)
 {
     CursorWalk w = { NULL, value, 0 };

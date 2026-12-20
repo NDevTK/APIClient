@@ -65,6 +65,11 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value);
    may be immediately preceded by - or + to indicate the number's sign"), which the filter admits too. */
 bool css_shorthand_number(const char *w, size_t n, double *out);
 
+/* Whether the one component value `w`/`n` is a css-values-4 §6 `<length>` (or, with `percentage_too`, a
+   `<length-percentage>`): a literal dimension, a unitless zero, or a math function of that type. A literal's
+   number is its first `*number_n` bytes and its unit the rest; `*number_n` is 0 for a math function. */
+bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *number_n);
+
 /* THE COMPONENT VALUES of `v`, written into `w`/`len` as spans inside it. `max` is the grammar's own
    multiplier, so a value carrying more components than the grammar admits is INVALID rather than truncated —
    reported as -1, which every caller turns into the dropped declaration.
