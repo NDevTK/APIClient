@@ -5378,21 +5378,69 @@ CssPx used_value_px(lxb_dom_element_t *el, const char *name)
    `auto` width resolves against the next one up, and for a vertical length the box's §10.6.3 content-based
    height where its `height` behaves as auto, or an absolutely positioned box's §10.6.4 solve. False ("not
    yet") when one was deferred. */
+/* Whether replaced `el` has initial limits on both axes, so §10.4's ratio table, which reads them, cannot run. */
+static bool uv_replaced_limits_initial(lxb_dom_element_t *el)
+{
+    return css_computed_length_is(el, "min-width", CSS_KEYWORD_AUTO) &&
+           css_computed_length_is(el, "max-width", CSS_KEYWORD_NONE) &&
+           css_computed_length_is(el, "min-height", CSS_KEYWORD_AUTO) &&
+           css_computed_length_is(el, "max-height", CSS_KEYWORD_NONE);
+}
+
+/* Whether replaced `el`'s used width reads no containing block: a length or `auto` width with no percentage
+   limit, outside a flex or grid container, where CSS 2.1 §10.3.2 answers from its natural sizes or its used height
+   (used_value_replaced_auto_width_px) and neither its ratio-only arm nor §10.4's table can run. */
+static bool uv_replaced_width_reads_no_cb(lxb_dom_element_t *el, const ReplacedElement *rep)
+{
+    CssLength w = css_computed_length(el, "width");
+    bool w_auto = uv_len_is_auto(w);
+
+    if (uv_box_kind(el) == UV_BOX_ITEM || (!w_auto && w.kind != CSS_LENGTH_ABSOLUTE) ||
+        uv_len_has_pct(css_computed_length(el, "min-width")) || uv_len_has_pct(css_computed_length(el, "max-width")))
+        return false;
+    return !(w_auto && css_computed_length_is(el, "height", CSS_KEYWORD_AUTO) && rep->has_ratio &&
+             !(rep->has_width && rep->has_height && uv_replaced_limits_initial(el)));
+}
+
+/* Whether that width reads the used height: §10.3.2's ratio arms. */
+static bool uv_replaced_width_reads_height(lxb_dom_element_t *el, const ReplacedElement *rep)
+{
+    if (!uv_len_is_auto(css_computed_length(el, "width")) || !rep->has_ratio) return false;
+    return !css_computed_length_is(el, "height", CSS_KEYWORD_AUTO) || (!rep->has_width && rep->has_height);
+}
+
+/* Whether replaced `el`'s used height reads its used width: CSS 2.1 §10.6.2's ratio arm where the height behaves
+   as auto (`uv_replaced_height`), or §10.4's table, or a flex or grid container's algorithm. */
+static bool uv_replaced_height_reads_width(lxb_dom_element_t *el, const ReplacedElement *rep)
+{
+    bool w_auto = css_computed_length_is(el, "width", CSS_KEYWORD_AUTO);
+
+    if (uv_box_kind(el) == UV_BOX_ITEM) return true;
+    if (!used_value_height_behaves_as_auto(el) || !rep->has_ratio) return false;
+    return !(w_auto && rep->has_height) ||
+           (w_auto && css_computed_length_is(el, "height", CSS_KEYWORD_AUTO) && !uv_replaced_limits_initial(el));
+}
+
 static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
 {
     lxb_dom_element_t *x;
     CssPx h;
+    ReplacedElement rep = replaced_element_of(el);
 
     /* A computed length on `el` or on its containing block chain can be CSS Conditional 5 §7's, which reads the
        content box of an ancestor query container; those are asked before any of them is derived. */
     if (!container_selector_extents_ask(el)) return false;
-    /* A width reads the widths on §10.1's chain of containing blocks. A height reads none of them: its walk asks
-       its own content width (`block_flow_auto_height_ask`), and a replaced box's ratio and §10.4's constraint
-       table read its own used width. */
+    /* A width reads the widths on §10.1's chain of containing blocks, except a replaced box's that reads none
+       (an atomic inline's contribution to that chain's own intrinsic sizes reads it), which reads at most its
+       own used height. A height reads none of them: its walk asks its own content width
+       (`block_flow_auto_height_ask`), and a replaced box's ratio and §10.4's constraint table read its own used
+       width. */
+    if (!vertical && rep.replaced && uv_replaced_width_reads_no_cb(el, &rep))
+        return !uv_replaced_width_reads_height(el, &rep) || uv_edge_ask(el, true);
     if (!vertical) {
         for (x = el; x != NULL; x = uv_cb(x).element)
             if (!used_value_width_ask(x)) return false;
-    } else if (replaced_element_of(el).replaced && !uv_edge_ask(el, false)) {
+    } else if (rep.replaced && uv_replaced_height_reads_width(el, &rep) && !uv_edge_ask(el, false)) {
         return false;
     }
     /* A table box's height, and a cell's, row's or row group's, is CSS 2.1 §17.5.3's over its table, whose
@@ -5663,11 +5711,16 @@ static bool uv_px_operands_ask(lxb_dom_element_t *el, unsigned code)
     UvBox box;
     lxb_dom_element_t *flex;
 
-    if (i >= UV_PX_WIDTH)
+    if (i >= UV_PX_WIDTH) {
+        ReplacedElement rep = replaced_element_of(el);
+
+        if (!vertical && rep.replaced && uv_replaced_width_reads_no_cb(el, &rep))
+            return uv_operands_ask(el, false) && used_value_surround_ask(el, false);
         return uv_operands_ask(el, vertical) && used_value_surround_ask(el, vertical) &&
                (vertical ? (!uv_size_reads_cb_height(el) || uv_cb_height_ask(el)) &&
                                (!uv_abs_positioned(el, uv_box_kind(el)) || uv_cb_width_ask(el))
                          : uv_cb_width_ask(el) && uv_table_columns_ask(el));
+    }
     if (!container_selector_extents_ask(el)) return false;
     len = css_computed_length(el, UV_PX_PROPERTIES[i]);
     if (uv_len_has_pct(len) && !uv_cb_width_ask(el)) return false;

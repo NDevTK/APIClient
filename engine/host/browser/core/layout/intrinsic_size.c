@@ -255,8 +255,9 @@ static bool is_replaced_ratio_only_auto(lxb_dom_element_t *el)
    horizontal edges (§2.2 outer size at §5.2.1's zero basis) plus `used_value_content_px` for CSS 2.1 §10.3.2
    "Inline, replaced elements"' content width, guarded by the refusals below. The edges are computed first:
    `used_value_content_px` reads `padding-left`/`padding-right` itself, and the edge calls have already
-   checked they are absolute. */
-static void is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
+   checked they are absolute. Each size it reads is asked first, so it answers false ("not yet") with nothing
+   added when one was deferred, and a resting drive stops there rather than driving it nested. */
+static bool is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
 {
     /* The other two properties §10.3.2's derivation reads that resolve against the containing block's width.
        The horizontal edges are the edge entry's; `margin-top`/`margin-bottom` are width-relative too but read
@@ -277,6 +278,7 @@ static void is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
         IntrinsicInlineSizes in;
 
         is_require_acyclic(el, "min-width");
+        if (!intrinsic_inline_sizes_ask(el)) return false;
         in = is_declared_inline_sizes(el, intrinsic_inline_sizes(el));
 
         min = in.min_content;
@@ -291,13 +293,15 @@ static void is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
         /* One number as both of css-sizing-3 §2.1's contributions: §5.1 separates them only by a zero or
            infinite containing block in that axis, and no arm of CSS 2.2 §10.3.2 "Inline, replaced elements"
            reads the containing block's inline size (see `is_replaced_sizes`). */
-        min = max = used_value_content_px(el, false);
+        if (!used_value_content_ask(el, false, &min)) return false;
+        max = min;
     }
     /* The edges resolve cyclic percentages to zero, one answer for both ("For the min size properties, as well
        as for margins and paddings (and gutters), a cyclic percentage is resolved against zero for determining
        intrinsic size contributions"). */
     text_run_measure_add_atomic(m, el, css_px_add(css_px_add(lead, min), trail),
                                 css_px_add(css_px_add(lead, max), trail));
+    return true;
 }
 
 /* What `is_child` left for its caller, as core/layout/line_box.c's `lb_child` answers it: nothing more, a text
@@ -399,7 +403,7 @@ static IsChildNext is_child(TextRunMeasure *m, IsFloats *fl, lxb_dom_element_t *
        It is asked after the out-of-flow and float tests, CSS 2.2 §9.7 "Relationships between 'display',
        'position', and 'float'"' order as in core/layout/block_flow.c, so a floated `img` is not put in the
        run. */
-    if (replaced_element_of(el).replaced) { is_atomic_replaced(m, el); return IS_CHILD_PLACED; }
+    if (replaced_element_of(el).replaced) return is_atomic_replaced(m, el) ? IS_CHILD_PLACED : IS_CHILD_NOT_YET;
     d = css_computed_display(el);
     inline_box = css_display_spells(d, CSS_KEYWORD_INLINE);
     /* Freed before either crash: a `DFAIL` compiles out in release and control falls through, so a `free` on
