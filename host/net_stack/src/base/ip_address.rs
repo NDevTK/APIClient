@@ -1,10 +1,26 @@
 //! Chromium net/base/ip_address.cc and ip_address.h at 155.0.8059.84: an IPv4 or IPv6 address, parsed from a
 //! literal by url's IP parsers, and whether it is publicly routable.
 
-use crate::url::url_canon_ip::{Family, ipv4_address_to_number, ipv6_address_to_number};
+use crate::url::url_canon_ip::{
+    Family, append_ipv4_address, append_ipv6_address, ipv4_address_to_number,
+    ipv6_address_to_number,
+};
 
 /// kIPv4MappedPrefix: an IPv4-mapped IPv6 address's first 12 bytes (RFC 4291 §2.5.5.2).
 const IPV4_MAPPED_PREFIX: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+
+/// ToString: the address as url's canonicalizer writes it; empty when invalid.
+impl std::fmt::Display for IpAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut output = Vec::new();
+        if self.is_ipv4() {
+            append_ipv4_address(&self.ip_address, &mut output);
+        } else if let Ok(address) = <&[u8; 16]>::try_from(self.ip_address.as_slice()) {
+            append_ipv6_address(address, &mut output);
+        }
+        f.write_str(std::str::from_utf8(&output).expect("an address is written in ASCII"))
+    }
+}
 
 /// IPAddress: 4 bytes for IPv4, 16 for IPv6, or none when invalid.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

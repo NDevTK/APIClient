@@ -1,5 +1,5 @@
 //! net/base/ip_address_unittest.cc at 155.0.8059.84: the cases for what this port has, AssignFromIPLiteral,
-//! IsLoopback, IsPubliclyRoutable, IsIPv4MappedIPv6, the IPv4-mapped conversions and ParseURLHostnameToAddress. Tables are (address, is_reserved),
+//! ToString, IsLoopback, IsPubliclyRoutable, IsIPv4MappedIPv6, the IPv4-mapped conversions and ParseURLHostnameToAddress. Tables are (address, is_reserved),
 //! extracted from the file.
 
 use super::ip_address::{
@@ -244,4 +244,19 @@ fn parse_url_hostname_to_address_ipv6() {
         address.bytes(),
         [0, 1, 171, 205, 0, 0, 0, 0, 0, 0, 0, 3, 0, 4, 0, 255]
     );
+}
+
+#[test]
+fn to_string() {
+    assert_eq!(IpAddress::from_bytes(&[0, 0, 0, 0]).to_string(), "0.0.0.0");
+    assert_eq!(
+        IpAddress::from_bytes(&[192, 168, 0, 1]).to_string(),
+        "192.168.0.1"
+    );
+    let mut address2 = [0u8; 16];
+    address2[..4].copy_from_slice(&[0xFE, 0xDC, 0xBA, 0x98]);
+    assert_eq!(IpAddress::from_bytes(&address2).to_string(), "fedc:ba98::");
+    // An invalid address is written as nothing.
+    assert_eq!(IpAddress::from_bytes(&[0, 0]).to_string(), "");
+    assert_eq!(IpAddress::default().to_string(), "");
 }

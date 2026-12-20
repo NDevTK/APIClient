@@ -35,7 +35,8 @@ pub struct FilteringDetails {
     pub incident_id: String,
 }
 
-/// EdeInfoCode: the IANA Extended DNS Error codes (RFC 8914 §5.2), and UnrecognizedErrorCode for any other.
+/// EdeInfoCode: the IANA Extended DNS Error codes (RFC 8914 §5.2 New Registry for Extended DNS Error Codes), and
+/// UnrecognizedErrorCode for any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdeInfoCode {
     OtherError,
