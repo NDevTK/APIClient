@@ -15061,12 +15061,22 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             : pending_host_outstanding(f->pending)
                             ? STEP_UNIT_AWAIT_OWED_REPLY
                             : STEP_UNIT_AWAIT_DECLINED;
-                /* The rest is the clock move into an answer the host owes: every rung above answered no at this
-                   reply clock, and a run the host paid early moved here at once. The next step resumes at the move
-                   (engine_owed_move_resume), so whether the host had paid moves nothing before it. */
-                if (!seq_awaits && pending_next_due(f->pending) > engine_reply_clock(f) &&
-                    pending_next_due_owed(f->pending))
-                    f->pc.owed_move_due = pending_next_due(f->pending);
+                /* The rest is the clock move into an answer the host owes, whatever the flow waits for (a script
+                   row's bytes or a reply): every rung above answered no at this reply clock, and a run the host
+                   paid early moved here at once. The next step resumes at the move (engine_owed_move_resume), so
+                   whether the host had paid moves nothing before it. The clock-move rung above takes a due point
+                   the clock has reached or an answer not owed, so a due point here is ahead and owed; with none,
+                   nothing the host owes is outstanding and the flow waits on a refusal, with no move to rest
+                   before. */
+                int64_t due = pending_next_due(f->pending);
+
+                DCHECKF(due == 0 ? !pending_host_outstanding(f->pending)
+                                 : due > engine_reply_clock(f) && pending_next_due_owed(f->pending),
+                        "a flow rests at reply clock %lld with next due point %lld (owed %d, host outstanding %d) — "
+                        "every answer the host owes has a due point (engine_reply_owe), and the clock-move rung "
+                        "takes one reached or not owed", (long long)engine_reply_clock(f), (long long)due,
+                        pending_next_due_owed(f->pending), pending_host_outstanding(f->pending));
+                if (due > engine_reply_clock(f)) f->pc.owed_move_due = due;
                 return FLOW_STEP_OWED;
             }
             /* HTML §8.1.4.7 Unhandled promise rejections' "notify about rejected promises" is not an arm of this
