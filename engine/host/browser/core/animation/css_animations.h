@@ -37,6 +37,8 @@ void css_animations_free(JSRuntime *rt);
 void css_animations_update(lxb_dom_element_t *el);
 /* `el`'s CSS animations, in `animation-name` order, as an array. OWNED. */
 JSValue css_animations_of(JSContext *ctx, lxb_dom_element_t *el);
+/* Whether `el` has a CSS animation, asked without minting its wrapper. */
+bool css_animations_any(lxb_dom_element_t *el);
 
 /* Does `v` implement CSSAnimation? */
 bool css_animations_is(JSContext *ctx, JSValueConst v);

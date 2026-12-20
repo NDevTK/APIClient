@@ -124,12 +124,17 @@ enum {
     CASCADE_BAND_IMPORTANT_AUTHOR,
     CASCADE_BAND_IMPORTANT_USER,
     CASCADE_BAND_IMPORTANT_UA,
-    CASCADE_BAND_TRANSITION,              /* [css-transitions-1]; nothing here generates one */
+    CASCADE_BAND_TRANSITION,              /* [css-transitions-1] Level 1 §4's current values */
     CASCADE_BAND_N
 };
 
 static unsigned cascade_band(unsigned origin, bool important)
 {
+    if (origin == CSS_ORIGIN_TRANSITION) {
+        DCHECK(!important, "a CSS transition's current value was declared important; §6.1 gives the transition "
+                           "origin one band, above every important one");
+        return CASCADE_BAND_TRANSITION;
+    }
     if (important) {
         /* §6.3: "Author and user style sheets may contain important declarations ... User-agent style sheets
            may also contain important declarations." A PRESENTATIONAL HINT cannot: §6.5 places that origin in

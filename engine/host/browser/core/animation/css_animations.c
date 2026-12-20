@@ -328,6 +328,21 @@ static JSContext *ca_realm(lxb_dom_element_t *el)
     return ctx;
 }
 
+bool css_animations_any(lxb_dom_element_t *el)
+{
+    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
+    JSContext *ctx;
+    JSValue l;
+    bool any;
+
+    if (!JS_IsObject(wrap)) return false;
+    ctx = ca_realm(el);
+    l = ca_list_get(ctx, wrap);
+    any = ca_len(ctx, l) > 0;
+    JS_FreeValue(ctx, l);
+    return any;
+}
+
 JSValue css_animations_of(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), l;

@@ -35,6 +35,9 @@ StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool self, bool sub
     DCHECK(root != NULL && (!self || root->type == LXB_DOM_NODE_TYPE_ELEMENT),
            "a style change event was asked over no root, or over itself where it is not an element");
     w->job = layout_job_new();
+    /* Level 1 §3 compares each property's before-change style with its after-change style, which excludes the
+       transitions this walk starts, completes and cancels. */
+    layout_job_after_change(w->job);
     w->root = root;
     w->subtree = subtree;
     w->cursor = self ? root : subtree ? named_walk_successor(root, root) : NULL;

@@ -110,6 +110,7 @@
 #include "core/css/container_query.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_cascade.h"
+#include "core/animation/css_transitions.h"   /* CSS Transitions Level 1 §4's transition origin */
 #include "core/css/css_cascade_pass.h"   /* the cascade's per-element answers, held by a layout job */
 #include "core/css/css_cascaded_style.h"   /* css-cascade-5 §4.2's values, one resolution per element */
 #include "core/css/css_computed_style.h"   /* the hold every ask is made inside */
@@ -4588,6 +4589,8 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
         hints.k = 0;
         css_presentational_hints_collect(el, cssd_hint_add, &hints);
         cssd_ua_collect(el, s, ++seq);
+        /* CSS Transitions Level 1 §4: a running transition's current value, at the transition origin. */
+        if (css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
     }
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);

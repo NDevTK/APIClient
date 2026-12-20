@@ -2,17 +2,16 @@
    a rule's specified serialization) and getComputedStyle on an element and its child, which inherits none; list
    coordination, the easing functions and math functions in times and steps(). The expected strings are Chrome for
    Testing 155.0.8059.84's for this page's own bytes, with fetch mocked. The fork paragraph branches on a storage
-   read the page never stored; each world sets its own inline transition and reads it back (R or X, BAD for another
-   world's value or a stale one). The alias paragraph declares Compat §3.4.1's legacy aliases of the transition,
-   animation, box-shadow, filter and background-origin properties three ways; the next constructs TransitionEvents.
-   The store paragraph writes `transition: 0s 1s` and a width finer than CSSOM's six digits through `el.style` and
-   a rule's `style`, and reads the projection beside what the element computes and lays out, then rewrites the
-   attribute with the same bytes and with one more; its fork paragraph, on the fork paragraph's pin, has each world
-   write and read back its own zero-duration transition. The model paragraph starts, keeps and cancels
-   CSSTransitions through getAnimations(); its fork, on the same pin, cancels in one world only. The interrupt
-   paragraph starts only pairs that interpolate, then reverses, cancels and retargets a running transition; its
-   fork reverses in one world and cancels in the other. One of
-   test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK. */
+   read the page never stored; each world sets its own inline transition and reads it back (R or X, BAD otherwise).
+   The alias paragraph declares Compat §3.4.1's legacy aliases of the transition, animation, box-shadow, filter and
+   background-origin properties three ways; the next constructs TransitionEvents. The store paragraph writes
+   `transition: 0s 1s` and a width finer than CSSOM's six digits through `el.style` and a rule's `style`, reads the
+   projection beside what the element computes and lays out, then rewrites the attribute with the same bytes and one
+   more. The model paragraph starts, keeps and cancels CSSTransitions through getAnimations(). The interrupt
+   paragraph starts only pairs that interpolate, then reverses, cancels and retargets a running transition. The
+   application paragraph reads Level 1 §4's computed values of paused transitions, on the element and an inheriting
+   child, then after a seek and a cancel. Each of the last four has a fork on the fork paragraph's pin whose worlds
+   act differently. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #define ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #ifndef TF_CANVAS_INK
@@ -176,6 +175,21 @@ static const char HTML_CSSTRANSITION[] =
     "le running' ? 'CSSTRANSITIONREVOK' : 'CSSTRANSITIONREVBAD:' + encodeURIComponent(rv))); var rf = rr(tfv === "
     "'r' ? '0px' : '25px'); fetch('/api/csstransitionrevfork?r=' + (rf === '1 true idle running' ? 'R' : rf === '"
     "0 - idle -' ? 'X' : 'BAD'));</script>"
+    "<div id=qa style=\"color: rgb(255, 0, 0)\">a<span id=qc>b</span></div><div id=qf>c</div><script>var qa = doc"
+    "ument.getElementById('qa'), qc = document.getElementById('qc'), qo = []; getComputedStyle(qa).color; qa.styl"
+    "e.transition = 'margin-left 10s linear, color 10s linear, opacity 10s linear'; qa.style.marginLeft = '100px'"
+    "; qa.style.color = 'rgb(0, 0, 255)'; qa.style.opacity = '0'; var qn = qa.getAnimations(); qn.forEach(functio"
+    "n (a) { a.pause(); a.currentTime = 2500; }); qo.push(qn.length + ';' + getComputedStyle(qa).marginLeft + ';'"
+    " + getComputedStyle(qa).color + ';' + getComputedStyle(qc).color + ';' + getComputedStyle(qa).opacity); var "
+    "qm = qn.filter(function (a) { return a.transitionProperty === 'margin-left'; })[0]; qm.currentTime = 7500; q"
+    "o.push(getComputedStyle(qa).marginLeft); qm.cancel(); qo.push(getComputedStyle(qa).marginLeft + ';' + qa.get"
+    "Animations().length + ';' + qn.map(function (a) { return a.transitionProperty; }).join(',')); var qv = qo.jo"
+    "in('|'); var qf = document.getElementById('qf'), qk = localStorage.getItem('transition'); getComputedStyle(q"
+    "f).marginLeft; qf.style.transition = 'margin-left 10s linear'; qf.style.marginLeft = '40px'; var qg = qf.get"
+    "Animations(); qg[0].pause(); qg[0].currentTime = qk === 'r' ? 2500 : 5000; var qr = getComputedStyle(qf).mar"
+    "ginLeft; fetch('/api/csstransitionapply?v=' + (qv === '3;25px;rgb(191, 0, 64);rgb(191, 0, 64);0.75|75px|100p"
+    "x;2;color,margin-left,opacity' ? 'CSSTRANSITIONAPPLYOK' : 'CSSTRANSITIONAPPLYBAD:' + encodeURIComponent(qv))"
+    "); fetch('/api/csstransitionapplyfork?r=' + (qr === '10px' ? 'R' : qr === '20px' ? 'X' : 'BAD'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 

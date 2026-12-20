@@ -19,7 +19,10 @@
  * Each of those writes raises the running flow's cascade input generation (css_cascade_input_written), which
  * the record stamps with the flow at its first ask and asserts unchanged at every later one, so a flow that
  * ran code between two activations of its job trips there. It does not re-derive an answer at a hit, because
- * that is re-running the cascade it exists to skip. */
+ * that is re-running the cascade it exists to skip. CSS Transitions' running sets and their animations' times, which
+ * a record that applies transitions reads (core/animation/css_transitions.h), move by page code, by the rendering
+ * steps' timeline update and by the style change event's walk, whose own record excludes them; none runs while
+ * such a record is held. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_CASCADE_PASS_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_CASCADE_PASS_H
 
@@ -50,6 +53,10 @@ typedef struct {
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
     bool                     stamped;
+    /* CSS Transitions Level 1 §3's after-change style: the cascade "excluding any styles from CSS Transitions",
+       which the style change event's job resolves; every other record adds §4's current values. Kept by
+       `release`, which empties the answers and not the mode. */
+    bool                     after_change;
 } CssCascadeRecord;
 void css_cascade_record_release(CssCascadeRecord *r);
 
@@ -68,6 +75,10 @@ bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el);
 /* Whether the current job holds a record. Read by the write chokepoints of every cascade input, which
    assert it is not, and by the asks below, which require it. */
 bool css_cascade_record_is_held(void);
+
+/* Whether the held record's cascade adds CSS Transitions' current values (Level 1 §4): every record's but an
+   after-change one's. */
+bool css_cascade_pass_transitions_apply(void);
 
 /* A cascade input is being written: raises the running flow's generation (solver/flow.h). Called at every
    chokepoint the validity list above names, beside its assert that no record is held. */

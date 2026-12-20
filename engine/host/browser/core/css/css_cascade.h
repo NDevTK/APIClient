@@ -55,6 +55,7 @@ typedef enum {
     CSS_ORIGIN_UA = 0,                /* §6.2's User-Agent Origin */
     CSS_ORIGIN_PRESENTATIONAL_HINT,   /* §6.5's author presentational hint origin */
     CSS_ORIGIN_AUTHOR,                /* §6.2's Author Origin — style sheets and the style attribute */
+    CSS_ORIGIN_TRANSITION,            /* §6.2's Transition Origin — CSS Transitions' current values */
 } CssOrigin;
 
 typedef struct CssCascade CssCascade;

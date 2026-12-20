@@ -5586,16 +5586,11 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        keeps them in step: `cascade_emit_mark` writes one entry per rule written into `out`, and a suppression that
        stopped one without the other would shift every later rule into a neighbour's layer — which is the same
        per-index correspondence `cascade_emit_one`'s own nesting comment turns on.
-       NAMED RESIDUAL — the STYLE the discarded rules exist to build is not computed anywhere in this engine.
-       NOT COVERED: CSS Transitions 2 §3.3's "Define starting style for an element as the after-change style with
-       @starting-style rules applied in addition". Dropping them from the after-change style is what that section
-       REQUIRES, so this arm is right rather than narrow; what is narrow is that there is no second computation for
-       them to be right in, and no transition ever starts from one. NEXT DIFF: CSS Transitions 1 §3 "Starting of
-       transitions" — the before-change/after-change comparison that would fill core/css/css_cascade.c's
-       CASCADE_BAND_TRANSITION, whose own declaration records that nothing generates one. ITS ABSENCE SHOWS as the
-       text this walk emits for a sheet being byte-identical with a `@starting-style` block present and with it
-       deleted, while that band takes no declaration from any sheet. RETIREMENT: this note goes when that band has
-       a producer. */
+       Named residual. Not covered: CSS Transitions 2 §3.3's starting style ("the after-change style with
+       @starting-style rules applied in addition"), so no transition starts from one. Next diff: a cascade record
+       mode beside core/css/css_cascade_pass.h's after-change one that emits these rules, asked by Level 1 §3 for an
+       element with no before-change style. Its absence shows as an element inserted under a `@starting-style` rule
+       starting no CSSTransition where Chrome starts one. */
     if (r->type == RULE_TYPE_STARTING_STYLE) {
         *descend = cascade_frame_new(ctx, rule_child_rules(ctx, rule), e, true, cur, nest, NULL, 0, cq, scope);
         return true;

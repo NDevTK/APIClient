@@ -303,15 +303,17 @@ static void lj_release(LayoutJob *job)
     lj_answers_free(job);
 }
 
-/* Returns a left, resting job to the empty state layout_job_new makes, keeping its allocation, its alive links and
-   the flow that entered it. A fork's arms continue from here (layout_job_fork): the sibling's clone is empty, so
-   the asking arm and a replay re-derive from the same state rather than from the memo, records and suspended
-   questions their own path left, which would charge work the sibling's recording did not. */
+/* Returns a left, resting job to the empty state layout_job_new makes, keeping its allocation, its alive links, the
+   flow that entered it and its cascade record's mode (layout_job_after_change). A fork's arms continue from here
+   (layout_job_fork): the sibling's clone is empty, so the asking arm and a replay re-derive from the same state
+   rather than from the memo, records and suspended questions their own path left, which would charge work the
+   sibling's recording did not. */
 static void lj_restart(LayoutJob *job)
 {
     LayoutJob *prev = job->alive_prev, *next = job->alive_next;
     const Flow *flow = job->flow;
     int64_t own = job->own;
+    bool after_change = job->cascade.after_change;
 
     DCHECK(job != g_entered, "a layout job was restarted while its activation holds the thread");
     DCHECKF(lj_all_suspended(job) && job->drives == 0 && !job->resting,
@@ -326,6 +328,7 @@ static void lj_restart(LayoutJob *job)
     job->alive_next = next;
     job->flow = flow;
     job->own = job->held = own;
+    job->cascade.after_change = after_change;
 }
 
 LayoutJob *layout_job_new(void)
@@ -414,9 +417,10 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
            "a layout job was forked while its activation holds the thread — a job is entered only inside one "
            "step re-entry, and no fork is taken inside layout");
     DCHECK(!src->decline.undetermined, "a layout job was forked holding a borrowed decline it never kept");
-    /* The clone is an empty job, the state every arm continues from once its fork settles (lj_restart), plus the
-       kept predicate: the fork the sibling answers at its next entry. */
+    /* The clone is an empty job, the state every arm continues from once its fork settles (lj_restart), in its
+       cascade mode, plus the kept predicate: the fork the sibling answers at its next entry. */
     copy = layout_job_new();
+    copy->cascade.after_change = src->cascade.after_change;
     if (src->kept.held) {
         copy->kept = src->kept;
         copy->kept.over = JS_DupValue(ctx, src->kept.over);
@@ -534,6 +538,13 @@ FlowPlacementRecord *layout_job_placement(void)
 
     if (job == NULL) return NULL;
     return lj_context(job) != NULL ? &lj_context(job)->placement : &job->placement;
+}
+
+void layout_job_after_change(LayoutJob *job)
+{
+    DCHECK(job != NULL && !job->cascade.stamped, "an after-change cascade was asked of a job whose record has "
+                                                 "already answered in the other mode");
+    job->cascade.after_change = true;
 }
 
 CssCascadeRecord *layout_job_cascade(void)

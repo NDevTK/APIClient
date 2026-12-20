@@ -220,6 +220,8 @@ bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el)
 
 bool css_cascade_record_is_held(void) { return layout_job_cascade() != NULL; }
 
+bool css_cascade_pass_transitions_apply(void) { return !cp_held()->after_change; }
+
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
 void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line)

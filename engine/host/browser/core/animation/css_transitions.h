@@ -6,10 +6,10 @@
  * "Starting of transitions" gives a transition its owning element, §3.2 "The current transition generation" its
  * generation and CSS Transitions Level 2 §4.1 "Animation composite order" its order. An element's sets and its
  * before-change values are held on its wrapper, so every update is the running flow's own write.
- * Named residual. Not covered: a transition's effect on computed values (Level 1 §4 "Application of transitions")
- * and the transition events (Level 2 §5.1). Next diff: §4's application at the cascade's transition band. Its
- * absence shows as an element with a running CSSTransition whose computed value is already the end value, and as
- * no `transitionrun` reaching a listener. */
+ * A running transition's current value enters the cascade at the transition origin (Level 1 §4 "Application of
+ * transitions"), except in the style change event's own after-change cascade.
+ * Named residual. Not covered: the transition events (Level 2 §5.1). Next diff: their dispatch at the update
+ * animations and send events step. Its absence shows as no `transitionrun` reaching a listener. */
 #ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 #define ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 
@@ -18,6 +18,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
+#include "core/css/css_cascaded_style.h"
 
 /* Declared by core/animation/animation.c's init, as part of its row. */
 void css_transitions_init(JSContext *ctx);
@@ -27,6 +28,11 @@ void css_transitions_free(JSRuntime *rt);
 /* Level 1 §3's steps for `el` at a style change event: complete, cancel and start its transitions from its
    before-change values and its computed (after-change) values, then record those as the next before-change. */
 void css_transitions_update(lxb_dom_element_t *el);
+
+/* Level 1 §4: each property of `el` undergoing a transition declares its current value at the transition origin
+   into the collection `s`, at order of appearance `seq`. Asked inside a cascade record that applies transitions
+   (css_cascade_pass_transitions_apply). */
+void css_transitions_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq);
 
 /* Does `v` implement CSSTransition? */
 bool css_transitions_is(JSContext *ctx, JSValueConst v);

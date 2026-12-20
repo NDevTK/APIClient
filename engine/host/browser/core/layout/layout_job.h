@@ -197,6 +197,8 @@ size_t layout_job_shed(LayoutJob *job);
 FlowPlacementRecord *layout_job_placement(void);
 /* The same for css-cascade-5 §4.2's cascaded-value record (core/css/css_cascade_pass.h). */
 CssCascadeRecord *layout_job_cascade(void);
+/* Makes `job`'s cascade record resolve CSS Transitions Level 1 §3's after-change style, before its first ask. */
+void layout_job_after_change(LayoutJob *job);
 /* The held job's counters walks (core/layout/counters_attachment_context.h), or NULL where no job is entered. */
 CountersAttachmentRecord *layout_job_counters(void);
 /* The same for CSS 2.2 §9.4.2's line box record (core/layout/line_box.h). */

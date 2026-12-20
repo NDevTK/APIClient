@@ -49,6 +49,16 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
              "no world on the other arm cancelled its own interrupted transition at its current value");
     fold_row(&xr_tt, &xr_why, param_value_count(js, "/api/csstransitionrevfork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world read another world's transitions");
+    const char *xa_why = NULL;
+    int xa_tt = 1;
+
+    fold_row(&xa_tt, &xa_why, param_value_is(js, "/api/csstransitionapplyfork", "r", "R"),
+             "no world where the storage read pinned `r` computed its own transition's value at its own seek");
+    fold_row(&xa_tt, &xa_why, param_value_is(js, "/api/csstransitionapplyfork", "r", "X"),
+             "no world on the other arm computed its own transition's value at its own seek");
+    fold_row(&xa_tt, &xa_why, param_value_count(js, "/api/csstransitionapplyfork", "r") == 2,
+             "the fork did not end in exactly two worlds: a BAD world computed another world's value or the end "
+             "value");
     const Probe rows[] = {
         { "css-transition-properties", strstr(js, "CSSTRANSITIONOK") != NULL, "/api/csstransition", SESS_EXPLORE },
         { "css-transition-fork", fk_tt, "/api/csstransitionfork", SESS_EXPLORE, fk_why },
@@ -60,6 +70,9 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
         { "css-transition-model-fork", xm_tt, "/api/csstransitionmodelfork", SESS_EXPLORE, xm_why },
         { "css-transition-interrupt", strstr(js, "CSSTRANSITIONREVOK") != NULL, "/api/csstransitionrev", SESS_EXPLORE },
         { "css-transition-interrupt-fork", xr_tt, "/api/csstransitionrevfork", SESS_EXPLORE, xr_why },
+        { "css-transition-application", strstr(js, "CSSTRANSITIONAPPLYOK") != NULL, "/api/csstransitionapply",
+          SESS_EXPLORE },
+        { "css-transition-application-fork", xa_tt, "/api/csstransitionapplyfork", SESS_EXPLORE, xa_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
