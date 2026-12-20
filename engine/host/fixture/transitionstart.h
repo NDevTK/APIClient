@@ -2,7 +2,8 @@
    event finds a before-change style on. A property `transition-property` names in the same event its value
    changes; an element removed and inserted again, moved to another parent, or inside a moved subtree, before
    the next event; and an element made, then read one way (a computed value, getComputedStyle() alone, nothing,
-   another element's computed value, getAnimations()), then given a transition and a new value. The expected
+   another element's computed value, getAnimations(), offsetWidth, getBoundingClientRect(), clientWidth,
+   scrollWidth), then given a transition and a new value. The expected
    string is Chrome for Testing 155.0.8059.84's for this page's own bytes, with fetch mocked. The fork paragraph
    branches on a storage read the page never stored: one world names `opacity` in the event that changes it and
    starts a transition (R), the other changes it alone and starts none (X), BAD otherwise.
@@ -27,13 +28,14 @@ static const char HTML_TRANSITIONSTART[] =
     "sc)); var sd = document.getElementById('sd'), se = document.getElementById('se'); sd.remove(); document.body.a"
     "ppendChild(sd); se.style.marginLeft = '100px'; so.push(sn(se)); [function (e) { getComputedStyle(e).width; }, "
     "function (e) { getComputedStyle(e); }, function (e) { }, function (e) { getComputedStyle(document.body).width;"
-    " }, function (e) { e.getAnimations(); }].forEach(function (f) { var e = sm(); f(e); e.style.transition = 'marg"
-    "in-left 10s linear'; e.style.marginLeft = '100px'; so.push(sn(e)); }); var sv = so.join('|'); var sk = localSt"
-    "orage.getItem('transition'), sg = sm(); getComputedStyle(sg).opacity; if (sk === 'r') sg.style.transition = 'o"
-    "pacity 10s'; sg.style.opacity = '0.5'; var sr = sn(sg); fetch('/api/transitionstart?v=' + (sv === 'margin-left"
-    ",opacity||||margin-left|||margin-left|margin-left' ? 'TRANSITIONSTARTOK' : 'TRANSITIONSTARTBAD:' + encodeURICo"
-    "mponent(sv))); fetch('/api/transitionstartfork?r=' + (sr === 'opacity' ? 'R' : sr === '' ? 'X' : 'BAD'));</scr"
-    "ipt>"
+    " }, function (e) { e.getAnimations(); }, function (e) { e.offsetWidth; }, function (e) { e.getBoundingClientRe"
+    "ct(); }, function (e) { e.clientWidth; }, function (e) { e.scrollWidth; }].forEach(function (f) { var e = sm()"
+    "; f(e); e.style.transition = 'margin-left 10s linear'; e.style.marginLeft = '100px'; so.push(sn(e)); }); var s"
+    "v = so.join('|'); var sk = localStorage.getItem('transition'), sg = sm(); getComputedStyle(sg).opacity; if (sk"
+    " === 'r') sg.style.transition = 'opacity 10s'; sg.style.opacity = '0.5'; var sr = sn(sg); fetch('/api/transiti"
+    "onstart?v=' + (sv === 'margin-left,opacity||||margin-left|||margin-left|margin-left|margin-left|margin-left|ma"
+    "rgin-left|margin-left' ? 'TRANSITIONSTARTOK' : 'TRANSITIONSTARTBAD:' + encodeURIComponent(sv))); fetch('/api/t"
+    "ransitionstartfork?r=' + (sr === 'opacity' ? 'R' : sr === '' ? 'X' : 'BAD'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 

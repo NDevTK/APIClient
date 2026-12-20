@@ -27,11 +27,14 @@ void style_change_walk_destroy(JSContext *ctx, void *walk);
    forbids using a computed value "without updating the computed value" for "all properties and elements" at
    once, so a reader of one runs it first: in Chrome 155 a getComputedStyle value read, offsetWidth,
    getBoundingClientRect() and getAnimations() each start a transition written before them, on any element.
-   Named residual. Not covered: the CSSOM View readers (core/dom/element_view.c, core/dom/range.c,
-   core/dom/document_view.c, core/events/mouse_event.c) read layout without it. Next diff: each of their machines
-   runs it before its job's first read, as getComputedStyle's does. Its absence shows as an element made, read
-   through offsetWidth, then given a transition and a new value, holding no CSSTransition. */
+   Named residual. Not covered: Range's client rects (core/dom/range.c), elementFromPoint
+   (core/dom/document_view.c), MouseEvent's offsetX and offsetY (core/events/mouse_event.c) and the Element scroll
+   methods and scrollIntoView (core/dom/element_view.c) read layout without it. Next diff: each of their machines
+   runs it before its job's first read, as offsetWidth's does. Its absence shows as an element made, measured
+   through a Range, then given a transition and a new value, holding no CSSTransition. */
 int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
+/* The same over the Document `node` belongs to, whose realm must exist. */
+int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node);
 
 /* The process's census of the walks: the elements they updated, and the rests they took. */
 unsigned long long style_change_walk_elements_life(void);

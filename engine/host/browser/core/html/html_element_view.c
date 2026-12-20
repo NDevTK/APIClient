@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/animation/style_change_event.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/dom/document.h"
@@ -427,6 +428,7 @@ enum { IDL_STEP_STAGE_BASE(HEV_STAGES) HEV_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const HEV_STEPS[] = { HEV_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob *job;   /* owned, declared through layout_job_step_ops; NULL before the first activation */
 } HevState;
 
@@ -434,6 +436,7 @@ static void hev_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     HevState *s = st;
 
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
@@ -454,7 +457,11 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     STEP_ARM(HEV_MEASURE);
     DCHECK(el != NULL, "a CSSOM VIEW §7 member reached its body on a receiver that is not an element — each of "
                        "the five states html_element_is at its declaration");
-    if (s->job == NULL) s->job = layout_job_new();
+    if (s->job == NULL) {
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
+        if (rc) return rc;
+        s->job = layout_job_new();
+    }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;

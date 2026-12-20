@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/animation/style_change_event.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_computed_value.h"
@@ -1158,6 +1159,7 @@ enum { IDL_STEP_STAGE_BASE(EV_CLIENT_STAGES) EV_CLIENT_STAGES(JS_STEP_STAGE_ENUM
 static const char *const EV_CLIENT_STEPS[] = { EV_CLIENT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob *job;       /* owned, declared through layout_job_step_ops; NULL before the first activation */
     bool       measures;  /* steps 1 and 2 did not answer, so step 3 is being asked */
 } EvClientState;
@@ -1166,6 +1168,7 @@ static void ev_client_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     EvClientState *s = st;
 
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
@@ -1186,7 +1189,11 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     STEP_ARM(EV_CLIENT_MEASURE);
     DCHECK(el != NULL, "CSSOM VIEW §6's client extent reached its body on a receiver that is not an Element — the "
                        "member states element_is at its install");
-    if (s->job == NULL) s->job = layout_job_new();
+    if (s->job == NULL) {
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
+        if (rc) return rc;
+        s->job = layout_job_new();
+    }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
@@ -1904,6 +1911,7 @@ enum { IDL_STEP_STAGE_BASE(EV_RECTS_STAGES) EV_RECTS_STAGES(JS_STEP_STAGE_ENUM) 
 static const char *const EV_RECTS_STEPS[] = { EV_RECTS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob *job;   /* owned, declared through layout_job_step_ops; NULL until the first activation */
 } EvRectsState;
 
@@ -1911,6 +1919,7 @@ static void ev_rects_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     EvRectsState *s = st;
 
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
@@ -1930,6 +1939,10 @@ static int js_ev_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
     STEP_ARM(EV_RECTS_MEASURE);
     if (s->job == NULL) {
+        DCHECK(element_of_value(hdr->this_val) != NULL, "CSSOM VIEW §6's client rects reached their body on a "
+                                                         "receiver that is not an Element");
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(element_of_value(hdr->this_val)));
+        if (rc) return rc;
         s->job = layout_job_new();
         METRIC_ADD(client_rects_asks, 1);
     }
@@ -2015,6 +2028,7 @@ enum { IDL_STEP_STAGE_BASE(EV_VIEW_STAGES) EV_VIEW_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const EV_VIEW_STEPS[] = { EV_VIEW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
+    StyleChangeWalk   *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob         *job;    /* owned, declared through layout_job_step_ops; NULL before the first activation */
     ScrollingAreaWalk  area;   /* EV_VIEW_AREA's cursor; its nodes are the running flow's, shared by address */
     double             vp;     /* steps 4 and 5's viewport extent, the max's other operand when area.viewport */
@@ -2024,6 +2038,7 @@ static void ev_view_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     EvViewState *s = st;
 
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
@@ -2043,7 +2058,11 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     STEP_ARM(EV_VIEW_MEASURE);
     DCHECK(el != NULL, "a CSSOM VIEW §6 member reached its body on a receiver that is not an Element — the "
                        "member states element_is at its install");
-    if (s->job == NULL) s->job = layout_job_new();
+    if (s->job == NULL) {
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
+        if (rc) return rc;
+        s->job = layout_job_new();
+    }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;

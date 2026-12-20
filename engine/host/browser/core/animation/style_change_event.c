@@ -126,3 +126,13 @@ int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **wal
     document_animations_style_resolved(docctx);
     return 0;
 }
+
+int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node)
+{
+    JSContext *docctx;
+
+    DCHECK(node != NULL, "a style change event was asked for no node");
+    docctx = document_realm_of(lxb_dom_interface_node(node->owner_document));
+    DCHECK(docctx != NULL, "a style change event was asked for a node whose Document has no realm");
+    return style_change_event_run(ctx, hdr, walk, docctx);
+}

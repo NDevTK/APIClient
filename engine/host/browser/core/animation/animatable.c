@@ -104,7 +104,6 @@ static int js_get_animations_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     GaState *s = st;
     bool root_form = idl_step_magic(hdr) == GA_ROOT, self = !root_form, subtree = root_form;
     lxb_dom_node_t *target = node_of(hdr->this_val);
-    JSContext *docctx;
     int rc;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
@@ -129,9 +128,7 @@ static int js_get_animations_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
         JS_FreeValue(ctx, pseudo);
         subtree = idl_dict_bool(ctx, options, "subtree");
     }
-    docctx = document_realm_of(lxb_dom_interface_node(target->owner_document));
-    DCHECK(docctx != NULL, "getAnimations() was asked of a node whose Document has no realm");
-    rc = style_change_event_run(ctx, hdr, &s->walk, docctx);
+    rc = style_change_event_run_for(ctx, hdr, &s->walk, target);
     if (rc) return rc;
     *presult = relevant_animations(ctx, target, self, subtree);
     return JS_STEP_DONE;

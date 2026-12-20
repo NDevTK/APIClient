@@ -5929,7 +5929,6 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
 {
     JSValue block = cssd_block(ctx, hdr->this_val);
     lxb_dom_element_t *el;
-    JSContext *docctx;
     int32_t pseudo;
     LayoutJobDrive d;
     bool matched, done = false;
@@ -5955,10 +5954,8 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     JS_FreeValue(ctx, block);
     /* The value is the Document's style updated by a style change event (core/animation/style_change_event.h),
        which runs before the job's first read and rests on the machine. */
-    docctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
-    DCHECK(docctx != NULL, "a computed block was read for an element whose Document has no realm");
     if (s->job == NULL) {
-        rc = style_change_event_run(ctx, hdr, &s->walk, docctx);
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
         s->job = layout_job_new();
     }
