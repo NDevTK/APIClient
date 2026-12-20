@@ -40,11 +40,13 @@
    other than `horizontal-tb` (css-writing-modes-4 §7.4's flow-relative restatement). */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/static_position.h"
 #include "core/layout/table_grid.h"
 
@@ -66,6 +68,12 @@ FlowPoint flow_border_box_origin(lxb_dom_element_t *el);
    with `*out` unwritten and the question suspended on the current job, whose drive the caller answers to.
    `flow_border_box_origin` is this ask inside a drive that computes what it deferred. */
 bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
+
+/* The body of LAYOUT_Q_ORIGIN at stack entry `at`, run only by core/layout/block_flow.h's drive loop: derives
+   `q.element`'s origin through §10.1's cases, asking every other box's origin it reads (the containing block's,
+   a positioned ancestor's, a float's context root's, a table's or a container's), and answers it, or suspends
+   the entry when one of those was deferred. */
+void flow_position_origin_question_run(LayoutQuestion q, size_t at);
 
 /* Where `el`'s in-flow content starts, measured inward from its border edge on the physical axis `vertical`
    names: CSS 2 §8.1's leading border and padding, plus HTML §15.5.3's button content offset
