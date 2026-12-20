@@ -384,6 +384,16 @@ bool close_watcher_is_active(JSContext *wctx, JSValueConst watcher)
     return found;
 }
 
+bool close_watcher_manager_initial(JSContext *wctx)
+{
+    JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr);
+    bool initial = cw_len(wctx, groups) == 0 && cw_allowed(wctx, mgr) == 1 && cw_next(wctx, mgr);
+
+    JS_FreeValue(wctx, groups);
+    JS_FreeValue(wctx, mgr);
+    return initial;
+}
+
 bool close_watcher_manager_acts(JSContext *wctx)
 {
     JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr);

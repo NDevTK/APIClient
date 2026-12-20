@@ -73,6 +73,7 @@
 #include "core/frame/window_message.h"   /* §9.3.3's two attacker sources, spelled once by their owner */
 #include "core/structured_clone.h"       /* §2.7's serialize — a peer's post crosses as the bytes IT produces */
 #include "core/frame/remote_object.h"
+#include "core/html/close_watcher.h"   /* the page realm the selftests leave behind */
 #include "core/html/html_iframe.h"
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — that header owns the token bytes */
 #include "solver/reply_body.h"
@@ -2362,6 +2363,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personleave.h"
 #include "fixture/opdue.h"
 #include "fixture/cwmix.h"
+#include "fixture/uniontoggle.h"
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
 #include "fixture/pocgates.h"
@@ -3307,6 +3309,7 @@ TF_DOCS[] = {
     { "personleave", HTML_PERSONLEAVE },
     { "opdue", HTML_OPDUE },
     { "cwmix", HTML_CWMIX },
+    { "uniontoggle", HTML_UNIONTOGGLE },
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
     { "pocgates", HTML_POCGATES },
@@ -22547,30 +22550,23 @@ TF_UNIT void css_numeric_type_selftest(void)
  * extraction contributes — an interface arm hands the body over as itself, the string arm STRINGIFIES it, and
  * `new Response(blob)` once carried the thirteen bytes of "[object Blob]" for that reason.
  * `addEventListener`'s differ in DOM §2.9 Dispatching events' ORDER: a capturing listener on an ancestor
- * fires before the target, a bubbling one after, so ONE string says which arm ran. `togglePopover`'s differ in its own
- * return value, HTML §6.12 The popover attribute's togglePopover step 8 ("Return true if this's popover
- * visibility state is showing; otherwise false"), which is why that family is a SEQUENCE: two arms move
- * different subsets of the transitions, and a single call could not say which.
+ * fires before the target, a bubbling one after, so ONE string says which arm ran. `togglePopover`'s union is
+ * fixture/uniontoggle.h's document, not a family here: its arms are observable only on a popover shown in a
+ * fully active document, and a selftest runs in the page's realm, whose close watcher manager and task queue
+ * every fixture document then inherits.
  *
  * WHERE THE TWO ARMS ARE NOT OBSERVABLE THE ROW SAYS SO INSTEAD OF ASSERTING A GREEN THAT MEANS NOTHING.
  * `addEventListener(t, f, undefined)` is the case: step 4's dictionary arm leaves `capture` ABSENT (false) and
  * the boolean arm's §3.2.3 boolean conversion of `undefined` is ALSO false, so the two arms compute the same
  * dispatch order and no observable at that member separates them. The row is still asserted — it catches a
- * refusal and an ignored member — but it is NOT the step-4 discriminator, and the one that is lives in the
- * §6.12 sequence below.
+ * refusal and an ignored member — but it is NOT the step-4 discriminator, and the one that is lives in
+ * fixture/uniontoggle.h's §6.12 sequence.
  *
  * `scrollIntoView` IS THE OTHER MEMBER OF THAT SAME UNION SHAPE AND IT IS NOT COVERED, for exactly that
  * reason: its two arms set CSSOM VIEW §6 Extensions to the Element Interface's `block` to "start" against
  * "end", and this engine's viewport IS its scrolling area, so both alignments compute the same zero scroll and
  * nothing here can tell them apart. It becomes coverable the day a scrolling box larger than its viewport
- * exists; until then a row over it would pass whichever arm ran, which is worse than no row.
- *
- * THE §6.12 FAMILY LEAVES ONE QUEUED TASK BEHIND, AND THAT IS STATED RATHER THAN HIDDEN. Showing or hiding a
- * popover queues a popover toggle event task, and that task is a FLOW. §6.12's queue a popover toggle event
- * task step 1 COALESCES — it removes the pending task before queueing the next — so a sequence of transitions
- * inside one turn leaves exactly ONE, not one per transition. It carries no listener and reaches no endpoint,
- * but it IS a member of the frontier this fixture's document is then run over, which is the same accounting
- * `--popover`'s own rows are an arithmetic over. */
+ * exists; until then a row over it would pass whichever arm ran, which is worse than no row. */
 
 /* RUN ONE PROBE BODY IN THIS REALM AND ANSWER WITH WHAT IT DID, as a string this file can compare.
    A THROW IS AN ANSWER AND NOT A LOST ROW: an arm test that sends a value to the wrong arm fails either by
@@ -22738,7 +22734,7 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
         { "undefined", "CP",
           "step 4's dictionary arm. NOT A DISCRIMINATOR AND SAID SO: the boolean arm's ToBoolean(undefined) is "
           "also false, so both arms compute this same order. What it still catches is a refusal and an engine "
-          "that ignores the option; the step-4 discriminator is §6.12's sequence below" },
+          "that ignores the option; the step-4 discriminator is fixture/uniontoggle.h's §6.12 sequence" },
         { "null", "CP",
           "step 4 names `null or undefined` together — and this union includes NO nullable type, so step 2 "
           "does not claim it first. Not a discriminator either, for the row above's reason" },
@@ -22796,49 +22792,6 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
                  "step 11 puts an Object on the dictionary arm, and §3.2.17 Dictionary types' walk does a "
                  "[[Get]] of `is` — so the accessor RAN. The string arm would answer \"0DIV\": §3.2.10 "
                  "DOMString's ToString of a plain object reads no member at all");
-
-    /* `(TogglePopoverOptions or boolean)` at HTML §6.12 The popover attribute's togglePopover — declared
-       IDL_BOOL_OR_DICT, and the union the motivating defect was found in. It is ONE SEQUENCE and not seven
-       rows because §6.12's answer is a function of the popover's CURRENT visibility state as well as of the
-       arm, so each call's expected answer is the previous call's effect — and because the two arms move
-       DIFFERENT SUBSETS of the seven transitions, which a boolean per call could not show.
-       'T'/'F' are step 8's two answers; '?' is anything else, which is the shape a §6.12 step that returned
-       early would leave and which a `? 'T' : 'F'` coding would have folded into 'F'. */
-    {
-        char *got = tf_flow_answer(ctx, "union-arm",
-            "var el = document.createElement('div');"
-            "el.setAttribute('popover', 'auto');"
-            "document.body.appendChild(el);"
-            "var g = '';"
-            "function t(f){ var r;"
-              "try { r = f(); } catch (e) { return '!' + e.name; }"
-              "return r === true ? 'T' : r === false ? 'F' : '?'; }"
-            "g += t(function(){ return el.togglePopover(); });"
-            "g += t(function(){ return el.togglePopover({}); });"
-            "g += t(function(){ return el.togglePopover(false); });"
-            "g += t(function(){ return el.togglePopover(true); });"
-            "g += t(function(){ return el.togglePopover(0); });"
-            "g += t(function(){ return el.togglePopover(null); });"
-            "g += t(function(){ return el.togglePopover(); });"
-            "document.body.removeChild(el);"
-            TF_HOME("el") "return g;");
-
-        CHECKF(!strcmp(got, "TFFTFTF"),
-               "Web IDL §3.2.25 Union types over `(TogglePopoverOptions or boolean)`: HTML §6.12 The popover "
-               "attribute's togglePopover answered \"%s\" across its seven transitions where §3.2.25's arms "
-               "answer \"TFFTFTF\". The sequence is, from a HIDDEN popover: (1) an OMITTED argument is step "
-               "4's dictionary arm, whose `force` is ABSENT, so step 6 SHOWS and step 8 answers true; (2) `{}` "
-               "is step 11's dictionary arm with `force` absent, so step 5 HIDES; (3) `false` is step 12's "
-               "boolean arm, so step 6's \"if force is null or true\" is not met and step 7 leaves it hidden; "
-               "(4) `true` is the boolean arm SHOWING; (5) `0` reaches step 18's `boolean` through ToBoolean "
-               "and HIDES; (6) `null` is step 4's dictionary arm again and SHOWS; (7) an omitted argument on a "
-               "SHOWING popover HIDES. Read the answer positionally: an 'F' at position 1 or 6 is step 4 "
-               "unimplemented — the arm test answering steps 11/12/18 only, which is the defect this file "
-               "exists for and which force-HID every `el.togglePopover()` there has ever been; a '!TypeError' "
-               "at position 3 or 5 is a non-Object sent to §3.2.17's walk; a '?' is a §6.12 step returning "
-               "before step 8", got);
-        free(got);
-    }
 }
 
 /* ─── HTML §4.12.5.1.16 "Pixel manipulation" — THE ROUND TRIP, OVER SIXTEEN BYTES THIS FILE WROTE ─────────────
@@ -22853,7 +22806,7 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
  * lists and every elimination chain are byte-identical across this commit; it adds NO probe row, so `asked`
  * does not move and answered/asked stays comparable across it. Its canvas is created detached and appended only
  * to an inert document of its own (TF_HOME), so no selector, no walk and no paint reaches it. It queues NO
- * task — `getContext`, `putImageData`, `getImageData` and `reset` enqueue nothing — so unlike the §6.12 family above it leaves NO member on the
+ * task — `getContext`, `putImageData`, `getImageData` and `reset` enqueue nothing — so it leaves NO member on the
  * frontier the fixture's document is then explored over. Its heap is one 4x4 bitmap (64 bytes), one 2x2
  * bitmap (16) and three 2x2 ImageData (16 each).
  *
@@ -32646,8 +32599,8 @@ int main(int argc, char **argv) {
        half of the FileReader is the half a C fixture can hold to an answer at all. */
     file_reader_package_selftest(ctx);
     /* WEB IDL §3.2.25's ARMS, over the real conversion — the half `engine/uniongate.mjs` states it cannot
-       reach. Here rather than earlier because three of its four families need the DOCUMENT: the realm above
-       is what installs `document`, `Response` and §6.12's three members. */
+       reach. Here rather than earlier because its families need the realm above, which installs `document` and
+       `Response`. */
     union_arm_selftest(ctx);
     /* A Document named-property miss walks on to the prototype once under both schedules; needs the document. */
     named_walk_on_selftest(ctx);
@@ -32785,6 +32738,13 @@ int main(int argc, char **argv) {
        each script runs at its end tag in its own timeline. The markup is a C string literal, so it is borrowed
        for the life of the agent, and UTF-8, the Document's DOM §4.5 default encoding, which no response here
        states otherwise. The lifecycle run hands the scheduler nothing to do. */
+    /* The selftests above run in the page's realm before its document loads, so whatever they leave there every
+       fixture document inherits: a close watcher they establish changes the allowance every close request and
+       activation of the page reads. */
+    DCHECK(close_watcher_manager_initial(ctx),
+           "a selftest left the page realm's HTML §6.10.2 close watcher manager other than at its initial values — "
+           "run the selftest's close watchers in a document of its own, as fixture/uniontoggle.h does for "
+           "togglePopover");
     if (!lifecycle) {
         MimeType html_type;
         DocumentLoad *load;

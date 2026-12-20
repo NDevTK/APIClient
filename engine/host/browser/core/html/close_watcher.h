@@ -159,6 +159,9 @@ bool close_watcher_is_active(JSContext *wctx, JSValueConst watcher);
    the manager's groups is not empty, or its allowed number of groups is greater than 1. False means the run
    answers false at step 4 having run nothing and written nothing. */
 bool close_watcher_manager_acts(JSContext *wctx);
+/* Whether `wctx`'s Window's manager holds §6.10.2's initial values: no group, an allowed number of groups of 1,
+   and next user interaction allows a new group true. */
+bool close_watcher_manager_initial(JSContext *wctx);
 
 /* ---- §6.10.2's THREE ACTION-RUNNING ALGORITHMS, as ONE request a calling machine drives -------------------
  *
