@@ -43,11 +43,19 @@ step() {
       echo '```'
     fi
     # A red step's own reasons, wherever they sit in its log: each panic, record, failure list and error
-    # with the lines around it, so a failing target's cause survives a long run's tail.
+    # with the lines around it, so a failing target's cause survives a long run's tail. A build.mjs refusal
+    # (`[identity]`, the obj store's unidentifiable tool) is one of them. A red step none of these patterns
+    # matched says so, rather than leaving the block empty.
     if [ "$rc" -ne 0 ]; then
       echo "reasons:"
       echo '```'
-      grep -n -E -B3 -A25 'panicked at|^@E |FAILED|^failures:|^error(\[|:)' "$log" | head -n 600
+      local reasons
+      reasons="$(grep -n -E -B3 -A25 'panicked at|^@E |FAILED|^failures:|^error(\[|:)|^\[identity\]' "$log")"
+      if [ -n "$reasons" ]; then
+        head -n 600 <<< "$reasons"
+      else
+        echo "no line matched report.sh's reason patterns; the step's tail above is its only record"
+      fi
       echo '```'
     fi
     echo
