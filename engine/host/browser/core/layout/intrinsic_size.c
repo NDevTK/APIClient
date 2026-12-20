@@ -1893,6 +1893,17 @@ static bool is_dispatch_ask(lxb_dom_element_t *el)
 
 static IntrinsicInlineSizes is_read(lxb_dom_element_t *el);
 
+/* The refusal of a box no arm of the read sizes. */
+static void is_refuse_unsized(lxb_dom_element_t *el)
+{
+    char nbuf[160];
+
+    DFAILF("css-sizing-3 §5.1's intrinsic inline sizes were asked of %s, which is not a block container and whose "
+           "`display` no module here sizes (the flex, table and grid arms are above). BUILD that module's intrinsic "
+           "inline sizes", box_subject(el, nbuf, sizeof nbuf));
+    (void)nbuf;
+}
+
 /* Whether one of `is_read`'s arms sizes `el`'s box: the dispatch's order, where a box no arm sizes is answered by
    the dispatch with nothing asked and refused by the read. */
 static bool is_sized(lxb_dom_element_t *el)
@@ -1963,8 +1974,9 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
     layout_job_drive_begin(&d);
     while (!is_question_ask(el, &a)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
-    /* A box no arm sizes was answered unread, and its read is the refusal naming it. */
-    return is_sized(el) ? a.intrinsic : is_read(el);
+    /* A box no arm sizes was answered unread, as zero, and its read is the refusal naming it. */
+    if (!is_sized(el)) is_refuse_unsized(el);
+    return a.intrinsic;
 }
 
 /* css-sizing-3 §5.1's pair from the operands the question's body asked, each child's read from the memo. */
@@ -1991,7 +2003,6 @@ static IntrinsicInlineSizes is_read(lxb_dom_element_t *el)
         bool flex = flex_item_display_is_flex_container(d);
         bool table = table_box_kind_generates_table_box(table_box_kind(d));
         bool grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
-        char nbuf[160];
 
         /* css-flexbox-1 §3 "Flex Containers: the flex and inline-flex display values"' box: css-flexbox-1 §9.9's
            answer is the same pair in the same box. */
@@ -2012,10 +2023,7 @@ static IntrinsicInlineSizes is_read(lxb_dom_element_t *el)
             layout_job_drive_end(&drive);
             return out;
         }
-        if (!container)
-            DFAILF("css-sizing-3 §5.1's intrinsic inline sizes were asked of %s, which is not a block container "
-                   "and whose `display` no module here sizes (the flex, table and grid arms are above). BUILD that "
-                   "module's intrinsic inline sizes", box_subject(el, nbuf, sizeof nbuf));
+        if (!container) is_refuse_unsized(el);
     }
     /* CSS 2.2 §9.2.1 "Block-level elements and block boxes"' alternative, asked once over the whole child list
        before either algorithm: "A block container box either contains only block-level boxes or establishes an
