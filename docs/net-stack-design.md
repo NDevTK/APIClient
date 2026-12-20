@@ -103,6 +103,11 @@ The zone's state:
   anonymization key, the privacy mode, the session usage and the proxy chain. The session a connection offers
   is looked up when the zone hands it the connection, and each session the connection makes returns to the zone
   against that connection (§4 step 7). No flow reads the cache: §4 step 7 says why it is live-network state.
+  A session holds a resumption secret, so it is a credential-class value, as HTTP authentication's are below:
+  its encoded bytes (SSL_SESSION_to_bytes, ssl/ssl_session_asn1.rs) live in the zone, cross the boundary only
+  inside the Connected of the one connection that offers that session, and come back only against the
+  connection that made them. The send's credential state sets the key's privacy mode (§4 step 7), so a send
+  that may not carry credentials never offers a session a credentialed send made.
 - Not zone state: the connection pools (HTTP/1.1 idle sockets, HTTP/2 and QUIC sessions). They live in the
   process beside the sockets, as Chrome's live in its network service (§4 step 9 says why).
 - **HTTP authentication** (HttpAuthCache, http/http_auth_cache.rs, and HttpAuthController,
