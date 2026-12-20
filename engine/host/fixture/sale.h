@@ -750,14 +750,18 @@ static const char HTML_SALETOKENS[] =
 /* `sale`'s shape where the busy arm mints a PerformanceMark before its loop (User Timing §2.1.1), so the member
    sold beside the owing one holds an entry of PERFORMANCE TIMELINE §3's record family born in its own flow; its
    report reads the entry's name, its detail and its brand back, and its navigation id against a mark minted
-   after the restore (one Window, one current navigation id, in §2's range) and §3's default toJSON keys. */
+   after the restore (one Window, one current navigation id, in §2's range) and §3's default toJSON keys. The two
+   worlds' performance entry buffers differ: User Timing §3.1 finds `slpm` in the restored member's (a measure
+   from it starts where the mark does) and throws a SyntaxError in the owing world, forked before the mark. */
 static const char HTML_SALEMARK[] =
     "<!doctype html><html><body>"
     "<script>"
     "var slPmOwe = location.hash === '#owe';"
     "if (slPmOwe) {"
     "  fetch('/api/sl-mark-owed').then(function (r) { return r.text(); })"
-    "    .then(function (t) { fetch('/api/sl-mark-done?b=' + t.length); });"
+    "    .then(function (t) { var h;"
+    "      try { performance.measure('slpo', 'slpm'); h = 'found'; } catch (x) { h = x.name; }"
+    "      fetch('/api/sl-mark-done?b=' + t.length + '&h=' + h); });"
     "} else {"
     "  var slPmE = performance.mark('slpm', { detail: 3 });"
     TF_SALE_BUSY
@@ -765,7 +769,8 @@ static const char HTML_SALEMARK[] =
     "  fetch('/api/sl-mark-busy?n=' + slN + '&m=' + slPmE.name + '&d=' + slPmE.detail +"
     "        '&k=' + (slPmE instanceof PerformanceMark ? 1 : 0) +"
     "        '&i=' + (slPmI === performance.mark('slpm2').navigationId && slPmI >= 100 && slPmI <= 10000 ? 1 : 0) +"
-    "        '&j=' + Object.keys(slPmE.toJSON()).join('.'));"
+    "        '&j=' + Object.keys(slPmE.toJSON()).join('.') +"
+    "        '&q=' + (performance.measure('slpq', 'slpm').startTime === slPmE.startTime ? 1 : 0));"
     "}"
     "</script>"
     TF_CANVAS_INK

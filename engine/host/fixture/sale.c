@@ -980,11 +980,16 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                                     && param_value_is(js, "/api/sl-mark-busy", "k", "1")
                                     && param_value_is(js, "/api/sl-mark-busy", "i", "1")
                                     && param_value_is(js, "/api/sl-mark-busy", "j",
-                                                      "name.entryType.startTime.duration.navigationId"),
+                                                      "name.entryType.startTime.duration.navigationId")
+                                    && param_value_is(js, "/api/sl-mark-busy", "q", "1"),
                  "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1&i=1"
-                 "&j=name.entryType.startTime.duration.navigationId record, so the member holding its own "
+                 "&j=name.entryType.startTime.duration.navigationId&q=1 record, so the member holding its own "
                  "PerformanceMark did not return within the session reading its name, detail, brand, navigation "
-                 "id and toJSON keys");
+                 "id, toJSON keys and the mark on its restored performance entry buffer");
+        fold_row(&pmr, &pmrwhy, param_value_is(js, "/api/sl-mark-done", "h", "SyntaxError"),
+                 "NOT REACHED: no /api/sl-mark-done?h=SyntaxError record, so the owing world, forked before the "
+                 "mark, either never answered or found `slpm` in a performance entry buffer that is the other "
+                 "world's");
         fold_row(&wpw, &wpwwhy, armed, unarmed);
         fold_row(&wpw, &wpwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class WindowProxy #"),
                  "a sale waited on a navigable's proxy (`class WindowProxy`), or the result carries no "

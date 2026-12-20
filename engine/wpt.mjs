@@ -1781,7 +1781,11 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       scheduling. Expect bad first numbers; what each failure NAMES is the work queue, and per
                       §A-DIRECTORY-THAT-ABORTS a count arriving where there was no result is the first honest
                       measurement of an area and never a regression to revert. */
-                   "selection"];
+                   "selection",
+                   /* The timing standards: HR-TIME's Performance, PERFORMANCE TIMELINE's entries, observer and
+                      buffer, USER TIMING's marks and measures, and the two standards whose entries the §2.1
+                      readers land with (core/timing/performance.h). Each is its standard's whole directory. */
+                   "hr-time", "performance-timeline", "user-timing", "navigation-timing", "resource-timing"];
 
 /* AND THE DIRECTORIES WHOSE OWN LEVEL CONE MODE HAS ALREADY PUT ON DISK. A cone-mode checkout materializes every
    file of every directory ON THE PATH to a listed one, so naming one helper's `resources` lands its standard's
