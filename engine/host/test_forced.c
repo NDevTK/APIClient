@@ -1368,8 +1368,8 @@ static const TfServed TF_SERVED[] = {
       "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\",\"c\":\"/a\"}" },
     /* HTML_UNKOPEN's record: the member the document gates and then opens. */
     { "https://x.test/api/unkopenrec", "application/json", "{\"o\":\"/a\"}" },
-    /* HTML_FOLDSITE's record: a member the document compares with its own Array literal. */
-    { "https://x.test/api/foldsiterec", "application/json", "{\"k\":\"a\"}" },
+    /* HTML_FOLDSITE's record: the members the document compares with its own Array literals. */
+    { "https://x.test/api/foldsiterec", "application/json", "{\"k\":\"a\",\"m\":\"a\"}" },
     /* HTML_UNKNAV's record: the members the document gates and then navigates to, and the one it navigates to as
        observed. */
     { "https://x.test/api/unknavrec", "application/json",

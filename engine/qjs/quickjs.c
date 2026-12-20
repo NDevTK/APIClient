@@ -855,6 +855,11 @@ typedef struct JSStackFrame {
        BORROWED from the step state, which outlives every callback it drives. The RECEIVER comes too: the
        builtin's frame is a method call on it, and `map` without it reads as a bare function. */
     JSValueConst step_func, step_this;
+    /* The step machine running on this frame's activation, while its step or a Construct it asked runs in place
+       (the driver sets and restores it around each): the one nearest the page of a chain of machines that asked
+       one another (step_outermost). A machine pushes no frame, so js_creation_site reads its callee here. NULL at
+       every frame setup and wherever a frame is copied, since a running step ends before its frame is parked. */
+    const struct JSStepHdr *running_step;
     /* THE RECEIVER of this call, BORROWED for the frame's lifetime exactly as cur_func is — the operand stack,
        the heap frame or the coroutine state that holds the callee holds `this` beside it. A stack trace needs
        it: V8's CallSite exposes getThis and getTypeName, and isToplevel is a question ABOUT the receiver
@@ -10355,6 +10360,7 @@ static JSValue js_call_c_function_data(JSContext *ctx, JSValueConst func_obj,
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     /* A C ACTIVATION HAS NO BYTECODE, SO IT HAS NO LOCALS, NO VAR-REF ARRAY AND NO OWNER — written as the
        absence it is, because this frame is a C-stack local and an unwritten field here is not zero. See
@@ -10547,6 +10553,7 @@ static JSValue js_call_c_closure(JSContext *ctx, JSValueConst func_obj,
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     /* A C ACTIVATION HAS NO BYTECODE, SO IT HAS NO LOCALS, NO VAR-REF ARRAY AND NO OWNER — written as the
        absence it is, because this frame is a C-stack local and an unwritten field here is not zero. See
@@ -22387,6 +22394,17 @@ int JS_TrampFrameCount(JSRuntime *rt) { (void)rt; return g_tramp_frames_live; }
    A step function never re-enters the driver (it RETURNS a request and the driver performs it), so this cannot
    be read across a suspension — it is live only for the duration of one step call. */
 static _Thread_local TrampFrame *g_step_chain = NULL;
+
+/* The machine nearest the page among `h` and the machines that asked it, each of which runs on the same frame (a
+   Construct or call a machine requests runs where the machine does): the one JSStackFrame.running_step names. */
+static const JSStepHdr *step_outermost(const void *h)
+{
+    const JSStepHdr *m = h;
+
+    while (m->outer != NULL && m->outer_kind == CONT_STEP)
+        m = m->outer;
+    return m;
+}
 static bool js_callsite_running_step(JSContext *ctx, JSCallSiteData *csd)
 {
     if (!g_step_running || !js_tag_is_object_cell(JS_VALUE_GET_TAG(g_step_running->func_obj)))
@@ -30443,6 +30461,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     sf->cur_pc = NULL;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     sf->this_val = this_obj;
     sf->prev_frame = rt->current_stack_frame;
@@ -31145,6 +31164,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 nsf->is_strict_mode = nb->is_strict_mode;
                 nsf->is_call_root = false;
                 nsf->step_func = nsf->step_this = JS_UNDEFINED;
+                nsf->running_step = NULL;
                 nsf->eval_hold = NULL;
                 /* An OWNED invocation list is released a few lines below, and on the bound/spread path it is the
                    SOLE owner of the callee — call_argv points into it and call_argv[-1] IS nfunc. Every other
@@ -31977,7 +31997,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (ir.tramp_is_tail) JUMP(do_return);   /* the operands are already popped, as the step DONE does */
                 } else {
                     DCHECK(ir.tramp_first == 0, "a construct shape with no stack operands cannot also pop them");
-                    ret_val = JS_CallConstructor2(ctx, ir.con_func, ir.con_ntgt, ir.con_argc, ir.con_args);
+                    {
+                        /* A machine's Construct runs in place on the frame the machine runs on, which names it
+                           meanwhile (JSStackFrame.running_step), as it does around the machine's step. */
+                        JSStackFrame *rsf = ir.con_outer_kind == CONT_STEP ? rt->current_stack_frame : NULL;
+                        const JSStepHdr *rs_prev = rsf ? rsf->running_step : NULL;
+
+                        if (rsf) rsf->running_step = rs_prev ? rs_prev : step_outermost(ir.con_outer);
+                        ret_val = JS_CallConstructor2(ctx, ir.con_func, ir.con_ntgt, ir.con_argc, ir.con_args);
+                        if (rsf) rsf->running_step = rs_prev;
+                    }
                     /* A shapeless construct CAN own its argument list. It could not while the only two were
                        super() and a machine borrowing its own cb buffer, and this asserted that — but a consume
                        machine's TypedArrayCreateFromConstructor builds a one-element list precisely because the
@@ -32120,6 +32149,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 nsf->is_strict_mode = nb->is_strict_mode;
                 nsf->is_call_root = false;
                 nsf->step_func = nsf->step_this = JS_UNDEFINED;
+                nsf->running_step = NULL;
                 nsf->eval_hold = NULL;
                 ntf->owns_func = 0;   /* the constructor stays on the caller's stack for the whole construct */
                 nsf->cur_func = unsafe_unconst(nfunc);
@@ -32337,6 +32367,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 nsf->is_strict_mode = nb->is_strict_mode;
                 nsf->is_call_root = false;
                 nsf->step_func = nsf->step_this = JS_UNDEFINED;
+                nsf->running_step = NULL;
                 nsf->eval_hold = NULL;
                 ntf->owns_func = 0;   /* atab holds the ARGUMENTS; the callee is the caller's own operand */
                 nsf->cur_func = unsafe_unconst(nfunc);
@@ -33233,7 +33264,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     DCHECK(!g_compile_stint,
                            "a built-in's step machine was invoked inside a compile stint — a compile runs no code "
                            "of any world; the parse production that reached it must do the work in the parser");
-                    st = h->def->step(step_realm(ctx, h), stt, ret_val, &cb, &cbn);
+                    {
+                        /* The frame the machine runs on, which it pushes none of its own over, names it for
+                           js_creation_site while the step runs. */
+                        JSStackFrame *rsf = rt->current_stack_frame;
+                        const JSStepHdr *rs_prev = rsf ? rsf->running_step : NULL;
+
+                        if (rsf) rsf->running_step = rs_prev ? rs_prev : step_outermost(h);
+                        st = h->def->step(step_realm(ctx, h), stt, ret_val, &cb, &cbn);
+                        DCHECK(rt->current_stack_frame == rsf,
+                               "a step machine returned with another frame current than the one it ran on");
+                        if (rsf) rsf->running_step = rs_prev;
+                    }
                     step_stage_check(h, "after");
                     DCHECKF(!h->reask || (st == JS_STEP_YIELD && js_flow_work_pos() == step_at + !reentered),
                             "a step machine declared a re-ask and returned %d having retired %llu units past its "
@@ -47508,6 +47550,7 @@ static __exception int async_func_init(JSContext *ctx, JSAsyncFunctionState *s,
     sf->is_constructor = false;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     sf->cur_pc = b->byte_code_buf;
     arg_buf_len = max_int(b->arg_count, argc);
@@ -48355,6 +48398,9 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
        note gives about this very field: a zeroed JSValue is the INTEGER 0, and `!JS_IsUndefined` answers YES
        for it, so an unwritten field here reports a driving builtin that was never there. The DCHECK is what
        makes the day the precondition stops holding LOUD rather than a leak nothing measures. */
+    DCHECK(of->running_step == NULL, "clone_susp_frame: a coroutine activation is copied while a step machine runs "
+                                     "on it — a step ends before its frame parks, so the driver did not restore "
+                                     "the field it set around the step");
     DCHECK(JS_IsUndefined(of->step_func) && JS_IsUndefined(of->step_this),
            "clone_susp_frame: a coroutine activation names the builtin that drove it. That field is BORROWED "
            "from a step state, and a step state does NOT outlive a coroutine — so neither carrying it nor "
@@ -48362,6 +48408,7 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
            "hold an OWNED reference, released by every coroutine teardown, and this clone must then take it "
            "the way it takes the receiver two lines down");
     cf->step_func = cf->step_this = JS_UNDEFINED;
+    cf->running_step = NULL;
     cf->eval_hold = js_eval_hold_clone(ctx, of->eval_hold);
     cs->this_val = js_dup(os->this_val);   /* the ONE reference, owned by the state … */
     cf->this_val = cs->this_val;           /* … and borrowed by the frame, exactly as async_func_init does */
@@ -53763,6 +53810,7 @@ static JSAsyncFunctionData *fg_ract_suspended(FGReader *r, uint32_t k)
     sf->is_constructor = false;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     sf->prev_frame = NULL;
     as->func_state.argc = (int)argc;
@@ -53978,6 +54026,7 @@ static void fg_rchain_calls(FGReader *r, JSAsyncFunctionState *s, JSFunctionByte
         sf->is_constructor = as ? false : (flags >> 1) & 1;
         sf->is_call_root = false;
         sf->step_func = sf->step_this = JS_UNDEFINED;
+        sf->running_step = NULL;
         sf->eval_hold = NULL;
         sf->prev_frame = csf;
         if (as) {
@@ -54090,6 +54139,7 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     sf->is_strict_mode = (flags >> 1) & 1;
     sf->is_constructor = (flags >> 2) & 1;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     if (flags & 16) {
         held = fg_rheld_buf(r, live);
         sf->arg_buf = held->buf;
@@ -91430,6 +91480,7 @@ static int reaction_call_flow_init(JSContext *ctx, JSAsyncFunctionState *fs, JSV
        would hand the next mint a pointer to nothing. See JSStackFrame.cur_gc_obj. */
     sf->cur_gc_obj = NULL;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     sf->this_val = JS_UNDEFINED;
     sf->cur_func = js_dup(handler);
@@ -92633,6 +92684,7 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     sf->is_call_root = true;
     sf->cur_gc_obj = NULL;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     sf->this_val = JS_UNDEFINED;
     sf->cur_pc = NULL;
@@ -93833,10 +93885,21 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
    fewer values of its own moves no ordinal of a value the page's code, or another builtin it called at that site,
    makes. A callee with no definition name (a C function made at page time, a bound or data function) folds nothing.
    Answers 0, writing nothing, where no page frame stands.
-   Named residual. Not covered: a builtin defined as a step machine, which runs on its caller's page frame and
-   pushes none, so its own creations fold nothing. Next diff builds: the running machine's callee kept where this
-   walk reads it. Absence shows as: a step builtin whose per-call creations change in a build renaming the page's
-   own creations of that tag at the calling site. */
+   A builtin defined as a step machine runs on its caller's frame and pushes none, so the page frame names it
+   while its step and the Constructs it asks run in place (JSStackFrame.running_step), and it folds in place of
+   any C frame above, being nearer the page; a page frame a machine's nested call pushed names none.
+   Named residual. Not covered: a C function a machine's call request runs in place, which folds its own name,
+   not the machine's. Next diff builds: the same naming around the trampoline's in-place C call for a CONT_STEP
+   requester. Absence shows as: two step builtins calling one C callback at one site sharing its ordinals. */
+/* The definition name a creation folds for the callee `f`: a C function defined at agent setup, else none. */
+static JSAtom js_creation_builtin(JSValueConst f)
+{
+    const JSObject *p = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(f) : NULL;
+
+    return p && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 ? p->u.cfunc.named.def_name
+                                                                                  : JS_ATOM_NULL;
+}
+
 static int js_creation_site(JSContext *ctx, uint64_t *site)
 {
     JSRuntime *rt = ctx->rt;
@@ -93846,11 +93909,12 @@ static int js_creation_site(JSContext *ctx, uint64_t *site)
     for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
         const JSObject *p;
 
-        if (!sf->is_call_root && JS_GetFunctionBytecode(sf->cur_func) != NULL)
+        if (!sf->is_call_root && JS_GetFunctionBytecode(sf->cur_func) != NULL) {
+            if (sf->running_step != NULL)
+                builtin = js_creation_builtin(sf->running_step->func_obj);
             break;
-        p = JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(sf->cur_func) : NULL;
-        builtin = p && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 ? p->u.cfunc.named.def_name
-                                                                                          : JS_ATOM_NULL;
+        }
+        builtin = js_creation_builtin(sf->cur_func);
     }
     if (sf == NULL || !JS_RunningSiteHash(ctx, site))
         return 0;

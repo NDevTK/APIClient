@@ -28,6 +28,7 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     sf->is_constructor = (flags & JS_CALL_FLAG_CONSTRUCTOR) != 0;
     sf->is_call_root = false;
     sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->running_step = NULL;
     sf->eval_hold = NULL;
     /* A C ACTIVATION HAS NO BYTECODE, SO IT HAS NO LOCALS, NO VAR-REF ARRAY AND NO OWNER — written as the
        absence it is, because this frame is a C-stack local and an unwritten field here is not zero. See
