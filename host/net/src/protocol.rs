@@ -7,7 +7,8 @@
 //! the zone connected (apiclient_sandbox::socket), and states once, before the answer, when its whole request is
 //! written (Written). A Send's body, if any, follows in UploadChunk messages, each in one frame, the last marked.
 //! A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone
-//! answers once: RestartWithAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP authentication).
+//! answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
+//! authentication).
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -20,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -114,6 +115,9 @@ pub enum ToProcess {
     /// The zone's answer to send `id`'s ProxyAuthChallenge when no round follows: the tunnel fails with `error`,
     /// the challenge's result.
     ProxyAuthFailed { id: u64, error: i32 },
+    /// The zone's answer to send `id`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
+    /// the send's response, whose body Read refuses with ERR_TUNNEL_CONNECTION_FAILED.
+    CancelAuth { id: u64 },
 }
 
 /// Why the zone made no connection for a send: the net error its connect reported, as Chrome's
@@ -193,7 +197,7 @@ pub enum FromProcess {
     },
     /// Send `id`'s CONNECT met a 407: `head` is the response's head after SanitizeProxyAuth, in
     /// HttpResponseHeaders' raw form (the status line and each field line, each ended by a NUL, then a NUL). The
-    /// tunnel's connection is kept until the zone answers RestartWithAuth or ProxyAuthFailed, once.
+    /// tunnel's connection is kept until the zone answers RestartWithAuth, CancelAuth or ProxyAuthFailed, once.
     ProxyAuthChallenge {
         id: u64,
         head: Vec<u8>,
@@ -206,6 +210,7 @@ const UPLOAD_CHUNK: u8 = 3;
 const CONFIGURE: u8 = 4;
 const RESTART_WITH_AUTH: u8 = 5;
 const PROXY_AUTH_FAILED: u8 = 6;
+const CANCEL_AUTH: u8 = 7;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -638,6 +643,11 @@ impl ToProcess {
                 w.0.extend_from_slice(&error.to_le_bytes());
                 w.frame()
             }
+            ToProcess::CancelAuth { id } => {
+                let mut w = Writer::new(CANCEL_AUTH);
+                w.u64(*id);
+                w.frame()
+            }
         }
     }
 
@@ -746,6 +756,7 @@ impl ToProcess {
                 id: r.u64()?,
                 error: i32::from_le_bytes(r.take(4)?.try_into().expect("four bytes")),
             },
+            CANCEL_AUTH => ToProcess::CancelAuth { id: r.u64()? },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
         r.end()?;
@@ -1032,6 +1043,7 @@ mod tests {
                 proxy_authorization: None,
             },
             ToProcess::ProxyAuthFailed { id: 9, error: -407 },
+            ToProcess::CancelAuth { id: 9 },
             ToProcess::Connected {
                 id: 8,
                 socket: Err(NoConnection {

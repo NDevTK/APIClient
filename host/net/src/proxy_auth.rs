@@ -4,8 +4,9 @@
 //! holds neither: each CONNECT carries the one field computed here, and a 407 comes back as a challenge.
 //!
 //! Whether a send may carry the person's proxy credentials is the egress policy's credential-state signal,
-//! decided by the caller: a send without it has no controller, sends no field and meets its challenge
-//! unanswered. The cache is no flow's input: a replay answers each send from its record and never reaches here.
+//! decided by the caller: a send without it has a controller over a cache of its own that holds nothing, so it
+//! sends no field, chooses a handler as Chrome's does, and meets its challenge as a cancelled prompt. The cache is
+//! no flow's input: a replay answers each send from its record and never reaches here.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -45,6 +46,8 @@ pub enum Answer {
     Restart(Option<Vec<u8>>),
     /// The tunnel fails with this error (ProxyAuthFailed).
     Fail(NetError),
+    /// No identity answers the challenge (CancelAuth): the 407 is the send's response, its body never read.
+    Cancel,
     /// The person is to be asked about this challenge; the send waits, its tunnel kept, until `set_auth` or
     /// `cancel_auth` answers it.
     Prompt(AuthChallengeInfo),
@@ -74,27 +77,34 @@ impl Clock for MonotonicClock {
 /// HttpNetworkTransaction's kMaxRestarts: a transaction restarted this many times fails ERR_TOO_MANY_RETRIES.
 const K_MAX_RESTARTS: usize = 32;
 
-/// A tunnelling send's controller, the endpoint its CONNECT names, and its transaction's restarts so far.
+/// A tunnelling send's controller, the endpoint its CONNECT names, whether the person's credentials may ride on
+/// it, and its transaction's restarts so far.
 struct Tunnel {
     auth: HttpAuthController,
     endpoint: HostPortPair,
+    credentials: CredentialState,
     restarts: usize,
 }
 
 pub struct ProxyAuth {
     cache: Rc<RefCell<HttpAuthCache>>,
     factory: Rc<RefCell<HttpAuthHandlerRegistryFactory>>,
-    /// Each credentialed tunnelling send's controller, from its first connection to its answer.
+    /// Each tunnelling send's controller, from its first connection to its answer.
     tunnels: BTreeMap<u64, Tunnel>,
+}
+
+/// An empty HttpAuthCache ordered by the zone's tick clock.
+fn new_cache() -> Rc<RefCell<HttpAuthCache>> {
+    Rc::new(RefCell::new(HttpAuthCache::new(
+        false,
+        Box::new(MonotonicClock(Instant::now())),
+    )))
 }
 
 impl Default for ProxyAuth {
     fn default() -> Self {
         Self {
-            cache: Rc::new(RefCell::new(HttpAuthCache::new(
-                false,
-                Box::new(MonotonicClock(Instant::now())),
-            ))),
+            cache: new_cache(),
             factory: Rc::new(RefCell::new(
                 HttpAuthHandlerRegistryFactory::create_default(None),
             )),
@@ -122,8 +132,8 @@ impl ProxyAuth {
 
     /// DoGenerateAuthToken for the first CONNECT of a new connection of send `send`, a tunnel through the HTTP
     /// proxy `proxy` (`http://host:port`) to `endpoint` in the partition `partition`: the field its controller
-    /// has, preemptively from the cache on the first connection. None for an uncredentialed send, which has no
-    /// controller.
+    /// has, preemptively from the cache on the first connection. An uncredentialed send's controller reads a cache
+    /// of its own, which holds nothing.
     ///
     /// Named residual. Not covered: OnConnectionClosed before the retry of a connection that closed under a
     /// restart, so the controller keeps its handler where Chrome's starts the scheme over. Next diff: the retry's
@@ -139,21 +149,32 @@ impl ProxyAuth {
         partition: &str,
         credentials: CredentialState,
     ) -> Option<Field> {
-        if credentials == CredentialState::Uncredentialed {
-            return None;
-        }
+        let cache = match credentials {
+            CredentialState::Credentialed => self.cache.clone(),
+            CredentialState::Uncredentialed => new_cache(),
+        };
         let tunnel = self.tunnels.entry(send).or_insert_with(|| Tunnel {
             auth: HttpAuthController::new(
                 Target::Proxy,
                 &Gurl::new(proxy),
                 &NetworkAnonymizationKey::create_same_site(partition),
-                self.cache.clone(),
+                cache,
                 self.factory.clone(),
             ),
             endpoint,
+            credentials,
             restarts: 0,
         });
-        Self::field(tunnel)
+        assert_eq!(
+            tunnel.credentials, credentials,
+            "send {send}'s credential state is decided once"
+        );
+        let field = Self::field(tunnel);
+        assert!(
+            credentials == CredentialState::Credentialed || field.is_none(),
+            "an uncredentialed send's empty cache computed a field"
+        );
+        field
     }
 
     /// RestartWithAuth's CheckMaxRestarts, then the restart's field.
@@ -179,30 +200,34 @@ impl ProxyAuth {
 
     /// HandleProxyAuthChallenge for send `send`'s 407 `headers`, then URLRequestHttpJob's choice: an identity
     /// the controller chose from the cache restarts at once (IsReadyToRestartForAuth); one only the person can
-    /// give is a prompt; a challenge no handler answers fails the tunnel with the controller's error. An
-    /// uncredentialed send's challenge fails as one no identity answers.
-    pub fn challenge(&mut self, send: u64, headers: HttpResponseHeaders) -> Answer {
-        let Some(tunnel) = self.tunnels.get_mut(&send) else {
-            return Answer::Fail(ERR_PROXY_AUTH_REQUESTED);
-        };
+    /// give is a prompt, which an uncredentialed send never shows, cancelling it; a challenge no handler answers
+    /// fails the tunnel with the controller's error. None where `send` made no tunnel the zone counted.
+    pub fn challenge(&mut self, send: u64, headers: HttpResponseHeaders) -> Option<Answer> {
+        let tunnel = self.tunnels.get_mut(&send)?;
         let mut response = HttpResponseInfo {
             headers: Some(headers),
             ..HttpResponseInfo::default()
         };
         let rv = handle_proxy_auth_challenge(&mut tunnel.auth, &mut response);
         if rv != ERR_PROXY_AUTH_REQUESTED {
-            return Answer::Fail(rv);
+            return Some(Answer::Fail(rv));
         }
         if tunnel.auth.have_auth() {
+            assert_eq!(
+                tunnel.credentials,
+                CredentialState::Credentialed,
+                "an uncredentialed send's empty cache chose an identity"
+            );
             // RestartWithAuth(AuthCredentials()): the chosen identity stays and is stored for the realm.
             tunnel.auth.reset_auth(&AuthCredentials::default());
-            return Self::restart(tunnel);
+            return Some(Self::restart(tunnel));
         }
-        Answer::Prompt(
-            response
-                .auth_challenge
-                .expect("a handler with no identity left populates its prompt"),
-        )
+        if tunnel.credentials == CredentialState::Uncredentialed {
+            return Some(Answer::Cancel);
+        }
+        Some(Answer::Prompt(response.auth_challenge.expect(
+            "a handler with no identity left populates its prompt",
+        )))
     }
 
     /// SetAuth: the person's `credentials` answer send `send`'s prompt; the next CONNECT carries them.
@@ -215,13 +240,13 @@ impl ProxyAuth {
         Self::restart(tunnel)
     }
 
-    /// CancelAuth: no identity answers send `send`'s prompt, so its tunnel fails.
+    /// CancelAuth: no identity answers send `send`'s prompt, so its 407 is the response.
     pub fn cancel_auth(&mut self, send: u64) -> Answer {
         assert!(
             self.tunnels.contains_key(&send),
             "a prompt is cancelled for a send whose challenge asked it"
         );
-        Answer::Fail(ERR_PROXY_AUTH_REQUESTED)
+        Answer::Cancel
     }
 
     /// Send `send` was answered: its controller goes.
@@ -259,7 +284,7 @@ mod tests {
         let mut z = ProxyAuth::default();
         let credentialed = CredentialState::Credentialed;
         assert_eq!(z.round(1, PROXY, endpoint(), "p", credentialed), None);
-        let Answer::Prompt(info) = z.challenge(1, challenge_407()) else {
+        let Answer::Prompt(info) = z.challenge(1, challenge_407()).expect("send 1 tunnels") else {
             panic!("an empty cache asks the person")
         };
         assert!(info.is_proxy);
@@ -299,13 +324,13 @@ mod tests {
             "/",
         );
         assert_eq!(
-            z.challenge(1, challenge_407()),
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
             Answer::Restart(Some(FOO_BAR.to_vec()))
         );
     }
 
-    /// An uncredentialed send never reads the cache: no field although the cache holds one, and its challenge
-    /// fails unanswered; a credentialed send is the control.
+    /// An uncredentialed send never reads the cache: no field although the cache holds one, and its challenge is
+    /// cancelled, never shown to the person; a credentialed send is the control.
     #[test]
     fn an_uncredentialed_send_carries_nothing() {
         let mut z = ProxyAuth::default();
@@ -322,11 +347,33 @@ mod tests {
         let uncredentialed = CredentialState::Uncredentialed;
         assert_eq!(z.round(1, PROXY, endpoint(), "p", uncredentialed), None);
         assert_eq!(
-            z.challenge(1, challenge_407()),
-            Answer::Fail(ERR_PROXY_AUTH_REQUESTED)
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            Answer::Cancel
         );
         let credentialed = CredentialState::Credentialed;
         assert!(z.round(2, PROXY, endpoint(), "p", credentialed).is_some());
+        // Its handler is chosen as Chrome's is: a scheme no handler answers fails the tunnel.
+        assert_eq!(z.round(3, PROXY, endpoint(), "p", uncredentialed), None);
+        let unsupported = HttpResponseHeaders::new(&assemble_raw_headers(
+            b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Mystery x\r\n\r\n",
+        ));
+        assert_eq!(
+            z.challenge(3, unsupported).expect("send 3 tunnels"),
+            Answer::Fail(apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_UNSUPPORTED)
+        );
+    }
+
+    /// The person cancels the prompt: the 407 is the response; a send the zone handed no tunnel states none.
+    #[test]
+    fn a_cancelled_prompt() {
+        let mut z = ProxyAuth::default();
+        z.round(1, PROXY, endpoint(), "p", CredentialState::Credentialed);
+        assert!(matches!(
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            Answer::Prompt(_)
+        ));
+        assert_eq!(z.cancel_auth(1), Answer::Cancel);
+        assert_eq!(z.challenge(2, challenge_407()), None);
     }
 
     /// CheckMaxRestarts: a proxy that rejects every answer fails the send's 32nd restart ERR_TOO_MANY_RETRIES.
@@ -335,7 +382,10 @@ mod tests {
         let mut z = ProxyAuth::default();
         z.round(1, PROXY, endpoint(), "p", CredentialState::Credentialed);
         for n in 1..K_MAX_RESTARTS {
-            assert!(matches!(z.challenge(1, challenge_407()), Answer::Prompt(_)));
+            assert!(matches!(
+                z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+                Answer::Prompt(_)
+            ));
             let answer = z.set_auth(1, &AuthCredentials::new("foo", "bar"));
             assert_eq!(
                 answer,
@@ -343,7 +393,10 @@ mod tests {
                 "restart {n}"
             );
         }
-        assert!(matches!(z.challenge(1, challenge_407()), Answer::Prompt(_)));
+        assert!(matches!(
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            Answer::Prompt(_)
+        ));
         assert_eq!(
             z.set_auth(1, &AuthCredentials::new("foo", "bar")),
             Answer::Fail(ERR_TOO_MANY_RETRIES)
@@ -357,15 +410,21 @@ mod tests {
         let mut z = ProxyAuth::default();
         let credentialed = CredentialState::Credentialed;
         z.round(1, PROXY, endpoint(), "p", credentialed);
-        assert!(matches!(z.challenge(1, challenge_407()), Answer::Prompt(_)));
+        assert!(matches!(
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            Answer::Prompt(_)
+        ));
         z.set_auth(1, &AuthCredentials::new("foo", "bar"));
-        assert!(matches!(z.challenge(1, challenge_407()), Answer::Prompt(_)));
+        assert!(matches!(
+            z.challenge(1, challenge_407()).expect("send 1 tunnels"),
+            Answer::Prompt(_)
+        ));
         assert_eq!(z.round(2, PROXY, endpoint(), "p", credentialed), None);
         let unsupported = HttpResponseHeaders::new(&assemble_raw_headers(
             b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Mystery x\r\n\r\n",
         ));
         assert_eq!(
-            z.challenge(2, unsupported),
+            z.challenge(2, unsupported).expect("send 2 tunnels"),
             Answer::Fail(apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_UNSUPPORTED)
         );
     }

@@ -169,6 +169,11 @@ impl UrlRequestHttpJob {
 
     /// The reply once the job ended; None while it runs. `refusal` is the zone's reason for a connection it
     /// did not make, if any.
+    ///
+    /// Named residual. Not covered: a body that fails after its head, which Chrome's URLLoader delivers as the
+    /// head and then the error; here the send answers the error alone. Next diff: the Reply carries the error
+    /// that ended its body, through the zone to the engine's body stream. Its absence shows as a no-cors fetch()
+    /// rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
     pub fn take_answer(
         &self,
         refusal: impl FnOnce() -> Option<String>,

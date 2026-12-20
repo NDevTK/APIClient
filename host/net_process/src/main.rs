@@ -347,6 +347,10 @@ impl Serve<'_> {
                     self.pool.proxy_auth_failed(id, error);
                     continue;
                 }
+                Ok(Some(ToProcess::CancelAuth { id })) => {
+                    self.pool.cancel_auth(id);
+                    continue;
+                }
                 Ok(Some(ToProcess::Configure { .. })) => {
                     panic!("the zone sends Configure once, first")
                 }

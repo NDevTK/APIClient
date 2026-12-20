@@ -80,7 +80,9 @@ fn stand_in(mode: &str) -> ! {
                             .expect("the zone's channel writes");
                     }
                     ToProcess::UploadChunk { .. } => panic!("the broker's rows send no body"),
-                    ToProcess::RestartWithAuth { .. } | ToProcess::ProxyAuthFailed { .. } => {
+                    ToProcess::RestartWithAuth { .. }
+                    | ToProcess::ProxyAuthFailed { .. }
+                    | ToProcess::CancelAuth { .. } => {
                         panic!("the broker's rows make no tunnel")
                     }
                     ToProcess::Connected { id, socket } => {

@@ -40,6 +40,7 @@ use apiclient_net_stack::http::http_network_transaction::{
 };
 use apiclient_net_stack::http::http_proxy_client_socket::HttpProxyClientSocket;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
+use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
 use apiclient_net_stack::http::http_stream::HttpStream;
 use apiclient_net_stack::socket::socket_tag::SocketTag;
 use apiclient_net_stack::socket::socks5_client_socket::Socks5ClientSocket;
@@ -312,6 +313,9 @@ struct Live {
 enum Outcome {
     Ready(Rc<Request>, Rc<dyn HttpStream>),
     Failed(Rc<Request>, NetError),
+    /// The request's tunnel met a 407 no identity answers: its sanitized head is the transaction's response
+    /// (OnNeedsProxyAuth after CancelAuth).
+    NeedsProxyAuth(Rc<Request>, Box<HttpResponseInfo>),
 }
 
 pub struct Pool {
@@ -751,6 +755,25 @@ impl Pool {
         };
         tunnel.borrow_mut().disconnect();
         self.connect_job_failed(request, error);
+    }
+
+    /// CancelAuth, the zone's answer to `send`'s challenge when no identity answers it: the tunnel's sanitized
+    /// 407 is handed to the transaction as its response (OnNeedsProxyAuth), whose body is never read, and the
+    /// tunnel closes.
+    pub fn cancel_auth(&self, send: u64) {
+        let Some((request, tunnel, _connection)) = self.take_challenged(send) else {
+            return;
+        };
+        let response = tunnel
+            .borrow()
+            .get_connect_response_info()
+            .map(|r| Box::new(r.clone()))
+            .expect("a challenged tunnel holds its 407");
+        tunnel.borrow_mut().disconnect();
+        self.group_mut(&request.group, |g| g.connecting -= 1);
+        self.outcomes
+            .borrow_mut()
+            .push_back(Outcome::NeedsProxyAuth(request, response));
     }
 
     /// DoRestartWithAuthComplete: a connection that cannot carry the next round, or that closed once after the
@@ -1270,6 +1293,15 @@ impl Pool {
                         t.on_stream_failed(error, request.group.proxy_chain.clone());
                     }
                 }
+                Outcome::NeedsProxyAuth(request, response) => {
+                    self.group_mut(&request.group, |g| {
+                        g.pending.retain(|r| !Rc::ptr_eq(r, &request))
+                    });
+                    if let (Some(t), false) = (request.delegate.upgrade(), request.cancelled.get())
+                    {
+                        t.on_needs_proxy_auth(*response, request.group.proxy_chain.clone());
+                    }
+                }
             }
         }
     }
@@ -1658,6 +1690,7 @@ mod tests {
         match pool.outcomes.borrow_mut().pop_front() {
             Some(Outcome::Failed(_, e)) => Some(e),
             Some(Outcome::Ready(..)) => panic!("a refused handshake handed out a stream"),
+            Some(Outcome::NeedsProxyAuth(..)) => panic!("a refused handshake met a 407"),
             None => None,
         }
     }
@@ -2557,7 +2590,7 @@ mod tests {
     }
 
     /// A challenge the zone answers with no further round: the tunnel fails with the zone's error, here the one
-    /// a challenge no identity answers.
+    /// a challenge no handler answers.
     #[test]
     fn need_auth_failed_by_the_zone() {
         let pool = tls_pool(None);
@@ -2566,9 +2599,26 @@ mod tests {
         let mut proxy = connect(&pool, 15);
         answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
         assert!(job.take_answer(|| None).is_none());
-        pool.proxy_auth_failed(15, ERR_PROXY_AUTH_REQUESTED);
+        pool.proxy_auth_failed(15, ERR_PROXY_AUTH_UNSUPPORTED);
         while pool.run() {}
-        assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_REQUESTED));
+        assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_UNSUPPORTED));
+    }
+
+    /// A challenge no identity answers (CancelAuth): the 407 is the transaction's response, whose body Read
+    /// refuses with ERR_TUNNEL_CONNECTION_FAILED, and the tunnel's connection closes.
+    #[test]
+    fn need_auth_cancelled() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 16);
+        pool.run();
+        let mut proxy = connect(&pool, 16);
+        answer_connect(&pool, &mut proxy, &proxy_407("Content-Length: 0\r\n"));
+        assert!(job.take_answer(|| None).is_none());
+        pool.cancel_auth(16);
+        while pool.run() {}
+        assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
+        let mut b = [0u8; 1];
+        assert_eq!(proxy.read(&mut b).expect("the proxy reads its end"), 0);
     }
 
     /// The timeout phases of TestTimeoutsAuthChallenge and TestTimeoutsAuthChallengeNewConnection this process

@@ -292,6 +292,41 @@ impl HttpNetworkTransaction {
         self.on_io_complete(result);
     }
 
+    /// OnNeedsProxyAuth, for a tunnel whose 407 no identity answers (the zone's CancelAuth): `proxy_response`,
+    /// the CONNECT's 407 after SanitizeProxyAuth, is the response, its stream request kept, so Read never reads
+    /// the proxy's bytes as the origin's.
+    pub fn on_needs_proxy_auth(&self, proxy_response: HttpResponseInfo, proxy_chain: ProxyChain) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            assert_eq!(inner.next_state, State::CreateStreamComplete);
+            assert!(
+                inner.stream_request.is_some(),
+                "a tunnel's challenge answers the transaction's stream request"
+            );
+            assert_eq!(
+                proxy_response.headers.as_ref().map(|h| h.response_code()),
+                Some(407),
+                "a tunnel's challenge is its 407"
+            );
+            let mut response = inner.response.borrow_mut();
+            response.headers = proxy_response.headers;
+            response.auth_challenge = proxy_response.auth_challenge;
+            drop(response);
+            inner.proxy_chain = proxy_chain;
+        }
+        let rv = if self.content_encodings_valid() {
+            self.inner.borrow_mut().headers_valid = true;
+            OK
+        } else {
+            ERR_CONTENT_DECODING_FAILED
+        };
+        let callback = self
+            .callback
+            .take()
+            .expect("Start's callback waits for the stream");
+        callback(rv);
+    }
+
     /// ~HttpNetworkTransaction: a stream whose response is read to its end goes back to its pool; one that
     /// cannot carry another request, or whose exchange stopped midway, is closed. No callback runs after.
     pub fn destroy(&self) {

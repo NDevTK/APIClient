@@ -2,8 +2,8 @@
 //! (docs/net-stack-design.md §3): a local HTTP proxy answers the first CONNECT 407 Basic, the zone's controller
 //! takes the person's foo:bar (the test answers the prompt the panel would show), the process restarts on the
 //! same connection with the field, and the proxy's 200 stands the tunnel, over which the TLS handshake begins. A
-//! second send's first CONNECT carries the field from the cache. An uncredentialed send carries none and fails
-//! its challenge unanswered (the control).
+//! second send's first CONNECT carries the field from the cache. An uncredentialed send carries none and its
+//! challenge is cancelled (the control): the 407 is its response, whose body Read refuses.
 //!
 //!   cargo test -p apiclient-net-process --test net_process_proxy_auth
 
@@ -168,7 +168,7 @@ fn main() {
         assert_eq!(&second.after_tunnel[..2], &[0x16, 0x03]);
     }
 
-    // The control: an uncredentialed send carries nothing and its challenge fails.
+    // The control: an uncredentialed send carries nothing and its challenge is cancelled.
     let id = net
         .issue(
             "https://example.test",
@@ -178,7 +178,7 @@ fn main() {
         )
         .expect("issued");
     let why = failure(&mut net, id);
-    assert!(why.contains("ERR_PROXY_AUTH_REQUESTED"), "{why}");
+    assert!(why.contains("ERR_TUNNEL_CONNECTION_FAILED"), "{why}");
     let third = seen.recv().expect("the third connection");
     assert_eq!(third.connects.len(), 1, "{third:?}");
     assert!(

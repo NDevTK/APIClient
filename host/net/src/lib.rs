@@ -510,7 +510,7 @@ impl NetProcess {
     /// AuthChallengeInfo), so a challenge only the person can answer is cancelled at once. Next diff: the panel's
     /// prompt, the send waiting with its tunnel kept until the person's ProxyAuth::set_auth or cancel_auth. Its
     /// absence shows as a send through a proxy whose credentials the cache does not hold failing
-    /// ERR_PROXY_AUTH_REQUESTED where Chrome asks the person for them.
+    /// ERR_TUNNEL_CONNECTION_FAILED where Chrome asks the person for them.
     fn proxy_auth_challenge(&mut self, id: u64, head: &[u8]) -> Result<(), String> {
         let Some(out) = self.out.get(&id) else {
             return Err(format!(
@@ -531,7 +531,12 @@ impl NetProcess {
                 "the network process stated a proxy challenge for send {id} whose head has the status {code}"
             ));
         }
-        let (answer, identity) = match self.proxy_auth.challenge(id, headers) {
+        let Some(answer) = self.proxy_auth.challenge(id, headers) else {
+            return Err(format!(
+                "the network process stated a proxy challenge for send {id}, which was handed no tunnel"
+            ));
+        };
+        let (answer, identity) = match answer {
             proxy_auth::Answer::Prompt(_) => match &self.prompt_answer_for_test {
                 Some(credentials) => (self.proxy_auth.set_auth(id, credentials), "person"),
                 None => (self.proxy_auth.cancel_auth(id), "person"),
@@ -549,6 +554,7 @@ impl NetProcess {
                 }
             }
             proxy_auth::Answer::Fail(error) => ToProcess::ProxyAuthFailed { id, error },
+            proxy_auth::Answer::Cancel => ToProcess::CancelAuth { id },
             proxy_auth::Answer::Prompt(_) => unreachable!("a prompt was cancelled above"),
         };
         self.peer
