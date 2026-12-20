@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
@@ -17,53 +18,47 @@
 #include "core/css/font_size_functions.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/html_iframe.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/idl_args.h"
+#include "core/paint/document_paint.h"
 #include "core/realm.h"
 #include "solver/concolic.h"
+#include "solver/engine.h"
+#include "solver/flow.h"
+#include "solver/world.h"
 #include "core/idl_lang_types.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The top-level traversable's viewport is the display's (core/frame/display.h): the person's window's page area
    when a window presents the instance, else the modelled display's 1280 by 720. */
 
-/* A CHILD NAVIGABLE's viewport is its container's CONTENT BOX, and for an `iframe` with no author size that
-   box is CSS 2.1 §10.3.2's default for a replaced element with no natural dimensions: 300 x 150. That is the
-   spec's own number rather than a second UA choice, which is why it is stated as a derivation and not as a
-   preference — and it is no longer stated HERE. core/layout/used_value.h's `used_value_default_replaced_size`
-   is the one place §10.3.2's and §10.6.2's sentences are read, including the cap against the device that
-   neither this file nor a constant could express, and the two numbers that used to sit here as `#define`s were
-   a second copy of exactly the fact that component owns. HTML §15.4.1 "Embedded content" is what makes the
-   frame replaced at all ("the embed, iframe, and video elements are expected to be treated as replaced
-   elements") and css-images-3 §4.1 "Object-Sizing Terminology" is what gives it no natural dimensions
-   ("embedded documents, such as the iframe element in HTML" are "an example of an object with no natural
-   dimensions at all"); core/layout/replaced_element.c holds both citations.
-   AN AUTHOR STYLE THAT RESIZES THE FRAME IS NOT MODELLED, and NAMING WHAT IS MISSING IS THE WHOLE POINT OF
-   THIS PARAGRAPH: it used to say `iframe { width: 500px }` "is a cascade this engine has no CSS parser for, so
-   the used width it produces does not exist to be read", and that stopped being true. There IS a cascade —
-   core/css/css_style_declaration.c resolves an author declaration out of the style sheet OBJECTS §6.2's list
-   holds — and there IS a used value over it: core/layout/used_value.h's `used_value_px(el, "width")`, which
-   for a `width: auto` iframe now runs §10.3.2 and lands on this very default.
-   THE REACH IS NO LONGER MISSING, and this paragraph used to say it was: `window_proxy_container` answers
-   §7.3.1.3 "Child navigables"' container of a navigable, recorded by create-a-new-child-navigable and
-   confirmed against the element's own content navigable, so it is per-flow with nothing to capture. HTML
-   §15.3.2 "The page" states the consequence this file wants in one sentence — "if a Document's node navigable
-   is a child navigable, then it is expected to be positioned and sized to fit inside the CONTENT BOX of the
-   container of that navigable" — so the number is `used_value_content_px(container, vertical)` and the walk
-   to it is `window_proxy_container(ctx, document_window_proxy(ctx))` -> `node_of`.
-   TWO THINGS STAND BETWEEN THAT AND THIS ENTRY, and neither is the reach. (1) THE ENVIRONMENT FACT CHANGES
-   KIND. A top-level traversable's viewport is PICKED, which is what makes CSS_ENV_ICB_WIDTH a row in the seam
-   below; a CHILD's would be DERIVED from its container's used size, which bottoms out in the parent's own ICB
-   for a percentage-sized frame and in nothing at all for `iframe { width: 500px }`. viewport.h's test then
-   says a child ICB is not a picked fact and must carry its container's facts WHOLE rather than mint a key of
-   its own — while `innerWidth` in that child still crosses through the MEMBER seam, which mints per document.
-   Those two answers have to be made one deliberately, and `viewport_width` returning a bare `double` is where
-   the choice is currently hidden rather than made. (2) THE CROSS-ORIGIN ARM. A container in a peer instance
-   has no wrapper in this heap, so the read is CLAUDE.md §Security's suspend-at-the-boundary — the same
-   primitive core/css/css_presentational_hints.c crashes for when §15.3.2's third margin source needs the same
-   element's attribute, and the same one §15.3.2's own "if the container is not being rendered, the navigable
-   is expected to have a viewport with zero width and zero height" would be asked through. */
+/* HTML §15.3.2 The page: "if a Document's node navigable is a child navigable, then it is expected to be positioned
+   and sized to fit inside the content box of the container of that navigable", and "if the container is not being
+   rendered, the navigable is expected to have a viewport with zero width and zero height". The size is the
+   embedder's layout's, as Chromium's LocalFrameView takes its frame rect from its parent's layout and a RemoteFrame's
+   process is sent it (FrameVisualProperties): what the embedder's last update the rendering laid out
+   (viewport_size_children), held on the child's navigable, zero until then. Chrome 155.0.8059.84 measured a
+   cross-origin frame's first script reading innerWidth 0 and innerHeight 0, then `resize` with the frame's size
+   (headless).
+   Named residual. Not covered: a read in a same-instance child between its parent's change to the container and
+   the parent's next update the rendering answers the size that update last laid out, where Chrome lays the parent
+   out for the read (LocalDOMWindow's viewport size updates the parent's layout first). Next diff builds the read
+   asked of the parent's layout under the reader's own layout job. Its absence shows as `innerWidth` read in the
+   same task that resized or appended a frame reporting the frame's previous size.
+   Named residual. Not covered: the child's viewport is a fact keyed by the child's document and its reading
+   (viewport_src_key), where it is derived from its container's used size and carries the parent's facts. Next diff
+   builds a length whose facts span two realms (css_length.c's css_px_combine names it). Its absence shows as a
+   branch on a child's `innerWidth` forking where the container's size is determined, or apart from the parent's
+   viewport where the container is sized by it. */
+static double vp_child_extent(JSValueConst self, bool vertical)
+{
+    double box[2];
+
+    (void)window_proxy_container_box(self, box);
+    return box[vertical];
+}
 
 /* IS THIS REALM's document IN the top-level traversable? Asked of the NAVIGABLE tree rather than remembered at
    install, because a realm is built before it is attached to anything and the answer is a fact about where the
@@ -111,14 +106,14 @@ double viewport_width(JSContext *ctx)
 {
     uint32_t call;
 
-    return viewport_top(ctx, &call) ? display_viewport(call).width : used_value_default_replaced_size(false).px;
+    return viewport_top(ctx, &call) ? display_viewport(call).width : vp_child_extent(document_window_proxy(ctx), false);
 }
 
 double viewport_height(JSContext *ctx)
 {
     uint32_t call;
 
-    return viewport_top(ctx, &call) ? display_viewport(call).height : used_value_default_replaced_size(true).px;
+    return viewport_top(ctx, &call) ? display_viewport(call).height : vp_child_extent(document_window_proxy(ctx), true);
 }
 
 double viewport_device_pixel_ratio(JSContext *ctx)
@@ -192,12 +187,17 @@ CssPx viewport_dynamic_height(JSContext *ctx)
 
 bool viewport_canvas_region(JSContext *ctx, CssPx out[4])
 {
+    CssPx w, h;
+
     DCHECK(out != NULL, "CSS 2.1 §2.3.1 \"The canvas\"'s rendered region was asked for through no rectangle");
     if (!viewport_exists(ctx)) return false;
+    w = viewport_icb_width(ctx);
+    h = viewport_icb_height(ctx);
+    if (w.px <= 0.0 || h.px <= 0.0) return false;
     out[0] = css_px(0.0);
     out[1] = css_px(0.0);
-    out[2] = viewport_icb_width(ctx);
-    out[3] = viewport_icb_height(ctx);
+    out[2] = w;
+    out[3] = h;
     return true;
 }
 
@@ -262,7 +262,8 @@ static const struct { const char *member; bool presented, display; } VIEWPORT_FA
    display reading moves (`display`) is also a function of the display reading the client window shows
    (viewport_display_call), which the person's resize moves, so the reading is part of its key: one identity
    names one value on a path. A fact the reading does not move keeps a key without it (VIEWPORT_FACT's `display`
-   column says why each is safe). */
+   column says why each is safe). A child navigable's reading is also its container's (window_proxy_container_box's
+   count), which its embedder's layout moves. */
 #define VIEWPORT_SRC_MAX 128
 
 static void viewport_src_key(JSContext *ctx, const char *member, bool display, char *out, size_t n)
@@ -272,8 +273,14 @@ static void viewport_src_key(JSContext *ctx, const char *member, bool display, c
     DCHECK(window_proxy_is(self),
            "a viewport-derived member was read in a realm whose document has no WindowProxy — a viewport "
            "belongs to a navigable, and every Document this agent holds is one's active document");
-    DCHECK(strlen(member) + 34 < n, "a CSSOM VIEW member name longer than any in the IDL");
-    if (display)
+    DCHECK(strlen(member) + 45 < n, "a CSSOM VIEW member name longer than any in the IDL");
+    if (display && !window_proxy_is_top_level(self)) {
+        double box[2];
+        uint32_t container = window_proxy_container_box(self, box);
+
+        snprintf(out, n, "{viewport#%u@%u.%u}%s", (unsigned)window_proxy_doc(self),
+                 (unsigned)viewport_display_call(ctx), (unsigned)container, member);
+    } else if (display)
         snprintf(out, n, "{viewport#%u@%u}%s", (unsigned)window_proxy_doc(self), (unsigned)viewport_display_call(ctx),
                  member);
     else
@@ -301,7 +308,8 @@ static int viewport_env_members(CssPx len, ViewportEnvMembers *m)
 
     DCHECK(len.realm != NULL,
            "a length that is a function of an environment fact reached the boundary with no realm to answer it "
-           "per — a child navigable's ICB is 300 CSS pixels wide and the top-level traversable's is 1280, so "
+           "per — a child navigable's ICB is its container's content box and the top-level traversable's the "
+           "display's viewport, so "
            "the fact alone does not say which question this is");
     DCHECK((len.env & ~CSS_ENV_ALL) == CSS_ENV_NONE,
            "a length carries a CssEnvFact this seam has no member name for. Every fact is one core/frame/"
@@ -890,6 +898,90 @@ void viewport_window_resized(JSContext *ctx, uint32_t call)
     rec = realm_value_get(ctx, g_resize_slot);
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_WINDOW, JS_TRUE);
     JS_FreeValue(ctx, rec);
+}
+
+/* ---- HTML §15.3.2's size of a child navigable, written by its embedder's layout ------------------------------- */
+
+/* The routed record `windowproxy.resize <child's document> <world> <marks> <this document> <width>,<height>`, then
+   the running flow's clock: one-way, as Chromium sends a RemoteFrame's FrameVisualProperties. */
+static void vp_state_peer_child(JSContext *ctx, uint32_t container, uint32_t child, const double box[2])
+{
+    Flow *f = flow_running();
+    char clock[ENGINE_CLOCK_TOKEN_CAP], size[64], *head, *notice;
+    const char *self = world_doc_name(container);
+    size_t cap;
+    int n;
+
+    CHECK(f != NULL, "§15.3.2's size of a peer's child navigable was stated outside a flow — there is no world to "
+                     "carry and no point on a path to place its arrival by");
+    n = snprintf(size, sizeof size, "%.17g,%.17g", box[0], box[1]);
+    CHECK(n > 0 && (size_t)n < sizeof size, "viewport: a container content box overflowed its record field");
+    head = engine_record_head(VIEWPORT_RESIZE_ROUTED_OP, world_doc_name(child), f);
+    engine_notice_clock(clock);
+    cap = strlen(head) + strlen(self) + strlen(size) + sizeof clock + 4;
+    notice = lexbor_malloc(cap);
+    CHECK(notice != NULL, "viewport: OOM stating a peer child's size — a dropped one leaves a cross-origin frame "
+                          "laid out at its previous size");
+    snprintf(notice, cap, "%s\t%s\t%s\t%s", head, self, size, clock);
+    engine_host_notify(ctx, notice);
+    lexbor_free(notice);
+    free(head);
+}
+
+/* One child navigable of the document `frame` was painted for: its container's surface mark there, or zero where
+   the frame laid none. Chrome 155.0.8059.84 sizes a frame at its content box rounded to the nearest CSS pixel,
+   halves up, wherever it sits (640.5 by 100.4 reads innerWidth 641 and innerHeight 100, and its media queries
+   and clientWidth agree; measured headless), so §4's `long` members are exact. */
+static void vp_size_child(JSContext *docctx, JSValueConst nav, void *ud)
+{
+    const DocumentPaintFrame *frame = ud;
+    double box[2] = { 0.0, 0.0 };
+    uint32_t doc;
+
+    if (document_paint_child_box(frame, window_proxy_navigable_document(nav), box)) {
+        box[0] = floor(box[0] + 0.5);
+        box[1] = floor(box[1] + 0.5);
+    }
+    if (!window_proxy_set_container_box(nav, box)) return;
+    doc = window_proxy_doc(nav);
+    if (window_proxy_document_state(doc) == WP_DOC_REMOTE)
+        vp_state_peer_child(docctx, document_doc(docctx), doc, box);
+}
+
+void viewport_size_children(JSContext *docctx, const DocumentPaintFrame *frame)
+{
+    iframe_each_child_navigable(docctx, vp_size_child, (void *)frame);
+}
+
+void viewport_peer_child_committed(JSContext *ctx, JSValueConst nav)
+{
+    JSValue parent = window_proxy_parent_navigable(ctx, nav);
+    double box[2];
+
+    if (window_proxy_is(parent) && !window_proxy_is_remote(parent)) {
+        (void)window_proxy_container_box(nav, box);
+        if (box[0] != 0.0 || box[1] != 0.0)
+            vp_state_peer_child(ctx, window_proxy_doc(parent), window_proxy_doc(nav), box);
+    }
+    JS_FreeValue(ctx, parent);
+}
+
+void viewport_peer_container_resized(JSContext *rctx, const char *tail)
+{
+    JSValueConst self = document_window_proxy(rctx);
+    const char *size = strchr(tail, '\t');
+    double box[2];
+    char *end;
+
+    DCHECK(window_proxy_parent_is_peer(self),
+           "a peer stated §15.3.2's size for a document whose navigable's parent is not a peer's — the zone routes "
+           "the record only where its frame tree makes the sender the container's");
+    DCHECK(size != NULL, "a routed child size names its container document and no size");
+    box[0] = strtod(size + 1, &end);
+    DCHECK(*end == ',', "a routed child size is not the width and height the embedder's instance writes");
+    box[1] = strtod(end + 1, &end);
+    DCHECK(*end == '\0', "a routed child size carries a field after its height");
+    (void)window_proxy_set_container_box(self, box);
 }
 
 /* ---- CSSOM VIEW §4's `scroll()`, `scrollTo()` and `scrollBy()` --------------------------------------------- */

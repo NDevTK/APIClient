@@ -292,8 +292,8 @@ pub enum Effect {
     Open(Box<Open>),
     /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
     Seed(Box<RouteSeed>),
-    /// `windowproxy.post`, `windowproxy.load`, `messageport.post` or `messageport.close`: the routed record (the
-    /// notice up to its clock), the target
+    /// `windowproxy.post`, `windowproxy.load`, `windowproxy.resize`, `messageport.post` or `messageport.close`: the
+    /// routed record (the notice up to its clock), the target
     /// document, the sending timeline's world vector and marks, the sending document named by that world, and the
     /// posting flow's clock.
     Post {
@@ -986,6 +986,44 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             clock,
         });
     }
+    if verb == "windowproxy.resize" {
+        // `windowproxy.resize <child doc> <world> <marks> <container doc> <width>,<height> <clock>`: HTML §15.3.2's size
+        // of a child navigable whose document a peer holds, its container's content box in CSS pixels, stated by
+        // the instance holding the container (Chromium's FrameVisualProperties). Routed as a post is; the zone's
+        // frame tree is asked where it is routed (session.rs's route), since a created child is seated only when
+        // its load ends and the record may be held for it until then.
+        let (record, clock) = line.rsplit_once('\t').expect("a split line holds a TAB");
+        let extent = |v: &str| v.parse::<f64>().is_ok_and(|x| x.is_finite() && x >= 0.0);
+        let size = f
+            .get(5)
+            .and_then(|s| s.split_once(','))
+            .is_some_and(|(w, h)| extent(w) && extent(h));
+        let (Some(clock), true, Some(marks), true) = (
+            clock_of(clock),
+            f.len() == 7 && f[1..5].iter().all(|x| !x.is_empty()),
+            Marks::of_word(f.get(3).unwrap_or(&"")),
+            size,
+        ) else {
+            return Err(EngineFailure(format!(
+                "a windowproxy.resize notice is not its seven fields ending in a clock: {line:?}"
+            )));
+        };
+        let Some(sender) = world_document(f[2]) else {
+            return Err(EngineFailure(format!(
+                "a windowproxy.resize notice's world names no document: {line:?}"
+            )));
+        };
+        let sent = reg.asker(at, sender).map(|s| s.record.record);
+        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        return Ok(Effect::Post {
+            record: record.to_owned(),
+            target: f[1].to_owned(),
+            world: f[2].to_owned(),
+            marks: f[3].to_owned(),
+            sender: sender.to_owned(),
+            clock,
+        });
+    }
     if verb == "messageport.post" || verb == "messageport.close" {
         // `messageport.post <document> <world> <marks> <pair> <base64> <clock>`: HTML §9.4.4 step 7's task for
         // the other end of a pair a routed windowproxy.post shipped (core/events/message_port.c); and
@@ -1548,6 +1586,28 @@ mod tests {
                 },
             );
         }
+        // HTML §15.3.2's size crosses the other way: from the instance holding the container to the child.
+        let resize = |kid: &str, container: &str, size: &str| {
+            line(&[
+                "windowproxy.resize",
+                kid,
+                "p1:0:1",
+                "derived,undriven,unpinned",
+                container,
+                size,
+                "7",
+            ])
+        };
+        assert!(matches!(
+            judge(&r, InstanceId(1), &resize(child, "p1", "400,300.5")),
+            Ok(Effect::Post { ref target, ref sender, clock: 7, .. }) if target == child && sender == "p1"
+        ));
+        // The frame tree is asked where the record is routed (session.rs's route): the container is p1's,
+        // which instance 1 holds and instance 2 does not.
+        assert_eq!(r.container_of(InstanceId(1), child), Some("p1"));
+        assert!(r.asker(InstanceId(2), "p1").is_none());
+        assert!(judge(&r, InstanceId(1), &resize(child, "p1", "-1,300")).is_err());
+        assert!(judge(&r, InstanceId(1), &resize(child, "p1", "inf,300")).is_err());
         let world = format!("{child}:0:1");
         let load = |parent: &str, kid: &str| {
             line(&[

@@ -11,7 +11,7 @@
 #include "core/input/keyboard_event_manager.h"   /* the person's key act */
 #include "core/frame/view_state.h"              /* a presented act: the zone's view state */
 #include "core/frame/session_history.h"         /* a presented act: the person's history traversal */
-#include "core/frame/viewport.h"                /* a presented act: the person's resize of the client window */
+#include "core/frame/viewport.h"                /* the person's resize; the receiving half of `windowproxy.resize` */
 #include "core/css/css_cascade_pass.h"           /* a presented act: the person's resize moves a cascade input */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
@@ -4338,6 +4338,13 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
             flow_job_external_end();
             DCHECK(flow_jobs_held(f) == jobs0 + queued,
                    "a routed load report did not become the task §7.5.8 step 4 queues at the container");
+        } else if (!strcmp(dup, VIEWPORT_RESIZE_ROUTED_OP)) {
+            /* HTML §15.3.2's size of this document's navigable, stated by the instance holding its container: written
+               at the record's arrival, as a renderer applies the visual properties its browser process sends, and
+               compared by the document's next resize steps (CSSOM View §13.1). It queues no task. */
+            viewport_peer_container_resized(rctx, tail);
+            DCHECK(flow_jobs_held(f) == jobs0, "a routed child size queued work — HTML §15.3.2 sizes a viewport and "
+                                               "queues no task");
         } else if (!strcmp(dup, USER_ACTIVATION_ROUTED_OP)) {
             /* HTML §6.4.2's step 5 is performed here, at the record's arrival, as a renderer applies the activation
                state its browser process propagates when the message arrives: the notification queues no task. */

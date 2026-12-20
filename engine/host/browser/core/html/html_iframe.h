@@ -118,6 +118,9 @@ void iframe_document_parsed(JSContext *ctx);
    JS_UNDEFINED when there is no nth. */
 int     iframe_child_navigable_count(JSContext *ctx);
 JSValue iframe_child_navigable(JSContext *ctx, int index);
+/* The same set in one walk, each navigable's WindowProxy (borrowed for the call) handed to `visit`. */
+typedef void (*IframeChildVisit)(JSContext *ctx, JSValueConst nav, void *ud);
+void iframe_each_child_navigable(JSContext *ctx, IframeChildVisit visit, void *ud);
 
 void iframe_free(JSRuntime *rt);
 

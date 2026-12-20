@@ -846,6 +846,14 @@ const char *window_proxy_remote_ancestor_origins(JSValueConst proxy);
 void window_proxy_set_remote_frame_owner(JSValueConst proxy, const char *serialized_margins);
 const char *window_proxy_remote_frame_owner(JSValueConst proxy);
 
+/* HTML §15.3.2's SIZE of a child navigable: its container's content box (width, height in CSS pixels) as the
+ * embedder's last update the rendering laid it out (core/frame/viewport.h's viewport_size_children), which a
+ * peer child is stated as a routed record, as Chromium sends a RemoteFrame's FrameVisualProperties. Zero until
+ * then. The read answers how many times it has changed on this path; the write answers whether it changed, and
+ * counts the change. Per flow. Asserted to be a child navigable's proxy. */
+uint32_t window_proxy_container_box(JSValueConst proxy, double out[2]);
+bool window_proxy_set_container_box(JSValueConst proxy, const double box[2]);
+
 /* AND §7.2.2.4's `opener` AS THE NAVIGABLE IT IS, for the same reason: `opener` maps this document's own
    navigable onto the GLOBAL, which is the right answer for a page reading the member and the wrong one for an
    engine walk — a Window is not a WindowProxy, so a walk handed it asks "is this a proxy", is told no, and

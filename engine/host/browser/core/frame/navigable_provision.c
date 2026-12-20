@@ -10,6 +10,7 @@
 #include "core/dom/node.h"
 #include "core/frame/navigable_provision.h"
 #include "core/frame/remote_object.h"
+#include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
 #include "core/permissions_policy/permissions_policy.h"
 #include "solver/engine.h"
@@ -110,6 +111,7 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
            a peer now presents running in this timeline. */
         flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
         window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
+        viewport_peer_child_committed(ctx, proxy);
         JS_FreeCString(ctx, url);
     }
     return JS_STEP_DONE;

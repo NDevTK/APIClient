@@ -3725,7 +3725,7 @@ impl Session {
         // shipped pairs are registered as it is routed: a pair already held between two other instances is a
         // second claim on it, and the post is declined. A disentangle (HTML §9.4.4) ends the pair in the registry
         // as it is routed, so neither end's later message crosses. Only a `windowproxy.post` transfers ports; an
-        // activation notice or a load report ships none.
+        // activation notice, a load report or a child size ships none.
         let shipped = match verb {
             "messageport.post" | "messageport.close" => {
                 let pair = record
@@ -3744,6 +3744,20 @@ impl Session {
             }
             "windowproxy.post" => {
                 notice::post_ports(record).expect("notice.rs judged the post's ports field")
+            }
+            "windowproxy.resize" => {
+                // HTML §15.3.2's size reaches a child only from the instance holding its container document, by
+                // the zone's frame tree, asked here because a created child is seated only when its load ends.
+                let container = record
+                    .split('\t')
+                    .nth(4)
+                    .expect("notice.rs judged the record's container field");
+                let held = self.reg.asker(from, container).is_some();
+                if !held || self.reg.container_of(from, target) != Some(container) {
+                    declined(&what, "blocked-asker:not-container");
+                    return;
+                }
+                Vec::new()
             }
             "useractivation.notify" | "windowproxy.load" => Vec::new(),
             _ => unreachable!(

@@ -2440,6 +2440,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintcv.h"
 #include "fixture/formcontrols.h"
 #include "fixture/framepaint.h"
+#include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
 #include "fixture/colorscheme.h"
@@ -3396,6 +3397,7 @@ TF_DOCS[] = {
     { "paintcv", HTML_PAINTCV },
     { "formcontrols", HTML_FORMCONTROLS },
     { "framepaint", HTML_FRAMEPAINT },
+    { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
     { "colorscheme", HTML_COLORSCHEME },
@@ -3706,8 +3708,10 @@ static const char *tf_doc_frame(const char *name) {
 
 /* The navigable of a document rooted as a cross-origin child, stated as the zone states one a peer created
    (main.c's qjs_init): a parent in another instance, the creator's policy container, Permissions Policy §9.5's
-   answer for a container with no `allow` in a document with no policy, the ancestor list, no opener, and
-   `frame`, the container's HTML §15.3.2 margins. */
+   answer for a container with no `allow` in a document with no policy, the ancestor list, no opener, `frame`, the
+   container's HTML §15.3.2 margins, and the size the peer's update the rendering states for the container
+   (core/frame/viewport.h's viewport_size_children), taken before the document's first script: an `iframe` with no
+   author size, CSS 2.1 §10.3.2's 300 by 150. */
 #define TF_FRAME_PARENT_DOC "tfparent"
 #define TF_FRAME_PARENT_ORIGIN "https://a.test"
 static JSValue tf_root_framed(JSContext *ctx, const char *frame, const EmbedderPolicy *embedder) {
@@ -3740,6 +3744,7 @@ static JSValue tf_root_framed(JSContext *ctx, const char *frame, const EmbedderP
     navigable_root_opener(ctx, proxy, "N");
     navigable_root_ancestor_origins(ctx, proxy, TF_FRAME_PARENT_ORIGIN);
     navigable_root_frame_owner(ctx, proxy, frame);
+    (void)window_proxy_set_container_box(proxy, (const double[2]){ 300.0, 150.0 });
     free(container);
     permissions_policy_free(pp);
     return proxy;

@@ -480,8 +480,8 @@ typedef struct {
 /* CLASSIFY AND ABSOLUTIZE a length-valued property's value, as the cascade serialized it — CSS 2.1 §4.3.2's
    computed value for a `<length>`. A dimension in a unit this engine cannot absolutize CRASHES here rather than
    being reported as a fourth kind, since each group names a DIFFERENT missing component (see the header).
-   `realm` is the ELEMENT's document's active realm, never the running one (an iframe's ICB is 300 CSS pixels
-   wide and its parent's is 1280); NULL for a document no navigable presents, which only a viewport-percentage
+   `realm` is the ELEMENT's document's active realm, never the running one (an iframe's ICB is its container's
+   content box and its parent's another box); NULL for a document no navigable presents, which only a viewport-percentage
    unit needs, and that arm crashes. `font` answers §6.1.1's `em` and `rem` and is required; it is consulted
    only when one is present. A UNITLESS ZERO is a `<length>` (CSS Values §6, and how lexbor serializes every
    box-model property's initial value).

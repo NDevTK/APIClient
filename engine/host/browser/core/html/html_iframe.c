@@ -919,8 +919,9 @@ void iframe_document_parsed(JSContext *ctx)
  * frame no browser counts. Same walker, different question — which is the whole reason the classification is
  * made per site and not per spelling.
  *
- * `want` < 0 counts them all and returns JS_UNDEFINED; otherwise the nth is returned, or JS_UNDEFINED. */
-static JSValue child_navigables(JSContext *ctx, int want, int *out_n)
+ * `want` < 0 counts them all and returns JS_UNDEFINED, handing each to `visit` when it is not NULL; otherwise the nth
+ * is returned, or JS_UNDEFINED. */
+static JSValue child_navigables(JSContext *ctx, int want, int *out_n, IframeChildVisit visit, void *ud)
 {
     lxb_dom_node_t *root = document_root_node(ctx);
     lxb_dom_node_t *n;
@@ -934,6 +935,7 @@ static JSValue child_navigables(JSContext *ctx, int want, int *out_n)
             JS_FreeValue(ctx, w);
             if (!JS_IsUndefined(nav)) {
                 if (want == seen) { if (out_n) *out_n = seen + 1; return nav; }
+                if (visit) visit(ctx, nav, ud);
                 seen++;
             }
             JS_FreeValue(ctx, nav);
@@ -943,17 +945,23 @@ static JSValue child_navigables(JSContext *ctx, int want, int *out_n)
     return JS_UNDEFINED;
 }
 
+void iframe_each_child_navigable(JSContext *ctx, IframeChildVisit visit, void *ud)
+{
+    DCHECK(visit != NULL, "the document-tree child navigables were walked with nothing to visit them");
+    JS_FreeValue(ctx, child_navigables(ctx, -1, NULL, visit, ud));
+}
+
 int iframe_child_navigable_count(JSContext *ctx)
 {
     int n = 0;
-    JSValue v = child_navigables(ctx, -1, &n);
+    JSValue v = child_navigables(ctx, -1, &n, NULL, NULL);
     JS_FreeValue(ctx, v);
     return n;
 }
 
 JSValue iframe_child_navigable(JSContext *ctx, int index)
 {
-    return index < 0 ? JS_UNDEFINED : child_navigables(ctx, index, NULL);
+    return index < 0 ? JS_UNDEFINED : child_navigables(ctx, index, NULL, NULL, NULL);
 }
 
 /* §4.8.5 `contentDocument`, and the read that made the cross-agent reference necessary. It is the child

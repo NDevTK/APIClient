@@ -567,6 +567,8 @@ static void steps_20_and_21(JSContext *docctx)
 static void step_22_close_and_23(JSContext *docctx, DocumentPaintFrame *frame)
 {
     painted_frame_publish(docctx, frame);
+    /* The frame sizes doc's child navigables (HTML §15.3.2): a same-instance child reads it, a peer's is told. */
+    viewport_size_children(docctx, painted_frame_last(docctx));
     visual_update_taken(docctx);
     /* STEP 23 — "process top layer removals given doc", which is CSS Positioned Layout Level 4 §3.3 Top Layer
        Manipulation's own algorithm and whose note names this step as its ONE caller: "this is intended to be

@@ -19,6 +19,7 @@
  * The navigable is still this instance's: this engine created, named and nested it and can destroy it; what lives
  * in the peer is the active document. The member table below is organised by that line, which is the difference
  * between `otherW.self` costing nothing and `otherW.self` parking a flow on a host that may never answer. */
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,6 +325,12 @@ typedef struct {
        it, while the two agree, so a navigation that replaces the document needs no reset. Per flow, through
        proxy_for_write. */
     uint32_t peer_loaded;
+    /* HTML §15.3.2 The page's container content box of a child navigable, width then height in CSS pixels, as its
+       embedder's last update the rendering laid it out (viewport_size_children), which a peer child is stated;
+       zero until then. `container_call` counts its changes on this path: the reading a viewport source key names.
+       Per flow, through proxy_for_write. */
+    double container_box[2];
+    uint32_t container_call;
     /* Which timeline created this navigable (flow_running_creation), WORLD_NONE for one made outside any flow. A
        document's name is shared by every timeline whose history created it (solver/world.c's world_mint_doc), and
        two of them create two navigables for it, so a lookup by document answers only the rows the asking timeline
@@ -3881,6 +3888,36 @@ const char *window_proxy_remote_frame_owner(JSValueConst proxy)
 
     DCHECK(p != NULL, "§15.3.2's remote container margins of something that is not a WindowProxy were asked for");
     return p->remote_frame_owner;
+}
+
+uint32_t window_proxy_container_box(JSValueConst proxy, double out[2])
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && proxy_has_parent(p),
+           "§15.3.2's container content box was asked of something that is not a child navigable's WindowProxy");
+    out[0] = p->container_box[0];
+    out[1] = p->container_box[1];
+    return p->container_call;
+}
+
+bool window_proxy_set_container_box(JSValueConst proxy, const double box[2])
+{
+    const ProxyData *r = proxy_of(proxy);
+    ProxyData *p;
+
+    DCHECK(r != NULL && proxy_has_parent(r),
+           "§15.3.2's container content box was written on something that is not a child navigable's WindowProxy");
+    DCHECKF(isfinite(box[0]) && box[0] >= 0.0 && isfinite(box[1]) && box[1] >= 0.0,
+            "a container content box of %g x %g CSS pixels was written: an extent is finite and non-negative",
+            box[0], box[1]);
+    if (r->container_box[0] == box[0] && r->container_box[1] == box[1]) return false;
+    p = proxy_for_write(proxy);
+    CHECK(p->container_call != UINT32_MAX, "a child navigable's container was resized past a reading count");
+    p->container_box[0] = box[0];
+    p->container_box[1] = box[1];
+    p->container_call++;
+    return true;
 }
 
 /* HTML §3.1.3 "Ancestor origins"' list for a navigable whose ancestors are in another WASM instance (see the

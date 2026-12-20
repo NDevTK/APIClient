@@ -102,9 +102,9 @@ bool viewport_exists(JSContext *ctx);
 /* THE ONE SEAM a viewport-derived value crosses to become what the PAGE reads, and the ONE place its source
    key is spelled. `member` is the IDL name as a page writes it ("innerWidth", "visualViewport.width") and is
    the finding's SHAPE; `computed` is the modelled answer and is CONSUMED, becoming the concolic's EXAMPLE.
-   THE DOCUMENT IS PART OF THE KEY, for media_query_list.c's reason: a child navigable's viewport is 300 CSS
-   pixels wide and the top-level traversable's is the display's, so `innerWidth` is a different question in each and one
-   key would let a branch taken in the parent decide the iframe's.
+   The document is part of the key, for media_query_list.c's reason: a child navigable's viewport is its
+   container's content box and the top-level traversable's the display's, so `innerWidth` is a different question
+   in each and one key would let a branch taken in the parent decide the iframe's.
    Where no source overlay is installed — a conformance host — it hands `computed` back unchanged, which is
    what keeps these members testable against what CSSOM VIEW says a viewport of this size reports. */
 /* `types` is the member's declared type as concolic_new takes it (core/idl_lang_types.h). */
@@ -164,9 +164,9 @@ CssPx viewport_dynamic_height(JSContext *ctx);
    there is no question for one to answer.
    ANSWERS FALSE, LEAVING `out` UNTOUCHED, where this realm's document is presented by no navigable — CSS 2.1
    §10.1's ICB has the dimensions of the VIEWPORT and `viewport_exists` above is where that is decided, so no
-   region was ever established and there is no rectangle to fill rather than one this component could pick.
-   The two entries above answer a DEFAULT size for such a document, which is right for a length a layout is
-   still owed and wrong for a region a medium never established. */
+   region was ever established and there is no rectangle to fill rather than one this component could pick —
+   and where the viewport has no area: a child navigable whose container is not being rendered, or not yet laid
+   out (HTML §15.3.2), renders nothing. */
 bool viewport_canvas_region(JSContext *ctx, CssPx out[4]);
 
 /* THE ONE SEAM A VALUE DERIVED FROM THIS COMPONENT'S FACTS CROSSES to become what the page reads, and the ONE
@@ -303,5 +303,23 @@ void viewport_window_resized(JSContext *ctx, uint32_t call);
 /* The display reading the client window `ctx`'s document is in shows (window_proxy_display_call): a fact the
    person's resize moves names it in its source key. */
 uint32_t viewport_display_call(JSContext *ctx);
+
+/* HTML §15.3.2's size of a child navigable, which its embedder's layout writes. The embedder's half: after update the
+   rendering step 22 published `frame` for `docctx`'s document, each of its document-tree child navigables is given
+   its container's content box from the surface mark `frame` laid for it, or zero where it laid none; one whose
+   active document a peer holds is stated the new size as the routed record VIEWPORT_RESIZE_ROUTED_OP. The child's
+   half: that record's arrival at the child's document `rctx`, `tail` being its fields after its marks
+   (`<container's document>\t<width>,<height>`). The child's viewport answers from what was written, and its next
+   resize steps compare it.
+   Named residual. Not covered: a child navigable whose container is in a shadow tree is not sized, as the walk is
+   §7.2.2.2's document-tree child navigables. Next diff walks the shadow-including descendants' containers. Its
+   absence shows as a frame in a shadow root reporting `innerWidth` 0. */
+#define VIEWPORT_RESIZE_ROUTED_OP "windowproxy.resize"
+struct DocumentPaintFrame;
+void viewport_size_children(JSContext *docctx, const struct DocumentPaintFrame *frame);
+/* The child navigable `nav`'s active document has just moved to a peer (window_proxy_navigate_to_peer): the peer is
+   stated the box the embedder last laid out for it, which no later paint states while the box is unchanged. */
+void viewport_peer_child_committed(JSContext *ctx, JSValueConst nav);
+void viewport_peer_container_resized(JSContext *rctx, const char *tail);
 
 #endif

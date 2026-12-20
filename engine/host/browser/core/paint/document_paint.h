@@ -103,6 +103,12 @@ const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
+/* HTML §15.3.2 The page's size for the child navigable `navigable` (window_proxy_navigable_document) in a finished
+   frame: the width and height in CSS pixels of the surface mark `f` laid for it, its container's content box
+   (box_paint.c's iframe arm). False, with `out` untouched, where `f` holds no such mark: the container was not
+   being rendered, or the frame established no rendered region. */
+bool document_paint_child_box(const DocumentPaintFrame *f, uint32_t navigable, double out[2]);
+
 /* Rasterize `f` into `out`, writing what the paint and the raster did to `count`. False where the frame holds no
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */

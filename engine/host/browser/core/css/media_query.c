@@ -1795,10 +1795,10 @@ static int set_constant(const MediaQuerySet *set)
 /* ---- the CSSOM-facing answer — see media_query.h for why it is spelled HERE ---------------------------------- */
 
 /* THE SOURCE IDENTITY of one document's answer to one query list. The DOCUMENT is part of it and that is not
-   decoration: a child navigable's viewport is 300 CSS pixels wide and the top-level traversable's is 1280, so
-   `(min-width: 600px)` is genuinely a different question in each — one key would let a branch taken in the
-   parent decide the iframe's. The SHAPE is the human-readable half a finding carries, so it names the query and
-   not the document id. */
+   decoration: a child navigable's viewport is its container's content box and the top-level traversable's the
+   display's, so `(min-width: 600px)` is a different question in each — one key would let a branch
+   taken in the parent decide the iframe's. The SHAPE is the human-readable half a finding carries, so it names
+   the query and not the document id. */
 /* THE KEY IS SIZED FROM ITS PARTS AND NOT FROM A NUMBER, and the reason is a defect this tree has already
    measured once, one layer down, in the file that owns the mint. solver/concolic.c's `shapef` records it in
    its own words: "Every shape in this file was a fixed 192- or 224-byte buffer, and concolic_exotic_get's

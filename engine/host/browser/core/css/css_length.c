@@ -347,8 +347,8 @@ static CssPx css_px_combine(CssPx a, CssPx b, double px)
            "assembled field-by-field past that entry");
     DCHECK(a.realm == NULL || b.realm == NULL || a.realm == b.realm,
            "two lengths derived from the environments of DIFFERENT REALMS were combined into one. A child "
-           "navigable's initial containing block is 300 CSS pixels wide and its parent's is 1280, so the two "
-           "facts are different questions under one member name — and §10.1's containing-block chain walks one "
+           "navigable's initial containing block is its container's content box and its parent's another, so the "
+           "two facts are different questions under one member name — and §10.1's containing-block chain walks one "
            "document, so this is arithmetic spanning two. BUILD the realm into the fact set (a realm per member "
            "rather than one per length) at the point a length is allowed to cross a document boundary");
     DCHECK((a.env == CSS_ENV_NONE) == (a.form == NULL) && (b.env == CSS_ENV_NONE) == (b.form == NULL),
