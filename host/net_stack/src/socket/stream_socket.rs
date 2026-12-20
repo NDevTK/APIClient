@@ -42,3 +42,38 @@ pub trait StreamSocket {
         OK
     }
 }
+
+/// A boxed socket is the socket it holds, so a StreamSocketHandle can hold a socket of any type.
+impl<S: StreamSocket + ?Sized> StreamSocket for Box<S> {
+    fn read_if_ready(&mut self, buf: &mut [u8]) -> NetError {
+        (**self).read_if_ready(buf)
+    }
+
+    fn write(&mut self, buf: &[u8]) -> NetError {
+        (**self).write(buf)
+    }
+
+    fn disconnect(&mut self) {
+        (**self).disconnect();
+    }
+
+    fn is_connected(&self) -> bool {
+        (**self).is_connected()
+    }
+
+    fn is_connected_and_idle(&self) -> bool {
+        (**self).is_connected_and_idle()
+    }
+
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        (**self).get_peer_address()
+    }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        (**self).get_ssl_info()
+    }
+
+    fn confirm_handshake(&mut self) -> NetError {
+        (**self).confirm_handshake()
+    }
+}

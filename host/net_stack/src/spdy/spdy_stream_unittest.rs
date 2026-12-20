@@ -18,6 +18,7 @@ use crate::quiche::http2::core::spdy_protocol::{
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 const LOWEST: RequestPriority = RequestPriority::Lowest;
 
@@ -482,9 +483,283 @@ fn data_must_not_follow_trailers() {
     run_protocol_error_reply_test(&mut spdy_util, &reply, &[&body, &trailers, &body]);
 }
 
-// Not ported yet: SpdyStreamTestWithMockClock's NonInformationalResponseStart, InformationalHeaders and EarlyHints,
-// which read the delegate's LoadTimingInfo from SpdyStream::GetLoadTimingInfo, the stream's named residual; they
-// land with it in piece 8.
+/// ReadFrameExceptForLastByte: an ASYNC read of all of `frame` but its last byte.
+fn read_frame_except_for_last_byte(frame: &SpdySerializedFrame) -> MockRead {
+    assert!(frame.size() >= 2);
+    MockRead::new(IoMode::Async, 0, &frame.data()[..frame.size() - 1])
+}
+
+/// LastByteOfReadFrame: an ASYNC read of `frame`'s last byte.
+fn last_byte_of_read_frame(frame: &SpdySerializedFrame) -> MockRead {
+    assert!(frame.size() >= 2);
+    MockRead::new(IoMode::Async, 0, &frame.data()[frame.size() - 1..])
+}
+
+/// SpdyStreamTestWithMockClock: a request-response stream with a StreamDelegateDoNothing, over the events added.
+struct MockClockTest {
+    env: SessionEnv,
+    stream: WeakPtr<SpdyStream>,
+    delegate: Rc<StreamDelegateDoNothing>,
+}
+
+impl MockClockTest {
+    /// Initialize.
+    fn initialize(script: &SocketScript) -> Self {
+        let env = script.create_default_spdy_session();
+        let stream = create_stream(
+            &env,
+            SpdyStreamType::RequestResponse,
+            false,
+            TimeDelta::default(),
+        );
+        let delegate = StreamDelegateDoNothing::new(&stream);
+        set_delegate(&stream, &delegate);
+        Self {
+            env,
+            stream,
+            delegate,
+        }
+    }
+
+    /// RunUntilNextPause.
+    fn run_until_next_pause(&self) {
+        if self.env.is_paused() {
+            self.env.resume();
+        }
+        self.env.run_until_paused();
+    }
+
+    /// RunUntilClose.
+    fn run_until_close(&self) -> NetError {
+        if self.env.is_paused() {
+            self.env.resume();
+        }
+        self.delegate.wait_for_close(&self.env)
+    }
+
+    /// Sends a GET's headers, then moves the clock a second on.
+    fn send_request(&self) {
+        send_get_headers(&self.stream);
+        self.env.advance_clock(TimeDelta::from_seconds(1));
+    }
+
+    /// Reads the body, which ends the stream, and the connection's end.
+    fn read_body_and_finish(&self) {
+        assert_eq!(OK, self.run_until_close());
+        assert_eq!(POST_BODY, self.delegate.take_received_data());
+        self.env.run_until_idle();
+        assert!(self.env.all_write_data_consumed());
+        assert!(self.env.all_read_data_consumed());
+    }
+}
+
+impl SocketScript {
+    /// AddMockRead: `read`, numbered next.
+    fn add_mock_read(&mut self, mut read: MockRead) {
+        read.sequence_number = self.next();
+        self.reads.push(read);
+    }
+
+    /// The frame in two reads, its last byte alone, each followed by a pause.
+    fn add_read_in_two_fragments(&mut self, frame: &SpdySerializedFrame) {
+        self.add_mock_read(read_frame_except_for_last_byte(frame));
+        self.add_read_pause();
+        self.add_mock_read(last_byte_of_read_frame(frame));
+        self.add_read_pause();
+    }
+}
+
+/// The response start time is recorded for a non-informational response.
+#[test]
+fn non_informational_response_start() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut script = SocketScript::default();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    script.add_write(&req);
+    // The headers in two fragments with pauses between, so the clock can move between them.
+    let reply = spdy_util.construct_spdy_get_reply(&[], 1);
+    script.add_read_in_two_fragments(&reply);
+    let body = spdy_util.construct_spdy_data_frame_with(1, POST_BODY, true);
+    script.add_read(&body);
+    script.add_read_eof();
+
+    let test = MockClockTest::initialize(&script);
+    test.send_request();
+
+    // The receive headers start time is captured now.
+    let expected_receive_headers_start_time = test.env.now_ticks();
+
+    // The first header fragment, then the second.
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+    assert_eq!(
+        "200",
+        test.delegate.get_response_header_value(HTTP2_STATUS_HEADER)
+    );
+
+    test.read_body_and_finish();
+
+    // No informational response was served, so the two start times are one.
+    let load_timing_info = test.delegate.get_load_timing_info();
+    assert_eq!(
+        load_timing_info.receive_headers_start,
+        expected_receive_headers_start_time
+    );
+    assert_eq!(
+        load_timing_info.receive_non_informational_headers_start,
+        expected_receive_headers_start_time
+    );
+}
+
+#[test]
+fn informational_headers() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut script = SocketScript::default();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    script.add_write(&req);
+    let mut informational_headers = HttpHeaderBlock::new();
+    informational_headers.insert((b":status", b"100"));
+    let informational_response =
+        spdy_util.construct_spdy_response_headers(1, informational_headers, false);
+    script.add_read_in_two_fragments(&informational_response);
+    let reply = spdy_util.construct_spdy_get_reply(&[], 1);
+    script.add_read(&reply);
+    script.add_read_pause();
+    let body = spdy_util.construct_spdy_data_frame_with(1, POST_BODY, true);
+    script.add_read(&body);
+    script.add_read_eof();
+
+    let test = MockClockTest::initialize(&script);
+    test.send_request();
+
+    let expected_receive_headers_start_time = test.env.now_ticks();
+
+    // The informational response's two fragments. SpdyStream does not hand its status to the delegate.
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+
+    let expected_receive_non_informational_headers_start_time = test.env.now_ticks();
+
+    // The non-informational response's headers.
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+    assert_eq!(
+        "200",
+        test.delegate.get_response_header_value(HTTP2_STATUS_HEADER)
+    );
+
+    test.read_body_and_finish();
+
+    // The response start is the informational response's first fragment, and the non-informational start its
+    // own response's.
+    let load_timing_info = test.delegate.get_load_timing_info();
+    assert_eq!(
+        load_timing_info.receive_headers_start,
+        expected_receive_headers_start_time
+    );
+    assert_eq!(
+        load_timing_info.receive_non_informational_headers_start,
+        expected_receive_non_informational_headers_start_time
+    );
+    assert!(
+        load_timing_info.receive_headers_start
+            < load_timing_info.receive_non_informational_headers_start
+    );
+}
+
+/// 103 Early Hints responses' timing is recorded, and the delegate is told of each.
+#[test]
+fn early_hints() {
+    const LINK_HEADER_VALUE_1: &[u8] = b"</image.jpg>; rel=preload; as=image";
+    const LINK_HEADER_VALUE_2: &[u8] = b"</style.css>; rel=preload; as=stylesheet";
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut script = SocketScript::default();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    script.add_write(&req);
+    let mut informational_responses = Vec::new();
+    for link in [LINK_HEADER_VALUE_1, LINK_HEADER_VALUE_2] {
+        let mut informational_headers = HttpHeaderBlock::new();
+        informational_headers.insert((b":status", b"103"));
+        informational_headers.insert((b"link", link));
+        informational_responses.push(spdy_util.construct_spdy_response_headers(
+            1,
+            informational_headers,
+            false,
+        ));
+    }
+    // Two of them, so that several informational responses are seen not to confuse the timing.
+    for informational_response in &informational_responses {
+        script.add_read_in_two_fragments(informational_response);
+    }
+    let reply = spdy_util.construct_spdy_get_reply(&[], 1);
+    script.add_read(&reply);
+    script.add_read_pause();
+    let body = spdy_util.construct_spdy_data_frame_with(1, POST_BODY, true);
+    script.add_read(&body);
+    script.add_read_eof();
+
+    let test = MockClockTest::initialize(&script);
+    test.send_request();
+
+    let expected_receive_headers_start_time = test.env.now_ticks();
+
+    for _ in &informational_responses {
+        test.run_until_next_pause();
+        test.env.advance_clock(TimeDelta::from_seconds(1));
+        test.run_until_next_pause();
+        test.env.advance_clock(TimeDelta::from_seconds(1));
+    }
+
+    // The delegate was told twice, with status 103.
+    {
+        let early_hints = test.delegate.early_hints();
+        assert_eq!(early_hints.len(), informational_responses.len());
+        for (hint, link) in early_hints
+            .iter()
+            .zip([LINK_HEADER_VALUE_1, LINK_HEADER_VALUE_2])
+        {
+            assert_eq!(
+                b"103".as_slice(),
+                hint.find(HTTP2_STATUS_HEADER).expect("the status").1
+            );
+            assert_eq!(link, hint.find(b"link").expect("the link header").1);
+        }
+    }
+
+    let expected_receive_non_informational_headers_start_time = test.env.now_ticks();
+
+    test.run_until_next_pause();
+    test.env.advance_clock(TimeDelta::from_seconds(1));
+    assert_eq!(
+        "200",
+        test.delegate.get_response_header_value(HTTP2_STATUS_HEADER)
+    );
+
+    test.read_body_and_finish();
+
+    // The response start and the first early hints time are the first informational response's first fragment.
+    let load_timing_info = test.delegate.get_load_timing_info();
+    assert_eq!(
+        load_timing_info.receive_headers_start,
+        expected_receive_headers_start_time
+    );
+    assert_eq!(
+        load_timing_info.first_early_hints_time,
+        expected_receive_headers_start_time
+    );
+    assert_eq!(
+        load_timing_info.receive_non_informational_headers_start,
+        expected_receive_non_informational_headers_start_time
+    );
+    assert!(
+        load_timing_info.receive_headers_start
+            < load_timing_info.receive_non_informational_headers_start
+    );
+}
 
 #[test]
 fn status_must_be_number() {

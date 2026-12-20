@@ -24,6 +24,7 @@ use super::spdy_session::{
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamDelegate, SpdyStreamType};
 use crate::base::io_buffer::IoBuffer;
 use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::load_timing_info::{ConnectTiming, LoadTimingInfo};
 use crate::base::net_errors::*;
 use crate::base::request_priority::RequestPriority;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
@@ -42,6 +43,7 @@ use crate::socket::socket_test_util::{
     SocketDataProvider, StaticSocketDataProvider, Task, TaskRunner,
 };
 use crate::socket::stream_socket::StreamSocket;
+use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use crate::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_set_cipher_suite, ssl_connection_status_set_version,
 };
@@ -49,6 +51,11 @@ use crate::ssl::ssl_info::SslInfo;
 use crate::url::gurl::Gurl;
 
 pub const DEFAULT_URL: &str = "https://www.example.org/";
+
+/// Where the environment's mock clock starts. TaskEnvironment's MOCK_TIME clock starts from the real clock's
+/// reading, so it is never the null TimeTicks a phase that did not happen holds; this fixed reading keeps runs
+/// repeatable.
+pub const MOCK_TIME_START: TimeTicks = TimeTicks::from_microseconds(1_000_000);
 pub const UPLOAD_DATA: &str = "hello!";
 pub const UPLOAD_DATA_SIZE: usize = UPLOAD_DATA.len();
 
@@ -740,7 +747,7 @@ impl SessionEnv {
         socket_tasks: TaskRunner,
         deps: &SpdySessionDependencies,
     ) -> Self {
-        let runner = SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default());
+        let runner = SingleThreadTaskRunner::new(Time::UNIX_EPOCH, MOCK_TIME_START);
         let inner = Rc::new(SessionEnvInner {
             runner: runner.clone(),
             socket_tasks,
@@ -780,7 +787,19 @@ impl SessionEnv {
             }),
             None => Box::new(FakeSpdySessionClientSocket),
         };
-        session.initialize_with_socket(socket, Rc::downgrade(&pool_dyn));
+        // CreateSpdySession's ClientSocketHandle, whose connect job resolves the host, connects and completes the
+        // TLS handshake at once.
+        let now = runner.now_ticks();
+        let mut connection = StreamSocketHandle::new(socket, SocketReuseType::Unused);
+        connection.set_connect_timing(ConnectTiming {
+            domain_lookup_start: now,
+            domain_lookup_end: now,
+            connect_start: now,
+            connect_end: now,
+            ssl_start: now,
+            ssl_end: now,
+        });
+        session.initialize_with_socket_handle(connection, Rc::downgrade(&pool_dyn));
         inner.move_socket_tasks();
         session.set_time_to_buffer_small_window_updates(TimeDelta::MAX);
         Self { inner, pool }
@@ -809,6 +828,11 @@ impl SessionEnv {
             );
             self.inner.runner.process_next_n_tasks(Some(1));
         }
+    }
+
+    /// SequencedSocketData::IsPaused.
+    pub fn is_paused(&self) -> bool {
+        self.inner.sequenced().borrow().is_paused()
     }
 
     /// SequencedSocketData::RunUntilPaused: runs the loop until the data reaches a pause.
@@ -1024,6 +1048,8 @@ pub struct StreamDelegateBase<K> {
     response_headers: RefCell<HttpHeaderBlock>,
     received_data_queue: RefCell<SpdyReadQueue>,
     callback: TestCompletionCallback,
+    /// The stream's load timing, recorded as it closes.
+    load_timing_info: Cell<LoadTimingInfo>,
     kind: K,
 }
 
@@ -1038,6 +1064,7 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
             response_headers: RefCell::new(HttpHeaderBlock::new()),
             received_data_queue: RefCell::new(SpdyReadQueue::new()),
             callback: TestCompletionCallback::new(),
+            load_timing_info: Cell::new(LoadTimingInfo::default()),
             kind,
         })
     }
@@ -1059,6 +1086,17 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
 
     pub fn send_headers_completed(&self) -> bool {
         self.send_headers_completed.get()
+    }
+
+    /// The 103 Early Hints responses' headers, in order.
+    pub fn early_hints(&self) -> std::cell::Ref<'_, Vec<HttpHeaderBlock>> {
+        self.early_hints.borrow()
+    }
+
+    /// GetLoadTimingInfo: the stream's, as it was when it closed.
+    pub fn get_load_timing_info(&self) -> LoadTimingInfo {
+        assert!(self.stream_is_closed());
+        self.load_timing_info.get()
     }
 
     /// GetResponseHeaderValue: the header's value, or empty.
@@ -1101,11 +1139,14 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
         self.response_headers.replace(response_headers.clone());
     }
 
-    /// StreamDelegateBase::OnClose. The stream's load timing is its named residual, so none is recorded.
+    /// StreamDelegateBase::OnClose.
     pub fn record_close(&self, status: NetError) {
         let stream = self.stream.borrow().get();
         let Some(stream) = stream else { return };
         self.stream_id.set(stream.stream_id());
+        let mut load_timing_info = self.load_timing_info.get();
+        stream.get_load_timing_info(&mut load_timing_info);
+        self.load_timing_info.set(load_timing_info);
         self.stream.replace(WeakPtr::null());
         self.callback.set_result(status);
     }

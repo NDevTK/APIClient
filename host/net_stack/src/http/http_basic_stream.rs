@@ -5,8 +5,9 @@
 //! upload read's completion to `on_io_complete`; each returns the stream callback's result, or ERR_IO_PENDING.
 //!
 //! Named residual. Not covered: GetLoadTimingInfo, the RequestHeadersCallback that reports the raw request,
-//! Drain, PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: LoadTimingInfo for the reply's timing,
-//! then the raw request for the reply's record. Absence shows as a reply without Resource Timing's phases.
+//! Drain, PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: GetLoadTimingInfo from the handle's
+//! connect times and the parser's response times, then the raw request for the reply's record. Absence shows as
+//! a reply without Resource Timing's phases.
 
 use super::http_basic_state::HttpBasicState;
 use super::http_request_headers::HttpRequestHeaders;

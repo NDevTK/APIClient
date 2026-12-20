@@ -54,7 +54,7 @@ fn slow_reads(g_time_delta: &Rc<Cell<TimeDelta>>) -> Rc<dyn Fn(TimeTicks) -> Tim
 
 /// InstantaneousReads: the time SetUp read, the runner's start, whatever time it is.
 fn instantaneous_reads() -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
-    Rc::new(|_now| TimeTicks::default())
+    Rc::new(|_now| MOCK_TIME_START)
 }
 
 /// Two streams' GET requests, sent; the GOAWAY cases' common start.

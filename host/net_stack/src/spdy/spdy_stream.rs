@@ -5,9 +5,9 @@
 //! Not ported: the NetLog (LogStreamError, GetInfoAsValue), the Net.SpdyResponseCode histogram, the traffic
 //! annotation and the delegate's source_dependency, which only the NetLog reads.
 //!
-//! Named residual. Not covered: GetLoadTimingInfo, GetPeerAddress, GetLocalAddress, WasEverUsed and GetSSLInfo,
-//! which SpdyHttpStream reads. Next diff: SpdyHttpStream (member 8, piece 8) with LoadTimingInfo. Absence shows as
-//! an HTTP/2 reply with no Resource Timing phases and no TLS details.
+//! Named residual. Not covered: GetPeerAddress, GetSSLInfo and GetNegotiatedProtocol, which SpdyHttpStream reads.
+//! Next diff: SpdyHttpStream (docs/net-stack-design.md §4 step 6, member 8, piece 8). Absence shows as an HTTP/2
+//! reply with no peer address and no TLS details.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -17,6 +17,7 @@ use super::spdy_buffer_producer::{SimpleBufferProducer, SpdyBufferProducer};
 use super::spdy_session::{MAX_SPDY_FRAME_CHUNK_SIZE, SpdySession};
 use super::spdy_write_queue::SpdyWriteQueueStream;
 use crate::base::io_buffer::{DrainableIoBuffer, IoBuffer};
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::request_priority::RequestPriority;
 use crate::base::string_number_conversions::string_to_int;
@@ -837,6 +838,24 @@ impl SpdyStream {
 
     pub fn recv_last_byte_time(&self) -> TimeTicks {
         self.recv_last_byte_time.get()
+    }
+
+    /// GetLoadTimingInfo: the session's part for this stream, then the response's start times, which are set
+    /// whatever the session answers. False before the stream has an id.
+    pub fn get_load_timing_info(&self, load_timing_info: &mut LoadTimingInfo) -> bool {
+        if self.stream_id() == 0 {
+            return false;
+        }
+        let result = self
+            .session()
+            .get_load_timing_info(self.stream_id(), load_timing_info);
+        // A HEADERS frame's receive time is when its frame header was read (BufferedSpdyFramer::OnHeaders).
+        load_timing_info.receive_headers_start = self.recv_first_byte_time.get();
+        load_timing_info.receive_non_informational_headers_start = self
+            .recv_first_byte_time_for_non_informational_response
+            .get();
+        load_timing_info.first_early_hints_time = self.first_early_hints_time.get();
+        result
     }
 
     /// ProduceHeadersFrame: the request's HEADERS frame, made as it is written.

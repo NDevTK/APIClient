@@ -13,7 +13,7 @@
 //! IsDefaultNetworkActive is true on every platform but Android; traffic annotations; socket tags. What waits on
 //! the zone's state is the named residual at on_alt_svc.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::{Rc, Weak};
 
@@ -26,6 +26,7 @@ use super::spdy_http_utils::convert_request_priority_to_spdy_priority;
 use super::spdy_stream::{ShouldRequeueStream, SpdyStream, SpdyStreamType};
 use super::spdy_write_queue::{SpdyWriteQueue, is_spdy_frame_type_write_capped};
 use crate::base::io_buffer::IoBuffer;
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::request_priority::{
     MAXIMUM_PRIORITY, MINIMUM_PRIORITY, NUM_PRIORITIES, RequestPriority,
@@ -48,6 +49,7 @@ use crate::quiche::http2::core::spdy_protocol::{
     SpdySettingsIR, SpdySettingsId, SpdyStreamId, SpdyUnknownIR,
 };
 use crate::socket::stream_socket::StreamSocket;
+use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use crate::url::gurl::Gurl;
 
 /// The largest DATA frame payload the session sends: a 16 KiB write less the frame header.
@@ -380,7 +382,8 @@ pub struct SpdySession {
     /// Set while the read or write loop runs; nothing may delete the session then.
     in_io_loop: Cell<bool>,
     pool: RefCell<Option<Weak<dyn SpdySessionPool>>>,
-    socket: RefCell<Option<Box<dyn StreamSocket>>>,
+    /// The connection, once InitializeWithSocketHandle ran.
+    stream_socket_handle: RefCell<Option<StreamSocketHandle<Box<dyn StreamSocket>>>>,
     read_buffer: RefCell<Option<Vec<u8>>>,
     /// The next stream id to use.
     stream_hi_water_mark: Cell<SpdyStreamId>,
@@ -476,7 +479,7 @@ impl SpdySession {
             task_runner: task_runner.clone(),
             in_io_loop: Cell::new(false),
             pool: RefCell::new(None),
-            socket: RefCell::new(None),
+            stream_socket_handle: RefCell::new(None),
             read_buffer: RefCell::new(None),
             stream_hi_water_mark: Cell::new(FIRST_STREAM_ID),
             pending_create_stream_queues: RefCell::new(std::array::from_fn(|_| VecDeque::new())),
@@ -550,11 +553,7 @@ impl SpdySession {
         self.dcheck_draining();
         debug_assert!(self.waiting_for_confirmation_callbacks.borrow().is_empty());
         debug_assert_eq!(self.broken_connection_detection_requests.get(), 0);
-        self.socket
-            .borrow_mut()
-            .as_mut()
-            .expect("an initialized session has a socket")
-            .disconnect();
+        self.socket().disconnect();
         self.destroyed.set(true);
         self.weak_factory.invalidate_weak_ptrs();
     }
@@ -569,15 +568,32 @@ impl SpdySession {
         self.task_runner.now()
     }
 
-    /// InitializeWithSocket: the session runs over `socket`; it sends its initial data and starts reading.
-    pub fn initialize_with_socket(
+    /// InitializeWithSocketHandle: the session runs over the handle's socket; it sends its initial data and starts
+    /// reading. Chrome's InitializeWithSocket, over a socket the session owns, is HttpStreamPool's path, which
+    /// kHappyEyeballsV3 (disabled by default) enables, so it is not ported.
+    pub fn initialize_with_socket_handle(
         &self,
-        socket: Box<dyn StreamSocket>,
+        stream_socket_handle: StreamSocketHandle<Box<dyn StreamSocket>>,
         pool: Weak<dyn SpdySessionPool>,
     ) {
-        debug_assert!(self.socket.borrow().is_none());
-        self.socket.replace(Some(socket));
+        debug_assert!(self.stream_socket_handle.borrow().is_none());
+        assert!(
+            stream_socket_handle.socket().is_some(),
+            "a session is handed a connected socket"
+        );
+        self.stream_socket_handle
+            .replace(Some(stream_socket_handle));
         self.initialize_internal(pool);
+    }
+
+    /// socket_: the handle's socket. The borrow is the caller's statement's; it is never held across a call out.
+    fn socket(&self) -> RefMut<'_, Box<dyn StreamSocket>> {
+        RefMut::map(self.stream_socket_handle.borrow_mut(), |handle| {
+            handle
+                .as_mut()
+                .and_then(StreamSocketHandle::socket_mut)
+                .expect("an initialized session has a socket")
+        })
     }
 
     /// ParseAlps: applies the SETTINGS in the socket's ALPS data; OK, or ERR_HTTP2_PROTOCOL_ERROR, draining.
@@ -676,12 +692,7 @@ impl SpdySession {
         }
         let mut rv = ERR_IO_PENDING;
         if !self.in_confirm_handshake.get() {
-            rv = self
-                .socket
-                .borrow_mut()
-                .as_mut()
-                .expect("an initialized session has a socket")
-                .confirm_handshake();
+            rv = self.socket().confirm_handshake();
             // StreamSocket's ConfirmHandshake completes at once; a pending one would need a callback.
             assert_ne!(rv, ERR_IO_PENDING, "a handshake confirms synchronously");
         }
@@ -946,13 +957,37 @@ impl SpdySession {
         }
     }
 
-    /// IsReused: whether the session has received a frame of a stream.
+    /// IsReused: whether the session has received a frame, or its socket connected and then waited idle.
     pub fn is_reused(&self) -> bool {
-        // A session over a socket it owns had a freshly connected socket.
-        self.buffered_spdy_framer
+        let frames_received = self
+            .buffered_spdy_framer
             .borrow()
             .as_ref()
-            .is_some_and(|framer| framer.frames_received() > 0)
+            .expect("an initialized session has a framer")
+            .frames_received();
+        if frames_received > 0 {
+            return true;
+        }
+        self.stream_socket_handle
+            .borrow()
+            .as_ref()
+            .expect("an initialized session has a socket handle")
+            .reuse_type()
+            == SocketReuseType::UnusedIdle
+    }
+
+    /// GetLoadTimingInfo: the connection's part of `stream_id`'s timing. Only the session's first stream counts
+    /// its socket as fresh and has the connect's times.
+    pub fn get_load_timing_info(
+        &self,
+        stream_id: SpdyStreamId,
+        load_timing_info: &mut LoadTimingInfo,
+    ) -> bool {
+        self.stream_socket_handle
+            .borrow()
+            .as_ref()
+            .expect("an initialized session has a socket handle")
+            .get_load_timing_info(stream_id != FIRST_STREAM_ID, load_timing_info)
     }
 
     pub fn is_active(&self) -> bool {
@@ -1100,12 +1135,7 @@ impl SpdySession {
             AvailabilityState::Draining => return (ERR_CONNECTION_CLOSED, WeakPtr::null()),
             AvailabilityState::Available => {}
         }
-        let connected = self
-            .socket
-            .borrow()
-            .as_ref()
-            .expect("an initialized session has a socket")
-            .is_connected();
+        let connected = self.socket().is_connected();
         if !connected {
             self.do_drain_session_async(
                 ERR_CONNECTION_CLOSED,
@@ -1363,12 +1393,7 @@ impl SpdySession {
         assert!(self.in_io_loop.get());
         self.read_state.set(ReadState::DoReadComplete);
         let mut read_buffer = vec![0u8; READ_BUFFER_SIZE];
-        let rv = self
-            .socket
-            .borrow_mut()
-            .as_mut()
-            .expect("an initialized session has a socket")
-            .read_if_ready(&mut read_buffer);
+        let rv = self.socket().read_if_ready(&mut read_buffer);
         if rv == ERR_IO_PENDING {
             self.read_state.set(ReadState::DoRead);
             return rv;
@@ -1516,11 +1541,7 @@ impl SpdySession {
             .as_ref()
             .expect("a write is in flight")
             .get_io_buffer_for_remaining_data();
-        self.socket
-            .borrow_mut()
-            .as_mut()
-            .expect("an initialized session has a socket")
-            .write(write_io_buffer.span())
+        self.socket().write(write_io_buffer.span())
     }
 
     fn do_write_complete(&self, result: NetError) -> NetError {
@@ -2504,7 +2525,7 @@ impl SpdySession {
 
 impl Drop for SpdySession {
     fn drop(&mut self) {
-        if !std::thread::panicking() && self.socket.get_mut().is_some() {
+        if !std::thread::panicking() && self.stream_socket_handle.get_mut().is_some() {
             debug_assert!(
                 self.destroyed.get(),
                 "an initialized session is destroyed by its pool before it is dropped"
@@ -2620,9 +2641,9 @@ impl BufferedSpdyFramerVisitorInterface for SessionVisitor<'_> {
 
     /// Named residual. Not covered: ALTSVC frames and HTTP_1_1_REQUIRED's SetHTTP11Required, which write the
     /// zone's HttpServerProperties; ParseAlps' ACCEPT_CH entries; CanPool, VerifyDomainAuthentication and
-    /// HasAcceptableTransportSecurity (TransportSecurityState); GetLoadTimingInfo; pooled aliases and
-    /// CloseOneIdleConnection. Next diff: the session's report of these to the zone, beside the zone's pool.
-    /// Absence shows as an origin's Alt-Svc frame never moving its next request to HTTP/3, where Chrome's does.
+    /// HasAcceptableTransportSecurity (TransportSecurityState); pooled aliases and CloseOneIdleConnection. Next
+    /// diff: the session's report of these to the zone, beside the zone's pool. Absence shows as an origin's
+    /// Alt-Svc frame never moving its next request to HTTP/3, where Chrome's does.
     fn on_alt_svc(
         &mut self,
         _stream_id: SpdyStreamId,

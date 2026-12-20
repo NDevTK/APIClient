@@ -213,6 +213,30 @@ Each step is its own commits, each with its readings.
           7. The rest of spdy_session_unittest, by area: flow control and stalls, read yielding, broken
              connection detection, initial SETTINGS, ALTSVC and ALPS, greased frames and PRIORITY_UPDATE.
           8. MultiplexedSessionHandle, MultiplexedHttpStream and SpdyHttpStream, with spdy_http_stream_unittest.
+             - HttpStream is a trait (http/http_stream.rs), Chrome's interface. HttpNetworkTransaction drives every
+               protocol's stream through it, and so will the network process's send (step 9), over HTTP/1.1,
+               HTTP/2 or HTTP/3; spdy_http_stream_unittest's load timing checks take any stream. Its methods take
+               &self and its implementors live in an Rc, since SpdyHttpStream is its SpdyStream's delegate and
+               the session's loop re-enters it. An operation answers OK, an error, or ERR_IO_PENDING and then runs
+               its CompletionOnceCallback, as Chrome's do. The request is an Rc<HttpRequestInfo> that the stream
+               lets go where Chrome nulls its pointer, and the response an Rc<RefCell<HttpResponseInfo>> the
+               caller shares. Where Chrome deletes the stream, its owner calls destroy, as for the session.
+             - HttpBasicStream returns a pending operation's result from the socket signal its owner forwards,
+               where the trait runs a callback; it implements the trait once it runs callbacks (the trait's named
+               residual). An upload read that answered ERR_IO_PENDING completes through the body's owner
+               (base/upload_data_stream.rs), who hands the result to SpdyHttpStream's OnRequestBodyReadCompleted,
+               the callback Chrome binds.
+             - MultiplexedSession is a trait SpdySession implements, as QuicChromiumClientSession will (step 10);
+               MultiplexedSessionHandle holds a WeakPtr to it, through base's WeakPtr upcast. MultiplexedHttpStream
+               is the part of SpdyHttpStream that QuicHttpStream shares.
+             - LoadTimingInfo (base/load_timing_info.rs) holds the fields a stream computes: the reuse flag, the
+               ConnectTiming and the response's start times. The request, proxy and send times that
+               HttpNetworkTransaction and URLRequestHttpJob set are its named residual, built with step 9's send.
+             - The session takes its connection as a StreamSocketHandle (InitializeWithSocketHandle), the path
+               Chrome 155 runs: HttpStreamFactory::Job creates a session with CreateAvailableSessionFromSocketHandle,
+               and InitializeWithSocket's owned socket is HttpStreamPool's, under kHappyEyeballsV3, disabled by
+               default. The handle carries the reuse type and its connect's ConnectTiming, which IsReused and
+               GetLoadTimingInfo read.
         - A case that reads only the NetLog or a histogram, or the pool's own state (aliases,
           CloseOneIdleConnection, CanPool over TransportSecurityState), is listed in its test file as not
           ported, with that reason; the pool's cases land with the zone's pool.
