@@ -5,6 +5,7 @@
 
 use super::spdy_frame_builder::SpdyFrameBuilder;
 use super::spdy_protocol::SpdyFrameType;
+#[cfg(debug_assertions)]
 use crate::quiche::http2::test_tools::quiche_test::expect_debug_death;
 
 /// The writable buffer builds a serialized frame.

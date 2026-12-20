@@ -6,6 +6,7 @@ use super::http2_constants::*;
 use super::http2_structures::*;
 use crate::quiche::http2::test_tools::http2_random::Http2Random;
 use crate::quiche::http2::test_tools::http2_structures_test_util::Randomize;
+#[cfg(debug_assertions)]
 use crate::quiche::http2::test_tools::quiche_test::{expect_debug_death, matches_dot_star};
 
 fn verify_random_calls<T: Randomize + Default + PartialEq + std::fmt::Debug>() {
