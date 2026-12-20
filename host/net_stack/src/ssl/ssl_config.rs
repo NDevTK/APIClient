@@ -152,7 +152,7 @@ pub struct SslConfig {
     /// ALPS (draft-vvv-tls-alps) settings per protocol; a protocol also in `alpn_protos` gets an ALPS offer,
     /// and its settings go in the client's EncryptedExtensions.
     pub application_settings: Vec<(NextProto, Vec<u8>)>,
-    /// EchMode::kOpportunistic (the EncryptedClientHelloEnabled policy unset) rather than kDisabled.
+    /// EchMode::kOpportunistic rather than kDisabled, which sends ECH GREASE (https() says why it is on).
     pub ech_enabled: bool,
     /// SSLConfig::send_client_cert: the person chose what to answer a CertificateRequest with. Without a
     /// choice the handshake stops to ask (ERR_SSL_CLIENT_AUTH_CERT_NEEDED); with one it sends no certificate.
@@ -172,8 +172,15 @@ pub struct SslConfig {
 impl SslConfig {
     /// An HTTPS connection's configuration, as net/http/http_network_session.cc builds next_protos_ and
     /// application_settings_: h2 then http/1.1, and ALPS for h2 with empty settings (kAlpsForHttp2, enabled by
-    /// default); ECH enabled. HttpStreamPool::AttemptManager allows renegotiation for HTTP/1.1 and without
-    /// ALPN, where a server asks for a client certificate on a request it has already read.
+    /// default). HttpStreamPool::AttemptManager allows renegotiation for HTTP/1.1 and without ALPN, where a
+    /// server asks for a client certificate on a request it has already read.
+    ///
+    /// ECH is on as in Chrome 155.0.8059.84 without the EncryptedClientHelloEnabled policy, where no feature
+    /// gates it: SSLConfigServiceManager::RegisterPrefs registers `prefs::kEncryptedClientHelloEnabled` true
+    /// (chrome/browser/ssl/ssl_config_service_manager.cc), SSLConfigServiceMojo::GetEchMode answers
+    /// kOpportunistic while it holds and no EchModeGetter is set (Android's alone;
+    /// services/network/ssl_config_service_mojo.cc), and SSLClientSocketImpl::ConfigureEch then calls
+    /// SSL_set_enable_ech_grease (net/socket/ssl_client_socket_impl.cc).
     pub fn https() -> Self {
         Self {
             alpn_protos: vec![NextProto::Http2, NextProto::Http11],

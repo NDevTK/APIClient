@@ -11,21 +11,38 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// The managed policies a Linux Chrome binary reads, printed to stderr: a policy file there changes the wire
-// (EncryptedClientHelloEnabled false drops ECH GREASE from every ClientHello, AuthSchemes changes the schemes a
-// 401 can answer with), so a reading names what its Chrome ran under. The directory is the kPolicyPath the
-// binary's branding compiled in (components/policy/core/common/policy_paths.cc: Google Chrome, Chrome for Testing
-// or Chromium).
-export function reportManagedPolicies(chrome) {
-  if (process.platform !== 'linux') return;
+// The managed policies a Linux Chrome binary reads: a policy file there changes the wire (EncryptedClientHelloEnabled
+// false drops ECH GREASE from every ClientHello, AuthSchemes changes the schemes a 401 can answer with), so a
+// reading names what its Chrome ran under. The directory is the kPolicyPath the binary's branding compiled in
+// (components/policy/core/common/policy_paths.cc: Google Chrome, Chrome for Testing or Chromium). Answers
+// { dir, files: [[name, text]], policies }, where policies holds each policy's value; elsewhere than Linux, null.
+export function managedPolicies(chrome) {
+  if (process.platform !== 'linux') return null;
   const binary = readFileSync(chrome);
   const dirs = ['/etc/opt/chrome_for_testing/policies', '/etc/opt/chrome/policies', '/etc/chromium/policies']
     .filter((d) => binary.includes(d));
   if (dirs.length !== 1) throw new Error(`${chrome} names ${dirs.length} known policy directories: ${dirs}`);
-  const managed = join(dirs[0], 'managed');
-  const files = existsSync(managed) ? readdirSync(managed).filter((f) => f.endsWith('.json')).sort() : [];
-  console.error(`[chrome_launch] Chrome's managed policies (${managed}): ${files.length ? '' : 'none'}`);
-  for (const f of files) console.error(`[chrome_launch]   ${f}: ${readFileSync(join(managed, f), 'utf8').trim().slice(0, 300)}`);
+  const dir = join(dirs[0], 'managed');
+  const names = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+  const files = names.map((f) => [f, readFileSync(join(dir, f), 'utf8')]);
+  const policies = {};
+  for (const [f, text] of files) {
+    for (const [k, v] of Object.entries(JSON.parse(text))) {
+      // Two files setting one policy apart are a conflict Chrome resolves by its own precedence, which this
+      // reader does not model.
+      if (k in policies && JSON.stringify(policies[k]) !== JSON.stringify(v)) throw new Error(`${f} sets ${k} unlike an earlier file`);
+      policies[k] = v;
+    }
+  }
+  return { dir, files, policies };
+}
+
+// Prints managedPolicies(chrome) to stderr.
+export function reportManagedPolicies(chrome) {
+  const m = managedPolicies(chrome);
+  if (!m) return;
+  console.error(`[chrome_launch] Chrome's managed policies (${m.dir}): ${m.files.length ? '' : 'none'}`);
+  for (const [f, text] of m.files) console.error(`[chrome_launch]   ${f}: ${text.trim().slice(0, 300)}`);
 }
 
 // Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `stop()`, which ends

@@ -18,7 +18,7 @@ import { createServer } from 'node:net';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { createSocket } from 'node:dgram';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { launchChrome } from './chrome_launch.mjs';
+import { launchChrome, managedPolicies } from './chrome_launch.mjs';
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -586,8 +586,34 @@ function serve(port, out, certDir) {
 // The last line written for each connection, in connection order.
 function connections(file) {
   const bySeq = new Map();
-  for (const l of readFileSync(file, 'utf8').split('\n')) if (l) { const c = JSON.parse(l); bySeq.set(c.seq, c); }
+  for (const l of readFileSync(file, 'utf8').split('\n')) if (l) { const c = JSON.parse(l); if (!('chrome_policies' in c)) bySeq.set(c.seq, c); }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+// The managed policies a capture's Chrome ran under, from the line captureChrome writes; null for a capture with
+// no such line (another stack's, or a Chrome capture made elsewhere, which states its policy beside it).
+function chromePolicies(file) {
+  const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.includes('"chrome_policies"')).map((l) => JSON.parse(l));
+  if (lines.length > 1) throw new Error(`${file} holds ${lines.length} policy lines`);
+  return lines.length ? lines[0].chrome_policies : null;
+}
+
+// Differences a capture's managed Chrome policy causes, named so that a reading states them as the policy's.
+// EncryptedClientHelloEnabled false makes SSLConfigServiceMojo::GetEchMode answer kDisabled, so that Chrome's
+// hellos lack the ECH GREASE extension (0xfe0d) that a Chrome 155 without the policy sends (kOpportunistic).
+const POLICY_CAUSES = [
+  { policy: 'EncryptedClientHelloEnabled', value: false,
+    causes: (d, other) => d.includes(`extension only in ${other} {"type":"0xfe0d"`) },
+];
+function policyCause(d, a, b) {
+  for (const [side, other, file] of [['A', 'B', a], ['B', 'A', b]]) {
+    const policies = chromePolicies(file);
+    if (!policies) continue;
+    for (const c of POLICY_CAUSES) {
+      if (policies[c.policy] === c.value && c.causes(d, other)) return `${side}'s Chrome ran with the managed policy ${c.policy} ${c.value}`;
+    }
+  }
+  return null;
 }
 
 // The facts compared between two captures. Requests compare in arrival order, and each request's connection
@@ -711,6 +737,8 @@ function compareHellos(a, b) {
 // SNI, and the certificate error ignored. Chrome is stopped once its requests have had time to arrive.
 async function captureChrome(chrome, out, port) {
   serve(port, out);
+  const m = managedPolicies(chrome);
+  appendFileSync(out, JSON.stringify({ chrome_policies: m ? m.policies : null }) + '\n');
   const hosts = SITE ? SITE.hosts : ['wire.test'];
   const c = launchChrome(chrome, `https://${hosts[0]}:${port}${SITE ? SITE.start : '/'}`,
                          ['--no-proxy-server', '--ignore-certificate-errors',
@@ -728,8 +756,14 @@ const quicAt = argv.indexOf('--quic');
 if (quicAt >= 0) { argv.splice(quicAt, 1); QUIC = true; }
 if (argv[0] === '--compare' || argv[0] === '--compare-hellos') {
   const d = (argv[0] === '--compare' ? compare : compareHellos)(argv[1], argv[2]);
-  for (const l of d) console.log(l);
-  console.log(`${d.length - 1} differences`);
+  // The last line is the census of connections and requests, not a difference.
+  let caused = 0;
+  for (const [i, l] of d.entries()) {
+    const cause = i < d.length - 1 ? policyCause(l, argv[1], argv[2]) : null;
+    if (cause) caused++;
+    console.log(cause ? `${l}  [caused by policy: ${cause}]` : l);
+  }
+  console.log(`${d.length - 1} differences: ${caused} caused by a managed Chrome policy, ${d.length - 1 - caused} not`);
 } else if (argv[0] === '--chrome') {
   await captureChrome(argv[1], argv[2], Number(argv[3]));
 } else {
