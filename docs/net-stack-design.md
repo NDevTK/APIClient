@@ -126,8 +126,13 @@ The zone's state:
     the zone sends for the round, answering ERR_IO_PENDING until it arrives, and its 407 is HandleAuthChallenge's
     input in the zone; the switch commit makes that cut and names it at the socket.
   - Recording: a send's record states that it carried an authorization field and from which identity source,
-    never the field or the credentials; the cache is never written to a recipe, a snapshot or the park store.
-    Its persistence, with the password store, lands with the profile's stores.
+    never the field or the credentials. The cache is not in any recipe, snapshot or park store, and that keeps
+    "host state a flow reads is part of its recipe" rather than excepting it: no flow reads the cache, as no flow
+    reads the TLS session cache (§4 step 7). A re-execution never re-sends; it answers each send from its
+    recorded reply, the 401 or 407 rounds included, so a replay after the person changed their credentials
+    serves the recorded replies and neither prompts nor reads the cache. Only a send that goes live (a forked
+    flow's new send the egress policy admits) reads the cache as it is then, and prompts as any live send does.
+    The cache's persistence, with the password store, lands with the profile's stores.
 - **Alt-Svc, broken-alternative and HTTP/1.1-required state** (HttpServerProperties,
   http/http_server_properties.rs, with AlternativeService and BrokenAlternativeServices).
   - Where: the zone holds it in ZoneFetch (host/src/fetch.rs) beside the cookie store, the HTTP cache and the
