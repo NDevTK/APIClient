@@ -130,6 +130,11 @@ void layout_job_rested(LayoutJob *job);
    suspended questions: all are re-derivable, so a forked arm re-derives them rather than sharing or copying
    them, and re-asks the node its walk's cursor still names. A job has no interior
    pointers a machine holds, so a declarer passes no cursors. */
+/* NAMED RESIDUAL, the cold park of a resting job. Not covered: the ops have no `writes`/`write`/`read`, so a
+   flow graph cannot write a member whose step holds a job, and a park rebuilds that member by re-executing its
+   recipe. Next: the job written in its shed form (layout_job_shed's paid keys, suspended entries with their
+   staged walks, sizing contexts and the records' parts in progress) and read back so a paid key re-derives in a
+   residency span. How its absence shows: a `stepField tree` gap on a member parked inside a layout step. */
 extern const JSStepTreeOps layout_job_step_ops;
 
 /* Whether a job's activation holds the thread (a job is entered), and how many driven jobs are alive. Read by
