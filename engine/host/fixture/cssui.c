@@ -27,12 +27,25 @@ static void probes_cssui(const char *js, Probe *tab, int *n) {
              "no world on the other arm resolved its `auto` outline in its own colour");
     fold_row(&ol_tt, &ol_why, param_value_count(js, "/api/cssoutlinefork", "r") == 2,
              "the outline fork did not end in exactly two worlds: a BAD world read another world's outline");
+    const char *us_why = NULL;
+    int us_tt = 1;
+
+    fold_row(&us_tt, &us_why, param_value_is(js, "/api/cssuserselectfork", "r", "N"),
+             "no world where the storage read pinned `w` computed its own `user-select: none` on the element and "
+             "its inheriting child");
+    fold_row(&us_tt, &us_why, param_value_is(js, "/api/cssuserselectfork", "r", "A"),
+             "no world on the other arm computed the `all` its `-webkit-user-select` alias set");
+    fold_row(&us_tt, &us_why, param_value_count(js, "/api/cssuserselectfork", "r") == 2,
+             "the user-select fork did not end in exactly two worlds: a BAD world read another world's value, or a "
+             "world forked before the fork paragraph reached it");
     const Probe rows[] = {
         { "css-cursor-property", strstr(js, "CSSCURSOROK") != NULL, "/api/csscursor", SESS_EXPLORE },
         { "css-cursor-fork", fk_tt, "/api/cssuifork", SESS_EXPLORE, fk_why },
         { "css-outline-property", strstr(js, "CSSOUTLINEOK") != NULL, "/api/cssoutline", SESS_EXPLORE },
         { "css-outline-fork", ol_tt, "/api/cssoutlinefork", SESS_EXPLORE, ol_why },
         { "css-outline-initial", strstr(js, "CSSOUTLINEINITIALOK") != NULL, "/api/cssoutlineinitial", SESS_EXPLORE },
+        { "css-user-select-property", strstr(js, "CSSUSERSELECTOK") != NULL, "/api/cssuserselect", SESS_EXPLORE },
+        { "css-user-select-fork", us_tt, "/api/cssuserselectfork", SESS_EXPLORE, us_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

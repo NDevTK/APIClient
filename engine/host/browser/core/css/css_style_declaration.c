@@ -4208,6 +4208,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "clip", "auto" },
     /* css-ui-4 §5.1.1 "Styling the Cursor: the cursor property", `Initial: auto`; lexbor's registry has none. */
     { "cursor", "auto" },
+    /* css-ui-4 §6.1 "Controlling content selection", `Initial: auto`; lexbor's registry has none. */
+    { "user-select", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },

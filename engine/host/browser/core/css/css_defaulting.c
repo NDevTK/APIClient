@@ -90,6 +90,8 @@ static const char *const CSS_INHERITED[] = {
     /* CSS Color 4, CSS UI, css-color-adjust */
     "caret-color", "caret-shape", "color", "color-scheme", "cursor", "forced-color-adjust",
     "print-color-adjust", "pointer-events", "scrollbar-color", "visibility",
+    /* css-ui-4 §6.1 says `Inherited: no`; Chrome 155 inherits it (core/css/css_user_select.h). */
+    "user-select",
     /* SVG 2 §13.4 "Fill properties" and §13.5 "Stroke properties" */
     "fill", "fill-opacity", "fill-rule", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
     "stroke-miterlimit", "stroke-opacity", "stroke-width",

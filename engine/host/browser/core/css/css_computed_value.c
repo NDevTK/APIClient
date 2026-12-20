@@ -3909,6 +3909,14 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        canonical one. Whether the value is `none`, which is what the stacking context reads, is exact. */
     case CSS_PROPERTY_CLIP_PATH:
         return spec;
+    /* css-ui-4 §6.1: `Computed value: specified keyword`, over a value core/css/css_user_select.h admitted.
+       Named residual. Not covered: §6.1's constraint on a selection the person makes (none starts and ends no
+       selection in the element, all selects it whole, an editable element's auto is contain); this engine has no
+       act by which the person selects content, and the Selection API it does have is not constrained by it. Next
+       diff builds: the person's selection act (a drag, a double click) in core/input, bounded by this rule. Its
+       absence shows, once that act exists, as a person's selection ending inside a `user-select: none` element. */
+    case CSS_PROPERTY_USER_SELECT:
+        return spec;
     /* css-masking-1 Appendix A: `Computed value: as specified`, which Chrome 155 reads with each length
        absolute (`2em` as `32px` under a 16px font), over a value core/css/css_clip.h admitted. It is reported
        whatever the element's `position`, as Chrome reports it. */

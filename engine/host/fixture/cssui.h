@@ -1,15 +1,15 @@
 /* The CSS UI document: css-ui-4's properties, read through the grammar (CSS.supports and a rule's specified
-   serialization) and getComputedStyle on an element and, inherited, on its child.
-   The `cursor` paragraph (css-ui-4 §5.1.1 "Styling the Cursor: the cursor property") uses absolute and data urls
-   only, since a relative url's resolution is core/css/css_computed_value.c's named residual. The expected string
-   is Chrome for Testing 155.0.8059.84's for this page's own bytes, with fetch mocked.
-   The fork paragraph reads a computed `cursor`, then branches on a storage read the page never stored, so the
-   value is unknown and the branch forks two worlds; each sets its own inline `cursor` and reads the element's
-   and its child's computed value again. A world reports W or G where all three reads are Chrome's for its arm
-   (measured with the storage item set to `w` and unset), so a world reading the other world's value, or a
-   value read before the style change, reports BAD.
-   The outline fork (first, before any read forks on the device pixel ratio) is the cursor pin's, reading style and
-   colour only; the outline paragraphs read cssText, `outline` and the longhands, omitted ones `initial` (css-ui-4 §3).
+   serialization) and getComputedStyle on an element and, inherited, on its child. Expected strings are Chrome for
+   Testing 155.0.8059.84's for this page's own bytes, with fetch mocked. The `cursor` paragraph (css-ui-4 §5.1.1
+   "Styling the Cursor: the cursor property") uses absolute and data urls only, since a relative url's resolution
+   is core/css/css_computed_value.c's named residual.
+   The forks branch on a storage read the page never stored, so the value is unknown and each forks two worlds,
+   which set their own value and read it back on the element and its child. A world reports its arm's letter where
+   every read is Chrome's for that arm (storage item `w` and unset), and BAD where it reads the other world's value
+   or a stale one. The cursor fork comes first; the outline fork (style and colour only) and the user-select fork
+   (`user-select` in one world, its `-webkit-` alias in the other) reuse its pin, all before any read that forks on
+   the device pixel ratio. The outline paragraphs read cssText, `outline` and the longhands, omitted ones `initial`
+   (css-ui-4 §3); the user-select paragraph (§6.1) reads the property and its alias.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSUI_H
@@ -62,7 +62,13 @@ static const char HTML_CSSUI[] =
     "fe.style.outline = 'auto'; ofe.style.outlineOffset = '-2.5px'; } ofr += getComputedStyle(ofe).outlineStyle"
     " + '/' + getComputedStyle(ofe).outlineColor + '|' + getComputedStyle(ofc).outlineStyle; fetch('/api/cssout"
     "linefork?r=' + (ofr === 'none|dashed/rgb(0, 128, 0)|none' ? 'O' : ofr === 'none|auto/rgb(4, 5, 6)|none' ? "
-    "'A' : 'BAD'));</script><div id=olp style=\"color: rgb(1, 2, 3); font-size: 10px\"><span id=olc>x</span></d"
+    "'A' : 'BAD'));</script>"
+    "<div id=usf><span id=usfc>z</span></div><script>var uf = document.getElementById('usf'), ufc = document.ge"
+    "tElementById('usfc'), ufv = localStorage.getItem('cursor'); if (ufv === 'w') uf.style.userSelect = 'none';"
+    " else uf.style.webkitUserSelect = 'all'; var ufr = getComputedStyle(uf).userSelect + ',' + getComputedStyl"
+    "e(ufc).userSelect; fetch('/api/cssuserselectfork?r=' + (ufr === 'none,none' ? 'N' : ufr === 'all,all' ? 'A"
+    "' : 'BAD'));</script>"
+    "<div id=olp style=\"color: rgb(1, 2, 3); font-size: 10px\"><span id=olc>x</span></d"
     "iv><script>var olp = document.getElementById('olp'), olc = document.getElementById('olc'), ols = document."
     "createElement('style'), olo = []; document.head.appendChild(ols); function olrow() { var cs = getComputedS"
     "tyle(olp), cc = getComputedStyle(olc); return ['outline', 'outline-color', 'outline-style', 'outline-width"
@@ -153,6 +159,25 @@ static const char HTML_CSSUI[] =
     "ine: solid;,initial,solid,initial,solid 3px|outline: solid 1px;|outline: initial;,initial|outline-style: so"
     "lid; outline-width: 1px; outline-color: inherit;,' ? 'CSSOUTLINEINITIALOK' : 'CSSOUTLINEINITIALBAD:' + enco"
     "deURIComponent(ov)));</script>"
+    "<div id=usp><span id=usc>x</span></div><div id=use contenteditable>y</div><input id=usi><script>var uo = ["
+    "], up = document.getElementById('usp'), uc = document.getElementById('usc'); ['auto', 'text', 'none', 'con"
+    "tain', 'all', 'element', 'AUTO', 'inherit', 'text none'].forEach(function (v) { uo.push(v + ':' + CSS.supp"
+    "orts('user-select', v) + '/' + CSS.supports('-webkit-user-select', v)); up.style.userSelect = ''; up.style"
+    ".setProperty('user-select', v); uo.push(up.style.userSelect + ',' + up.style.webkitUserSelect + ',' + up.s"
+    "tyle.cssText + ',' + getComputedStyle(up).userSelect + ',' + getComputedStyle(uc).userSelect + ',' + getCo"
+    "mputedStyle(up).webkitUserSelect); }); up.style.cssText = '-webkit-user-select: none'; uo.push(up.style.cs"
+    "sText + ',' + up.style.userSelect + ',' + getComputedStyle(up).userSelect); uo.push(getComputedStyle(docum"
+    "ent.getElementById('use')).userSelect + ',' + getComputedStyle(document.getElementById('usi')).userSelect "
+    "+ ',' + getComputedStyle(document.body).userSelect); uo.push(('userSelect' in up.style) + ',' + ('webkitUs"
+    "erSelect' in up.style) + ',' + ('WebkitUserSelect' in up.style) + ',' + ('MozUserSelect' in up.style)); va"
+    "r uv = uo.join('|'); fetch('/api/cssuserselect?v=' + (uv === 'auto:true/true|auto,auto,user-select: auto;,"
+    "auto,auto,auto|text:true/true|text,text,user-select: text;,text,text,text|none:true/true|none,none,user-se"
+    "lect: none;,none,none,none|contain:false/false|,,,auto,auto,auto|all:true/true|all,all,user-select: all;,a"
+    "ll,all,all|element:false/false|,,,auto,auto,auto|AUTO:true/true|auto,auto,user-select: auto;,auto,auto,aut"
+    "o|inherit:true/true|inherit,inherit,user-select: inherit;,auto,auto,auto|text none:false/false|,,,auto,aut"
+    "o,auto|user-select: none;,none,none|auto,auto,auto|true,true,true,false' ? 'CSSUSERSELECTOK' : 'CSSUSERSEL"
+    "ECTBAD:' + encodeURIComponent(uv)));<"
+    "/script>"
     TF_CANVAS_INK
     "</body></html>";
 

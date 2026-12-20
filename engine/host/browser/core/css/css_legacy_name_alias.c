@@ -41,18 +41,31 @@ static const struct { const char *alias, *target; } LEGACY_NAME_ALIASES[] = {
     { "-webkit-transition-timing-function", "transition-timing-function" }, { "-webkit-transition", "transition" },
 };
 
+/* Chrome 155's legacy name aliases outside §3.4.1's table (core/css/css_user_select.h states the reading). */
+static const struct { const char *alias, *target; } CHROME_NAME_ALIASES[] = {
+    { "-webkit-user-select", "user-select" },
+};
+
+#define N_LEGACY (sizeof LEGACY_NAME_ALIASES / sizeof LEGACY_NAME_ALIASES[0])
+#define N_CHROME (sizeof CHROME_NAME_ALIASES / sizeof CHROME_NAME_ALIASES[0])
+
 const char *css_legacy_name_alias_at(size_t i, const char **target)
 {
-    if (i >= sizeof LEGACY_NAME_ALIASES / sizeof LEGACY_NAME_ALIASES[0]) return NULL;
-    *target = LEGACY_NAME_ALIASES[i].target;
-    return LEGACY_NAME_ALIASES[i].alias;
+    if (i < N_LEGACY) {
+        *target = LEGACY_NAME_ALIASES[i].target;
+        return LEGACY_NAME_ALIASES[i].alias;
+    }
+    if (i - N_LEGACY >= N_CHROME) return NULL;
+    *target = CHROME_NAME_ALIASES[i - N_LEGACY].target;
+    return CHROME_NAME_ALIASES[i - N_LEGACY].alias;
 }
 
 const char *css_legacy_name_alias_target(const char *name)
 {
+    const char *alias, *target;
     size_t i;
 
-    for (i = 0; i < sizeof LEGACY_NAME_ALIASES / sizeof LEGACY_NAME_ALIASES[0]; i++)
-        if (strcasecmp(LEGACY_NAME_ALIASES[i].alias, name) == 0) return LEGACY_NAME_ALIASES[i].target;
+    for (i = 0; (alias = css_legacy_name_alias_at(i, &target)) != NULL; i++)
+        if (strcasecmp(alias, name) == 0) return target;
     return NULL;
 }
