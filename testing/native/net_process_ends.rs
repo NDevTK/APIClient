@@ -168,7 +168,8 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
         url: format!("https://localhost:{port}/"),
         headers: vec![],
         body: None,
-        priority_weight: 220,
+        priority: apiclient_net::RequestPriority::Medium,
+        priority_incremental: true,
     };
     let id = net
         .issue("p", &request)
@@ -243,7 +244,8 @@ fn main() {
         url: "https://example.com/".into(),
         headers: vec![],
         body: None,
-        priority_weight: 220,
+        priority: apiclient_net::RequestPriority::Medium,
+        priority_incremental: true,
     };
     let mut closed = spawn(&pump, "close-sleep");
     let id = closed

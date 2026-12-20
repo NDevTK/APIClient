@@ -81,11 +81,18 @@ if (requests.length === 0) { console.log('  CONTROL FAILED: Chrome sent no reque
 const server = spawn(process.execPath, [CAPTURE, String(PORT), nativeLog, work], { stdio: 'inherit' });
 while (!existsSync(join(work, 'c.pem'))) await new Promise((r) => setTimeout(r, 100));
 await new Promise((r) => setTimeout(r, 500));
+// Each request's RequestPriority from its HEADERS weight (Spdy3PriorityToHttp2Weight's values) and its incremental
+// flag from its `priority` field, which the network process derives again, so that field is not replayed.
+const PRIORITY_OF_WEIGHT = { 256: 'HIGHEST', 220: 'MEDIUM', 183: 'LOW', 147: 'LOWEST', 110: 'IDLE', 74: 'THROTTLED' };
 const lines = [`endpoint\twire.test:${PORT}:127.0.0.1`];
 for (const r of requests) {
   const pseudo = Object.fromEntries(r.fields.filter(([n]) => n.startsWith(':')).map(([n, v]) => [n, v]));
-  lines.push(`request\t${pseudo[':method']}\thttps://${pseudo[':authority']}${pseudo[':path']}\t${r.priority.weight}`);
-  for (const [n, v] of r.fields) if (!n.startsWith(':')) lines.push(`header\t${n}\t${v}`);
+  const priority = PRIORITY_OF_WEIGHT[r.priority.weight];
+  if (!priority) { console.log(`  CONTROL FAILED: Chrome sent HEADERS weight ${r.priority.weight}, no RequestPriority's`); process.exit(2); }
+  const field = r.fields.find(([n]) => n === 'priority');
+  const incremental = field && field[1].split(',').some((m) => /^\s*i(=\?1)?\s*$/.test(m)) ? 1 : 0;
+  lines.push(`request\t${pseudo[':method']}\thttps://${pseudo[':authority']}${pseudo[':path']}\t${priority}\t${incremental}`);
+  for (const [n, v] of r.fields) if (!n.startsWith(':') && n !== 'priority') lines.push(`header\t${n}\t${v}`);
   lines.push('send');
 }
 const replay = await run(replayBin, [processBin, join(work, 'c.pem'), 'https://wire.test'], { input: lines.join('\n') + '\n',

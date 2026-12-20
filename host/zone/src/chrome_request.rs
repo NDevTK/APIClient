@@ -1,6 +1,6 @@
 //! The header list the followed Chromium puts on the wire for one request, in its order: the user agent's own
 //! fields (Fetch §4.1 Main fetch's `Accept` and `Accept-Language`, User-Agent Client Hints, `Upgrade-Insecure-
-//! Requests`, RFC 9218 `Priority`) around the fields the zone computed (Fetch Metadata, `Origin`, `Referer`,
+//! Requests`) around the fields the zone computed (Fetch Metadata, `Origin`, `Referer`,
 //! `Cookie`) and the page's own, each name spelled as Chromium's request holds it (HTTP/2 lowercases them).
 //! Measured from Chrome for Testing 155.0.8059.84 on Linux with every feature at its default
 //! (--disable-field-trial-config): values and orders over HTTP/2 (testing/fetch_metadata_site.mjs through
@@ -12,6 +12,8 @@
 //! beacon); a navigation with a body; a shared or service worker's list; `Origin` on a redirected request whose
 //! destination is not empty. Next diff: those rows measured and stated here. Their absence shows as Chrome's
 //! capture differing from the zone's composition on one of those requests.
+
+use apiclient_net_stack::base::request_priority::RequestPriority;
 
 use crate::followed_chromium;
 use crate::request_referrer::url_potentially_trustworthy;
@@ -35,16 +37,17 @@ fn accept(destination: &str) -> &'static str {
     }
 }
 
-/// RFC 9218 §4 the `Priority` field and the HTTP/2 stream weight (RFC 9113 §5.3.2) Chromium derives from one
-/// request priority: highest is u=0 and 256, medium u=1 and 220, low u=2 and 183. `i` is incremental delivery.
-fn priority(destination: &str) -> (&'static str, u16) {
+/// The net::RequestPriority and incremental flag Blink gives a request of `destination` at its default priority,
+/// from which the network process derives the RFC 9218 `priority` field and the HTTP/2 stream weight; the
+/// measured pairs are in the test below.
+fn priority(destination: &str) -> (RequestPriority, bool) {
     match destination {
-        "document" | "frame" | "iframe" => ("u=0, i", 256),
-        "style" => ("u=0", 256),
-        "script" | "font" => ("u=1", 220),
-        "image" => ("u=2, i", 183),
-        "worker" => ("u=4, i", 110),
-        _ => ("u=1, i", 220),
+        "document" | "frame" | "iframe" => (RequestPriority::Highest, true),
+        "style" => (RequestPriority::Highest, false),
+        "script" | "font" => (RequestPriority::Medium, false),
+        "image" => (RequestPriority::Low, true),
+        "worker" => (RequestPriority::Idle, true),
+        _ => (RequestPriority::Medium, true),
     }
 }
 
@@ -67,8 +70,7 @@ pub struct Composition<'a> {
     pub referer: Option<&'a str>,
     pub cookie: Option<&'a [u8]>,
     /// The HTTP cache's validators (`If-None-Match`, `If-Modified-Since`), which net::HttpCache::Transaction
-    /// appends to the request's fields after `Cookie`; `priority` follows them, since HTTP/2's header block
-    /// (net/spdy/spdy_http_utils.cc) appends it last.
+    /// appends to the request's fields after `Cookie`.
     pub validators: &'a [(Vec<u8>, Vec<u8>)],
     /// Fetch §2.2.5's cache mode, which only the person's reload sets.
     pub cache_mode: CacheMode,
@@ -86,7 +88,8 @@ pub enum CacheMode {
 
 pub struct Composed {
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
-    pub priority_weight: u16,
+    pub priority: RequestPriority,
+    pub priority_incremental: bool,
 }
 
 pub fn compose(c: &Composition<'_>) -> Composed {
@@ -109,7 +112,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     // User-Agent Client Hints are sent over a secure transport only.
     let hints = url_potentially_trustworthy(c.url);
     let accept = accept(c.destination);
-    let (urgency, weight) = priority(c.destination);
+    let (priority, priority_incremental) = priority(c.destination);
     let page = |put: &mut dyn FnMut(&str, &[u8])| {
         for (n, v) in c.page_headers {
             put(&String::from_utf8_lossy(n), v);
@@ -210,10 +213,10 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     for (n, v) in c.validators {
         put(&String::from_utf8_lossy(n), v);
     }
-    put("priority", urgency.as_bytes());
     Composed {
         headers: out,
-        priority_weight: weight,
+        priority,
+        priority_incremental,
     }
 }
 
@@ -233,7 +236,7 @@ pub struct PreflightComposition<'a> {
 /// The preflight's list in the order Chrome for Testing 155.0.8059.84 sent it over HTTP/2 (testing/
 /// fetch_metadata_site.mjs's cross-site `fetch()` PUT with `X-A`, lane host6's capture, 2026-11-28): `accept`,
 /// the two Access-Control-Request fields, `origin`, `user-agent`, Fetch Metadata, `referer`, `accept-encoding`,
-/// `accept-language` and the actual request's priority; no client hints and no cookie.
+/// `accept-language`, with the actual request's priority; no client hints and no cookie.
 pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
     let id = followed_chromium::this_os();
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -262,11 +265,11 @@ pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
     }
     put("Accept-Encoding", ACCEPT_ENCODING.as_bytes());
     put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
-    let (urgency, weight) = priority(c.destination);
-    put("priority", urgency.as_bytes());
+    let (priority, priority_incremental) = priority(c.destination);
     Composed {
         headers: out,
-        priority_weight: weight,
+        priority,
+        priority_incremental,
     }
 }
 
@@ -307,9 +310,12 @@ mod tests {
         assert_eq!(
             names(&nav).join(","),
             "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,User-Agent,Accept,\
-             Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,Accept-Language,priority"
+             Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,Accept-Language"
         );
-        assert_eq!(nav.priority_weight, 256);
+        assert_eq!(
+            (nav.priority, nav.priority_incremental),
+            (RequestPriority::Highest, true)
+        );
         let md = [
             ("Sec-Fetch-Dest", "script".to_owned()),
             ("Sec-Fetch-Mode", "no-cors".to_owned()),
@@ -332,9 +338,12 @@ mod tests {
         assert_eq!(
             names(&script).join(","),
             "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
-             Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority"
+             Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language"
         );
-        assert_eq!(script.priority_weight, 220);
+        assert_eq!(
+            (script.priority, script.priority_incremental),
+            (RequestPriority::Medium, false)
+        );
     }
 
     /// A reload of a document the cache holds with `Last-Modified`, as Chrome 155.0.8059.84 sent it over
@@ -370,7 +379,7 @@ mod tests {
             names(&reload).join(","),
             "Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,User-Agent,\
              Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,Accept-Language,\
-             If-Modified-Since,priority"
+             If-Modified-Since"
         );
         assert_eq!(reload.headers[0].1, b"max-age=0");
         // The reload bypassing the cache, which the HTTP cache sends with no validator.
@@ -392,7 +401,7 @@ mod tests {
             names(&hard).join(","),
             "Pragma,Cache-Control,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Upgrade-Insecure-Requests,\
              User-Agent,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,\
-             Accept-Language,priority"
+             Accept-Language"
         );
         assert_eq!(hard.headers[1].1, b"no-cache");
     }
@@ -439,7 +448,8 @@ mod tests {
             .join(",")
         };
         let o = Some("https://wire.test:48460");
-        let tail = "Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority";
+        let tail =
+            "Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language";
         assert_eq!(
             row("font", "cors", "cross-site", &[], None, o, false),
             format!(
@@ -466,7 +476,7 @@ mod tests {
         assert_eq!(
             row("", "cors", "cross-site", &[], None, Some("null"), true),
             "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
-             Sec-Fetch-Dest,Origin,Referer,Accept-Encoding,Accept-Language,priority"
+             Sec-Fetch-Dest,Origin,Referer,Accept-Encoding,Accept-Language"
         );
         assert_eq!(
             row(
@@ -479,8 +489,46 @@ mod tests {
                 false
             ),
             "Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,User-Agent,Accept-Encoding,\
-             Accept-Language,priority"
+             Accept-Language"
         );
+    }
+
+    /// Each destination's priority as the measured `priority` field and HEADERS weight, derived as the network
+    /// process derives them (spdy_http_utils' CreateSpdyHeadersFromHttpRequest, SpdySession::CreateHeaders).
+    #[test]
+    fn measured_priorities() {
+        use apiclient_net_stack::quic::quic_http_utils::convert_request_priority_to_quic_priority;
+        use apiclient_net_stack::quiche::http2::core::spdy_protocol::spdy3_priority_to_http2_weight;
+        use apiclient_net_stack::quiche::quic::core::quic_stream_priority::{
+            HttpStreamPriority, serialize_priority_field_value,
+        };
+        use apiclient_net_stack::spdy::spdy_http_utils::convert_request_priority_to_spdy_priority;
+        let wire = |destination: &str| {
+            let (p, incremental) = priority(destination);
+            (
+                serialize_priority_field_value(HttpStreamPriority {
+                    urgency: i32::from(convert_request_priority_to_quic_priority(p)),
+                    incremental,
+                }),
+                spdy3_priority_to_http2_weight(convert_request_priority_to_spdy_priority(p)),
+            )
+        };
+        for (destination, field, weight) in [
+            ("document", "u=0, i", 256),
+            ("iframe", "u=0, i", 256),
+            ("style", "u=0", 256),
+            ("script", "u=1", 220),
+            ("font", "u=1", 220),
+            ("image", "u=2, i", 183),
+            ("worker", "u=4, i", 110),
+            ("", "u=1, i", 220),
+        ] {
+            assert_eq!(
+                wire(destination),
+                (field.to_owned(), weight),
+                "{destination:?}"
+            );
+        }
     }
 
     /// The capture's preflight: a cross-site `fetch()` PUT with `X-A`.
@@ -502,8 +550,11 @@ mod tests {
         assert_eq!(
             names(&p).join(","),
             "Accept,Access-Control-Request-Method,Access-Control-Request-Headers,Origin,User-Agent,Sec-Fetch-Mode,\
-             Sec-Fetch-Site,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority"
+             Sec-Fetch-Site,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language"
         );
-        assert_eq!(p.priority_weight, 220);
+        assert_eq!(
+            (p.priority, p.priority_incremental),
+            (RequestPriority::Medium, true)
+        );
     }
 }

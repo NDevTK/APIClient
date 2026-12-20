@@ -1,4 +1,4 @@
-//! The network process protocol, version 8: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 9: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
@@ -18,10 +18,10 @@ use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
-use crate::{Header, Protocol, Reply, Request, SendError};
+use crate::{Header, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -47,7 +47,8 @@ pub struct RequestHead {
     pub method: String,
     pub url: String,
     pub headers: Vec<Header>,
-    pub priority_weight: u16,
+    pub priority: RequestPriority,
+    pub priority_incremental: bool,
 }
 
 impl RequestHead {
@@ -57,7 +58,8 @@ impl RequestHead {
             method: request.method.clone(),
             url: request.url.clone(),
             headers: request.headers.clone(),
-            priority_weight: request.priority_weight,
+            priority: request.priority,
+            priority_incremental: request.priority_incremental,
         }
     }
 
@@ -68,7 +70,8 @@ impl RequestHead {
             url: self.url,
             headers: self.headers,
             body,
-            priority_weight: self.priority_weight,
+            priority: self.priority,
+            priority_incremental: self.priority_incremental,
         }
     }
 }
@@ -475,7 +478,8 @@ impl ToProcess {
                     }
                     None => w.u8(NO_BODY),
                 }
-                w.u16(r.priority_weight);
+                w.u8(r.priority as u8);
+                w.u8(u8::from(r.priority_incremental));
                 w.frame()
             }
             ToProcess::UploadChunk { id, bytes, last } => upload_chunk(*id, bytes, *last),
@@ -517,7 +521,15 @@ impl ToProcess {
                     SIZED_BODY => Some(r.u64()?),
                     b => return Err(Malformed(format!("a body kind of {b}"))),
                 };
-                let priority_weight = r.u16()?;
+                let priority = match RequestPriority::ALL.get(usize::from(r.u8()?)) {
+                    Some(&p) => p,
+                    None => return Err(Malformed("a request priority past HIGHEST".to_owned())),
+                };
+                let priority_incremental = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    b => return Err(Malformed(format!("an incremental flag of {b}"))),
+                };
                 ToProcess::Send {
                     id,
                     partition,
@@ -525,7 +537,8 @@ impl ToProcess {
                         method,
                         url,
                         headers,
-                        priority_weight,
+                        priority,
+                        priority_incremental,
                     },
                     body_length,
                     proxy,
@@ -730,7 +743,8 @@ mod tests {
                     method: "POST".into(),
                     url: "https://example.com/a".into(),
                     headers: vec![h("content-type", "text/plain"), h("x-empty", "")],
-                    priority_weight: 220,
+                    priority: RequestPriority::Medium,
+                    priority_incremental: true,
                 },
                 body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
@@ -743,7 +757,8 @@ mod tests {
                     method: "GET".into(),
                     url: "https://example.com/".into(),
                     headers: vec![],
-                    priority_weight: 256,
+                    priority: RequestPriority::Highest,
+                    priority_incremental: false,
                 },
                 body_length: None,
                 proxy: None,
@@ -826,6 +841,42 @@ mod tests {
         assert!(
             ToProcess::decode(payload(&m.encode())).is_err(),
             "a process message decoded as a zone message"
+        );
+    }
+
+    /// A Send's last two bytes are its priority and incremental flag: a priority past HIGHEST and a flag other
+    /// than 0 or 1 are refused, and HIGHEST with 1 is the control.
+    #[test]
+    fn priority_refusals() {
+        let m = ToProcess::Send {
+            id: 1,
+            partition: "https://a.test".into(),
+            request: RequestHead {
+                method: "GET".into(),
+                url: "https://a.test/".into(),
+                headers: vec![],
+                priority: RequestPriority::Highest,
+                priority_incremental: true,
+            },
+            body_length: None,
+            proxy: None,
+            peer: "a.test:443".into(),
+        };
+        let p = payload(&m.encode()).to_vec();
+        let n = p.len();
+        assert_eq!(&p[n - 2..], [5, 1]);
+        assert_eq!(ToProcess::decode(&p), Ok(m));
+        let mut past = p.clone();
+        past[n - 2] = 6;
+        assert_eq!(
+            ToProcess::decode(&past),
+            Err(Malformed("a request priority past HIGHEST".to_owned()))
+        );
+        let mut flag = p;
+        flag[n - 1] = 2;
+        assert_eq!(
+            ToProcess::decode(&flag),
+            Err(Malformed("an incremental flag of 2".to_owned()))
         );
     }
 

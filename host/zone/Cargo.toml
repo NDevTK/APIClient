@@ -8,6 +8,8 @@ publish.workspace = true
 build = "../build_revision.rs"
 
 [dependencies]
+# net::RequestPriority, which a composed request carries to the network process.
+apiclient-net-stack.workspace = true
 apiclient-view.workspace = true
 url.workspace = true
 base64.workspace = true

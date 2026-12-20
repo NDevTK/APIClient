@@ -4,19 +4,20 @@
 //!
 //! ```text
 //! endpoint <host:port:address>
-//! request <method> <url> <weight>
+//! request <method> <url> <priority> <incremental>
 //! header <name> <value>
 //! body <the body's bytes in hex>
 //! send
 //! ```
 //!
-//! Each send answers `reply <status> <protocol> <body bytes>`, or `error <message>`.
+//! `<priority>` is a RequestPriority's name (RequestPriorityToString), `<incremental>` 0 or 1. Each send answers
+//! `reply <status> <protocol> <body bytes>`, or `error <message>`.
 
 use std::ffi::OsStr;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use apiclient_net::{Header, NetProcess, Request};
+use apiclient_net::{Header, NetProcess, Request, RequestPriority, request_priority_to_string};
 use apiclient_sandbox::Exit;
 use apiclient_sandbox::pump::Pump;
 
@@ -62,13 +63,25 @@ fn main() {
             "endpoint" => net.endpoint_for_test(partition, rest),
             "request" => {
                 let v: Vec<&str> = rest.split('\t').collect();
-                assert!(v.len() == 3, "a request is <method> <url> <weight>");
+                assert!(
+                    v.len() == 4,
+                    "a request is <method> <url> <priority> <incremental>"
+                );
+                let priority = *RequestPriority::ALL
+                    .iter()
+                    .find(|&&p| request_priority_to_string(p) == v[2])
+                    .unwrap_or_else(|| panic!("{:?} is no RequestPriority", v[2]));
                 request = Some(Request {
                     method: v[0].to_owned(),
                     url: v[1].to_owned(),
                     headers: Vec::new(),
                     body: None,
-                    priority_weight: v[2].parse().expect("a weight is a number"),
+                    priority,
+                    priority_incremental: match v[3] {
+                        "0" => false,
+                        "1" => true,
+                        f => panic!("an incremental flag of {f:?}"),
+                    },
                 });
             }
             "header" => {

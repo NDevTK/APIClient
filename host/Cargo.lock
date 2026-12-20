@@ -144,6 +144,7 @@ name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-net-stack",
  "apiclient-sandbox",
 ]
 
@@ -207,6 +208,7 @@ dependencies = [
 name = "apiclient-zone"
 version = "0.0.0"
 dependencies = [
+ "apiclient-net-stack",
  "apiclient-view",
  "base64 0.22.1",
  "mime_sniff",

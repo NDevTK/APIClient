@@ -12,6 +12,8 @@ path = "src/lib.rs"
 
 [dependencies]
 apiclient-check.workspace = true
+# The state types that cross the protocol: net::RequestPriority.
+apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
 
 # testing/wire_native.mjs's driver: replays Chrome's captured requests through the network process.

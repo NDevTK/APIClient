@@ -10,7 +10,7 @@
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
 //! the privacy mode in the group, and the pool-wide limits (256 sockets, 128 per proxy chain). Next diff: the
-//! Send's privacy mode and RequestPriority with the TLS switch, which moves `priority` into the process. Absence
+//! pending requests ordered by the RequestPriority the Send now carries, and the Send's privacy mode. Absence
 //! shows as an uncredentialed request reusing a credentialed request's connection, or a high-priority request
 //! waiting behind earlier low-priority ones of its group, where Chrome's would not.
 

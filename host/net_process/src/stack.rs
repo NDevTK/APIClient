@@ -1,7 +1,8 @@
 //! The network process's TLS sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to
 //! the followed Chrome's wire by `chrome_wire`), every one in flight at once on one curl multi handle, each
 //! answered as its transfer ends; cleartext sends run on the process's own stack (url_request_http_job.rs). The
-//! zone computes every header for the one request, Origin, Referer and Cookie included; this keeps no cookies.
+//! zone computes every header for the one request, Origin, Referer and Cookie included, but the `priority` an
+//! HTTP/2 stream derives from the request's priority; this keeps no cookies.
 //! The body returns with its content codings decoded, as the followed Chromium's network service decodes them
 //! (Fetch §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header
 //! list as the server sent it. A TLS send is HTTP/2, its `Cookie` one field per cookie-pair.
@@ -15,6 +16,14 @@ use std::ffi::{CStr, CString, c_char, c_int, c_long, c_short, c_void};
 use std::ptr::{self, NonNull};
 
 use apiclient_net::{Header, Protocol, Reply, Request, SendError};
+use apiclient_net_stack::quic::quic_http_utils::convert_request_priority_to_quic_priority;
+use apiclient_net_stack::quiche::http2::core::spdy_protocol::spdy3_priority_to_http2_weight;
+use apiclient_net_stack::quiche::quic::core::quic_stream_priority::{
+    HttpStreamPriority, serialize_priority_field_value,
+};
+use apiclient_net_stack::spdy::spdy_http_utils::{
+    HTTP2_PRIORITY_HEADER, convert_request_priority_to_spdy_priority,
+};
 
 use crate::broker::Broker;
 use crate::request_check::refusal;
@@ -101,6 +110,29 @@ fn cookie_crumbs(v: &[u8]) -> impl Iterator<Item = &[u8]> {
     v.split(|&b| b == b';')
         .map(|c| c.trim_ascii())
         .filter(|c| !c.is_empty())
+}
+
+/// What an HTTP/2 stream derives from `r`'s priority: the RFC 9218 `priority` field spdy_http_utils'
+/// CreateSpdyHeadersFromHttpRequest appends after the request's own fields, unless the request set one or the
+/// priority states only RFC 9218's defaults, and the HEADERS weight SpdySession::CreateHeaders sends
+/// (Spdy3PriorityToHttp2Weight of ConvertRequestPriorityToSpdyPriority).
+fn http2_priority(r: &Request) -> (Option<Header>, u16) {
+    let value = serialize_priority_field_value(HttpStreamPriority {
+        urgency: i32::from(convert_request_priority_to_quic_priority(r.priority)),
+        incremental: r.priority_incremental,
+    });
+    let set = r
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case(HTTP2_PRIORITY_HEADER));
+    let field = (!set && !value.is_empty()).then(|| Header {
+        name: HTTP2_PRIORITY_HEADER.to_vec(),
+        value: value.into_bytes(),
+    });
+    let weight =
+        spdy3_priority_to_http2_weight(convert_request_priority_to_spdy_priority(r.priority));
+    let weight = u16::try_from(weight).expect("an HTTP/2 weight is 1 to 256");
+    (field, weight)
 }
 
 /// HTTP whitespace (Fetch §2.2 HTTP), tab or space, trimmed from around a field line value (RFC 9112 §5.1
@@ -544,11 +576,6 @@ impl Transfer {
         send: &Send,
     ) -> Result<Transfer, SendError> {
         let r = &send.request;
-        assert!(
-            (1..=256).contains(&r.priority_weight),
-            "an HTTP/2 weight is 1 to 256 (RFC 9113 §6.2 HEADERS), and the zone computed {}",
-            r.priority_weight
-        );
         if let Some(why) = refusal(r) {
             return Err(SendError::Refused(why));
         }
@@ -579,6 +606,8 @@ impl Transfer {
                 fields.push(h.clone());
             }
         }
+        let (priority, weight) = http2_priority(r);
+        fields.extend(priority);
         for h in &fields {
             // `name;` is curl's spelling of a header with an empty value; `name:` would remove it.
             let mut line = h.name.clone();
@@ -652,7 +681,7 @@ impl Transfer {
             order.as_ptr()
         };
         easy.set_ptr(curl::CURLOPT_HTTPHEADER_ORDER, order_ptr.cast());
-        easy.set_long(curl::CURLOPT_STREAM_WEIGHT, c_long::from(r.priority_weight));
+        easy.set_long(curl::CURLOPT_STREAM_WEIGHT, c_long::from(weight));
         easy.set_callback(curl::CURLOPT_WRITEFUNCTION, on_body);
         easy.set_ptr(curl::CURLOPT_WRITEDATA, collect.cast());
         easy.set_callback(curl::CURLOPT_HEADERFUNCTION, on_header);
@@ -952,6 +981,47 @@ impl Drop for Stack {
 
 #[cfg(test)]
 mod tests {
+    use apiclient_net::{Header, Request, RequestPriority};
+
+    fn request(priority: RequestPriority, incremental: bool, headers: &[(&str, &str)]) -> Request {
+        Request {
+            method: "GET".to_owned(),
+            url: "https://a.test/".to_owned(),
+            headers: headers
+                .iter()
+                .map(|(n, v)| Header {
+                    name: n.as_bytes().to_vec(),
+                    value: v.as_bytes().to_vec(),
+                })
+                .collect(),
+            body: None,
+            priority,
+            priority_incremental: incremental,
+        }
+    }
+
+    /// The field and weight of each priority, as spdy_http_utils_unittest's and spdy_protocol_test's values
+    /// give them; LOWEST without incremental states only defaults, so no field goes, and a request's own
+    /// `priority` stands in place of the derived one.
+    #[test]
+    fn http2_priority_field_and_weight() {
+        use RequestPriority::*;
+        let field = |p, i| {
+            let (f, w) = super::http2_priority(&request(p, i, &[]));
+            (f.map(|h| String::from_utf8(h.value).expect("ASCII")), w)
+        };
+        assert_eq!(field(Highest, true), (Some("u=0, i".to_owned()), 256));
+        assert_eq!(field(Highest, false), (Some("u=0".to_owned()), 256));
+        assert_eq!(field(Medium, false), (Some("u=1".to_owned()), 220));
+        assert_eq!(field(Low, true), (Some("u=2, i".to_owned()), 183));
+        assert_eq!(field(Lowest, false), (None, 147));
+        assert_eq!(field(Lowest, true), (Some("i".to_owned()), 147));
+        assert_eq!(field(Idle, true), (Some("u=4, i".to_owned()), 110));
+        assert_eq!(field(Throttled, false), (Some("u=5".to_owned()), 74));
+        let own = super::http2_priority(&request(Highest, true, &[("Priority", "u=7")]));
+        assert_eq!(own, (None, 256));
+    }
+
     #[test]
     fn cookie_crumbs_split_at_semicolons() {
         let c: Vec<&[u8]> = super::cookie_crumbs(b"a=1; b=2;c=3; ").collect();

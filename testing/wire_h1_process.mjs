@@ -2,8 +2,8 @@
 // reads each request's raw head and body: Chrome loads its page, which fetches a GET, a bodyless DELETE, a
 // bodyless POST, a POST with a body and a cross-origin PUT with a page field (preflighted), then `/end`; then
 // testing/native/net_send_replay.rs sends the same requests through the sandboxed network process, each with
-// Chrome's header list less the fields the process frames itself (Host, Connection, Content-Length), plus the
-// `priority` field the zone composes for HTTP/2, which an HTTP/1.1 send drops, and Chrome's body. Each request's
+// Chrome's header list less the fields the process frames itself (Host, Connection, Content-Length), at a
+// priority whose HTTP/2 `priority` field an HTTP/1.1 send never carries, and Chrome's body. Each request's
 // line, head and body are compared. Chrome's headless `User-Agent` token is replayed as Chrome sent it.
 //
 //   node testing/wire_h1_process.mjs --chrome <binary> --process <apiclient-net-process>
@@ -91,7 +91,7 @@ if (!chrome.some((r) => r.head.startsWith('GET /end '))) {
   process.exit(1);
 }
 
-// The replay: each of Chrome's requests, its fields less the framing ones, plus the zone's `priority`.
+// The replay: each of Chrome's requests, its fields less the framing ones, at a fetch()'s priority.
 const framing = new Set(['host', 'connection', 'content-length']);
 let script = `endpoint\t127.0.0.1:${port}:127.0.0.1\nendpoint\tlocalhost:${port}:127.0.0.1\n`;
 for (const { head, body } of chrome) {
@@ -99,13 +99,12 @@ for (const { head, body } of chrome) {
   const [method, target] = lines[0].split(' ');
   const hostLine = lines.find((l) => /^host:/i.test(l));
   const authority = hostLine.slice(hostLine.indexOf(':') + 1).trim();
-  script += `request\t${method}\thttp://${authority}${target}\t220\n`;
+  script += `request\t${method}\thttp://${authority}${target}\tMEDIUM\t1\n`;
   for (const l of lines.slice(1)) {
     const i = l.indexOf(':');
     const name = l.slice(0, i);
     if (!framing.has(name.toLowerCase())) script += `header\t${name}\t${l.slice(i + 1).trim()}\n`;
   }
-  script += 'header\tpriority\tu=1, i\n';
   if (body) script += `body\t${Buffer.from(body, 'latin1').toString('hex')}\n`;
   script += 'send\n';
 }

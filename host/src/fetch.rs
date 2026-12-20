@@ -23,7 +23,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use apiclient_check::dfail;
-use apiclient_net::{Header, NetProcess, Protocol, Reply, Request, SendError};
+use apiclient_net::{
+    Header, NetProcess, Protocol, Reply, Request, SendError, request_priority_to_string,
+};
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
 };
@@ -1398,7 +1400,8 @@ impl ZoneFetch {
         eprintln!(
             "[host] @SEND {}",
             serde_json::json!({"method": sent.method, "url": sent.url, "hop": x.hop,
-                               "weight": sent.priority_weight, "headers": listed})
+                               "priority": request_priority_to_string(sent.priority),
+                               "incremental": sent.priority_incremental, "headers": listed})
         );
         self.relied(id, x.grant.as_ref());
         match net.issue(&x.partition, &sent) {
@@ -1506,7 +1509,8 @@ impl ZoneFetch {
                         .map(|(name, value)| Header { name, value })
                         .collect(),
                     body: f.body.clone(),
-                    priority_weight: composed.priority_weight,
+                    priority: composed.priority,
+                    priority_incremental: composed.priority_incremental,
                 },
                 credentialed: h.include_credentials,
             },
@@ -1688,7 +1692,8 @@ impl ZoneFetch {
                                 .map(|(name, value)| Header { name, value })
                                 .collect(),
                             body: None,
-                            priority_weight: composed.priority_weight,
+                            priority: composed.priority,
+                            priority_incremental: composed.priority_incremental,
                         },
                         // Fetch §4.8 CORS-preflight fetch's request has credentials mode "same-origin" and
                         // response tainting "cors", so it includes none.
@@ -2248,7 +2253,8 @@ mod tests {
                 })
                 .collect(),
             body: None,
-            priority_weight: 220,
+            priority: apiclient_net::RequestPriority::Medium,
+            priority_incremental: true,
         }
     }
 

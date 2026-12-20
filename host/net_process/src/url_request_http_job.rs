@@ -1,12 +1,8 @@
 //! One cleartext send through the process's own stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84)
 //! below the zone: an HttpNetworkTransaction over the pool's streams, its body read to the end through
 //! SetUpSourceStream's decoders (net/filter), and the reply the zone takes back. The zone computed every field;
-//! the transaction adds only BuildRequestHeaders' framing.
-//!
-//! Named residual. Not covered: the zone composes `priority` for HTTP/2 sends, and an HTTP/1.1 send drops it, as
-//! Chrome sends none over HTTP/1.1. Next diff: the TLS switch, where the Send carries the RequestPriority and the
-//! process composes `priority` and the weight. Absence shows as nothing on the wire, and as a zone field no
-//! HTTP/1.1 send reads.
+//! the transaction adds only BuildRequestHeaders' framing. The request's priority puts nothing on an HTTP/1.1
+//! wire.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +12,6 @@ use apiclient_net_stack::base::completion_once_callback::CompletionOnceCallback;
 use apiclient_net_stack::base::elements_upload_data_stream::ElementsUploadDataStream;
 use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::request_priority::DEFAULT_PRIORITY;
 use apiclient_net_stack::base::upload_bytes_element_reader::UploadBytesElementReader;
 use apiclient_net_stack::filter::filter_source_stream::{
     create_decoding_source_stream, get_content_encoding_types,
@@ -84,15 +79,11 @@ pub struct UrlRequestHttpJob {
     buf: IoBuffer,
 }
 
-/// The request the transaction sends: the zone's fields less `priority`, and the body as an in-memory element,
-/// as the network service reads a body of bytes (url_loader_util.cc's CreateUploadDataStream).
+/// The request the transaction sends: the zone's fields, and the body as an in-memory element, as the network
+/// service reads a body of bytes (url_loader_util.cc's CreateUploadDataStream).
 fn request_info(request: &Request) -> HttpRequestInfo {
     let mut extra_headers = HttpRequestHeaders::new();
-    for h in request
-        .headers
-        .iter()
-        .filter(|h| !h.name.eq_ignore_ascii_case(b"priority"))
-    {
+    for h in &request.headers {
         extra_headers.set_header(&h.name, &h.value);
     }
     let upload_data_stream = request.body.as_ref().map(|body| {
@@ -108,7 +99,7 @@ fn request_info(request: &Request) -> HttpRequestInfo {
         method: request.method.as_bytes().to_vec(),
         extra_headers,
         upload_data_stream,
-        ..HttpRequestInfo::default()
+        priority_incremental: request.priority_incremental,
     }
 }
 
@@ -142,7 +133,7 @@ impl UrlRequestHttpJob {
             send: id,
             group,
         });
-        let transaction = HttpNetworkTransaction::new(DEFAULT_PRIORITY, factory);
+        let transaction = HttpNetworkTransaction::new(request.priority, factory);
         let state = Rc::new(RefCell::new(JobState {
             body: Vec::new(),
             done: None,

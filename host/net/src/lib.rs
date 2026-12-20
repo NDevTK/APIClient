@@ -1,7 +1,7 @@
 //! The zone's side of the send. The network stack (libcurl-impersonate over BoringSSL, nghttp2 and c-ares) is C
 //! that parses every server's bytes, so it runs in its own sandboxed process (host/net_process), which only the
 //! zone drives, as Chromium's network service does. The zone hands it one fully computed request, every header
-//! included, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
+//! included but those the process's HttpNetworkTransaction and HTTP/2 stream derive, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
 //! (host/src/fetch.rs) is its caller.
 
 mod broker;
@@ -18,6 +18,10 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use protocol::{FromProcess, ToProcess};
 
+pub use apiclient_net_stack::base::request_priority::{
+    RequestPriority, request_priority_to_string,
+};
+
 /// One header field, its name as the wire spells it and its value, both byte sequences (Fetch §2.2.2 Headers).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Header {
@@ -26,15 +30,16 @@ pub struct Header {
 }
 
 /// One request, fully computed by the zone. `headers` is in wire order; `body` is None for a request with no
-/// body. `priority_weight` is the HTTP/2 stream weight (RFC 9113 §6.2 HEADERS) the followed Chrome derives from
-/// the request's priority, 1 to 256.
+/// body. `priority` and `priority_incremental` are HttpRequestInfo's: the network process derives the HTTP/2
+/// stream weight and the RFC 9218 `priority` field from them, and orders its work by them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Request {
     pub method: String,
     pub url: String,
     pub headers: Vec<Header>,
     pub body: Option<Vec<u8>>,
-    pub priority_weight: u16,
+    pub priority: RequestPriority,
+    pub priority_incremental: bool,
 }
 
 /// The protocol a reply arrived over.
