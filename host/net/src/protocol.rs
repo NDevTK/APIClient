@@ -1,4 +1,4 @@
-//! The network process protocol, version 10: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 11: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
@@ -21,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -96,10 +96,25 @@ pub enum ToProcess {
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
     /// The answer to the Connect for send `id`: the bytes of the connected socket's hand-off, whose socket
-    /// arrives beside them, or why the zone made no connection.
+    /// arrives beside them, with what its TLS carries, or why the zone made no connection.
     Connected {
         id: u64,
-        socket: Result<Vec<u8>, String>,
+        socket: Result<(Vec<u8>, Tls), String>,
+    },
+}
+
+/// What a handed connection carries for its TLS (docs/net-stack-design.md §3). While a TLS connection lives the
+/// process states each session it makes (Sessions), and then its end once (Released), after which the zone drops
+/// what it kept for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tls {
+    /// A cleartext send's connection: the zone keeps nothing for it.
+    Cleartext,
+    /// A TLS send's connection, numbered `connection`, offered `session` (SSL_SESSION_to_bytes) when the zone's
+    /// cache holds one for its key. The zone keeps the connection's key until it is Released.
+    Offer {
+        connection: u64,
+        session: Option<Vec<u8>>,
     },
 }
 
@@ -124,6 +139,15 @@ pub enum FromProcess {
     Written {
         id: u64,
     },
+    /// Sessions (SSL_SESSION_to_bytes) the TLS connection numbered `connection` made since it last stated any.
+    Sessions {
+        connection: u64,
+        sessions: Vec<Vec<u8>>,
+    },
+    /// The TLS connection numbered `connection` is gone: it states no more sessions.
+    Released {
+        connection: u64,
+    },
 }
 
 const SEND: u8 = 1;
@@ -137,6 +161,12 @@ const REPLY: u8 = 0x81;
 const ERROR: u8 = 0x82;
 const CONNECT: u8 = 0x83;
 const WRITTEN: u8 = 0x84;
+const SESSIONS: u8 = 0x85;
+const RELEASED: u8 = 0x86;
+
+/// A Connected's TLS kinds.
+const CLEARTEXT: u8 = 0;
+const OFFER: u8 = 1;
 
 struct Writer(Vec<u8>);
 
@@ -491,9 +521,26 @@ impl ToProcess {
                 let mut w = Writer::new(CONNECTED);
                 w.u64(*id);
                 match socket {
-                    Ok(b) => {
+                    Ok((b, tls)) => {
                         w.u8(1);
                         w.bytes(b);
+                        match tls {
+                            Tls::Cleartext => w.u8(CLEARTEXT),
+                            Tls::Offer {
+                                connection,
+                                session,
+                            } => {
+                                w.u8(OFFER);
+                                w.u64(*connection);
+                                match session {
+                                    Some(s) => {
+                                        w.u8(1);
+                                        w.bytes(s);
+                                    }
+                                    None => w.u8(0),
+                                }
+                            }
+                        }
                     }
                     Err(why) => {
                         w.u8(0);
@@ -570,7 +617,22 @@ impl ToProcess {
             CONNECTED => ToProcess::Connected {
                 id: r.u64()?,
                 socket: match r.u8()? {
-                    1 => Ok(r.bytes()?),
+                    1 => {
+                        let handoff = r.bytes()?;
+                        let tls = match r.u8()? {
+                            CLEARTEXT => Tls::Cleartext,
+                            OFFER => Tls::Offer {
+                                connection: r.u64()?,
+                                session: match r.u8()? {
+                                    0 => None,
+                                    1 => Some(r.bytes()?),
+                                    b => return Err(Malformed(format!("a session flag of {b}"))),
+                                },
+                            },
+                            b => return Err(Malformed(format!("a TLS kind of {b}"))),
+                        };
+                        Ok((handoff, tls))
+                    }
                     0 => Err(r.string()?),
                     b => return Err(Malformed(format!("a connection flag of {b}"))),
                 },
@@ -583,15 +645,6 @@ impl ToProcess {
 }
 
 impl FromProcess {
-    pub fn id(&self) -> u64 {
-        match self {
-            FromProcess::Reply { id, .. }
-            | FromProcess::Error { id, .. }
-            | FromProcess::Connect { id }
-            | FromProcess::Written { id } => *id,
-        }
-    }
-
     pub fn encode(&self) -> Vec<u8> {
         match self {
             FromProcess::Reply { id, reply } => {
@@ -628,6 +681,23 @@ impl FromProcess {
             FromProcess::Written { id } => {
                 let mut w = Writer::new(WRITTEN);
                 w.u64(*id);
+                w.frame()
+            }
+            FromProcess::Sessions {
+                connection,
+                sessions,
+            } => {
+                let mut w = Writer::new(SESSIONS);
+                w.u64(*connection);
+                w.u64(sessions.len() as u64);
+                for session in sessions {
+                    w.bytes(session);
+                }
+                w.frame()
+            }
+            FromProcess::Released { connection } => {
+                let mut w = Writer::new(RELEASED);
+                w.u64(*connection);
                 w.frame()
             }
         }
@@ -676,6 +746,21 @@ impl FromProcess {
             }
             CONNECT => FromProcess::Connect { id: r.u64()? },
             WRITTEN => FromProcess::Written { id: r.u64()? },
+            SESSIONS => {
+                let connection = r.u64()?;
+                let n = r.u64()?;
+                let mut sessions = Vec::new();
+                for _ in 0..n {
+                    sessions.push(r.bytes()?);
+                }
+                FromProcess::Sessions {
+                    connection,
+                    sessions,
+                }
+            }
+            RELEASED => FromProcess::Released {
+                connection: r.u64()?,
+            },
             k => return Err(Malformed(format!("process message kind {k:#x}"))),
         };
         r.end()?;
@@ -787,7 +872,27 @@ mod tests {
             },
             ToProcess::Connected {
                 id: 7,
-                socket: Ok(vec![]),
+                socket: Ok((vec![], Tls::Cleartext)),
+            },
+            ToProcess::Connected {
+                id: 9,
+                socket: Ok((
+                    vec![1],
+                    Tls::Offer {
+                        connection: 3,
+                        session: None,
+                    },
+                )),
+            },
+            ToProcess::Connected {
+                id: 10,
+                socket: Ok((
+                    vec![2],
+                    Tls::Offer {
+                        connection: 4,
+                        session: Some(b"\x30\x00".to_vec()),
+                    },
+                )),
             },
             ToProcess::Connected {
                 id: 8,
@@ -814,6 +919,15 @@ mod tests {
             },
             FromProcess::Connect { id: 8 },
             FromProcess::Written { id: 8 },
+            FromProcess::Sessions {
+                connection: 4,
+                sessions: vec![vec![0x30], vec![]],
+            },
+            FromProcess::Sessions {
+                connection: 5,
+                sessions: vec![],
+            },
+            FromProcess::Released { connection: 4 },
         ];
         for m in from {
             assert_eq!(FromProcess::decode(payload(&m.encode())), Ok(m));
@@ -853,6 +967,54 @@ mod tests {
             ToProcess::decode(payload(&m.encode())).is_err(),
             "a process message decoded as a zone message"
         );
+    }
+
+    /// A Sessions message cut anywhere is refused, as is one whose count promises more sessions than follow;
+    /// a Connected's TLS kind and session flag past their values are refused, and the well-formed ones are the
+    /// control.
+    #[test]
+    fn tls_refusals() {
+        let m = FromProcess::Sessions {
+            connection: 2,
+            sessions: vec![vec![0x30, 0], vec![1]],
+        };
+        let p = payload(&m.encode()).to_vec();
+        assert_eq!(FromProcess::decode(&p), Ok(m));
+        for n in 0..p.len() {
+            assert!(
+                FromProcess::decode(&p[..n]).is_err(),
+                "a payload cut to {n} bytes decoded"
+            );
+        }
+        let mut more = p.clone();
+        more[15] += 1;
+        assert!(
+            FromProcess::decode(&more).is_err(),
+            "a count past the sessions that follow"
+        );
+        let offer = ToProcess::Connected {
+            id: 1,
+            socket: Ok((
+                vec![],
+                Tls::Offer {
+                    connection: 2,
+                    session: Some(vec![]),
+                },
+            )),
+        };
+        let p = payload(&offer.encode()).to_vec();
+        assert_eq!(ToProcess::decode(&p), Ok(offer));
+        // The id, the flag 1 and an empty hand-off: the TLS kind is at 7 + 8 + 1 + 8, the session flag 9 later.
+        let (kind, flag) = (7 + 8 + 1 + 8, 7 + 8 + 1 + 8 + 9);
+        assert_eq!((p[kind], p[flag]), (OFFER, 1));
+        for (at, value) in [(kind, 2), (flag, 2)] {
+            let mut bad = p.clone();
+            bad[at] = value;
+            assert!(
+                ToProcess::decode(&bad).is_err(),
+                "byte {at} set to {value} decoded"
+            );
+        }
     }
 
     /// A Send's privacy mode follows its partition, and its last two bytes are its priority and incremental

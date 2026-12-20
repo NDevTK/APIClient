@@ -60,17 +60,17 @@ pub(crate) fn test_vector(file: &str, name: &str) -> Vec<u8> {
 /// A ClientHello handshake message read back field by field, for tests of what the client sent: RFC 8446
 /// §4 Handshake Protocol's header, §4.1.2 Client Hello's fields and §4.2 Extensions' list. Panics unless the
 /// message parses whole.
-#[cfg(test)]
-pub(crate) struct ParsedClientHello {
+#[cfg(any(test, feature = "test-util"))]
+pub struct ParsedClientHello {
     pub session_id: Vec<u8>,
     pub cipher_suites: Vec<u16>,
     /// (extension_type, extension_data) pairs in the order sent.
     pub extensions: Vec<(u16, Vec<u8>)>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 impl ParsedClientHello {
-    pub(crate) fn new(message: &[u8]) -> Self {
+    pub fn new(message: &[u8]) -> Self {
         let mut m = bytestring::Cbs::new(message);
         assert_eq!(m.get_u8(), Some(1), "msg_type is client_hello");
         let mut body = m.get_u24_length_prefixed().expect("the length");
@@ -103,7 +103,7 @@ impl ParsedClientHello {
 
     /// The data of the extension of type `t`, or None when the hello does not carry one. An extension
     /// block holds at most one of each type.
-    pub(crate) fn extension(&self, t: u16) -> Option<&[u8]> {
+    pub fn extension(&self, t: u16) -> Option<&[u8]> {
         let mut found = self.extensions.iter().filter(|(e, _)| *e == t);
         let first = found.next();
         assert!(found.next().is_none(), "extension {t:#06x} is sent once");

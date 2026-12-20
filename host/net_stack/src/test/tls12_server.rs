@@ -337,13 +337,14 @@ impl Tls12Server {
     }
 
     /// A resumption's server flight after its ServerHello: a NewSessionTicket if `ticket`, the
-    /// ChangeCipherSpec and the Finished under `master`; and the client's Finished it then expects.
+    /// ChangeCipherSpec and the Finished under `master`; the client's Finished it then expects; and a sealer of
+    /// the server's later records.
     pub fn resumed_flight(
         &mut self,
         master: &[u8],
         suite: u16,
         ticket: Option<&[u8]>,
-    ) -> (Vec<u8>, Vec<u8>) {
+    ) -> (Vec<u8>, Vec<u8>, SslAeadContext) {
         let digest = tls12_cipher(suite).unwrap().prf;
         let mut flight = Vec::new();
         if let Some(ticket) = ticket {
@@ -376,7 +377,7 @@ impl Tls12Server {
             &digest.digest(&self.transcript),
             &[],
         );
-        (flight, client)
+        (flight, client, server)
     }
 }
 

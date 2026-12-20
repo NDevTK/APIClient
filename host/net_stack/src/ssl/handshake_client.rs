@@ -1155,7 +1155,7 @@ mod tls12_tests {
         let mut p = Peer::offering(true, Some(session.clone()));
         let id = p.client_session_id.clone();
         let sh = p.server_hello_with_id(&id, 0xc02f, &[(23, &[]), (35, &[])]);
-        let (flight, client_verify) =
+        let (flight, client_verify, _) =
             p.resumed_flight(&session.secret, 0xc02f, Some(b"new ticket"));
         assert_eq!(
             p.handshake(&[sh, flight].concat()),
@@ -1183,7 +1183,7 @@ mod tls12_tests {
         let mut p = Peer::offering(false, Some(session.clone()));
         let sct = [0u8, 3, 0, 1, 9];
         let sh = p.server_hello_with_id(&[7; 32], 0x009c, &[(18, &sct)]);
-        let (flight, _) = p.resumed_flight(&session.secret, 0x009c, None);
+        let (flight, _, _) = p.resumed_flight(&session.secret, 0x009c, None);
         assert_eq!(
             p.handshake(&[sh, flight].concat()),
             Ok(HandshakeStatus::Complete)
@@ -1229,7 +1229,7 @@ mod tls12_tests {
         let session = cached_session(0x009c, false, &[7; 32], &[]);
         let mut p = Peer::offering(false, Some(session.clone()));
         let sh = p.server_hello_with_id(&[7; 32], 0x009c, &[]);
-        let (flight, _) = p.resumed_flight(&session.secret, 0x009c, None);
+        let (flight, _, _) = p.resumed_flight(&session.secret, 0x009c, None);
         p.ssl.provide_input(&[sh, flight].concat());
         assert_eq!(
             p.ssl.do_handshake(),

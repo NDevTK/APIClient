@@ -10,6 +10,9 @@
 //! replaced by the PAC evaluation Chrome runs. Its absence shows as a Windows or macOS host connecting directly
 //! where the person's Chrome on that machine goes through the proxy their system names.
 
+use apiclient_net_stack::base::host_port_pair::HostPortPair;
+use apiclient_net_stack::base::proxy_chain::ProxyChain;
+use apiclient_net_stack::base::proxy_server::{ProxyServer, Scheme};
 use std::net::{IpAddr, Ipv6Addr};
 
 /// Where a send's connection goes: straight to the URL's host, or through a proxy, named as curl's
@@ -117,6 +120,33 @@ fn target(url: &str) -> Target<'_> {
 pub(crate) fn host_port(url: &str) -> (&str, u16) {
     let t = target(url);
     (t.host, t.port)
+}
+
+/// The ProxyChain of a send's proxy as `Route::Proxy` spells it (`http://host:port` or `socks5h://host:port`),
+/// or the direct chain for none.
+pub fn proxy_chain(proxy: Option<&str>) -> ProxyChain {
+    let Some(proxy) = proxy else {
+        return ProxyChain::direct();
+    };
+    let (scheme, authority) = proxy
+        .split_once("://")
+        .unwrap_or_else(|| panic!("the zone named the proxy {proxy:?}, which has no scheme"));
+    let scheme = match scheme {
+        "http" => Scheme::Http,
+        "socks5h" => Scheme::Socks5,
+        s => panic!("the zone named a {s} proxy, where it names http and socks5h only"),
+    };
+    let (host, port) = authority
+        .rsplit_once(':')
+        .unwrap_or_else(|| panic!("the zone named the proxy {proxy:?} without its port"));
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let port = port
+        .parse()
+        .unwrap_or_else(|e| panic!("the zone named the proxy {proxy:?} with no port number: {e}"));
+    ProxyChain::single(ProxyServer::new(scheme, HostPortPair::new(host, port)))
 }
 
 /// base::MatchPattern: `*` matches any run of characters, `?` any one.

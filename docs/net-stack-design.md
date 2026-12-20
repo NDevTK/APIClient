@@ -348,12 +348,15 @@ Each step is its own commits, each with its readings.
      testing/tls_server_oracle.mjs's TLS 1.3 rows count them, so the third credentialed connection resumes with
      the first connection's other ticket and the fourth has none left. Those rows read the same pattern from the
      stack's handshakes through the cache.
-   - The protocol, next: Connected carries the session the zone looked up for that connection, and a
-     process message carries each session the connection makes, naming the connection by the send whose Connect
-     made it, at any time while it lives, since a TLS 1.3 ticket can follow any reply. The zone keeps, per
-     connection it made, its key, the generation number and the peer's address, and refuses a session for a
-     connection it did not make or at a version other than TLS 1.2 or 1.3. Until the switch commit the curl
-     process reports no session, so the cache stays empty and Connected offers none.
+   - The protocol (host/net/src/protocol.rs, version 11). A TLS send's Connected numbers its connection and
+     carries the session the zone looked up for it. The process states each session the connection makes
+     (Sessions) at any time while it lives, since a TLS 1.3 ticket can follow any reply, and states its end once
+     (Released). The zone keeps, per connection it handed, its key, the generation number and the peer's address
+     (host/net/src/tls_sessions.rs), and refuses a session for a connection it did not hand, one that does not
+     decode, or one at a version other than TLS 1.2 or 1.3. The cache lives in the zone's NetProcess, which builds
+     each Connected, and so ends with the network process it serves, as Chrome's ends with its network service.
+     curl keeps its own sessions: its connections are released as they are handed, so until the switch commit
+     the cache stays empty and Connected offers none.
    - The key's fields as the zone fills them: the send's URL host and port; its partition as the network
      anonymization key's top-frame site (base/network_anonymization_key.rs names what that key lacks); the
      privacy mode from the send's credentials, which the `omit` row above shows keyed apart; session usage

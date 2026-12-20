@@ -17,9 +17,14 @@ use std::sync::Arc;
 
 use rand_core::CryptoRng;
 
+use crate::base::host_port_pair::HostPortPair;
 use crate::base::ip_address::IpAddress;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
+use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::privacy_mode::PrivacyMode;
+use crate::base::proxy_chain::ProxyChain;
+use crate::base::session_usage::SessionUsage;
 use crate::base::time::Time;
 use crate::cert::cert_verify_proc::{CertVerifyProc, VerifyFlags};
 use crate::cert::cert_verify_result::CertVerifyResult;
@@ -849,6 +854,30 @@ impl StreamSocket for SslClientSocketImpl {
 
     fn get_negotiated_protocol(&self) -> Option<NextProto> {
         self.negotiated_protocol()
+    }
+}
+
+/// GetSessionCacheKey with no destination address, for a connection to `server` through `proxy_chain` as its
+/// endpoint (session usage kDestination, proxy_chain_index the chain's length): the network anonymization key
+/// counts only while connections are partitioned by it (IsPartitioningEnabled).
+pub fn get_session_cache_key(
+    server: HostPortPair,
+    network_anonymization_key: &NetworkAnonymizationKey,
+    privacy_mode: PrivacyMode,
+    proxy_chain: &ProxyChain,
+) -> SessionCacheKey {
+    SessionCacheKey {
+        server,
+        dest_ip_addr: None,
+        network_anonymization_key: if NetworkAnonymizationKey::is_partitioning_enabled() {
+            network_anonymization_key.clone()
+        } else {
+            NetworkAnonymizationKey::default()
+        },
+        privacy_mode,
+        session_usage: SessionUsage::Destination,
+        proxy_chain: proxy_chain.clone(),
+        proxy_chain_index: proxy_chain.length(),
     }
 }
 

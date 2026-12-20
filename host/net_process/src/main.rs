@@ -170,7 +170,7 @@ fn read_channel(
         let message = ToProcess::decode(&payload)
             .unwrap_or_else(|e| panic!("the zone sent a malformed message: {}", e.0));
         if let ToProcess::Connected { id, socket } = message {
-            let socket = socket.map(|bytes| inbox.borrow_mut().take(&bytes));
+            let socket = socket.map(|(bytes, tls)| (inbox.borrow_mut().take(&bytes), tls));
             to_broker
                 .send((id, socket))
                 .expect("the stack's thread takes connections until the channel ends");
@@ -346,6 +346,10 @@ impl message_pump_epoll::Delegate for Serve<'_> {
             }
         }
         answer_jobs(&self.pool, &mut self.jobs.borrow_mut(), &|a| self.answer(a));
+        // The TLS connections' sessions and ends, which the zone keeps or drops.
+        for m in self.pool.take_zone_messages() {
+            self.answer(m);
+        }
         let events = self.stack.borrow_mut().perform();
         for e in events {
             self.answer(match e {

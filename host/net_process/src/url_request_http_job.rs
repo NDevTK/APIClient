@@ -24,7 +24,7 @@ use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::url::gurl::Gurl;
 
-use crate::transport_client_socket_pool::{GroupId, Pool, SendStreamFactory, proxy_chain_of};
+use crate::transport_client_socket_pool::{GroupId, Pool, SendStreamFactory};
 
 /// kMaxNestedSourceStreamDepth: more codings than this fail the job (ERR_CONTENT_DECODING_INIT_FAILED).
 const K_MAX_NESTED_SOURCE_STREAM_DEPTH: usize = 10;
@@ -130,7 +130,7 @@ impl UrlRequestHttpJob {
             ),
             privacy_mode,
             partition: partition.to_owned(),
-            proxy_chain: proxy_chain_of(proxy),
+            proxy_chain: apiclient_net::proxy::proxy_chain(proxy),
         };
         let factory = Rc::new(SendStreamFactory {
             pool: pool.clone(),

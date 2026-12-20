@@ -25,7 +25,6 @@ use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
 use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
-use apiclient_net_stack::base::proxy_server::{ProxyServer, Scheme};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
@@ -41,6 +40,10 @@ use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
+
+use apiclient_net::protocol::{FromProcess, Tls};
+use apiclient_net_stack::ssl::ssl_session::SslSession;
+use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
 use crate::message_pump_epoll::MessagePumpEpoll;
 use crate::tcp_client_socket::{TcpClientSocket, Transport};
@@ -75,33 +78,6 @@ impl Clock for SystemClock {
             i64::try_from(self.start.elapsed().as_micros()).expect("a process's uptime fits"),
         )
     }
-}
-
-/// The proxy a Send names, as the zone spells it (proxy.rs's `Route::Proxy`): `http://host:port` or
-/// `socks5h://host:port`.
-pub fn proxy_chain_of(proxy: Option<&str>) -> ProxyChain {
-    let Some(proxy) = proxy else {
-        return ProxyChain::direct();
-    };
-    let (scheme, authority) = proxy
-        .split_once("://")
-        .unwrap_or_else(|| panic!("the zone named the proxy {proxy:?}, which has no scheme"));
-    let scheme = match scheme {
-        "http" => Scheme::Http,
-        "socks5h" => Scheme::Socks5,
-        s => panic!("the zone named a {s} proxy, where it names http and socks5h only"),
-    };
-    let (host, port) = authority
-        .rsplit_once(':')
-        .unwrap_or_else(|| panic!("the zone named the proxy {proxy:?} without its port"));
-    let host = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host);
-    let port = port
-        .parse()
-        .unwrap_or_else(|e| panic!("the zone named the proxy {proxy:?} with no port number: {e}"));
-    ProxyChain::single(ProxyServer::new(scheme, HostPortPair::new(host, port)))
 }
 
 /// ClientSocketPool::GroupId as the network process keys it.
@@ -166,6 +142,47 @@ impl StreamSocket for SslSocket {
 struct Connection {
     transport: Rc<Transport>,
     tls: Option<Rc<RefCell<SslClientSocketImpl>>>,
+    /// What the zone keeps for a TLS connection, from the Connected that handed it.
+    record: Option<Rc<ZoneRecord>>,
+}
+
+/// A TLS connection's numbered record in the zone (protocol.rs's Tls::Offer): the session the zone offered it
+/// until its TLS layer takes it, then that layer, whose new sessions go to the zone (SSLClientSocketImpl's
+/// NewSessionCallback). Dropped with the connection's last holder, it states the sessions still held, then the
+/// connection's end.
+struct ZoneRecord {
+    connection: u64,
+    offered: RefCell<Option<SslSession>>,
+    tls: RefCell<Option<Rc<RefCell<SslClientSocketImpl>>>>,
+    to_zone: Rc<RefCell<VecDeque<FromProcess>>>,
+}
+
+impl ZoneRecord {
+    /// The sessions the TLS layer made since the last flush, stated to the zone.
+    fn flush(&self) {
+        let Some(tls) = self.tls.borrow().clone() else {
+            return;
+        };
+        let sessions = tls
+            .try_borrow_mut()
+            .expect("a connection's sessions are taken outside its TLS layer's calls")
+            .take_new_sessions();
+        if !sessions.is_empty() {
+            self.to_zone.borrow_mut().push_back(FromProcess::Sessions {
+                connection: self.connection,
+                sessions: sessions.iter().map(ssl_session_to_bytes).collect(),
+            });
+        }
+    }
+}
+
+impl Drop for ZoneRecord {
+    fn drop(&mut self) {
+        self.flush();
+        self.to_zone.borrow_mut().push_back(FromProcess::Released {
+            connection: self.connection,
+        });
+    }
 }
 
 impl Connection {
@@ -259,6 +276,8 @@ pub struct Pool {
     ssl_client_context: Rc<SslClientContext>,
     /// What each TLS connection reads from its environment.
     connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
+    /// The Sessions and Released messages the connections' records stated, for the loop to send.
+    to_zone: Rc<RefCell<VecDeque<FromProcess>>>,
 }
 
 /// HttpStreamRequest: cancelled when the transaction drops it.
@@ -326,6 +345,7 @@ impl Pool {
             pump,
             ssl_client_context,
             connection_inputs,
+            to_zone: Rc::default(),
         })
     }
 
@@ -378,8 +398,14 @@ impl Pool {
         Some(send)
     }
 
-    /// The zone's answer to the Connect for `send`: the connected socket, or why there is none.
-    pub fn on_connected(&self, send: u64, socket: Result<TcpStream, String>) {
+    /// The Sessions and Released messages to send the zone, in the order the connections stated them.
+    pub fn take_zone_messages(&self) -> Vec<FromProcess> {
+        self.to_zone.borrow_mut().drain(..).collect()
+    }
+
+    /// The zone's answer to the Connect for `send`: the connected socket with what its TLS carries, or why there
+    /// is none.
+    pub fn on_connected(&self, send: u64, socket: Result<(TcpStream, Tls), String>) {
         let request = self
             .asked
             .borrow_mut()
@@ -396,6 +422,35 @@ impl Pool {
                 pool.on_ready(t, write, read);
             }
         });
+        let (socket, record) = match socket {
+            Ok((
+                stream,
+                Tls::Offer {
+                    connection,
+                    session,
+                },
+            )) => {
+                // The zone's bytes, which this codebase computed: a session that does not decode is a broken
+                // contract.
+                let offered = session.map(|b| {
+                    ssl_session_from_bytes(&b).expect("the zone offers a session that decodes")
+                });
+                let record = Rc::new(ZoneRecord {
+                    connection,
+                    offered: RefCell::new(offered),
+                    tls: RefCell::new(None),
+                    to_zone: self.to_zone.clone(),
+                });
+                (Ok(stream), Some(record))
+            }
+            Ok((stream, Tls::Cleartext)) => (Ok(stream), None),
+            Err(why) => (Err(why), None),
+        };
+        assert_eq!(
+            record.is_some() || socket.is_err(),
+            request.group.destination.0 == "https",
+            "the zone offers a TLS session exactly to an https send's connection"
+        );
         let transport = match socket {
             Ok(stream) => Transport::new(stream, &self.pump, on_ready),
             Err(why) => {
@@ -427,15 +482,16 @@ impl Pool {
                     connection: Connection {
                         transport,
                         tls: None,
+                        record,
                     },
                     owner: Owner::Socks(request, socks),
                 });
                 return;
             }
-            self.on_socks_connected(request, socks, transport, rv);
+            self.on_socks_connected(request, socks, transport, record, rv);
             return;
         }
-        self.on_nested_connected(request, socket, transport);
+        self.on_nested_connected(request, socket, transport, record);
     }
 
     fn on_socks_connected(
@@ -443,6 +499,7 @@ impl Pool {
         request: Rc<Request>,
         socks: Rc<RefCell<Socks5ClientSocket>>,
         transport: Rc<Transport>,
+        record: Option<Rc<ZoneRecord>>,
         rv: NetError,
     ) {
         self.live
@@ -455,7 +512,7 @@ impl Pool {
         let socks = Rc::try_unwrap(socks)
             .unwrap_or_else(|_| panic!("a finished handshake's socket is held once"))
             .into_inner();
-        self.on_nested_connected(request, Box::new(socks), transport);
+        self.on_nested_connected(request, Box::new(socks), transport, record);
     }
 
     /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
@@ -466,7 +523,13 @@ impl Pool {
     /// the timeout as a delayed task on a task runner the loop's pump runs. Absence shows as a TLS handshake that
     /// stalls where Chrome's fails with ERR_TIMED_OUT; the tunnel and h2 panic, unreachable while the zone sends
     /// TLS to curl.
-    fn on_nested_connected(&self, request: Rc<Request>, nested: Socket, transport: Rc<Transport>) {
+    fn on_nested_connected(
+        &self,
+        request: Rc<Request>,
+        nested: Socket,
+        transport: Rc<Transport>,
+        record: Option<Rc<ZoneRecord>>,
+    ) {
         let scheme = request.group.destination.0.as_str();
         if scheme != "https" {
             assert_eq!(scheme, "http", "a group's destination is http or https");
@@ -476,27 +539,34 @@ impl Pool {
                 Connection {
                     transport,
                     tls: None,
+                    record: None,
                 },
             );
             return;
         }
+        let record = record.expect("an https connection has its record in the zone");
         assert!(
             request.group.proxy_chain.is_direct()
                 || !request.group.proxy_chain.is_get_to_proxy_allowed(),
             "an https request through an HTTP proxy needs HttpProxyConnectJob's CONNECT tunnel, which is unbuilt"
         );
+        // Init's lookup is the zone's: the session it found offers here.
+        let mut config = SslConfig::https();
+        config.session = record.offered.borrow_mut().take();
         // GetCertVerifyFlags of an SSLConfig whose request sets no LOAD_DISABLE_CERT_NETWORK_FETCHES.
         let tls = Rc::new(RefCell::new(SslClientSocketImpl::new(
             &self.ssl_client_context,
             nested,
             destination_host(&request.group),
-            SslConfig::https(),
+            config,
             0,
             (self.connection_inputs)(),
         )));
+        *record.tls.borrow_mut() = Some(tls.clone());
         let connection = Connection {
             transport,
             tls: Some(tls.clone()),
+            record: Some(record),
         };
         let rv = tls.borrow_mut().connect();
         if rv == ERR_IO_PENDING {
@@ -704,6 +774,7 @@ impl Pool {
                 .push_back(Outcome::Ready(request, stream));
         }
         let mut progressed = self.run_posted_tasks();
+        self.flush_records();
         loop {
             let outcome = self.outcomes.borrow_mut().pop_front();
             let Some(outcome) = outcome else {
@@ -728,6 +799,27 @@ impl Pool {
                     }
                 }
             }
+        }
+    }
+
+    /// Each live or idle TLS connection's new sessions, stated to the zone.
+    fn flush_records(&self) {
+        let mut records: Vec<Rc<ZoneRecord>> = self
+            .live
+            .borrow()
+            .iter()
+            .filter_map(|l| l.connection.record.clone())
+            .collect();
+        for group in self.groups.borrow().values() {
+            records.extend(
+                group
+                    .idle
+                    .iter()
+                    .filter_map(|i| i.connection.record.clone()),
+            );
+        }
+        for record in records {
+            record.flush();
         }
     }
 
@@ -826,7 +918,13 @@ impl Pool {
                     done = socks.borrow_mut().on_transport_read_ready(OK);
                 }
                 if let Some(rv) = done {
-                    self.on_socks_connected(request, socks, transport.clone(), rv);
+                    self.on_socks_connected(
+                        request,
+                        socks,
+                        transport.clone(),
+                        connection.record,
+                        rv,
+                    );
                 }
             }
             Owner::Ssl(_) => unreachable!("a TLS handshake's connection has its TLS layer"),
@@ -878,6 +976,7 @@ fn destination_host(group: &GroupId) -> &str {
 mod tests {
     use super::*;
     use crate::url_request_http_job::UrlRequestHttpJob;
+    use apiclient_net::tls_sessions::TlsSessions;
     use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
     use apiclient_net_stack::cert::x509_util::parse_all_valid_certs;
     use apiclient_net_stack::ssl::ssl_config::TLS1_2_VERSION;
@@ -922,15 +1021,27 @@ mod tests {
     }
 
     /// The zone's connection for `send`: a loopback socket, made non-blocking as the sandbox's hand-off makes
-    /// it, and the server's end.
-    fn connect(pool: &Pool, send: u64) -> std::net::TcpStream {
+    /// it, handed with `tls`, and the server's end.
+    fn connect_with(pool: &Pool, send: u64, tls: Tls) -> std::net::TcpStream {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
         let client =
             std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connects");
         client.set_nonblocking(true).expect("non-blocking");
         assert_eq!(pool.next_connect(), Some(send));
-        pool.on_connected(send, Ok(client));
+        pool.on_connected(send, Ok((client, tls)));
         listener.accept().expect("the client connected").0
+    }
+
+    /// connect_with for an https send's connection the zone offers no session, numbered as its send.
+    fn connect(pool: &Pool, send: u64) -> std::net::TcpStream {
+        connect_with(
+            pool,
+            send,
+            Tls::Offer {
+                connection: send,
+                session: None,
+            },
+        )
     }
 
     /// The server reads the hello the handshake wrote, answers it with `alert`, and the loop forwards the
@@ -1060,19 +1171,27 @@ mod tests {
         ]
     }
 
+    /// The ServerHello extensions of the test server: ALPN http/1.1 and extended_master_secret.
+    const ALPN_HTTP11: &[u8] = b"\x00\x09\x08http/1.1";
+
     /// The test server reads the ClientHello and answers with ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, ALPN
-    /// http/1.1 and extended_master_secret, over `leaf` and `intermediate`; the loop forwards the readiness.
+    /// http/1.1 and extended_master_secret, and session_ticket when it is to issue a `ticket`, over `leaf` and
+    /// `intermediate`; the loop forwards the readiness.
     fn serve_first_flight(
         pool: &Pool,
         server: &mut std::net::TcpStream,
         leaf: &[u8],
         intermediate: &[u8],
+        ticket: bool,
     ) -> Tls12Server {
         let mut tls = Tls12Server::new();
         tls.adopt_hello(&read_record(server));
-        let alpn: &[u8] = b"\x00\x09\x08http/1.1";
+        let mut extensions: Vec<(u16, &[u8])> = vec![(16, ALPN_HTTP11), (23, &[])];
+        if ticket {
+            extensions.push((35, &[]));
+        }
         let flight = [
-            tls.server_hello(0xc02b, &[(16, alpn), (23, &[])]),
+            tls.server_hello(0xc02b, &extensions),
             tls.certificate(&[leaf, intermediate]),
             tls.server_key_exchange(29, &ServerKey::P256(p256_key()), 0x0403, false),
             tls.server_hello_done(),
@@ -1096,7 +1215,7 @@ mod tests {
         let job = start(3);
         assert!(!pool.run(), "nothing is handed over before a connection");
         let mut server = connect(&pool, 3);
-        let mut tls = serve_first_flight(&pool, &mut server, &leaf, &intermediate);
+        let mut tls = serve_first_flight(&pool, &mut server, &leaf, &intermediate, false);
 
         // ClientKeyExchange, ChangeCipherSpec and Finished, then the request under False Start.
         let second_flight = [
@@ -1147,6 +1266,129 @@ mod tests {
         assert_eq!(answered(&job).status, 204);
     }
 
+    /// A TLS session crosses to the zone and back. The first connection's server issues a ticket (a
+    /// NewSessionTicket before its Finished); the session it makes is stated against the connection the zone
+    /// numbered, which the zone keeps under the connection's key. The server then closes that connection, whose
+    /// end is stated once the pool drops it, and the zone offers the session to the next send's connection, whose
+    /// ClientHello carries the ticket and whose server resumes it (an abbreviated handshake: no Certificate).
+    #[test]
+    fn tls_session_returns_to_the_zone_and_resumes() {
+        let [leaf, intermediate, root] = example_test_chain();
+        let pool = tls_pool(Some(root));
+        let mut zone = TlsSessions::default();
+        let offer = |zone: &mut TlsSessions| {
+            let (connection, session) = zone.offer(
+                HostPortPair::new("example.test", 443),
+                "https://example.test",
+                PrivacyMode::Disabled,
+                &ProxyChain::direct(),
+                apiclient_net_stack::base::ip_address::IpAddress::from_bytes(&[127, 0, 0, 1]),
+            );
+            Tls::Offer {
+                connection,
+                session,
+            }
+        };
+        let tell_zone = |zone: &mut TlsSessions| {
+            for m in pool.take_zone_messages() {
+                match m {
+                    FromProcess::Sessions {
+                        connection,
+                        sessions,
+                    } => zone
+                        .learn(connection, &sessions)
+                        .expect("the zone keeps them"),
+                    FromProcess::Released { connection } => {
+                        zone.release(connection).expect("the zone handed it")
+                    }
+                    m => panic!("the pool stated {m:?} to the zone"),
+                }
+            }
+        };
+
+        let job = start_get(&pool, 3);
+        pool.run();
+        let first = offer(&mut zone);
+        assert!(
+            matches!(first, Tls::Offer { session: None, .. }),
+            "the cache starts empty"
+        );
+        let mut server = connect_with(&pool, 3, first);
+        let mut tls = serve_first_flight(&pool, &mut server, &leaf, &intermediate, true);
+        let second_flight = [
+            read_record(&mut server),
+            read_record(&mut server),
+            read_record(&mut server),
+        ]
+        .concat();
+        let (finished, mut sealer) =
+            tls.finish_flight(&second_flight, true, 0xc02b, false, Some(b"ticket-1"));
+        read_record(&mut server);
+        let reply = record(23, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        server
+            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
+            .expect("the server's last flight and reply");
+        while job.take_answer(|| None).is_none() {
+            forward_readable(&pool);
+        }
+        tell_zone(&mut zone);
+        assert_eq!(zone.connections(), 1, "the first connection lives, idle");
+        drop(server);
+
+        let job = start_get(&pool, 4);
+        while pool.run() {}
+        tell_zone(&mut zone);
+        assert_eq!(
+            zone.connections(),
+            0,
+            "the closed idle connection was released"
+        );
+        let second = offer(&mut zone);
+        let Tls::Offer {
+            session: Some(bytes),
+            ..
+        } = &second
+        else {
+            panic!("the zone offers the first connection's session");
+        };
+        let session = ssl_session_from_bytes(bytes).expect("the offer decodes");
+        assert_eq!(session.ticket, b"ticket-1");
+        let mut server = connect_with(&pool, 4, second);
+        let hello = read_record(&mut server);
+        let mut tls = Tls12Server::new();
+        tls.adopt_hello(&hello);
+        let client_hello = apiclient_net_stack::ssl::ParsedClientHello::new(&hello[5..]);
+        assert_eq!(
+            client_hello.extension(35),
+            Some(&b"ticket-1"[..]),
+            "the ticket is offered"
+        );
+        let id = tls.client_session_id.clone();
+        let server_hello = tls.server_hello_with_id(&id, 0xc02b, &[(16, ALPN_HTTP11), (23, &[])]);
+        let (flight, client_verify, mut sealer) = tls.resumed_flight(&session.secret, 0xc02b, None);
+        server
+            .write_all(&[server_hello, flight].concat())
+            .expect("the resumption's flight");
+        forward_readable(&pool);
+        let (mut opener, _) = tls.keys(&session.secret, 0xc02b);
+        assert_eq!(read_record(&mut server), [20, 3, 3, 0, 1, 1]);
+        let finished = opener
+            .open_tls12(22, TLS1_2_VERSION, &read_record(&mut server)[5..])
+            .expect("the client's Finished opens");
+        assert_eq!(finished[4..], client_verify[..], "the client's Finished");
+        while job.take_answer(|| None).is_none() {
+            let head = opener
+                .open_tls12(23, TLS1_2_VERSION, &read_record(&mut server)[5..])
+                .expect("the request opens");
+            assert!(head.starts_with(b"GET /a HTTP/1.1\r\n"));
+            let reply = record(23, b"HTTP/1.1 204 No Content\r\n\r\n");
+            server
+                .write_all(&sealed(&mut sealer, &reply))
+                .expect("the reply");
+            forward_readable(&pool);
+        }
+    }
+
     /// The same server, its root not trusted: verification fails the handshake with a certificate_unknown
     /// alert, which no fallback retries, and the send fails with ERR_CERT_AUTHORITY_INVALID.
     #[test]
@@ -1156,7 +1398,7 @@ mod tests {
         let job = start_get(&pool, 5);
         pool.run();
         let mut server = connect(&pool, 5);
-        serve_first_flight(&pool, &mut server, &leaf, &intermediate);
+        serve_first_flight(&pool, &mut server, &leaf, &intermediate, false);
         assert_eq!(read_record(&mut server), [21, 3, 3, 0, 2, 2, 46]);
         let Some(Err(apiclient_net::SendError::Network(error))) = job.take_answer(|| None) else {
             panic!("the send failed");

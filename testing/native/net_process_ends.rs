@@ -88,7 +88,7 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                         // The handed socket is non-blocking, and a fresh one takes four bytes at once.
                         inbox
                             .borrow_mut()
-                            .take(&socket.expect("the zone connected the send's peer"))
+                            .take(&socket.expect("the zone connected the send's peer").0)
                             .write_all(b"ping")
                             .expect("the handed socket writes");
                         let error = SendError::Network("handed".to_owned());

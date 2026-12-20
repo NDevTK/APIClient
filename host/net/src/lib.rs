@@ -7,6 +7,7 @@
 mod broker;
 pub mod protocol;
 pub mod proxy;
+pub mod tls_sessions;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -16,6 +17,8 @@ use std::time::Duration;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
 use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
+use apiclient_net_stack::base::host_port_pair::HostPortPair;
+use apiclient_net_stack::base::ip_address::IpAddress;
 use protocol::{FromProcess, ToProcess};
 
 pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
@@ -96,6 +99,16 @@ pub enum SendError {
 /// One send's answer: the reply, or why there is none.
 pub type Answer = Result<Reply, SendError>;
 
+/// A send that is out, as the zone decided it when it issued it: its partition, privacy mode, URL and proxy, and
+/// the peer its new connections reach.
+struct Out {
+    partition: String,
+    privacy_mode: PrivacyMode,
+    url: String,
+    proxy: Option<String>,
+    peer: broker::Peer,
+}
+
 /// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
 /// once, in whatever order its transfer ends, through an event the zone's pump reports for this process's peer
 /// (`take`), so a server holding one reply open holds no other send and no other peer.
@@ -104,9 +117,10 @@ pub struct NetProcess {
     peer: Option<Peer>,
     messages: protocol::MessageBuffer,
     next_id: u64,
-    /// The sends out, by id, each answered exactly once, with the partition it is in and the peer its new
-    /// connections reach, which the zone decided when it issued it.
-    out: BTreeMap<u64, (String, broker::Peer)>,
+    /// The sends out, by id, each answered exactly once.
+    out: BTreeMap<u64, Out>,
+    /// The TLS session cache and what it keeps of each TLS connection handed to the process.
+    tls_sessions: tls_sessions::TlsSessions,
     /// The sends out whose request the process stated written (FromProcess::Written).
     written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
@@ -198,6 +212,7 @@ impl NetProcess {
             messages: protocol::messages(),
             next_id: 1,
             out: BTreeMap::new(),
+            tls_sessions: tls_sessions::TlsSessions::default(),
             written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
             connecting: None,
@@ -281,7 +296,7 @@ impl NetProcess {
             privacy_mode,
             request: protocol::RequestHead::of(request),
             body_length: request.body.as_ref().map(|b| b.len() as u64),
-            proxy,
+            proxy: proxy.clone(),
             peer: format!("{}:{}", peer.host, peer.port),
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
@@ -291,7 +306,16 @@ impl NetProcess {
                 channel.send(chunk);
             }
         }
-        self.out.insert(id, (partition.to_owned(), peer));
+        self.out.insert(
+            id,
+            Out {
+                partition: partition.to_owned(),
+                privacy_mode,
+                url: request.url.clone(),
+                proxy,
+                peer,
+            },
+        );
         Ok(id)
     }
 
@@ -391,7 +415,10 @@ impl NetProcess {
                 return Ok(None);
             }
             FromProcess::Connect { id } => {
-                let Some((partition, peer)) = self.out.get(&id) else {
+                let Some(Out {
+                    partition, peer, ..
+                }) = self.out.get(&id)
+                else {
                     return Err(format!(
                         "the network process asked a connection for id {id}, which is no send that is out"
                     ));
@@ -410,6 +437,17 @@ impl NetProcess {
                     peer.clone(),
                     self.waker.clone(),
                 ));
+                return Ok(None);
+            }
+            FromProcess::Sessions {
+                connection,
+                sessions,
+            } => {
+                self.tls_sessions.learn(connection, &sessions)?;
+                return Ok(None);
+            }
+            FromProcess::Released { connection } => {
+                self.tls_sessions.release(connection)?;
                 return Ok(None);
             }
         };
@@ -442,11 +480,12 @@ impl NetProcess {
             .connecting
             .take()
             .expect("a connection is handed once it was being made");
-        let (Some(peer), Some((_, decided))) = (&self.peer, self.out.get(&c.send)) else {
+        let (Some(peer), Some(out)) = (&self.peer, self.out.get(&c.send)) else {
             // The process broke or ended meanwhile; the socket closes here.
             return;
         };
         // The broker reaches only the peer the zone decided for the send, at one of the addresses it resolved.
+        let decided = &out.peer;
         assert!(
             *decided == c.peer,
             "a connection for send {} was made to {:?}, where the zone decided {decided:?}",
@@ -461,15 +500,41 @@ impl NetProcess {
                 c.send,
                 m.resolved
             );
-            peer.hand_off(m.stream)
-                .map_err(|e| format!("the socket could not be handed to the network process: {e}"))
+            let tls = if out.url.starts_with("https:") {
+                let (host, port) = proxy::host_port(&out.url);
+                let host = host
+                    .strip_prefix('[')
+                    .and_then(|h| h.strip_suffix(']'))
+                    .unwrap_or(host);
+                let address = match at.ip() {
+                    std::net::IpAddr::V4(a) => IpAddress::from_bytes(&a.octets()),
+                    std::net::IpAddr::V6(a) => IpAddress::from_bytes(&a.octets()),
+                };
+                let (connection, session) = self.tls_sessions.offer(
+                    HostPortPair::new(host, port),
+                    &out.partition,
+                    out.privacy_mode,
+                    &proxy::proxy_chain(out.proxy.as_deref()),
+                    address,
+                );
+                protocol::Tls::Offer {
+                    connection,
+                    session,
+                }
+            } else {
+                protocol::Tls::Cleartext
+            };
+            let h = peer
+                .hand_off(m.stream)
+                .map_err(|e| format!("the socket could not be handed to the network process: {e}"))?;
+            Ok((h, tls))
         });
         let id = c.send;
         match socket {
-            Ok(h) => {
+            Ok((h, tls)) => {
                 let m = ToProcess::Connected {
                     id,
-                    socket: Ok(h.bytes.clone()),
+                    socket: Ok((h.bytes.clone(), tls)),
                 };
                 peer.send_handing(m.encode(), h);
             }

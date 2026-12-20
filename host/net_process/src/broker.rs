@@ -12,12 +12,12 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::{Arc, mpsc};
 
-use apiclient_net::protocol::FromProcess;
+use apiclient_net::protocol::{FromProcess, Tls};
 use apiclient_sandbox::Channel;
 
 /// A Connected answer as the channel's reader hands it over: the send it answers, and the socket, which the
-/// receiver owns, or the zone's reason for none.
-pub type Connected = (u64, Result<TcpStream, String>);
+/// receiver owns, with what its TLS carries, or the zone's reason for none.
+pub type Connected = (u64, Result<(TcpStream, Tls), String>);
 
 pub struct Broker {
     chan: Arc<Channel>,
@@ -38,11 +38,15 @@ impl Broker {
         }
     }
 
-    fn write_connect(&self, send: u64) {
+    fn write(&self, message: &FromProcess) {
         (&*self.chan)
-            .write_all(&FromProcess::Connect { id: send }.encode())
+            .write_all(&message.encode())
             .and_then(|()| (&*self.chan).flush())
             .expect("the zone's channel is writable");
+    }
+
+    fn write_connect(&self, send: u64) {
+        self.write(&FromProcess::Connect { id: send });
     }
 
     /// The next answer; None once the zone ended the conversation.
@@ -85,7 +89,8 @@ impl Broker {
     }
 
     /// A socket connected for send `send`, which the caller owns, or why the zone made none. Called on the
-    /// stack's thread, inside curl's perform; the channel's reader thread delivers the answer meanwhile.
+    /// stack's thread, inside curl's perform; the channel's reader thread delivers the answer meanwhile. curl
+    /// keeps its own sessions, so a TLS connection's offer is declined: its connection is released at once.
     pub fn connect(&self, send: u64) -> Result<TcpStream, String> {
         if let Some(pool_send) = self.asked.get()
             && self.kept.borrow().is_none()
@@ -101,6 +106,10 @@ impl Broker {
             return Err("the zone ended the conversation".to_owned());
         };
         self.check(&answer, send);
-        answer.1
+        let (stream, tls) = answer.1?;
+        if let Tls::Offer { connection, .. } = tls {
+            self.write(&FromProcess::Released { connection });
+        }
+        Ok(stream)
     }
 }
