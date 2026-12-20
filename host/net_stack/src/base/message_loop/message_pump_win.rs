@@ -149,10 +149,11 @@ impl MessagePumpForIo {
             "CreateIoCompletionPort: {}",
             std::io::Error::last_os_error()
         );
+        // SAFETY: a new handle this pump owns.
+        let handle = unsafe { OwnedHandle::from_raw_handle(port) };
         Rc::new(Self {
-            // SAFETY: a new handle this pump owns.
             port: Arc::new(Port {
-                handle: unsafe { OwnedHandle::from_raw_handle(port) },
+                handle,
                 native_msg_scheduled: AtomicBool::new(false),
             }),
             handlers: RefCell::default(),
@@ -173,9 +174,16 @@ impl MessagePumpForIo {
 
     /// RegisterIOHandler: the completions of `file_handle`'s overlapped operations reach `handler`, which outlives
     /// every operation it starts. False where the OS refused the association.
-    pub fn register_io_handler(&self, file_handle: HANDLE, handler: Weak<dyn IoHandler>) -> bool {
+    ///
+    /// # Safety
+    /// `file_handle` is a handle the caller holds open.
+    pub unsafe fn register_io_handler(
+        &self,
+        file_handle: HANDLE,
+        handler: Weak<dyn IoHandler>,
+    ) -> bool {
         let key = self.next_handler_key.get();
-        // SAFETY: a handle the caller holds open and this pump's port.
+        // SAFETY: the caller holds `file_handle` open, and the port is this pump's.
         let port = unsafe { CreateIoCompletionPort(file_handle, self.port.raw(), key, 1) };
         if port.is_null() {
             return false;
@@ -567,7 +575,8 @@ mod tests {
             done: Cell::new(None),
         });
         let weak: Weak<dyn IoHandler> = Rc::downgrade(&handler) as _;
-        assert!(pump.register_io_handler(server.as_raw_handle() as HANDLE, weak));
+        // SAFETY: `server` is open for the test's length.
+        assert!(unsafe { pump.register_io_handler(server.as_raw_handle() as HANDLE, weak) });
         let mut buf = [0u8; 8];
         // SAFETY: `buf` and the context's OVERLAPPED outlive the operation, which completes below.
         let ok = unsafe {

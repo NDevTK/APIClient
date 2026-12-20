@@ -210,8 +210,10 @@ mod sys {
     }
 }
 
-/// ws2_32's getaddrinfo and its types. The Windows SDK's ws2tcpip.h defines EAI_NONAME as WSAHOST_NOT_FOUND and
-/// EAI_NODATA as EAI_NONAME, so one code is both.
+/// ws2_32's getaddrinfo and its types. windows-sys exports no EAI_ name, so they are WS2tcpip.h's as
+/// microsoft/win32metadata's generation/WinSDK/RecompiledIdlHeaders/um/WS2tcpip.h states them (fetched from its
+/// main branch on 2026-12-20; the SDK 10.0.16299.0 header reads the same): EAI_NONAME is WSAHOST_NOT_FOUND,
+/// EAI_NODATA is EAI_NONAME, and EAI_FAMILY is WSAEAFNOSUPPORT.
 #[cfg(windows)]
 mod sys {
     use windows_sys::Win32::Networking::WinSock;
@@ -230,7 +232,6 @@ mod sys {
     pub const EAI_NODATA: i32 = EAI_NONAME;
     #[cfg(test)]
     pub const AF_UNIX: i32 = WinSock::AF_UNIX as i32;
-    /// ws2tcpip.h's EAI_FAMILY.
     #[cfg(test)]
     pub const EAI_FAMILY: i32 = WinSock::WSAEAFNOSUPPORT;
 
