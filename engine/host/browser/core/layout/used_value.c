@@ -4108,11 +4108,10 @@ bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, S
     return true;
 }
 
-static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical);
-
 bool used_value_abs_cb_height_ask(lxb_dom_element_t *el)
 {
     UvCb cb;
+    LayoutAnswer a;
     char nbuf[160];
 
     DCHECKF(el != NULL && uv_abs_positioned(el, uv_box_kind(el)),
@@ -4120,8 +4119,9 @@ bool used_value_abs_cb_height_ask(lxb_dom_element_t *el)
             box_subject(el, nbuf, sizeof nbuf));
     cb = uv_cb(el);
     /* §10.1's fourth case: the ancestor's padding box, whose height is its own used height under whichever
-       algorithm sizes it (a flex item's is its container's lines, a block's its walk). */
-    return cb.box != UV_CB_POSITIONED_PADDING || uv_operands_ask(cb.element, true);
+       algorithm sizes it (a flex item's is its container's lines, a block's its walk): its content extent plus
+       its padding, which used_value_containing_block_height reads. */
+    return cb.box != UV_CB_POSITIONED_PADDING || uv_content_question_ask(cb.element, true, &a);
 }
 
 bool used_value_abs_auto_height_read(lxb_dom_element_t *el)
