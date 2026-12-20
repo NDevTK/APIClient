@@ -12,6 +12,7 @@ mod trusting;
 
 #[path = "../common/fixed_clock.rs"]
 mod fixed_clock;
+use apiclient_net_stack::crypto::fipsmodule::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
@@ -20,7 +21,7 @@ use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
 use apiclient_net_stack::ssl::tls_record::Reason;
 use apiclient_net_stack::ssl::tls13_enc::{
-    Digest, KeySchedule, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, traffic_key,
+    KeySchedule, SERVER_APPLICATION_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, traffic_key,
 };
 use trusting::do_handshake_trusting;
 
@@ -88,17 +89,17 @@ fn seal(aead: &mut SslAeadContext, inner: &[u8]) -> Vec<u8> {
 /// The key schedule of the fixed handshake: (server handshake secret, server application secret).
 fn secrets() -> (Vec<u8>, Vec<u8>) {
     let transcript = [rfc("client_hello"), rfc("server_hello")].concat();
-    let mut ks = KeySchedule::new(Digest::Sha256, None);
+    let mut ks = KeySchedule::new(EvpMd::Sha256, None);
     ks.advance(&hex(SHARED));
-    let handshake = ks.derive_secret(SERVER_HANDSHAKE_TRAFFIC, &Digest::Sha256.hash(&transcript));
+    let handshake = ks.derive_secret(SERVER_HANDSHAKE_TRAFFIC, &EvpMd::Sha256.digest(&transcript));
     ks.advance_to_master();
     let all = [&transcript[..], FLIGHT].concat();
-    let application = ks.derive_secret(SERVER_APPLICATION_TRAFFIC, &Digest::Sha256.hash(&all));
+    let application = ks.derive_secret(SERVER_APPLICATION_TRAFFIC, &EvpMd::Sha256.digest(&all));
     (handshake, application)
 }
 
 fn aead(secret: &[u8]) -> SslAeadContext {
-    let (key, iv) = traffic_key(Digest::Sha256, secret, 16);
+    let (key, iv) = traffic_key(EvpMd::Sha256, secret, 16);
     SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv)
 }
 

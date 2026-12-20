@@ -13,6 +13,7 @@ mod trusting;
 
 #[path = "../common/fixed_clock.rs"]
 mod fixed_clock;
+use apiclient_net_stack::crypto::fipsmodule::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{ClientHello, Platform};
 use apiclient_net_stack::ssl::extensions::tls_extension_find;
 use apiclient_net_stack::ssl::key_share::SslKeyShare;
@@ -20,7 +21,7 @@ use apiclient_net_stack::ssl::ssl_aead_ctx::{SslAeadContext, TLS1_3_AES_128_GCM_
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::Ssl;
 use apiclient_net_stack::ssl::tls_record::Reason;
-use apiclient_net_stack::ssl::tls13_enc::{Digest, traffic_key};
+use apiclient_net_stack::ssl::tls13_enc::traffic_key;
 use trusting::do_handshake_trusting;
 
 use libfuzzer_sys::fuzz_target;
@@ -96,7 +97,7 @@ fuzz_target!(|data: &[u8]| {
         let mut record = vec![22, 3, 3, 0, sh.len() as u8];
         record.extend(&sh);
         ssl.provide_input(&record);
-        let (key, iv) = traffic_key(Digest::Sha256, &hex(SERVER_HS), 16);
+        let (key, iv) = traffic_key(EvpMd::Sha256, &hex(SERVER_HS), 16);
         let mut aead = SslAeadContext::tls13(TLS1_3_AES_128_GCM_SHA256, &key, &iv);
         for piece in rest.chunks(usize::from(mode >> 1) * 64 + 1) {
             let mut inner = piece.to_vec();

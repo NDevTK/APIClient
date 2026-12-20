@@ -8,13 +8,13 @@
 
 #![no_main]
 
+use apiclient_net_stack::crypto::fipsmodule::digest::EvpMd;
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
 use apiclient_net_stack::ssl::ssl_aead_ctx::SslAeadContext;
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
 use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, ReadStatus, Ssl};
 use apiclient_net_stack::ssl::t1_enc::tls1_prf;
 use apiclient_net_stack::ssl::tls_record::Reason;
-use apiclient_net_stack::ssl::tls13_enc::Digest;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -63,7 +63,7 @@ fn established() -> (Ssl, SslAeadContext) {
     ssl.take_output();
     let master = &ssl.session().expect("established").secret;
     let block = tls1_prf(
-        Digest::Sha256,
+        EvpMd::Sha256,
         40,
         master,
         b"key expansion",
