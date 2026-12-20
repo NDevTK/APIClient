@@ -24,6 +24,9 @@ static void probes_unkaddr(const char *js, Probe *tab, int *n) {
     unkaddr_row(js, tab, n, "unkaddr", "\"/api/uapathforced", "\"/api/uapathobserved",
                 "there is no /api/uapathforced record: the pathname setter's value held no example on the forced "
                 "arm");
+    unkaddr_row(js, tab, n, "unkaddr", "\"/api/uapushcatforced", "\"/api/uapushcatobserved",
+                "there is no /api/uapushcatforced record: pushState's url, a concatenation of a page literal and a "
+                "member, held no example on the forced arm");
 }
 
 TF_ROWS(probes_unkaddr);

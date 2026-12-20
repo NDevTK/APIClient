@@ -14387,6 +14387,99 @@ JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
     return r;
 }
 
+/* One concatenation of a walk over kept operands (concolic_propose_hole, concolic_rederive): the record, the side
+   the walk is at, and the re-derived side 0 once it is (owned; JS_UNDEFINED before). */
+typedef struct { const Concolic *c; int side; JSValue acc; } CatWalk;
+
+static CatWalk *cat_walk_push(CatWalk *st, size_t *n, size_t *cap, const Concolic *c)
+{
+    if (*n == *cap) {
+        *cap = *cap ? 2 * *cap : 8;
+        st = reclaim_realloc(st, *cap * sizeof *st);
+        CHECK(st, "concolic: OOM walking a concatenation's kept operands");
+    }
+    st[(*n)++] = (CatWalk){ c, 0, JS_UNDEFINED };
+    return st;
+}
+
+/* Whether the walk descends into `c`: a concatenation holding no example of its own, whose holes answer for it. */
+static int cat_walk_into(const Concolic *c)
+{
+    return cat_is(c) && !record_example_held(c);
+}
+
+/* See concolic.h. The holes in spelling order, numbered across every call by `*next`. */
+int concolic_propose_hole(JSValueConst v, unsigned *next)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    CatWalk *st = NULL;
+    size_t n = 0, cap = 0;
+    unsigned at = 0;
+    int got = 0;
+
+    if (!c || record_example_held(c)) return 0;
+    if (!cat_is(c)) {
+        if (*next > 0) return 0;
+        *next = 1;
+        return concolic_reads_source(v) && concolic_propose_present(v);
+    }
+    st = cat_walk_push(st, &n, &cap, c);
+    while (n && !got) {
+        CatWalk *w = &st[n - 1];
+        JSValueConst k;
+        const Concolic *kc;
+
+        if (w->side == 2) { n--; continue; }
+        if (!(w->c->cat_val >> w->side & 1)) { w->side++; continue; }
+        k = w->c->cat_op[w->side++];
+        kc = JS_GetConcolicRecord(k);
+        if (cat_walk_into(kc)) { st = cat_walk_push(st, &n, &cap, kc); continue; }
+        if (cat_is(kc) || at++ < *next) continue;
+        *next = at;
+        got = !record_example_held(kc) && concolic_reads_source(k) && concolic_propose_present(k);
+    }
+    free(st);
+    return got;
+}
+
+/* See concolic.h. Bottom-up over the kept operands, each concatenation run again by concolic_string_concat. */
+JSValue concolic_rederive(JSContext *ctx, JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    CatWalk *st = NULL;
+    size_t n = 0, cap = 0;
+    JSValue r = JS_UNDEFINED;
+
+    if (!cat_walk_into(c)) return JS_DupValue(ctx, v);
+    st = cat_walk_push(st, &n, &cap, c);
+    for (;;) {
+        CatWalk *w = &st[n - 1];
+        JSValue side;
+
+        if (w->c->cat_val >> w->side & 1) {
+            const Concolic *kc = JS_GetConcolicRecord(w->c->cat_op[w->side]);
+
+            if (cat_walk_into(kc)) { st = cat_walk_push(st, &n, &cap, kc); continue; }
+            side = JS_DupValue(ctx, w->c->cat_op[w->side]);
+        } else {
+            side = JS_NewString(ctx, w->c->cat_lit);
+            CHECK(!JS_IsException(side), "concolic: OOM spelling a concatenation's page bytes");
+        }
+        /* The side is whole: it is side 0 of the top concatenation, or its side 1, which completes it and is in
+           turn a side of the one below. */
+        for (;;) {
+            w = &st[n - 1];
+            if (w->side == 0) { w->acc = side; w->side = 1; break; }
+            side = concolic_string_concat(ctx, w->acc, side);   /* consumes both */
+            n--;
+            if (!n) { r = side; break; }
+        }
+        if (!n) break;
+    }
+    free(st);
+    return r;
+}
+
 /* The hook tables are two sets because they answer two questions. What a concolic value does once it exists
    (how it adds, compares, coerces, reports its type) is the value class's semantics and is installed wherever
    a concolic can be reached; without it `"x" + document.cookie` throws "toPrimitive" from an expression the

@@ -288,7 +288,7 @@ typedef struct {
        between them -- and a table left in a C local would not survive that. It is walked by hpr_visit for the
        same reason every other slot is. */
     JSValue                 classic_sym;
-    uint8_t                 proposed;   /* step 5's url had its domain's proposal asked (document_address_propose) */
+    unsigned                proposed;   /* step 5's url's holes asked for their proposals (document_address_propose) */
 } HprState;
 
 static void hpr_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -314,6 +314,9 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     StructuredWithTransfer serialized;
     UrlRecord doc_url, target;
     const char *url_arg = NULL;
+    /* Step 5's url as this stage spends it: the argument, a concatenation holding no example derived again over
+       its holes' proposals (concolic_rederive). Owned; JS_UNDEFINED where step 5 parses nothing. */
+    JSValue url_val = JS_UNDEFINED;
     char *new_url = NULL;
     bool have_target = false, query_is_base = false;
     int magic = idl_step_magic(hdr), r;
@@ -336,10 +339,9 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     DCHECK(argc >= 2, "pushState/replaceState ran with fewer than its two required arguments — `any data` and "
                       "`DOMString unused` are both required, so §3.6's arity check answered that before this "
                       "body was entered");
-    /* Step 5's url, a source's own read holding no example, takes its domain's proposal before any step runs: the
-       flow composes it as its next work and this stage re-enters reading it. */
-    if (argc >= 3 && !s->proposed && document_address_propose(argv[2])) {
-        s->proposed = 1;
+    /* Step 5's url, holding no example, has its holes' string domains propose before any step runs: the flow
+       composes each as its next work and this stage re-enters reading them. */
+    if (argc >= 3 && document_address_propose(argv[2], &s->proposed)) {
         JS_FreeValue(ctx, cb_result);
         return JS_STEP_YIELD;
     }
@@ -406,7 +408,8 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
            one place a value is spent for its bytes, and it is where the OTHER arm — a concolic carrying no
            example, which is a Document whose address this run does not know — crashes by name for all three
            of the arrivals that make a computed value an address. */
-        url_arg = document_address_example(ctx, argv[2]);
+        url_val = concolic_rederive(ctx, argv[2]);
+        url_arg = document_address_example(ctx, url_val);
     }
     /* STEP 5's EMPTINESS TEST IS DECIDED BY THE EXAMPLE, WHICH IS NARROWER THAN THE SPEC AND IS NOT WRONG.
        This is the engine running the real predicate on the real concrete, which is how every example in this
@@ -423,6 +426,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
            object of history" — whose API base URL is this document's address, already parsed above. */
         if (!url_parse_query_is_base(&target, url_arg, strlen(url_arg), &doc_url, &query_is_base)) {
             JS_FreeCString(ctx, url_arg);
+            JS_FreeValue(ctx, url_val);
             structured_with_transfer_free(ctx, &serialized);
             url_record_free(&doc_url);
             url_record_free(&target);
@@ -434,6 +438,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
         have_target = true;
         if (!document_can_have_url_rewritten(&doc_url, &target)) {
             JS_FreeCString(ctx, url_arg);
+            JS_FreeValue(ctx, url_val);
             structured_with_transfer_free(ctx, &serialized);
             url_record_free(&doc_url);
             url_record_free(&target);
@@ -484,8 +489,8 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
 
         /* The parse is URL §4.4's over [url, base], url.c's own record form, so the members the page's bytes
            decide stay decided and a base the run computed keeps its dependence. */
-        if (have_target && (concolic_is(argv[2]) || concolic_is(base))) {
-            JSValueConst ops[2] = { argv[2], base };
+        if (have_target && (concolic_is(url_val) || concolic_is(base))) {
+            JSValueConst ops[2] = { url_val, base };
             JSValue rec = url_construct_unknown(ctx, 2, ops);
 
             DCHECK(concolic_is(rec), "§7.2.5 step 5's parse over an unknown operand derived a known record");
@@ -496,6 +501,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
             s->new_url = serialized_url;
         }
         JS_FreeValue(ctx, base);
+        JS_FreeValue(ctx, url_val);
     }
     s->classic = JS_NewArrayBufferCopy(ctx, serialized.data.buf, serialized.data.len);
     CHECK(!JS_IsException(s->classic),

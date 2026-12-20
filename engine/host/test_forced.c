@@ -1364,13 +1364,14 @@ static const TfServed TF_SERVED[] = {
     /* HTML_NAVDEST's record: a route the document pushes and a member it assigns to `location.hash`. */
     { "https://x.test/api/navdestrec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
     /* HTML_UNKADDR's record: the members the document gates and then hands to an address arrival. */
-    { "https://x.test/api/unkaddrrec", "application/json", "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\"}" },
+    { "https://x.test/api/unkaddrrec", "application/json",
+      "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\",\"c\":\"/a\"}" },
     /* HTML_UNKOPEN's record: the member the document gates and then opens. */
     { "https://x.test/api/unkopenrec", "application/json", "{\"o\":\"/a\"}" },
     /* HTML_UNKNAV's record: the members the document gates and then navigates to, and the one it navigates to as
        observed. */
     { "https://x.test/api/unknavrec", "application/json",
-      "{\"o\":\"/a\",\"h\":\"/a\",\"a\":\"/a\",\"g\":\"/unknav/obs\"}" },
+      "{\"o\":\"/a\",\"h\":\"/a\",\"a\":\"/a\",\"c\":\"/a\",\"g\":\"/unknav/obs\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */

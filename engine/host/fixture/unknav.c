@@ -27,6 +27,11 @@ static void probes_unknav(const char *js, Probe *tab, int *n) {
     unknav_row(js, tab, n, "\"/api/unassignforced", "\"/api/unassignobserved", "https://x.test/unknav/assign",
                "there is no /api/unassignforced record: assign()'s url held no example on the forced arm",
                "no pinned forced load of /unknav/assign: assign() did not navigate to the url's proposal");
+    unknav_row(js, tab, n, "\"/api/uncatforced", "\"/api/uncatobserved", "https://x.test/unknav/cat/",
+               "there is no /api/uncatforced record: the href setter's concatenated value held no example on the "
+               "forced arm",
+               "no pinned forced load under /unknav/cat/: the href setter did not navigate to the concatenation "
+               "derived again over the member's proposal");
     {
         const char *why = NULL; int tt = 1;
 

@@ -5285,7 +5285,7 @@ typedef struct {
     JSValue result;   /* the chosen navigable's proxy (owned) */
     uint8_t noopener; /* §7.2.2.1 step 18 needs it after the navigable is made */
     uint8_t ua_phase; /* user_activation_transient_run's sub-sequence */
-    uint8_t proposed; /* step 3's url had its domain's proposal asked (document_address_propose), once per call */
+    unsigned proposed; /* step 3's url's holes asked for their proposals (document_address_propose) */
     NavigableNavigateWork nav;   /* step 16.1's navigate, held across the page's `navigate` listeners */
 } OpenState;
 
@@ -5324,12 +5324,10 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         s->result = JS_UNDEFINED;
         navigable_navigate_start(&s->nav);
     }
-    /* Step 3's url, a source's own read holding no example, takes its domain's proposal before any step runs, as
-       §7.2.4's members' value does: the flow composes it as its next work and this stage re-enters reading it. */
-    if (hdr->stage == OPEN_CHOOSE && argc > 0 && !s->proposed && document_address_propose(argv[0])) {
-        s->proposed = 1;
+    /* Step 3's url, holding no example, has its holes' string domains propose before any step runs, as §7.2.4's
+       members' value does: the flow composes each as its next work and this stage re-enters reading them. */
+    if (hdr->stage == OPEN_CHOOSE && argc > 0 && document_address_propose(argv[0], &s->proposed))
         return JS_STEP_YIELD;
-    }
     /* §7.2.2.1 STEP 4's ENCODING-PARSE IS WHERE THE PAGE'S VALUE BECOMES A DESTINATION, so the question asked
        here is the one §7.2.4's `href` setter asks at its own step 2, and it is asked with the same two calls
        rather than with a second mechanism beside them. What it is NOT is a second detector: solver/solve.h
@@ -5350,9 +5348,16 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        THE ANNOUNCEMENT IS UNCONDITIONAL ON TAINT for the same reason §7.2.4's is: solver/solve.c's URL detector
        is BOTH the exploration-time recorder and the verification-time fire oracle, and a candidate run's value
        is a plain String by construction — declining to announce it would leave the oracle nothing to observe. */
-    /* Unknown input's bytes are its example or the proposal above: document_address_example is the one place an
-       address value is spent for its bytes, and it names the unknown-address capability for a value holding none. */
-    url    = argc > 0 ? document_address_example(ctx, argv[0]) : NULL;
+    /* Unknown input's bytes are its example or the proposal above, a concatenation holding none derived again over
+       its holes' proposals (concolic_rederive): document_address_example is the one place an address value is
+       spent for its bytes, and it names the unknown-address capability for a value holding none. */
+    url = NULL;
+    if (argc > 0) {
+        JSValue a = concolic_rederive(ctx, argv[0]);
+
+        url = document_address_example(ctx, a);
+        JS_FreeValue(ctx, a);
+    }
     /* §7.3.1.7's TARGET IS A NAVIGABLE NAME AND NOT A SINK, and it is exactly that difference that makes an
        unknown one a crash here rather than an announcement: there is no class for it to arrive at, and the
        rules for choosing a navigable compare the name for EQUALITY against every navigable in the group, which

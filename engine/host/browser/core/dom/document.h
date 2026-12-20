@@ -466,11 +466,14 @@ JSValue document_url_value(JSContext *ctx);
    address is UNKNOWN, which is a capability this engine does not have, and the crash naming it is here. */
 const char *document_address_example(JSContext *ctx, JSValueConst address);
 
-/* Whether `address`, a source's own read holding no example, now has its string domain's proposal pending
-   (solver/concolic.h's concolic_propose_present): the arrival's machine yields, the flow composes the proposal as
-   its next work, and the re-entered step reads the address holding it. False for bytes, a value holding an
-   example, a derivation, and a read whose domain proposes nothing; an arrival asks once per call. */
-bool document_address_propose(JSValueConst address);
+/* Whether a hole of `address`, a value holding no example, now has its string domain's proposal pending
+   (solver/concolic.h's concolic_propose_hole): the address itself where it is a source's own read, else the
+   next read among a concatenation's holes, `*asked` (zero at the arrival's first entry, kept on its machine)
+   counting the holes asked. The arrival's machine yields, the flow composes the proposal as its next work, and the
+   re-entered step asks again until no hole is left; a concatenation is then derived again over the proposals
+   (concolic_rederive) before its bytes are spent. False for bytes, a value holding an example, and once every
+   hole was asked. */
+bool document_address_propose(JSValueConst address, unsigned *asked);
 
 /* §4.2.3's STEPS RUN IN THE NODE'S DOCUMENT'S REALM — see document.c. `document_realm_of` answers NULL for a
    document no record was ever built for (a solver scratch parse), which is a caller's business to assert. */

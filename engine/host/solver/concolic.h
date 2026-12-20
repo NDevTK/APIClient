@@ -1705,6 +1705,17 @@ void        concolic_propose(const char *read, int nonempty);
 int         concolic_propose_present(JSValueConst v);
 /* 1 when `v` is a source's own read with an identity, the value concolic_propose_present proposes for. */
 int         concolic_reads_source(JSValueConst v);
+/* The holes of `v`, a value holding no example, in spelling order: `v` itself where it is no concatenation, else
+   the leaves of its kept operands (a concatenation holding its own example is one side and no hole). The first
+   hole numbered `*next` or later that is a source's own read holding no example has concolic_propose_present asked
+   of it, and `*next` passes it, so a caller asking again goes on to the next. 1 when a proposal is pending. */
+int         concolic_propose_hole(JSValueConst v, unsigned *next);
+/* `v` derived again, owned: a §13.15.3 string concatenation holding no example is run again through
+   concolic_string_concat over its kept sides (the page's bytes as its spelling keeps them, each concatenation
+   holding none derived again the same way, every other value as itself), so its example is the real operation's
+   over the examples its holes hold now, a proposal among them, and it spells `v`'s shape. Any other value is
+   `v`. */
+JSValue     concolic_rederive(JSContext *ctx, JSValueConst v);
 int         concolic_propose_pending(void);
 /* Runs the pending proposal's next units as the running flow's work: 1 once composed and installed, 0 when the
    policy took the thread. Installed, every read of the component and of its getter, and every value this flow

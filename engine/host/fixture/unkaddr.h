@@ -1,6 +1,7 @@
 /* The unknown-address document: a reply member whose example a branch contradicts reaches HTML §7.2.5's
-   pushState and replaceState and HTML §7.2.4's pathname and search setters holding no example, so each arrival
-   asks the member's string domain for the address's bytes (core/dom/document.h's document_address_propose). The
+   pushState and replaceState and HTML §7.2.4's pathname and search setters holding no example, alone or
+   concatenated after a page literal, so each arrival asks the member's string domain for the address's bytes
+   (core/dom/document.h's document_address_propose). The
    observed run takes every `observed` arm; each forced arm runs its sink and goes on to its `forced` request.
    One of test_forced.c's exploring documents (its TF_DOCS table); it ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -23,6 +24,8 @@ static const char HTML_UNKADDR[] =
     "  else fetch('/api/uasearchobserved');"
     "  if (u.n !== '/a') { location.pathname = u.n; fetch('/api/uapathforced'); }"
     "  else fetch('/api/uapathobserved');"
+    "  if (u.c !== '/a') { history.pushState(null, '', '/p/' + u.c); fetch('/api/uapushcatforced'); }"
+    "  else fetch('/api/uapushcatobserved');"
     "})();"
     "</script>"
     TF_CANVAS_INK

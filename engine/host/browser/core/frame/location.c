@@ -844,9 +844,9 @@ typedef struct {
        either arm needs it). */
     JSValue source;
     uint8_t ua_phase;   /* user_activation_transient_run's sub-sequence, for step 6 before a fragment */
-    /* The given value had its string domain's proposal asked (document_address_propose), once per call: zero
-       when the machine is made, and loc_navigate_start leaves it, since the re-entered stage reads the proposal. */
-    uint8_t proposed;
+    /* The given value's holes whose string domains' proposals were asked (document_address_propose): zero when
+       the machine is made, and loc_navigate_start leaves it, since the re-entered stage reads the proposals. */
+    unsigned proposed;
 } LocNavigate;
 
 static void loc_navigate_start(LocNavigate *w)
@@ -1014,8 +1014,18 @@ static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_i
     return value_is_whole_url && solve_url_sink(ctx, val);
 }
 
+/* Unknown input's example as a String, where it holds one (concolic_example_string): a concatenation holding none
+   is derived again over its holes' proposals first (concolic_rederive). */
+static JSValue loc_example_string(JSContext *ctx, JSValueConst val)
+{
+    JSValue r = concolic_rederive(ctx, val), ex = concolic_example_string(ctx, r);
+
+    JS_FreeValue(ctx, r);
+    return ex;
+}
+
 /* The given value as bytes, for every member that takes one. Unknown input answers its example
-   (concolic_example_string), which is its string domain's proposal where the member asked one: the member's steps
+   (loc_example_string), which is its string domain's proposal where the member asked one: the member's steps
    run on it, as §7.2.5 step 5 runs on pushState's argument's, and the destination is derived from the value
    (loc_destination). `fragment_alone` is the hash setter's: it writes the fragment alone, so a value holding no
    example runs its steps on the empty string, which stands for the units the value holds and gives step 6's
@@ -1030,7 +1040,7 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, const char 
     const char *b;
 
     if (!concolic_is(val)) return JS_ToCStringLen(ctx, len, val);
-    ex = concolic_example_string(ctx, val);
+    ex = loc_example_string(ctx, val);
     if (JS_IsUndefined(ex) && fragment_alone) {
         JSValue empty = JS_NewString(ctx, "");
 
@@ -1080,7 +1090,7 @@ static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, cons
     v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
     /* A value carrying no example ran the steps on a stand-in (loc_value_bytes), so `dest` is no example. */
     if (concolic_is(val)) {
-        ex = concolic_example_string(ctx, val);
+        ex = loc_example_string(ctx, val);
         has_example = !JS_IsUndefined(ex);
         JS_FreeValue(ctx, ex);
     }
@@ -1285,12 +1295,10 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* STEP 2 for every member but `href`, whose note says it intentionally has none. */
     if (magic != LOC_HREF) loc_assert_same_origin_domain(ctx);
 
-    /* A value that is a source's own read holding no example takes its domain's proposal, and this stage
-       re-enters reading it; the hash setter's steps run on the empty stand-in (loc_value_bytes). */
-    if (magic != LOC_HASH && !w->proposed && document_address_propose(val)) {
-        w->proposed = 1;
-        return JS_STEP_YIELD;
-    }
+    /* A value holding no example has its holes' string domains propose (a source's own read, or the reads a
+       concatenation spells), and this stage re-enters reading them; the hash setter's steps run on the empty
+       stand-in (loc_value_bytes). */
+    if (magic != LOC_HASH && document_address_propose(val, &w->proposed)) return JS_STEP_YIELD;
     /* §7.2.4's href setter step 2 DESTINATION, announced to the @S URL-context detector — see the partition
        above for why `href` is the only one of the nine members this body serves that reaches it. */
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
@@ -1567,11 +1575,8 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     if (loc_document_is_null(ctx)) return JS_STEP_DONE;             /* step 1, both */
     if (magic == LOC_ASSIGN) loc_assert_same_origin_domain(ctx);    /* step 2, assign only */
 
-    /* The url, a source's own read holding no example, takes its domain's proposal, as the setters' value does. */
-    if (!w->proposed && document_address_propose(argv[0])) {
-        w->proposed = 1;
-        return JS_STEP_YIELD;
-    }
+    /* The url, holding no example, has its holes' domains propose, as the setters' value does. */
+    if (document_address_propose(argv[0], &w->proposed)) return JS_STEP_YIELD;
     /* §7.2.4's `USVString url` ARGUMENT IS THE WHOLE DESTINATION for both of these — the assert above has just
        established that this body's magic is one of its own two — so both are the @S URL sink unconditionally.
        See the partition above the byte conversion. */
