@@ -4215,6 +4215,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "cursor", "auto" },
     /* css-ui-4 §6.1 "Controlling content selection", `Initial: auto`; lexbor's registry has none. */
     { "user-select", "auto" },
+    /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
+    { "touch-action", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },

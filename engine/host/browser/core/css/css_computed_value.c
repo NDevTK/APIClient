@@ -46,6 +46,7 @@
 #include "core/css/css_property_applies.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
 #include "core/css/css_syntax_match.h"
@@ -3917,6 +3918,18 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        absence shows, once that act exists, as a person's selection ending inside a `user-select: none` element. */
     case CSS_PROPERTY_USER_SELECT:
         return spec;
+    /* Pointer Events 4 §7.1: `Computed value: same as specified value`, over a value core/css/css_touch_action.h
+       admitted, with Chrome 155's `manipulation` for all three terms.
+       Named residual. Not covered: §7.2's direct manipulation behaviour (the pan and zoom a touch may start, and
+       the pointercancel that suppresses its stream); this engine has no touch or pen act. Next diff builds: a
+       touch act in core/input, its pan bounded by the intersection of this value over the ancestors. Its absence
+       shows, once that act exists, as a pan starting inside a `touch-action: none` element. */
+    case CSS_PROPERTY_TOUCH_ACTION: {
+        char *out = css_touch_action_computed(spec);
+
+        free(spec);
+        return out;
+    }
     /* css-masking-1 Appendix A: `Computed value: as specified`, which Chrome 155 reads with each length
        absolute (`2em` as `32px` under a 16px font), over a value core/css/css_clip.h admitted. It is reported
        whatever the element's `position`, as Chrome reports it. */

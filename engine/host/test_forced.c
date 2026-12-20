@@ -2157,6 +2157,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssui.h"
 #include "fixture/cssclip.h"
 #include "fixture/objectfit.h"
+#include "fixture/touchaction.h"
 #include "fixture/cssshadow.h"
 #include "fixture/csstransition.h"
 #include "fixture/compilererest.h"
@@ -2827,6 +2828,7 @@ TF_DOCS[] = {
     { "cssui", HTML_CSSUI },
     { "cssclip", HTML_CSSCLIP },
     { "objectfit", HTML_OBJECTFIT },
+    { "touchaction", HTML_TOUCHACTION },
     { "cssshadow", HTML_CSSSHADOW },
     { "csstransition", HTML_CSSTRANSITION },
     { "compilererest", HTML_COMPILERE_REST },
