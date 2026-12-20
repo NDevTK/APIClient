@@ -2561,6 +2561,17 @@ void flow_resume_stand(long *armed, long *met, long *left) {
     *left = g_resume_left;
 }
 
+void flow_resume_standing(long *stubs, long *unmet) {
+    DCHECK(stubs != NULL && unmet != NULL, "the resumed members standing were asked for with nowhere to put them");
+    *stubs = *unmet = 0;
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *f = FLOW_AT(i);
+
+        *stubs += f->resume_stub || (f->cold && f->restore != NULL);
+        *unmet += f->resume_armed && !f->resume_met;
+    }
+}
+
 /* A rebuilt member reaches its parked stand series' move count: it stands where its parked path stood when the
    digests are equal and its next move (at `coord`, -1 at departure) is past the parked coordinate. Engine work is a
    function of the path, so a member replayed by re-execution and one restored from its counters both reach the

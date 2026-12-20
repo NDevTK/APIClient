@@ -2400,6 +2400,9 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
+/* Standing members of a resumed residue no pick has rebuilt or restored yet (`stubs`), and standing members handed
+   parked counters whose stand series has not reached their move count (`unmet`). */
+void  flow_resume_standing(long *stubs, long *unmet);
 /* The member's optimism denominator in work, `Q*(1 + orphan_seen) + max(site_served, W*priced)` with
    Q = ENGINE_PULL_WORK and W = FLOW_PRICED_WORK: engine.c's rank assertions snapshot it. */
 int64_t flow_optimism_den(const Flow *f);

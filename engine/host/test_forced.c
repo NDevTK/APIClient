@@ -17840,6 +17840,27 @@ static int fixture_resume_hook(void) {
     return 0;
 }
 
+/* A named document's resumed session's hook (`--doc <name> --cold-resume <path>`): its moment is the resume's own
+   question answered for the members a pick has rebuilt or restored, each of them having met its parked stand series
+   or departed (flow.h's flow_resume_standing), and it parks there; the stubs no pick reached are parked again
+   unwritten, for `--cold-repark`'s next session. Sampled at the exploring hook's cadence. */
+static int g_resumed_doc_moment;
+static int fixture_resumed_doc_hook(void) {
+    static long next;
+    long armed, met, left, stubs, unmet;
+
+    tf_host_consult(g_probe_ctx);
+    if (engine_sched_events() < next) return 0;
+    next = engine_sched_events() + PROBE_SAMPLE_EVERY;
+    flow_resume_standing(&stubs, &unmet);
+    flow_resume_stand(&armed, &met, &left);
+    printf("@RESUMESTAND {\"events\":%ld,\"flows\":%d,\"stubs\":%ld,\"unmet\":%ld,\"armed\":%ld,\"met\":%ld,"
+           "\"left\":%ld}\n", engine_sched_events(), flow_count(), stubs, unmet, armed, met, left);
+    fflush(stdout);
+    g_resumed_doc_moment = armed > 0 && unmet == 0;
+    return g_resumed_doc_moment;
+}
+
 /* --cold-repark's hook: the park, at the first consultation, before any pick, with the stubs standing counted. */
 static int fixture_repark_hook(void) {
     Flow *f;
@@ -32467,7 +32488,16 @@ int main(int argc, char **argv) {
     /* A recipe in hex, as a finding of an earlier `--doc refire` run states it: this run is a fresh instance
        whose only member is that recipe, under TF_REFIRE_FRESH. */
     const char *refire_recipe_path = arg_val(argc, argv, "--refire-recipe");
-    int cold_doc = (cold_park_path || cold_resume_path || cold_whole_path) ? 1 : 0;
+    const char *doc_name = arg_val(argc, argv, "--doc");
+    /* A named document's round trip: its exploring session, with its rows and its completion moment, writes the
+       residue it parks to `--cold-park`'s store, and a later session resumes that store (`--cold-resume`) and may
+       write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
+    int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
+    int resumed_doc = doc_round_trip && cold_resume_path;
+    /* Under `--cold-resume-other-build` the resume reads the residue as another binary's: its claim and the host's
+       writer record both name another digest, so every member replays from its recipe. */
+    int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
+    int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
        re-parks what it did not finish, so this is a limit of the FIXTURE's verdict and not of the tier: the
@@ -32494,7 +32524,11 @@ int main(int argc, char **argv) {
            "the close-request document was asked for together with another — its rows are an arithmetic over "
            "`model-a-potential-close-request`, which counts one scheduler step per member asked a close "
            "request, so they are statements about a frontier with exactly the members HTML_POPOVER creates");
-    const char *doc_name = arg_val(argc, argv, "--doc");
+    DCHECK(!doc_name || (!cold_whole_path && !cold_whole_ref && !refire_recipe_path),
+           "`--doc` was given beside the whole run or a re-fire recipe, which are HTML_COLD's and the re-fire "
+           "documents' sessions; a named document's round trip is `--cold-park`, then `--cold-resume`");
+    DCHECK(!resume_other_build || cold_resume_path,
+           "`--cold-resume-other-build` reads a resumed residue as another binary's, and this run resumes nothing");
     DCHECK(!(doc_name && (popover_doc || cold_doc || min_doc)),
            "`--doc` was given beside a flag that selects its own document — one invocation is one document, "
            "so the probe table would answer for whichever the selection below happened to prefer");
@@ -32505,7 +32539,8 @@ int main(int argc, char **argv) {
     g_doc = doc;
     tf_host_select(doc_name);
     g_probe_ctx = ctx;
-    g_sess = cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
+    g_sess = doc_round_trip ? (resumed_doc ? SESS_RESUME : SESS_EXPLORE)
+           : cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
            : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
 #if REACH_RECORDED
@@ -32836,9 +32871,20 @@ int main(int argc, char **argv) {
     /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
        resuming session's record of which binary parked what it resumes. */
 #if !defined(__EMSCRIPTEN__)
-    uint64_t tf_binary = cold_doc ? tf_binary_digest() : 0, tf_writer = 0;
-    if (cold_doc) cold_set_binary_digest(tf_binary);
-    if (cold_resume_path) cold_set_residue_writer(tf_writer = tf_park_writer_load(cold_resume_path));
+    uint64_t tf_binary = (cold_doc || doc_round_trip) ? tf_binary_digest() : 0, tf_writer = 0;
+    if (cold_doc || doc_round_trip) cold_set_binary_digest(tf_binary);
+    if (cold_resume_path) tf_writer = tf_park_writer_load(cold_resume_path);
+    if (resume_other_build) {
+        char *claims_other;
+
+        DCHECK(tf_writer == tf_binary, "`--cold-resume-other-build` was given for a residue another binary parked, "
+                                       "which replays without it");
+        tf_writer = tf_binary ^ 1;
+        claims_other = tf_park_claiming(cold_residue, tf_writer);
+        free(cold_residue);
+        cold_residue = claims_other;
+    }
+    if (cold_resume_path) cold_set_residue_writer(tf_writer);
 #endif
     /* WHEN THIS ENGINE LEAVES MEMORY — ONE seam, and the two sessions that install it answer it about different
        things because they are measuring different things. The --cold-park session's moment is a statement about
@@ -32847,7 +32893,8 @@ int main(int argc, char **argv) {
        frontier is unbounded and "it drained" is a completion condition no document owes anybody. The --cold-resume
        and --cold-whole sessions never park: their documents drain, and their hooks only tag members at an instant
        (the resume's first consultation, the whole run's park moment) so their lineages can be compared. */
-    if (cold_park_path)            engine_set_park_hook(fixture_want_park);
+    if (doc_round_trip)            engine_set_park_hook(resumed_doc ? fixture_resumed_doc_hook : fixture_have_answers);
+    else if (cold_park_path)       engine_set_park_hook(fixture_want_park);
     else if (cold_repark_path)     engine_set_park_hook(fixture_repark_hook);
     else if (cold_whole_path)      engine_set_park_hook(fixture_whole_hook);
     else if (cold_resume_path)     engine_set_park_hook(fixture_resume_hook);
@@ -33090,8 +33137,20 @@ int main(int argc, char **argv) {
     /* Under --lifecycle the document's programs are never handed to the scheduler, so the probe table states
        nothing about this run; the verdict is that the agent's life reached its end, and any defect on that
        path has already aborted through its own DCHECK. */
-    int h_ok = lifecycle ? 1 : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
-    if (lifecycle) unasked[0] = 0;
+    /* A named document's resumed session asks none of its document's rows, which are its exploring session's: its
+       statement is that the residue was read, its members were handed their parked counters, every one whose
+       series reached the parked move count agreed with it, and the moment came. */
+    long rs_armed = 0, rs_met = 0, rs_left = 0;
+    int h_ok;
+
+    if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    h_ok = lifecycle ? 1
+         : resumed_doc ? !g_cr.refused && rs_armed > 0 && rs_left == 0 && g_resumed_doc_moment
+         : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
+    if (lifecycle || resumed_doc) unasked[0] = 0;
+    if (resumed_doc && !h_ok)
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
@@ -33106,6 +33165,10 @@ int main(int argc, char **argv) {
                "answered, so nothing here is a verdict on the revision; each named row carries its own `why` "
                "in the @H stream above, and `@HUNASKED` names them at every sample including the ones where "
                "other rows were still 0\n", unasked);
+    else if (h_ok && resumed_doc)
+        printf("PASS: the residue at %s resumed into `%s`: %ld members were handed their parked counters, and the "
+               "%ld whose series reached the parked move count agreed with it%s\n", cold_resume_path, doc_name,
+               rs_armed, rs_met, cold_repark_path ? "; the frontier was written again at --cold-repark" : "");
     else if (h_ok)
         printf("%s\n", cold_doc
             ? (cold_park_path
