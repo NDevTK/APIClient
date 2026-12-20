@@ -1,0 +1,4 @@
+[HTTP/1.0 407 Proxy Authentication Required
+Proxy-Authenticate: Basic realm="r"
+
+body

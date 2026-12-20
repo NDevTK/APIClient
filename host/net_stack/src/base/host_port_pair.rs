@@ -28,3 +28,14 @@ impl HostPortPair {
         self.port
     }
 }
+
+/// ToString: `host:port`, an IPv6 literal bracketed (HostForURL).
+impl std::fmt::Display for HostPortPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}

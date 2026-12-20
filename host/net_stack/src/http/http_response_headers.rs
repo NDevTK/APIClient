@@ -4,10 +4,12 @@
 //! list), whose values after the first are continuations with an empty name.
 //!
 //! Named residual. Not covered: the cache's half (freshness lifetimes, validation, Age, Date, Expires,
-//! Cache-Control directives, Update and Persist), header editing (AddHeader, SetHeader, RemoveHeader,
-//! ReplaceStatusLine), GetMimeTypeAndCharset, GetContentRangeFor206 and the Builder. Next diff: each with its
+//! Cache-Control directives, Update and Persist), header editing other than removal (AddHeader, SetHeader,
+//! RemoveHeaderLine, ReplaceStatusLine), GetMimeTypeAndCharset, GetContentRangeFor206 and the Builder. Next diff: each with its
 //! consumer, beginning with the content type the network process reports for a reply. Absence shows as a reply
 //! field the zone parses from the raw block itself.
+
+use std::collections::BTreeSet;
 
 use super::http_util::{ValuesIterator, assemble_raw_headers, is_non_coalescing_header};
 use super::http_version::HttpVersion;
@@ -450,6 +452,61 @@ impl HttpResponseHeaders {
     pub fn raw_headers(&self) -> &[u8] {
         &self.raw_headers
     }
+
+    /// MergeWithHeaders: `raw_headers` (a status line and its NUL) followed by each header line whose lower-case
+    /// name is not in `headers_to_remove`, with all its values, parsed anew.
+    fn merge_with_headers(
+        &mut self,
+        mut raw_headers: Vec<u8>,
+        headers_to_remove: &BTreeSet<Vec<u8>>,
+    ) {
+        let mut i = 0;
+        while i < self.parsed.len() {
+            debug_assert!(!self.parsed[i].is_continuation());
+            // The header's last value: the entry before the next header's first.
+            let mut k = i;
+            while k + 1 < self.parsed.len() && self.parsed[k + 1].is_continuation() {
+                k += 1;
+            }
+            let name = self.header_name(&self.parsed[i]).to_ascii_lowercase();
+            if !headers_to_remove.contains(&name) {
+                raw_headers.extend_from_slice(
+                    &self.raw_headers[self.parsed[i].name_begin..self.parsed[k].value_end],
+                );
+                raw_headers.push(0);
+            }
+            i = k + 1;
+        }
+        raw_headers.push(0);
+        self.raw_headers.clear();
+        self.parsed.clear();
+        self.parse(&raw_headers);
+    }
+
+    /// The status line with its NUL, the start of a block MergeWithHeaders completes.
+    fn status_line_block(&self) -> Vec<u8> {
+        let end = self
+            .raw_headers
+            .iter()
+            .position(|&c| c == 0)
+            .expect("the raw block's status line ends in a NUL");
+        self.raw_headers[..=end].to_vec()
+    }
+
+    /// RemoveHeader: every line of `name`, compared case-insensitively.
+    pub fn remove_header(&mut self, name: &[u8]) {
+        self.remove_headers(&[name]);
+    }
+
+    /// RemoveHeaders: every line of each of `header_names`, compared case-insensitively.
+    pub fn remove_headers(&mut self, header_names: &[&[u8]]) {
+        let to_remove = header_names
+            .iter()
+            .map(|n| n.to_ascii_lowercase())
+            .collect();
+        let new_raw_headers = self.status_line_block();
+        self.merge_with_headers(new_raw_headers, &to_remove);
+    }
 }
 
 /// net/http/http_response_headers_unittest.cc at 155.0.8059.84: the cases for what this file ports, case for
@@ -885,5 +942,55 @@ mod tests {
     fn try_to_create_with_nul() {
         let headers = b"HTTP/1.1 200 OK\0Content-Type: application/octet-stream\0\0";
         assert_eq!(HttpResponseHeaders::try_to_create(headers), None);
+    }
+
+    /// RemoveHeaderTest over kRemoveHeaderTests.
+    #[test]
+    fn remove_header() {
+        let cases: [(&[u8], &[u8], &[u8]); 2] = [
+            (
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nCache-control: max-age=10000\nContent-Length: 450\n",
+                b"Content-Length",
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nCache-control: max-age=10000\n",
+            ),
+            (
+                b"HTTP/1.1 200 OK\nconnection: keep-alive  \nContent-Length  : 450  \nCache-control: max-age=10000\n",
+                b"Content-Length",
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nCache-control: max-age=10000\n",
+            ),
+        ];
+        for (orig_headers, to_remove, expected_headers) in cases {
+            let mut parsed = parse(orig_headers);
+            parsed.remove_header(to_remove);
+            assert_eq!(to_simple_string(&parsed), expected_headers);
+        }
+    }
+
+    /// RemoveHeadersTest over kRemoveHeadersTests.
+    #[test]
+    fn remove_headers() {
+        type Row = (&'static [u8], &'static [&'static [u8]], &'static [u8]);
+        let cases: [Row; 3] = [
+            (
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nCache-control: max-age=10000\nContent-Length: 450\n",
+                &[b"Content-Length", b"CACHE-control"],
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\n",
+            ),
+            (
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nContent-Length: 450\n",
+                &[b"foo", b"bar"],
+                b"HTTP/1.1 200 OK\nconnection: keep-alive\nContent-Length: 450\n",
+            ),
+            (
+                b"HTTP/1.1 404 Kinda not OK\nconnection: keep-alive  \n",
+                &[],
+                b"HTTP/1.1 404 Kinda not OK\nconnection: keep-alive\n",
+            ),
+        ];
+        for (orig_headers, to_remove, expected_headers) in cases {
+            let mut parsed = parse(orig_headers);
+            parsed.remove_headers(to_remove);
+            assert_eq!(to_simple_string(&parsed), expected_headers);
+        }
     }
 }

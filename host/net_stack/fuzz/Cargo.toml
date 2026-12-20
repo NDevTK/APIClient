@@ -210,6 +210,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "http_proxy_client_socket"
+path = "fuzz_targets/http_proxy_client_socket.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "http2_frame_decoder"
 path = "fuzz_targets/http2_frame_decoder.rs"
 test = false

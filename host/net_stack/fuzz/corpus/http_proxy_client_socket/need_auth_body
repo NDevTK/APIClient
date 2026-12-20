@@ -1,0 +1,6 @@
+[HTTP/1.1 407 Proxy Authentication Required
+Proxy-Authenticate: Basic realm="MyRealm1"
+Content-Length: 10
+
+0123456789HTTP/1.1 200 Connection Established
+
