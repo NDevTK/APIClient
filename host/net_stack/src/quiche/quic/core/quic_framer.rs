@@ -6,7 +6,8 @@
 //! sizes and the gQUIC Append* writers) have no counterpart, and AppendTypeByte and AppendStreamFrame are
 //! AppendIetfFrameType and AppendIetfStreamFrame. Nor are the ACK receive timestamps: no caller in Chrome sets a
 //! maximum per ACK, so none are read or written. Nor is what only a server calls: BuildVersionNegotiationPacket,
-//! BuildIetfStatelessResetPacket, the version negotiation probes and the dispatcher's ParsePublicHeader.
+//! BuildIetfStatelessResetPacket, the version negotiation probes and ParsePublicHeaderDispatcher. ParsePublicHeader
+//! itself is the client's header reader too: ProcessIetfPacketHeader calls it for every IETF QUIC packet.
 
 use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
