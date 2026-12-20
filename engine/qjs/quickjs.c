@@ -10143,6 +10143,21 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     return js_new_cfunction(ctx, func, name, length, cproto, magic, proto_val, n_fields, JS_ATOM_NULL);
 }
 
+void JS_SetFunctionDefName(JSContext *ctx, JSValueConst fn, const char *spelling)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(fn);
+    size_t n = strlen(spelling);
+
+    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.realm == ctx,
+           "a definition name was given to something other than a C function of the naming realm");
+    DCHECK(n >= 2 && n < JS_INTRINSIC_NAME_MAX && spelling[0] == '%' && spelling[n - 1] == '%',
+           "a definition name is not a `%…%` spelling JS_IntrinsicName composes within its bound");
+    if (p->u.cfunc.creation_ord != 0) return;
+    DCHECK(p->u.cfunc.named.def_name == JS_ATOM_NULL, "a C function was given a second definition name");
+    p->u.cfunc.named.def_name = JS_NewAtom(ctx, spelling);
+    CHECK(p->u.cfunc.named.def_name != JS_ATOM_NULL, "OOM naming a host-made function by its definition");
+}
+
 /* Note: at least 'length' arguments will be readable in 'argv' */
 JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
                          const char *name,
@@ -98625,10 +98640,26 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
         default:
             n_args = 1;
         }
-        func_obj = JS_NewCFunction3(ctx, NULL,
-                                    native_error_name[i], n_args,
-                                    JS_CFUNC_step_ctor, STEPDEF_ERROR_CTOR_BASE + i,
-                                    ctx->error_ctor, 0);
+        /* ECMAScript §6.1.7.4 Well-Known Intrinsic Objects' names: `%TypeError%` and `%TypeError.prototype%`, the
+           WebAssembly JS API's three under their namespace. Both are made once per realm outside page code, so
+           they are named by their definition, as a function list's namespace object and builtins are. */
+        {
+            char nb[JS_INTRINSIC_NAME_MAX];
+            const char *ns = i >= JS_WASM_COMPILE_ERROR ? "WebAssembly." : "";
+            JSObject *pp = JS_VALUE_GET_OBJ(ctx->native_error_proto[i]);
+
+            DCHECK(pp->class_id == JS_CLASS_OBJECT && pp->u.object.def_name == JS_ATOM_NULL &&
+                   pp->u.object.creation_ord == 0,
+                   "a native error prototype is not the fresh ordinary object this realm's setup made");
+            snprintf(nb, sizeof nb, "%%%s%s.prototype%%", ns, native_error_name[i]);
+            pp->u.object.def_name = JS_NewAtom(ctx, nb);
+            if (pp->u.object.def_name == JS_ATOM_NULL)
+                return -1;
+            pp->u.object.def_realm = ctx->serial;
+            snprintf(nb, sizeof nb, "%%%s%s%%", ns, native_error_name[i]);
+            func_obj = js_new_cfunction(ctx, NULL, native_error_name[i], n_args, JS_CFUNC_step_ctor,
+                                        STEPDEF_ERROR_CTOR_BASE + i, ctx->error_ctor, 0, JS_NewAtom(ctx, nb));
+        }
         if (JS_IsException(func_obj))
             return -1;
         if (i >= JS_WASM_COMPILE_ERROR) {

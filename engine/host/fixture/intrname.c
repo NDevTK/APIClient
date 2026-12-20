@@ -1,0 +1,21 @@
+#include "test_forced_rows.h"
+
+/* The rows of the `intrname` document (fixture/intrname.h): the decisions over intrinsics made at realm setup
+   are keyed, so both arms of each run. */
+static void probes_intrname(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/intrname", "te", "1"),
+             "no /api/intrname?te=1 record: the arm where the unknown is a TypeError did not run");
+    fold_row(&tt, &why, param_value_is(js, "/api/intrname", "te", "0"),
+             "no /api/intrname?te=0 record: the arm where the unknown is no TypeError did not run");
+    const char *uwhy = NULL; int ut = 1;
+    fold_row(&ut, &uwhy, !!strstr(js, "\"/api/intrname-url\""),
+             "no /api/intrname-url record: the composed URL's origin comparison did not reach the fetch");
+    const Probe rows[] = {
+        { "intrname-error", tt, "/api/intrname", SESS_EXPLORE, why },
+        { "intrname-url", ut, "/api/intrname-url", SESS_EXPLORE, uwhy },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+TF_ROWS(probes_intrname);

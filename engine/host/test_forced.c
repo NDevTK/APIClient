@@ -2463,6 +2463,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/propkeyunk.h"
 #include "fixture/fdunkname.h"
 #include "fixture/fdvalue.h"
+#include "fixture/intrname.h"
 #include "fixture/mruid.h"
 #include "fixture/mrconsole.h"
 #include "fixture/framemargin.h"
@@ -3144,6 +3145,7 @@ TF_DOCS[] = {
     { "propkeyunk", HTML_PROPKEYUNK },
     { "fdunkname", HTML_FDUNKNAME },
     { "fdvalue", HTML_FDVALUE },
+    { "intrname", HTML_INTRNAME },
     { "mruid", HTML_MRUID },
     { "mrconsole", HTML_MRCONSOLE },
     { "framemargin", HTML_FRAMEMARGIN, .frame = "20,-" },

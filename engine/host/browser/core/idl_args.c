@@ -11166,7 +11166,16 @@ static JSValue idl_constructor_mint(JSContext *ctx, const char *name, int stepid
            "one constructor member was minted with both Web IDL §3.7.1's default and overridden construct steps");
     idl_member(idl_member_of_step(stepid))->ctor_minted = true;
     idl_member(idl_member_of_step(stepid))->constructs = constructs;
-    return idl_mint_step(ctx, name, stepid, JS_CFUNC_step_ctor, IDL_SEC_NONE);
+    {
+        /* §3.7.1's interface object is one per realm, so it is named `%<identifier>%` as an intrinsic is. */
+        JSValue fn = idl_mint_step(ctx, name, stepid, JS_CFUNC_step_ctor, IDL_SEC_NONE);
+        char spelled[JS_INTRINSIC_NAME_MAX];
+        int n = snprintf(spelled, sizeof spelled, "%%%s%%", name);
+
+        CHECK(n > 0 && (size_t)n < sizeof spelled, "idl: an interface name is longer than an intrinsic name");
+        if (!JS_IsException(fn)) JS_SetFunctionDefName(ctx, fn, spelled);
+        return fn;
+    }
 }
 
 JSValue idl_step_constructor(JSContext *ctx, const char *name, int stepid)
