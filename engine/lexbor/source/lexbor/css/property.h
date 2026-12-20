@@ -57,6 +57,12 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_min_width_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_min_height_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_max_width_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_max_height_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_inline_size_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_block_size_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_min_inline_size_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_min_block_size_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_max_inline_size_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_max_block_size_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_margin_top_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_margin_right_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_margin_bottom_t;
@@ -1298,6 +1304,78 @@ lxb_css_property_padding_inline_end_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_padding_inline_end_serialize(const void *style,
                                               lexbor_serialize_cb_f cb, void *ctx);
+
+/* Inline-size. */
+
+LXB_API void *
+lxb_css_property_inline_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_inline_size_destroy(lxb_css_memory_t *memory,
+                                     void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_inline_size_serialize(const void *style,
+                                       lexbor_serialize_cb_f cb, void *ctx);
+
+/* Block-size. */
+
+LXB_API void *
+lxb_css_property_block_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_block_size_destroy(lxb_css_memory_t *memory,
+                                    void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_block_size_serialize(const void *style,
+                                      lexbor_serialize_cb_f cb, void *ctx);
+
+/* Min-inline-size. */
+
+LXB_API void *
+lxb_css_property_min_inline_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_min_inline_size_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_min_inline_size_serialize(const void *style,
+                                           lexbor_serialize_cb_f cb, void *ctx);
+
+/* Min-block-size. */
+
+LXB_API void *
+lxb_css_property_min_block_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_min_block_size_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_min_block_size_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx);
+
+/* Max-inline-size. */
+
+LXB_API void *
+lxb_css_property_max_inline_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_max_inline_size_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_max_inline_size_serialize(const void *style,
+                                           lexbor_serialize_cb_f cb, void *ctx);
+
+/* Max-block-size. */
+
+LXB_API void *
+lxb_css_property_max_block_size_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_max_block_size_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_max_block_size_serialize(const void *style,
+                                          lexbor_serialize_cb_f cb, void *ctx);
 
 /* Inset-block-start. */
 

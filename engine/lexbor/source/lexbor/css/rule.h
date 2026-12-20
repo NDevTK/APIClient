@@ -129,6 +129,12 @@ struct lxb_css_rule_declaration {
         lxb_css_property_visibility_t            *visibility;
         lxb_css_property_width_t                 *width;
         lxb_css_property_height_t                *height;
+        lxb_css_property_inline_size_t           *inline_size;
+        lxb_css_property_block_size_t            *block_size;
+        lxb_css_property_min_inline_size_t       *min_inline_size;
+        lxb_css_property_min_block_size_t        *min_block_size;
+        lxb_css_property_max_inline_size_t       *max_inline_size;
+        lxb_css_property_max_block_size_t        *max_block_size;
         lxb_css_property_box_sizing_t            *box_sizing;
         lxb_css_property_margin_t                *margin;
         lxb_css_property_margin_top_t            *margin_top;

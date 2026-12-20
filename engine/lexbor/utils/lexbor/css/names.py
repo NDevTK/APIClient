@@ -172,6 +172,13 @@ styles = {
     "min-height": {"values": ["auto"] + min_max, "initial": "&(lxb_css_property_min_height_t) {.type = LXB_CSS_MIN_HEIGHT_AUTO, %s}" % (length_0)},
     "max-width": {"values": ["none"] + min_max, "initial": "&(lxb_css_property_max_width_t) {.type = LXB_CSS_MAX_WIDTH_NONE, %s}" % (length_0)},
     "max-height": {"values": ["none"] + min_max, "initial": "&(lxb_css_property_max_height_t) {.type = LXB_CSS_MAX_HEIGHT_NONE, %s}" % (length_0)},
+    # css-logical-1 §4.1: each flow-relative size is its physical twin's `<'width'>`, `<'min-width'>` or `<'max-width'>`.
+    "inline-size": {"values": ["auto"] + min_max, "initial": "&(lxb_css_property_inline_size_t) {.type = LXB_CSS_INLINE_SIZE_AUTO, %s}" % (length_0)},
+    "block-size": {"values": ["auto"] + min_max, "initial": "&(lxb_css_property_block_size_t) {.type = LXB_CSS_BLOCK_SIZE_AUTO, %s}" % (length_0)},
+    "min-inline-size": {"values": ["auto"] + min_max, "initial": "&(lxb_css_property_min_inline_size_t) {.type = LXB_CSS_MIN_INLINE_SIZE_AUTO, %s}" % (length_0)},
+    "min-block-size": {"values": ["auto"] + min_max, "initial": "&(lxb_css_property_min_block_size_t) {.type = LXB_CSS_MIN_BLOCK_SIZE_AUTO, %s}" % (length_0)},
+    "max-inline-size": {"values": ["none"] + min_max, "initial": "&(lxb_css_property_max_inline_size_t) {.type = LXB_CSS_MAX_INLINE_SIZE_NONE, %s}" % (length_0)},
+    "max-block-size": {"values": ["none"] + min_max, "initial": "&(lxb_css_property_max_block_size_t) {.type = LXB_CSS_MAX_BLOCK_SIZE_NONE, %s}" % (length_0)},
 
     # https://drafts.csswg.org/css-box-3/
 

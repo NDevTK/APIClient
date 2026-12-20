@@ -521,6 +521,138 @@ lxb_css_property_height_serialize(const void *property,
     return lxb_css_property_width_serialize(property, cb, ctx);
 }
 
+/* css-logical-1's inline-size, a `<'width'>`. */
+
+void *
+lxb_css_property_inline_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_inline_size_t));
+}
+
+void *
+lxb_css_property_inline_size_destroy(lxb_css_memory_t *memory,
+                                     void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_inline_size_serialize(const void *property,
+                                       lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
+/* css-logical-1's block-size, a `<'width'>`. */
+
+void *
+lxb_css_property_block_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_block_size_t));
+}
+
+void *
+lxb_css_property_block_size_destroy(lxb_css_memory_t *memory,
+                                    void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_block_size_serialize(const void *property,
+                                      lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
+/* css-logical-1's min-inline-size, a `<'min-width'>`. */
+
+void *
+lxb_css_property_min_inline_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_min_inline_size_t));
+}
+
+void *
+lxb_css_property_min_inline_size_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_min_inline_size_serialize(const void *property,
+                                           lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
+/* css-logical-1's min-block-size, a `<'min-width'>`. */
+
+void *
+lxb_css_property_min_block_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_min_block_size_t));
+}
+
+void *
+lxb_css_property_min_block_size_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_min_block_size_serialize(const void *property,
+                                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
+/* css-logical-1's max-inline-size, a `<'max-width'>`. */
+
+void *
+lxb_css_property_max_inline_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_max_inline_size_t));
+}
+
+void *
+lxb_css_property_max_inline_size_destroy(lxb_css_memory_t *memory,
+                                         void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_max_inline_size_serialize(const void *property,
+                                           lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
+/* css-logical-1's max-block-size, a `<'max-width'>`. */
+
+void *
+lxb_css_property_max_block_size_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_max_block_size_t));
+}
+
+void *
+lxb_css_property_max_block_size_destroy(lxb_css_memory_t *memory,
+                                        void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_max_block_size_serialize(const void *property,
+                                          lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_width_serialize(property, cb, ctx);
+}
+
 /* Box-sizing. */
 
 void *

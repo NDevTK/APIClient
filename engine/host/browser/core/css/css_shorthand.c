@@ -2935,6 +2935,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "width", "height", "min-width", "max-width", "min-height", "max-height",
+        /* css-logical-1 §4.1's six; no shorthand sets them or their physical partners. */
+        "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
         "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
         "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
         "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
