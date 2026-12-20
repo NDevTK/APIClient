@@ -196,6 +196,11 @@
     /* due, left to the next step's selection ahead of any clock move         */ \
     X(SOURCE_DUE_NOW,     "end-at-a-source-the-pass-made-due", BELOW)             \
     X(REPLY_CLOCK_MOVE,   "move-to-the-next-reply-due-point", BELOW)              \
+    /* a member that rested before the clock move into an answer the host owed */ \
+    /* resumes at that move (engine_owed_move_resume), asking no rung above it: */ \
+    /* it rests again while the host owes the answer, or moves its clock        */ \
+    X(OWED_MOVE_AWAIT,    "await-owed-reply-at-its-clock-move", ABOVE)            \
+    X(OWED_MOVE_RESUMED,  "resume-the-owed-clock-move", ABOVE)                    \
     /* an idle flow's reply clock moves to a routed record's due point          */ \
     X(ROUTED_CLOCK_MOVE,  "move-to-a-routed-record-due-point", BELOW)             \
     /* an idle flow's reply clock moves to the point its replay owes an operation at */ \

@@ -14151,6 +14151,36 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
 }
 
 /* The programs are the flow's own rows (`f->dyn`), so this takes no inventory. */
+/* A member resting before the clock move into the answer `owed_move_due` names resumes at that move: the rungs above
+   it answered no at this reply clock and would answer the same again, consulting their decisions a second time, so
+   the step asks nothing until the host has paid: it rests again, or moves the clock to the due point as the pass
+   would have. A source the move would pass, due at or before that point and arrived since (a routed record, a
+   peer's operation or a join), changes what the rungs answer, so the mark is dropped and the step runs the
+   ladder, which orders the source by its due point. The person's act carries no due point and arrived after the
+   rest, so it waits until after the move, as it does where the host paid early. -1 for the ladder, otherwise the
+   step's return. */
+static int engine_owed_move_resume(JSContext *ctx, Flow *f) {
+    int64_t due = f->pc.owed_move_due, now = engine_reply_clock(f);
+
+    DCHECKF(due > now && pending_next_due(f->pending) == due,
+            "a member resumes at the clock move into due point %lld at reply clock %lld, with %lld its register's next "
+            "due point — nothing runs while it rests, so the move it rested before is still the next one",
+            (long long)due, (long long)now, (long long)pending_next_due(f->pending));
+    if ((flow_deliver_pending(f) && flow_deliver_due(f, 0) <= due) || flow_perform_due(ctx, f) ||
+        perform_head_due(f) <= due || flow_join_due(f) || (join_point(f) >= 0 && join_point(f) <= due)) {
+        f->pc.owed_move_due = 0;
+        return -1;
+    }
+    if (pending_next_due_owed(f->pending)) {
+        g_step_unit = STEP_UNIT_OWED_MOVE_AWAIT;
+        return FLOW_STEP_OWED;
+    }
+    f->pc.owed_move_due = 0;
+    engine_reply_wait(f, due - now);
+    g_step_unit = STEP_UNIT_OWED_MOVE_RESUMED;
+    return 0;
+}
+
 static int flow_step(JSContext *ctx, Flow *f) {
     g_drain_offered = 0;
     DCHECK_PRICED("a flow is being stepped inside an unpriced span — an APICLIENT_UNPRICED_BLOCK was left by "
@@ -14206,6 +14236,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
     }
     /* The answers whose due points this flow's path has reached arrive first, in due order. */
     if (!act_walk_resumed) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
+    if (f->pc.owed_move_due != 0) {
+        int r = engine_owed_move_resume(ctx, f);
+
+        if (r >= 0) return r;
+    }
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
     /* A reply held for the replay has not arrived in this timeline: its arrival is the moment the hold ends, so
@@ -15026,6 +15061,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             : pending_host_outstanding(f->pending)
                             ? STEP_UNIT_AWAIT_OWED_REPLY
                             : STEP_UNIT_AWAIT_DECLINED;
+                /* The rest is the clock move into an answer the host owes: every rung above answered no at this
+                   reply clock, and a run the host paid early moved here at once. The next step resumes at the move
+                   (engine_owed_move_resume), so whether the host had paid moves nothing before it. */
+                if (!seq_awaits && pending_next_due(f->pending) > engine_reply_clock(f) &&
+                    pending_next_due_owed(f->pending))
+                    f->pc.owed_move_due = pending_next_due(f->pending);
                 return FLOW_STEP_OWED;
             }
             /* HTML §8.1.4.7 Unhandled promise rejections' "notify about rejected promises" is not an arm of this
