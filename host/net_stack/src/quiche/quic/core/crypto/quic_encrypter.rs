@@ -31,6 +31,8 @@ pub trait QuicEncrypter: QuicCrypter {
     fn get_ciphertext_size(&self, plaintext_size: usize) -> usize;
     /// How many packets this encrypter may encrypt (RFC 9001 §6.6 Limits on AEAD Usage).
     fn get_confidentiality_limit(&self) -> QuicPacketCount;
+    /// GetKey: the key, which only tests read.
+    fn get_key(&self) -> &[u8];
 }
 
 /// CreateFromCipherSuite: the encrypter of `cipher_suite`, an SSL_CIPHER_get_id value. A suite QUIC does not
@@ -94,6 +96,9 @@ macro_rules! impl_quic_encrypter_via_base {
                 &self,
             ) -> $crate::quiche::quic::core::quic_types::QuicPacketCount {
                 self.0.get_confidentiality_limit()
+            }
+            fn get_key(&self) -> &[u8] {
+                self.0.aead.get_key()
             }
         }
     };

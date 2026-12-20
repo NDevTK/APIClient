@@ -1,9 +1,9 @@
 //! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1. The read cases read whole packets through
-//! ProcessPacket (the QuicFramerTest fixture); the Build cases build them with BuildDataPacket.
-//! - Named residual. Not covered: the cases whose crypters CryptoUtils::CreateInitialObfuscators makes
-//!   (UndecryptablePacketWithDecrypter, UndecryptableCoalescedPacket, CoalescedPacketWithZeroesRoundTrip, and
-//!   ConstructEncryptedPacket*, whose builder also needs QuicPacketCreator). Next diff: CryptoUtils' Initial
-//!   obfuscators with the version 1 AEADs. Absence shows as no case reading a packet AES-GCM protected.
+//! ProcessPacket (the QuicFramerTest fixture); the Build cases build them with BuildDataPacket. RFC 9001
+//! Appendix A's Initial and short header packets are the port's own cases.
+//! - Named residual. Not covered: ConstructEncryptedPacket and ConstructMisFramedEncryptedPacket, whose
+//!   quic_test_utils builder sizes its padding with QuicPacketCreator::MinPlaintextPacketSize. Next diff: member
+//!   6's QuicPacketCreator. Absence shows as no case reading a packet quic_test_utils built.
 //! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
 //!   borrowed mutably while it calls the visitor; the cases only gQUIC runs (AckFrameFirstAckBlockLengthZero,
 //!   AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY, public reset, LongPacketHeader,
@@ -16,6 +16,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::crypto::chacha20_poly1305_tls_decrypter::ChaCha20Poly1305TlsDecrypter;
+use super::crypto::crypto_utils::{create_initial_obfuscators, initialize_crypter_secrets};
 use super::crypto::quic_crypter::QuicCrypter;
 use super::crypto::quic_decrypter::QuicDecrypter;
 use super::crypto::quic_encrypter::QuicEncrypter;
@@ -73,10 +75,12 @@ use super::quic_types::{
 use super::quic_versions::{
     ParsedQuicVersion, all_supported_versions, create_quic_version_label, unsupported_quic_version,
 };
+use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::quiche::common::quiche_endian::QuicheVariableLengthIntegerLength;
 use crate::quiche::quic::test_tools::quic_test_utils::{
     TaggingDecrypter, TaggingEncrypter, build_unsized_data_packet, build_unsized_data_packet_sized,
-    init_ack_frame, init_ack_frame_blocks, make_ack_frame_with_gaps, test_connection_id,
+    hex_string_to_bytes, init_ack_frame, init_ack_frame_blocks, make_ack_frame_with_gaps,
+    test_connection_id,
 };
 use crate::quiche::quic::test_tools::simple_data_producer::SimpleDataProducer;
 
@@ -165,6 +169,9 @@ impl QuicEncrypter for TestEncrypter {
     fn get_confidentiality_limit(&self) -> QuicPacketCount {
         QuicPacketCount::MAX
     }
+    fn get_key(&self) -> &[u8] {
+        &[]
+    }
 }
 
 /// What TestDecrypter last decrypted, which the test reads after the framer took the decrypter.
@@ -227,6 +234,9 @@ impl QuicDecrypter for TestDecrypter {
     }
     fn get_integrity_limit(&self) -> QuicPacketCount {
         QuicPacketCount::MAX
+    }
+    fn get_key(&self) -> &[u8] {
+        &[]
     }
 }
 
@@ -6949,4 +6959,417 @@ fn key_update_on_first_received_packet() {
     assert!(t.process_key_phase_packet(&header, 1, true));
     // A valid packet with phase 1, key 1: a key update.
     assert_eq!((1, 1, 1), t.key_counts());
+}
+
+/// UndecryptablePacketWithDecrypter: a client's Handshake decrypter keyed from another connection ID does not
+/// decrypt the packet, and says it had a key.
+#[test]
+fn undecryptable_packet_with_decrypter() {
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let bogus_connection_id = test_connection_id(0xbad);
+    let bad_handshake_crypters = create_initial_obfuscators(
+        Perspective::IS_CLIENT,
+        t.framer.version(),
+        &bogus_connection_id,
+    )
+    .expect("an IETF version's crypters");
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_HANDSHAKE,
+        bad_handshake_crypters.decrypter,
+    );
+    #[rustfmt::skip]
+    let packet49: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x00,
+        // source connection ID length
+        0x08,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // long header packet length
+        0x24,
+        // packet number
+        0x12, 0x34, 0x56, 0x00,
+        // padding frames
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    assert!(!t.process_packet(&packet49));
+    assert_eq!(QuicErrorCode::QUIC_DECRYPTION_FAILURE, t.framer.error());
+    assert_eq!(1, t.visitor.undecryptable_packets.len());
+    assert_eq!(1, t.visitor.undecryptable_decryption_levels.len());
+    assert_eq!(1, t.visitor.undecryptable_has_decryption_keys.len());
+    assert_eq!(
+        hex(&packet49),
+        hex(&t.visitor.undecryptable_packets[0]),
+        "undecryptable packet"
+    );
+    assert_eq!(
+        EncryptionLevel::ENCRYPTION_HANDSHAKE,
+        t.visitor.undecryptable_decryption_levels[0]
+    );
+    assert!(t.visitor.undecryptable_has_decryption_keys[0]);
+}
+
+#[test]
+fn undecryptable_coalesced_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    // A Handshake decrypter keyed from another connection ID decrypts nothing.
+    let bogus_connection_id = test_connection_id(0xbad);
+    let bad_handshake_crypters = create_initial_obfuscators(
+        Perspective::IS_CLIENT,
+        t.framer.version(),
+        &bogus_connection_id,
+    )
+    .expect("an IETF version's crypters");
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_HANDSHAKE,
+        bad_handshake_crypters.decrypter,
+    );
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x79,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'H', b'E', b'L', b'L',
+        b'O', b'_', b'W', b'O',
+        b'R', b'L', b'D', b'?',
+    ];
+    assert_eq!(0xD3, packet_ietf[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(!t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_DECRYPTION_FAILURE, t.framer.error());
+    assert_eq!(1, t.visitor.undecryptable_packets.len());
+    assert_eq!(1, t.visitor.undecryptable_decryption_levels.len());
+    assert_eq!(1, t.visitor.undecryptable_has_decryption_keys.len());
+    // Only the first packet is undecryptable, not the one coalesced after it.
+    assert_eq!(
+        hex(&packet_ietf[..FIRST_COALESCED_PACKET_SIZE]),
+        hex(&t.visitor.undecryptable_packets[0]),
+        "undecryptable packet"
+    );
+    assert_eq!(
+        EncryptionLevel::ENCRYPTION_HANDSHAKE,
+        t.visitor.undecryptable_decryption_levels[0]
+    );
+    assert!(t.visitor.undecryptable_has_decryption_keys[0]);
+
+    // The coalesced packet reads.
+    assert_eq!(1, t.visitor.coalesced_packets.len());
+    let coalesced = t.visitor.coalesced_packets[0].clone();
+    assert!(t.process_packet(&coalesced));
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"HELLO_WORLD?");
+}
+
+/// Some implementations send zeros after an Initial packet in place of padding within it: the Initial reads and
+/// the zeros are dropped.
+#[test]
+fn coalesced_packet_with_zeroes_round_trip() {
+    let mut t = QuicFramerTest::new();
+    let connection_id = framer_test_connection_id();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let client_crypters =
+        create_initial_obfuscators(Perspective::IS_CLIENT, t.framer.version(), &connection_id)
+            .expect("an IETF version's crypters");
+    t.framer.set_encrypter(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        client_crypters.encrypter,
+    );
+    let header = QuicPacketHeader {
+        destination_connection_id: connection_id.clone(),
+        version_flag: true,
+        packet_number: QuicPacketNumber::new(PACKET_NUMBER),
+        packet_number_length: QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        long_packet_type: QuicLongHeaderType::INITIAL,
+        length_length: QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_2,
+        retry_token_length_length:
+            QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_1,
+        ..QuicPacketHeader::default()
+    };
+    let frames = [
+        QuicFrame::Ping(QuicPingFrame::default()),
+        QuicFrame::Padding(QuicPaddingFrame::new(3)),
+    ];
+    let data = build_unsized_data_packet(&mut t.framer, &header, &frames, None)
+        .expect("the packet is built");
+    // Zeros after the Initial packet.
+    let mut packet = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    let encrypted_length = t.framer.encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        header.packet_number,
+        &data,
+        &mut packet,
+    );
+    assert_ne!(0, encrypted_length);
+
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    let server_crypters =
+        create_initial_obfuscators(Perspective::IS_SERVER, t.framer.version(), &connection_id)
+            .expect("an IETF version's crypters");
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        server_crypters.decrypter,
+    );
+    // The Initial reads, and the zeros after it are dropped.
+    assert!(t.process_packet(&packet));
+    assert!(t.visitor.coalesced_packets.is_empty());
+}
+
+/// RFC 9001 A.2's CRYPTO frame: a ClientHello of 241 bytes at offset 0.
+const RFC9001_A2_CRYPTO_FRAME: &[&str] = &[
+    "060040f1010000ed0303ebf8fa56f12939b9584a3896472ec40bb863cfd3e868",
+    "04fe3a47f06a2b69484c00000413011302010000c000000010000e00000b6578",
+    "616d706c652e636f6dff01000100000a00080006001d00170018001000070005",
+    "04616c706e000500050100000000003300260024001d00209370b2c9caa47fba",
+    "baf4559fedba753de171fa71f50f1ce15d43e994ec74d748002b000302030400",
+    "0d0010000e0403050306030203080408050806002d00020101001c0002400100",
+    "3900320408ffffffffffffffff05048000ffff07048000ffff08011001048000",
+    "75300901100f088394c8f03e51570806048000ffff",
+];
+
+/// RFC 9001 A.2's protected client Initial packet.
+const RFC9001_A2_PROTECTED_PACKET: &[&str] = &[
+    "c000000001088394c8f03e5157080000449e7b9aec34d1b1c98dd7689fb8ec11",
+    "d242b123dc9bd8bab936b47d92ec356c0bab7df5976d27cd449f63300099f399",
+    "1c260ec4c60d17b31f8429157bb35a1282a643a8d2262cad67500cadb8e7378c",
+    "8eb7539ec4d4905fed1bee1fc8aafba17c750e2c7ace01e6005f80fcb7df6212",
+    "30c83711b39343fa028cea7f7fb5ff89eac2308249a02252155e2347b63d58c5",
+    "457afd84d05dfffdb20392844ae812154682e9cf012f9021a6f0be17ddd0c208",
+    "4dce25ff9b06cde535d0f920a2db1bf362c23e596d11a4f5a6cf3948838a3aec",
+    "4e15daf8500a6ef69ec4e3feb6b1d98e610ac8b7ec3faf6ad760b7bad1db4ba3",
+    "485e8a94dc250ae3fdb41ed15fb6a8e5eba0fc3dd60bc8e30c5c4287e53805db",
+    "059ae0648db2f64264ed5e39be2e20d82df566da8dd5998ccabdae053060ae6c",
+    "7b4378e846d29f37ed7b4ea9ec5d82e7961b7f25a9323851f681d582363aa5f8",
+    "9937f5a67258bf63ad6f1a0b1d96dbd4faddfcefc5266ba6611722395c906556",
+    "be52afe3f565636ad1b17d508b73d8743eeb524be22b3dcbc2c7468d54119c74",
+    "68449a13d8e3b95811a198f3491de3e7fe942b330407abf82a4ed7c1b311663a",
+    "c69890f4157015853d91e923037c227a33cdd5ec281ca3f79c44546b9d90ca00",
+    "f064c99e3dd97911d39fe9c5d0b23a229a234cb36186c4819e8b9c5927726632",
+    "291d6a418211cc2962e20fe47feb3edf330f2c603a9d48c0fcb5699dbfe58964",
+    "25c5bac4aee82e57a85aaf4e2513e4f05796b07ba2ee47d80506f8d2c25e50fd",
+    "14de71e6c418559302f939b0e1abd576f279c4b2e0feb85c1f28ff18f58891ff",
+    "ef132eef2fa09346aee33c28eb130ff28f5b766953334113211996d20011a198",
+    "e3fc433f9f2541010ae17c1bf202580f6047472fb36857fe843b19f5984009dd",
+    "c324044e847a4f4a0ab34f719595de37252d6235365e9b84392b061085349d73",
+    "203a4a13e96f5432ec0fd4a1ee65accdd5e3904df54c1da510b0ff20dcc0c77f",
+    "cb2c0e0eb605cb0504db87632cf3d8b4dae6e705769d1de354270123cb11450e",
+    "fc60ac47683d7b8d0f811365565fd98c4c8eb936bcab8d069fc33bd801b03ade",
+    "a2e1fbc5aa463d08ca19896d2bf59a071b851e6c239052172f296bfb5e724047",
+    "90a2181014f3b94a4e97d117b438130368cc39dbb2d198065ae3986547926cd2",
+    "162f40a29f0c3c8745c0f50fba3852e566d44575c29d39a03f0cda721984b6f4",
+    "40591f355e12d439ff150aab7613499dbd49adabc8676eef023b15b65bfc5ca0",
+    "6948109f23f350db82123535eb8a7433bdabcb909271a6ecbcb58b936a88cd4e",
+    "8f2e6ff5800175f113253d8fa9ca8885c2f552e657dc603f252e1a8e308f76f0",
+    "be79e2fb8f5d5fbbe2e30ecadd220723c8c0aea8078cdfcb3868263ff8f09400",
+    "54da48781893a7e49ad5aff4af300cd804a6b6279ab3ff3afb64491c85194aab",
+    "760d58a606654f9f4400e8b38591356fbf6425aca26dc85244259ff2b19c41b9",
+    "f96f3ca9ec1dde434da7d2d392b905ddf3d1f9af93d1af5950bd493f5aa731b4",
+    "056df31bd267b6b90a079831aaf579be0a39013137aac6d404f518cfd4684064",
+    "7e78bfe706ca4cf5e9c5453e9f7cfd2b8b4c8d169a44e55c88d4a9a7f9474241",
+    "e221af44860018ab0856972e194cd934",
+];
+
+/// RFC 9001 A.3's server payload: an ACK frame, then a CRYPTO frame.
+const RFC9001_A3_PAYLOAD: &[&str] = &[
+    "02000000000600405a020000560303eefce7f7b37ba1d1632e96677825ddf739",
+    "88cfc79825df566dc5430b9a045a1200130100002e00330024001d00209d3c94",
+    "0d89690b84d08a60993c144eca684d1081287c834d5311bcf32bb9da1a002b00",
+    "020304",
+];
+
+/// RFC 9001 A.3's protected server Initial packet.
+const RFC9001_A3_PROTECTED_PACKET: &[&str] = &[
+    "cf000000010008f067a5502a4262b5004075c0d95a482cd0991cd25b0aac406a",
+    "5816b6394100f37a1c69797554780bb38cc5a99f5ede4cf73c3ec2493a1839b3",
+    "dbcba3f6ea46c5b7684df3548e7ddeb9c3bf9c73cc3f3bded74b562bfb19fb84",
+    "022f8ef4cdd93795d77d06edbb7aaf2f58891850abbdca3d20398c276456cbc4",
+    "2158407dd074ee",
+];
+
+/// Not a quiche case: RFC 9001 A.2's client Initial, its CRYPTO frame padded to a 1162-byte payload, built and
+/// protected by a client's framer, and read by a server's.
+#[test]
+fn rfc9001_a2_client_initial() {
+    let cid = QuicConnectionId::new(&hex_string_to_bytes("8394c8f03e515708"));
+    let crypto_frame = hex_string_to_bytes(&RFC9001_A2_CRYPTO_FRAME.concat());
+    // The frame's type, offset and 2-byte length come before its data.
+    let crypto_data = &crypto_frame[4..];
+    assert_eq!(0xf1, crypto_data.len());
+    let expected = hex_string_to_bytes(&RFC9001_A2_PROTECTED_PACKET.concat());
+
+    let mut client = QuicFramer::new(
+        vec![ParsedQuicVersion::rfc_v1()],
+        Perspective::IS_CLIENT,
+        QUIC_DEFAULT_CONNECTION_ID_LENGTH,
+    );
+    client.set_initial_obfuscators(&cid);
+    let header = QuicPacketHeader {
+        destination_connection_id: cid.clone(),
+        version_flag: true,
+        packet_number: QuicPacketNumber::new(2),
+        packet_number_length: QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        long_packet_type: QuicLongHeaderType::INITIAL,
+        length_length: QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_2,
+        retry_token_length_length:
+            QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_1,
+        ..QuicPacketHeader::default()
+    };
+    let frames = [
+        QuicFrame::Crypto(Box::new(QuicCryptoFrame::with_data(
+            EncryptionLevel::ENCRYPTION_INITIAL,
+            0,
+            crypto_data,
+        ))),
+        QuicFrame::Padding(QuicPaddingFrame::new(1162 - crypto_frame.len() as i32)),
+    ];
+    let mut buffer = vec![0u8; expected.len()];
+    let length = client.build_data_packet(
+        &header,
+        &frames,
+        &mut buffer,
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        None,
+    );
+    // The 22-byte header, the 4-byte packet number's space for the tag aside.
+    assert_eq!(22 + 1162, length);
+    assert_eq!(
+        "c300000001088394c8f03e5157080000449e00000002",
+        hex(&buffer[..22]).replace(' ', "")
+    );
+    let protected_length = client.encrypt_in_place(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        header.packet_number,
+        22,
+        length,
+        &mut buffer,
+    );
+    assert_eq!(expected.len(), protected_length);
+    assert_eq!(hex(&expected), hex(&buffer), "protected packet");
+
+    let mut t = QuicFramerTest::new();
+    t.framer.set_initial_obfuscators(&cid);
+    assert!(t.process_packet(&expected));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(QuicPacketNumber::new(2), t.header().packet_number);
+    assert_eq!(1, t.visitor.crypto_frames.len());
+    assert_eq!(crypto_data, t.visitor.crypto_frames[0].1.as_slice());
+}
+
+/// Not a quiche case: RFC 9001 A.3's server Initial, read by the client. It decrypts, its packet number and
+/// source connection ID read; its ACK frame acks packet 0, which Chrome's client never sends, its first packet
+/// number being 1, so the client refuses the frame as quiche's does, before the CRYPTO frame after it.
+#[test]
+fn rfc9001_a3_server_initial() {
+    let cid = QuicConnectionId::new(&hex_string_to_bytes("8394c8f03e515708"));
+    let packet = hex_string_to_bytes(&RFC9001_A3_PROTECTED_PACKET.concat());
+    let payload = hex_string_to_bytes(&RFC9001_A3_PAYLOAD.concat());
+    // The ACK frame: type, largest acked 0, delay 0, no ranges and a first range of 0.
+    assert_eq!([0x02, 0x00, 0x00, 0x00, 0x00], payload[..5]);
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.framer.set_initial_obfuscators(&cid);
+    assert!(!t.process_packet(&packet));
+    assert!(t.visitor.undecryptable_packets.is_empty());
+    assert_eq!(1, t.visitor.packet_count);
+    assert_eq!(QuicPacketNumber::new(1), t.header().packet_number);
+    assert_eq!(
+        QuicConnectionId::new(&hex_string_to_bytes("f067a5502a4262b5")),
+        t.header().source_connection_id
+    );
+    assert_eq!(QuicErrorCode::QUIC_INVALID_ACK_DATA, t.framer.error());
+    assert_eq!("Largest acked is 0.", t.framer.detailed_error());
+}
+
+/// Not a quiche case: RFC 9001 A.5's PING packet, protected with ChaCha20-Poly1305 under a short header with an
+/// empty connection ID and a 3-byte packet number, read by the client whose last packet came just before it.
+#[test]
+fn rfc9001_a5_chacha20_poly1305_short_header_packet() {
+    let secret =
+        hex_string_to_bytes("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b");
+    let mut decrypter = ChaCha20Poly1305TlsDecrypter::new();
+    initialize_crypter_secrets(
+        EvpMd::Sha256,
+        &secret,
+        ParsedQuicVersion::rfc_v1(),
+        &mut decrypter,
+    );
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
+        Box::new(decrypter),
+    );
+    t.framer
+        .set_largest_packet_number_for_tests(QuicPacketNumber::new(654360563));
+    let packet = hex_string_to_bytes("4cfe4189655e5cd55c41f69080575d7999c25a5bfb");
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(QuicPacketNumber::new(654360564), t.header().packet_number);
+    assert_eq!(
+        QuicPacketNumberLength::PACKET_3BYTE_PACKET_NUMBER,
+        t.header().packet_number_length
+    );
+    assert_eq!(1, t.visitor.ping_frames.len());
 }

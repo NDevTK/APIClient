@@ -14,6 +14,7 @@
 //! header reader too: ProcessIetfPacketHeader calls it for every packet. Nor is SCONE, whose packets nothing in
 //! net/quic asks to parse, nor RecordDroppedPacketReason's histogram.
 
+use super::crypto::crypto_utils::create_initial_obfuscators;
 use super::crypto::quic_decrypter::QuicDecrypter;
 use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
@@ -1930,6 +1931,18 @@ impl QuicFramer {
 
     pub fn has_decrypter_of_encryption_level(&self, level: EncryptionLevel) -> bool {
         self.decrypter[level as usize].is_some()
+    }
+
+    /// SetInitialObfuscators: the Initial level's crypters, keyed from `connection_id`, the client's first
+    /// Destination Connection ID (RFC 9001 §5.2 Initial Secrets).
+    pub fn set_initial_obfuscators(&mut self, connection_id: &QuicConnectionId) {
+        let Some(crypters) =
+            create_initial_obfuscators(self.perspective, self.version, connection_id)
+        else {
+            return;
+        };
+        self.encrypter[EncryptionLevel::ENCRYPTION_INITIAL as usize] = Some(crypters.encrypter);
+        self.decrypter[EncryptionLevel::ENCRYPTION_INITIAL as usize] = Some(crypters.decrypter);
     }
 
     /// GetDecrypter.

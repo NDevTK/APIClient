@@ -34,6 +34,8 @@ pub trait QuicDecrypter: QuicCrypter {
     fn cipher_id(&self) -> u32;
     /// How many packets may fail to decrypt with this decrypter (RFC 9001 §6.6 Limits on AEAD Usage).
     fn get_integrity_limit(&self) -> QuicPacketCount;
+    /// GetKey: the key, which only tests read.
+    fn get_key(&self) -> &[u8];
 }
 
 /// TLS1_3_CK_*: SSL_CIPHER_get_id's values for the TLS 1.3 suites, 0x03000000 ORed with the suite's two bytes.
@@ -105,6 +107,9 @@ macro_rules! impl_quic_decrypter_via_base {
                 &self,
             ) -> $crate::quiche::quic::core::quic_types::QuicPacketCount {
                 self.0.get_integrity_limit()
+            }
+            fn get_key(&self) -> &[u8] {
+                self.0.aead.get_key()
             }
         }
     };

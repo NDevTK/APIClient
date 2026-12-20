@@ -213,6 +213,9 @@ impl QuicEncrypter for TaggingEncrypter {
     fn get_confidentiality_limit(&self) -> QuicPacketCount {
         QuicPacketCount::MAX
     }
+    fn get_key(&self) -> &[u8] {
+        &[]
+    }
 }
 
 /// TaggingDecrypter: decrypts what a TaggingEncrypter encrypted, refusing a ciphertext whose last 16 bytes are not
@@ -286,5 +289,8 @@ impl QuicDecrypter for TaggingDecrypter {
     }
     fn get_integrity_limit(&self) -> QuicPacketCount {
         QuicPacketCount::MAX
+    }
+    fn get_key(&self) -> &[u8] {
+        &[]
     }
 }
