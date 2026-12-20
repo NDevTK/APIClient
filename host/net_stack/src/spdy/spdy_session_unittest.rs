@@ -4,6 +4,7 @@
 //! Each test runs on mock time, so SpdySessionTest's real-time cases see a delayed task run when the loop waits
 //! for it, as a real loop would.
 
+use super::spdy_buffer::SpdyBuffer;
 use super::spdy_session::*;
 use super::spdy_session_test_util::SpdySessionTestTaskObserver;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamType};
@@ -15,7 +16,8 @@ use crate::base::weak_ptr::WeakPtr;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_protocol::{
-    FRAME_HEADER_SIZE, SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
+    FRAME_HEADER_SIZE, SESSION_FLOW_CONTROL_STREAM_ID, SETTINGS_INITIAL_WINDOW_SIZE,
+    SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
 };
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
@@ -25,6 +27,9 @@ use std::rc::Rc;
 const MEDIUM: RequestPriority = RequestPriority::Medium;
 const LOWEST: RequestPriority = RequestPriority::Lowest;
 const HIGHEST: RequestPriority = RequestPriority::Highest;
+
+/// kBodyData with its size, std::size of the literal, so its NUL is sent.
+const BODY_DATA: &[u8] = b"Body data\0";
 
 /// TheNearFuture: base::TimeTicks::Now plus the test's g_time_delta.
 fn the_near_future(g_time_delta: &Rc<Cell<TimeDelta>>) -> Rc<dyn Fn(TimeTicks) -> TimeTicks> {
@@ -2793,11 +2798,11 @@ fn go_away_while_in_do_read_loop() {
     assert!(session.get().is_none());
 }
 
-/// A new session has HTTP/2's flow control on the session, at the default window.
+/// A new session has HTTP/2's flow control on the session, at the default window. CreateFakeSpdySession's socket
+/// takes no data provider, so the case's StaticSocketDataProvider, which no socket reads, is not made.
 #[test]
 fn protocol_negotiation() {
-    let reads = [MockRead::result(IoMode::Synchronous, 0, 0)]; // EOF
-    let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
+    let env = SessionEnv::new_fake(&SpdySessionDependencies::default());
     let session = env.session();
     let live = session.get().unwrap();
 
@@ -2890,6 +2895,1238 @@ fn create_stream_on_stream_reset() {
     env.resume();
     env.run_until_idle();
     assert!(session.get().is_none());
+}
+
+/// A SETTINGS_INITIAL_WINDOW_SIZE moves the windows of the streams there are and of those created after.
+#[test]
+fn update_streams_send_window_size() {
+    let mut spdy_util = SpdyTestUtil::new();
+    // A small SETTINGS_INITIAL_WINDOW_SIZE, so a WINDOW_UPDATE is sent.
+    let mut new_settings = SettingsMap::new();
+    let window_size: i32 = 1;
+    new_settings.insert(SETTINGS_INITIAL_WINDOW_SIZE, window_size as u32);
+
+    // The socket reads a SETTINGS frame that sets INITIAL_WINDOW_SIZE.
+    let settings_frame = spdy_util.construct_spdy_settings(&new_settings);
+    let reads = [
+        create_mock_read(&settings_frame, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        MockRead::result(IoMode::Async, 0, 2), // EOF
+    ];
+
+    let settings_ack = spdy_util.construct_spdy_settings_ack();
+    let writes = [create_mock_write(&settings_ack, 3)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream1 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    assert!(spdy_stream1.get().is_some());
+    assert_ne!(spdy_stream1.get().unwrap().send_window_size(), window_size);
+
+    // Process the SETTINGS frame.
+    env.run_until_idle();
+    assert_eq!(
+        session
+            .get()
+            .unwrap()
+            .stream_initial_send_window_size_for_test(),
+        window_size
+    );
+    assert_eq!(spdy_stream1.get().unwrap().send_window_size(), window_size);
+
+    // Release the first stream, which lets the second be created.
+    spdy_stream1.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream1.get().is_none());
+
+    let spdy_stream2 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    assert!(spdy_stream2.get().is_some());
+    assert_eq!(spdy_stream2.get().unwrap().send_window_size(), window_size);
+    spdy_stream2.get().unwrap().cancel(ERR_ABORTED);
+    assert!(spdy_stream2.get().is_none());
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// IncreaseRecvWindowSize and DecreaseRecvWindowSize move the session's receive window, and an increase past half
+/// the window sends a WINDOW_UPDATE.
+#[test]
+fn adjust_recv_window_size() {
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    let delta_window_size = 100;
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        MockRead::result(IoMode::Async, 0, 2), // EOF
+    ];
+    let window_update = spdy_util.construct_spdy_window_update(
+        SESSION_FLOW_CONTROL_STREAM_ID,
+        initial_window_size + delta_window_size,
+    );
+    let writes = [create_mock_write(&window_update, 0)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    live().increase_recv_window_size_for_test(delta_window_size);
+    assert_eq!(
+        initial_window_size + delta_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        delta_window_size,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    // This sends a WINDOW_UPDATE frame.
+    live().increase_recv_window_size_for_test(initial_window_size);
+    assert_eq!(
+        initial_window_size + delta_window_size + initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    env.run_until_idle();
+
+    // DecreaseRecvWindowSize runs in the IO loop.
+    live().set_in_io_loop_for_test(true);
+    live().decrease_recv_window_size_for_test(
+        initial_window_size + delta_window_size + initial_window_size,
+    );
+    live().set_in_io_loop_for_test(false);
+    assert_eq!(0, live().session_recv_window_size_for_test());
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// SpdySessionTestWithMockTime.FlowControlSlowReads: a small increase sends a WINDOW_UPDATE once
+/// DEFAULT_TIME_TO_BUFFER_SMALL_WINDOW_UPDATES has passed. CreateFakeSpdySession's socket takes no data
+/// provider, so the case's StaticSocketDataProvider is not made.
+#[test]
+fn flow_control_slow_reads() {
+    let env = SessionEnv::new_fake(&SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    // The time-based window update buffering, which the harness turns off.
+    live().set_time_to_buffer_small_window_updates(DEFAULT_TIME_TO_BUFFER_SMALL_WINDOW_UPDATES);
+
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    let delta_window_size = 100;
+
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    // Data received takes some of the receive window.
+    live().set_in_io_loop_for_test(true);
+    live().decrease_recv_window_size_for_test(delta_window_size);
+    live().set_in_io_loop_for_test(false);
+
+    assert_eq!(
+        initial_window_size - delta_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    // Consuming the data returns that part of the window, locally.
+    live().increase_recv_window_size_for_test(delta_window_size);
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        delta_window_size,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    // Data received takes some of the receive window.
+    live().set_in_io_loop_for_test(true);
+    live().decrease_recv_window_size_for_test(delta_window_size);
+    live().set_in_io_loop_for_test(false);
+
+    // Once the buffering time has passed, an update sends a WINDOW_UPDATE, draining the unacknowledged bytes.
+    env.advance_clock(DEFAULT_TIME_TO_BUFFER_SMALL_WINDOW_UPDATES);
+    live().increase_recv_window_size_for_test(delta_window_size);
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+}
+
+/// SpdySessionTestWithMockTime.PendingStreamRequestQueueWaitTime: a request that waited at the stream limit
+/// records how long it waited.
+#[test]
+fn pending_stream_request_queue_wait_time() {
+    let reads = [
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0), // Stall forever.
+    ];
+    let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    // Create INITIAL_MAX_CONCURRENT_STREAMS streams.
+    let mut streams = Vec::new();
+    for _ in 0..INITIAL_MAX_CONCURRENT_STREAMS {
+        let spdy_stream =
+            create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+        assert!(spdy_stream.get().is_some());
+        streams.push(spdy_stream);
+    }
+
+    // This request waits.
+    let callback = TestCompletionCallback::new();
+    let request = SpdyStreamRequest::new();
+    let rv = request.start_request(
+        SpdyStreamType::Bidirectional,
+        &session,
+        &test_url,
+        false,
+        MEDIUM,
+        callback.callback(),
+        false,
+        TimeDelta::default(),
+    );
+    assert_eq!(ERR_IO_PENDING, rv);
+
+    // Advance time by 100 ms.
+    const WAIT_TIME: TimeDelta = TimeDelta::from_milliseconds(100);
+    env.fast_forward_by(WAIT_TIME);
+
+    // Close one of the streams.
+    streams[0].get().unwrap().close();
+
+    // The waiting request completes.
+    assert_eq!(OK, callback.wait_for_result(&env));
+
+    // The time it waited.
+    assert!(request.max_stream_limit_pending_delay() >= WAIT_TIME);
+}
+
+/// IncreaseSendWindowSize and DecreaseSendWindowSize move the session's send window. CreateFakeSpdySession's
+/// socket takes no data provider, so the case's StaticSocketDataProvider is not made.
+#[test]
+fn adjust_send_window_size() {
+    let env = SessionEnv::new_fake(&SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    let delta_window_size = 100;
+
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    live().increase_send_window_size_for_test(delta_window_size);
+    assert_eq!(
+        initial_window_size + delta_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    live().decrease_send_window_size_for_test(delta_window_size);
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+}
+
+/// Data for an inactive stream leaves the session's receive window as it was, but counts as unacknowledged.
+#[test]
+fn session_flow_control_inactive_stream() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let resp = spdy_util.construct_spdy_data_frame(1, false);
+    let reads = [
+        create_mock_read(&resp, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        MockRead::result(IoMode::Async, 0, 2), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    env.run_until_idle();
+
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        UPLOAD_DATA_SIZE as i32,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// Flow control counts a DATA frame's payload, its pad length and padding included, and not its header.
+#[test]
+fn session_flow_control_padding() {
+    let padding_length = 42;
+    let mut spdy_util = SpdyTestUtil::new();
+    let resp = spdy_util.construct_spdy_data_frame_padded(
+        1,
+        UPLOAD_DATA.as_bytes(),
+        false,
+        padding_length,
+    );
+    let reads = [
+        create_mock_read(&resp, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        MockRead::result(IoMode::Async, 0, 2), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    env.run_until_idle();
+
+    assert_eq!(
+        DEFAULT_INITIAL_WINDOW_SIZE,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        UPLOAD_DATA_SIZE as i32 + padding_length,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// The peer sends more data than the stream's receive window: the stream is reset with FLOW_CONTROL_ERROR.
+#[test]
+fn stream_flow_control_too_much_data() {
+    let stream_max_recv_window_size: i32 = 1024;
+    let data_frame_size = 2 * stream_max_recv_window_size;
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_FLOW_CONTROL_ERROR);
+    let writes = [create_mock_write(&req, 0), create_mock_write(&rst, 4)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let payload = vec![b'a'; data_frame_size as usize];
+    let data_frame = spdy_util.construct_spdy_data_frame_with(1, &payload, false);
+    let reads = [
+        create_mock_read(&resp, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&data_frame, 3),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 5),
+        MockRead::result(IoMode::Async, 0, 6),
+    ];
+
+    let mut deps = SpdySessionDependencies::default();
+    deps.http2_settings.insert(
+        SETTINGS_INITIAL_WINDOW_SIZE,
+        stream_max_recv_window_size as u32,
+    );
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert_eq!(
+        stream_max_recv_window_size,
+        spdy_stream.get().unwrap().recv_window_size()
+    );
+
+    let delegate = StreamDelegateDoNothing::new(&spdy_stream);
+    set_delegate(&spdy_stream, &delegate);
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        spdy_stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+            SpdySendStatus::NoMoreDataToSend,
+        )
+    );
+
+    // The request and the response.
+    env.run_until_idle();
+    assert_eq!(1, spdy_stream.get().unwrap().stream_id());
+
+    // A DATA frame too large for the window is a flow control error, which closes the stream.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream.get().is_none());
+
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// The session's receive window check counts no WINDOW_UPDATE that was not sent: two DATA frames that together
+/// pass the window close the session.
+#[test]
+fn session_flow_control_too_much_data_two_data_frames() {
+    let session_max_recv_window_size: i32 = 500;
+    let first_data_frame_size: i32 = 200;
+    let second_data_frame_size: i32 = 400;
+
+    // The first DATA frame does not send a WINDOW_UPDATE.
+    assert!(session_max_recv_window_size / 2 > first_data_frame_size);
+    // The second would fit, had there been a WINDOW_UPDATE.
+    assert!(session_max_recv_window_size > second_data_frame_size);
+    // Together they pass the session's receive window.
+    assert!(session_max_recv_window_size < first_data_frame_size + second_data_frame_size);
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_FLOW_CONTROL_ERROR,
+        "delta_window_size is 400 in DecreaseRecvWindowSize, which is larger than the receive \
+         window size of 300",
+    );
+    let writes = [create_mock_write(&goaway, 4)];
+
+    let first_data_frame = vec![b'a'; first_data_frame_size as usize];
+    let first = spdy_util.construct_spdy_data_frame_with(1, &first_data_frame, false);
+    let second_data_frame = vec![b'b'; second_data_frame_size as usize];
+    let second = spdy_util.construct_spdy_data_frame_with(1, &second_data_frame, false);
+    let reads = [
+        create_mock_read(&first, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        create_mock_read(&second, 2),
+        MockRead::result(IoMode::Async, 0, 3),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+    // A session receive window smaller than the initial one cannot be set through the pool's parameters.
+    live().set_session_recv_window_size_for_test(session_max_recv_window_size);
+
+    // The first DATA frame is consumed at once and sends no WINDOW_UPDATE.
+    env.run_until_idle();
+    assert_eq!(
+        first_data_frame_size,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+    assert_eq!(
+        session_max_recv_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert!(live().is_available());
+
+    // The second DATA frame passes the receive window, which closes the session.
+    env.resume();
+    env.run_until_idle();
+    assert!(live().is_draining());
+}
+
+/// The stream's receive window check counts no WINDOW_UPDATE that was not sent: two DATA frames that together
+/// pass the window reset the stream.
+#[test]
+fn stream_flow_control_too_much_data_two_data_frames() {
+    let stream_max_recv_window_size: i32 = 500;
+    let first_data_frame_size: i32 = 200;
+    let second_data_frame_size: i32 = 400;
+
+    // The first DATA frame does not send a WINDOW_UPDATE.
+    assert!(stream_max_recv_window_size / 2 > first_data_frame_size);
+    // The second would fit, had there been a WINDOW_UPDATE.
+    assert!(stream_max_recv_window_size > second_data_frame_size);
+    // Together they pass the stream's receive window.
+    assert!(stream_max_recv_window_size < first_data_frame_size + second_data_frame_size);
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_FLOW_CONTROL_ERROR);
+    let writes = [create_mock_write(&req, 0), create_mock_write(&rst, 6)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let first_data_frame = vec![b'a'; first_data_frame_size as usize];
+    let first = spdy_util.construct_spdy_data_frame_with(1, &first_data_frame, false);
+    let second_data_frame = vec![b'b'; second_data_frame_size as usize];
+    let second = spdy_util.construct_spdy_data_frame_with(1, &second_data_frame, false);
+    let reads = [
+        create_mock_read(&resp, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&first, 3),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 4),
+        create_mock_read(&second, 5),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 7),
+        MockRead::result(IoMode::Async, 0, 8),
+    ];
+
+    let mut deps = SpdySessionDependencies::default();
+    deps.http2_settings.insert(
+        SETTINGS_INITIAL_WINDOW_SIZE,
+        stream_max_recv_window_size as u32,
+    );
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    let delegate = StreamDelegateDoNothing::new(&spdy_stream);
+    set_delegate(&spdy_stream, &delegate);
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        spdy_stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+            SpdySendStatus::NoMoreDataToSend,
+        )
+    );
+
+    // The request and the response.
+    env.run_until_idle();
+    assert!(spdy_stream.get().unwrap().is_locally_closed());
+    assert_eq!(
+        stream_max_recv_window_size,
+        spdy_stream.get().unwrap().recv_window_size()
+    );
+
+    // The first DATA frame.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream.get().unwrap().is_locally_closed());
+    assert_eq!(
+        stream_max_recv_window_size - first_data_frame_size,
+        spdy_stream.get().unwrap().recv_window_size()
+    );
+
+    // Consuming the first DATA frame sends no WINDOW_UPDATE.
+    let received_data = delegate.take_received_data();
+    assert_eq!(first_data_frame_size as usize, received_data.len());
+    assert_eq!(
+        stream_max_recv_window_size,
+        spdy_stream.get().unwrap().recv_window_size()
+    );
+
+    // The second DATA frame passes the receive window, which closes the stream.
+    env.resume();
+    env.run_until_idle();
+    assert!(spdy_stream.get().is_none());
+
+    // RST_STREAM.
+    assert!(session.get().is_some());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// DropReceivedDataDelegate: StreamDelegateSendImmediate that drops the data it receives.
+struct DropReceivedData {
+    send_immediate: SendImmediate,
+}
+
+impl StreamDelegateKind for DropReceivedData {
+    fn on_headers_received(
+        delegate: &StreamDelegateBase<Self>,
+        response_headers: &HttpHeaderBlock,
+    ) {
+        delegate
+            .kind()
+            .send_immediate
+            .on_headers_received(delegate, response_headers);
+    }
+
+    fn on_data_received(_delegate: &StreamDelegateBase<Self>, _buffer: Option<SpdyBuffer>) {}
+}
+
+type DropReceivedDataDelegate = StreamDelegateBase<DropReceivedData>;
+
+/// Data sent back and forth to a delegate that drops what it receives: the receive window still returns to its
+/// first size, so no bytes leak from it.
+#[test]
+fn session_flow_control_no_receive_leaks() {
+    const MSG_DATA_SIZE: i32 = 100;
+    let msg_data = vec![b'a'; MSG_DATA_SIZE as usize];
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let msg = spdy_util.construct_spdy_data_frame_with(1, &msg_data, false);
+    let writes = [create_mock_write(&req, 0), create_mock_write(&msg, 2)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let echo = spdy_util.construct_spdy_data_frame_with(1, &msg_data, false);
+    let _window_update =
+        spdy_util.construct_spdy_window_update(SESSION_FLOW_CONTROL_STREAM_ID, MSG_DATA_SIZE);
+    let reads = [
+        create_mock_read(&resp, 1),
+        create_mock_read(&echo, 3),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 4),
+        MockRead::result(IoMode::Async, 0, 5), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    assert!(stream.get().is_some());
+    assert_eq!(0, stream.get().unwrap().stream_id());
+
+    let delegate = DropReceivedDataDelegate::with_kind(
+        &stream,
+        DropReceivedData {
+            send_immediate: SendImmediate::new(&msg_data),
+        },
+    );
+    set_delegate(&stream, &delegate);
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, i64::from(MSG_DATA_SIZE)),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(0, live().session_unacked_recv_window_bytes_for_test());
+
+    env.run_until_idle();
+
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        MSG_DATA_SIZE,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    stream.get().unwrap().close();
+    assert!(stream.get().is_none());
+
+    assert_eq!(OK, delegate.wait_for_close(&env));
+
+    assert_eq!(
+        initial_window_size,
+        live().session_recv_window_size_for_test()
+    );
+    assert_eq!(
+        MSG_DATA_SIZE,
+        live().session_unacked_recv_window_bytes_for_test()
+    );
+
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// A stream closed before its DATA frame is written returns the frame's bytes to the session's send window, so
+/// none leak from it.
+#[test]
+fn session_flow_control_no_send_leaks() {
+    const MSG_DATA_SIZE: i32 = 100;
+    let msg_data = vec![b'a'; MSG_DATA_SIZE as usize];
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let writes = [create_mock_write(&req, 0)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        create_mock_read(&resp, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    assert!(stream.get().is_some());
+    assert_eq!(0, stream.get().unwrap().stream_id());
+
+    let delegate = StreamDelegateSendImmediate::new(&stream, &msg_data);
+    set_delegate(&stream, &delegate);
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, i64::from(MSG_DATA_SIZE)),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    // Write the request.
+    env.run_until_idle();
+
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    // Read the response without running the loop, so the body is not written.
+    env.resume();
+
+    assert_eq!(
+        initial_window_size - MSG_DATA_SIZE,
+        live().session_send_window_size_for_test()
+    );
+
+    // Closing the stream returns the bytes to the session's send window.
+    stream.get().unwrap().close();
+    assert!(stream.get().is_none());
+
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    assert_eq!(OK, delegate.wait_for_close(&env));
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// Data sent back and forth: the send and receive windows move as each is sent, read, acknowledged and consumed.
+#[test]
+fn session_flow_control_end_to_end() {
+    const MSG_DATA_SIZE: i32 = 100;
+    let msg_data = vec![b'a'; MSG_DATA_SIZE as usize];
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let msg = spdy_util.construct_spdy_data_frame_with(1, &msg_data, false);
+    let writes = [create_mock_write(&req, 0), create_mock_write(&msg, 2)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let echo = spdy_util.construct_spdy_data_frame_with(1, &msg_data, false);
+    let window_update =
+        spdy_util.construct_spdy_window_update(SESSION_FLOW_CONTROL_STREAM_ID, MSG_DATA_SIZE);
+    let reads = [
+        create_mock_read(&resp, 1),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 3),
+        create_mock_read(&echo, 4),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 5),
+        create_mock_read(&window_update, 6),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 7),
+        MockRead::result(IoMode::Async, 0, 8), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    assert!(stream.get().is_some());
+    assert_eq!(0, stream.get().unwrap().stream_id());
+
+    let delegate = StreamDelegateSendImmediate::new(&stream, &msg_data);
+    set_delegate(&stream, &delegate);
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, i64::from(MSG_DATA_SIZE)),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+    let windows = || {
+        (
+            live().session_send_window_size_for_test(),
+            live().session_recv_window_size_for_test(),
+            live().session_unacked_recv_window_bytes_for_test(),
+        )
+    };
+    assert_eq!((initial_window_size, initial_window_size, 0), windows());
+
+    // Send the request and the message.
+    env.run_until_idle();
+
+    assert_eq!(
+        (initial_window_size - MSG_DATA_SIZE, initial_window_size, 0),
+        windows()
+    );
+
+    // Read the echo.
+    env.resume();
+    env.run_until_idle();
+
+    assert_eq!(
+        (
+            initial_window_size - MSG_DATA_SIZE,
+            initial_window_size - MSG_DATA_SIZE,
+            0
+        ),
+        windows()
+    );
+
+    // Read the window update.
+    env.resume();
+    env.run_until_idle();
+
+    assert_eq!(
+        (initial_window_size, initial_window_size - MSG_DATA_SIZE, 0),
+        windows()
+    );
+
+    assert_eq!(
+        String::from_utf8(msg_data).unwrap(),
+        delegate.take_received_data()
+    );
+
+    // Draining the delegate's read queue returns the bytes to the session's receive window.
+    assert_eq!(
+        (initial_window_size, initial_window_size, MSG_DATA_SIZE),
+        windows()
+    );
+
+    stream.get().unwrap().close();
+    assert!(stream.get().is_none());
+
+    assert_eq!(OK, delegate.wait_for_close(&env));
+
+    assert_eq!(
+        (initial_window_size, initial_window_size, MSG_DATA_SIZE),
+        windows()
+    );
+
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// StallSessionSend: the session's send window, taken down to 0.
+fn stall_session_send(session: &SpdySession) {
+    while session.session_send_window_size_for_test() > 0 {
+        session.decrease_send_window_size_for_test(
+            MAX_SPDY_FRAME_CHUNK_SIZE.min(session.session_send_window_size_for_test()),
+        );
+    }
+}
+
+fn unstall_session_send(session: &SpdySession, delta_window_size: i32) {
+    session.increase_send_window_size_for_test(delta_window_size);
+}
+
+/// StallStreamSend: the stream's send window, taken down to 0.
+fn stall_stream_send(stream: &SpdyStream) {
+    while stream.send_window_size() > 0 {
+        stream.decrease_send_window_size(MAX_SPDY_FRAME_CHUNK_SIZE.min(stream.send_window_size()));
+    }
+}
+
+fn unstall_stream_send(stream: &SpdyStream, delta_window_size: i32) {
+    stream.increase_send_window_size(delta_window_size);
+}
+
+/// RunResumeAfterUnstallTest: a stream that `stall_function` stalls sends its body once `unstall_function`
+/// unstalls it.
+fn run_resume_after_unstall_test(
+    stall_function: fn(&SpdySession, &SpdyStream),
+    unstall_function: fn(&SpdySession, &SpdyStream, i32),
+) {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, BODY_DATA.len() as i64, LOWEST, &[]);
+    let body = spdy_util.construct_spdy_data_frame_with(1, BODY_DATA, true);
+    let writes = [create_mock_write(&req, 0), create_mock_write(&body, 1)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let _echo = spdy_util.construct_spdy_data_frame_with(1, BODY_DATA, false);
+    let reads = [
+        create_mock_read(&resp, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream.get().is_some());
+
+    let delegate = StreamDelegateWithBody::new(&stream, BODY_DATA);
+    set_delegate(&stream, &delegate);
+
+    assert!(!stream.get().unwrap().send_stalled_by_flow_control());
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+    assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+
+    stall_function(&session.get().unwrap(), &stream.get().unwrap());
+
+    env.run_until_idle();
+
+    assert!(stream.get().unwrap().send_stalled_by_flow_control());
+
+    unstall_function(
+        &session.get().unwrap(),
+        &stream.get().unwrap(),
+        BODY_DATA.len() as i32,
+    );
+
+    assert!(!stream.get().unwrap().send_stalled_by_flow_control());
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate.wait_for_close(&env));
+
+    assert!(delegate.send_headers_completed());
+    assert_eq!("200", delegate.get_response_header_value(":status"));
+    assert_eq!("", delegate.take_received_data());
+
+    // Run SpdySession::PumpWriteLoop, which destroys the session.
+    env.run_until_idle();
+
+    assert!(session.get().is_none());
+    assert!(env.all_write_data_consumed());
+}
+
+// The resume-after-unstall case with every order of stalling and unstalling.
+
+#[test]
+fn resume_after_unstall_session() {
+    run_resume_after_unstall_test(
+        |session, _stream| stall_session_send(session),
+        |session, _stream, delta| unstall_session_send(session, delta),
+    );
+}
+
+/// The same as SpdyStreamTest.ResumeAfterSendWindowSizeIncrease.
+#[test]
+fn resume_after_unstall_stream() {
+    run_resume_after_unstall_test(
+        |_session, stream| stall_stream_send(stream),
+        |_session, stream, delta| unstall_stream_send(stream, delta),
+    );
+}
+
+#[test]
+fn stall_session_stream_resume_after_unstall_session_stream() {
+    run_resume_after_unstall_test(
+        |session, stream| {
+            stall_session_send(session);
+            stall_stream_send(stream);
+        },
+        |session, stream, delta| {
+            unstall_session_send(session, delta);
+            unstall_stream_send(stream, delta);
+        },
+    );
+}
+
+#[test]
+fn stall_stream_session_resume_after_unstall_session_stream() {
+    run_resume_after_unstall_test(
+        |session, stream| {
+            stall_stream_send(stream);
+            stall_session_send(session);
+        },
+        |session, stream, delta| {
+            unstall_session_send(session, delta);
+            unstall_stream_send(stream, delta);
+        },
+    );
+}
+
+#[test]
+fn stall_stream_session_resume_after_unstall_stream_session() {
+    run_resume_after_unstall_test(
+        |session, stream| {
+            stall_stream_send(stream);
+            stall_session_send(session);
+        },
+        |session, stream, delta| {
+            unstall_stream_send(stream, delta);
+            unstall_session_send(session, delta);
+        },
+    );
+}
+
+#[test]
+fn stall_session_stream_resume_after_unstall_stream_session() {
+    run_resume_after_unstall_test(
+        |session, stream| {
+            stall_session_send(session);
+            stall_stream_send(stream);
+        },
+        |session, stream, delta| {
+            unstall_stream_send(stream, delta);
+            unstall_session_send(session, delta);
+        },
+    );
+}
+
+/// With the send window at 0, the streams resume by priority when it grows.
+#[test]
+fn resume_by_priority_after_send_window_size_increase() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_post(DEFAULT_URL, 1, BODY_DATA.len() as i64, LOWEST, &[]);
+    let req2 = spdy_util.construct_spdy_post(DEFAULT_URL, 3, BODY_DATA.len() as i64, MEDIUM, &[]);
+    let body1 = spdy_util.construct_spdy_data_frame_with(1, BODY_DATA, true);
+    let body2 = spdy_util.construct_spdy_data_frame_with(3, BODY_DATA, true);
+    let writes = [
+        create_mock_write(&req1, 0),
+        create_mock_write(&req2, 1),
+        create_mock_write(&body2, 2),
+        create_mock_write(&body1, 3),
+    ];
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 3);
+    let reads = [
+        create_mock_read(&resp1, 4),
+        create_mock_read(&resp2, 5),
+        MockRead::result(IoMode::Async, 0, 6), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+
+    let delegate1 = StreamDelegateWithBody::new(&stream1, BODY_DATA);
+    set_delegate(&stream1, &delegate1);
+
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, MEDIUM);
+    assert!(stream2.get().is_some());
+
+    let delegate2 = StreamDelegateWithBody::new(&stream2, BODY_DATA);
+    set_delegate(&stream2, &delegate2);
+
+    let stalled =
+        |stream: &WeakPtr<SpdyStream>| stream.get().unwrap().send_stalled_by_flow_control();
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    stall_session_send(&live());
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream1.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().spec());
+
+    env.run_until_idle();
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert!(stalled(&stream1));
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream2.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().spec());
+
+    env.run_until_idle();
+    assert_eq!(3, stream2.get().unwrap().stream_id());
+    assert!(stalled(&stream2));
+
+    // This unstalls only the second stream.
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    assert!(stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    env.run_until_idle();
+
+    assert!(stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    // This unstalls the first stream.
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    env.run_until_idle();
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate1.wait_for_close(&env));
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
+
+    assert!(delegate1.send_headers_completed());
+    assert_eq!("200", delegate1.get_response_header_value(":status"));
+    assert_eq!("", delegate1.take_received_data());
+
+    assert!(delegate2.send_headers_completed());
+    assert_eq!("200", delegate2.get_response_header_value(":status"));
+    assert_eq!("", delegate2.take_received_data());
+
+    assert!(session.get().is_none());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// An upload stream is stalled when the session is unstalled, and the session stalls again when the stream is
+/// unstalled: the stream does not fail (crbug.com/761919).
+#[test]
+fn resume_session_with_stalled_stream() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_post(DEFAULT_URL, 1, BODY_DATA.len() as i64, LOWEST, &[]);
+    let req2 = spdy_util.construct_spdy_post(DEFAULT_URL, 3, BODY_DATA.len() as i64, LOWEST, &[]);
+    let body1 = spdy_util.construct_spdy_data_frame_with(3, BODY_DATA, true);
+    let body2 = spdy_util.construct_spdy_data_frame_with(1, BODY_DATA, true);
+    let writes = [
+        create_mock_write(&req1, 0),
+        create_mock_write(&req2, 1),
+        create_mock_write(&body1, 2),
+        create_mock_write(&body2, 3),
+    ];
+
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 3);
+    let reads = [
+        create_mock_read(&resp1, 4),
+        create_mock_read(&resp2, 5),
+        MockRead::result(IoMode::Async, 0, 6),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+
+    let delegate1 = StreamDelegateWithBody::new(&stream1, BODY_DATA);
+    set_delegate(&stream1, &delegate1);
+
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream2.get().is_some());
+
+    let delegate2 = StreamDelegateWithBody::new(&stream2, BODY_DATA);
+    set_delegate(&stream2, &delegate2);
+
+    let stalled =
+        |stream: &WeakPtr<SpdyStream>| stream.get().unwrap().send_stalled_by_flow_control();
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    stall_session_send(&live());
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream1.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+    assert_eq!(DEFAULT_URL, stream1.get().unwrap().url().spec());
+
+    env.run_until_idle();
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert!(stalled(&stream1));
+
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream2.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+    assert_eq!(DEFAULT_URL, stream2.get().unwrap().url().spec());
+
+    env.run_until_idle();
+    assert_eq!(3, stream2.get().unwrap().stream_id());
+    assert!(stalled(&stream2));
+
+    stall_stream_send(&stream1.get().unwrap());
+
+    // The session and the first stream are both stalled by their windows. Unstalling the session resumes the
+    // first stream, which its own window still stalls, so it stays in the session's unstall queue; the second
+    // stream then sends its data, which stalls the session again.
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    assert!(stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    // The session is stalled; otherwise the first stream would resume as soon as it is unstalled, hiding the
+    // defect.
+    assert!(live().is_send_stalled());
+    unstall_stream_send(&stream1.get().unwrap(), BODY_DATA.len() as i32);
+
+    // Unstall the session.
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    env.run_until_idle();
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate1.wait_for_close(&env));
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
+
+    assert!(delegate1.send_headers_completed());
+    assert_eq!("200", delegate1.get_response_header_value(":status"));
+    assert_eq!("", delegate1.take_received_data());
+
+    assert!(delegate2.send_headers_completed());
+    assert_eq!("200", delegate2.get_response_header_value(":status"));
+    assert_eq!("", delegate2.take_received_data());
+
+    assert!(session.get().is_none());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
 }
 
 // Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose

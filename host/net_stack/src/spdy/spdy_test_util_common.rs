@@ -34,13 +34,16 @@ use crate::quiche::http2::core::spdy_protocol::{
     SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE, SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_HEADER_LIST_SIZE, SettingsMap, SpdyDataIR, SpdyErrorCode, SpdyGoAwayIR,
     SpdyHeadersIR, SpdyPingIR, SpdyPushPromiseIR, SpdyRstStreamIR, SpdySerializedFrame,
-    SpdySettingsIR, SpdyStreamId, spdy3_priority_to_http2_weight,
+    SpdySettingsIR, SpdyStreamId, SpdyWindowUpdateIR, spdy3_priority_to_http2_weight,
 };
 use crate::socket::socket_test_util::{
     IoMode, MockRead, MockTcpClientSocket, MockWrite, Resumed, SequencedSocketData,
     SocketDataProvider, StaticSocketDataProvider, Task, TaskRunner,
 };
 use crate::socket::stream_socket::StreamSocket;
+use crate::ssl::ssl_connection_status_flags::{
+    SslVersion, ssl_connection_status_set_cipher_suite, ssl_connection_status_set_version,
+};
 use crate::ssl::ssl_info::SslInfo;
 use crate::url::gurl::Gurl;
 
@@ -213,6 +216,15 @@ impl SpdyTestUtil {
         self.headerless_spdy_framer.serialize_rst_stream(&rst_ir)
     }
 
+    pub fn construct_spdy_window_update(
+        &mut self,
+        stream_id: SpdyStreamId,
+        delta_window_size: i32,
+    ) -> SpdySerializedFrame {
+        let update_ir = SpdyWindowUpdateIR::new(stream_id, delta_window_size);
+        self.headerless_spdy_framer.serialize_frame(&update_ir)
+    }
+
     pub fn construct_spdy_push_promise(
         &mut self,
         associated_stream_id: SpdyStreamId,
@@ -265,6 +277,20 @@ impl SpdyTestUtil {
     ) -> SpdySerializedFrame {
         let mut data_ir = SpdyDataIR::new(stream_id, data);
         data_ir.set_fin(fin);
+        SpdyFramer::serialize_data(&data_ir)
+    }
+
+    /// ConstructSpdyDataFrame(stream_id, data, fin, padding_length).
+    pub fn construct_spdy_data_frame_padded(
+        &mut self,
+        stream_id: SpdyStreamId,
+        data: &[u8],
+        fin: bool,
+        padding_length: i32,
+    ) -> SpdySerializedFrame {
+        let mut data_ir = SpdyDataIR::new(stream_id, data);
+        data_ir.set_fin(fin);
+        data_ir.set_padding_len(padding_length);
         SpdyFramer::serialize_data(&data_ir)
     }
 
@@ -479,13 +505,55 @@ impl StreamSocket for TestSocket {
     }
 }
 
+/// CreateFakeSpdySession's FakeSpdySessionClientSocket: a MockClientSocket, never connected, whose reads and
+/// writes never complete.
+struct FakeSpdySessionClientSocket;
+
+impl StreamSocket for FakeSpdySessionClientSocket {
+    fn read_if_ready(&mut self, _buf: &mut [u8]) -> NetError {
+        ERR_IO_PENDING
+    }
+
+    fn write(&mut self, _buf: &[u8]) -> NetError {
+        ERR_IO_PENDING
+    }
+
+    fn disconnect(&mut self) {}
+
+    fn is_connected(&self) -> bool {
+        false
+    }
+
+    fn is_connected_and_idle(&self) -> bool {
+        false
+    }
+
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        Err(ERR_SOCKET_NOT_CONNECTED)
+    }
+
+    /// TLS 1.3 with TLS_CHACHA20_POLY1305_SHA256.
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        let mut ssl_info = SslInfo::default();
+        ssl_connection_status_set_version(SslVersion::Tls1_3, &mut ssl_info.connection_status);
+        ssl_connection_status_set_cipher_suite(0x1301, &mut ssl_info.connection_status);
+        Some(ssl_info)
+    }
+}
+
+/// A MockTCPClientSocket over its data provider; `sequenced` is the provider when it is a SequencedSocketData,
+/// whose completions and Resume the harness runs.
+struct MockTransport {
+    data: Rc<RefCell<dyn SocketDataProvider>>,
+    sequenced: Option<Rc<RefCell<SequencedSocketData>>>,
+    socket: Rc<RefCell<MockTcpClientSocket>>,
+}
+
 struct SessionEnvInner {
     runner: Rc<SingleThreadTaskRunner>,
     socket_tasks: TaskRunner,
-    data: Rc<RefCell<dyn SocketDataProvider>>,
-    /// The same provider when it is a SequencedSocketData, whose completions and Resume the harness runs.
-    sequenced: Option<Rc<RefCell<SequencedSocketData>>>,
-    socket: Rc<RefCell<MockTcpClientSocket>>,
+    /// None over CreateFakeSpdySession's socket.
+    mock: Option<MockTransport>,
     session: RefCell<WeakPtr<SpdySession>>,
 }
 
@@ -507,8 +575,15 @@ impl SessionEnvInner {
         }
     }
 
+    fn mock(&self) -> &MockTransport {
+        self.mock
+            .as_ref()
+            .expect("the session runs over a mock socket")
+    }
+
     fn sequenced(&self) -> &Rc<RefCell<SequencedSocketData>> {
-        self.sequenced
+        self.mock()
+            .sequenced
             .as_ref()
             .expect("only a SequencedSocketData posts its own completions")
     }
@@ -524,7 +599,7 @@ impl SessionEnvInner {
                 if !socket_alive {
                     return;
                 }
-                let rv = self.socket.borrow_mut().on_read_complete(read);
+                let rv = self.mock().socket.borrow_mut().on_read_complete(read);
                 self.signal_read(rv);
             }
             Task::SequencedWriteComplete => {
@@ -533,11 +608,15 @@ impl SessionEnvInner {
                 if !socket_alive {
                     return;
                 }
-                let rv = self.socket.borrow_mut().on_write_complete(rv);
+                let rv = self.mock().socket.borrow_mut().on_write_complete(rv);
                 self.signal_write(rv);
             }
             Task::ReadIfReadyCallback(result) => {
-                let rv = self.socket.borrow_mut().run_read_if_ready_callback(result);
+                let rv = self
+                    .mock()
+                    .socket
+                    .borrow_mut()
+                    .run_read_if_ready_callback(result);
                 if let Some(rv) = rv {
                     self.signal_read(rv);
                 }
@@ -546,7 +625,7 @@ impl SessionEnvInner {
                 if !socket_alive {
                     return;
                 }
-                let rv = self.socket.borrow_mut().run_write_callback(result);
+                let rv = self.mock().socket.borrow_mut().run_write_callback(result);
                 self.signal_write(rv);
             }
             Task::Run(task) => {
@@ -587,7 +666,12 @@ impl SessionEnv {
             writes,
             &socket_tasks,
         )));
-        Self::create(data.clone(), Some(data), socket_tasks, deps)
+        let mock = MockTransport {
+            data: data.clone(),
+            sequenced: Some(data.clone()),
+            socket: Rc::new(RefCell::new(MockTcpClientSocket::new(data, &socket_tasks))),
+        };
+        Self::create(Some(mock), socket_tasks, deps)
     }
 
     /// CreateNetworkSession and CreateSpdySession over a StaticSocketDataProvider of `reads` and `writes`.
@@ -596,27 +680,33 @@ impl SessionEnv {
         writes: &[MockWrite],
         deps: &SpdySessionDependencies,
     ) -> Self {
+        let socket_tasks = TaskRunner::default();
         let data = Rc::new(RefCell::new(StaticSocketDataProvider::new(reads, writes)));
-        Self::create(data, None, TaskRunner::default(), deps)
+        let mock = MockTransport {
+            data: data.clone(),
+            sequenced: None,
+            socket: Rc::new(RefCell::new(MockTcpClientSocket::new(data, &socket_tasks))),
+        };
+        Self::create(Some(mock), socket_tasks, deps)
     }
 
+    /// CreateNetworkSession and CreateFakeSpdySession: a session over a socket that never reads or writes.
+    pub fn new_fake(deps: &SpdySessionDependencies) -> Self {
+        Self::create(None, TaskRunner::default(), deps)
+    }
+
+    /// The session, with time-based receive window updates off, as CreateSpdySession and CreateFakeSpdySession
+    /// leave it so no case depends on the clock unless it asks.
     fn create(
-        data: Rc<RefCell<dyn SocketDataProvider>>,
-        sequenced: Option<Rc<RefCell<SequencedSocketData>>>,
+        mock: Option<MockTransport>,
         socket_tasks: TaskRunner,
         deps: &SpdySessionDependencies,
     ) -> Self {
         let runner = SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default());
-        let socket = Rc::new(RefCell::new(MockTcpClientSocket::new(
-            data.clone(),
-            &socket_tasks,
-        )));
         let inner = Rc::new(SessionEnvInner {
             runner: runner.clone(),
             socket_tasks,
-            data,
-            sequenced,
-            socket: socket.clone(),
+            mock,
             session: RefCell::new(WeakPtr::null()),
         });
         let pool = Rc::new(TestPool::default());
@@ -645,14 +735,16 @@ impl SessionEnv {
         inner.session.replace(session.get_weak_ptr());
         pool.sessions.borrow_mut().push(session.clone());
         let pool_dyn: Rc<dyn SpdySessionPool> = pool.clone();
-        session.initialize_with_socket(
-            Box::new(TestSocket {
-                socket,
+        let socket: Box<dyn StreamSocket> = match &inner.mock {
+            Some(mock) => Box::new(TestSocket {
+                socket: mock.socket.clone(),
                 env: Rc::downgrade(&inner),
             }),
-            Rc::downgrade(&pool_dyn),
-        );
+            None => Box::new(FakeSpdySessionClientSocket),
+        };
+        session.initialize_with_socket(socket, Rc::downgrade(&pool_dyn));
         inner.move_socket_tasks();
+        session.set_time_to_buffer_small_window_updates(TimeDelta::MAX);
         Self { inner, pool }
     }
 
@@ -691,6 +783,11 @@ impl SessionEnv {
         self.inner.runner.fast_forward_until_no_tasks_remain();
     }
 
+    /// TaskEnvironment::AdvanceClock: the clock moves by `delta` and no task runs.
+    pub fn advance_clock(&self, delta: TimeDelta) {
+        self.inner.runner.advance_tick_clock(delta);
+    }
+
     /// TaskEnvironment::NextMainThreadPendingTaskDelay.
     pub fn next_main_thread_pending_task_delay(&self) -> TimeDelta {
         self.inner.runner.next_pending_task_delay()
@@ -720,15 +817,15 @@ impl SessionEnv {
 
     /// SocketDataProvider::set_silently_closed.
     pub fn set_silently_closed(&self) {
-        self.inner.data.borrow_mut().set_silently_closed();
+        self.inner.mock().data.borrow_mut().set_silently_closed();
     }
 
     pub fn all_read_data_consumed(&self) -> bool {
-        self.inner.data.borrow().all_read_data_consumed()
+        self.inner.mock().data.borrow().all_read_data_consumed()
     }
 
     pub fn all_write_data_consumed(&self) -> bool {
-        self.inner.data.borrow().all_write_data_consumed()
+        self.inner.mock().data.borrow().all_write_data_consumed()
     }
 }
 
@@ -912,6 +1009,19 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
         self.stream_id.get()
     }
 
+    pub fn send_headers_completed(&self) -> bool {
+        self.send_headers_completed.get()
+    }
+
+    /// GetResponseHeaderValue: the header's value, or empty.
+    pub fn get_response_header_value(&self, name: &str) -> String {
+        self.response_headers
+            .borrow()
+            .find(name.as_bytes())
+            .map(|(_, value)| String::from_utf8_lossy(value).into_owned())
+            .unwrap_or_default()
+    }
+
     /// TakeReceivedData: the bytes received so far, drained.
     pub fn take_received_data(&self) -> String {
         let mut queue = self.received_data_queue.borrow_mut();
@@ -1005,26 +1115,67 @@ impl StreamDelegateDoNothing {
 pub struct SendImmediate {
     data: Vec<u8>,
 }
+
+impl SendImmediate {
+    pub fn new(data: &[u8]) -> Self {
+        Self {
+            data: data.to_vec(),
+        }
+    }
+
+    /// StreamDelegateSendImmediate::OnHeadersReceived, for a delegate kind that extends it.
+    pub fn on_headers_received<K: StreamDelegateKind>(
+        &self,
+        delegate: &StreamDelegateBase<K>,
+        response_headers: &HttpHeaderBlock,
+    ) {
+        delegate.record_response_headers(response_headers);
+        let buf = string_io_buffer(&self.data);
+        delegate
+            .stream()
+            .send_data(&buf, buf.size(), SpdySendStatus::MoreDataToSend);
+    }
+}
+
 impl StreamDelegateKind for SendImmediate {
     fn on_headers_received(
         delegate: &StreamDelegateBase<Self>,
         response_headers: &HttpHeaderBlock,
     ) {
-        delegate.record_response_headers(response_headers);
-        let buf = string_io_buffer(&delegate.kind.data);
         delegate
-            .stream()
-            .send_data(&buf, buf.size(), SpdySendStatus::MoreDataToSend);
+            .kind
+            .on_headers_received(delegate, response_headers);
     }
 }
 pub type StreamDelegateSendImmediate = StreamDelegateBase<SendImmediate>;
 
 impl StreamDelegateSendImmediate {
     pub fn new(stream: &WeakPtr<SpdyStream>, data: &[u8]) -> Rc<Self> {
+        Self::with_kind(stream, SendImmediate::new(data))
+    }
+}
+
+/// StreamDelegateWithBody: sends its body, ending the stream, once the request headers are sent.
+pub struct WithBody {
+    buf: IoBuffer,
+}
+impl StreamDelegateKind for WithBody {
+    fn on_headers_sent(delegate: &StreamDelegateBase<Self>) {
+        delegate.record_headers_sent();
+        let buf = &delegate.kind.buf;
+        delegate
+            .stream()
+            .send_data(buf, buf.size(), SpdySendStatus::NoMoreDataToSend);
+    }
+}
+pub type StreamDelegateWithBody = StreamDelegateBase<WithBody>;
+
+impl StreamDelegateWithBody {
+    pub fn new(stream: &WeakPtr<SpdyStream>, data: &[u8]) -> Rc<Self> {
         Self::with_kind(
             stream,
-            SendImmediate {
-                data: data.to_vec(),
+            WithBody {
+                buf: string_io_buffer(data),
             },
         )
     }

@@ -2460,6 +2460,34 @@ impl SpdySession {
     pub(crate) fn session_unacked_recv_window_bytes_for_test(&self) -> i32 {
         self.session_unacked_recv_window_bytes.get()
     }
+
+    pub(crate) fn set_session_recv_window_size_for_test(&self, session_recv_window_size: i32) {
+        self.session_recv_window_size.set(session_recv_window_size);
+    }
+
+    pub(crate) fn stream_initial_send_window_size_for_test(&self) -> i32 {
+        self.stream_initial_send_window_size.get()
+    }
+
+    pub(crate) fn set_in_io_loop_for_test(&self, in_io_loop: bool) {
+        self.in_io_loop.set(in_io_loop);
+    }
+
+    pub(crate) fn increase_send_window_size_for_test(&self, delta_window_size: i32) {
+        self.increase_send_window_size(delta_window_size);
+    }
+
+    pub(crate) fn decrease_send_window_size_for_test(&self, delta_window_size: i32) {
+        self.decrease_send_window_size(delta_window_size);
+    }
+
+    pub(crate) fn increase_recv_window_size_for_test(&self, delta_window_size: i32) {
+        self.increase_recv_window_size(delta_window_size);
+    }
+
+    pub(crate) fn decrease_recv_window_size_for_test(&self, delta_window_size: i32) {
+        self.decrease_recv_window_size(delta_window_size);
+    }
 }
 
 impl Drop for SpdySession {
