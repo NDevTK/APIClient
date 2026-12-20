@@ -1130,6 +1130,24 @@ static char *derived_operand_shape(JSContext *ctx, JSValueConst v)
            symbol, a String or a Number, and a class added to JS_CreationName moves both halves at once. */
         {
             char *cn = creation_name(ctx, v);
+            if (cn && JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL) {
+                /* A page Symbol renders as the call that made it, `Symbol("d")@<site>#<ordinal>`: its description,
+                   quoted by shape_quote, for the reader, and its creation name after the tag, so the shape still
+                   separates every pair of Symbols the identity does. */
+                JSAtom a = JS_ValueToAtom(ctx, v);
+                const char *d = a != JS_ATOM_NULL ? JS_AtomToCString(ctx, a) : NULL;
+                char *quoted;
+
+                CHECK(d != NULL, "concolic: OOM spelling a Symbol's description");
+                DCHECKF(!strncmp(cn, "sy@", 3), "a Symbol's creation name `%s` is not spelled under its tag", cn);
+                quoted = shape_quote(d);
+                r = shape_cat("Symbol(", quoted, ")", cn + 2);
+                free(quoted);
+                JS_FreeCString(ctx, d);
+                JS_FreeAtom(ctx, a);
+                free(cn);
+                return r;
+            }
             if (cn) { r = shape_cat(cn); free(cn); return r; }
         }
         return shape_cat("?");
