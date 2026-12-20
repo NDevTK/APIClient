@@ -195,10 +195,9 @@ Each step is its own commits, each with its readings.
         - The pool's calls a session makes (MakeSessionUnavailable, RemoveUnavailableSession) are a trait the
           network process implements, which tells the zone.
         - Pieces, in order, each with its unittest cases:
-          1. spdy_session's error maps (SpdyProtocolErrorDetails, MapFramerErrorToProtocolError,
-             MapFramerErrorToNetError, MapRstStreamStatusToProtocolError, MapNetErrorToGoAwayStatus) and its
-             constants, with their four tests.
-          2. BufferedSpdyFramer's two cells, with its unittest unchanged.
+          1. spdy_session's error maps, MapFramerErrorToNetError and MapNetErrorToGoAwayStatus, with their
+             tests. SpdyProtocolErrorDetails and its two maps feed only a histogram, so they are not ported.
+          2. BufferedSpdyFramer's two cells, with its unittest's cases unchanged.
           3. base's task runner and OneShotTimer, with mock time for the tests.
           4. alps_decoder with alps_decoder_test, which ParseAlps reads.
           5. The test tools: spdy_test_util_common (SpdyTestUtil's frames, the session parameters
