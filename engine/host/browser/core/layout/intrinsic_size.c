@@ -1891,6 +1891,8 @@ static bool is_dispatch_ask(lxb_dom_element_t *el)
     return is_block_context_ask(el);
 }
 
+static IntrinsicInlineSizes is_read(lxb_dom_element_t *el);
+
 void intrinsic_size_question_run(LayoutQuestion q, size_t at)
 {
     LayoutAnswer a;
@@ -1905,16 +1907,16 @@ void intrinsic_size_question_run(LayoutQuestion q, size_t at)
         return;
     }
     memset(&a, 0, sizeof a);
+    a.intrinsic = is_read(q.element);
     thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
     layout_job_answer(at, &a);
 }
 
 /* A stacked question, so a container's measurement asking a child's pushes it rather than measuring it in its
    own C frame: the drive loop runs the child's body, and the container's held walk resumes over the answer. */
-bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+static bool is_question_ask(lxb_dom_element_t *el, LayoutAnswer *a)
 {
     LayoutQuestion q;
-    LayoutAnswer a;
 
     DCHECK(el != NULL, "css-sizing-3 §5.1's intrinsic inline sizes were asked for with no element");
     q = layout_question(LAYOUT_Q_INTRINSIC_INLINE, el, NULL, 1);
@@ -1922,10 +1924,31 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         "A box's intrinsic inline sizes asked for themselves: a descendant's contribution read its ancestor's "
         "min-content or max-content size, which is what is being measured. Fix it at the rule that re-enters, "
         "never by a limit.");
-    return layout_job_ask(q, &a);
+    return layout_job_ask(q, a);
 }
 
+bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+{
+    LayoutAnswer a;
+
+    return is_question_ask(el, &a);
+}
+
+/* The memoized answer, so a container's body reads each child's sizes as its asks left them and the read nests
+   no frame per level. A reader that did not ask first computes the question on a drive of its own. */
 IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
+{
+    LayoutJobDrive d;
+    LayoutAnswer a;
+
+    layout_job_drive_begin(&d);
+    while (!is_question_ask(el, &a)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    return a.intrinsic;
+}
+
+/* css-sizing-3 §5.1's pair from the operands the question's body asked, each child's read from the memo. */
+static IntrinsicInlineSizes is_read(lxb_dom_element_t *el)
 {
     IntrinsicInlineSizes out;
 
