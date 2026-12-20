@@ -17,13 +17,13 @@ static const char HTML_BUVICTIM[] =
     "  navigator.sendBeacon('/api/buv-before');"
     "  e.preventDefault();"
     "});"
-    "addEventListener('pagehide', function buvOnHide() { navigator.sendBeacon('/api/buv-hide'); });"
+    "addEventListener('pagehide', function buvOnHide(e) { navigator.sendBeacon('/api/buv-hide?t=' + e.type); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
 
-/* The person's close as the person's world states it (`person.act`'s fields): once the document parsed, due on no
-   reply. */
-#define TF_BUVICTIM_ACT "leave\t\twindow\t{\"closed\":true}\tnone\tinteractive"
+/* The person's close as the person's world states it (`person.act`'s fields): after the document completed, so
+   HTML §7.5.9's page showing is true and its unload fires pagehide; due on no reply. */
+#define TF_BUVICTIM_ACT "leave\t\twindow\t{\"closed\":true}\tnone\tcomplete"
 
 #endif

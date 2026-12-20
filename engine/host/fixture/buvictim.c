@@ -28,7 +28,8 @@ static void buvictim_consult(JSContext *ctx) {
 /* The rows of the `buvictim` document (fixture/buvictim.h). Where the victim never interacted, no prompt shows and the
    close unloads the document as the person's act: an undriven `pagehide` beacon. Where the victim did, the tool
    answers the prompt for the victim: on the Leave arm the document unloads on a driven path, so its `pagehide` beacon
-   is the tool's (Chrome 155: Leave commits the close with pagehide). */
+   is the tool's (Chrome 155: Leave commits the close with pagehide). The beacon names the event it was sent from,
+   so a drive of the uncalled listener, whose argument is no pagehide event, is told apart. */
 static void probes_buvictim(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
@@ -36,10 +37,10 @@ static void probes_buvictim(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, g_buv_relayed, "the person's close was never relayed to the exploring session");
     fold_row(&tt, &why, strstr(js, "/api/buv-before") != NULL,
              "NOT REACHED: the beforeunload listener never ran, so the close's check never began");
-    fold_row(&tt, &why, tf_seen_driven("https://x.test/api/buv-hide", PENDING_DRIVEN_NO),
+    fold_row(&tt, &why, tf_seen_driven("https://x.test/api/buv-hide?t=pagehide", PENDING_DRIVEN_NO),
              "no undriven pagehide beacon: the world where the victim never interacted did not unload on the "
              "person's close");
-    fold_row(&tt, &why, tf_seen_driven("https://x.test/api/buv-hide", PENDING_DRIVEN_YES),
+    fold_row(&tt, &why, tf_seen_driven("https://x.test/api/buv-hide?t=pagehide", PENDING_DRIVEN_YES),
              "no driven pagehide beacon: the victim's Leave arm of the unload prompt did not unload the document");
     const Probe rows[] = {
         { "buv-prompt-arms", tt, "buvOnBefore", SESS_EXPLORE, why },
