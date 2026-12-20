@@ -33133,10 +33133,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "a step machine returned %d after the scheduler took a rest offered inside its step — "
                             "the step suspends at a taken rest, so it yields there", st);
                     DCHECKF(g_flow_preempt_yes == rests_at || h->rested,
-                            "the scheduler took %llu rests inside a step machine's step that did not mark it rested "
-                            "— its next entry would count the dispatch again, so its path's work would depend on "
-                            "where the scheduler rested; offer the rest through js_step_rest_offer",
-                            (unsigned long long)(g_flow_preempt_yes - rests_at));
+                            "the scheduler took %llu rests inside the step machine for %s (stage %u), which did not "
+                            "mark it rested — its next entry would count the dispatch again, so its path's work "
+                            "would depend on where the scheduler rested; offer the rest through js_step_rest_offer",
+                            (unsigned long long)(g_flow_preempt_yes - rests_at),
+                            h->def != NULL && h->def->algorithm != NULL ? h->def->algorithm : "(no algorithm)",
+                            (unsigned)h->stage);
                     step_request_check(ctx, h, st, abrupt_in);
                 }
                 g_step_chain = prev_chain; g_step_running = prev_running;
