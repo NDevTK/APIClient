@@ -1112,7 +1112,7 @@ static void ut_clear_remove(JSContext *ctx, JSValueConst buffer, const PerfEntry
         bool remove;
 
         DCHECK(e != NULL, "§2's performance entry buffer holds something that is not a PerformanceEntry");
-        /* THE BUFFER FOR AN ENTRY TYPE HOLDS ONLY THAT TYPE'S ENTRIES — §5.1 step 6 keys the tuple by the
+        /* The buffer for an entry type holds only that type's entries — §5.1 step 6 keys the tuple by the
            entry's own entryType — so this test is an ASSERTION of that keying rather than a filter that does
            work. Both sections say "remove all PerformanceMark objects", and in a per-type map that is the
            whole of the mark tuple. */

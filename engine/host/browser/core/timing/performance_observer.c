@@ -684,7 +684,7 @@ void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
     }
     JS_FreeValue(ctx, interested);
     {
-        /* STEPS 6-8 — THE PERFORMANCE ENTRY BUFFER. Step 6 is the tuple, step 7 the registry's `should add
+        /* Steps 6-8, the performance entry buffer. Step 6 is the tuple, step 7 the registry's `should add
            entry` row, and step 8 asks PERFORMANCE TIMELINE §5.6 and appends when the buffer is not full. It is
            asked even though every declared type's maxBufferSize reads `Infinite`, so a producer whose row
            states a real one gets the standard's behaviour without this line changing.
