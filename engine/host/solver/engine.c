@@ -8538,8 +8538,12 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         cross =pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
               : !flow_unaddressed_same_origin(ctx, f, e, in_program, in_job);
         /* The waiting arm is completion 1 of a recorded choice, asked first; a flow whose recorded path chose
-           it is that arm, and only a new choice mints it as a sibling. */
-        if (decide_completion_held(DECLINE_WAITS, &dblob) == 1) {
+           it is that arm, and only a new choice mints it as a sibling. A session that forks nothing is the
+           person's own world, whose one timeline observes the zone's refusal as its browser would see the request
+           fail: it takes the failure arm alone, and its path stays the observed one. */
+        if (!g_sess_forking) {
+            arm_flow = NULL;
+        } else if (decide_completion_held(DECLINE_WAITS, &dblob) == 1) {
             arm_flow = f;
         } else if (dblob != NULL) {
             flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a declined request's waiting arm");
@@ -8562,7 +8566,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
             JS_FreeValue(ctx, se);
         }
         if (arm_flow == f ||
-            (kind == FLOW_PENDING_RESOLVE &&
+            (kind == FLOW_PENDING_RESOLVE && g_sess_forking &&
              flow_success_arm(ctx, f, i, in_program, in_job,
                               "(the trusted zone declined this request — the arm takes a reply no server sent)",
                               PEND_DECLINE_TAKEN, cross))) {
@@ -8600,14 +8604,15 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         }
         reply_arrived(f, pe);
         JS_FreeValue(ctx, pe);
-        /* What this path is evidence of from now: everything after stands on an unobserved outcome, so every
-           request it builds is forced (pending_prov_compose reads the mark at the park) and every endpoint a
-           forced sighting endpoint.c keeps out of the derived pool. Marked after the assembly, so the waiting arm
-           inherits the path from before the refusal. */
-        flow_mark_forced_arm(FLOW_FORCED_DECLINE);
-        DCHECK(flow_path_forced(f),
-               "the failure arm of a decline stands on an unobserved outcome and its path is not marked forced — its "
-               "requests would be graded derived");
+        /* What a forking session's failure arm is evidence of from now: everything after stands on an unobserved
+           outcome, so every request it builds is forced (pending_prov_compose reads the mark at the park) and
+           every endpoint a forced sighting endpoint.c keeps out of the derived pool. Marked after the assembly,
+           so the waiting arm inherits the path from before the refusal. */
+        if (g_sess_forking) {
+            flow_mark_forced_arm(FLOW_FORCED_DECLINE);
+            DCHECK(flow_path_forced(f), "the failure arm of a decline stands on an unobserved outcome and its path "
+                                        "is not marked forced — its requests would be graded derived");
+        }
         JS_FreeValue(ctx, reason);
         JS_FreeValue(ctx, e);
     }
