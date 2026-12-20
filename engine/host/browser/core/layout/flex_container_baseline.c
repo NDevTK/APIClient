@@ -49,7 +49,8 @@ static bool fcb_member_baseline_ask(lxb_dom_element_t *container, const FlexLine
 }
 
 /* The startmost item of a single-line `column` container: the first in order-modified document order, which
-   orders by `order` and keeps document order within one value. NULL when it has none. */
+   orders by `order` and keeps document order within one value. NULL when it has none. Its caller has asked
+   box_tree_children_style_ask(container). */
 static lxb_dom_element_t *fcb_column_startmost(lxb_dom_element_t *container)
 {
     BoxTreeChild c;
@@ -88,10 +89,13 @@ static lxb_dom_element_t *fcb_column_startmost(lxb_dom_element_t *container)
    from its border edges.)" */
 static bool fcb_cross_axis_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
 {
-    lxb_dom_element_t *item = fcb_column_startmost(container);
+    lxb_dom_element_t *item;
     bool item_has = false;
     CssPx b = css_px(0.0), x, y;
 
+    /* The startmost walk reads each child's style (its box-tree splice, item kind and `order`). */
+    if (!box_tree_children_style_ask(container)) return false;
+    item = fcb_column_startmost(container);
     *has = item != NULL;
     if (item == NULL) return true;
     if (!box_first_baseline_ask(item, &item_has, &b) || !flex_position_operands_ask(container)) return false;
