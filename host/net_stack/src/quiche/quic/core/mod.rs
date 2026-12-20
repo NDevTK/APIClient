@@ -6,6 +6,7 @@ pub mod quic_connection_id;
 pub mod quic_data_reader;
 pub mod quic_data_writer;
 pub mod quic_interval;
+pub mod quic_interval_set;
 pub mod quic_packet_number;
 pub mod quic_stream_priority;
 pub mod quic_tag;
@@ -15,6 +16,8 @@ pub mod quic_time;
 mod quic_connection_id_test;
 #[cfg(test)]
 mod quic_data_writer_test;
+#[cfg(test)]
+mod quic_interval_set_test;
 #[cfg(test)]
 mod quic_interval_test;
 #[cfg(test)]
