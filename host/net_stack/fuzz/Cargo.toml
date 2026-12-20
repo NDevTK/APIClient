@@ -219,6 +219,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "http2_frame_decoder_adapter"
+path = "fuzz_targets/http2_frame_decoder_adapter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hpack_decoder"
 path = "fuzz_targets/hpack_decoder.rs"
 test = false
