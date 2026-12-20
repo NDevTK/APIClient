@@ -455,16 +455,6 @@ static uint32_t hl_len(JSContext *ctx, JSValueConst arr)
     return n;
 }
 
-static int hl_ci_eq(const char *a, const char *b)
-{
-    for (; *a && *b; a++, b++) {
-        char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
-        char y = (*b >= 'A' && *b <= 'Z') ? (char)(*b - 'A' + 'a') : *b;
-        if (x != y) return 0;
-    }
-    return *a == *b;
-}
-
 /* The index of the first entry whose name matches, or -1. */
 static int hl_find(JSContext *ctx, JSValueConst arr, const char *name)
 {
@@ -474,7 +464,7 @@ static int hl_find(JSContext *ctx, JSValueConst arr, const char *name)
         JSValue pair = JS_GetPropertyUint32(ctx, arr, i);
         JSValue nv = JS_GetPropertyUint32(ctx, pair, 0);
         const char *s = JS_ToCString(ctx, nv);
-        int hit = s && hl_ci_eq(s, name);
+        int hit = s && header_name_match(s, name);
         if (s) JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, nv);
         JS_FreeValue(ctx, pair);
@@ -535,7 +525,7 @@ static char *hl_get(JSContext *ctx, JSValueConst arr, const char *name)
         JSValue pair = JS_GetPropertyUint32(ctx, arr, i);
         JSValue nv = JS_GetPropertyUint32(ctx, pair, 0), vv = JS_GetPropertyUint32(ctx, pair, 1);
         const char *nm = JS_ToCString(ctx, nv), *val = JS_ToCString(ctx, vv);
-        if (nm && val && hl_ci_eq(nm, name)) {
+        if (nm && val && header_name_match(nm, name)) {
             size_t add = strlen(val), sep = out ? 2 : 0;
             char *g = lexbor_realloc(out, len + sep + add + 1);
             CHECK(g != NULL, "XMLHttpRequest: OOM joining a header value");
@@ -1520,7 +1510,7 @@ static JSValue js_xhr_get_all_response_headers(JSContext *ctx, JSValueConst this
         JSValue nv = JS_GetPropertyUint32(ctx, pair, 0);
         const char *nm = JS_ToCString(ctx, nv);
         if (nm) {
-            for (k = 0; k < nn; k++) if (hl_ci_eq(names[k], nm)) break;
+            for (k = 0; k < nn; k++) if (header_name_match(names[k], nm)) break;
             if (k == nn) {
                 names[nn] = reclaim_strdup(nm);
                 CHECK(names[nn] != NULL, "XMLHttpRequest: OOM copying a response header name");

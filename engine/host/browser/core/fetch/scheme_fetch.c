@@ -88,7 +88,7 @@ static SchemeFetchOutcome scheme_fetch_about(JSContext *ctx, const UrlRecord *re
        `text/html;charset=utf-8`)», and body is the empty byte sequence as a body." */
     abs = url_serialize(rec, /*exclude_fragment*/ false);
     CHECK(abs, "scheme fetch: OOM serializing an about: URL for the response's URL list");
-    header_list_append(&hl, "content-type", "text/html;charset=utf-8");
+    header_list_append(&hl, "Content-Type", "text/html;charset=utf-8");
     /* §4.2's ESSENCE of the type this arm's own header states. There is no network and no sniff to run: the
        standard writes the header, so the host's computed type IS what the standard wrote. */
     *out_reply = fetch_reply_new(ctx, 200, "OK", &hl, /*body*/ "", /*body_len*/ 0,
@@ -158,8 +158,8 @@ static SchemeFetchOutcome scheme_fetch_blob(JSContext *ctx, const FetchRequest *
         /* BOTH headers, UNCONDITIONALLY, because the standard writes both: a Blob with no type has the EMPTY
            type and gets an empty `Content-Type`, which is a positive statement about the resource rather than a
            header this arm decided to omit. */
-        header_list_append(&bh, "content-length", len_s);
-        header_list_append(&bh, "content-type", btype ? btype : "");
+        header_list_append(&bh, "Content-Length", len_s);
+        header_list_append(&bh, "Content-Type", btype ? btype : "");
         /* §4.2's ESSENCE the host computed: a Blob's type IS what this resource is — there is no server to have
            named one and no bytes to sniff that the store did not already label. */
         *out_reply = fetch_reply_new(ctx, 200, "OK", &bh, bytes, blen,
@@ -195,7 +195,7 @@ static SchemeFetchOutcome scheme_fetch_data(JSContext *ctx, const UrlRecord *rec
 
         CHECK(ct && cty, "scheme fetch: OOM serializing a data: URL's MIME type");
         CHECK(abs, "scheme fetch: OOM serializing a data: URL for the response's URL list");
-        header_list_append(&hl, "content-type", ct);
+        header_list_append(&hl, "Content-Type", ct);
         *out_reply = fetch_reply_new(ctx, 200, "OK", &hl, ds.body, ds.body_len,
                                      (const char *const *)&abs, 1, cty, "basic");
         header_list_free(&hl);

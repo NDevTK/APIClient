@@ -1594,7 +1594,7 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
        filtered response's header list is « » (Fetch §2.2.6 Responses). The computed type stays empty: it is
        the trusted zone's sniff, which no serve act passes, and the program queue that reads it learns the
        app's own chunks, so it must not run the attacker's bytes as code the page never runs. */
-    if (m == FETCH_MODE_CORS) header_list_append(&hl, "content-type", "text/javascript");
+    if (m == FETCH_MODE_CORS) header_list_append(&hl, "Content-Type", "text/javascript");
     o = fetch_reply_forced_with(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
                                 fetch_reply_attacker_body(ctx, src), &hl, "");
     header_list_free(&hl);
@@ -2742,9 +2742,9 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     /* §5.4 step 37.4, asked of the list the fill built: the extracted type is appended only where the init's
        own headers named no `Content-Type`. */
     if (!JS_IsUndefined(s->body_mime)) {
-        char *have = header_pairs_get(ctx, s->hdrs, "content-type");
+        char *have = header_pairs_get(ctx, s->hdrs, "Content-Type");
         const char *m = have ? NULL : JS_ToCString(ctx, s->body_mime);
-        if (m) { header_pairs_append(ctx, s->hdrs, "content-type", m); JS_FreeCString(ctx, m); }
+        if (m) { header_pairs_append(ctx, s->hdrs, "Content-Type", m); JS_FreeCString(ctx, m); }
         free(have);
     }
     /* WHAT THE BODY IS, READ ONCE FOR THE WHOLE EDGE. Three of core/fetch/body.h's four arms reach here and

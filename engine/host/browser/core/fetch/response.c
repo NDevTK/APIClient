@@ -754,9 +754,9 @@ static int js_response_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
            does not already carry one — an init that named a Content-Type wins over the arm's default. */
         if (mime) {
             JSValueConst hl = headers_pairs_of(d->headers);
-            char *existing = header_pairs_get(ctx, hl, "content-type");
+            char *existing = header_pairs_get(ctx, hl, "Content-Type");
             if (!existing)
-                header_pairs_append(ctx, hl, "content-type", mime);
+                header_pairs_append(ctx, hl, "Content-Type", mime);
             free(existing);
             free(mime);
         }
@@ -826,7 +826,7 @@ static JSValue js_response_redirect(JSContext *ctx, JSValueConst this_val, int a
     /* §5.5: the response's header list carries Location and its guard is "immutable", so the header is
        appended to the LIST the response is built with — going through the Headers interface afterwards would
        be refused by the guard the same step sets. */
-    header_list_append(&hl, "location", serialized);
+    header_list_append(&hl, "Location", serialized);
     free(serialized);
     /* §5.5's redirect() creates "a new response" and sets its STATUS and its `Location` header — and nothing
        else. Its URL list stays « », so `responseObject.url` is "" and `redirected` is false: the address the

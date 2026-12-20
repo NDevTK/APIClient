@@ -1503,9 +1503,9 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
             }
             if (mime) {
                 JSValueConst hl = headers_pairs_of(d->headers);
-                char *existing = header_pairs_get(ctx, hl, "content-type");
+                char *existing = header_pairs_get(ctx, hl, "Content-Type");
                 if (!existing)
-                    header_pairs_append(ctx, hl, "content-type", mime);
+                    header_pairs_append(ctx, hl, "Content-Type", mime);
                 free(existing);
                 free(mime);
             }

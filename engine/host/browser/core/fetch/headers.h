@@ -8,7 +8,8 @@
 #include "quickjs-step.h"
 #include "core/idl_iter.h"
 
-/* §5.1's header list: (name, value) pairs, names lowercased on the way in and never combined into one entry —
+/* §5.1's header list: (name, value) pairs, each name spelled as §2.2.2 append spells it and compared
+   byte-case-insensitively, never combined into one entry —
    `Set-Cookie` is the reason the spec keeps them separate, and `getSetCookie` is the member that reads them
    back. It is public because two things need to build one without a JS object in sight: the Headers interface
    itself, and `fetch`'s conversion of an `init.headers` bag into the set an endpoint requires. */
@@ -60,9 +61,12 @@ int   header_name_real(JSContext *ctx, JSValueConst name);
 /* Fetch §2.2.2 Headers' "CORS-safelisted request-header" over a lowercased name and its value, for an algorithm
    outside this component that asks it of a header it builds (Beacon §3 step 6.3.2's Content-Type). */
 bool  header_cors_safelisted(const char *lower_name, const char *value);
+/* Fetch §2.2.2 Headers' comparison of two header names: a byte-case-insensitive match. */
+bool  header_name_match(const char *a, const char *b);
 
 void  header_list_free(HeaderList *l);
-/* §5.1 append: lowercase the name, keep the pair. Both strings are COPIED. */
+/* §2.2.2 append: the name takes the spelling of the first header of that name, and the pair is kept. Both
+   strings are COPIED. */
 void  header_list_append(HeaderList *l, const char *name, const char *value);
 /* …the same for a value that states an unknown's display shape: `unk` states its facts, NULL for bytes. */
 void  header_list_append_unknown(HeaderList *l, const char *name, const char *value, const HeaderUnknown *unk);

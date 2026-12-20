@@ -18,6 +18,7 @@
 #include "core/url/url.h"
 #include "core/url/origin.h"          /* the origin a destination is compared by */
 #include "core/fetch/fetch.h"         /* Fetch's same-origin test over an unknown address */
+#include "core/fetch/headers.h"       /* Fetch's comparison of header names */
 #include "core/timing/thread_work.h"  /* the analysis span a sighting runs in */
 #include "check.h"
 #include <stdlib.h>
@@ -656,7 +657,7 @@ static int endpoint_merge_headers(Endpoint *e, const EndpointHeader *hdrs, int n
         int j, found = 0;
         if (!n || !n[0]) continue;
         for (j = 0; j < e->nh; j++) {
-            if (strcmp(e->hdrs[j].name, n)) continue;
+            if (!header_name_match(e->hdrs[j].name, n)) continue;
             found = 1;
             if (header_is_shape(e->hdrs[j].value) && !header_is_shape(v)) {
                 free(e->hdrs[j].value);
@@ -2529,7 +2530,7 @@ static int endpoint_mark_attacker_rooted(Endpoint *e, const char *addr, const En
     for (i = 0; i < nhdrs; i++) {
         if (!hdr_atk[i]) continue;
         DCHECK(hdrs[i].root != NULL, "a header was marked attacker-rooted with no root");
-        for (j = 0; j < e->natk_hdrs && strcmp(e->atk_hdrs[j].name, hdrs[i].name); j++) {}
+        for (j = 0; j < e->natk_hdrs && !header_name_match(e->atk_hdrs[j].name, hdrs[i].name); j++) {}
         if (j < e->natk_hdrs) continue;
         e->atk_hdrs = realloc(e->atk_hdrs, (size_t)(e->natk_hdrs + 1) * sizeof *e->atk_hdrs);
         CHECK(e->atk_hdrs, "endpoint: OOM growing a record's attacker-rooted headers");

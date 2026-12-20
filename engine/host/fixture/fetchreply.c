@@ -505,14 +505,14 @@ static void probes_fetchreply(const char *js, Probe *tab, int *n) {
              "the record EXISTS and its own `method` is not POST — the init bag's method did not reach the "
              "record, so a request this page makes as a POST is reported as something a client may repeat");
     fold_row(&needsauth, &needsauth_why,
-             emitted_record_has(js, "/api/needsauth", "\"x-api-version\":\"2024-11-01\""),
-             "/api/needsauth's own headers do not carry `x-api-version: 2024-11-01` — a literal the code "
+             emitted_record_has(js, "/api/needsauth", "\"X-Api-Version\":\"2024-11-01\""),
+             "/api/needsauth's own headers do not carry `X-Api-Version: 2024-11-01` — a literal the code "
              "computed, so this is the header list not reaching the record rather than a value to supply");
     fold_row(&needsauth, &needsauth_why,
-             emitted_record_has(js, "/api/needsauth", "\"content-type\":\"application/json\""),
-             "/api/needsauth's own headers do not carry `content-type: application/json`");
+             emitted_record_has(js, "/api/needsauth", "\"Content-Type\":\"application/json\""),
+             "/api/needsauth's own headers do not carry `Content-Type: application/json`");
     fold_row(&needsauth, &needsauth_why,
-             emitted_record_has(js, "/api/needsauth", "\"authorization\":\"Bearer {state}.token\""),
+             emitted_record_has(js, "/api/needsauth", "\"Authorization\":\"Bearer {state}.token\""),
              "/api/needsauth's own headers do not carry the Authorization as the SHAPE `Bearer "
              "{state}.token` — a value built out of unknown input either collapsed to an invented example or "
              "was dropped, and either way the surface stops saying what a caller must supply");
