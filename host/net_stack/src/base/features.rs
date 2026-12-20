@@ -19,3 +19,9 @@ pub const CERTIFICATE_TRANSPARENCY_IGNORE_OCSP_SCTS: bool = true;
 
 /// kEnforceOneRfc6962CtPolicy: FEATURE_DISABLED_BY_DEFAULT, so no SCT need come from an RFC 6962 log.
 pub const ENFORCE_ONE_RFC6962_CT_POLICY: bool = false;
+
+/// kAlpsParsing: FEATURE_ENABLED_BY_DEFAULT, so AlpsDecoder parses ACCEPT_CH frames.
+pub const ALPS_PARSING: bool = true;
+
+/// kAlpsClientHintParsing: FEATURE_ENABLED_BY_DEFAULT.
+pub const ALPS_CLIENT_HINT_PARSING: bool = true;
