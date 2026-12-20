@@ -151,3 +151,32 @@ impl Drop for ScopedQuicHintsFeature {
         QUIC_HINTS_FEATURE.with(|f| f.replace(previous));
     }
 }
+
+thread_local! {
+    static USE_STRUCTURED_DNS_ERRORS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// FeatureList::IsEnabled(kUseStructuredDnsErrors), FEATURE_DISABLED_BY_DEFAULT: whether a query asks for Extended
+/// DNS Errors and an EDE option's extra text is read for filtering details.
+pub fn use_structured_dns_errors() -> bool {
+    USE_STRUCTURED_DNS_ERRORS.with(Cell::get)
+}
+
+/// kUseStructuredDnsErrors replaced on this thread until the guard drops (ScopedFeatureList).
+pub struct ScopedUseStructuredDnsErrors {
+    previous: bool,
+}
+
+impl ScopedUseStructuredDnsErrors {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            previous: USE_STRUCTURED_DNS_ERRORS.with(|f| f.replace(enabled)),
+        }
+    }
+}
+
+impl Drop for ScopedUseStructuredDnsErrors {
+    fn drop(&mut self) {
+        USE_STRUCTURED_DNS_ERRORS.with(|f| f.set(self.previous));
+    }
+}

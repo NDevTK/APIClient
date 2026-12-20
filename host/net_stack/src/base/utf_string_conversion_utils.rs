@@ -18,7 +18,7 @@ const CBU8_LEAD4_T1_BITS: [u8; 16] = [
 
 /// CBU8_NEXT: the code point starting at `s[*i]`, with `*i` advanced past it, or CBU_SENTINEL with `*i` past
 /// the maximal ill-formed subpart (at least one byte).
-fn cbu8_next(s: &[u8], i: &mut usize) -> i32 {
+pub(crate) fn cbu8_next(s: &[u8], i: &mut usize) -> i32 {
     let length = s.len();
     let mut c = i32::from(s[*i]);
     *i += 1;
@@ -78,6 +78,14 @@ fn cbu8_next(s: &[u8], i: &mut usize) -> i32 {
 /// code points are valid.
 pub fn is_valid_codepoint(code_point: i32) -> bool {
     (0..0xD800).contains(&code_point) || (0xE000..=0x10FFFF).contains(&code_point)
+}
+
+/// IsValidCharacter (utf_string_conversion_utils.h): a valid code point that is not a non-character (U+FDD0..U+FDEF,
+/// or one ending in FFFE or FFFF).
+pub fn is_valid_character(code_point: i32) -> bool {
+    (0..0xD800).contains(&code_point)
+        || (0xE000..0xFDD0).contains(&code_point)
+        || (code_point > 0xFDEF && code_point <= 0x10FFFF && (code_point & 0xFFFE) != 0xFFFE)
 }
 
 /// ReadUnicodeCharacter over UTF-8: the code point at `src[*char_index]`, with `*char_index` left on the last

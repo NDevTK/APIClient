@@ -329,3 +329,10 @@ path = "fuzz_targets/net_process_statements.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dns_query_parse"
+path = "fuzz_targets/dns_query_parse.rs"
+test = false
+doc = false
+bench = false

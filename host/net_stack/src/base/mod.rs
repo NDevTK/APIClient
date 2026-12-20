@@ -51,6 +51,8 @@ mod ip_address_unittest;
 #[cfg(test)]
 pub(crate) mod load_timing_info_test_util;
 #[cfg(test)]
+mod string_util_unittest;
+#[cfg(test)]
 mod upload_bytes_element_reader_unittest;
 #[cfg(test)]
 mod url_util_unittest;
