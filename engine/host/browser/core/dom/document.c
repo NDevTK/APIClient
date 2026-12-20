@@ -5531,13 +5531,31 @@ static void doc_rec_inert(Document *d)
 {
     lxb_dom_document_t *owner = lxb_dom_interface_document(d->dom)->template_contents_owner;
     Document *inert;
+    JSValue global;
+    uint32_t born, gen;
 
     if (owner == NULL || doc_rec(owner) != NULL) return;
+    /* The record is one every world shares, made by whichever member first asks (document_template_contents_owner),
+       so it is built as node_wrap builds a wrapper: born at its realm's generation, so a flow's expando on its
+       `implementation` is captured in every arm, and as a realization, whose births are no flow's work and whose
+       objects draw no flow's creation ordinal; otherwise a path's coordinate and the names of the values it makes
+       after this ask would depend on which member asked first. */
+    global = JS_GetGlobalObject(d->realm);
+    born = JS_ObjFlowGen(global);
+    JS_FreeValue(d->realm, global);
+    gen = JS_FlowGen();
+    DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
+    JS_SetFlowGen(born);
+    JS_FlowRealizeBegin();
     inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
                         /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
     /* The record holds the wrapper; the page reaches it through a node's ownerDocument. */
     JS_FreeValue(d->realm, doc_finish(d->realm, inert));
+    JS_FlowRealizeEnd();
+    DCHECK(JS_FlowGen() == born, "the flow generation moved while the inert template document's record was built — "
+                                 "restoring the saved number would put back a value below the live one");
+    JS_SetFlowGen(gen);
 }
 
 /* HTML §4.12.3's appropriate template contents owner document, lexbor's template constructor's hook and DOM §4.5
