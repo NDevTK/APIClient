@@ -2491,6 +2491,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/btnact.h"
 #include "fixture/hitorder.h"
 #include "fixture/encodehole.h"
+#include "fixture/transitionstart.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/lochashbail.h"
@@ -3173,6 +3174,7 @@ TF_DOCS[] = {
     { "btnact", HTML_BTNACT },
     { "hitorder", HTML_HITORDER },
     { "encodehole", HTML_ENCODEHOLE },
+    { "transitionstart", HTML_TRANSITIONSTART },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "lochashbail", HTML_LOCHASHBAIL },

@@ -4,10 +4,12 @@
 
 #include "check.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/document_animations.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/style_change_event.h"
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_style_declaration.h"
+#include "core/dom/document.h"
 #include "core/dom/named_walk.h"
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
@@ -16,9 +18,8 @@
 
 struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
-    lxb_dom_node_t *root;     /* the running flow's nodes, shared by address */
+    lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
-    bool            subtree;
 };
 
 /* Lifetime counts over the process, read by the result document's census and by nothing that decides. */
@@ -27,20 +28,19 @@ STATIC_INSTRUMENT static unsigned long long g_elements, g_rests;
 unsigned long long style_change_walk_elements_life(void) { return g_elements; }
 unsigned long long style_change_walk_rests_life(void) { return g_rests; }
 
-StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool self, bool subtree)
+/* A walk over every element of the Document `root`. OWNED. */
+static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root)
 {
     StyleChangeWalk *w = calloc(1, sizeof *w);
 
     CHECK(w != NULL, "a style change event's walk could not be allocated");
-    DCHECK(root != NULL && (!self || root->type == LXB_DOM_NODE_TYPE_ELEMENT),
-           "a style change event was asked over no root, or over itself where it is not an element");
+    DCHECK(root != NULL && root->type == LXB_DOM_NODE_TYPE_DOCUMENT, "a style change event was asked over no Document");
     w->job = layout_job_new();
     /* Level 1 §3 compares each property's before-change style with its after-change style, which excludes the
        transitions this walk starts, completes and cancels. */
     layout_job_after_change(w->job);
     w->root = root;
-    w->subtree = subtree;
-    w->cursor = self ? root : subtree ? named_walk_successor(root, root) : NULL;
+    w->cursor = named_walk_successor(root, root);
     return w;
 }
 
@@ -66,7 +66,9 @@ static bool walk_style_ask(lxb_dom_node_t *el)
     return true;
 }
 
-int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
+/* One activation for the machine `hdr`: 0 when every element is updated, otherwise the step code the machine
+   returns (a rest, or a fork's). */
+static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 {
     LayoutJobDrive d;
     bool ready, rested = false;
@@ -86,7 +88,7 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         css_animations_update(lxb_dom_interface_element(w->cursor));
         css_transitions_update(lxb_dom_interface_element(w->cursor));
         g_elements++;
-        w->cursor = w->subtree ? named_walk_successor(w->cursor, w->root) : NULL;
+        w->cursor = named_walk_successor(w->cursor, w->root);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
            it took is this step's, which yields here. */
         rested = JS_FlowStepRested();
@@ -104,4 +106,23 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     layout_job_rested(w->job);
     g_rests++;
     return JS_STEP_YIELD;
+}
+
+int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+{
+    int rc;
+
+    if (*walk == NULL) {
+        lxb_dom_document_t *doc = document_associated(docctx);
+
+        if (!document_animations_style_stale(docctx)) return 0;
+        DCHECK(doc != NULL, "a style change event was asked of a realm with no Document");
+        *walk = style_change_walk_new(lxb_dom_interface_node(doc));
+    }
+    rc = style_change_walk_run(ctx, hdr, *walk);
+    if (rc) return rc;
+    style_change_walk_destroy(ctx, *walk);
+    *walk = NULL;
+    document_animations_style_resolved(docctx);
+    return 0;
 }

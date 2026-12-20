@@ -473,22 +473,7 @@ static void steps_12_to_13(JSContext *docctx)
    one. Returns a step code for the machine to return, or 0 when doc's CSS animations are current. */
 static int ur_style_recalc(JSContext *ctx, JSUpdateRendering *s, JSContext *docctx)
 {
-    int rc;
-
-    if (s->swalk == NULL) {
-        lxb_dom_document_t *doc = document_associated(docctx);
-
-        if (!document_animations_style_stale(docctx)) return 0;
-        DCHECK(doc != NULL, "update the rendering step 16.2.1 reached a document whose realm has none — step 2's "
-                            "list holds fully active documents");
-        s->swalk = style_change_walk_new(lxb_dom_interface_node(doc), false, true);
-    }
-    rc = style_change_walk_run(ctx, &s->hdr, s->swalk);
-    if (rc) return rc;
-    style_change_walk_destroy(ctx, s->swalk);
-    s->swalk = NULL;
-    document_animations_style_resolved(docctx);
-    return 0;
+    return style_change_event_run(ctx, &s->hdr, &s->swalk, docctx);
 }
 
 /* WHERE docs[i] STANDS INSIDE STEP 16. The step is three parts per document, and they are NOT three stages,

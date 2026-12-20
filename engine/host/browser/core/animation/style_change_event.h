@@ -18,13 +18,20 @@
 
 typedef struct StyleChangeWalk StyleChangeWalk;
 
-/* A walk over `root` itself when `self` (an element), and its descendant elements when `subtree`. OWNED. */
-StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool self, bool subtree);
 /* The JSStepVisit cache destructor a holder declares the walk through. */
 void style_change_walk_destroy(JSContext *ctx, void *walk);
-/* One activation for the machine `hdr`: 0 when every element is updated, otherwise the step code the machine
-   returns (a rest, or a fork's). */
-int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *walk);
+
+/* The style change event over the Document of `docctx` (CSS Transitions Level 1 §3) when a cascade input was
+   written since its last one, for the machine `hdr`, whose cache `*walk` holds the walk across its rests: 0 once
+   the Document's style is current, otherwise the step code the machine returns (a rest, or a fork's). Level 1 §3
+   forbids using a computed value "without updating the computed value" for "all properties and elements" at
+   once, so a reader of one runs it first: in Chrome 155 a getComputedStyle value read, offsetWidth,
+   getBoundingClientRect() and getAnimations() each start a transition written before them, on any element.
+   Named residual. Not covered: the CSSOM View readers (core/dom/element_view.c, core/dom/range.c,
+   core/dom/document_view.c, core/events/mouse_event.c) read layout without it. Next diff: each of their machines
+   runs it before its job's first read, as getComputedStyle's does. Its absence shows as an element made, read
+   through offsetWidth, then given a transition and a new value, holding no CSSTransition. */
+int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
 
 /* The process's census of the walks: the elements they updated, and the rests they took. */
 unsigned long long style_change_walk_elements_life(void);

@@ -111,6 +111,7 @@
 #include "core/css/container_selector.h"
 #include "core/css/css_cascade.h"
 #include "core/animation/css_transitions.h"   /* CSS Transitions Level 1 §4's transition origin */
+#include "core/animation/style_change_event.h"   /* the style change event a computed value read runs first */
 #include "core/css/css_cascade_pass.h"   /* the cascade's per-element answers, held by a layout job */
 #include "core/css/css_cascaded_style.h"   /* css-cascade-5 §4.2's values, one resolution per element */
 #include "core/css/css_computed_style.h"   /* the hold every ask is made inside */
@@ -5911,13 +5912,15 @@ enum { IDL_STEP_STAGE_BASE(CSSD_GET_STAGES) CSSD_GET_STAGES(JS_STEP_STAGE_ENUM) 
 static const char *const CSSD_GET_STEPS[] = { CSSD_GET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    LayoutJob *job;   /* owned, declared through layout_job_step_ops; NULL until a computed block is read */
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
+    LayoutJob       *job;    /* owned, declared through layout_job_step_ops; NULL until a computed block is read */
 } CssdGetState;
 
 static void cssd_get_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     CssdGetState *s = st;
 
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
@@ -5926,6 +5929,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
 {
     JSValue block = cssd_block(ctx, hdr->this_val);
     lxb_dom_element_t *el;
+    JSContext *docctx;
     int32_t pseudo;
     LayoutJobDrive d;
     bool matched, done = false;
@@ -5949,7 +5953,15 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     el = cssd_owner_element(ctx, block);
     pseudo = cssd_computed_pseudo(ctx, block);
     JS_FreeValue(ctx, block);
-    if (s->job == NULL) s->job = layout_job_new();
+    /* The value is the Document's style updated by a style change event (core/animation/style_change_event.h),
+       which runs before the job's first read and rests on the machine. */
+    docctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    DCHECK(docctx != NULL, "a computed block was read for an element whose Document has no realm");
+    if (s->job == NULL) {
+        rc = style_change_event_run(ctx, hdr, &s->walk, docctx);
+        if (rc) return rc;
+        s->job = layout_job_new();
+    }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
