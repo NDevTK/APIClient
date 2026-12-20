@@ -119,6 +119,13 @@ impl QuicRstStreamErrorCode {
     pub const QUIC_STREAM_LAST_ERROR: Self = Self(39);
 }
 
+/// The number, as quiche streams the enum.
+impl fmt::Display for QuicRstStreamErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 const _: () = assert!(
     QuicRstStreamErrorCode::QUIC_STREAM_LAST_ERROR.0 <= u8::MAX as u32,
     "QuicRstStreamErrorCode exceeds single octet"
@@ -598,6 +605,13 @@ impl QuicErrorCode {
     pub const QUIC_CLIENT_LOST_NETWORK_ACCESS: Self = Self(215);
     /// No error. Used as bound while iterating.
     pub const QUIC_LAST_ERROR: Self = Self(223);
+}
+
+/// The number, as quiche streams the enum.
+impl fmt::Display for QuicErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
 }
 
 /// RFC 9114 §8.1 HTTP/3 Error Codes.

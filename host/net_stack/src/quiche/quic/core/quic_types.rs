@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+use super::quic_packet_number::QuicPacketNumber;
+use super::quic_time::QuicTime;
+
 pub type QuicPacketLength = u16;
 pub type QuicControlFrameId = u32;
 pub type QuicDatagramId = u32;
@@ -16,6 +19,8 @@ pub type QuicStreamCount = QuicStreamId;
 pub type QuicByteCount = u64;
 pub type QuicPacketCount = u64;
 pub type QuicStreamOffset = u64;
+/// When packets arrived.
+pub type PacketTimeVector = Vec<(QuicPacketNumber, QuicTime)>;
 
 pub const STATELESS_RESET_TOKEN_LENGTH: usize = 16;
 pub type StatelessResetToken = [u8; STATELESS_RESET_TOKEN_LENGTH];

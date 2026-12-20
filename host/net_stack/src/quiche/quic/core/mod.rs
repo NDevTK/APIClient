@@ -1,6 +1,7 @@
 //! quiche/quic/core: the QUIC transport and HTTP/3's shared types.
 
 pub mod crypto;
+pub mod frames;
 pub mod quic_clock;
 pub mod quic_connection_id;
 pub mod quic_constants;
