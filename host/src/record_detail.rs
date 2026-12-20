@@ -452,14 +452,32 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     recipe(l, &f.recipe_digest, &f.recipe);
 }
 
+/// A set of bytes solve.c states as their characters (`sourceEncodes`, the bytes the source's transform encodes,
+/// and `sourceDelivers`, those a run saw arrive), one by one with the space named, and the empty set as such.
+fn byte_set(s: &str) -> String {
+    if s.is_empty() {
+        return "no byte".to_owned();
+    }
+    s.chars()
+        .map(|c| match c {
+            ' ' => "space".to_owned(),
+            c => c.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The source's declared delivery a finding or a parked search states, under its heading.
 pub fn delivery(l: &mut Lines, d: &FindingDelivery) {
     l.heading("Delivery");
     l.opt("kind", &d.kind);
     l.opt("prefix", &d.prefix);
     l.opt("key", &d.key);
-    l.opt("source encodes", &d.source_encodes);
-    l.opt("source delivers", &d.source_delivers);
+    l.opt("source encodes", &d.source_encodes.as_deref().map(byte_set));
+    l.opt(
+        "source delivers",
+        &d.source_delivers.as_deref().map(byte_set),
+    );
     if let Some(r) = &d.message_routes {
         l.field("message routes", &r.join(", "));
     }
@@ -556,6 +574,30 @@ mod tests {
         );
         a.address_spans = vec![span("/api/users/42", Root::Literal)];
         assert_eq!(bytes(&a), []);
+    }
+
+    /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.
+    #[test]
+    fn byte_sets() {
+        let mut l = Lines::default();
+        let d = FindingDelivery {
+            source_encodes: Some(" \"<>`".to_owned()),
+            source_delivers: Some(String::new()),
+            ..FindingDelivery::default()
+        };
+        delivery(&mut l, &d);
+        let sets: Vec<(&str, &str)> =
+            l.0.iter()
+                .filter(|x| !x.heading)
+                .map(|x| (x.label.as_str(), x.value.as_str()))
+                .collect();
+        assert_eq!(
+            sets,
+            [
+                ("source encodes", "space \" < > `"),
+                ("source delivers", "no byte")
+            ]
+        );
     }
 
     /// A value's exact bytes stay readable: control characters and the backslash are escaped.

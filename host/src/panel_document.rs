@@ -352,7 +352,7 @@ pub fn document(slots: usize) -> String {
     }
     rows.push_str(
         "</div><div id=\"detail\" class=\"off\"><div id=\"detail-head\"><div id=\"to-list\" \
-         data-intent=\"list\">&#x2190; Surface</div><div id=\"detail-title\"></div><div id=\"grant\" \
+         data-intent=\"list\"></div><div id=\"detail-title\"></div><div id=\"grant\" \
          class=\"off\" data-intent=\"grant\">Grant&#x2026;</div></div>",
     );
     for k in 0..lines(slots) {
@@ -529,6 +529,14 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         Some(d) => field(&d.title),
     };
     r.push(("detail-title".to_owned(), "#text", title));
+    // A detail goes back to the list of the tab it was opened on.
+    let back = match state.tab {
+        Tab::Surface => "Surface",
+        Tab::Egress => "Egress",
+        Tab::Gaps => "Gaps",
+        Tab::Parked => "Unsolved",
+    };
+    r.push(("to-list".to_owned(), "#text", format!("\u{2190} {back}")));
     let grant = state
         .detail
         .as_ref()
@@ -811,6 +819,7 @@ mod tests {
         s.parked = 0;
         let r = records(&s, 1);
         assert!(r.contains("empty\t#text\tNo sink search stands unsolved."));
+        assert!(r.contains("to-list\t#text\t\u{2190} Unsolved\n"));
         assert!(r.contains("tab-parked\tclass\ttab on\n") && r.contains("list\tclass\ttall\n"));
     }
 
