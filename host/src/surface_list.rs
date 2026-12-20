@@ -53,7 +53,8 @@ struct Record {
     /// The strongest minimal input class it needs of its attacker sources: 0 for none needed, 1 to 4 from any
     /// to exact, 5 where no flow stated one.
     input: u64,
-    /// The best verification a witness reached: 0 fire-verified, 1 a candidate, 2 no candidate, 3 no witness.
+    /// The best verification a sighting reached: 0 fire-verified, 1 a candidate, 2 no candidate, 3 no flow stood
+    /// at any sighting.
     verification: u64,
     /// Each facet value it holds, once.
     facets: BTreeSet<(Facet, String)>,
@@ -278,7 +279,7 @@ fn api(a: &ApiRow) -> Record {
         facts.push("assumes state".to_owned());
     }
     facts.push(
-        ["fire-verified", "candidate", "no candidate", "no witness"][verification as usize]
+        ["fire-verified", "candidate", "no candidate", "unverified"][verification as usize]
             .to_owned(),
     );
     let input = a.input_class.as_ref().map_or(5, |s| {

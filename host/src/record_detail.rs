@@ -160,6 +160,18 @@ fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
     }
 }
 
+/// endpoint.h's `witnessClass` (ENDPOINT_WITNESS_CLASSES) by what it answers: whether the address may rest on a
+/// value the engine pinned on the sighting's path rather than bytes a server sent. It is not the sighting's
+/// verification, which each Sighting states. A word outside the list is shown as the engine wrote it.
+fn pinned_value(word: &str) -> &str {
+    match word {
+        "unasked" => "not asked: no flow stood when the address was recorded",
+        "no-witness" => "none: the path pinned no source's value",
+        "may-rest-on" => "the address may rest on a value the engine pinned",
+        w => w,
+    }
+}
+
 /// A recipe in hex, as its digest and size.
 fn recipe(l: &mut Lines, digest: &str, hex: &str) {
     l.field(
@@ -181,7 +193,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
     }
     l.field("door", &a.door);
     l.field("address class", &a.address_class);
-    l.field("witness class", &a.witness_class);
+    l.field("pinned value", pinned_value(&a.witness_class));
     l.field(
         "address root",
         &match &a.address_root {
@@ -332,7 +344,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
         }
     }
     for (k, w) in a.witnesses.iter().enumerate() {
-        l.heading(&format!("Witness {}", k + 1));
+        l.heading(&format!("Sighting {}", k + 1));
         let Some(w) = w else {
             l.field("verification", "no flow stood at the sighting");
             continue;
@@ -574,6 +586,30 @@ mod tests {
         );
         a.address_spans = vec![span("/api/users/42", Root::Literal)];
         assert_eq!(bytes(&a), []);
+    }
+
+    /// `witnessClass` reads as whether a pinned value may stand under the address, never as a verification, and
+    /// a word outside endpoint.h's list as the engine wrote it.
+    #[test]
+    fn witness_class_reads_as_a_pinned_value() {
+        assert_eq!(
+            pinned_value("no-witness"),
+            "none: the path pinned no source's value"
+        );
+        assert_eq!(
+            pinned_value("may-rest-on"),
+            "the address may rest on a value the engine pinned"
+        );
+        assert_eq!(pinned_value("observed"), "observed");
+        // Every word endpoint.h's list spells is read.
+        let h = include_str!("../../engine/host/solver/endpoint.h");
+        let words: Vec<&str> = h
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("X(EPW_"))
+            .filter_map(|l| l.split('"').nth(1))
+            .collect();
+        assert_eq!(words, ["unasked", "no-witness", "may-rest-on"]);
+        assert!(words.iter().all(|w| pinned_value(w) != *w));
     }
 
     /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.
