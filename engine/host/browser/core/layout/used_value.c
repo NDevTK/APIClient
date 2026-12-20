@@ -4164,13 +4164,13 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
     /* The solve reads the containing block's width on both axes: §10.3.7's constraint equation, and the
        percentages of the margins and paddings §10.6.4's equation holds. */
     if (!uv_cb_width_ask(el)) return false;
-    /* A table is sized by CSS 2.1 §17.5.2 and §17.5.3, whose walks are each cell's intrinsic widths and, on
-       the block axis, its content height. */
+    /* A table is sized by CSS 2.1 §17.5.2's columns and, on the block axis, §17.5.3's rows. */
     if (box == UV_BOX_TABLE) {
+        const TableUsedWidths *widths;
         const TableUsedHeights *heights;
 
         if (!intrinsic_inline_sizes_ask(el)) return false;
-        if (!vertical) return true;
+        if (!vertical) return table_widths_question_ask(table_ref_of_element(el), true, &widths);
         if (!table_heights_question_ask(table_ref_of_element(el), true, &heights)) return false;
     } else if (!vertical) {
         /* §10.3.7's first entry, rule 1 and rule 3 shrink-to-fit: each has `width` and one of `left`/`right`
@@ -5530,19 +5530,20 @@ static bool uv_cb_width_ask(lxb_dom_element_t *el)
     UvCb cb;
     CssPx w;
     LayoutAnswer a;
+    const TableUsedWidths *columns;
 
     if (uv_grid_item_container(el) != NULL || flow_placement_cb_width_peek(el, &w, NULL)) return true;
     cb = uv_cb(el);
     /* A cell's is its row's (`uv_table_row_used_width`), and an anonymous cell's content width, both §17.5.2's
        columns of their table. */
     if (cb.box == UV_CB_ANON_CELL)
-        return used_value_table_border_box_ask(table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
-                                                   ? table_ref_of_element(cb.element)
-                                                   : table_box_table_of(cb.element),
-                                               false, &w);
+        return table_widths_question_ask(table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
+                                             ? table_ref_of_element(cb.element)
+                                             : table_box_table_of(cb.element),
+                                         true, &columns);
     if ((cb.box == UV_CB_TABLE_WRAPPER || cb.box == UV_CB_ANON_TABLE_WRAPPER) &&
         uv_table_box_kind(el) == TABLE_BOX_CELL)
-        return used_value_table_border_box_ask(table_box_table_of(el), false, &w);
+        return table_widths_question_ask(table_box_table_of(el), true, &columns);
     if (cb.box != UV_CB_PRINCIPAL && cb.box != UV_CB_POSITIONED_PADDING && cb.box != UV_CB_TABLE_WRAPPER)
         return true;
     return uv_px_question_ask(cb.element, UV_PX_WIDTH + 1u, &a) && used_value_surround_ask(cb.element, false);
@@ -5612,6 +5613,32 @@ bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved)
     return true;
 }
 
+/* The columns a table box's or table-internal box's used width reads (`uv_pass_size`): §17.5.2's over its
+   table, with the size a flex or grid container assigns, which a table item's width is. False ("not yet") when
+   they were deferred. */
+static bool uv_table_columns_ask(lxb_dom_element_t *el)
+{
+    const TableUsedWidths *columns;
+
+    if (uv_box_kind(el) != UV_BOX_TABLE) return true;
+    return table_widths_question_ask(table_box_kind_generates_table_box(uv_table_box_kind(el))
+                                         ? table_ref_of_element(el)
+                                         : table_box_table_of(el),
+                                     true, &columns);
+}
+
+bool used_value_table_widths_operands_ask(TableRef table)
+{
+    LayoutAnswer a;
+
+    if (table.element != NULL)
+        return uv_operands_ask(table.element, false) && used_value_surround_ask(table.element, false) &&
+               uv_cb_width_ask(table.element);
+    if (!intrinsic_table_inline_sizes_ask(table)) return false;
+    if (css_computed_display_is(table.container, CSS_KEYWORD_INLINE)) return uv_cb_width_ask(table.container);
+    return uv_content_question_ask(table.container, false, &a);
+}
+
 /* The operands of LAYOUT_Q_USED_VALUE_PX's body for `code` on `el`, exactly what `uv_px_compute` reads: a size's
    are `uv_operands_ask`'s and its own surround's, and the containing block's width or percentage height (and
    for an absolutely positioned height its width too, which §10.6.4's percentage margins read); a
@@ -5619,19 +5646,6 @@ bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved)
    `width` (§10.3.3) also the width's; an absolutely positioned box's margins §10.3.7's or §10.6.4's solve; a
    flex item's `auto` margin its container's §9.5 and §9.6 placement. False ("not yet") when one was
    deferred. */
-/* The columns a table-internal box's used width reads (`uv_pass_size`): §17.5.2's over its table, whose own
-   width the table box's border box answers. None for a table box, whose own operands are these, or a table
-   item, whose width is its container's. False ("not yet") when they were deferred. */
-static bool uv_table_columns_ask(lxb_dom_element_t *el)
-{
-    CssPx w;
-
-    if (uv_box_kind(el) != UV_BOX_TABLE || uv_table_item_container(el) != NULL ||
-        table_box_kind_generates_table_box(uv_table_box_kind(el)))
-        return true;
-    return used_value_table_border_box_ask(table_box_table_of(el), false, &w);
-}
-
 /* Whether `el`'s used height reads its containing block's: a percentage in `height`, `min-height` or
    `max-height` (§10.5, §10.7). */
 static bool uv_size_reads_cb_height(lxb_dom_element_t *el)
@@ -5743,14 +5757,10 @@ bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
         if (!table_heights_question_ask(table, true, &heights)) return false;
         content = heights->content;
     } else {
-        TableGrid grid;
-        TableUsedWidths widths;
+        const TableUsedWidths *widths;
 
-        table_grid_build(table, &grid);
-        table_widths(table, &grid, &widths);
-        content = widths.content;
-        table_widths_release(&widths);
-        table_grid_release(&grid);
+        if (!table_widths_question_ask(table, true, &widths)) return false;
+        content = widths->content;
     }
     if (table_border_collapse_selected(table)) {
         TableCollapsedEdges e = table_collapsed_table_edges(table);

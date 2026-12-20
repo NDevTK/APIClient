@@ -16,6 +16,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
@@ -24,6 +25,7 @@
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
+#include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* ---- §17.6 Borders' two models, asked once at the entry ---------------------------------------------------
@@ -629,14 +631,81 @@ static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, Tabl
            "column widths");
 }
 
+bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWidths **out)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_WIDTHS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    LayoutAnswer a;
+
+    DCHECK(out != NULL, "a table's column widths were asked for with nowhere to put them");
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A table's column widths asked for themselves: an intrinsic size or a containing-block width they read "
+        "read the table's own columns. Fix it at the rule that re-enters, never by a limit.");
+    if (!layout_job_ask(q, &a)) return false;
+    *out = a.table_widths;
+    return true;
+}
+
+void table_widths_question_run(LayoutQuestion q, size_t at)
+{
+    TableRef table;
+    TableGrid grid;
+    TableUsedWidths w;
+    TableUsedWidths *stored;
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+
+    DCHECKF(q.kind == LAYOUT_Q_TABLE_WIDTHS && q.element != NULL && (q.code == 1 || q.code == 2),
+            "a table's column widths body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    table = table_ref_of_key(q.element);
+    if (!used_value_table_widths_operands_ask(table)) {
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    table_grid_build(table, &grid);
+    tw_widths(table, &grid, q.code == 1, &w);
+    table_grid_release(&grid);
+    /* The answer and its columns live in the job's storage, which no memoized answer outlives. */
+    stored = layout_job_answer_storage(sizeof *stored + w.ncols * sizeof *w.columns);
+    *stored = w;
+    stored->columns = w.ncols == 0 ? NULL : (CssPx *)(stored + 1);
+    if (w.ncols != 0) memcpy(stored->columns, w.columns, w.ncols * sizeof *w.columns);
+    table_widths_release(&w);
+    memset(&a, 0, sizeof a);
+    a.table_widths = stored;
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
+}
+
+/* A read of LAYOUT_Q_TABLE_WIDTHS into the caller's `out`. */
+static void tw_read(TableRef table, const TableGrid *grid, bool assigned, TableUsedWidths *out)
+{
+    const TableUsedWidths *answer;
+    LayoutJobDrive d;
+
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.2's table width was read with no grid, another table's, or nowhere to put it");
+    layout_job_drive_begin(&d);
+    while (!table_widths_question_ask(table, assigned, &answer)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    DCHECKF(answer->ncols == grid->ncols,
+            "CSS 2.1 §17.5.2's answer holds %zu columns and the reader's grid of the same table %zu",
+            answer->ncols, grid->ncols);
+    *out = *answer;
+    out->columns = answer->ncols == 0 ? NULL : lexbor_malloc(answer->ncols * sizeof *out->columns);
+    CHECK(answer->ncols == 0 || out->columns != NULL, "out of memory copying CSS 2.1 §17.5.2's column widths");
+    if (answer->ncols != 0) memcpy(out->columns, answer->columns, answer->ncols * sizeof *out->columns);
+}
+
 void table_widths(TableRef table, const TableGrid *grid, TableUsedWidths *out)
 {
-    tw_widths(table, grid, true, out);
+    tw_read(table, grid, true, out);
 }
 
 void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWidths *out)
 {
-    tw_widths(table, grid, false, out);
+    tw_read(table, grid, false, out);
 }
 
 /* ---- css-sizing-3 §5.1's pair for a table box ---------------------------------------------------------------

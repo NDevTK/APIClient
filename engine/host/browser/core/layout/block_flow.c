@@ -39,6 +39,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_height.h"
+#include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -3313,6 +3314,9 @@ bool block_flow_drive_deferred(LayoutJobDrive *d)
             break;
         case LAYOUT_Q_USED_VALUE_PX:
             used_value_px_question_run(q, at);
+            break;
+        case LAYOUT_Q_TABLE_WIDTHS:
+            table_widths_question_run(q, at);
             break;
         case LAYOUT_Q_TABLE_HEIGHTS:
             table_heights_question_run(q, at);

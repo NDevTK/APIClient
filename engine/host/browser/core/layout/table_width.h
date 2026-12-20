@@ -34,13 +34,14 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/table_grid.h"
 
 /* §17.5.2's answer: one fact in three shapes. `content` is the sum of `columns` and `spacing` taken between and
    around them, asserted at the entry's boundary. `spacing` is a field because a table with no columns takes
    none, so it cannot be recovered from `content`, and a second read of `border-spacing` could disagree with
    the one the columns were laid out under. */
-typedef struct {
+typedef struct TableUsedWidths {
     /* The used width of each grid column, in §17.5's logical column order (core/layout/table_grid.h), as a
        border-box width of its cells. `ncols` entries, or NULL when `ncols` is zero. */
     CssPx  *columns;
@@ -67,11 +68,23 @@ typedef struct {
    table-internal box crashes, since a cell's width is a column's and a row's is the grid row's.
    The result is the caller's and is released with `table_widths_release`. A table with no columns is real;
    its width is the greater of its declared `width`, CAPMIN and zero. An input §17.5.2 cannot resolve crashes
-   by name, since every term is a floor under the table's width. */
+   by name, since every term is a floor under the table's width.
+   It is a read of LAYOUT_Q_TABLE_WIDTHS: inside layout the table was asked (`table_widths_question_ask`), so
+   the memo serves it, and elsewhere it drives the question to its answer. */
 void table_widths(TableRef table, const TableGrid *grid, TableUsedWidths *out);
 /* The same algorithm with no width a flex or grid container assigns (core/layout/used_value.h's
    `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
 void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWidths *out);
+
+/* LAYOUT_Q_TABLE_WIDTHS of `table`, with the size a flex or grid container assigns where `assigned`, asked under
+   a step machine's resting drive: true with `*out` the job's answer, or false ("not yet") with the question
+   pushed. */
+bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWidths **out);
+
+/* The body of LAYOUT_Q_TABLE_WIDTHS, run only by core/layout/block_flow.h's drive loop: asks what §17.5.2 reads
+   (core/layout/used_value.h's `used_value_table_widths_operands_ask`) and answers once it is answered, or
+   suspends the entry at `at`. */
+void table_widths_question_run(LayoutQuestion q, size_t at);
 
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`

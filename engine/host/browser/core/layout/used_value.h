@@ -164,6 +164,12 @@ bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out
    2.1 §17.6.2 the half-borders table_border_collapse.h answers, around §17.5.2's width or §17.5.3's height. */
 bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out);
 
+/* What core/layout/table_width.c's §17.5.2 reads of `table`, asked: its intrinsic sizes, an element's horizontal
+   paddings, the widths on its containing-block chain (a declared percentage, the available width, a flex or grid
+   container's assigned size), or an anonymous table's container's width. LAYOUT_Q_TABLE_WIDTHS's operands. False
+   ("not yet") when one was deferred. */
+bool used_value_table_widths_operands_ask(TableRef table);
+
 /* `used_value_px` asked under a step machine's resting drive: the question is pushed and answered by its body.
    False ("not yet") with `*out` unwritten when it was deferred. */
 bool used_value_px_ask(lxb_dom_element_t *el, const char *name, CssPx *out);
