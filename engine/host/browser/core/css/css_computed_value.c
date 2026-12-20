@@ -46,6 +46,7 @@
 #include "core/css/css_property_applies.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_text_size_adjust.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
@@ -3925,6 +3926,18 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        absence shows, once that act exists, as a person's selection ending inside a `user-select: none` element. */
     case CSS_PROPERTY_USER_SELECT:
         return spec;
+    /* css-size-adjust-1 §3: `Computed value: specified keyword or percentage`, over a value
+       core/css/css_text_size_adjust.h admitted. Its effect is conditioned "when displaying on a small device",
+       and a desktop viewport is not one: Chrome 155 applies the multiplier to `font-size` only under
+       Settings::TextSizeAdjustEnabled, which desktop leaves off, and a page there measures no change. */
+    case CSS_PROPERTY_TEXT_SIZE_ADJUST: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        char *out = css_text_size_adjust_computed(css_cv_realm(el), &font, spec);
+
+        free(spec);
+        return out;
+    }
     /* Pointer Events 4 §7.1: `Computed value: same as specified value`, over a value core/css/css_touch_action.h
        admitted, with Chrome 155's `manipulation` for all three terms.
        Named residual. Not covered: §7.2's direct manipulation behaviour (the pan and zoom a touch may start, and

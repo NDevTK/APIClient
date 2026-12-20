@@ -1,4 +1,5 @@
-/* Compatibility Standard §3.4.1 "Legacy name aliases". See css_legacy_name_alias.h. */
+/* Compatibility Standard §3.4.1 "Legacy name aliases" and §3.4.2 "Prefixed legacy name aliases". See
+   css_legacy_name_alias.h. */
 #include <strings.h>
 
 #include "core/css/css_legacy_name_alias.h"
@@ -41,6 +42,11 @@ static const struct { const char *alias, *target; } LEGACY_NAME_ALIASES[] = {
     { "-webkit-transition-timing-function", "transition-timing-function" }, { "-webkit-transition", "transition" },
 };
 
+/* §3.4.2 "Prefixed legacy name aliases": its one row, whose unprefixed property this engine ships. */
+static const struct { const char *alias, *target; } PREFIXED_NAME_ALIASES[] = {
+    { "-webkit-text-size-adjust", "text-size-adjust" },
+};
+
 /* Chrome 155's legacy name aliases outside §3.4.1's table (core/css/css_user_select.h states the reading). */
 static const struct { const char *alias, *target; } CHROME_NAME_ALIASES[] = {
     { "-webkit-user-select", "user-select" },
@@ -48,6 +54,7 @@ static const struct { const char *alias, *target; } CHROME_NAME_ALIASES[] = {
 
 #define N_LEGACY (sizeof LEGACY_NAME_ALIASES / sizeof LEGACY_NAME_ALIASES[0])
 #define N_CHROME (sizeof CHROME_NAME_ALIASES / sizeof CHROME_NAME_ALIASES[0])
+#define N_PREFIXED (sizeof PREFIXED_NAME_ALIASES / sizeof PREFIXED_NAME_ALIASES[0])
 
 const char *css_legacy_name_alias_at(size_t i, const char **target)
 {
@@ -55,9 +62,15 @@ const char *css_legacy_name_alias_at(size_t i, const char **target)
         *target = LEGACY_NAME_ALIASES[i].target;
         return LEGACY_NAME_ALIASES[i].alias;
     }
-    if (i - N_LEGACY >= N_CHROME) return NULL;
-    *target = CHROME_NAME_ALIASES[i - N_LEGACY].target;
-    return CHROME_NAME_ALIASES[i - N_LEGACY].alias;
+    i -= N_LEGACY;
+    if (i < N_PREFIXED) {
+        *target = PREFIXED_NAME_ALIASES[i].target;
+        return PREFIXED_NAME_ALIASES[i].alias;
+    }
+    i -= N_PREFIXED;
+    if (i >= N_CHROME) return NULL;
+    *target = CHROME_NAME_ALIASES[i].target;
+    return CHROME_NAME_ALIASES[i].alias;
 }
 
 const char *css_legacy_name_alias_target(const char *name)

@@ -2169,6 +2169,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/resizerender.h"
 #include "fixture/logicalbox.h"
 #include "fixture/logicalsize.h"
+#include "fixture/textsizeadjust.h"
 #include "fixture/scrollbarwidth.h"
 #include "fixture/cssshadow.h"
 #include "fixture/csstransition.h"
@@ -2848,6 +2849,7 @@ TF_DOCS[] = {
     { "resizerender", HTML_RESIZERENDER },
     { "logicalbox", HTML_LOGICALBOX },
     { "logicalsize", HTML_LOGICALSIZE },
+    { "textsizeadjust", HTML_TEXTSIZEADJUST },
     { "scrollbarwidth", HTML_SCROLLBARWIDTH },
     { "cssshadow", HTML_CSSSHADOW },
     { "csstransition", HTML_CSSTRANSITION },

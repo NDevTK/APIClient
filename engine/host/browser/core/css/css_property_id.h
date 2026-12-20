@@ -188,6 +188,7 @@ typedef enum {
     X(CLIP,                "clip",                LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CURSOR,              "cursor",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(USER_SELECT,         "user-select",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(TEXT_SIZE_ADJUST,    "text-size-adjust",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TOUCH_ACTION,        "touch-action",        LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BOX_SHADOW,          "box-shadow",          LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TEXT_SHADOW,         "text-shadow",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

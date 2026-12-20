@@ -16,6 +16,7 @@
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
 #include "core/css/css_cursor.h"
+#include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_shadow.h"
@@ -1287,6 +1288,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "cursor") == 0) return true;
     /* css-ui-4 §6.1's `user-select`; core/css/css_user_select.h owns its grammar. */
     if (strcmp(longhand, "user-select") == 0) return true;
+    /* css-size-adjust-1 §3's `text-size-adjust`; core/css/css_text_size_adjust.h owns its grammar. */
+    if (strcmp(longhand, "text-size-adjust") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
     if (strcmp(longhand, "touch-action") == 0) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
@@ -1361,6 +1364,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "clip") == 0) return css_clip_specified(value);
     if (strcmp(longhand, "cursor") == 0) return css_cursor_specified(value);
     if (strcmp(longhand, "user-select") == 0) return css_user_select_specified(value);
+    if (strcmp(longhand, "text-size-adjust") == 0) return css_text_size_adjust_specified(value);
     if (strcmp(longhand, "touch-action") == 0) return css_touch_action_specified(value);
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
     if (strcmp(longhand, "text-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_TEXT);
@@ -2895,6 +2899,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "clip-path", "clip",
         /* css-ui-4 §5.1.1 and §6.1, each declared standalone. */
         "cursor", "user-select",
+        /* css-size-adjust-1 §3, declared standalone. */
+        "text-size-adjust",
         /* Pointer Events 4 §7.1, declared standalone. */
         "touch-action",
         /* css-ui-4 §3.1's `outline`, in the table above, is the only shorthand over its three; §3.5's
