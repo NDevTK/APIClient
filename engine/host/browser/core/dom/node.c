@@ -5704,10 +5704,14 @@ JSValueConst node_internal_slots(lxb_dom_node_t *n)
     if (JS_IsUndefined(w->slots)) {
         /* Born baseline for the wrapper's reason: the table hands it to every flow, so a young stamp would make
            the delta skip every flow's write to it. The record is allocated in the wrapper's realm, whose mark
-           hook reports it. */
+           hook reports it. And, as the wrapper's, its birth is a realization: the first timeline to ask makes the
+           one record every timeline shares, so charging its birth or its creation ordinal to that timeline would
+           make a path's coordinate and the names of the values it makes later depend on which member asked first. */
         gen = JS_FlowGen();
         JS_SetFlowGen(0);
+        JS_FlowRealizeBegin();
         w->slots = JS_NewObjectProto(w->realm, JS_NULL);
+        JS_FlowRealizeEnd();
         DCHECK(JS_FlowGen() == 0, "the flow generation moved inside node_internal_slots' baseline bracket");
         JS_SetFlowGen(gen);
         CHECK(!JS_IsException(w->slots), "a node's internal-slot record could not be allocated");
