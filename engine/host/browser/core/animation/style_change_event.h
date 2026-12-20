@@ -32,6 +32,12 @@ void style_change_walk_destroy(JSContext *ctx, void *walk);
    methods and scrollIntoView (core/dom/element_view.c) read layout without it. Next diff: each of their machines
    runs it before its job's first read, as offsetWidth's does. Its absence shows as an element made, measured
    through a Range, then given a transition and a new value, holding no CSSTransition. */
+/* Named residual. Not covered: which elements a write made stale. A Document is stale as a whole, so an event
+   visits every element and takes each rendered one's before-change style (every interpolable longhand), where
+   Chrome restyles only the elements a write invalidated. Next diff: per-element style invalidation at the cascade
+   input writes (Blink's invalidation sets), the walk visiting only invalidated elements. Its absence shows as an
+   event's work growing with the Document's elements, not the written ones: a write and an offsetWidth read in a
+   loop charge a whole walk per iteration. */
 int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
 /* The same over the Document `node` belongs to, whose realm must exist. */
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node);
