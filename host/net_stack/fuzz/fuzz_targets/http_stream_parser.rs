@@ -16,12 +16,16 @@
 
 #![no_main]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use apiclient_net_stack::base::io_buffer::{GrowableIoBuffer, IoBuffer};
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
 use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
+use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
 use apiclient_net_stack::http::http_stream_parser::HttpStreamParser;
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
@@ -132,8 +136,14 @@ fn run(flags: u8, body_buf_len: usize, pieces: Vec<Piece>) -> Outcome {
     };
     let mut request_line = method.to_vec();
     request_line.extend_from_slice(b" / HTTP/1.1\r\n");
+    let response = Rc::new(RefCell::new(HttpResponseInfo::default()));
     assert_eq!(
-        parser.send_request(&mut socket, &request_line, &HttpRequestHeaders::new()),
+        parser.send_request(
+            &mut socket,
+            &request_line,
+            &HttpRequestHeaders::new(),
+            response.clone()
+        ),
         OK
     );
     let mut outcome = Outcome {
@@ -147,7 +157,7 @@ fn run(flags: u8, body_buf_len: usize, pieces: Vec<Piece>) -> Outcome {
     loop {
         let rv = parser.read_response_headers(&mut socket);
         let rv = complete(&mut parser, &mut socket, rv);
-        if let Some(headers) = &parser.response().headers {
+        if let Some(headers) = &response.borrow().headers {
             outcome.heads.push(headers.raw_headers().to_vec());
             outcome.chunked = headers.is_chunk_encoded();
         }
@@ -156,7 +166,7 @@ fn run(flags: u8, body_buf_len: usize, pieces: Vec<Piece>) -> Outcome {
             outcome.received_bytes = parser.received_bytes();
             return outcome;
         }
-        let code = parser.response().headers.as_ref().unwrap().response_code();
+        let code = response.borrow().headers.as_ref().unwrap().response_code();
         if code / 100 != 1 {
             break;
         }

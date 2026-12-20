@@ -13,19 +13,20 @@
 //!
 //!   tls_client <port> <host> <root.der> [connections]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use apiclient_net_stack::base::completion_once_callback::CompletionOnceCallback;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
+use apiclient_net_stack::base::request_priority::{DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL};
 use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
@@ -40,6 +41,8 @@ use apiclient_net_stack::components::certificate_transparency::ct_known_logs::ge
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
+use apiclient_net_stack::http::http_response_info::HttpResponseInfo;
+use apiclient_net_stack::http::http_stream::HttpStream;
 use apiclient_net_stack::pki::cert_errors::CertErrors;
 use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
 use apiclient_net_stack::services::cert_verifier::cert_verifier_service_factory::{
@@ -217,26 +220,45 @@ fn run_until(
     }
 }
 
-/// The owner's loop for a stream operation that answered ERR_IO_PENDING: the socket's Write completion and
-/// read readiness go to the stream until it answers.
+/// The result a stream operation's callback was run with, not yet taken.
+#[derive(Default)]
+struct OperationResult(Rc<Cell<Option<NetError>>>);
+
+impl OperationResult {
+    fn callback(&self) -> CompletionOnceCallback {
+        let result = self.0.clone();
+        Box::new(move |rv| {
+            assert_eq!(result.replace(Some(rv)), None, "the callback runs once");
+        })
+    }
+}
+
+/// The owner's loop for a stream operation that answered `rv`: while it waits, the socket's Write completion and
+/// read readiness go to the stream until its callback has run.
 fn drive(
-    stream: &mut HttpBasicStream<SslClientSocketImpl>,
+    stream: &HttpBasicStream<SslClientSocketImpl>,
     waiter: &TcpStream,
     wire: &RefCell<Wire>,
-    mut rv: NetError,
+    result: &OperationResult,
+    rv: NetError,
 ) -> NetError {
-    while rv == ERR_IO_PENDING {
-        let completions = next_completions(stream.socket_mut(), waiter, wire);
-        if let Some(written) = completions.write {
-            rv = stream.on_io_complete(written);
+    if rv != ERR_IO_PENDING {
+        return rv;
+    }
+    loop {
+        if let Some(rv) = result.0.take() {
+            return rv;
         }
-        if rv == ERR_IO_PENDING
+        let completions = next_completions(&mut stream.socket_mut(), waiter, wire);
+        if let Some(written) = completions.write {
+            stream.on_io_complete(written);
+        }
+        if result.0.get().is_none()
             && let Some(ready) = completions.read
         {
-            rv = stream.on_read_ready(ready);
+            stream.on_read_ready(ready);
         }
     }
-    rv
 }
 
 /// The stream's and the session cache's clock: the system's, as the zone answers it in the host.
@@ -371,37 +393,43 @@ fn connect(
         let false_start = version == SslVersion::Tls1_2
             && info.handshake_type == HandshakeType::Full
             && !wire.borrow().read_since_write;
-        let mut stream = HttpBasicStream::new(
+        let stream = HttpBasicStream::new(
             StreamSocketHandle::new(socket, SocketReuseType::Unused),
             false,
+            Box::new(SystemClock),
         );
+        let result = OperationResult::default();
         let url = Gurl::new(&format!("https://{host}/"));
         assert!(url.is_valid(), "a URL for the host");
-        stream.register_request(HttpRequestInfo {
+        stream.register_request(Rc::new(HttpRequestInfo {
             url,
             method: b"GET".to_vec(),
             upload_data_stream: None,
             priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
-        });
-        assert_eq!(stream.initialize_stream(false, Box::new(SystemClock)), OK);
+        }));
+        assert_eq!(
+            stream.initialize_stream(false, DEFAULT_PRIORITY, result.callback()),
+            OK
+        );
         let mut headers = HttpRequestHeaders::new();
         headers.set_header(b"Host", host.as_bytes());
         headers.set_header(b"Connection", b"close");
-        let rv = stream.send_request(&headers);
-        let rv = drive(&mut stream, &waiter, &wire, rv);
+        let response = Rc::new(RefCell::new(HttpResponseInfo::default()));
+        let rv = stream.send_request(&headers, response.clone(), result.callback());
+        let rv = drive(&stream, &waiter, &wire, &result, rv);
         if rv < 0 {
             return Err(("write", rv));
         }
-        let rv = stream.read_response_headers();
-        let rv = drive(&mut stream, &waiter, &wire, rv);
+        let rv = stream.read_response_headers(result.callback());
+        let rv = drive(&stream, &waiter, &wire, &result, rv);
         if rv < 0 {
             return Err(("read", rv));
         }
         let mut body = Vec::new();
         let buf = IoBuffer::new(4096);
         loop {
-            let rv = stream.read_response_body(&buf, 4096);
-            let rv = drive(&mut stream, &waiter, &wire, rv);
+            let rv = stream.read_response_body(&buf, 4096, result.callback());
+            let rv = drive(&stream, &waiter, &wire, &result, rv);
             if rv < 0 {
                 return Err(("read", rv));
             }
@@ -411,15 +439,15 @@ fn connect(
             body.extend_from_slice(&buf.span()[..rv as usize]);
         }
         let status_line = String::from_utf8_lossy(
-            stream
-                .response_info()
+            response
+                .borrow()
                 .headers
                 .as_ref()
                 .expect("a read head")
                 .get_status_line(),
         )
         .into_owned();
-        let socket = stream.socket_mut();
+        let mut socket = stream.socket_mut();
         new_sessions = socket.take_new_sessions();
         let reused = info.handshake_type == HandshakeType::Resume;
         // The session this connection established, as the zone would store it: a new one, else the resumed one.
@@ -442,7 +470,7 @@ fn connect(
             ),
             _ => String::new(),
         };
-        Ok(format!(
+        let line = format!(
             concat!(
                 "{{\"result\":\"ok\",\"version\":\"{}\",\"cipher\":\"{:#06x}\",\"group\":{},",
                 "\"sigalg\":\"{:#06x}\",\"alpn\":\"{}\",\"false_start\":{},\"reused\":{},",
@@ -477,7 +505,10 @@ fn connect(
             offered,
             status_line,
             String::from_utf8_lossy(&body),
-        ))
+        );
+        drop(socket);
+        stream.destroy();
+        Ok(line)
     };
     match run() {
         Ok(line) => println!("{line}"),

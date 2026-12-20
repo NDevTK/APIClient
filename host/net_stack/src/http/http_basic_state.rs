@@ -16,36 +16,46 @@ use crate::ssl::ssl_info::SslInfo;
 pub struct HttpBasicState<S: StreamSocket> {
     /// The read buffer until Initialize hands it to the parser.
     read_buf: Option<GrowableIoBuffer>,
-    connection: StreamSocketHandle<S>,
+    /// The connection, until ReleaseConnection moves it to the next stream.
+    connection: Option<StreamSocketHandle<S>>,
     parser: Option<HttpStreamParser>,
+    /// The clock the parser stamps the request and response times with, until Initialize hands it over.
+    clock: Option<Box<dyn Clock>>,
     is_for_get_to_http_proxy: bool,
 }
 
 impl<S: StreamSocket> HttpBasicState<S> {
-    pub fn new(connection: StreamSocketHandle<S>, is_for_get_to_http_proxy: bool) -> Self {
+    pub fn new(
+        connection: StreamSocketHandle<S>,
+        is_for_get_to_http_proxy: bool,
+        clock: Box<dyn Clock>,
+    ) -> Self {
         assert!(
             connection.socket().is_some(),
             "a stream is handed a connected socket"
         );
         Self {
             read_buf: Some(GrowableIoBuffer::new()),
-            connection,
+            connection: Some(connection),
             parser: None,
+            clock: Some(clock),
             is_for_get_to_http_proxy,
         }
     }
 
     /// Initialize: the parser for `request_info` over the connection.
-    pub fn initialize(&mut self, request_info: HttpRequestInfo, clock: Box<dyn Clock>) {
+    pub fn initialize(&mut self, request_info: &HttpRequestInfo) {
         assert!(self.parser.is_none(), "a stream is initialized once");
-        let connection_is_reused = self.connection.reuse_type() == SocketReuseType::ReusedIdle;
+        let connection_is_reused = self.connection().reuse_type() == SocketReuseType::ReusedIdle;
         self.parser = Some(HttpStreamParser::new(
             connection_is_reused,
-            request_info.url,
+            request_info.url.clone(),
             &request_info.method,
-            request_info.upload_data_stream,
+            request_info.upload_data_stream.clone(),
             self.read_buf.take().expect("the read buffer"),
-            clock,
+            self.clock
+                .take()
+                .expect("the clock is handed to one parser"),
         ));
     }
 
@@ -54,7 +64,8 @@ impl<S: StreamSocket> HttpBasicState<S> {
         let parser = self.parser.as_mut().expect("the stream is initialized");
         let socket = self
             .connection
-            .socket_mut()
+            .as_mut()
+            .and_then(StreamSocketHandle::socket_mut)
             .expect("the connection holds its socket");
         (parser, socket)
     }
@@ -68,11 +79,15 @@ impl<S: StreamSocket> HttpBasicState<S> {
     }
 
     pub fn connection(&self) -> &StreamSocketHandle<S> {
-        &self.connection
+        self.connection
+            .as_ref()
+            .expect("the connection is held until ReleaseConnection")
     }
 
     pub fn connection_mut(&mut self) -> &mut StreamSocketHandle<S> {
-        &mut self.connection
+        self.connection
+            .as_mut()
+            .expect("the connection is held until ReleaseConnection")
     }
 
     /// Close: the socket is disconnected when it cannot carry another request, and let go of either way.
@@ -80,16 +95,32 @@ impl<S: StreamSocket> HttpBasicState<S> {
         let Some(parser) = self.parser.as_mut() else {
             return;
         };
-        if not_reusable && let Some(socket) = self.connection.socket_mut() {
+        let connection = self
+            .connection
+            .as_mut()
+            .expect("an initialized stream holds its connection until ReleaseConnection");
+        if not_reusable && let Some(socket) = connection.socket_mut() {
             socket.disconnect();
         }
         parser.on_connection_close();
-        self.connection.reset();
+        connection.reset();
     }
 
-    /// ReleaseConnection: the handle, for the next stream on the connection; the parser is dropped first.
-    pub fn release_connection(self) -> StreamSocketHandle<S> {
-        self.connection
+    /// ReleaseConnection: the handle and the clock, for the next stream on the connection. The parser is dropped
+    /// first, so nothing reaches the connection through this state after.
+    pub fn release_connection(&mut self) -> (StreamSocketHandle<S>, Box<dyn Clock>) {
+        let clock = match self.parser.take() {
+            Some(parser) => parser.into_clock(),
+            None => self
+                .clock
+                .take()
+                .expect("the clock is the state's until Initialize"),
+        };
+        let connection = self
+            .connection
+            .take()
+            .expect("the connection is released once");
+        (connection, clock)
     }
 
     /// GenerateRequestLine.
@@ -101,17 +132,18 @@ impl<S: StreamSocket> HttpBasicState<S> {
     /// IsConnectionReused: the socket was idle in the pool, used or not.
     pub fn is_connection_reused(&self) -> bool {
         matches!(
-            self.connection.reuse_type(),
+            self.connection().reuse_type(),
             SocketReuseType::ReusedIdle | SocketReuseType::UnusedIdle
         )
     }
 
     pub fn set_connection_reused(&mut self) {
-        self.connection.set_reuse_type(SocketReuseType::ReusedIdle);
+        self.connection_mut()
+            .set_reuse_type(SocketReuseType::ReusedIdle);
     }
 
     pub fn can_reuse_connection(&self) -> bool {
-        match (&self.parser, self.connection.socket()) {
+        match (&self.parser, self.connection().socket()) {
             (Some(parser), Some(socket)) => parser.can_reuse_connection(socket),
             _ => false,
         }
@@ -119,17 +151,17 @@ impl<S: StreamSocket> HttpBasicState<S> {
 
     /// GetLoadTimingInfo: the handle's, with the socket counted as reused as IsConnectionReused says.
     pub fn get_load_timing_info(&self, load_timing_info: &mut LoadTimingInfo) -> bool {
-        self.connection
+        self.connection()
             .get_load_timing_info(self.is_connection_reused(), load_timing_info)
     }
 
     /// GetSSLInfo: the TLS socket's, or None.
     pub fn get_ssl_info(&self) -> Option<SslInfo> {
-        self.connection.socket()?.get_ssl_info()
+        self.connection().socket()?.get_ssl_info()
     }
 
     pub fn get_remote_endpoint(&self) -> Result<IpEndPoint, NetError> {
-        self.connection
+        self.connection()
             .socket()
             .ok_or(ERR_SOCKET_NOT_CONNECTED)?
             .get_peer_address()

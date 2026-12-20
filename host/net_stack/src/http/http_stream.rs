@@ -4,12 +4,10 @@
 //! ERR_IO_PENDING and then runs its callback once with the result. Not ported: PopulateLoadTimingInternalInfo,
 //! whose LoadTimingInternalInfo holds Chrome's internal measurements, never exposed to the web.
 //!
-//! Named residual. Not covered: HttpBasicStream as an implementor, since it returns a pending operation's result
-//! from the socket signal its owner forwards; Drain, GetAlternativeService, PopulateNetErrorDetails,
-//! SetRequestHeadersCallback, GetDnsAliases and GetAcceptChViaAlps; and QUIC's GetQuicConnectionDetails and
-//! SetRequestIdempotency. Next diff: HttpBasicStream runs its callbacks and implements this trait, then each method
-//! with the network process's send (docs/net-stack-design.md §4 step 9), which reads it. Absence shows as the
-//! network process unable to drive an HTTP/1.1 stream through this trait.
+//! Named residual. Not covered: Drain, GetAlternativeService, PopulateNetErrorDetails, SetRequestHeadersCallback,
+//! GetDnsAliases and GetAcceptChViaAlps; and QUIC's GetQuicConnectionDetails and SetRequestIdempotency. Next diff:
+//! each method with the network process's send (docs/net-stack-design.md §4 step 9), which reads it. Absence shows
+//! as a reply whose record lacks what the method answers, an alternative service or a DNS alias among them.
 
 use std::cell::RefCell;
 use std::rc::Rc;

@@ -3,13 +3,14 @@
 //! they complete to the parser, as Chrome's callbacks would be run. The controls at the end show that the cases
 //! can fail.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::url::gurl::Gurl;
 
 use super::http_connection_info::HttpConnectionInfo;
 use super::http_request_headers::HttpRequestHeaders;
+use super::http_response_info::HttpResponseInfo;
 use super::http_stream_parser::*;
 use crate::base::chunked_upload_data_stream::ChunkedUploadDataStream;
 use crate::base::elements_upload_data_stream::ElementsUploadDataStream;
@@ -77,6 +78,8 @@ struct Env {
     data: Rc<RefCell<SequencedSocketData>>,
     socket: MockTcpClientSocket,
     parser: HttpStreamParser,
+    /// The response SendRequest is given, which the parser fills.
+    response: Rc<RefCell<HttpResponseInfo>>,
     clock: MockClock,
     /// The result the parser's callback was run with, not yet taken.
     result: Option<NetError>,
@@ -131,14 +134,19 @@ impl Env {
             data,
             socket,
             parser,
+            response: Rc::new(RefCell::new(HttpResponseInfo::default())),
             clock,
             result: None,
         }
     }
 
     fn send_request(&mut self, request_line: &str, headers: &HttpRequestHeaders) -> NetError {
-        self.parser
-            .send_request(&mut self.socket, request_line.as_bytes(), headers)
+        self.parser.send_request(
+            &mut self.socket,
+            request_line.as_bytes(),
+            headers,
+            self.response.clone(),
+        )
     }
 
     fn read_response_headers(&mut self) -> NetError {
@@ -1007,7 +1015,7 @@ fn truncated_headers() {
             );
             let rv = env.read_response_headers();
             assert_eq!(env.parser.sent_bytes(), count_write_bytes(&writes));
-            let response = env.parser.response();
+            let response = env.response.borrow();
             if i == heads.len() - 1 {
                 assert_eq!(rv, OK, "{spec} {i}");
                 assert!(response.headers.is_some());
@@ -1041,12 +1049,8 @@ fn web_socket_101_response() {
         OK
     );
     assert_eq!(env.read_response_headers(), OK);
-    let headers = env
-        .parser
-        .response()
-        .headers
-        .as_ref()
-        .expect("the 101's head");
+    let response = env.response.borrow();
+    let headers = response.headers.as_ref().expect("the 101's head");
     assert_eq!(headers.response_code(), 101);
     assert!(headers.has_header_value(b"Connection", b"Upgrade"));
     assert!(headers.has_header_value(b"Upgrade", b"websocket"));
@@ -1092,6 +1096,14 @@ impl SimpleGetRunner {
 
     fn parser(&self) -> &HttpStreamParser {
         &self.env.as_ref().expect("the parser is set up").parser
+    }
+
+    fn response(&self) -> Ref<'_, HttpResponseInfo> {
+        self.env
+            .as_ref()
+            .expect("the parser is set up")
+            .response
+            .borrow()
     }
 
     fn add_initial_data(&mut self, data: &[u8]) {
@@ -1166,8 +1178,7 @@ impl SimpleGetRunner {
     }
 
     fn status_line(&self) -> Vec<u8> {
-        self.parser()
-            .response()
+        self.response()
             .headers
             .as_ref()
             .expect("a head")
@@ -1223,7 +1234,7 @@ fn http09_port_tests() {
             runner.read_body(response.len(), &[response.len() as NetError, 0]);
             assert_eq!(runner.parser().received_bytes(), response.len() as u64);
             assert_eq!(
-                runner.parser().response().connection_info,
+                runner.response().connection_info,
                 HttpConnectionInfo::Http0_9
             );
         }
@@ -1309,7 +1320,7 @@ fn received_bytes_normal() {
     runner.read_body(body.len(), &[body.len() as NetError, 0]);
     assert_eq!(runner.parser().received_bytes(), response.len() as u64);
     assert_eq!(
-        runner.parser().response().connection_info,
+        runner.response().connection_info,
         HttpConnectionInfo::Http1_0
     );
 }
@@ -1331,7 +1342,7 @@ fn received_bytes_excludes_next_response() {
     assert_eq!(runner.parser().received_bytes(), response.len() as u64);
     assert_eq!(runner.parser().read_buf().offset(), 0);
     assert_eq!(
-        runner.parser().response().connection_info,
+        runner.response().connection_info,
         HttpConnectionInfo::Http1_1
     );
 }
@@ -1569,8 +1580,8 @@ fn check_non_informational_response_start(response_headers2: &[u8], response_bod
     env.resume();
     assert_eq!(env.wait_for_result(), OK);
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1656,8 +1667,8 @@ fn received_bytes_includes_continue_header() {
     env.resume();
     assert_eq!(env.wait_for_result(), OK);
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1682,8 +1693,8 @@ fn received_bytes_includes_continue_header() {
     assert_eq!(env.wait_for_result(), OK);
     env.clock.advance(TimeDelta::from_seconds(1));
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1763,8 +1774,8 @@ fn early_hints() {
     env.resume();
     assert_eq!(env.wait_for_result(), OK);
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1789,8 +1800,8 @@ fn early_hints() {
     assert_eq!(env.wait_for_result(), OK);
     env.clock.advance(TimeDelta::from_seconds(1));
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1864,8 +1875,8 @@ fn mixed_response_headers() {
     env.resume();
     assert_eq!(env.wait_for_result(), OK);
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1884,8 +1895,8 @@ fn mixed_response_headers() {
     env.resume();
     assert_eq!(env.wait_for_result(), OK);
     assert_eq!(
-        env.parser
-            .response()
+        env.response
+            .borrow()
             .headers
             .as_ref()
             .unwrap()
@@ -1985,7 +1996,6 @@ fn receive_one_byte_at_a_time() {
     runner.read_headers();
     assert_eq!(
         runner
-            .parser()
             .response()
             .headers
             .as_ref()

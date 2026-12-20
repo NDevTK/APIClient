@@ -14,7 +14,7 @@
 //! request records. Next diff: ConfirmHandshake with TLS 1.3 early data, and SSLCertRequestInfo from the TLS
 //! socket. Absence shows as a reply that fails with ERR_SSL_CLIENT_AUTH_CERT_NEEDED and names no authority.
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
 use crate::url::gurl::Gurl;
@@ -165,10 +165,9 @@ pub struct HttpStreamParser {
     response_header_start_offset: Option<usize>,
     received_bytes: u64,
     sent_bytes: u64,
-    response: HttpResponseInfo,
-    /// Whether `response` is still written: from SendRequest until the last head is read, as Chrome's
-    /// response_ pointer is set.
-    response_attached: bool,
+    /// The caller's response, written from SendRequest until the last head is read, as Chrome's response_ is
+    /// set.
+    response: Option<Rc<RefCell<HttpResponseInfo>>>,
     first_response_start_time: TimeTicks,
     current_response_start_time: TimeTicks,
     non_informational_response_start_time: TimeTicks,
@@ -225,8 +224,7 @@ impl HttpStreamParser {
             response_header_start_offset: None,
             received_bytes: 0,
             sent_bytes: 0,
-            response: HttpResponseInfo::default(),
-            response_attached: false,
+            response: None,
             first_response_start_time: TimeTicks::default(),
             current_response_start_time: TimeTicks::default(),
             non_informational_response_start_time: TimeTicks::default(),
@@ -252,24 +250,29 @@ impl HttpStreamParser {
         }
     }
 
-    /// The response being read, and once the last head is read, its final form.
-    pub fn response(&self) -> &HttpResponseInfo {
-        &self.response
-    }
-
-    fn response_mut(&mut self) -> &mut HttpResponseInfo {
-        debug_assert!(
-            self.response_attached,
-            "the response is written only until its last head"
-        );
-        &mut self.response
-    }
-
-    fn headers(&self) -> &HttpResponseHeaders {
+    /// The caller's response. Each borrow ends with the statement that takes it, and none is held across a call
+    /// out.
+    fn response(&self) -> Ref<'_, HttpResponseInfo> {
         self.response
-            .headers
             .as_ref()
-            .expect("a parsed head set the response's headers")
+            .expect("the response is read only until its last head")
+            .borrow()
+    }
+
+    fn response_mut(&self) -> RefMut<'_, HttpResponseInfo> {
+        self.response
+            .as_ref()
+            .expect("the response is written only until its last head")
+            .borrow_mut()
+    }
+
+    fn headers(&self) -> Ref<'_, HttpResponseHeaders> {
+        Ref::map(self.response(), |response| {
+            response
+                .headers
+                .as_ref()
+                .expect("a parsed head set the response's headers")
+        })
     }
 
     /// The read buffer, holding what followed the response once it is read.
@@ -280,6 +283,11 @@ impl HttpStreamParser {
     /// The read buffer, for the stream that takes over the connection.
     pub fn into_read_buf(self) -> GrowableIoBuffer {
         self.read_buf
+    }
+
+    /// The clock, for the stream that takes over the connection.
+    pub fn into_clock(self) -> Box<dyn Clock> {
+        self.clock
     }
 
     pub fn url(&self) -> &Gurl {
@@ -318,17 +326,19 @@ impl HttpStreamParser {
     }
 
     /// SendRequest: writes `request_line` (with its CRLF), the headers and the body. OK once sent, an error, or
-    /// ERR_IO_PENDING.
+    /// ERR_IO_PENDING. `response` is the caller's, which the parser fills until the last head is read.
     pub fn send_request(
         &mut self,
         socket: &mut dyn StreamSocket,
         request_line: &[u8],
         headers: &HttpRequestHeaders,
+        response: Rc<RefCell<HttpResponseInfo>>,
     ) -> NetError {
         debug_assert_eq!(self.io_state, State::None);
         debug_assert!(!self.callback_pending);
+        assert!(self.response.is_none(), "a parser sends one request");
         self.assert_socket_usable();
-        self.response_attached = true;
+        self.response = Some(response);
 
         match socket.get_peer_address() {
             Ok(ip_endpoint) => self.response_mut().remote_endpoint = ip_endpoint,
@@ -742,12 +752,12 @@ impl HttpStreamParser {
         // The last head read: the parser is done, no head was read, or the head is not 1xx.
         if self.io_state == State::Done
             || self
-                .response
+                .response()
                 .headers
                 .as_ref()
                 .is_none_or(|h| h.response_code() / 100 != 1)
         {
-            self.response_attached = false;
+            self.response = None;
         }
         result
     }
@@ -973,9 +983,11 @@ impl HttpStreamParser {
         // The response time is when the first byte of the head is read.
         if self.read_buf.offset() == 0 {
             let now = self.clock.now();
-            let response = self.response_mut();
-            response.response_time = now;
-            response.original_response_time = now;
+            {
+                let mut response = self.response_mut();
+                response.response_time = now;
+                response.original_response_time = now;
+            }
             self.current_response_start_time = self.clock.now_ticks();
         }
 
@@ -1025,13 +1037,15 @@ impl HttpStreamParser {
                 }
             } else {
                 // Keep-alive follows the final head only.
-                self.response_is_keep_alive = self.headers().is_keep_alive();
+                let is_keep_alive = self.headers().is_keep_alive();
+                self.response_is_keep_alive = is_keep_alive;
                 self.io_state = State::Done;
             }
             return OK;
         }
 
-        self.response_is_keep_alive = self.headers().is_keep_alive();
+        let is_keep_alive = self.headers().is_keep_alive();
+        self.response_is_keep_alive = is_keep_alive;
         // The body starts after the head.
         self.read_buf_unused_offset = end_of_header_offset;
         OK
@@ -1122,7 +1136,7 @@ impl HttpStreamParser {
         }
 
         let version = headers.get_http_version();
-        let response = self.response_mut();
+        let mut response = self.response_mut();
         if version == HttpVersion::new(0, 9) {
             response.connection_info = HttpConnectionInfo::Http0_9;
         } else if version == HttpVersion::new(1, 0) {
@@ -1137,8 +1151,12 @@ impl HttpStreamParser {
     /// CalculateResponseBodySize (RFC 9112 §6.3 message body length): no body for a 1xx, 204, 205 or 304
     /// response or a HEAD request; otherwise chunked coding over Content-Length, or the peer's close.
     fn calculate_response_body_size(&mut self) {
-        let headers = self
+        let response = self
             .response
+            .as_ref()
+            .expect("a head is parsed while the response is set")
+            .borrow();
+        let headers = response
             .headers
             .as_ref()
             .expect("a parsed head set the response's headers");

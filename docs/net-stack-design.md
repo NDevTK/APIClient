@@ -221,11 +221,12 @@ Each step is its own commits, each with its readings.
                its CompletionOnceCallback, as Chrome's do. The request is an Rc<HttpRequestInfo> that the stream
                lets go where Chrome nulls its pointer, and the response an Rc<RefCell<HttpResponseInfo>> the
                caller shares. Where Chrome deletes the stream, its owner calls destroy, as for the session.
-             - HttpBasicStream returns a pending operation's result from the socket signal its owner forwards,
-               where the trait runs a callback; it implements the trait once it runs callbacks (the trait's named
-               residual). An upload read that answered ERR_IO_PENDING completes through the body's owner
-               (base/upload_data_stream.rs), who hands the result to SpdyHttpStream's OnRequestBodyReadCompleted,
-               the callback Chrome binds.
+             - HttpBasicStream implements the trait. Its parser returns a pending operation's result from the
+               socket signal the owner forwards, and the stream then runs the operation's callback, which it holds
+               where Chrome's parser holds callback_, once every borrow of its state ends. An upload read that
+               answered ERR_IO_PENDING completes through the body's owner (base/upload_data_stream.rs), who hands
+               the result to the stream that reads the body: HttpBasicStream's OnIOComplete, or SpdyHttpStream's
+               OnRequestBodyReadCompleted, the callbacks Chrome binds.
              - MultiplexedSession is a trait SpdySession implements, as QuicChromiumClientSession will (step 10);
                MultiplexedSessionHandle holds a WeakPtr to it, through base's WeakPtr upcast. MultiplexedHttpStream
                is the part of SpdyHttpStream that QuicHttpStream shares.
