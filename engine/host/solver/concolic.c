@@ -11973,9 +11973,10 @@ void concolic_free(JSContext *ctx)
 /* The longest display shape (and shape-spelled provenance) a value keeps in full. A derived shape is composed over
    its operands' shapes, so a value derived from itself twice per iteration doubles it as an identity spelling
    would (concolic_ident_compose); past this length the shape is its first bytes, cut on a UTF-8 boundary, then
-   `…#` and the first 128 bits of the whole spelling's SHA-256. The head keeps the root's hole readable, and the
-   digest keeps two different spellings two different names, as an unknown name must be. A function of the
-   spelling alone (a concatenation's, of its operands: cat_compose), so it is the same in every flow and
+   `…{#`, the first 128 bits of the whole spelling's SHA-256 and `}`. The head keeps the root's hole readable, and
+   the digest keeps two different spellings two different names, as an unknown name must be; it is braced as every
+   hole's name is, since a head of the page's bytes alone names none (solver/endpoint.c's hole mask reads it). A
+   function of the spelling alone (a concatenation's, of its operands: cat_compose), so it is the same in every flow and
    session. A representation constant, not a bound: it decides which name a long spelling gets, never what
    runs. Caller frees. */
 #define CONCOLIC_SHAPE_SPELL_MAX 1024
@@ -11987,7 +11988,7 @@ _Static_assert(SHAPE_MID_BYTES % 64 == 0 && SHAPE_MID_BYTES + 40 + 3 <= CONCOLIC
                "the kept state covers whole SHA-256 blocks of every cut shape's head");
 
 /* The display of a spelling longer than CONCOLIC_SHAPE_SPELL_MAX: its first bytes up to the head, cut back to a
-   UTF-8 boundary (so `lead` holds at least CAT_LEAD_BYTES), then `…#` and the first 128 bits of `d`. */
+   UTF-8 boundary (so `lead` holds at least CAT_LEAD_BYTES), then `…{#`, the first 128 bits of `d` and `}`. */
 static char *shape_cut(const char *lead, const uint8_t *d)
 {
     static const char HEX[] = "0123456789abcdef";
@@ -11997,15 +11998,16 @@ static char *shape_cut(const char *lead, const uint8_t *d)
 
     while (head > 0 && ((unsigned char)lead[head] & 0xC0) == 0x80)
         head--;
-    out = reclaim_malloc(head + 4 + 32 + 1);
+    out = reclaim_malloc(head + 5 + 32 + 2);
     if (!out) return NULL;
     memcpy(out, lead, head);
-    memcpy(out + head, "\xe2\x80\xa6#", 4);   /* U+2026 HORIZONTAL ELLIPSIS, then the digest */
+    memcpy(out + head, "\xe2\x80\xa6{#", 5);   /* U+2026 HORIZONTAL ELLIPSIS, then the braced digest */
     for (i = 0; i < 16; i++) {
-        out[head + 4 + 2 * i] = HEX[d[i] >> 4];
-        out[head + 4 + 2 * i + 1] = HEX[d[i] & 15];
+        out[head + 5 + 2 * i] = HEX[d[i] >> 4];
+        out[head + 5 + 2 * i + 1] = HEX[d[i] & 15];
     }
-    out[head + 4 + 32] = '\0';
+    out[head + 5 + 32] = '}';
+    out[head + 5 + 32 + 1] = '\0';
     return out;
 }
 
