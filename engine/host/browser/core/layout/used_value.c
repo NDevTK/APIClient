@@ -1484,24 +1484,14 @@ static UvCb uv_cb(lxb_dom_element_t *el)
                 r.element = anc;
                 return r;
             }
-            if (table)
-                DFAILF("%s, whose nearest positioned ancestor %s generates a TABLE box or a table-internal "
-                      "one: §10.1's fourth case is formed by \"the padding edge of the ancestor\", and for "
-                      "this ancestor CSS 2 §17.4 Tables in the visual formatting model decides which of its "
-                      "TWO boxes carries the declaration that brought the walk to a stop: `position` is one "
-                      "of the properties §17.4 names as the TABLE WRAPPER BOX's, so what establishes this "
-                      "containing block is the wrapper and the padding edge owed is the WRAPPER's. §17.4 "
-                      "also gives the wrapper the initial value of every property it does not list, which "
-                      "makes that padding zero and the wrapper's padding edge its border edge — a real "
-                      "rectangle, and NOT the one the table element's own declared padding describes. "
-                      "Returning the table element here would resolve every descendant's percentage against "
-                      "the box INSIDE the wrapper. BUILD the wrapper as a box this walk reports, which is "
-                      "the same `UV_CB_TABLE_WRAPPER` the caption arm below already answers and the same "
-                      "box §17.4's split is stated over — and give this entry the PADDING edge of it. A "
-                      "table-INTERNAL ancestor is a different absence: css-tables-3 §4.2 With a "
-                      "table-internal as containing block makes the rectangle \"the area that would be "
-                      "assigned to the box during layout\", which is §3.11's placement of that box",
-                      box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
+            /* css-tables-3 §4.2 "With a table-internal as containing block": a cell's is "the area that would
+               be assigned to the box during layout", "not including borders and paddings as appropriate", which
+               Chrome 155 measures as the padding box of the cell stretched to its row (fixture/insetpct.h). */
+            if (table && table_box_kind(d) != TABLE_BOX_CELL)
+                DFAILF("%s: its nearest positioned ancestor %s generates a table box, whose containing block is "
+                       "CSS 2 §17.4's wrapper's padding edge (UV_CB_TABLE_WRAPPER), or a table-internal box other "
+                       "than a cell, whose css-tables-3 §4.2 area is its §3.11 placement. BUILD that rectangle",
+                       box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
             r.box = UV_CB_POSITIONED_PADDING;
             r.element = anc;
             return r;

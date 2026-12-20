@@ -47,6 +47,12 @@ static void probes_insetpct(const char *js, Probe *tab, int *n) {
              "CSS 2.1 §17.5.2: the absolutely positioned table's width is not its declared 30px");
     fold_row(&ip_tt, &ip_why, param_value_is(js, "/api/insetpct", "j2y", "28"),
              "CSS 2.1 §10.6.4: the table placed by `bottom: 2px` is not at 28px");
+    fold_row(&ip_tt, &ip_why, param_value_is(js, "/api/insetpct", "acx", "3") &&
+                              param_value_is(js, "/api/insetpct", "acy", "3") &&
+                              param_value_is(js, "/api/insetpct", "acw", "54") &&
+                              param_value_is(js, "/api/insetpct", "ach", "46"),
+             "css-tables-3 §4.2: an absolutely positioned box in a positioned cell is not at the cell's padding box "
+             "(3px in, 54x46)");
     const Probe rows[] = {
         { "percentage-inset-and-abspos-table", ip_tt, "/api/insetpct", SESS_EXPLORE, ip_why },
     };

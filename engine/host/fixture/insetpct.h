@@ -7,7 +7,9 @@
    unshifted box's resolved `top` and `bottom` are its percentage of the laid-out 20px height, `10px` and
    `-10px`, as Chrome and Firefox report them. jQuery 1.6's offset test places an
    absolutely positioned table with `top: 0; left: 0` (CSS 2.1 §17.4: the wrapper takes the table's
-   `position`), and a second one is placed by `right` and `bottom`. Chrome 155.0.8059.84 and Firefox 158.0.1
+   `position`), and a second one is placed by `right` and `bottom`. A relatively positioned cell, stretched to
+   its row, is the containing block of an absolutely positioned box at its padding box (css-tables-3 §4.2 "With a
+   table-internal as containing block"; Chrome 155 measures 3px in, 54x46). Chrome 155.0.8059.84 and Firefox 158.0.1
    give every number the rows expect for this markup. It ends with TF_CANVAS_INK, which test_forced.c defines
    before including it. */
 #ifndef ENGINE_HOST_FIXTURE_INSETPCT_H
@@ -40,6 +42,9 @@ static const char HTML_INSETPCT[] =
     "<td id=jtd></td></tr></table></div>"
     "<div id=jq2 style=\"position:relative;height:40px\"><table id=jt2 style=\"position:absolute;right:3px;"
     "bottom:2px;width:30px;height:10px;border:0\"><tr><td></td></tr></table></div>"
+    "<table style=\"border-spacing:4px;border:2px solid\"><tr><td id=cc style=\"position:relative;padding:5px 7px;"
+    "border:3px solid;width:40px;height:20px\"><div id=ac style=\"position:absolute;left:0;top:0;width:100%;"
+    "height:100%\"></div></td><td><div style=\"width:10px;height:50px\"></div></td></tr></table>"
     "<script>"
     "function E(i){return document.getElementById(i);}"
     "function O(a,b){return E(a).getBoundingClientRect().top-E(b).getBoundingClientRect().top;}"
@@ -51,7 +56,9 @@ static const char HTML_INSETPCT[] =
     "+'&jtx='+(E('jt').getBoundingClientRect().left-E('jq').getBoundingClientRect().left)"
     "+'&jty='+O('jt','jq')+'&jtd='+E('jtd').offsetTop+'&jtl='+E('jtd').offsetLeft"
     "+'&j2r='+(E('jq2').getBoundingClientRect().right-E('jt2').getBoundingClientRect().right)"
-    "+'&j2w='+E('jt2').getBoundingClientRect().width+'&j2y='+O('jt2','jq2');"
+    "+'&j2w='+E('jt2').getBoundingClientRect().width+'&j2y='+O('jt2','jq2')"
+    "+'&acx='+(E('ac').getBoundingClientRect().left-E('cc').getBoundingClientRect().left)+'&acy='+O('ac','cc')"
+    "+'&acw='+E('ac').getBoundingClientRect().width+'&ach='+E('ac').getBoundingClientRect().height;"
     "fetch('/api/insetpct?'+q);"
     "</script>"
     TF_CANVAS_INK
