@@ -336,7 +336,6 @@ bool css_cascade_pass_match_ask(lxb_dom_element_t *el, const struct CssAuthorShe
            "while the record was held");
     *out = slot->match;
     g_match_served++;
-    thread_work_charge(THREAD_WORK_STYLE_ASK, 1);
     return true;
 }
 
@@ -356,6 +355,10 @@ void css_cascade_pass_match_hold(struct CssMatchResult *m)
            "a match result was closed for an element whose closed result the record had released outside a "
            "residency span, or for an unpaid element inside one; a span re-derives only what the path paid for");
     slot->match = m;
+    /* The style ask is charged once per element and job, when its match closes, and a serve charges nothing: a
+       body that re-runs after a rest re-asks what it read, so a charge per serve would make the work depend on
+       where the rests fell. A residency span's re-derivation charges no flow (core/timing/thread_work.h). */
+    thread_work_charge(THREAD_WORK_STYLE_ASK, 1);
     slot->match_paid = true;
     slot->pseudo_styled = css_match_result_pseudo_styled(m);
     g_match_built++;

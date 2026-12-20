@@ -41,7 +41,8 @@ in its flow's member call. `solver/dom_cow.c` asserts this.
 The resting drive stops when the activation's engine work reaches the rest unit, `REST_UNIT_LAYOUT_WORK` in
 `solver/rest_unit.c`. Layout runs no opcodes, so that work is its host work, charged in the opcode unit by its
 input as it happens (`thread_work_charge`): a question body by the box, a line box fill by its items and box
-metrics, a scan by the style asks of the elements it reads, a cascade build by its selector tests. A body, a fill
+metrics, a scan by one style ask per element whose match it closes, a cascade build by its selector tests. A
+served read charges nothing, so a body re-run after a rest, which reads again what it read before, adds no work. A body, a fill
 or a scan reads `layout_job_allowance_spent` before each step and holds its place where it answers true. No count
 of boxes, items or elements decides a rest, so a rest falls at the same work on every page and on every host.
 

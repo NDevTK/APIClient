@@ -88,8 +88,9 @@
    rest, so the per-call floor above (rounded up) prices a node at one unit whatever the rate; the rate states that
    floor. */
 #define THREAD_WORK_UNITS_PER_KI_DOM_ELEMENTS 1024
-/* A style ask the cascade record serves from a held match (core/css/css_cascade_pass.c): its input is the one ask,
-   priced at the per-call floor of one unit, which the rate states. */
+/* A style ask, charged once per element and job when the cascade record first holds its closed match
+   (core/css/css_cascade_pass.c): its input is the one ask, priced at the per-call floor of one unit, which the
+   rate states. The record's later serves charge nothing, as a layout memo hit does. */
 #define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS 1024
 /* An image decode, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). A placeholder,
    not a value: five synthetic images (an 800x600 plasma as JPEG, PNG, lossless WebP and GIF, and a 300x200 PNG)
@@ -132,7 +133,7 @@ typedef enum {
                                    core/layout/scrolling_area.c); a listener act walk's
                                    (core/events/listener_act.c) runs in an analysis span */
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
-    THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
+    THREAD_WORK_STYLE_ASK,      /* a match the cascade record held (core/css/css_cascade_pass.c) */
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
     THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */

@@ -68,7 +68,7 @@ typedef enum {
     REST_UNIT_CSS_PARSE_BYTES,
     /* One unit of engine work (opcodes and host charges, core/timing/thread_work.h) a resting drive spends in
        one activation (core/layout/layout_job.h): layout's rest granularity, beside the cascade's two counts
-       above. A box's question body, a line box item and metric, a scanned element's style ask and a cascade the
+       above. A box's question body, a line box item and metric, an element's style ask and a cascade the
        drive builds each charge their work as they run, as does a scrolling area walk's fold of one box
        (core/layout/scrolling_area.h), so a body, a fill, a scan or a walk checks the allowance before its next
        step and holds its place where it is spent, and the step machine that owns the drive rests. Cost: one
