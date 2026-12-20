@@ -49,6 +49,11 @@ static void css_interpolation_selftest(JSContext *ctx)
         { "tab-size", "4", "8", 0.25, "5" },
         { "tab-size", "4", "10px", 0.25, NULL },
         { "display", "block", "none", 0.25, NULL },
+        { "clip", "rect(0px, 10px, 10px, 0px)", "rect(10px, 30px, 20px, 4px)", 0.25, "rect(2.5px, 15px, 12.5px, 1px)" },
+        { "clip", "rect(0px, 10px, auto, 0px)", "rect(10px, 30px, auto, 4px)", 0.25, "rect(2.5px, 15px, auto, 1px)" },
+        { "clip", "rect(0px, 1px, 1px, 0px)", "rect(0px, 2px, 2px, 0px)", 0.3333333, "rect(0px, 1.33333px, 1.33333px, 0px)" },
+        { "clip", "rect(0px, 10px, auto, 0px)", "rect(10px, 30px, 20px, 4px)", 0.25, NULL },
+        { "clip", "auto", "rect(10px, 30px, 20px, 4px)", 0.25, NULL },
     };
     size_t i;
 

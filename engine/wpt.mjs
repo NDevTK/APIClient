@@ -972,6 +972,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    /* css-ui-4's property grammars and computed values (`cursor`'s cursor-valid, -invalid and
                       -computed among them), the parsing oracle for the css-ui-4 properties as each is built. */
                    "css/css-ui/parsing",
+                   /* css-masking-1's property grammars and computed values (`clip`'s clip-valid, -invalid and
+                      -computed among them), the parsing oracle for the css-masking-1 properties as each is built. */
+                   "css/css-masking/parsing",
                    /* css-backgrounds-3's property grammars and computed values (box-shadow-valid, -invalid and
                       -computed among them), and css-text-decor-4 §4's text-shadow parsing and its reftests. */
                    "css/css-backgrounds/parsing", "css/css-text-decor/text-shadow",

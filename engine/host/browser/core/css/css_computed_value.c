@@ -25,6 +25,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_display.h"
+#include "core/css/css_clip.h"
 #include "core/css/css_cursor.h"
 #include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
@@ -3245,6 +3246,26 @@ bool css_computed_clip_path_is_none(lxb_dom_element_t *el)
     return none;
 }
 
+bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx out[4])
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    char *spec;
+    bool clipped;
+
+    if (!css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) &&
+        !css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED))
+        return false;
+    css_cv_modelled(el, "clip");
+    spec = css_cv_specified(el, "clip");
+    DCHECK(spec != NULL, "CSS Cascade §7.1 produced no specified `clip`; core/css/css_style_declaration.c carries "
+                         "its `Initial: auto` row");
+    font = css_cv_font_metrics(&slot, el, "clip");
+    clipped = css_clip_region(css_cv_realm(el), &font, spec, box, out);
+    free(spec);
+    return clipped;
+}
+
 bool css_computed_perspective(lxb_dom_element_t *el, CssPx *out)
 {
     char *spec;
@@ -3888,6 +3909,17 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        canonical one. Whether the value is `none`, which is what the stacking context reads, is exact. */
     case CSS_PROPERTY_CLIP_PATH:
         return spec;
+    /* css-masking-1 Appendix A: `Computed value: as specified`, which Chrome 155 reads with each length
+       absolute (`2em` as `32px` under a 16px font), over a value core/css/css_clip.h admitted. It is reported
+       whatever the element's `position`, as Chrome reports it. */
+    case CSS_PROPERTY_CLIP: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        char *out = css_clip_computed(css_cv_realm(el), &font, spec);
+
+        free(spec);
+        return out;
+    }
     /* css-ui-4 §5.1.1: `Computed value: as specified, except with any relative URLs converted to absolute`, over
        a value core/css/css_cursor.h admitted; Chrome 155 computes a prefixed keyword as its unprefixed one.
        Named residual: a relative url stays as specified, for the reason the list-style-image derivation above

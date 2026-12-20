@@ -137,6 +137,11 @@ bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name);
 /* Whether css-masking-1 §5.1 "Clipping Shape: the clip-path property"'s computed value of `el` is `none`. */
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el);
 
+/* css-masking-1 Appendix A's clipping region of `el` whose border box is `box` (client coordinates): false where
+   `clip` does not clip it, which is a computed `auto` and any box that is not absolutely positioned ("The clip
+   property applies only to absolutely positioned elements"). */
+bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx out[4]);
+
 /* Whether css-transforms-2 §7 "The transform-style Property"'s computed value of `el` is `preserve-3d`. */
 bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el);
 

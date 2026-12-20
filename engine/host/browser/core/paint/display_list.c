@@ -286,6 +286,7 @@ void display_list_seal(DisplayList *dl)
     DCHECK(dl != NULL, "a display list was sealed through no list");
     DCHECKF(dl->open_group == 0, "a display list was sealed with the group opened at mark %zu still open",
             dl->open_group - 1);
+    DCHECK(!dl->clipped, "a display list was sealed with a producer's clip still set");
     if (dl->n < dl->cap) {
         DisplayMark *v = dl->n ? lexbor_realloc(dl->v, dl->n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->n == 0, "a display list could not give back its spare capacity");
@@ -328,6 +329,7 @@ void display_list_init(DisplayList *dl)
     dl->grad = NULL;
     dl->grad_n = dl->grad_cap = 0;
     dl->open_group = 0;
+    dl->clipped = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -359,6 +361,7 @@ void display_list_free(DisplayList *dl)
     dl->v = NULL;
     dl->n = dl->cap = 0;
     dl->open_group = 0;
+    dl->clipped = 0;
 }
 
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n)
@@ -671,8 +674,23 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     if (unbounded) g->group_unbounded = 1;
 }
 
+void display_list_set_clip(DisplayList *dl, const DisplayPx clip[4])
+{
+    DCHECK(dl != NULL, "a clip was set on no display list");
+    dl->clipped = clip != NULL;
+    if (clip == NULL) return;
+    for (int k = 0; k < 4; k++) {
+        DCHECKF(isfinite(clip[k].px) && (k < 2 || clip[k].px >= 0.0),
+                "a display list's clip coordinate %d is %g: a clip is a finite rectangle of non-negative extent",
+                k, clip[k].px);
+        dl->clip[k] = clip[k];
+    }
+}
+
 void display_list_append(DisplayList *dl, const DisplayMark *mark)
 {
+    DisplayMark *laid;
+
     DCHECK(dl != NULL, "a mark was appended to no display list");
     DCHECK(mark != NULL, "a display list was appended to with no mark — an append is a COPY of the caller's "
                          "mark, so there is no arm here under which the absence of one is a statement");
@@ -720,6 +738,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
             "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
             (int)mark->kind, mark->opacity);
+    DCHECK(!mark->clipped, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
            "'border-right-style', 'border-bottom-style', 'border-left-style', and 'border-style'\"' ten. That "
@@ -811,7 +830,13 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a group mark arrived with bounds (%g, %g, %g, %g), parent %u or unbounded %d; the list computes "
             "them from the marks the group holds", mark->rect[0].px, mark->rect[1].px, mark->rect[2].px,
             mark->rect[3].px, mark->group_parent, mark->group_unbounded);
-    dl->v[dl->n++] = *mark;
+    laid = &dl->v[dl->n++];
+    *laid = *mark;
+    if (dl->clipped && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
+        mark->kind != DISPLAY_MARK_FILL_CANVAS) {
+        memcpy(laid->clip, dl->clip, sizeof laid->clip);
+        laid->clipped = 1;
+    }
     dl_track_groups(dl, dl->n - 1);
 }
 
@@ -839,6 +864,9 @@ CssEnvSet display_list_env(const DisplayList *dl)
            kind's extent exists to prevent. The fill kinds are a deliberate `break` and not an omission: they
            have no length but the rectangle, and `side` is a field their kind does not use, so reading it here
            would union memory no builder of theirs wrote. */
+        /* A clip moves with the box it is offset from. */
+        if (dl->v[i].clipped)
+            for (k = 0; k < 4; k++) env |= dl->v[i].clip[k].env;
         switch (dl->v[i].kind) {
         case DISPLAY_MARK_FILL_RECT:
         case DISPLAY_MARK_FILL_CANVAS:

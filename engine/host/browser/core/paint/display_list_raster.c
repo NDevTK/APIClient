@@ -1494,6 +1494,37 @@ static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurfac
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
 }
 
+/* A mark's CSS clip in device pixels, within `dst`, as x, y, width and height: each edge rounded to the nearest
+   device pixel, so a clip whose left and right offsets are equal shows no pixel (css-masking-1 Appendix A: "care
+   should be taken that no pixels remain visible when <left> and <right> have the same value"). */
+static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
+{
+    double x0 = fmax(floor(m->clip[0].px * s + 0.5), (double)dst->x);
+    double y0 = fmax(floor(m->clip[1].px * s + 0.5), (double)dst->y);
+    double x1 = fmin(floor((m->clip[0].px + m->clip[2].px) * s + 0.5), (double)dst->x + dst->width);
+    double y1 = fmin(floor((m->clip[1].px + m->clip[3].px) * s + 0.5), (double)dst->y + dst->height);
+
+    w[0] = (int)x0;
+    w[1] = (int)y0;
+    w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
+    w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
+}
+
+/* Copies the pixels of `from` that `to` covers onto `to`; `to` lies within `from`. */
+static void dlr_copy_rows(const RasterSurface *from, RasterSurface *to, bool into_from)
+{
+    DCHECKF(to->x >= from->x && to->y >= from->y && to->x + to->width <= from->x + from->width &&
+            to->y + to->height <= from->y + from->height,
+            "a %dx%d clip surface at (%d, %d) is not within the %dx%d surface at (%d, %d) it clips", to->width,
+            to->height, to->x, to->y, from->width, from->height, from->x, from->y);
+    for (int y = to->y; y < to->y + to->height; y++) {
+        uint8_t *a = raster_surface_at(from, to->x, y), *b = raster_surface_at(to, to->x, y);
+
+        if (into_from) memcpy(a, b, (size_t)to->width * 4);
+        else memcpy(b, a, (size_t)to->width * 4);
+    }
+}
+
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
@@ -1636,8 +1667,26 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
     for (i = 0; i < dl->n; i++) {
         const DisplayMark *m = &dl->v[i];
         double s = device_px_per_css_px;
-        RasterSurface *dst = depth > 0 ? &group[depth - 1] : base;
+        RasterSurface *dst = depth > 0 ? &group[depth - 1] : base, *under = dst, clip;
+        bool clipped = false;
 
+        /* A clipped mark draws onto a copy of the pixels inside its clip, which go back once it is drawn: the
+           fills compose with exactly the pixels they would meet unclipped, and nothing lands outside. */
+        if (m->clipped) {
+            int w[4];
+
+            dlr_clip_window(m, s, dst, w);
+            if (w[2] == 0 || w[3] == 0) {
+                count->marks++;
+                continue;
+            }
+            if (w[0] != dst->x || w[1] != dst->y || w[2] != dst->width || w[3] != dst->height) {
+                raster_surface_init_at(&clip, w[0], w[1], w[2], w[3]);
+                dlr_copy_rows(dst, &clip, false);
+                dst = &clip;
+                clipped = true;
+            }
+        }
         switch (m->kind) {
         case DISPLAY_MARK_GROUP_BEGIN:
             if (promoted != NULL && promoted[i]) {
@@ -1719,7 +1768,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
            PROCESSED, so a U+0020 is a mark here that contributes to neither `spans` nor `pixels`, and those
            two beside it are what say how much of the text was drawn. */
         case DISPLAY_MARK_GLYPH:
-            dlr_glyph(m, s, dst, depth == 0 ? NULL : depth == 1 ? base : &group[depth - 2], count);
+            dlr_glyph(m, s, dst, depth == 0 || clipped ? NULL : depth == 1 ? base : &group[depth - 2], count);
             count->marks++;
             break;
         /* THE ONE ARM THAT NEEDS THE LIST AND NOT JUST THE MARK, which is `DisplayImage`'s ownership answer
@@ -1745,6 +1794,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                its embedding, spliced into the embedder's. Absence shows as: the nested frame's area painting
                nothing. */
             if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
+                if (clipped)
+                    DFAILF("foreign surface mark %zu lies under a CSS clip, and a layer carries no clip: build "
+                           "a DisplayLayer clip rectangle the host compositor applies to the child's layers",
+                           i);
                 if (layers != NULL) {
                     DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
                     dlr_cut(layers, base);
@@ -1755,6 +1808,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             }
             count->marks++;
             break;
+        }
+        if (clipped) {
+            dlr_copy_rows(under, &clip, true);
+            raster_surface_free(&clip);
         }
         /* A KIND OUTSIDE THE VOCABULARY, WHICH THE DOOR ALREADY REFUSED. core/paint/display_list.c asserts
            `dl_kind_is_defined` on every append and display_list.h states that an append is "the ONLY way ink

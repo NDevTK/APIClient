@@ -468,6 +468,10 @@ typedef struct {
        composited, not when painted: a navigation of the child replaces its document without the embedder
        painting again. */
     uint32_t          surface;
+    /* The CSS clip over the mark's box (core/paint/clip_chain.h), x, y, width and height, when `clipped`: the
+       mark lays ink only inside it. Never on a group kind or the canvas kind. */
+    DisplayPx         clip[4];
+    uint8_t           clipped;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
@@ -495,6 +499,9 @@ typedef struct {
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
+    /* The clip display_list_append lays on each mark that lays ink of a box, when `clipped`. */
+    DisplayPx      clip[4];
+    uint8_t        clipped;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -513,6 +520,11 @@ void display_list_seal(DisplayList *dl);
    Blink's paint chunks carry the union of their items' visual rects, so a rasterizer bounds the group's
    offscreen image by what it holds (Skia's saveLayer bounds). */
 void display_list_append(DisplayList *dl, const DisplayMark *mark);
+
+/* Sets the clip (x, y, width and height in client coordinates; NULL for none) that every later append lays on a
+   mark of a kind that lays a box's ink, the way Blink's paint controller gives each chunk its clip node. A
+   producer's mark arrives unclipped. */
+void display_list_set_clip(DisplayList *dl, const DisplayPx clip[4]);
 
 /* TAKES A COPY of `w` by `h` non-premultiplied RGBA8 pixels into the list and answers the INDEX a
    `DISPLAY_MARK_IMAGE` names them by. The copy is this component's whole ownership statement and the

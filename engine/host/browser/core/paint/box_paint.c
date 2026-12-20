@@ -49,6 +49,7 @@
 #include "core/layout/used_value.h"   /* used_value_border_widths_px — CSS 2.1 §8.5's four USED widths, which
                                          the cascade does not hold for a table box under either border model */
 #include "core/paint/box_paint.h"
+#include "core/paint/clip_chain.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
@@ -2378,14 +2379,29 @@ bool box_paint_ready(BoxPaintWalk *w)
     ready = layout_job_drive_begin_resting(&d) &&
             ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
+            clip_chain_ask(w->el, &d) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();
     return ready;
 }
 
+/* The CSS clips over the offered element (core/paint/clip_chain.h), set as the list's clip for the offer's
+   marks. Every box an offer paints is under its element's chain: a nested offer is an atomic inline-level box in
+   its line boxes, an in-flow box whose chain passes through the offered element. */
+static void bp_clip_offer(BoxPaintWalk *w)
+{
+    CssPx r[4];
+    DisplayPx clip[4];
+
+    if (!clip_chain_region(w->el, r, BP_ASKER)) return;
+    for (int k = 0; k < 4; k++) clip[k] = display_px(r[k]);
+    display_list_set_clip(w->st.out, clip);
+}
+
 bool box_paint_step(BoxPaintWalk *w)
 {
+
     DCHECK(w != NULL && w->ok, "CSS 2.1 §E.2's painter was stepped after it stopped");
     /* Every element's cascade and computed values are held by the caller's record across the walk, so each is
        derived once per paint and an ancestor's inherited value is held when a descendant reads it. */
@@ -2399,7 +2415,9 @@ bool box_paint_step(BoxPaintWalk *w)
         return false;
     }
     w->held = false;
+    bp_clip_offer(w);
     w->ok = bp_visit(w->step, w->el, &w->st);
+    display_list_set_clip(w->st.out, NULL);
     return w->ok;
 }
 

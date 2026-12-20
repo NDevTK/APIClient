@@ -4204,6 +4204,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "filter", "none" }, { "backdrop-filter", "none" },
     /* css-masking-1 §5.1 "Clipping Shape: the clip-path property", `Initial: none`; lexbor's registry has none. */
     { "clip-path", "none" },
+    /* css-masking-1 "Appendix A: The deprecated clip property", `Initial: auto`; lexbor's registry has none. */
+    { "clip", "auto" },
     /* css-ui-4 §5.1.1 "Styling the Cursor: the cursor property", `Initial: auto`; lexbor's registry has none. */
     { "cursor", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the

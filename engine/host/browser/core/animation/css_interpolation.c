@@ -62,6 +62,7 @@ typedef enum {
     CI_VISIBILITY,   /* Chrome 155's visible-wins step (see the header) */
     CI_LINE_HEIGHT,  /* a number or a length, each with its own kind; `normal` is neither */
     CI_TAB_SIZE,     /* a number or a length, each with its own kind */
+    CI_CLIP,         /* css-masking-1 Appendix A's rect(), offset by offset; `auto` is no length */
     CI_UNBUILT       /* a type this file does not build yet */
 } CiType;
 
@@ -105,6 +106,7 @@ static CiType ci_type(const char *property, double *lo, double *hi)
             *hi = CI_NUMBERS[i].hi;
             return CI_NUMBERS[i].type;
         }
+    if (strcmp(property, "clip") == 0) return CI_CLIP;
     id = css_property_id_of(property);
     if (id == CSS_PROPERTY_INVALID) return CI_UNBUILT;
     if (css_property_range(id) == CSS_RANGE_NON_NEGATIVE) *lo = 0;
@@ -181,6 +183,47 @@ static int ci_number_or_px(const char *s, double *v)
     return 0;
 }
 
+/* A computed clip as css_clip_computed writes it: `rect(` and four offsets, each `auto` (NAN in `px`) or an
+   absolute length. False for `auto`. */
+static bool ci_clip(const char *s, double px[4])
+{
+    const char *p = s;
+    int i;
+
+    if (strncmp(p, "rect(", 5) != 0) return false;
+    p += 5;
+    for (i = 0; i < 4; i++) {
+        char *end = NULL;
+
+        if (i > 0) {
+            if (strncmp(p, ", ", 2) != 0) return false;
+            p += 2;
+        }
+        if (strncmp(p, "auto", 4) == 0) {
+            px[i] = NAN;
+            p += 4;
+            continue;
+        }
+        px[i] = strtod(p, &end);
+        if (end == p || strncmp(end, "px", 2) != 0) return false;
+        p = end + 2;
+    }
+    return strcmp(p, ")") == 0;
+}
+
+/* css-values-4 §3's "by computed value" over two rect()s: an offset interpolates where both are lengths, and an
+   `auto` meets only an `auto`, which a length cannot be combined with. */
+static bool ci_clip_merges(const char *a, const char *b)
+{
+    double x[4], y[4];
+    int i;
+
+    if (!ci_clip(a, x) || !ci_clip(b, y)) return false;
+    for (i = 0; i < 4; i++)
+        if (isnan(x[i]) != isnan(y[i])) return false;
+    return true;
+}
+
 static bool ci_color(const char *s, const CssColor *current, CssColor *out, bool *srgb)
 {
     bool ok = css_color_parse_in(s, strlen(s), current, CSS_COLOR_SCHEME_LIGHT, out);
@@ -203,6 +246,7 @@ bool css_interpolation_merges(const char *property, const char *a, const char *b
     case CI_INTEGER: return ci_number(a, &x) && ci_number(b, &y);
     case CI_LENGTH: return ci_length(a, &la) && ci_length(b, &lb);
     case CI_COLOR: return true;
+    case CI_CLIP: return ci_clip_merges(a, b);
     case CI_VISIBILITY: return strcmp(a, "visible") == 0 || strcmp(b, "visible") == 0;
     case CI_LINE_HEIGHT:
     case CI_TAB_SIZE: return ci_number_or_px(a, &x) != 0 && ci_number_or_px(a, &x) == ci_number_or_px(b, &y);
@@ -273,6 +317,28 @@ char *css_interpolation_at(const char *property, const char *a, const char *b, d
                            m.space == CSS_COLOR_SPACE_SRGB);
         css_color_serialize_computed(&r, out);
         return ci_checked(strdup(out));
+    }
+    case CI_CLIP: {
+        double ra[4], rb[4];
+        char *out = ci_checked(strdup("rect("));
+        int i;
+
+        ci_clip(a, ra);
+        ci_clip(b, rb);
+        for (i = 0; i < 4; i++) {
+            char *part = isnan(ra[i]) ? strdup("auto") : css_length_serialize_px(ci_mix(ra[i], rb[i], p));
+            size_t n = strlen(out);
+            char *grown;
+
+            ci_checked(part);
+            grown = realloc(out, n + strlen(part) + 4);
+
+            CHECK(grown != NULL, "css interpolation: OOM serializing an interpolated clip");
+            out = grown;
+            sprintf(out + n, "%s%s%s", i > 0 ? ", " : "", part, i == 3 ? ")" : "");
+            free(part);
+        }
+        return out;
     }
     case CI_VISIBILITY:
         if (p <= 0) return ci_checked(strdup(a));
