@@ -711,8 +711,9 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     return true;
 }
 
-/* Each in-flow item's block size asked (a non-replaced element's automatic height, a replaced one's margin box,
-   a text sequence's run), so the walks below find it answered. False ("not yet") when one was deferred. */
+/* Each in-flow item's block size asked (a non-replaced element's automatic height, a replaced one's ratio
+   operands, a text sequence's run), so the walks below find it answered. False ("not yet") when one was
+   deferred. */
 static bool fis_item_heights_ask(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *c;
@@ -739,8 +740,11 @@ static bool fis_item_heights_ask(lxb_dom_element_t *el)
         } else if (kind == FLEX_ITEM_CHILD_ELEMENT && !replaced_element_of(lxb_dom_interface_element(c)).replaced) {
             if (!block_flow_auto_height_ask(lxb_dom_interface_element(c), &h)) return false;
         } else if (kind == FLEX_ITEM_CHILD_ELEMENT) {
-            /* A replaced item's block size is its used height, whose ratio arm reads its used width. */
-            if (!used_value_margin_edge_ask(lxb_dom_interface_element(c), true, &h)) return false;
+            /* A replaced item's block-size contribution is CSS 2.1 §10.6.2's height, whose ratio arm reads its
+               used width. Its used height is not asked: that is its main size, which reads this container's. */
+            ReplacedElement rep = replaced_element_of(lxb_dom_interface_element(c));
+
+            if (!used_value_replaced_auto_height_ask(lxb_dom_interface_element(c), &rep)) return false;
         }
         DCHECK(next != c, "a flex container's item height walk did not advance past a child");
         c = next;
