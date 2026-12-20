@@ -246,9 +246,19 @@ typedef struct { const char *name; int ok; const char *key; unsigned char sess; 
 /* SESS_WHOLE runs HTML_COLD as SESS_PARK does up to the park moment and then on to its end with no park, the
    uninterrupted run a park and resume of that document is compared against. SESS_REFIRE runs a document in a
    fresh instance whose only member is a recipe an earlier invocation's finding stated (`--refire-recipe`).
-   SESS_REPARK resumes a residue as SESS_RESUME does and parks its frontier at its first consultation
-   (`--cold-repark`), while every member it resumed still stands as a stub, for a third session to resume. */
-enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4, SESS_REPARK = 5 };
+   SESS_REPARK resumes a residue as a resume does and parks its frontier at its first consultation
+   (`--cold-repark`), while every member it resumed still stands as a stub, for a third session to resume.
+   A resume is one of two sessions by the build it reads its residue as: SESS_RESUME_SAME resumes a residue this
+   binary parked, so members restore without replay, and SESS_RESUME_OTHER (`--cold-resume-other-build`) reads it
+   as another binary's, so every member replays. SESS_RESUME_EITHER is a row's session only: it states that the
+   row asserts what both resumes owe, and is selected in each. */
+enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME_SAME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4, SESS_REPARK = 5,
+       SESS_RESUME_OTHER = 6, SESS_RESUME_EITHER = 7 };
+
+/* The sessions a row declared for `sess` is selected in, one bit per session a process runs. */
+static inline unsigned tf_sess_runs(unsigned sess) {
+    return sess == SESS_RESUME_EITHER ? (1u << SESS_RESUME_SAME) | (1u << SESS_RESUME_OTHER) : 1u << sess;
+}
 
 void fold_row(int *row, const char **why, int ok, const char *what);
 

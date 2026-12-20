@@ -10506,7 +10506,8 @@ TF_UNIT char *tf_park_load(const char *path) {
    run's selection, where it reads a VALUE.
    MATCHED ON NAME AND SESSION TOGETHER, because a name is unique only within a session: `nwiso-park` and
    `nwiso-resume` are one statement at two ends and carry one name apiece for that reason. A gate resolved
-   across that boundary would read its value off a row no run selected beside it.
+   across that boundary would read its value off a row no run selected beside it, so the gate row is selected in
+   every session the row is (tf_sess_runs).
    `n` IS THE CALLER'S WINDOW AND NOT THE TABLE'S LENGTH, which is what lets the declaration check assert
    ORDER and RESOLUTION in one condition: handed the rows BEFORE the one being checked, a -1 means either that
    no row carries the name or that the one which does stands later, and both are the same repair — move the
@@ -10517,7 +10518,8 @@ static int probe_gate_at(const Probe *t, int n, const char *gate, unsigned char 
 
     if (!gate) return -1;
     for (i = 0; i < n; i++)
-        if (t[i].sess == sess && !strcmp(t[i].name, gate)) return i;
+        if ((tf_sess_runs(t[i].sess) & tf_sess_runs(sess)) == tf_sess_runs(sess) && !strcmp(t[i].name, gate))
+            return i;
     return -1;
 }
 /* AND THE ROOM FOR THE NAMES OF THE ROWS THAT ARE 0, which is what the run's verdict SENTENCE is composed of.
@@ -10543,6 +10545,8 @@ static int probe_gate_at(const Probe *t, int n, const char *gate, unsigned char 
 int g_sess = SESS_EXPLORE;
 
 int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
+
+int tf_resuming(void) { return g_sess == SESS_RESUME_SAME || g_sess == SESS_RESUME_OTHER; }
 
 /* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
    session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
@@ -10577,7 +10581,7 @@ static int tf_cold_late_awaits(JSContext *ctx) {
     const char *b = engine_pending_awaits();
     int filled = 0;
 
-    DCHECK(g_sess == SESS_RESUME || g_sess == SESS_REPARK || !*b,
+    DCHECK(tf_resuming() || g_sess == SESS_REPARK || !*b,
            "a session that resumes nothing awaits a send from an earlier one");
 
     while (*b) {
@@ -10882,7 +10886,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
                 "and no run can satisfy it. A positive row owes a gate and a negative row owes a reach; "
                 "decide which this row is", probes[pi].name, probes[pi].gate);
       }
-        if (probes[pi].sess != g_sess) continue;
+        if (!(tf_sess_runs(probes[pi].sess) & (1u << g_sess))) continue;
         if (!strstr(g_doc, probes[pi].key)) continue;
         /* AND THE SELECTION FITS TOO — WHICH THE ASSERTION ABOVE HAS ALREADY MADE TRUE. It stays because it
            states the property at the write rather than at the declaration, and because it is the condition a
@@ -11147,11 +11151,11 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
            before this one is what makes this the first, and it is O(n) over a table this function already
            walks several times rather than a set nobody would be able to size. */
         for (j = 0; j < i; j++)
-            if (rows[j].gate && rows[j].sess == rows[i].sess && !strcmp(rows[j].gate, rows[i].gate)) break;
+            if (rows[j].gate && !strcmp(rows[j].gate, rows[i].gate)) break;
         if (j < i) continue;
         printf("@HGATED @%ld: %s=0 entails", work_at, rows[i].gate);
         for (j = i; j < n; j++)
-            if (rows[j].gate && rows[j].sess == rows[i].sess && !strcmp(rows[j].gate, rows[i].gate))
+            if (rows[j].gate && !strcmp(rows[j].gate, rows[i].gate))
                 printf(" %s", rows[j].name);
         printf("\n");
     }
@@ -20869,8 +20873,9 @@ int main(int argc, char **argv) {
     g_doc = doc;
     tf_host_select(doc_name, popover_doc ? "popover" : cold_doc ? "cold" : min_doc ? "min" : NULL);
     g_probe_ctx = ctx;
-    g_sess = doc_round_trip ? (resumed_doc ? SESS_RESUME : SESS_EXPLORE)
-           : cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
+    int resume_sess = resume_other_build ? SESS_RESUME_OTHER : SESS_RESUME_SAME;
+    g_sess = doc_round_trip ? (resumed_doc ? resume_sess : SESS_EXPLORE)
+           : cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? resume_sess
            : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
 #if REACH_RECORDED

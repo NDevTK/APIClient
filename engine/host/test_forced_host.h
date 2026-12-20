@@ -61,6 +61,8 @@ void tf_host_register(const TfHost *h);
 int tf_doc_is(const char *name);
 /* Whether this run's session is the exploring one (SESS_EXPLORE). */
 int tf_exploring(void);
+/* Whether this run's session is a resume, of either build (SESS_RESUME_SAME or SESS_RESUME_OTHER). */
+int tf_resuming(void);
 /* The result document flattened for a fixture's string reads, owned by the caller; NULL when the composition at
    rest was refused. */
 char *tf_result_text(JSContext *ctx);

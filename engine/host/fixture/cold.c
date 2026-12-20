@@ -43,7 +43,7 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
        the same build, every such record read against the fresh seal and written again byte for byte. */
     int cold_park_cross_slots = g_sess == SESS_PARK && g_cp.heads > 0;
     long tf_cross_read = g_cr.born + g_cr.heapsegs + g_cr.heads + g_cr.pin_segs + g_cr.pin_blobs + g_cr.registers;
-    int cold_resumed_cross_slots = g_sess == SESS_RESUME && g_cr.same_build && g_cr.heads > 0 &&
+    int cold_resumed_cross_slots = g_sess == SESS_RESUME_SAME && g_cr.same_build && g_cr.heads > 0 &&
                                    g_cr.cross_identical == tf_cross_read &&
                                    g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
     /* The path constraint in the cross-session form, at both ends in the same way: members' blobs written at the
@@ -70,12 +70,12 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
     int cold_park_cross_restorable = g_sess == SESS_PARK && tf_cross.restorable > 0;
     /* …and each 'h' and 'p' record's delta rebuilt from what its read built (cow.h's cow_seg_cross_read), walked
        again as the park walked it, handing the same values. */
-    int cold_resumed_cross_deltas = g_sess == SESS_RESUME && g_cr.same_build && g_cr.deltas_identical > 0 &&
+    int cold_resumed_cross_deltas = g_sess == SESS_RESUME_SAME && g_cr.same_build && g_cr.deltas_identical > 0 &&
                                     g_cr.deltas_differs == 0;
-    int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
+    int cold_resumed_cross_pins = g_sess == SESS_RESUME_SAME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
-    int cold_resumed_cross_reg = g_sess == SESS_RESUME && g_cr.same_build && g_cr.registers > 0 &&
+    int cold_resumed_cross_reg = g_sess == SESS_RESUME_SAME && g_cr.same_build && g_cr.registers > 0 &&
                                  g_cr.cross_identical == tf_cross_read &&
                                  g_cr.cross_differs == 0 && g_cr.cross_refused == 0 &&
                                  g_cr.standings_same == g_cr.registers;
@@ -186,16 +186,22 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
             "fixture_want_park — so a residue written without the latch is a second door into cold_park, and "
             "the ladder printed above it stops being able to say why a park did or did not happen",
             cold_park_records());
-    int cold_resumed_any   = g_sess == SESS_RESUME && (g_cr.flows + g_cr.cands) > 0;
-    int cold_resumed_segs  = g_sess == SESS_RESUME && g_cr.segs > 0;
-    int cold_resumed_cand  = g_sess == SESS_RESUME && g_cr.cands > 0;
+    int cold_resumed_any   = tf_resuming() && (g_cr.flows + g_cr.cands) > 0;
+    int cold_resumed_segs  = tf_resuming() && g_cr.segs > 0;
+    int cold_resumed_cand  = tf_resuming() && g_cr.cands > 0;
     /* The same binary over the same document seals the same baseline, so session TWO reads its residue's build
        as its own: the precondition of a restore without replay (solver/cold.h's ColdResumed build rows). */
-    int cold_resumed_same  = g_sess == SESS_RESUME && g_cr.same_build == 1;
+    int cold_resumed_same  = g_sess == SESS_RESUME_SAME && g_cr.same_build == 1;
     /* The same-build decision rests on the host's records: the residue resumed as the same build under its own
        writer record, is refused under a record naming another binary while it claims this one, and replays when
        it and the record both name another binary. */
-    int cold_resumed_writer = g_sess == SESS_RESUME && g_cr_writer_own.same_build == 1 &&
+    /* A resume reading its residue as another binary's restores nothing: every record the same build reads
+       against its seal is skipped, and every member replays its recipe. */
+    int cold_resumed_other = g_sess == SESS_RESUME_OTHER && g_cr.binary_differs == 1 && tf_cross_read > 0 &&
+                             g_cr.cross_skipped == tf_cross_read && g_cr.scripts_skipped == g_cr.scripts &&
+                             g_cr.replies_skipped == g_cr.replies && g_cr.rows_skipped > 0 &&
+                             g_cr.restores_owed == 0 && g_cr.restored == 0;
+    int cold_resumed_writer = g_sess == SESS_RESUME_SAME && g_cr_writer_own.same_build == 1 &&
                               g_cr_writer_forged.writer_disagrees == 1 && g_cr_writer_forged.same_build == 0 &&
                               g_cr_writer_forged.binary_differs == 0 && g_cr_writer_other.binary_differs == 1 &&
                               g_cr_writer_other.writer_disagrees == 0;
@@ -211,7 +217,7 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
        none out of a residue that carried one is cold_resume's 'w' arm — and those were the same absent number
        until these columns existed. */
     int cold_park_world    = g_sess == SESS_PARK && g_cp.worlds > 0;
-    int cold_resumed_world = g_sess == SESS_RESUME && g_cr.worlds > 0;
+    int cold_resumed_world = tf_resuming() && g_cr.worlds > 0;
     /* AND THE 'r' ARM AT BOTH ENDS — the LAST kind of this grammar that had a counter at each end and no
        producer anywhere, which is a different absence from the one the 'w' rows closed and reads identically.
        A commitment is a fact about a RECEIVER (solver/flow.h), and the only host that had ever taken a park
@@ -232,7 +238,7 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
        loaded machine falsifies. The `delivers p→r` pair the round-trip report prints says what crossed
        without claiming a number this fixture can guarantee. */
     int cold_park_commit    = g_sess == SESS_PARK && g_cp.commits > 0;
-    int cold_resumed_commit = g_sess == SESS_RESUME && g_cr.commits > 0;
+    int cold_resumed_commit = tf_resuming() && g_cr.commits > 0;
     /* AND THE ARM THAT CARRIES CODE THE PAGE NEVER RAN. `park-orphan` says the residue names a FUNCTION and not
        only paths; `resumed-orphan` says the rebuild turned that name back into a drive waiting for its body;
        `resumed-orphan-met` says a take in this session actually handed one over, which is the only one of the
@@ -246,8 +252,8 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
     int cold_park_orphan, cold_res_orphan, cold_res_orphan_met, cold_res_orphan_all;
     engine_orphan_claims(&orphan_met, &orphan_unmet);
     cold_park_orphan    = g_sess == SESS_PARK && g_cp.orphans > 0;
-    cold_res_orphan     = g_sess == SESS_RESUME && g_cr.orphans > 0;
-    cold_res_orphan_met = g_sess == SESS_RESUME && orphan_met > 0;
+    cold_res_orphan     = tf_resuming() && g_cr.orphans > 0;
+    cold_res_orphan_met = tf_resuming() && orphan_met > 0;
     /* AND IT IS CONJOINED WITH THE REBUILD THAT MAKES IT A STATEMENT, because `orphan_unmet == 0` ALONE is
        VACUOUSLY TRUE in exactly the session where every row beside it reads 0. The proof needs no run and is
        already asserted one file over: solver/result.c's `resumed.orphans > 0 || (claims_met == 0 &&
@@ -262,13 +268,13 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
        finished without a body — and makes it GATEABLE on the row that says drives came back, so its 0 is
        published as entailed rather than counted as a second finding. It changes no verdict: the state it
        turns from 1 to 0 is one in which `resumed-orphan` is already 0 and the run already fails there. */
-    cold_res_orphan_all = g_sess == SESS_RESUME && g_cr.orphans > 0 && orphan_unmet == 0;
+    cold_res_orphan_all = tf_resuming() && g_cr.orphans > 0 && orphan_unmet == 0;
     /* And every resumed drive built its call at the slot its record took the seed at, never ahead of the replay:
        a call built before the slots in front of the seed leaves the path there, and every record sharing the
        prefix up to it then resumes as one timeline, whose arms the park writes as twin records. */
     long resumes_built = 0, resumes_off = 0;
     engine_orphan_resumes(&resumes_built, &resumes_off);
-    int cold_res_orphan_at = g_sess == SESS_RESUME && resumes_built > 0 && resumes_off == 0;
+    int cold_res_orphan_at = tf_resuming() && resumes_built > 0 && resumes_off == 0;
     /* The path counters at both ends: every rebuilt member is handed its parked counters. A replaying member's
        agreement with them is counted (standMet, standLeft) and asserted only of a restored member (flow.c's
        flow_resume_meet), and every member whose gap set is empty is restored. Each flow's record scalars travel beside its counters
@@ -278,7 +284,7 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
     int cold_park_counters, cold_res_stand;
     flow_resume_stand(&stand_armed, &stand_met, &stand_left);
     cold_park_counters = g_sess == SESS_PARK && g_cp.counters > 0 && g_cp.scalars == g_cp.counters;
-    cold_res_stand     = g_sess == SESS_RESUME && g_cr.counters > 0 && stand_armed == g_cr.counters &&
+    cold_res_stand     = tf_resuming() && g_cr.counters > 0 && stand_armed == g_cr.counters &&
                          g_cr.scalars_identical == g_cr.counters && g_cr.assumed_differ == 0 &&
                          g_cr.program_rows > 0 && g_cr.rows_differ == 0 && g_cr.cuts_differ == 0 &&
                          g_cr.sources_differ == 0 && g_cr.gapsets == g_cr.counters && g_cr.gapsets_differ == 0 &&
@@ -290,9 +296,9 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
        parked anything after it. */
     long whole_emitting = 0, moment_emitting = 0;
     const char *whole_why = NULL;
-    int cold_res_whole = g_sess == SESS_RESUME && fixture_whole_same(&whole_emitting, &whole_why);
+    int cold_res_whole = g_sess == SESS_RESUME_SAME && fixture_whole_same(&whole_emitting, &whole_why);
     /* A restored member's request the zone took before the park is awaited from that send, never asked again. */
-    int cold_res_late = g_sess == SESS_RESUME && g_cr.restored_awaited > 0 && g_cr.restored_tracked == 0 &&
+    int cold_res_late = g_sess == SESS_RESUME_SAME && g_cr.restored_awaited > 0 && g_cr.restored_tracked == 0 &&
                         g_tf_late.kept_served > 0;
     int cold_whole_tagged = g_sess == SESS_WHOLE && g_moment_tagged > 0, cold_whole_emits;
     /* A re-park is taken over a frontier of stubs no pick reached, restoring and unwritten both, and it writes
@@ -772,35 +778,37 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-store", cold_park_cross_store, "wasmStoreNew()", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-restorable", cold_park_cross_restorable, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
-        { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
-        { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },
-        { "resumed-same-build", cold_resumed_same, "state.code", SESS_RESUME, .gate = "resumed" },
-        { "resumed-writer-record", cold_resumed_writer, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
-        { "resumed-cross-slots", cold_resumed_cross_slots, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
-        { "resumed-cross-deltas", cold_resumed_cross_deltas, "state.code", SESS_RESUME,
-          .gate = "resumed-cross-slots" },
-        { "resumed-cross-pins", cold_resumed_cross_pins, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
-        { "resumed-cross-register", cold_resumed_cross_reg, "state.code", SESS_RESUME,
+        { "resumed", cold_resumed_any, "state.code", SESS_RESUME_EITHER },
+        { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME_EITHER, .gate = "resumed" },
+        { "resumed-same-build", cold_resumed_same, "state.code", SESS_RESUME_SAME, .gate = "resumed" },
+        { "resumed-other-build", cold_resumed_other, "state.code", SESS_RESUME_OTHER, .gate = "resumed" },
+        { "resumed-writer-record", cold_resumed_writer, "state.code", SESS_RESUME_SAME, .gate = "resumed-same-build" },
+        { "resumed-cross-slots", cold_resumed_cross_slots, "state.code", SESS_RESUME_SAME,
           .gate = "resumed-same-build" },
-        { "resumed-cand", cold_resumed_cand, "state.code", SESS_RESUME, .gate = "resumed" },
-        { "resumed-fired", cold_fired, "state.note", SESS_RESUME,
+        { "resumed-cross-deltas", cold_resumed_cross_deltas, "state.code", SESS_RESUME_SAME,
+          .gate = "resumed-cross-slots" },
+        { "resumed-cross-pins", cold_resumed_cross_pins, "state.code", SESS_RESUME_SAME, .gate = "resumed-same-build" },
+        { "resumed-cross-register", cold_resumed_cross_reg, "state.code", SESS_RESUME_SAME,
+          .gate = "resumed-same-build" },
+        { "resumed-cand", cold_resumed_cand, "state.code", SESS_RESUME_EITHER, .gate = "resumed" },
+        { "resumed-fired", cold_fired, "state.note", SESS_RESUME_EITHER,
           "the residue's `state.note` candidate did not resume or its breakout did not execute after the resume: "
           "its @S record's `resumed` and `firedUnderNoAct` say which, and `search` where it stands",
           .gate = "resumed-cand" },
         /* THE 'o' ARM AT BOTH ENDS. Keyed on the uncalled function itself, because a key is a substring of the
            PROGRAM and this row is a statement about that function and nothing else. */
         { "park-orphan", cold_park_orphan, "coldOrphan", SESS_PARK, .gate = "park-wrote" },
-        { "resumed-orphan", cold_res_orphan, "coldOrphan", SESS_RESUME, .gate = "resumed" },
-        { "resumed-orphan-met", cold_res_orphan_met, "coldOrphan", SESS_RESUME,
+        { "resumed-orphan", cold_res_orphan, "coldOrphan", SESS_RESUME_EITHER, .gate = "resumed" },
+        { "resumed-orphan-met", cold_res_orphan_met, "coldOrphan", SESS_RESUME_EITHER,
           .gate = "resumed-orphan" },
-        { "resumed-orphan-all", cold_res_orphan_all, "coldOrphan", SESS_RESUME,
+        { "resumed-orphan-all", cold_res_orphan_all, "coldOrphan", SESS_RESUME_EITHER,
           .gate = "resumed-orphan" },
-        { "resumed-orphan-at-record", cold_res_orphan_at, "coldOrphan", SESS_RESUME,
+        { "resumed-orphan-at-record", cold_res_orphan_at, "coldOrphan", SESS_RESUME_EITHER,
           .gate = "resumed-orphan-met" },
         { "park-counters", cold_park_counters, "state.code", SESS_PARK, .gate = "park-wrote" },
-        { "resumed-stand-series", cold_res_stand, "state.code", SESS_RESUME, .gate = "resumed" },
-        { "resumed-whole-same", cold_res_whole, "/api/cold/after", SESS_RESUME, whole_why, .gate = "resumed" },
-        { "resumed-inflight-awaited", cold_res_late, "/api/cold/inflight", SESS_RESUME,
+        { "resumed-stand-series", cold_res_stand, "state.code", SESS_RESUME_EITHER, .gate = "resumed" },
+        { "resumed-whole-same", cold_res_whole, "/api/cold/after", SESS_RESUME_SAME, whole_why, .gate = "resumed" },
+        { "resumed-inflight-awaited", cold_res_late, "/api/cold/inflight", SESS_RESUME_SAME,
           "no restored member's register record was in flight at the park and answered from the send the zone kept, "
           "or one was tracked again, so the zone is asked for it in this session too", .gate = "resumed" },
         { "repark-stubs", cold_repark_stubs, "state.code", SESS_REPARK,
@@ -821,13 +829,13 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
            segment is carried by the TIMELINES of this document, so the line that makes this document have more
            than one is the statement these rows are about. */
         { "park-world", cold_park_world, "cfg.admin", SESS_PARK, .gate = "park-wrote" },
-        { "resumed-world", cold_resumed_world, "cfg.admin", SESS_RESUME, .gate = "resumed" },
+        { "resumed-world", cold_resumed_world, "cfg.admin", SESS_RESUME_EITHER, .gate = "resumed" },
         /* THE 'r' ARM AT BOTH ENDS, KEYED ON THE FORK for the 'w' pair's reason exactly: a commitment is
            carried by the TIMELINES of this document — engine_route attaches a peer's record to every one of
            them — so the line that makes this document have more than one is the statement these rows are
            about. */
         { "park-commit", cold_park_commit, "cfg.admin", SESS_PARK, .gate = "park-wrote" },
-        { "resumed-commit", cold_resumed_commit, "cfg.admin", SESS_RESUME, .gate = "resumed" },
+        { "resumed-commit", cold_resumed_commit, "cfg.admin", SESS_RESUME_EITHER, .gate = "resumed" },
         /* THE LADDER, LOWEST RUNG FIRST — read them in this order and the lowest 0 is the answer. */
         { "park-remoteop-arrived", cold_park_remoteop_arrived, "cfg.admin", SESS_PARK, remoteop_arrived_why },
         { "park-remoteop-attached", cold_park_remoteop_attached, "cfg.admin", SESS_PARK,
@@ -846,9 +854,9 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
            differs is which run answered it. Keyed on `nwisoel`, the element the statement is about, which
            HTML_COLD alone names. */
         { "nwiso-park", nwiso_iso, "nwisoel", SESS_PARK, nwiso_why },
-        { "nwiso-resume", nwiso_iso, "nwisoel", SESS_RESUME, nwiso_why },
+        { "nwiso-resume", nwiso_iso, "nwisoel", SESS_RESUME_EITHER, nwiso_why },
         { "wmem-park", wmem_iso, "wasmMemoryStore", SESS_PARK, wmem_why },
-        { "wmem-resume", wmem_res_ok, "wasmMemoryStore", SESS_RESUME, wmem_res_why },
+        { "wmem-resume", wmem_res_ok, "wasmMemoryStore", SESS_RESUME_EITHER, wmem_res_why },
         { WSTORE[0].name, wstore_ok[0], "wasmStoreOp", SESS_PARK, wstore_why[0] },
         { WSTORE[1].name, wstore_ok[1], "wasmStoreOp", SESS_PARK, wstore_why[1] },
         { WSTORE[2].name, wstore_ok[2], "wasmStoreOp", SESS_PARK, wstore_why[2] },
@@ -856,7 +864,7 @@ static void probes_park_resume(const char *js, Probe *tab, int *n) {
         { WSTORE[4].name, wstore_ok[4], "wasmStoreOp", SESS_PARK, wstore_why[4] },
         { WSTORE[5].name, wstore_ok[5], "wasmStoreOp", SESS_PARK, wstore_why[5] },
         { "winst-park", winst_ok, "wasmInstantiator", SESS_PARK, winst_why },
-        { "winst-resume", winst_res_ok, "/api/winst/r", SESS_RESUME, winst_res_why },
+        { "winst-resume", winst_res_ok, "/api/winst/r", SESS_RESUME_EITHER, winst_res_why },
         { "werr-park", werr_ok, "werr(", SESS_PARK, werr_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
@@ -876,7 +884,7 @@ static int tf_cold_late_hold(const char *abs, const char *line) {
     if (strncmp(abs, TF_COLD_LATE_URL, strlen(TF_COLD_LATE_URL))) return 0;
     DCHECK(g_sess != SESS_EXPLORE, "an exploring document asked for HTML_COLD's in-flight request");
     g_tf_late.shown++;
-    if (g_sess == SESS_RESUME || g_sess == SESS_REPARK) {
+    if (tf_resuming() || g_sess == SESS_REPARK) {
         g_tf_late.resent++;
         return 0;
     }
