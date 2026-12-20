@@ -4,7 +4,7 @@
 #include "solver/pending.h"
 #include "fixture/buvictim.h"
 
-/* Whether the person's close was relayed to the exploring session of the `buvictim` document. */
+/* Whether the person's quit and close were relayed to the exploring session of the `buvictim` document. */
 static int g_buv_relayed;
 
 /* Its exploring session re-executes a person's presented world. */
@@ -12,13 +12,15 @@ static void buvictim_begin(void) {
     if (tf_exploring()) engine_replays_person();
 }
 
-/* The person's close, relayed once, and the person's world's end. */
+/* The person's quit and close, relayed once, and the person's world's end. */
 static void buvictim_consult(JSContext *ctx) {
     (void)ctx;
     if (!tf_exploring() || g_buv_relayed) return;
     {
-        const char *why = engine_person_act_relayed(TF_BUVICTIM_ACT);
+        const char *why = engine_person_act_relayed(TF_BUVICTIM_QUIT);
 
+        DCHECKF(why == NULL, "the fixture's relayed quit was refused: %s", why ? why : "");
+        why = engine_person_act_relayed(TF_BUVICTIM_ACT);
         DCHECKF(why == NULL, "the fixture's relayed close was refused: %s", why ? why : "");
     }
     engine_person_world_ended();

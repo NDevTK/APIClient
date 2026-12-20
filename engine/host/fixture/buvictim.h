@@ -1,6 +1,6 @@
 /* The unload prompt in a solving world: a document whose `beforeunload` listener cancels and whose `pagehide` beacons.
-   The person's close is relayed to the exploring session (solver/act_replay.h), so HTML §7.3.1.6's definitely close
-   runs §7.4.2.4's check. Sticky activation is unknown, so the world where the victim has interacted reaches the
+   The person's quit and close are relayed to the exploring session (solver/act_replay.h): the quit runs §7.4.2.4's
+   check and the close §7.3.1.6's definitely close step 3. Sticky activation is unknown, so the world where the victim has interacted reaches the
    prompt, which the tool answers for the victim on two arms: Leave unloads the document, Cancel keeps it. One of
    test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
    before including it. */
@@ -24,8 +24,10 @@ static const char HTML_BUVICTIM[] =
     TF_CANVAS_INK
     "</body></html>";
 
-/* The person's close as the person's world states it (`person.act`'s fields): after the document completed, so
-   HTML §7.5.9's page showing is true and its unload fires pagehide; due on no reply. */
-#define TF_BUVICTIM_ACT "leave\t\twindow\t{\"closed\":true}\tnone\tcomplete"
+/* The person's request to close the browser and the close that follows its check, as the person's world states them
+   (`person.act`'s fields): after the document completed, so HTML §7.5.9's page showing is true and its unload fires
+   pagehide; due on no reply. */
+#define TF_BUVICTIM_QUIT "quit\t\twindow\t{}\tnone\tcomplete"
+#define TF_BUVICTIM_ACT  "leave\t\twindow\t{\"closed\":true}\tnone\tcomplete"
 
 #endif
