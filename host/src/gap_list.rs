@@ -153,6 +153,7 @@ impl GapList {
             tab: Tab::Gaps,
             refused: 0,
             gaps: self.count(),
+            parked: 0,
             classes: [(true, 0); 4],
             facts: [false; 5],
             sort: panel_document::Sort::Learned,

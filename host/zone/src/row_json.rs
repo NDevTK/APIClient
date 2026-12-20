@@ -39,6 +39,17 @@ pub fn bool_of(o: &Map<String, Value>, key: &str) -> Read<bool> {
     flag(member(o, key)?, key)
 }
 
+/// An optional text member: absent is None, which the engine's absence states.
+pub fn text_if(o: &Map<String, Value>, key: &str) -> Read<Option<String>> {
+    o.get(key).map(|v| text(v, key)).transpose()
+}
+
+pub fn count(o: &Map<String, Value>, key: &str) -> Read<u64> {
+    member(o, key)?
+        .as_u64()
+        .ok_or_else(|| format!("`{key}` is not a count"))
+}
+
 pub fn texts(v: &Value, what: &str) -> Read<Vec<String>> {
     array(v, what)?.iter().map(|x| text(x, what)).collect()
 }

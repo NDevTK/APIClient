@@ -7,8 +7,8 @@
 //! asserted.
 
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingRow, InputClass,
-    Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
+    AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingDelivery, FindingRow,
+    InputClass, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
 };
 
 use crate::poc_steps::{self, Actor};
@@ -104,7 +104,7 @@ impl Lines {
         }
     }
 
-    fn opt(&mut self, label: &str, value: &Option<String>) {
+    pub fn opt(&mut self, label: &str, value: &Option<String>) {
         if let Some(v) = value {
             self.field(label, v);
         }
@@ -445,7 +445,15 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     if let Some(n) = f.delivery_probed {
         l.field("delivery probe", &format!("reached the sink in {n} runs"));
     }
-    let d = &f.delivery;
+    delivery(l, &f.delivery);
+    l.opt("pinned sources", &f.pinned_sources);
+    l.heading("Steps");
+    steps(l, f.acts.as_deref(), Some(&f.attack));
+    recipe(l, &f.recipe_digest, &f.recipe);
+}
+
+/// The source's declared delivery a finding or a parked search states, under its heading.
+pub fn delivery(l: &mut Lines, d: &FindingDelivery) {
     l.heading("Delivery");
     l.opt("kind", &d.kind);
     l.opt("prefix", &d.prefix);
@@ -460,20 +468,16 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.opt("principal", &d.principal_demand);
     l.opt("principal pins", &d.principal_pins);
     l.opt("origin candidates", &d.origin_candidates);
-    l.opt("pinned sources", &f.pinned_sources);
-    l.heading("Steps");
-    steps(l, f.acts.as_deref(), Some(&f.attack));
-    recipe(l, &f.recipe_digest, &f.recipe);
 }
 
-/// `row`'s detail lines; a row that is no record (a gap, a passive exchange) has none.
+/// `row`'s detail lines; a row that is no record (a gap, a parked search, a passive exchange) has none.
 pub fn lines(row: &Row) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f),
-        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Parked(_) | Row::Passive(_) | Row::Refused(_) => {}
     }
     l.0
 }

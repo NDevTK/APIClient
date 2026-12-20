@@ -8,7 +8,7 @@
 //! element the person can act on carries `data-intent`.
 
 use apiclient_view::identity::Identity;
-use apiclient_view::surface::{Construct, RecordClass};
+use apiclient_view::surface::{Construct, RecordClass, Search};
 
 use crate::chrome::Shown;
 use crate::record_detail::DetailLine;
@@ -134,7 +134,8 @@ pub const SORTS: [(Sort, &str, &str); 6] = [
 ];
 
 /// What a row slot shows: a record of the store, the refused requests at one origin that one signal value
-/// refused, a DFAIL construct runs crossed, or a facet's value the list can be filtered by.
+/// refused, a DFAIL construct runs crossed, a sink search at an origin that has fired no breakout, or a facet's
+/// value the list can be filtered by.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowRef {
     Record(String, Identity),
@@ -144,6 +145,7 @@ pub enum RowRef {
         value: String,
     },
     Gap(Construct),
+    Parked(String, Search),
     Facet(Facet, String),
 }
 
@@ -156,6 +158,8 @@ pub enum Tab {
     Egress,
     /// The DFAIL constructs runs crossed, which the surface computed past.
     Gaps,
+    /// The sinks an attacker source reached whose searches have fired no breakout.
+    Parked,
 }
 
 /// One row as a slot shows it, and what it is.
@@ -201,6 +205,8 @@ pub struct PanelState {
     pub refused: usize,
     /// How many DFAIL constructs runs crossed, which the Gaps tab counts on every tab.
     pub gaps: usize,
+    /// How many sink searches stand parked, which the Unsolved tab counts on every tab.
+    pub parked: usize,
     /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
     pub classes: [(bool, usize); 4],
     /// Per fact in FACTS' order: whether the filter requires it.
@@ -256,6 +262,7 @@ border-bottom: 1px solid #dadce0; }\
 #tabs { flex-grow: 1; display: flex; }\
 .tag.refused { color: #b06000; }\
 .tag.gap { color: #d93025; }\
+.tag.parked { color: #b06000; }\
 .chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
@@ -303,8 +310,8 @@ background: #f1f3f4; }\
 .pager.off { color: #bdc1c6; }";
 
 /// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list
-/// is as tall as the slots, and the Egress and Gaps lists and a detail, which take the chips' place too, as tall
-/// as both, so the foot stands at the panel's bottom whatever is shown.
+/// is as tall as the slots, and the Egress, Gaps and Unsolved lists and a detail, which take the chips' place
+/// too, as tall as both, so the foot stands at the panel's bottom whatever is shown.
 pub fn document(slots: usize) -> String {
     let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
         let mut s = format!("<div id=\"{id}\" class=\"chips\">");
@@ -367,7 +374,8 @@ pub fn document(slots: usize) -> String {
          <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
          class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
          data-intent=\"tab-egress\">Egress</div><div id=\"tab-gaps\" class=\"tab\" \
-         data-intent=\"tab-gaps\">Gaps</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
+         data-intent=\"tab-gaps\">Gaps</div><div id=\"tab-parked\" class=\"tab\" \
+         data-intent=\"tab-parked\">Unsolved</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
          </div>{classes}{facts}{filters}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
          <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
          <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
@@ -443,6 +451,16 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         "#text",
         format!("Gaps {}", state.gaps),
     ));
+    r.push((
+        "tab-parked".to_owned(),
+        "class",
+        on(state.tab == Tab::Parked, "tab"),
+    ));
+    r.push((
+        "tab-parked".to_owned(),
+        "#text",
+        format!("Unsolved {}", state.parked),
+    ));
     let list = state.detail.is_none();
     assert!(
         !state.picker || (list && surface),
@@ -484,8 +502,8 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         "class",
         if state.picker { "" } else { "off" }.to_owned(),
     ));
-    // The Egress and Gaps lists take the chips' place too, so the foot stays at the bottom; the picker takes it
-    // less its head.
+    // The Egress, Gaps and Unsolved lists take the chips' place too, so the foot stays at the bottom; the picker
+    // takes it less its head.
     let list_class = match (list, surface, state.picker) {
         (false, _, _) => "off",
         (true, true, true) => "picked",
@@ -558,6 +576,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
             "No run has reported crossing an engine gap. A DFAIL site a release run crosses is listed here, \
              since what the run computed past it rests on unbuilt code."
         }
+        (Tab::Parked, 0, _) => {
+            "No sink search stands unsolved. A sink an attacker source reached is listed here until a \
+             breakout fires, since an unsolved search is not a verdict that the sink is safe."
+        }
         (Tab::Surface, 0, _) if state.picker => "No record states a value to filter by yet.",
         (Tab::Surface, 0, 0) => {
             "No records yet. Solving fills this list as the product learns them."
@@ -613,6 +635,7 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         (None, Tab::Surface) => (state.first, state.rows.len(), state.total, "records"),
         (None, Tab::Egress) => (state.first, state.rows.len(), state.total, "groups"),
         (None, Tab::Gaps) => (state.first, state.rows.len(), state.total, "constructs"),
+        (None, Tab::Parked) => (state.first, state.rows.len(), state.total, "searches"),
     };
     let range = if total == 0 {
         String::new()
@@ -638,6 +661,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "tab-surface" => PanelIntent::Tab(Tab::Surface),
         "tab-egress" => PanelIntent::Tab(Tab::Egress),
         "tab-gaps" => PanelIntent::Tab(Tab::Gaps),
+        "tab-parked" => PanelIntent::Tab(Tab::Parked),
         "list" => PanelIntent::List,
         "grant" => PanelIntent::Grant,
         "where" => PanelIntent::Where,
@@ -716,6 +740,7 @@ mod tests {
             tab: Tab::Surface,
             refused: 0,
             gaps: 0,
+            parked: 0,
             classes: [(true, 0), (true, rows.len()), (true, 0), (true, 0)],
             facts: [false; 5],
             sort: Sort::Learned,
@@ -740,7 +765,7 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 3 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + 2);
+        assert_eq!(words.len(), 4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + 2);
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
@@ -750,6 +775,7 @@ mod tests {
             Some(PanelIntent::Class(RecordClass::SinkFinding))
         );
         assert_eq!(intent(b"sort-input"), Some(PanelIntent::Sort(Sort::Input)));
+        assert_eq!(intent(b"tab-parked"), Some(PanelIntent::Tab(Tab::Parked)));
         for refused in [&b"row-02"[..], b"row-", b"row-+1", b"class-x", b"x"] {
             assert_eq!(intent(refused), None);
         }
@@ -771,13 +797,21 @@ mod tests {
         assert!(r.contains("page-down\tclass\tpager off\n"));
     }
 
-    /// An empty store says so, and a list the filters empty says that instead.
+    /// An empty store says so, and a list the filters empty says that instead; an empty Unsolved list says an
+    /// unsolved search is no verdict, and its count stands in the head on every tab.
     #[test]
     fn the_empty_list() {
         let mut s = state(vec![]);
         assert!(records(&s, 1).contains("empty\t#text\tNo records yet."));
         s.classes[0] = (false, 4);
         assert!(records(&s, 1).contains("empty\t#text\tNo record passes the filters.\n"));
+        s.parked = 2;
+        assert!(records(&s, 1).contains("tab-parked\t#text\tUnsolved 2\n"));
+        s.tab = Tab::Parked;
+        s.parked = 0;
+        let r = records(&s, 1);
+        assert!(r.contains("empty\t#text\tNo sink search stands unsolved."));
+        assert!(r.contains("tab-parked\tclass\ttab on\n") && r.contains("list\tclass\ttall\n"));
     }
 
     /// The value picker takes the chips' place less its head, a chosen value's row is marked, and the chosen

@@ -32,6 +32,7 @@ mod notice;
 mod operations;
 mod panel_document;
 mod park_store;
+mod parked_list;
 mod pay;
 mod permissions_policy;
 mod poc_steps;

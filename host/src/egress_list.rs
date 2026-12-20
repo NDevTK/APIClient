@@ -210,6 +210,7 @@ impl EgressList {
             tab: Tab::Egress,
             refused: self.count,
             gaps: 0,
+            parked: 0,
             classes: [(true, 0); 4],
             facts: [false; 5],
             sort: panel_document::Sort::Learned,

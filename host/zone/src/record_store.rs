@@ -21,12 +21,13 @@ use std::path::{Path, PathBuf};
 
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
-    ApiRow, Construct, Feed, GapRow, PassiveRow, RefusedRow, Row, RowKey,
+    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, PassiveRow, RefusedRow, Row, RowKey,
+    Search,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{api_row, entry_row, finding_row};
+use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
 type ReporterId = u32;
@@ -276,6 +277,8 @@ pub struct Reporter {
     counted: HashMap<(String, Identity), u64>,
     /// Its instance's latest crossing count of each gap construct, with the site line it stated.
     gaps: HashMap<Construct, (u32, u64)>,
+    /// Its instance's parked searches as it last stated them.
+    parked: HashMap<Search, ParkedSearch>,
 }
 
 impl Reporter {
@@ -312,6 +315,10 @@ pub struct RecordStore {
     feed: Feed,
     /// Each gap row's crossings summed over the reporters, by partition and construct.
     gap_totals: HashMap<(String, Construct), u64>,
+    /// Each parked search every reporter states, by partition and search, and the searches a finding of the
+    /// partition solved.
+    parked: HashMap<(String, Search), BTreeMap<ReporterId, ParkedSearch>>,
+    found: BTreeSet<(String, Search)>,
     /// solver_match's two sides by its key: the API rows it joins, and the passive rows.
     api_by_request: HashMap<(String, String), BTreeSet<(String, Identity)>>,
     passive_by_request: HashMap<(String, String), Vec<u64>>,
@@ -346,6 +353,8 @@ impl RecordStore {
             reporters: RESTORED,
             feed: Feed::default(),
             gap_totals: HashMap::new(),
+            parked: HashMap::new(),
+            found: BTreeSet::new(),
             api_by_request: HashMap::new(),
             passive_by_request: HashMap::new(),
         }
@@ -382,6 +391,7 @@ impl RecordStore {
             handed: 0,
             counted: HashMap::new(),
             gaps: HashMap::new(),
+            parked: HashMap::new(),
         }
     }
 
@@ -584,7 +594,14 @@ impl RecordStore {
             .and_then(Identity::parse)
             .ok_or("no `identity` novelty.h spells")?;
         let row = finding_row::read(&r.partition, identity, o)?;
+        let search = Search {
+            sink: row.sink.clone(),
+            source: row.source.clone(),
+        };
         self.feed.upsert(Row::Finding(Box::new(row)));
+        // The search it fired out of is solved in the partition, so no instance's parked statement stands for it.
+        self.found.insert((r.partition.clone(), search.clone()));
+        self.restate_parked(&r.partition, &search);
         Ok(())
     }
 
@@ -717,6 +734,112 @@ impl RecordStore {
             }));
         }
         refused
+    }
+
+    /// The sink searches `r`'s instance states parked (a result or surface document's `securitySinks`,
+    /// solve.h's two entry shapes; a fire-verified entry reaches the store by the take, with its identity),
+    /// folded into the parked rows of its partition. A statement replaces `r`'s last: a search it no longer
+    /// states left it, as solve_json_array omits a solved one. An entry of another shape is refused and leaves
+    /// `r`'s last statement of its search standing; a list that is not one, or an entry naming no search, is
+    /// refused and leaves every search standing. The rows describe this session's runs, so they are not kept in
+    /// the profile.
+    pub fn parked(&mut self, r: &mut Reporter, list: &Value) -> Vec<Refusal> {
+        let refuse = |v: &Value, reason: &str| Refusal {
+            line: v.to_string().chars().take(200).collect(),
+            reason: reason.to_owned(),
+        };
+        let Some(entries) = list.as_array() else {
+            return vec![refuse(list, "`securitySinks` is not an array")];
+        };
+        let mut refused = Vec::new();
+        let mut stated: HashMap<Search, Option<ParkedSearch>> = HashMap::new();
+        let mut unnamed = false;
+        for v in entries {
+            let Some(o) = v.as_object() else {
+                refused.push(refuse(v, "an entry that is not an object"));
+                unnamed = true;
+                continue;
+            };
+            if !o.contains_key("search") {
+                continue;
+            }
+            let search = match parked_row::search(o) {
+                Ok(s) => s,
+                Err(why) => {
+                    refused.push(refuse(v, &why));
+                    unnamed = true;
+                    continue;
+                }
+            };
+            let read = parked_row::read(o).and_then(|p| match r.parked.get(&search) {
+                Some(was) if p.tried < was.tried || p.reached < was.reached => {
+                    Err("a count below the one this instance stated".to_owned())
+                }
+                _ => Ok(p),
+            });
+            if stated.contains_key(&search) {
+                refused.push(refuse(v, "a search the list states twice"));
+                continue;
+            }
+            match read {
+                Ok(p) => {
+                    stated.insert(search, Some(p));
+                }
+                Err(why) => {
+                    refused.push(refuse(v, &why));
+                    stated.insert(search, None);
+                }
+            }
+        }
+        let left: Vec<Search> = if unnamed {
+            Vec::new()
+        } else {
+            r.parked
+                .keys()
+                .filter(|s| !stated.contains_key(*s))
+                .cloned()
+                .collect()
+        };
+        for search in left {
+            r.parked.remove(&search);
+            let key = (r.partition.clone(), search.clone());
+            if let Some(by) = self.parked.get_mut(&key) {
+                by.remove(&r.id);
+                if by.is_empty() {
+                    self.parked.remove(&key);
+                }
+            }
+            self.restate_parked(&r.partition, &search);
+        }
+        for (search, p) in stated {
+            let Some(p) = p else { continue };
+            r.parked.insert(search.clone(), p.clone());
+            self.parked
+                .entry((r.partition.clone(), search.clone()))
+                .or_default()
+                .insert(r.id, p);
+            self.restate_parked(&r.partition, &search);
+        }
+        refused
+    }
+
+    /// The parked row of `search` in `partition` as its reporters state it now: gone where none does or a
+    /// finding solved it.
+    fn restate_parked(&mut self, partition: &str, search: &Search) {
+        let key = (partition.to_owned(), search.clone());
+        match self.parked.get(&key) {
+            Some(by) if !self.found.contains(&key) => {
+                self.feed.upsert(Row::Parked(Box::new(ParkedRow {
+                    partition: partition.to_owned(),
+                    search: search.clone(),
+                    class: finding_row::class_of(&search.sink),
+                    searches: by.values().cloned().collect(),
+                })));
+            }
+            _ => self
+                .feed
+                .remove(&RowKey::Parked(partition.to_owned(), search.clone())),
+        }
     }
 
     /// What `r` has not yet been handed of its partition, as novelty.h's set texts (the spelling line, then one
@@ -1472,5 +1595,89 @@ mod tests {
             1
         );
         assert_eq!(s.gaps(&mut one, &serde_json::json!({})).len(), 1);
+    }
+
+    /// Two instances' statements of one parked search stand in one row; a search an instance stops stating
+    /// leaves the row with it, a refused entry leaves its last statement standing, and a finding of the same
+    /// sink and source in the partition retires the row while instances still state it parked.
+    #[test]
+    fn parked_searches_stand_until_solved() {
+        let dir = Scratch::new("parked");
+        let mut s = dir.open();
+        let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
+        let parked = |sink: &str, tried: u64, reached: u64| {
+            serde_json::json!({"sink": sink, "source": "location.hash", "search": "parked", "tried": tried,
+                               "resumed": 0, "reached": reached, "turns": 4, "payloads": ["<x>"],
+                               "sourceEncodes": "C0 control", "delivery": "url-fragment", "deliveryPrefix": "#"})
+        };
+        let fired =
+            serde_json::json!({"sink": "innerHTML", "source": "location.search", "poc": "<img>"});
+        let searches = |s: &RecordStore| -> Vec<(String, Vec<(u64, u64)>)> {
+            let mut rows: Vec<_> = s
+                .feed()
+                .rows()
+                .map(|r| match r {
+                    Row::Parked(p) => (
+                        p.search.sink.clone(),
+                        p.searches.iter().map(|x| (x.tried, x.reached)).collect(),
+                    ),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            rows.sort();
+            rows
+        };
+        let list = serde_json::json!([parked("innerHTML", 3, 0), fired, parked("eval", 1, 0)]);
+        assert!(s.parked(&mut one, &list).is_empty());
+        assert!(
+            s.parked(&mut two, &serde_json::json!([parked("innerHTML", 2, 1)]))
+                .is_empty()
+        );
+        assert_eq!(
+            searches(&s),
+            [
+                ("eval".to_owned(), vec![(1, 0)]),
+                ("innerHTML".to_owned(), vec![(3, 0), (2, 1)]),
+            ]
+        );
+        let Some(Row::Parked(p)) = s.feed().rows().find(|r| matches!(r, Row::Parked(_))) else {
+            panic!("a parked row stands");
+        };
+        assert_eq!(p.class, RecordClass::SinkFinding);
+        assert_eq!(p.searches[0].delivery.prefix.as_deref(), Some("#"));
+        let rev = s.feed().revision();
+        assert!(s.parked(&mut one, &list).is_empty());
+        assert_eq!(s.feed().revision(), rev, "a re-stated search is no change");
+        // A count below the last and a search stated twice are refused; the eval search left `one`.
+        let again = serde_json::json!([parked("innerHTML", 2, 0), parked("innerHTML", 4, 0)]);
+        assert_eq!(s.parked(&mut one, &again).len(), 2);
+        assert_eq!(
+            searches(&s),
+            [("innerHTML".to_owned(), vec![(3, 0), (2, 1)])]
+        );
+        // An entry naming no search leaves every search standing.
+        assert_eq!(
+            s.parked(&mut two, &serde_json::json!([{"search": "parked"}]))
+                .len(),
+            1
+        );
+        assert_eq!(s.parked(&mut two, &serde_json::json!({})).len(), 1);
+        assert_eq!(searches(&s).len(), 1);
+        let finding = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef",
+                                         "sink": "innerHTML", "source": "location.hash",
+                                         "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
+                                         "attack": {}, "recipeDigest": "ab", "recipe": "00"});
+        assert!(
+            s.records(&one, &format!("{FINDING_SPELLING}\n{finding}\n"))
+                .is_empty()
+        );
+        assert!(
+            s.parked(&mut two, &serde_json::json!([parked("innerHTML", 5, 1)]))
+                .is_empty()
+        );
+        assert!(
+            !s.feed().rows().any(|r| matches!(r, Row::Parked(_))),
+            "a solved search stands in no parked row"
+        );
     }
 }

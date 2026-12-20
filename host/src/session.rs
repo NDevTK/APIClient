@@ -77,6 +77,7 @@ use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
 use crate::panel_document::{PanelIntent, PanelState, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
+use crate::parked_list::ParkedList;
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::registry::{
@@ -627,6 +628,7 @@ struct PanelView {
     list: SurfaceList,
     egress: EgressList,
     gaps: GapList,
+    parked: ParkedList,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -705,9 +707,11 @@ impl PanelView {
                 Tab::Surface => self.list.view(slots, feed),
                 Tab::Egress => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
                 Tab::Gaps => self.gaps.view(slots),
+                Tab::Parked => self.parked.view(slots),
             };
             state.refused = self.egress.count();
             state.gaps = self.gaps.count();
+            state.parked = self.parked.count();
             // The panel thread ends only when the zone drops its end.
             let _ = self
                 .link
@@ -732,6 +736,7 @@ impl PanelView {
                 Tab::Surface => self.list.act(intent, seen, slots),
                 Tab::Egress => self.egress.act(intent, seen, slots),
                 Tab::Gaps => self.gaps.act(intent, seen, slots),
+                Tab::Parked => self.parked.act(intent, seen, slots),
             },
         }
     }
@@ -1429,6 +1434,7 @@ impl Session {
                 list: SurfaceList::default(),
                 egress: EgressList::default(),
                 gaps: GapList::default(),
+                parked: ParkedList::default(),
                 asks: 0,
                 asked: None,
             },
@@ -2090,7 +2096,8 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        if v.panel.list.fold(feed) || refused || gaps {
+        let parked = v.panel.parked.fold(feed);
+        if v.panel.list.fold(feed) || refused || gaps || parked {
             let (records, findings) = v.panel.list.counts();
             let counts = (records, findings, v.panel.gaps.count());
             if counts != (v.shown.records, v.shown.findings, v.shown.gaps) {
@@ -3276,15 +3283,19 @@ impl Session {
                 .map_err(EngineFailure)?;
         }
         // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs. Every instance's gaps are folded, and the solving
-        // root's surface is printed as what changed since its last partial (`@RESULTDELTA`); its whole
-        // document is printed once, at the end, and a peer's and the person's world's are other documents.
+        // cadence, which orders nothing the scheduler runs. Every instance's gaps and every solving instance's
+        // parked searches are folded, and the solving root's surface is printed as what changed since its last
+        // partial (`@RESULTDELTA`); its whole document is printed once, at the end, and a peer's and the person's
+        // world's are other documents.
         // Named residual. Not covered: the engine composes the whole surface document for each partial. Next
         // diff builds: qjs_surface_document answering only the records changed since its last answer. Absence
         // shows as: the zone's time per partial growing with the surface while its delta stays small.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
             let doc = result_members(&me.process.qjs_surface_document()?)?;
             fold_gaps(&mut self.store, me, &doc)?;
+            if !me.observed {
+                fold_parked(&mut self.store, me, &doc);
+            }
             if root && let Some(delta) = self.partials.delta(&doc) {
                 put_delta(&delta);
             }
@@ -4964,7 +4975,11 @@ fn take_result(store: &mut RecordStore, x: &mut Instance) -> Result<Taken, Engin
         );
     }
     let doc = x.process.qjs_result_document()?;
-    fold_gaps(store, x, &result_members(&doc)?)?;
+    let members = result_members(&doc)?;
+    fold_gaps(store, x, &members)?;
+    if !x.observed {
+        fold_parked(store, x, &members);
+    }
     let mut park = Vec::new();
     loop {
         let page = x.process.qjs_park_next()?;
@@ -5059,6 +5074,24 @@ fn fold_gaps(
         );
     }
     Ok(())
+}
+
+/// The sink searches solving instance `x`'s result document, whose members are `doc`, states parked, folded into
+/// the record store's parked rows, each refused entry as `[host] @SURFACEREFUSED <json>`. The list is read whole,
+/// since a search it no longer states has left the instance. The document carries them, not the take, because a
+/// search's counts move with every step of its candidates, which a per-step take would restate step by step.
+fn fold_parked(
+    store: &mut RecordStore,
+    x: &mut Instance,
+    doc: &serde_json::Map<String, serde_json::Value>,
+) {
+    let sinks = doc.get("securitySinks").unwrap_or(&serde_json::Value::Null);
+    for r in store.parked(&mut x.reporter, sinks) {
+        eprintln!(
+            "[host] @SURFACEREFUSED {}",
+            serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
+        );
+    }
 }
 
 /// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in

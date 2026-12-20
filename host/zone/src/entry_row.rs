@@ -7,11 +7,7 @@ use apiclient_view::surface::{
 };
 use serde_json::{Map, Value};
 
-use crate::row_json::{Read, array, member, object, str_of, text, texts};
-
-fn text_if(o: &Map<String, Value>, key: &str) -> Read<Option<String>> {
-    o.get(key).map(|v| text(v, key)).transpose()
-}
+use crate::row_json::{Read, array, member, object, str_of, text, text_if, texts};
 
 fn source(v: &Value) -> Read<EntrySource> {
     let o = object(v, "sources")?;

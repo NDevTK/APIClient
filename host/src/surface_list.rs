@@ -523,8 +523,12 @@ impl SurfaceList {
                     ((f.partition.clone(), f.identity), Some(finding(f)))
                 }
                 Change::Removed(RowKey::Record(p, i)) => ((p.clone(), *i), None),
-                Change::Upsert(Row::Gap(_) | Row::Passive(_) | Row::Refused(_))
-                | Change::Removed(RowKey::Gap(..) | RowKey::Passive(_) | RowKey::Refused(_)) => {
+                Change::Upsert(
+                    Row::Gap(_) | Row::Parked(_) | Row::Passive(_) | Row::Refused(_),
+                )
+                | Change::Removed(
+                    RowKey::Gap(..) | RowKey::Parked(..) | RowKey::Passive(_) | RowKey::Refused(_),
+                ) => {
                     continue;
                 }
             };
@@ -650,6 +654,7 @@ impl SurfaceList {
             tab: Tab::Surface,
             refused: 0,
             gaps: 0,
+            parked: 0,
             classes,
             facts: self.facts,
             sort: self.sort,

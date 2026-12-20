@@ -319,8 +319,8 @@ pub struct ApiRow {
     pub witnesses: Vec<Option<Witness>>,
 }
 
-/// How an attacker puts the bytes of a finding's source in front of the victim (solve.c's emit_delivery). A
-/// field the engine wrote nothing for is None.
+/// How an attacker puts the bytes of a finding's or a parked search's source in front of the victim (solve.c's
+/// emit_delivery). A field the engine wrote nothing for is None.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct FindingDelivery {
     /// The source's declared browser delivery (`delivery`), and the prefix and key a reproduction writes.
@@ -513,11 +513,48 @@ pub struct GapRow {
     pub reached: u64,
 }
 
+/// A sink search: the sink class's name and the injection source it searches from, the pair solve.c's `solved`
+/// matches a finding by.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct Search {
+    pub sink: String,
+    pub source: String,
+}
+
+/// One instance's parked search (solve.h's parked shape): how far it got and the source's declared delivery.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ParkedSearch {
+    /// The candidate runs it seeded (`tried`), and the breakouts whose own bytes arrived at the sink
+    /// (`reached`).
+    pub tried: u64,
+    pub reached: u64,
+    /// Why no breakout can be built from this source into the sink (`noBreakout`), where the engine says.
+    pub no_breakout: Option<String>,
+    /// The senders a path pinned by an unforgeable check waits on, as JSON text (`senderDemand`).
+    pub sender_demand: Option<String>,
+    pub delivery: FindingDelivery,
+}
+
+/// A sink an attacker source reached whose search has fired no breakout, in a partition: no record, since
+/// nothing was proven, and never a statement that the sink is safe. No row stands for a search a finding of
+/// its partition solved.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ParkedRow {
+    pub partition: String,
+    pub search: Search,
+    /// The class a fire would file: RequestFinding for the request class's search, else SinkFinding.
+    pub class: RecordClass,
+    /// Each instance's search of it, in the order the store numbered the instances.
+    pub searches: Vec<ParkedSearch>,
+}
+
 /// What a row is, which keys it in the feed.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum RowKey {
     /// A gap, by its partition and construct.
     Gap(String, Construct),
+    /// A parked search, by its partition and search.
+    Parked(String, Search),
     /// A record, by its partition and emission identity.
     Record(String, Identity),
     /// An exchange of the person's world, by the zone's order.
@@ -530,6 +567,7 @@ pub enum RowKey {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Row {
     Gap(GapRow),
+    Parked(Box<ParkedRow>),
     Api(Box<ApiRow>),
     Finding(Box<FindingRow>),
     Entry(Box<EntryRow>),
@@ -541,6 +579,7 @@ impl Row {
     pub fn key(&self) -> RowKey {
         match self {
             Row::Gap(g) => RowKey::Gap(g.partition.clone(), g.construct.clone()),
+            Row::Parked(p) => RowKey::Parked(p.partition.clone(), p.search.clone()),
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
             Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
             Row::Entry(e) => RowKey::Record(e.partition.clone(), e.identity),

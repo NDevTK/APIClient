@@ -16,6 +16,7 @@ pub mod entry_row;
 pub mod finding_row;
 pub mod followed_chromium;
 pub mod omnibox;
+pub mod parked_row;
 pub mod pending;
 pub mod record_store;
 pub mod request_referrer;
