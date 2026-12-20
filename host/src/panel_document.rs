@@ -11,7 +11,7 @@ use apiclient_view::identity::Identity;
 use apiclient_view::surface::{Construct, RecordClass, Search};
 
 use crate::chrome::Shown;
-use crate::record_detail::DetailLine;
+use crate::record_detail::{self, DetailLine};
 
 /// The panel's width in CSS pixels, docked at the right of the page's area.
 pub const WIDTH: u32 = 440;
@@ -289,7 +289,8 @@ background: #1a73e8; border-radius: 4px; }\
 .chips.off, #list.off, #detail.off, .dl.off { display: none; }\
 .dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
 .dl.heading { font-weight: bold; color: #1a73e8; }\
-.dk { width: 96px; flex-shrink: 0; overflow: hidden; color: #5f6368; font-size: 11px; }\
+.dk { flex-shrink: 0; overflow: hidden; color: #5f6368; font-family: monospace; font-size: 11px; }\
+.dl.heading .dk { width: auto; flex-grow: 1; margin-right: 0; font-family: sans-serif; }\
 .dv { flex-grow: 1; overflow: hidden; font-family: monospace; font-size: 11px; }\
 .row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
 .row.selected { background: #e8f0fe; }\
@@ -366,14 +367,17 @@ pub fn document(slots: usize) -> String {
     }
     rows.push_str("</div>");
     let list = slots as u32 * ROW;
-    let heights = format!(
+    // A label is wrapped in the label column record_detail.rs counts, so the column is as wide as it says.
+    let sizes = format!(
         "#list {{ height: {list}px; overflow: hidden; }}#list.tall, #detail {{ height: {}px; overflow: hidden; }}\
-         #list.picked {{ height: {}px; overflow: hidden; }}",
+         #list.picked {{ height: {}px; overflow: hidden; }}.dk {{ width: {}px; margin-right: {}px; }}",
         list + CHIPS,
-        list + CHIPS - DETAIL_HEAD
+        list + CHIPS - DETAIL_HEAD,
+        record_detail::LABEL_WIDTH,
+        record_detail::LABEL_GAP
     );
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{heights}</style></head>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{sizes}</style></head>\
          <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
          class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
          data-intent=\"tab-egress\">Egress</div><div id=\"tab-gaps\" class=\"tab\" \

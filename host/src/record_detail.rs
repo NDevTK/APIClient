@@ -12,15 +12,30 @@ use apiclient_view::surface::{
     Verification,
 };
 
+use crate::panel_document;
 use crate::poc_steps::{self, Actor};
 
-/// How many columns a detail line's value holds: the value column is 327 CSS pixels wide at the panel's width,
-/// and the engine's monospace face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels
-/// at the value's 11px, so 49 columns fit; 46 leave the line's end clear.
-pub const COLUMNS: usize = 46;
+/// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
+/// face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels at the detail's 11px. Both
+/// cells are drawn in it, so a column count is a width.
+const ADVANCE: u32 = 11 * 1233;
 
-/// One line of a detail: a heading, or a label and a value; a value wider than COLUMNS continues on lines with
-/// no label.
+/// How many columns a label holds, the label column's CSS width (the first whole pixel past them), and the gap
+/// of about one column between a label and its value.
+pub const LABEL_COLUMNS: usize = 14;
+pub const LABEL_WIDTH: u32 = (LABEL_COLUMNS as u32 * ADVANCE).div_ceil(2048);
+pub const LABEL_GAP: u32 = 7;
+
+/// How many columns a value holds: the value column is the panel's width less its 1px left border, a line's two
+/// 8px paddings, the label column and its gap, 323 CSS pixels, which fit 48 columns; 46 leave the line's end clear.
+pub const COLUMNS: usize = 46;
+const _: () = assert!(
+    (COLUMNS as u32 + 2) * ADVANCE
+        <= (panel_document::WIDTH - 1 - 2 * 8 - LABEL_WIDTH - LABEL_GAP) * 2048
+);
+
+/// One line of a detail: a heading, or a label and a value; a label wider than LABEL_COLUMNS or a value wider
+/// than COLUMNS continues on the lines below, beside the other cell's continuation or nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetailLine {
     pub heading: bool,
@@ -46,6 +61,41 @@ fn columns(c: char) -> usize {
         | 0x20000..=0x3FFFD => 2,
         _ => 1,
     }
+}
+
+/// `s` broken into lines of at most `width` columns, as a table cell wraps: after the line's last space when the
+/// rest of the line fits on the next, else at the column. A space past the column hangs, unseen, at the line's
+/// end, and a character wider than `width` stands alone. Every character is kept, so the lines join back into `s`.
+fn wrap(s: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut used = 0;
+    // Where the current line may break: the byte offset after its last space, and the columns before it.
+    let mut after_space: Option<(usize, usize)> = None;
+    for c in s.chars() {
+        let w = columns(c);
+        let line = lines.last_mut().expect("one line stands");
+        if c != ' ' && used + w > width && !line.is_empty() {
+            let tail = match after_space {
+                Some((at, before)) if at < line.len() && used - before + w <= width => {
+                    used -= before;
+                    line.split_off(at)
+                }
+                _ => {
+                    used = 0;
+                    String::new()
+                }
+            };
+            lines.push(tail);
+            after_space = None;
+        }
+        let line = lines.last_mut().expect("one line stands");
+        line.push(c);
+        used += w;
+        if c == ' ' {
+            after_space = Some((line.len(), used));
+        }
+    }
+    lines
 }
 
 /// `s` with every control character and the backslash escaped, so a value's exact bytes stay readable on one
@@ -78,29 +128,19 @@ impl Lines {
         });
     }
 
-    /// `label` and `value`, escaped and broken into lines of COLUMNS columns.
+    /// `label` and `value`, each escaped and wrapped in its own column, side by side: the field takes the lines
+    /// of the taller cell, and the other continues with empty lines.
     pub fn field(&mut self, label: &str, value: &str) {
-        let value = escaped(value);
-        let mut chunks: Vec<String> = vec![String::new()];
-        let mut used = 0;
-        for c in value.chars() {
-            let w = columns(c);
-            if used + w > COLUMNS {
-                chunks.push(String::new());
-                used = 0;
-            }
-            chunks.last_mut().expect("one chunk stands").push(c);
-            used += w;
-        }
-        for (k, chunk) in chunks.into_iter().enumerate() {
+        let mut labels = wrap(&escaped(label), LABEL_COLUMNS);
+        let mut values = wrap(&escaped(value), COLUMNS);
+        let n = labels.len().max(values.len());
+        labels.resize(n, String::new());
+        values.resize(n, String::new());
+        for (label, value) in labels.into_iter().zip(values) {
             self.0.push(DetailLine {
                 heading: false,
-                label: if k == 0 {
-                    label.to_owned()
-                } else {
-                    String::new()
-                },
-                value: chunk,
+                label,
+                value,
             });
         }
     }
@@ -738,6 +778,61 @@ mod tests {
                 .map(|x| (x.label.as_str(), x.value.chars().count()))
                 .collect();
         assert_eq!(v, [("k", COLUMNS), ("", 1), ("w", COLUMNS / 2), ("", 1)]);
+    }
+
+    /// A label wider than its column wraps in it beside the value, after a space where one stands, so a source's
+    /// name used as a label never runs into the value.
+    #[test]
+    fn labels_wrap_in_their_column() {
+        let mut l = Lines::default();
+        l.field("message.data:009e6c283bed1f44", "string");
+        l.field(
+            "origin candidates",
+            &format!("{} b", "a".repeat(COLUMNS - 1)),
+        );
+        let v: Vec<(&str, &str)> =
+            l.0.iter()
+                .map(|x| (x.label.as_str(), x.value.as_str()))
+                .collect();
+        let a = format!("{} ", "a".repeat(COLUMNS - 1));
+        assert_eq!(
+            v,
+            [
+                ("message.data:0", "string"),
+                ("09e6c283bed1f4", ""),
+                ("4", ""),
+                ("origin ", a.as_str()),
+                ("candidates", "b"),
+            ]
+        );
+    }
+
+    /// Every wrapped line fits its width but for a hanging space or a lone character wider than it, and the lines
+    /// join back into the text.
+    #[test]
+    fn wrap_keeps_every_character() {
+        let w = |s: &str| -> usize { s.chars().map(columns).sum() };
+        for s in [
+            "",
+            " ",
+            "a  b   c",
+            " bbb\u{6f22}",
+            "aaaa    b",
+            "undefined | null | boolean | string | number | bigint | object",
+            "\u{6f22}\u{6f22}a \u{6f22}\u{6f22}",
+        ] {
+            for width in 1..8 {
+                let lines = wrap(s, width);
+                assert_eq!(lines.concat(), s, "{s:?} at {width}");
+                for line in &lines {
+                    let text = line.trim_end_matches(' ');
+                    assert!(
+                        w(text) <= width || text.chars().count() == 1,
+                        "{line:?} of {s:?} at {width}"
+                    );
+                }
+            }
+        }
     }
 
     /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.
