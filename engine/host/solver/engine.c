@@ -7389,7 +7389,15 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_fr
                sib->born_work == sib->pc.path_work,
            "an arm re-reaching its ask from a step's top was assembled outside its running parent's step, holds a "
            "frame it would resume before its ask, or has moved since its assembly");
-    sib->pc.rereach_path = sib->pc.path_work;   /* the parent's path work at the branch, where its world is entered */
+    /* The path work its world was entered at (engine_sibling_assemble's `branch_at`): the forking decision's ask
+       when one made a slot, which the decision's own bookkeeping after the ask has since moved the parent past,
+       otherwise the parent's coordinate at the assembly. */
+    sib->pc.rereach_path = world_branch_at(sib->world) - sib->pc.reply_skip;
+    DCHECKF(sib->pc.rereach_path >= parent->pc.path_work + g_pass_open_ran &&
+                sib->pc.rereach_path <= sib->pc.path_work,
+            "an arm re-reaching its ask from its step's top was entered at path work %lld, outside its step's pass "
+            "(from %lld) or past its parent's coordinate at the branch (%lld)", (long long)sib->pc.rereach_path,
+            (long long)(parent->pc.path_work + g_pass_open_ran), (long long)sib->pc.path_work);
     sib->pc.path_work = parent->pc.path_work + g_pass_open_ran;
     sib->born_work = sib->pc.path_work;
     sib->pc.framed_work = parent->pc.framed_work + g_pass_open_framed;
