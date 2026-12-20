@@ -46,6 +46,7 @@
 #include "core/css/css_property_applies.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_aspect_ratio.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
@@ -3926,6 +3927,16 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        absence shows, once that act exists, as a person's selection ending inside a `user-select: none` element. */
     case CSS_PROPERTY_USER_SELECT:
         return spec;
+    /* css-sizing-4 §4.1: `Computed value: specified keyword or a pair of numbers`, over a value
+       core/css/css_aspect_ratio.h admitted. A math function's leaves need the element's font and realm. */
+    case CSS_PROPERTY_ASPECT_RATIO: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        char *out = css_aspect_ratio_computed(spec, css_cv_realm(el), &font);
+
+        free(spec);
+        return out;
+    }
     /* css-size-adjust-1 §3: `Computed value: specified keyword or percentage`, over a value
        core/css/css_text_size_adjust.h admitted. Its effect is conditioned "when displaying on a small device",
        and a desktop viewport is not one: Chrome 155 applies the multiplier to `font-size` only under

@@ -4199,6 +4199,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "user-select", "auto" },
     /* css-size-adjust-1 §3 "Size adjustment control", `Initial: auto`; lexbor's registry has none. */
     { "text-size-adjust", "auto" },
+    /* css-sizing-4 §4.1 "Preferred Aspect Ratios: the aspect-ratio property", `Initial: auto`; lexbor's registry
+       has none. */
+    { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the

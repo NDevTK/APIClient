@@ -2171,6 +2171,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/logicalsize.h"
 #include "fixture/textsizeadjust.h"
 #include "fixture/atomicreplaced.h"
+#include "fixture/aspectratio.h"
 #include "fixture/scrollbarwidth.h"
 #include "fixture/cssshadow.h"
 #include "fixture/csstransition.h"
@@ -2852,6 +2853,7 @@ TF_DOCS[] = {
     { "logicalsize", HTML_LOGICALSIZE },
     { "textsizeadjust", HTML_TEXTSIZEADJUST },
     { "atomicreplaced", HTML_ATOMICREPLACED },
+    { "aspectratio", HTML_ASPECTRATIO },
     { "scrollbarwidth", HTML_SCROLLBARWIDTH },
     { "cssshadow", HTML_CSSSHADOW },
     { "csstransition", HTML_CSSTRANSITION },

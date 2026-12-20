@@ -1425,9 +1425,29 @@ static bool is_declared_pair(lxb_dom_element_t *ch, const char *name, CssKeyword
     return true;
 }
 
+/* css-sizing-4 §4.2 and §4.4 on a contribution: a child with a preferred aspect ratio whose height is definite, or
+   whose `min-height` or `max-height` transfers, has an inline size taken through the ratio rather than the one
+   measured from its content, refused. */
+static void is_require_no_ratio_transfer(lxb_dom_element_t *ch)
+{
+    CssLength mn = css_computed_length(ch, "min-height");
+    char nbuf[160];
+
+    if (!used_value_has_preferred_aspect_ratio(ch)) return;
+    if (used_value_height_behaves_as_auto(ch) && css_computed_length(ch, "max-height").kind == CSS_LENGTH_KEYWORD &&
+        (mn.kind == CSS_LENGTH_KEYWORD || (mn.kind == CSS_LENGTH_ABSOLUTE && mn.px.px <= 0.0)))
+        return;
+    DFAILF("%s has a preferred aspect ratio and a definite height or a transferring `min-height`/`max-height`, so "
+           "css-sizing-4 §4.2 and §4.4 take its inline-size contribution through the ratio. BUILD that "
+           "contribution here from used_value.c's transfer, floored by §4.3's min-content size",
+           box_subject(ch, nbuf, sizeof nbuf));
+}
+
 static IntrinsicInlineSizes is_declared_inline_sizes(lxb_dom_element_t *ch, IntrinsicInlineSizes measured)
 {
     IntrinsicInlineSizes out = measured, d;
+
+    is_require_no_ratio_transfer(ch);
 
     if (is_declared_pair(ch, "width", CSS_KEYWORD_AUTO, measured, &d)) out = d;
     if (is_declared_pair(ch, "max-width", CSS_KEYWORD_NONE, measured, &d)) {

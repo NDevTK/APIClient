@@ -502,6 +502,14 @@ static bool bf_min_height_is_zero(lxb_dom_element_t *el)
     return bf_length_is_zero(el, "min-height") || css_computed_length_is(el, "min-height", CSS_KEYWORD_AUTO);
 }
 
+/* §8.3.1's "auto computed height", asked as css-sizing-3 §3.2.1's behaves-as-auto, except a block size
+   css-sizing-4 §4.2 makes ratio-dependent, which css-sizing-4 §4.2.1 "Margin-collapsing" says "is not considered to
+   have a computed block-size of auto". */
+static bool bf_height_is_auto(lxb_dom_element_t *el)
+{
+    return used_value_height_behaves_as_auto(el) && !used_value_height_is_ratio_dependent(el);
+}
+
 /* ---- the child list --------------------------------------------------------------------------------------- */
 
 /* §9.2's box generation, §9.3.1's and §9.5's flow membership and §9.2.1's level, for ONE child — see
@@ -1999,7 +2007,7 @@ static bool bf_through_ok(lxb_dom_element_t *el)
     bool closed = bf_no_collapse_through_edges(el);
 
     return !closed && bf_edge_is_open(el, true) && bf_edge_is_open(el, false) && bf_min_height_is_zero(el) &&
-           (used_value_height_behaves_as_auto(el) || bf_length_is_zero(el, "height"));
+           (bf_height_is_auto(el) || bf_length_is_zero(el, "height"));
 }
 
 /* Child `ce`'s top margin run (CSS 2.1 §8.3.1) before its walk: `ce` is a block container that establishes no
@@ -2437,8 +2445,11 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     bool open_bottom = !closed && bf_edge_is_open(el, false);
     bool min0 = bf_min_height_is_zero(el);
     bool esc_top = open_top;
-    bool auto_h = used_value_height_behaves_as_auto(el);
+    bool auto_h = bf_height_is_auto(el);
     bool esc_bottom = open_bottom && min0 && auto_h;
+    /* §10.6.7's float bottoms extend the content height, which a ratio-dependent height still reads as
+       css-sizing-4 §4.3's automatic minimum. */
+    bool content_h = used_value_height_behaves_as_auto(el);
     bool through_ok = bf_through_ok(el);
     BfWalk w;
     bool resumed;
@@ -2564,7 +2575,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
             h = line_box_content_height(el, whole, line_box_available_width_derived(),
                                         &any_line_box, &first_baseline, &last_baseline);
         }
-        if (auto_h && bf_is_context_root(el) && !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
+        if (content_h && bf_is_context_root(el) && !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
             return bf_walk_stage(body, el, &w, &out);
         /* WHICH of the two the caller asked for — this box establishes the ONE inline formatting context here,
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
@@ -2901,7 +2912,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
        stops is staged at the loop's end and resumed there. A wrapper's members are the table box and captions,
        each a formatting context root, so no float is on its stack. */
     if (held && !has_frame) flow_placement_bfc_frame_record(el, bf_frame_top(el, &entry, w.run));
-    if (!wrapper && auto_h && bf_is_context_root(el) &&
+    if (!wrapper && content_h && bf_is_context_root(el) &&
         !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
         return bf_walk_stage(body, el, &w, &out);
 
@@ -3097,6 +3108,13 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         }
         *result = b;
         return true;
+    }
+    /* css-sizing-4 §4.2: a ratio-dependent height is the used width through the ratio, read with the walk's
+       content height as §4.3's minimum (used_value_border_edge_from_content_px). */
+    if (used_value_height_is_ratio_dependent(el)) {
+        CssPx w;
+
+        if (!used_value_border_edge_ask(el, false, &w)) return false;
     }
     if (!bf_walk(el, pass, &b)) return false;
     if (b.collapse_through) { *result = b; return true; }

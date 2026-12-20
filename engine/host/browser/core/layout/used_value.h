@@ -532,6 +532,15 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out);
    and walks §10.1's chain, computing no size, so a caller can ask it before deciding to lay out. */
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el);
 
+/* Whether `el`'s height is css-sizing-4 §4.2's ratio-dependent axis: it behaves as auto and `el` has a preferred
+   aspect ratio. Such a height is its used width through the ratio rather than CSS 2.1 §10.6.3's height from its
+   content, and css-sizing-4 §4.2.1 does not count it as an `auto` block size for §8.3.1's collapsing pairs. */
+bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el);
+
+/* Whether non-replaced box `el` has css-sizing-4 §4.1's preferred aspect ratio, which this file's sizing carries
+   through §4.2's transfer (a replaced element's is its natural ratio, core/layout/replaced_element.h). */
+bool used_value_has_preferred_aspect_ratio(lxb_dom_element_t *el);
+
 /* The css-sizing-3 §5.1 intrinsic inline sizes `el`'s used width reads, asked (core/layout/intrinsic_size.h)
    by a body that can answer "not yet" before it reads the width: §10.3.5's and §10.3.9's shrink-to-fit of an
    `auto` width, §10.3.7's rules 1 and 3, and §17.5.2.2's table, whose cells' and captions' sizes are the
