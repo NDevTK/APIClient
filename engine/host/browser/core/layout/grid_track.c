@@ -144,6 +144,7 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
        column width. */
     rep = replaced_element_of(item);
     if (rep.replaced && used_value_height_behaves_as_auto(item)) {
+        if (!used_value_replaced_auto_height_ask(item, &rep)) return false;
         content = used_value_replaced_auto_height_px(item, &rep);
     } else {
         /* The one ask that can stop: the item's own content-based block size, held once answered. */
