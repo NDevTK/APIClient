@@ -103,8 +103,8 @@ The zone's state:
   anonymization key, the privacy mode, the session usage and the proxy chain. The session a connection offers
   is looked up when the zone hands it the connection, and each session the connection makes returns to the zone
   against that connection (§4 step 7). No flow reads the cache: §4 step 7 says why it is live-network state.
-- **The HTTP/2 and QUIC session pools.** The zone holds the key → connection index and names the
-  connection a Send may reuse, so a pool hit is a zone decision recorded with the flow.
+- Not zone state: the connection pools (HTTP/1.1 idle sockets, HTTP/2 and QUIC sessions). They live in the
+  process beside the sockets, as Chrome's live in its network service (§4 step 9 says why).
 - **Alt-Svc, broken-alternative and HTTP/1.1-required state** (HttpServerProperties,
   http/http_server_properties.rs, with AlternativeService and BrokenAlternativeServices).
   - Where: the zone holds it in ZoneFetch (host/src/fetch.rs) beside the cookie store, the HTTP cache and the
@@ -215,8 +215,8 @@ Each step is its own commits, each with its readings.
           which records last_compressed_frame_len_. The serializer's debug visitor only feeds a histogram
           (Net.SpdyHeadersCompressionPercentage), so none is set.
         - Tasks and time. Chrome's PostTask, PostDelayedTask and OneShotTimer go to a task runner the session
-          is given, which runs due tasks in posting order. The network process's loop runs it on ticks the
-          zone supplies, and the tests run it on mock time, as TaskEnvironment's MOCK_TIME does.
+          is given, which runs due tasks in posting order. The network process's loop runs it on the process's
+          monotonic clock (§4 step 9), and the tests run it on mock time, as TaskEnvironment's MOCK_TIME does.
         - The pool's calls a session makes (MakeSessionUnavailable, RemoveUnavailableSession) are a trait the
           network process implements, which tells the zone.
         - Pieces, in order, each with its unittest cases:
@@ -340,12 +340,57 @@ Each step is its own commits, each with its readings.
    - the component CRLSet, stapled OCSP and AIA through the zone (step 7);
    - MTC (step 8).
 9. **The switch commit**, once G1 to G4 hold (§5):
-   - the network process runs net_stack;
+   - the network process runs net_stack, as below;
    - curl-impersonate, its BoringSSL, the curl build and patch steps, `--curl-env`, the object-store pins
      and every curl-shaped residual are deleted;
    - the chrome_root_store PEM bundle goes with them;
    - the commit asserts that every WantCertificateVerify is answered by the verifier's result;
    - Linux wire readings read 0 differences against Chrome.
+   - The send. The zone hands one fully computed Send and takes back the reply's status, fields and body (its
+     content codings decoded) with what the send learnt. The process does what HttpNetworkTransaction does below
+     URLRequestHttpJob, and nothing the zone decides:
+     - Head. BuildRequestHeaders (fetched, http_network_transaction.cc): `Host`, `Connection: keep-alive` (or
+       `Proxy-Connection` through an HTTP proxy without a tunnel), `Content-Length` from the body, then the zone's
+       list merged in (HttpRequestHeaders::MergeFrom keeps a name's first position). Over HTTP/2,
+       CreateSpdyHeadersFromHttpRequest makes the pseudo-headers, drops the connection fields and appends
+       `priority`. So the Send carries the RequestPriority and the incremental flag, and the zone stops composing
+       `priority`, the weight and `Content-Length`.
+     - Connections. A send takes an idle socket of its group (ClientSocketPool's GroupId: the destination, the
+       privacy mode, the network anonymization key from the Send's partition, the proxy chain; six per group, as
+       now) or an available SpdySession by its SpdySessionKey; otherwise it asks the zone a Connect and the
+       zone's broker hands a connected socket, as now. The pool lives in the process: only the process sees a
+       server close an idle connection, a compromised process already holds every socket it was handed (the
+       broker, not the pool, bounds which peers it reaches), and no flow reads the pool, since a re-execution
+       answers each send from its record, as for the TLS session cache (step 7). The Reply states whether the
+       connection was reused, which the record keeps. The Send gains the privacy mode, which both keys need.
+       SpdySession aliasing by IP (CanPool) waits on TransportSecurityState, as the session's residual says.
+     - TLS. SSLClientSocketImpl over the handed socket, with the verifier (CertVerifyProcBuiltin over the
+       compiled Chrome Root Store, the CRLSet and CT, verify design §4) in the process. The verification time
+       comes on the Send. Connected carries the session the zone looked up and the process returns each new
+       session against its connection (step 7's protocol), which needs BoringSSL's SSL_SESSION_to_bytes codec
+       (ssl_asn1.cc). A test's extra root is InstanceParams' additional trust anchor, as an enterprise policy adds
+       one; the PEM bundle argument goes.
+     - Protocol. ALPN `h2` makes a SpdySession over the socket (InitializeWithSocketHandle, its pool a process
+       object that reports MakeSessionUnavailable and RemoveUnavailableSession), and the send a SpdyHttpStream on
+       it; `http/1.1` or no ALPN, and every cleartext send, an HttpBasicStream. One ClientHello offers both, so
+       TLS sends over HTTP/1.1 and over HTTP/2 switch in one diff; cleartext HTTP/1.1 switches first.
+     - Proxies. HttpProxyClientSocket's CONNECT tunnel and SOCKS5ClientSocket under the TLS socket, and an
+       HTTP proxy's absolute-form request for cleartext, ported; the zone keeps the proxy decision (proxy.rs).
+     - Body. URLRequestHttpJob's SetUpSourceStream chain from net/filter: FilterSourceStream with
+       GzipSourceStream (over a port of third_party/zlib's inflate), BrotliSourceStream (over brotli/) and
+       ZstdSourceStream (over a port of zstd's decoder at DEPS 10da6ba6).
+     - What a send learnt. The process's HttpServerPropertiesWriter queues each SetAlternativeServices and
+       SetHTTP11Required of a session, and the next answer of any send on that session carries the queue; the
+       zone applies it to the sending world's HttpServerProperties: ZoneFetch's copy for the observed world, a
+       `fork` per forced world.
+     - The loop. One thread reads the channel as now; the stack's thread waits on the handed sockets' readiness,
+       a waker and the task runner's next due time through a readiness call the sandbox crate gives (poll(2) on
+       Linux and macOS, WSAPoll on Windows), since the sealed policy allows no new thread. The runner's clock is
+       the process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network
+       behaviour no flow replays.
+   - Order, each a diff of its own: net/filter (brotli, then gzip with zlib, then zstd); the proxy sockets; the
+     loop with cleartext HTTP/1.1, deleting curl's cleartext path; TLS over HTTP/1.1 and HTTP/2 with the session
+     protocol, deleting curl, its build, pins and license rows; the zone's HttpServerProperties per world.
 10. QUIC, HTTP/3 and Alt-Svc, a port of what Chrome 155 links: quiche/quic at 0b2bc13f (DEPS), under net/quic's
    session, pool and stream, with the QUIC transport parameters measured against Chrome.
    - What runs. Chrome's client runs QUIC version 1 alone: net/quic/quic_context.h's DefaultSupportedQuicVersions
