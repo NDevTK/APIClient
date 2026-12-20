@@ -292,3 +292,10 @@ path = "fuzz_targets/zlib_inflate.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "zstd_decompress"
+path = "fuzz_targets/zstd_decompress.rs"
+test = false
+doc = false
+bench = false

@@ -585,3 +585,24 @@ fn sequences_corrupt() {
         }
     }
 }
+
+/// A Frame_Content_Size of 0 leaves a compressed block no room, so no segment starts and the block (with no
+/// literals and no sequences) decodes to nothing, in one pass and through a window of no bytes; with a
+/// dictionary loaded too.
+#[test]
+fn compressed_block_with_no_room() {
+    let mut input = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    input.extend_from_slice(&[0x80, 0x00, 0, 0, 0, 0]);
+    input.extend_from_slice(&[1 | (2 << 1) | (2 << 3), 0, 0, 0x00, 0x00]);
+    for dict in [false, true] {
+        for in_step in [input.len(), 1] {
+            let mut dctx = DCtx::new();
+            if dict {
+                dctx.load_dictionary_raw_content(word_text(100).into());
+            }
+            let (output, result) = decode(&mut dctx, &input, in_step, 8);
+            assert_eq!(result, Ok(0), "dictionary {dict}, input {in_step}");
+            assert!(output.is_empty());
+        }
+    }
+}

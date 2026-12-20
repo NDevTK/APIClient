@@ -27,6 +27,7 @@ struct QueuedResult {
 /// MockSourceStream.
 pub struct MockSourceStream {
     read_one_byte_at_a_time: Cell<bool>,
+    expect_all_input_consumed: Cell<bool>,
     results: RefCell<VecDeque<QueuedResult>>,
     awaiting_completion: Cell<bool>,
     dest_buffer: RefCell<Option<(IoBuffer, usize)>>,
@@ -37,6 +38,7 @@ impl MockSourceStream {
     pub fn new() -> Self {
         Self {
             read_one_byte_at_a_time: Cell::new(false),
+            expect_all_input_consumed: Cell::new(true),
             results: RefCell::new(VecDeque::new()),
             awaiting_completion: Cell::new(false),
             dest_buffer: RefCell::new(None),
@@ -100,6 +102,12 @@ impl MockSourceStream {
         self.read_one_byte_at_a_time.set(read_one_byte_at_a_time);
     }
 
+    /// set_expect_all_input_consumed: whether results left unread at the end fail the test.
+    pub fn set_expect_all_input_consumed(&self, expect_all_input_consumed: bool) {
+        self.expect_all_input_consumed
+            .set(expect_all_input_consumed);
+    }
+
     pub fn awaiting_completion(&self) -> bool {
         self.awaiting_completion.get()
     }
@@ -112,7 +120,7 @@ impl Drop for MockSourceStream {
         }
         assert!(!self.awaiting_completion.get(), "a read is still pending");
         assert!(
-            self.results.borrow().is_empty(),
+            !self.expect_all_input_consumed.get() || self.results.borrow().is_empty(),
             "every queued result was read"
         );
     }

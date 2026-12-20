@@ -83,9 +83,22 @@ impl History {
             self.previous_dst_end = Some(dst);
         }
     }
-    /// The window a block written to buffer `which` matches against: the prefix there and the extDict, whose
-    /// bytes are `dict`'s or `which`'s own.
-    pub fn window<'a>(&self, which: Buf, dict: Option<&'a [u8]>) -> Window<'a> {
+
+    /// The window a block written to buffer `which` with `dst_capacity` bytes of room matches against: the
+    /// prefix there and the extDict, whose bytes are `dict`'s or `which`'s own. With no room
+    /// ZSTD_checkContinuity starts no segment, and the block can execute no match, so there is no window.
+    pub fn window<'a>(
+        &self,
+        which: Buf,
+        dict: Option<&'a [u8]>,
+        dst_capacity: usize,
+    ) -> Window<'a> {
+        if dst_capacity == 0 {
+            return Window {
+                prefix_start: None,
+                ext: Ext::None,
+            };
+        }
         let prefix_start = self
             .prefix_start
             .expect("a block's output starts a segment first");
@@ -114,7 +127,7 @@ impl History {
             None => unreachable!("an extDict of {} bytes ends somewhere", self.ext_len),
         };
         Window {
-            prefix_start: prefix_start.off,
+            prefix_start: Some(prefix_start.off),
             ext,
         }
     }
@@ -996,7 +1009,8 @@ fn safecopy_dst_before_src(dst: &mut [u8], op: usize, ip: usize, length: usize) 
 
 /// What a match reads behind the output: the current segment from `prefix_start`, and the extDict before it.
 pub struct Window<'a> {
-    pub prefix_start: usize,
+    /// None when the block has no room, so no match runs.
+    pub prefix_start: Option<usize>,
     pub ext: Ext<'a>,
 }
 
@@ -1011,7 +1025,10 @@ impl Window<'_> {
         seq: &mut Seq,
         op: &mut usize,
     ) -> ZstdResult<Option<usize>> {
-        let prefix_len = o_lit_end - self.prefix_start;
+        let prefix_start = self
+            .prefix_start
+            .expect("a block executing a match had room, so a segment");
+        let prefix_len = o_lit_end - prefix_start;
         if seq.offset <= prefix_len {
             return Ok(Some(o_lit_end - seq.offset));
         }
@@ -1028,7 +1045,7 @@ impl Window<'_> {
         self.ext.copy_to(dst, o_lit_end, at, length1);
         *op = o_lit_end + length1;
         seq.match_length -= length1;
-        Ok(Some(self.prefix_start))
+        Ok(Some(prefix_start))
     }
 }
 

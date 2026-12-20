@@ -7,6 +7,7 @@ pub mod gzip_header;
 pub mod gzip_source_stream;
 pub mod source_stream;
 pub mod source_stream_type;
+pub mod zstd_source_stream;
 
 #[cfg(test)]
 mod brotli_source_stream_unittest;
@@ -16,3 +17,5 @@ mod filter_source_stream_unittest;
 mod gzip_source_stream_unittest;
 #[cfg(test)]
 pub(crate) mod mock_source_stream;
+#[cfg(test)]
+mod zstd_source_stream_unittest;

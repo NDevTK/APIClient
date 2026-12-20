@@ -70,6 +70,8 @@ pub const ERR_HTTP_1_1_REQUIRED: NetError = -365;
 pub const ERR_INVALID_HTTP_RESPONSE: NetError = -370;
 pub const ERR_HTTP2_RST_STREAM_NO_ERROR_RECEIVED: NetError = -372;
 pub const ERR_HTTP2_STREAM_CLOSED: NetError = -376;
+/// ERR_ZSTD_WINDOW_SIZE_TOO_BIG: a zstd frame's window is over the limit ZstdSourceStream sets.
+pub const ERR_ZSTD_WINDOW_SIZE_TOO_BIG: NetError = -386;
 
 /// IsCertificateError (net_errors.cc): a code from ERR_CERT_BEGIN down to ERR_CERT_END exclusive, or
 /// ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.

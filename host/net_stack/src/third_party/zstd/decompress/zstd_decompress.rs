@@ -470,7 +470,7 @@ impl FrameDecoder {
             DStage::DecompressBlock | DStage::DecompressLastBlock => {
                 let r_size = match self.b_type {
                     BlockType::Compressed => {
-                        let w = self.history.window(which, dict);
+                        let w = self.history.window(which, dict, dst_capacity);
                         let r = decompress_block_internal(
                             &mut self.block,
                             &w,
@@ -599,7 +599,7 @@ impl FrameDecoder {
             let decoded_size = match bp.block_type {
                 BlockType::Compressed => decompress_block_internal(
                     &mut self.block,
-                    &self.history.window(Buf::Dst, dict),
+                    &self.history.window(Buf::Dst, dict, oend - op),
                     self.f_params.block_size_max as usize,
                     dst,
                     op,
