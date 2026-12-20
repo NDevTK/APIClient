@@ -73,9 +73,16 @@ pub struct Opener {
 /// Which navigable a seated document is the document of, as the zone records it.
 #[derive(Clone, Debug)]
 pub enum Navigable {
-    /// A child navigable's (HTML §7.3.1.3), which has no opener, with the inherited policy the zone handed its
-    /// document (permissions_policy.rs).
-    Child(InheritedPolicy),
+    /// A child navigable's (HTML §7.3.1.3), which has no opener: `container`, the name of its container's node
+    /// document, which every document of the navigable shares since moving the container destroys the navigable;
+    /// and `inherited`, the inherited policy the zone handed this document (permissions_policy.rs). The navigable's
+    /// first document is minted from the container and each later one from the one it replaces, so every
+    /// document of it is minted below the container (Registry::seat asserts it), and a walk up the frame tree
+    /// shortens the name at each step.
+    Child {
+        container: String,
+        inherited: InheritedPolicy,
+    },
     /// A top-level traversable's (HTML §7.3.1.2), with the opener its browsing context was created with.
     TopLevel(Option<Opener>),
 }
@@ -85,7 +92,7 @@ impl Navigable {
     /// handed a child's, and every feature for a top-level traversable's (§9.7 step 1, no container).
     pub fn inherited_policy(&self) -> InheritedPolicy {
         match self {
-            Navigable::Child(p) => *p,
+            Navigable::Child { inherited, .. } => *inherited,
             Navigable::TopLevel(_) => InheritedPolicy::TOP_LEVEL,
         }
     }
@@ -319,6 +326,14 @@ impl Registry {
 
     /// The zone seated `seated`'s document in instance `id`.
     pub fn seat(&mut self, id: InstanceId, seated: Seated) {
+        if let Navigable::Child { container, .. } = &seated.navigable {
+            debug_assert!(
+                minted_below(&seated.record.name, container),
+                "the child navigable's document {} was seated under the container document {container}, which \
+                 it was not minted below",
+                seated.record.name
+            );
+        }
         let inst = self.instances.get_mut(&id).unwrap_or_else(|| {
             panic!("a document was seated in instance {id:?}, which the registry does not hold")
         });
@@ -334,16 +349,28 @@ impl Registry {
 
     /// The names of the documents instance `id` holds that are child navigables' (HTML §7.3.1.3 Child
     /// navigables) embedded by another instance's document, in the order the zone seated them. A child whose
-    /// creator is a document of the same instance is painted by its embedder's instance.
+    /// container is a document of the same instance is painted by its embedder's instance.
     pub fn child_documents(&self, id: InstanceId) -> Vec<String> {
         self.instances.get(&id).map_or_else(Vec::new, |i| {
             i.documents
                 .iter()
-                .filter(|d| matches!(d.navigable, Navigable::Child(_)))
-                .filter(|d| name_parent(&d.record.name).is_none_or(|p| self.asker(id, p).is_none()))
+                .filter(|d| match &d.navigable {
+                    Navigable::Child { container, .. } => self.asker(id, container).is_none(),
+                    Navigable::TopLevel(_) => false,
+                })
                 .map(|d| d.record.name.clone())
                 .collect()
         })
+    }
+
+    /// The name of the container's node document of the child navigable whose document instance `id`'s browsing
+    /// context group knows as `name` (navigable_of's record); None for a top-level traversable's document or a
+    /// name no seated document of the group accounts for.
+    pub fn container_of(&self, id: InstanceId, name: &str) -> Option<&str> {
+        match self.navigable_of(id, name)? {
+            Navigable::Child { container, .. } => Some(container),
+            Navigable::TopLevel(_) => None,
+        }
     }
 
     /// The navigable a document `name` instance `id` states is the document of, as the zone recorded it: the
@@ -454,22 +481,22 @@ impl Registry {
     }
 
     /// The container relation as the zone records it, for a record instance `id` sends about its child navigable's
-    /// document `child` to the document holding the container: `id` holds `child` as a child navigable's document,
-    /// and its name parent (its container's document when it was created) is `parent`. Err is the refusal token.
+    /// document `child` to the document holding the container: `id` holds `child` as a child navigable's document
+    /// whose container's node document is `parent`. Err is the refusal token.
     pub fn child_of(&self, id: InstanceId, parent: &str, child: &str) -> Result<(), &'static str> {
         let held = self.asker(id, child).filter(|s| s.record.name == child);
-        if !matches!(held.map(|s| &s.navigable), Some(Navigable::Child(_))) {
-            return Err("blocked-asker:child-not-held");
+        match held.map(|s| &s.navigable) {
+            Some(Navigable::Child { container, .. }) if container == parent => Ok(()),
+            Some(Navigable::Child { .. }) => Err("blocked-asker:not-parent"),
+            _ => Err("blocked-asker:child-not-held"),
         }
-        if name_parent(child) != Some(parent) {
-            return Err("blocked-asker:not-parent");
-        }
-        Ok(())
     }
 
     /// HTML §6.4.2 activation notification step 3's ancestor relation as the zone records it, for a notification
-    /// instance `id` posts to `parent`: `child` is `parent`'s child (child_of), and `child` is `activated` or a name
-    /// on the walk up from `activated` that ends at a top-level traversable's document. Err is the refusal token.
+    /// instance `id` posts to `parent`: `child` is `parent`'s child (child_of), and the walk from `activated`'s
+    /// record (asker) through each child navigable's container reaches `child` before a top-level traversable's
+    /// document or a document another instance holds. Err is the refusal token. Each step is to a shorter name
+    /// (Navigable::Child), so the walk ends.
     pub fn activation_ancestor(
         &self,
         id: InstanceId,
@@ -479,18 +506,16 @@ impl Registry {
     ) -> Result<(), &'static str> {
         self.child_of(id, parent, child)?;
         let mut n = activated;
-        while n != child {
-            let top = self.instances.values().any(|i| {
-                i.documents
-                    .iter()
-                    .any(|d| d.record.name == n && matches!(d.navigable, Navigable::TopLevel(_)))
-            });
-            if top {
-                return Err("blocked-activation:not-ancestor");
+        loop {
+            let s = self.asker(id, n).ok_or("blocked-activation:not-ancestor")?;
+            if s.record.name == child {
+                return Ok(());
             }
-            n = name_parent(n).ok_or("blocked-activation:not-ancestor")?;
+            match &s.navigable {
+                Navigable::Child { container, .. } => n = container,
+                Navigable::TopLevel(_) => return Err("blocked-activation:not-ancestor"),
+            }
         }
-        Ok(())
     }
 
     /// The opener the zone's record allows a navigation minting `minted` in instance `id` to carry: the record of
@@ -516,6 +541,18 @@ impl Registry {
             n = name_parent(n).ok_or("blocked-asker:opener-unprovisioned")?;
         }
     }
+}
+
+/// Whether `name` was minted below `ancestor`: `ancestor` is on the walk up from `name`'s name parent.
+fn minted_below(name: &str, ancestor: &str) -> bool {
+    let mut n = name;
+    while let Some(p) = name_parent(n) {
+        if p == ancestor {
+            return true;
+        }
+        n = p;
+    }
+    false
 }
 
 /// The document `name` was minted from, or None for a name with no creator component.
@@ -628,7 +665,10 @@ mod tests {
             &mut r,
             InstanceId(1),
             frame,
-            Navigable::Child(InheritedPolicy::TOP_LEVEL),
+            Navigable::Child {
+                container: "d1".to_owned(),
+                inherited: InheritedPolicy::TOP_LEVEL,
+            },
         );
         // A navigation of the popup mints from the popup's document, whose record names its opener; one of a
         // document minted from it walks up to the popup.
@@ -663,13 +703,17 @@ mod tests {
     }
 
     /// HTML §6.4.2's ancestors of a cross-instance child, as the zone's record answers them: the child's container
-    /// document, for an activation in the child or in a document minted under it, and nothing past a top-level
-    /// traversable's document on the walk.
+    /// document, for an activation in the child, in a document minted under it or in a child navigable it
+    /// contains, and nothing past a top-level traversable's document on the walk.
     #[test]
     fn activation_ancestors() {
         let mut r = Registry::new();
         let g = r.new_group(Role::Person);
-        for (id, url) in [(1, "https://a.test/"), (2, "https://b.test/")] {
+        for (id, url) in [
+            (1, "https://a.test/"),
+            (2, "https://b.test/"),
+            (3, "https://c.test/"),
+        ] {
             let u = Url::parse(url).unwrap();
             let k = r.agent_cluster_key(g, &u, true);
             r.add_instance(InstanceId(id), g, k, origin_of_url(&u));
@@ -688,15 +732,34 @@ mod tests {
         };
         let child = "d1.1-0123456789abcdef";
         let popup = format!("{child}.2-0123456789abcdef");
+        let frame = |container: &str| Navigable::Child {
+            container: container.to_owned(),
+            inherited: InheritedPolicy::TOP_LEVEL,
+        };
         seat(&mut r, 1, "d1", Navigable::TopLevel(None));
-        seat(
-            &mut r,
-            2,
-            child,
-            Navigable::Child(InheritedPolicy::TOP_LEVEL),
-        );
+        seat(&mut r, 2, child, frame("d1"));
         seat(&mut r, 2, &popup, Navigable::TopLevel(None));
         let grandchild = format!("{child}.3-0123456789abcdef");
+        let nested = format!("{child}.4-0123456789abcdef");
+        seat(&mut r, 2, &nested, frame(child));
+        assert_eq!(
+            r.activation_ancestor(
+                InstanceId(2),
+                "d1",
+                child,
+                &format!("{nested}.1-0123456789abcdef")
+            ),
+            Ok(())
+        );
+        assert_eq!(r.child_documents(InstanceId(2)), vec![child.to_owned()]);
+        // A navigation of the child into a third instance names its document after the one it replaces; the
+        // zone's record keeps its container's document.
+        let navigated = format!("{child}.5-0123456789abcdef");
+        seat(&mut r, 3, &navigated, frame("d1"));
+        assert_eq!(r.child_of(InstanceId(3), "d1", &navigated), Ok(()));
+        assert_eq!(r.container_of(InstanceId(1), &navigated), Some("d1"));
+        assert_eq!(r.container_of(InstanceId(1), "d1"), None);
+        assert_eq!(r.child_documents(InstanceId(3)), vec![navigated.clone()]);
         assert_eq!(
             r.activation_ancestor(InstanceId(2), "d1", child, child),
             Ok(())

@@ -441,6 +441,9 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
             "a parent and a container permissions policy that disagree",
         ));
     }
+    if f[c::PARENT] != "u" && !matches!(navigable_identity(f[c::PARENT]), Ok(Some(_))) {
+        return Err(bad("a parent that is not a navigable identity"));
+    }
     if !matches!(f[c::GROUP], "creator" | "new") {
         return Err(bad(
             "a browsing context group that is neither `creator` nor `new`",
@@ -866,6 +869,16 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             declined(
                 &format!("{verb} {}", create.child),
                 "blocked-asker:child-not-minted",
+            );
+            return Ok(Effect::None);
+        }
+        // HTML §7.3.1.3 create a new child navigable: the parent is the container's node navigable, whose active
+        // document is the creator, so the parent the zone hands the child and its record of the container agree.
+        let parent = navigable_identity(&create.parent).ok().flatten();
+        if parent.is_some_and(|(d, _)| d != create.creator) {
+            declined(
+                &format!("{verb} {}", create.child),
+                "blocked-asker:parent-not-creator",
             );
             return Ok(Effect::None);
         }
@@ -1515,7 +1528,10 @@ mod tests {
                 2,
                 "https://b.test/",
                 child,
-                Navigable::Child(InheritedPolicy::TOP_LEVEL),
+                Navigable::Child {
+                    container: "p1".to_owned(),
+                    inherited: InheritedPolicy::TOP_LEVEL,
+                },
             ),
         ] {
             let u = url::Url::parse(url).unwrap();
@@ -1571,6 +1587,65 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// A child's create names a parent whose active document is the creator (HTML §7.3.1.3), and one naming
+    /// another document is declined.
+    #[test]
+    fn create_parent_is_the_creator() {
+        use crate::pay::observed_record;
+        use crate::registry::{Navigable, Seated};
+        use apiclient_zone::egress_policy::Role;
+        let mut r = Registry::new();
+        let g = r.new_group(Role::Solving);
+        let u = url::Url::parse("https://a.test/").unwrap();
+        let k = r.agent_cluster_key(g, &u, true);
+        r.add_instance(InstanceId(1), g, k, crate::fetch::origin_of_url(&u));
+        r.seat(
+            InstanceId(1),
+            Seated {
+                record: observed_record("d1", "https://a.test/").unwrap(),
+                top_level_site: "https://a.test".to_owned(),
+                sandbox: 0,
+                navigable: Navigable::TopLevel(None),
+                declared: Default::default(),
+            },
+        );
+        let identity = |doc: &str| {
+            let origin = STANDARD.encode("https://a.test");
+            format!("W{}.{origin}.", STANDARD.encode(doc))
+        };
+        let create = |parent: &str| {
+            let mut f = vec![""; CREATE_PARTS];
+            f[0] = "navigable.create";
+            f[c::CHILD] = "d1.1-0123456789abcdef";
+            f[c::CREATOR] = "d1";
+            f[c::ADDRESS] = "https://b.test/";
+            f[4] = "https://b.test";
+            f[c::TOP_LEVEL_URL] = "https://a.test/";
+            f[c::PARENT] = parent;
+            f[c::CONTAINER_POLICY] = "autoplay=Enabled;cross-origin-isolated=Disabled;\
+                                      focus-without-user-activation=Enabled;fullscreen=Enabled";
+            f[c::SANDBOX_FLAGS] = "none";
+            f[c::PROVENANCE] = "derived";
+            f[c::GROUP] = "creator";
+            f[c::DRIVEN] = "undriven";
+            f[c::PINNED] = "unpinned";
+            f[c::OPENER] = "N";
+            f[c::CLOCK] = "7";
+            f[c::METHOD] = "GET";
+            f[c::BODY] = "-";
+            line(&f)
+        };
+        assert!(matches!(
+            judge(&r, InstanceId(1), &create(&identity("d1"))),
+            Ok(Effect::Create(_))
+        ));
+        assert!(matches!(
+            judge(&r, InstanceId(1), &create(&identity("d2"))),
+            Ok(Effect::None)
+        ));
+        assert!(judge(&r, InstanceId(1), &create("x")).is_err());
     }
 
     /// A port pair's disentangle record (HTML §9.4.4) is routed as a post is, with no message field.

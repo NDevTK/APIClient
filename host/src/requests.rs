@@ -703,7 +703,14 @@ mod tests {
         };
         seat(&mut r, "d1", Navigable::TopLevel(None));
         let frame = "d1.1-0123456789abcdef";
-        seat(&mut r, frame, Navigable::Child(InheritedPolicy::TOP_LEVEL));
+        seat(
+            &mut r,
+            frame,
+            Navigable::Child {
+                container: "d1".to_owned(),
+                inherited: InheritedPolicy::TOP_LEVEL,
+            },
+        );
         let in_frame = format!("{frame}.1-0123456789abcdef");
         let deeper = format!("{in_frame}.2-0123456789abcdef");
         let in_top = "d1.2-0123456789abcdef";

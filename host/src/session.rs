@@ -930,13 +930,19 @@ pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFai
     Ok(())
 }
 
-/// Refuses a picture of document `doc` that embeds a surface the zone's record does not make a child of `doc`:
-/// an instance names only the documents its own document created, so composing descends and ends.
-fn surfaces_of(p: &Picture, doc: &str) -> Result<(), EngineFailure> {
+/// Refuses a picture of document `doc`, painted by instance `at`, that embeds a surface the zone's record does not
+/// make the document of a child navigable whose container is in `doc`. A child's documents are minted below its
+/// container (registry.rs's Navigable::Child), so composing descends and ends.
+fn surfaces_of(
+    reg: &Registry,
+    at: InstanceId,
+    p: &Picture,
+    doc: &str,
+) -> Result<(), EngineFailure> {
     for l in &p.layers {
         if let PaintLayer::Surface { document, .. } = l {
             refuse_unless(
-                name_parent(document) == Some(doc),
+                reg.container_of(at, document) == Some(doc),
                 format!("a picture of {doc} embeds {document}, which is not a child of it"),
             )?;
         }
@@ -3216,7 +3222,7 @@ impl Session {
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
                 )?;
-                surfaces_of(&p, &doc)?;
+                surfaces_of(&self.reg, at, &p, &doc)?;
                 if v.surfaces.get(&doc) != Some(&p) {
                     v.surfaces.insert(doc, p);
                     recompose = v.root != Some(at);
@@ -3248,7 +3254,7 @@ impl Session {
                 .reg
                 .first_document(at)
                 .expect("the person's root instance was seated with its document");
-            surfaces_of(&p, root)?;
+            surfaces_of(&self.reg, at, &p, root)?;
             if p.framed && p.complete {
                 let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
                 v.last = Some(p);
@@ -4056,7 +4062,10 @@ impl Session {
                     record,
                 },
                 sandbox: c.sandbox | creator.sandbox,
-                navigable: Navigable::Child(inherited),
+                navigable: Navigable::Child {
+                    container: c.creator,
+                    inherited,
+                },
                 declared: DeclaredPolicy::default(),
             },
         );
@@ -4357,7 +4366,7 @@ impl Session {
         // The zone's own record of the outgoing document says whether its navigable is nested, and the engine's
         // nesting fields must agree with it.
         match (&nav.navigable, p.nesting.is_some()) {
-            (Navigable::Child(_), true) => {
+            (Navigable::Child { .. }, true) => {
                 return self.provision_nested(at, req, p, issuer, nav, what);
             }
             (Navigable::TopLevel(_), false) => {}
@@ -4493,13 +4502,21 @@ impl Session {
             s.answer_provision(at, req, &doc, Err(why.to_owned()));
             Ok(())
         };
-        // HTML §7.3.1.3: the parent navigable's active document is the container's node document, a document of
-        // the navigating instance.
-        let parent = match navigable_identity(&nesting.parent) {
-            Ok(Some((d, _))) => self.reg.asker(at, &d).cloned(),
-            _ => None,
+        // HTML §7.3.1.3: a child navigable's parent is its container's node navigable for the navigable's life, so
+        // the parent the engine states names the container document the zone recorded for it, a document of the
+        // navigating instance.
+        let Navigable::Child {
+            container: recorded,
+            ..
+        } = &nav.navigable
+        else {
+            panic!("provision_top_level routed {what} here with a top-level traversable's record");
         };
-        let Some(container) = parent else {
+        let stated = navigable_identity(&nesting.parent).ok().flatten();
+        if stated.is_none_or(|(d, _)| d != *recorded) {
+            return refuse(self, "blocked-asker:parent-misstated");
+        }
+        let Some(container) = self.reg.asker(at, recorded).cloned() else {
             return refuse(self, "blocked-asker:parent-unprovisioned");
         };
         if p.opener != "N" {
@@ -4515,7 +4532,7 @@ impl Session {
         );
         let c = Create {
             child: doc.clone(),
-            creator: container.record.name.clone(),
+            creator: recorded.clone(),
             address: p.address.clone(),
             top_level_url: nesting.top_level_url,
             csp: p.container.csp,
@@ -4732,7 +4749,10 @@ impl Session {
             },
             top_level_site: creator.top_level_site.clone(),
             sandbox,
-            navigable: Navigable::Child(policy),
+            navigable: Navigable::Child {
+                container: c.creator.clone(),
+                inherited: policy,
+            },
             declared,
         };
         self.seat_in_cluster(NewDocument {
@@ -5389,13 +5409,17 @@ mod tests {
         let k = r.agent_cluster_key(g, &u, true);
         let at = InstanceId(1);
         r.add_instance(at, g, k, a.clone());
+        let frame = "d0.1-0123456789abcdef";
         r.seat(
             at,
             Seated {
-                record: crate::pay::observed_record("d1", "https://a.test/").unwrap(),
+                record: crate::pay::observed_record(frame, "https://a.test/").unwrap(),
                 top_level_site: "https://a.test".to_owned(),
                 sandbox: 0,
-                navigable: Navigable::Child(inherited),
+                navigable: Navigable::Child {
+                    container: "d0".to_owned(),
+                    inherited,
+                },
                 declared: DeclaredPolicy::from_response(pp(b"fullscreen=self, autoplay=()"), &a),
             },
         );
@@ -5404,20 +5428,20 @@ mod tests {
             container_floor(all, &r.policies(at, named).unwrap(), o).serialize()
         };
         assert_eq!(
-            floor(&r, "d1", &b),
+            floor(&r, frame, &b),
             "autoplay=Disabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
              fullscreen=Disabled"
         );
         assert_eq!(
-            floor(&r, "d1", &a),
+            floor(&r, frame, &a),
             "autoplay=Disabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
              fullscreen=Enabled"
         );
         // A document the instance minted is judged by the response the zone fetched under its name, never by
         // the seated document's header, which binds only the document that response created.
-        let minted = "d1.1-0123456789abcdef";
+        let minted = &format!("{frame}.1-0123456789abcdef");
         assert!(r.mintable(at, minted));
-        assert!(!r.mintable(at, "d1") && !r.mintable(at, "x.1-0123456789abcdef"));
+        assert!(!r.mintable(at, frame) && !r.mintable(at, "x.1-0123456789abcdef"));
         r.record_minted(
             at,
             minted,
@@ -5431,11 +5455,11 @@ mod tests {
         );
         // A name no fetch stated keeps the seated navigable's floor alone (Registry::policies' residual).
         assert_eq!(
-            floor(&r, "d1.2-0123456789abcdef", &b),
+            floor(&r, &format!("{frame}.2-0123456789abcdef"), &b),
             "autoplay=Enabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\
              fullscreen=Enabled"
         );
-        assert!(r.policies(InstanceId(2), "d1").is_none());
+        assert!(r.policies(InstanceId(2), frame).is_none());
     }
 
     #[test]

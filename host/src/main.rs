@@ -181,8 +181,9 @@ fn seat(
     };
     let facts_sandbox = facts.creation_sandbox_flags;
     // HTML §7.3.1.3: a navigable with no parent is a top-level traversable; a record states no opener the zone
-    // recorded, so it has none. A child's carries the inherited policy its container gave its document.
-    let container = std::str::from_utf8(facts.container_policy)
+    // recorded, so it has none. A child's carries the inherited policy its container gave its document, and its
+    // parent navigable's identity names the container's node document.
+    let container_policy = std::str::from_utf8(facts.container_policy)
         .ok()
         .and_then(|t| InheritedPolicy::parse(t).ok())
         .unwrap_or_else(|| {
@@ -191,9 +192,23 @@ fn seat(
                 String::from_utf8_lossy(facts.container_policy)
             )
         });
-    let navigable = match (facts.parent_navigable == b"u", container) {
+    let navigable = match (facts.parent_navigable == b"u", container_policy) {
         (true, None) => Navigable::TopLevel(None),
-        (false, Some(policy)) => Navigable::Child(policy),
+        (false, Some(inherited)) => {
+            let parent = std::str::from_utf8(facts.parent_navigable)
+                .ok()
+                .and_then(|t| notice::navigable_identity(t).ok().flatten());
+            let Some((container, _)) = parent else {
+                panic!(
+                    "the document record's parent navigable `{}` is not a navigable identity",
+                    String::from_utf8_lossy(facts.parent_navigable)
+                )
+            };
+            Navigable::Child {
+                container,
+                inherited,
+            }
+        }
         _ => panic!("the document record states a parent and a container that disagree"),
     };
     let referenced = p.take("peer reference");
