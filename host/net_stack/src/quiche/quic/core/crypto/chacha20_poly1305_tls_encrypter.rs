@@ -1,0 +1,30 @@
+//! quiche/quic/core/crypto/chacha20_poly1305_tls_encrypter.cc at 0b2bc13f: ChaCha20-Poly1305 packet protection (RFC 9001 §5.3 AEAD
+//! Usage) with its header protection, a TLS 1.3 cipher suite's.
+
+use super::aead_base_encrypter::{AUTH_TAG_SIZE, AeadAlgorithm, MAX_NONCE_SIZE};
+use super::chacha_base_encrypter::ChaChaBaseEncrypter;
+use super::quic_encrypter::impl_quic_encrypter_via_base;
+
+/// kKeySize.
+const KEY_SIZE: usize = 32;
+
+pub struct ChaCha20Poly1305TlsEncrypter(pub(crate) ChaChaBaseEncrypter);
+
+impl ChaCha20Poly1305TlsEncrypter {
+    pub fn new() -> Self {
+        Self(ChaChaBaseEncrypter::new(
+            AeadAlgorithm::ChaCha20Poly1305,
+            KEY_SIZE,
+            AUTH_TAG_SIZE,
+            MAX_NONCE_SIZE,
+        ))
+    }
+}
+
+impl Default for ChaCha20Poly1305TlsEncrypter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl_quic_encrypter_via_base!(ChaCha20Poly1305TlsEncrypter);

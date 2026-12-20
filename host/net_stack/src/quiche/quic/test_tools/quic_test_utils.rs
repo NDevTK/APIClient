@@ -20,6 +20,18 @@ use crate::quiche::quic::core::quic_types::{
     EncryptionLevel, PacketHeaderFormat, QuicLongHeaderType, QuicPacketCount,
 };
 
+/// absl::HexStringToBytes: `hex`, pairs of hexadecimal digits, as bytes.
+pub fn hex_string_to_bytes(hex: &str) -> Vec<u8> {
+    assert!(
+        hex.len().is_multiple_of(2),
+        "{hex} has an odd number of digits"
+    );
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("a test vector is hex"))
+        .collect()
+}
+
 /// An 8-byte connection ID holding `connection_number` big endian.
 pub fn test_connection_id(connection_number: u64) -> QuicConnectionId {
     QuicConnectionId::new(&connection_number.to_be_bytes())
