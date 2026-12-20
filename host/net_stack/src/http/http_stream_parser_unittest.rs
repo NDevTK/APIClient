@@ -116,7 +116,7 @@ impl Env {
         tasks: &TaskRunner,
     ) -> Self {
         let data = Rc::new(RefCell::new(SequencedSocketData::new(reads, writes, tasks)));
-        let socket = MockTcpClientSocket::new(&data);
+        let socket = MockTcpClientSocket::new(data.clone(), tasks);
         let clock = MockClock::new();
         let parser = HttpStreamParser::new(
             false,

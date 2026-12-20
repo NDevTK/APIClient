@@ -2402,6 +2402,33 @@ impl SpdySession {
     pub(crate) fn set_connection_at_risk_of_loss_time_for_test(&self, duration: TimeDelta) {
         self.connection_at_risk_of_loss_time.set(duration);
     }
+
+    pub(crate) fn set_stream_hi_water_mark_for_test(&self, stream_hi_water_mark: SpdyStreamId) {
+        self.stream_hi_water_mark.set(stream_hi_water_mark);
+    }
+
+    pub(crate) fn max_concurrent_streams_for_test(&self) -> usize {
+        self.max_concurrent_streams.get()
+    }
+
+    pub(crate) fn set_max_concurrent_streams_for_test(&self, max_concurrent_streams: usize) {
+        self.max_concurrent_streams.set(max_concurrent_streams);
+    }
+
+    pub(crate) fn pending_create_stream_queue_size_for_test(
+        &self,
+        priority: RequestPriority,
+    ) -> usize {
+        self.pending_create_stream_queues.borrow()[priority as usize].len()
+    }
+
+    pub(crate) fn num_active_streams_for_test(&self) -> usize {
+        self.active_streams.borrow().len()
+    }
+
+    pub(crate) fn num_created_streams_for_test(&self) -> usize {
+        self.created_streams.borrow().len()
+    }
 }
 
 impl Drop for SpdySession {

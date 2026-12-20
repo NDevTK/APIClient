@@ -222,6 +222,94 @@ pub enum Resumed {
     Write,
 }
 
+/// SocketDataProvider: what a mock socket's reads and writes answer.
+pub trait SocketDataProvider {
+    /// OnRead: the next read's answer; a SYNCHRONOUS ERR_IO_PENDING when it completes later or never.
+    fn on_read(&mut self) -> MockRead;
+    /// OnWrite: the (mode, result) of writing `data`, which the provider checks against what it expects.
+    fn on_write(&mut self, data: &[u8]) -> (IoMode, NetError);
+    fn all_read_data_consumed(&self) -> bool;
+    fn all_write_data_consumed(&self) -> bool;
+}
+
+/// StaticSocketDataHelper::VerifyWriteData: the bytes written begin with the next write's data, skipping pauses;
+/// a partial write is legal.
+fn verify_write_data(writes: &[MockWrite], data: &[u8]) {
+    let expected = &writes
+        .iter()
+        .find(|w| !w.is_pause())
+        .expect("a write after the pauses")
+        .data;
+    if !expected.is_empty() {
+        let actual = &data[..expected.len().min(data.len())];
+        assert_eq!(
+            String::from_utf8_lossy(actual),
+            String::from_utf8_lossy(expected),
+            "the write's data"
+        );
+    }
+}
+
+/// StaticSocketDataProvider: reads and writes each taken in its own order, with no order between the two. An
+/// ASYNC event completes in a task its socket posts.
+pub struct StaticSocketDataProvider {
+    reads: Vec<MockRead>,
+    writes: Vec<MockWrite>,
+    read_index: usize,
+    write_index: usize,
+}
+
+impl StaticSocketDataProvider {
+    pub fn new(reads: &[MockRead], writes: &[MockWrite]) -> Self {
+        Self {
+            reads: reads.to_vec(),
+            writes: writes.to_vec(),
+            read_index: 0,
+            write_index: 0,
+        }
+    }
+}
+
+impl SocketDataProvider for StaticSocketDataProvider {
+    /// OnRead: with the reads used up, a read never completes.
+    fn on_read(&mut self) -> MockRead {
+        if self.all_read_data_consumed() {
+            return MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0);
+        }
+        self.read_index += 1;
+        self.reads[self.read_index - 1].clone()
+    }
+
+    /// OnWrite: with no writes given, every write succeeds at once.
+    fn on_write(&mut self, data: &[u8]) -> (IoMode, NetError) {
+        if self.writes.is_empty() {
+            return (IoMode::Synchronous, data.len() as NetError);
+        }
+        assert!(
+            !self.all_write_data_consumed(),
+            "no more mock data to match write {:?}",
+            String::from_utf8_lossy(data)
+        );
+        verify_write_data(&self.writes[self.write_index..], data);
+        let next_write = &self.writes[self.write_index];
+        self.write_index += 1;
+        let result = if next_write.result == OK {
+            next_write.data.len() as NetError
+        } else {
+            next_write.result
+        };
+        (next_write.mode, result)
+    }
+
+    fn all_read_data_consumed(&self) -> bool {
+        self.read_index == self.reads.len()
+    }
+
+    fn all_write_data_consumed(&self) -> bool {
+        self.write_index == self.writes.len()
+    }
+}
+
 /// SequencedSocketData: reads and writes that happen in the order of their sequence numbers, which run from 0
 /// with no gap. A read whose turn has not come waits for the writes before it, and a write for the reads.
 pub struct SequencedSocketData {
@@ -284,108 +372,13 @@ impl SequencedSocketData {
         &self.writes[self.write_index]
     }
 
-    pub fn all_read_data_consumed(&self) -> bool {
-        self.read_index == self.reads.len()
-    }
-
-    pub fn all_write_data_consumed(&self) -> bool {
-        self.write_index == self.writes.len()
-    }
-
-    /// OnRead: the next read's answer; a SYNCHRONOUS ERR_IO_PENDING when it completes later.
-    fn on_read(&mut self) -> MockRead {
-        assert_eq!(self.read_state, IoState::Idle);
-        assert!(
-            !self.all_read_data_consumed(),
-            "the application read with no read data left"
-        );
-        let next_read = self.peek_read().clone();
-        assert!(next_read.sequence_number >= self.sequence_number);
-        if next_read.sequence_number <= self.sequence_number {
-            if next_read.mode == IoMode::Synchronous {
-                self.read_index += 1;
-                self.sequence_number += 1;
-                self.maybe_post_write_complete_task();
-                return next_read;
-            }
-            if next_read.result == ERR_IO_PENDING {
-                self.read_state = IoState::Paused;
-                return MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0);
-            }
-            self.tasks
-                .borrow_mut()
-                .push_back(Task::SequencedReadComplete);
-            assert_ne!(self.write_state, IoState::Completing);
-            self.read_state = IoState::Completing;
-        } else if next_read.mode == IoMode::Synchronous {
-            panic!("unable to perform synchronous IO while stopped");
-        } else {
-            self.read_state = IoState::Pending;
-        }
-        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0)
-    }
-
-    /// OnWrite: the next write's (mode, result) after checking the bytes written begin with its data; a
-    /// partial write is legal.
-    fn on_write(&mut self, data: &[u8]) -> (IoMode, NetError) {
-        assert_eq!(self.write_state, IoState::Idle);
-        assert!(
-            !self.all_write_data_consumed(),
-            "no more mock data to match write {:?}",
-            String::from_utf8_lossy(data)
-        );
-        let next_write = self.peek_write().clone();
-        assert!(next_write.sequence_number >= self.sequence_number);
-        // VerifyWriteData, against the next write that is not a pause.
-        let expected = &self.writes[self.write_index..]
-            .iter()
-            .find(|w| !w.is_pause())
-            .expect("a write after the pauses")
-            .data;
-        if !expected.is_empty() {
-            let actual = &data[..expected.len().min(data.len())];
-            assert_eq!(
-                String::from_utf8_lossy(actual),
-                String::from_utf8_lossy(expected),
-                "the write's data"
-            );
-        }
-        if next_write.sequence_number <= self.sequence_number {
-            if next_write.mode == IoMode::Synchronous {
-                self.write_index += 1;
-                self.sequence_number += 1;
-                self.maybe_post_read_complete_task();
-                let rv = if next_write.result != OK {
-                    next_write.result
-                } else {
-                    next_write.data.len() as NetError
-                };
-                return (IoMode::Synchronous, rv);
-            }
-            if next_write.result == ERR_IO_PENDING {
-                self.write_state = IoState::Paused;
-                return (IoMode::Synchronous, ERR_IO_PENDING);
-            }
-            self.tasks
-                .borrow_mut()
-                .push_back(Task::SequencedWriteComplete);
-            assert_ne!(self.read_state, IoState::Completing);
-            self.write_state = IoState::Completing;
-        } else if next_write.mode == IoMode::Synchronous {
-            panic!("unable to perform synchronous IO while stopped");
-        } else {
-            self.write_state = IoState::Pending;
-        }
-        (IoMode::Synchronous, ERR_IO_PENDING)
-    }
-
     pub fn is_paused(&self) -> bool {
         debug_assert!(self.read_state != IoState::Paused || self.write_state != IoState::Paused);
         self.write_state == IoState::Paused || self.read_state == IoState::Paused
     }
 
-    /// Resume: passes the pause; the event after it, if already waited on, completes at once, and which is
-    /// returned for the test's loop to run as the task would be.
+    /// Resume: passes the pause; the event after it, if already waited on, completes at once: which one is
+    /// returned, for the caller to complete within the call, as Chrome's Resume does.
     pub fn resume(&mut self) -> Option<Resumed> {
         assert!(self.is_paused(), "unable to Resume when not paused");
         self.sequence_number += 1;
@@ -480,10 +473,95 @@ impl SequencedSocketData {
     }
 }
 
-/// MockTCPClientSocket over a SequencedSocketData, connected (CreateConnectedSocket). Its ReadIfReady and
-/// Write post their callbacks as Tasks; OnReadComplete and OnWriteComplete return the callback's result.
+impl SocketDataProvider for SequencedSocketData {
+    /// OnRead: the next read's answer; a SYNCHRONOUS ERR_IO_PENDING when it completes later.
+    fn on_read(&mut self) -> MockRead {
+        assert_eq!(self.read_state, IoState::Idle);
+        assert!(
+            !self.all_read_data_consumed(),
+            "the application read with no read data left"
+        );
+        let next_read = self.peek_read().clone();
+        assert!(next_read.sequence_number >= self.sequence_number);
+        if next_read.sequence_number <= self.sequence_number {
+            if next_read.mode == IoMode::Synchronous {
+                self.read_index += 1;
+                self.sequence_number += 1;
+                self.maybe_post_write_complete_task();
+                return next_read;
+            }
+            if next_read.result == ERR_IO_PENDING {
+                self.read_state = IoState::Paused;
+                return MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0);
+            }
+            self.tasks
+                .borrow_mut()
+                .push_back(Task::SequencedReadComplete);
+            assert_ne!(self.write_state, IoState::Completing);
+            self.read_state = IoState::Completing;
+        } else if next_read.mode == IoMode::Synchronous {
+            panic!("unable to perform synchronous IO while stopped");
+        } else {
+            self.read_state = IoState::Pending;
+        }
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0)
+    }
+
+    /// OnWrite: the next write's (mode, result) after checking the bytes written begin with its data; a
+    /// partial write is legal.
+    fn on_write(&mut self, data: &[u8]) -> (IoMode, NetError) {
+        assert_eq!(self.write_state, IoState::Idle);
+        assert!(
+            !self.all_write_data_consumed(),
+            "no more mock data to match write {:?}",
+            String::from_utf8_lossy(data)
+        );
+        let next_write = self.peek_write().clone();
+        assert!(next_write.sequence_number >= self.sequence_number);
+        verify_write_data(&self.writes[self.write_index..], data);
+        if next_write.sequence_number <= self.sequence_number {
+            if next_write.mode == IoMode::Synchronous {
+                self.write_index += 1;
+                self.sequence_number += 1;
+                self.maybe_post_read_complete_task();
+                let rv = if next_write.result != OK {
+                    next_write.result
+                } else {
+                    next_write.data.len() as NetError
+                };
+                return (IoMode::Synchronous, rv);
+            }
+            if next_write.result == ERR_IO_PENDING {
+                self.write_state = IoState::Paused;
+                return (IoMode::Synchronous, ERR_IO_PENDING);
+            }
+            self.tasks
+                .borrow_mut()
+                .push_back(Task::SequencedWriteComplete);
+            assert_ne!(self.read_state, IoState::Completing);
+            self.write_state = IoState::Completing;
+        } else if next_write.mode == IoMode::Synchronous {
+            panic!("unable to perform synchronous IO while stopped");
+        } else {
+            self.write_state = IoState::Pending;
+        }
+        (IoMode::Synchronous, ERR_IO_PENDING)
+    }
+
+    fn all_read_data_consumed(&self) -> bool {
+        self.read_index == self.reads.len()
+    }
+
+    fn all_write_data_consumed(&self) -> bool {
+        self.write_index == self.writes.len()
+    }
+}
+
+/// MockTCPClientSocket over a socket data provider, connected (CreateConnectedSocket). Its ReadIfReady and
+/// Write post their callbacks as Tasks to `tasks`, the test's runner; OnReadComplete and OnWriteComplete return
+/// the callback's result.
 pub struct MockTcpClientSocket {
-    data: Rc<RefCell<SequencedSocketData>>,
+    data: Rc<RefCell<dyn SocketDataProvider>>,
     tasks: TaskRunner,
     connected: bool,
     peer_closed_connection: bool,
@@ -496,11 +574,10 @@ pub struct MockTcpClientSocket {
 }
 
 impl MockTcpClientSocket {
-    pub fn new(data: &Rc<RefCell<SequencedSocketData>>) -> Self {
-        let tasks = data.borrow().tasks.clone();
+    pub fn new(data: Rc<RefCell<dyn SocketDataProvider>>, tasks: &TaskRunner) -> Self {
         Self {
-            data: data.clone(),
-            tasks,
+            data,
+            tasks: tasks.clone(),
             connected: true,
             peer_closed_connection: false,
             was_used_to_convey_data: false,

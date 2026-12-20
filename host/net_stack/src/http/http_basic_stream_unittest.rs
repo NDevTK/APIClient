@@ -52,7 +52,7 @@ impl Env {
         let data = Rc::new(RefCell::new(SequencedSocketData::new(
             reads, writes, &tasks,
         )));
-        let socket = MockTcpClientSocket::new(&data);
+        let socket = MockTcpClientSocket::new(data.clone(), &tasks);
         let stream = HttpBasicStream::new(
             StreamSocketHandle::new(socket, SocketReuseType::Unused),
             is_for_get_to_http_proxy,

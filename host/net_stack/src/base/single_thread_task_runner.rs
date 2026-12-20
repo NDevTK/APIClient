@@ -6,8 +6,8 @@
 //! A task runs once its time to run, posting time plus delay, is reached; tasks due at one time run in posting
 //! order (TemporalOrder). A cancelled task neither runs nor counts as pending.
 //!
-//! Not ported: TakePendingTasks, ProcessNextNTasks, RunLoop's binding and the runner's own thread checks, which
-//! nothing here calls; this runner is single-threaded by construction (Rc).
+//! Not ported: TakePendingTasks, RunLoop's binding and the runner's own thread checks, which nothing here calls;
+//! this runner is single-threaded by construction (Rc).
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -138,7 +138,13 @@ impl SingleThreadTaskRunner {
     /// RunUntilIdle: runs every task due now, including those the tasks it runs post, without moving the
     /// clock.
     pub fn run_until_idle(&self) {
-        self.process_tasks_no_later_than(TimeDelta::default());
+        self.process_tasks_no_later_than(TimeDelta::default(), None);
+    }
+
+    /// ProcessNextNTasks: runs the next `n` tasks, or all of them for None, each with the clock at its time to
+    /// run. A cancelled task counts toward `n`, as Chrome's loop counts each task it dequeues.
+    pub fn process_next_n_tasks(&self, n: Option<usize>) {
+        self.process_tasks_no_later_than(TimeDelta::MAX, n);
     }
 
     /// FastForwardBy: runs every task due within `delta`, each with the clock at its time to run, then moves the
@@ -149,13 +155,13 @@ impl SingleThreadTaskRunner {
             "fast-forward by {delta:?} goes back"
         );
         let original_now_ticks = self.now_ticks();
-        self.process_tasks_no_later_than(delta);
+        self.process_tasks_no_later_than(delta, None);
         self.forward_clock_until_tick_time(original_now_ticks + delta);
     }
 
     /// FastForwardUntilNoTasksRemain.
     pub fn fast_forward_until_no_tasks_remain(&self) {
-        self.process_tasks_no_later_than(TimeDelta::MAX);
+        self.process_tasks_no_later_than(TimeDelta::MAX, None);
     }
 
     /// AdvanceMockTickClock: moves the clock by `delta` and runs nothing.
@@ -191,11 +197,14 @@ impl SingleThreadTaskRunner {
             .map_or(TimeDelta::MAX, |t| t - self.now_ticks())
     }
 
-    /// ProcessTasksNoLaterThan: runs, in order, every task due within `max_delta` of the clock at the call. The
-    /// heap is not borrowed while a task runs, so a task may post.
-    fn process_tasks_no_later_than(&self, max_delta: TimeDelta) {
+    /// ProcessTasksNoLaterThan: runs, in order, every task due within `max_delta` of the clock at the call, up to
+    /// `limit` dequeued tasks. The heap is not borrowed while a task runs, so a task may post.
+    fn process_tasks_no_later_than(&self, max_delta: TimeDelta, limit: Option<usize>) {
+        debug_assert!(max_delta >= TimeDelta::default());
         let original_now_ticks = self.now_ticks();
-        loop {
+        let mut dequeued = 0;
+        while limit.is_none_or(|limit| dequeued < limit) {
+            dequeued += 1;
             let next = {
                 let mut tasks = self.tasks.borrow_mut();
                 match tasks.peek() {
@@ -228,9 +237,9 @@ impl SingleThreadTaskRunner {
 #[cfg(test)]
 mod tests {
     //! base/test/test_mock_time_task_runner_unittest.cc. Basic runs the standalone type alone, since this runner
-    //! binds to no thread; CancelPendingTask cancels through the task's handle, as CancelableOnceClosure's
-    //! Cancel does. Not ported: DefaultUnbound, RunLoopDriveableWhenBound, AvoidCaptureWhenBound and
-    //! RunLoopQuitFromIdle (thread binding and RunLoop), TakePendingTasks and ProcessNextNTasks.
+    //! binds to no thread; CancelPendingTask and ProcessNextNTasks cancel through the task's handle, as
+    //! CancelableOnceClosure's Cancel does. Not ported: DefaultUnbound, RunLoopDriveableWhenBound,
+    //! AvoidCaptureWhenBound and RunLoopQuitFromIdle (thread binding and RunLoop), and TakePendingTasks.
 
     use super::*;
 
@@ -340,5 +349,53 @@ mod tests {
             task_runner.now_ticks()
         );
         assert_eq!(2, task_runner.get_pending_task_count());
+    }
+
+    #[test]
+    fn process_next_n_tasks() {
+        let mock_time_task_runner = runner();
+        let counter = Rc::new(Cell::new(0));
+
+        mock_time_task_runner.post_task(counter_task(&counter, 1));
+        mock_time_task_runner.post_task(counter_task(&counter, 32));
+
+        let task1 = mock_time_task_runner
+            .post_cancelable_delayed_task(TimeDelta::default(), counter_task(&counter, 16));
+
+        mock_time_task_runner
+            .post_delayed_task(TimeDelta::from_seconds(3), counter_task(&counter, 256));
+        mock_time_task_runner
+            .post_delayed_task(TimeDelta::from_seconds(1), counter_task(&counter, 64));
+        mock_time_task_runner.post_delayed_task(
+            TimeDelta::from_seconds(20 * 60),
+            counter_task(&counter, 1024),
+        );
+        mock_time_task_runner
+            .post_delayed_task(TimeDelta::from_days(20), counter_task(&counter, 4096));
+        task1.cancel_task();
+
+        let mut expected_value = 0;
+        assert_eq!(expected_value, counter.get());
+        mock_time_task_runner.process_next_n_tasks(Some(0));
+        assert_eq!(expected_value, counter.get());
+
+        mock_time_task_runner.process_next_n_tasks(Some(2));
+        expected_value += 1;
+        expected_value += 32;
+        assert_eq!(expected_value, counter.get());
+
+        // The next task was cancelled, so the counter does not change.
+        mock_time_task_runner.process_next_n_tasks(Some(1));
+        assert_eq!(expected_value, counter.get());
+
+        mock_time_task_runner.process_next_n_tasks(Some(1));
+        expected_value += 64;
+        assert_eq!(expected_value, counter.get());
+
+        mock_time_task_runner.process_next_n_tasks(None);
+        expected_value += 256;
+        expected_value += 1024;
+        expected_value += 4096;
+        assert_eq!(expected_value, counter.get());
     }
 }
