@@ -106,7 +106,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
 /* ---- matching transition-property values ------------------------------------------------------------------- */
 
 typedef struct {
-    CssComputedList property, duration, delay;
+    CssComputedList property, duration, timing, delay;
 } CtLists;
 
 static const char *ct_item(const CssComputedList *l, int i) { return l->v[i % l->n]; }
@@ -217,9 +217,12 @@ static char *ct_value(lxb_dom_element_t *el, const char *prop)
 /* ---- starting, completing and canceling --------------------------------------------------------------------- */
 
 /* Level 1 §3's start a transition of `prop` from `start` to `end` on the element `wrap`, its timing item `i`'s,
-   with Level 2 §3.2's `generation`. OWNED: the CSSTransition. */
+   with Level 2 §3.2's `generation`, the reversing-adjusted start value `reversing` and the reversing shortening
+   factor `factor` (§3.1 "Faster reversing of interrupted transitions"), which scales the duration and a negative
+   delay. OWNED: the CSSTransition. */
 static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int i, const char *prop,
-                        const char *start, const char *end, int32_t generation)
+                        const char *start, const char *end, int32_t generation, const char *reversing,
+                        double factor)
 {
     JSValue fx = JS_NewObjectProto(ctx, JS_NULL), proto = JS_GetClassProto(ctx, g_class);
     JSValue tl = animation_timeline_default(ctx), a, slots;
@@ -227,9 +230,12 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
 
     CHECK(!JS_IsException(fx), "a CSS transition's effect timing could not be allocated");
     (void)ct_combined(l, i, &duration, &delay);
-    /* The effect timing Chrome 155 gives a transition (css24-chrome/xfill.html): one iteration, fill backwards. */
-    JS_SetPropertyStr(ctx, fx, "duration", JS_NewFloat64(ctx, fmax(duration, 0)));
-    JS_SetPropertyStr(ctx, fx, "delay", JS_NewFloat64(ctx, delay));
+    DCHECK(factor > 0 && factor <= 1, "a transition was started with a reversing shortening factor outside (0, 1]");
+    /* The effect timing Chrome 155 gives a transition (css24-chrome/xfill.html): one iteration, fill backwards,
+       and the matching transition-timing-function item as the effect easing (css25-chrome/rev.html). */
+    JS_SetPropertyStr(ctx, fx, "duration", JS_NewFloat64(ctx, fmax(duration, 0) * factor));
+    JS_SetPropertyStr(ctx, fx, "delay", JS_NewFloat64(ctx, delay < 0 ? delay * factor : delay));
+    JS_SetPropertyStr(ctx, fx, "easing", JS_NewString(ctx, ct_item(&l->timing, i)));
     JS_SetPropertyStr(ctx, fx, "iterations", JS_NewFloat64(ctx, 1));
     JS_SetPropertyStr(ctx, fx, "endDelay", JS_NewFloat64(ctx, 0));
     JS_SetPropertyStr(ctx, fx, "iterationStart", JS_NewFloat64(ctx, 0));
@@ -243,6 +249,8 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
     JS_SetPropertyStr(ctx, slots, "cssTransitionProperty", JS_NewString(ctx, prop));
     JS_SetPropertyStr(ctx, slots, "cssTransitionStart", JS_NewString(ctx, start));
     JS_SetPropertyStr(ctx, slots, "cssTransitionEnd", JS_NewString(ctx, end));
+    JS_SetPropertyStr(ctx, slots, "cssTransitionReversingStart", JS_NewString(ctx, reversing));
+    JS_SetPropertyStr(ctx, slots, "cssTransitionShortening", JS_NewFloat64(ctx, factor));
     JS_SetPropertyStr(ctx, slots, "cssTransitionGeneration", JS_NewInt32(ctx, generation));
     JS_FreeValue(ctx, slots);
     if (!animation_play(ctx, a, false)) JS_FreeValue(ctx, JS_GetException(ctx));
@@ -283,10 +291,91 @@ static JSContext *ct_realm(lxb_dom_element_t *el)
     return ctx;
 }
 
-/* Level 1 §3's steps for one property `prop` whose after-change value is `after` (OWNED by the caller), with
-   matching item `idx` (-1 for none). */
-static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, const CtLists *l, const char *prop,
-                        const char *after, int idx)
+/* A number slot of `animation`. */
+static double ct_slot_number(JSContext *ctx, JSValueConst animation, const char *k)
+{
+    JSValue v = ct_slot(ctx, animation, k);
+    double d = 0;
+
+    DCHECK(JS_IsNumber(v), "a CSSTransition's number slot is absent: ct_start writes every one");
+    JS_ToFloat64(ctx, &d, v);
+    JS_FreeValue(ctx, v);
+    return d;
+}
+
+/* The `color` `currentcolor` stands for in `prop` on `el`: the element's used colour, or for `color` itself its
+   parent's (CSS Color 4 §6.4 "The currentcolor keyword"). False for the initial value. */
+static bool ct_current_color(lxb_dom_element_t *el, const char *prop, CssColor *out)
+{
+    lxb_dom_element_t *from = strcmp(prop, "color") == 0 ? css_parent_element(el) : el;
+
+    return from != NULL && css_used_color(from, "color", out);
+}
+
+/* Level 1 §3's "current value of the property in the running transition" `run` on `el`: its start and end values
+   interpolated at its effect's transformed progress (Web Animations §4.7.7), and that progress in `*progress`.
+   OWNED. */
+static char *ct_current(JSContext *ctx, lxb_dom_element_t *el, JSValueConst run, const char *prop, double *progress)
+{
+    JSValue s = ct_slot(ctx, run, "cssTransitionStart"), e = ct_slot(ctx, run, "cssTransitionEnd");
+    const char *start = JS_ToCString(ctx, s), *end = JS_ToCString(ctx, e);
+    CssColor current;
+    bool resolved = animation_transformed_progress(ctx, run, progress), has = ct_current_color(el, prop, &current);
+    char *v;
+
+    DCHECK(resolved, "a running CSS transition has no transformed progress: a transition's effect fills backwards "
+                     "and leaves the running set when it finishes, so its active time is resolved while it runs");
+    CHECK(start != NULL && end != NULL, "CSS Transitions: OOM reading a transition's values");
+    v = css_interpolation_at(prop, start, end, *progress, has ? &current : NULL);
+    JS_FreeCString(ctx, start);
+    JS_FreeCString(ctx, end);
+    JS_FreeValue(ctx, s);
+    JS_FreeValue(ctx, e);
+    return v;
+}
+
+/* Level 1 §3's arms for a running transition `run` of `prop` whose end value is not `after`, with matching item
+   `idx`: cancel it, and start a reversed (§3.1) or a new transition from its current value where that value and
+   `after` are transitionable and differ. */
+static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb_dom_element_t *el,
+                         const CtLists *l, const char *prop, const char *after, int idx, JSValueConst run)
+{
+    JSValue running = ct_get(ctx, rec, "running"), rs = ct_slot(ctx, run, "cssTransitionReversingStart");
+    JSValue re = ct_slot(ctx, run, "cssTransitionEnd"), g = ct_get(ctx, rec, "generation");
+    const char *reversing = JS_ToCString(ctx, rs), *end = JS_ToCString(ctx, re);
+    double progress, old_factor = ct_slot_number(ctx, run, "cssTransitionShortening"), duration, delay, factor;
+    char *current = ct_current(ctx, el, run, prop, &progress);
+    int32_t gen = 0;
+
+    CHECK(reversing != NULL && end != NULL, "CSS Transitions: OOM reading a transition's values");
+    JS_ToInt32(ctx, &gen, g);
+    ct_cancel(ctx, running, prop);
+    if (strcmp(current, after) != 0 && css_interpolation_merges(prop, current, after) &&
+        ct_combined(l, idx, &duration, &delay) > 0) {
+        if (strcmp(reversing, after) == 0) {
+            factor = fmin(fabs(progress * old_factor + 1 - old_factor), 1);
+            /* A factor of 0 is a transition whose current value is its reversing-adjusted start, which equals
+               `after`, so the arm above has already cancelled it. */
+            DCHECK(factor > 0, "a reversal reached a shortening factor of 0 with the current value unequal to the "
+                               "after-change value");
+            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
+        } else {
+            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
+        }
+    }
+    free(current);
+    JS_FreeCString(ctx, reversing);
+    JS_FreeCString(ctx, end);
+    JS_FreeValue(ctx, rs);
+    JS_FreeValue(ctx, re);
+    JS_FreeValue(ctx, g);
+    JS_FreeValue(ctx, running);
+}
+
+/* Level 1 §3's steps for one property `prop` of `el` whose after-change value is `after` (OWNED by the caller),
+   with matching item `idx` (-1 for none). */
+static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb_dom_element_t *el,
+                        const CtLists *l, const char *prop, const char *after, int idx)
 {
     JSValue before_set = ct_get(ctx, rec, "before"), running = ct_get(ctx, rec, "running");
     JSValue completed = ct_get(ctx, rec, "completed"), run = ct_get(ctx, running, prop);
@@ -316,7 +405,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, con
             JS_ToInt32(ctx, &gen, g);
             JS_FreeValue(ctx, g);
             ct_delete(ctx, completed, prop);
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, b, after, gen));
+            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, b, after, gen, b, 1));
         } else if (c != NULL && strcmp(c, after) != 0) {
             ct_delete(ctx, completed, prop);
         }
@@ -324,13 +413,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, con
     if (JS_IsObject(run) && idx < 0) {
         ct_cancel(ctx, running, prop);
     } else if (JS_IsObject(run) && !ct_slot_is(ctx, run, "cssTransitionEnd", after)) {
-        double duration, delay;
-
-        if (ct_combined(l, idx, &duration, &delay) > 0)
-            DFAIL("CSS Transitions Level 1 §3 reached a running transition whose end value is no longer the "
-                  "after-change value and a combined duration over 0s: build css-values-4 §3 interpolation so the "
-                  "running transition's current value can be compared and a reversal started from it");
-        ct_cancel(ctx, running, prop);
+        ct_interrupt(ctx, wrap, rec, el, l, prop, after, idx, run);
     }
     if (c != NULL && idx < 0) ct_delete(ctx, completed, prop);
     JS_FreeCString(ctx, b);
@@ -399,6 +482,7 @@ void css_transitions_update(lxb_dom_element_t *el)
     }
     css_computed_list(el, "transition-property", &l.property);
     css_computed_list(el, "transition-duration", &l.duration);
+    css_computed_list(el, "transition-timing-function", &l.timing);
     css_computed_list(el, "transition-delay", &l.delay);
     match = ct_match(ctx, &l);
     if (!JS_IsObject(rec)) {
@@ -412,6 +496,7 @@ void css_transitions_update(lxb_dom_element_t *el)
             JS_FreeValue(ctx, match);
             css_computed_list_free(&l.property);
             css_computed_list_free(&l.duration);
+            css_computed_list_free(&l.timing);
             css_computed_list_free(&l.delay);
             goto out;
         }
@@ -444,7 +529,7 @@ void css_transitions_update(lxb_dom_element_t *el)
         JS_ToInt32(ctx, &idx, ix);
         JS_FreeValue(ctx, ix);
         DCHECK(after != NULL, "a longhand css_computed_models answers for computed to no value");
-        ct_property(ctx, wrap, rec, &l, p, after, idx);
+        ct_property(ctx, wrap, rec, el, &l, p, after, idx);
         if (idx >= 0) JS_SetPropertyStr(ctx, before, p, JS_NewString(ctx, after));
         free(after);
         JS_FreeCString(ctx, p);
@@ -454,6 +539,7 @@ void css_transitions_update(lxb_dom_element_t *el)
     JS_FreeValue(ctx, match);
     css_computed_list_free(&l.property);
     css_computed_list_free(&l.duration);
+    css_computed_list_free(&l.timing);
     css_computed_list_free(&l.delay);
 out:
     JS_FreeValue(ctx, len);

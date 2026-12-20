@@ -71,6 +71,9 @@ AnimationPhase animation_effect_phase(JSContext *ctx, JSValueConst animation);
 bool animation_active_time(JSContext *ctx, JSValueConst animation, bool fill_both, double *out);
 /* §4.7.5's current iteration index; false where unresolved. */
 bool animation_current_iteration(JSContext *ctx, JSValueConst animation, double *out);
+/* §4.7.7's transformed progress of the associated effect, through its timing's `direction` and `easing` (a
+   computed <easing-function>); false where unresolved. */
+bool animation_transformed_progress(JSContext *ctx, JSValueConst animation, double *out);
 /* A number of the associated effect's timing: "delay", "duration", "iterations", "iterationStart", or
    "activeDuration" (§4.6.5.2) and "endTime" (§4.6.5.3). */
 double animation_effect_number(JSContext *ctx, JSValueConst animation, const char *name);

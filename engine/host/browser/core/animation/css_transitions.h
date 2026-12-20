@@ -6,10 +6,10 @@
  * "Starting of transitions" gives a transition its owning element, §3.2 "The current transition generation" its
  * generation and CSS Transitions Level 2 §4.1 "Animation composite order" its order. An element's sets and its
  * before-change values are held on its wrapper, so every update is the running flow's own write.
- * Named residual. Not covered: a transition's effect on computed values (Level 1 §4 "Application of transitions"),
- * the current value a reversal starts from (§3.1), and the transition events (Level 2 §5.1). Next diff: a running
- * transition's current value through its easing, from core/animation/css_interpolation.h. Its absence shows as an element with a running
- * CSSTransition whose computed value is already the end value, and as no `transitionrun` reaching a listener. */
+ * Named residual. Not covered: a transition's effect on computed values (Level 1 §4 "Application of transitions")
+ * and the transition events (Level 2 §5.1). Next diff: §4's application at the cascade's transition band. Its
+ * absence shows as an element with a running CSSTransition whose computed value is already the end value, and as
+ * no `transitionrun` reaching a listener. */
 #ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 #define ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 

@@ -9,7 +9,9 @@
    a rule's `style`, and reads the projection beside what the element computes and lays out, then rewrites the
    attribute with the same bytes and with one more; its fork paragraph, on the fork paragraph's pin, has each world
    write and read back its own zero-duration transition. The model paragraph starts, keeps and cancels
-   CSSTransitions through getAnimations(); its fork, on the same pin, cancels in one world only. One of
+   CSSTransitions through getAnimations(); its fork, on the same pin, cancels in one world only. The interrupt
+   paragraph starts only pairs that interpolate, then reverses, cancels and retargets a running transition; its
+   fork reverses in one world and cancels in the other. One of
    test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #define ENGINE_HOST_FIXTURE_CSSTRANSITION_H
@@ -162,6 +164,18 @@ static const char HTML_CSSTRANSITION[] =
     "e.transition = 'none'; var xfr = xf.getAnimations().length + ' ' + xfa.playState + ' ' + xfa.transitionProp"
     "erty; fetch('/api/csstransitionmodelfork?r=' + (xfr === '0 idle opacity' ? 'R' : xfr === '1 running opacity"
     "' ? 'X' : 'BAD'));</script>"
+    "<script>var ro = []; function rt(p, tr, a, b) { var e = document.createElement('div'); document.body.appendC"
+    "hild(e); e.style.setProperty(p, a); e.getAnimations(); e.style.transition = tr; e.getAnimations(); e.style.s"
+    "etProperty(p, b); e.getAnimations(); return e; } ['width auto 10px', 'z-index auto 5', 'line-height 10px 2',"
+    " 'left 10px 50%', 'opacity 0 1'].forEach(function (s) { var w = s.split(' '); ro.push(rt(w[0], w[0] + ' 10s "
+    "linear', w[1], w[2]).getAnimations().length); }); function rr(back) { var e = rt('margin-left', 'margin-left"
+    " 10s linear', '0px', '100px'), a = e.getAnimations()[0]; a.currentTime = 2500; e.style.marginLeft = back; e."
+    "getAnimations(); var n = e.getAnimations(); return n.length + ' ' + (n.length ? n[0] !== a : '-') + ' ' + a."
+    "playState + ' ' + (n.length ? n[0].playState : '-'); } ro.push(rr('0px'), rr('25px'), rr('50px')); var rv = "
+    "ro.join('|'); fetch('/api/csstransitionrev?v=' + (rv === '0|0|0|1|1|1 true idle running|0 - idle -|1 true id"
+    "le running' ? 'CSSTRANSITIONREVOK' : 'CSSTRANSITIONREVBAD:' + encodeURIComponent(rv))); var rf = rr(tfv === "
+    "'r' ? '0px' : '25px'); fetch('/api/csstransitionrevfork?r=' + (rf === '1 true idle running' ? 'R' : rf === '"
+    "0 - idle -' ? 'X' : 'BAD'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 

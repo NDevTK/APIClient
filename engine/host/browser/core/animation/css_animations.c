@@ -145,6 +145,9 @@ static JSValue ca_effect(JSContext *ctx, JSValueConst target, const CaList *list
     JS_SetPropertyStr(ctx, fx, "iterationStart", JS_NewFloat64(ctx, 0));
     JS_SetPropertyStr(ctx, fx, "direction", JS_NewString(ctx, ca_item(&lists[4], i)));
     JS_SetPropertyStr(ctx, fx, "fill", JS_NewString(ctx, ca_item(&lists[5], i)));
+    /* CSS Animations Level 2 §4.3 "The animation-easing property": its `auto` sets the effect easing function to
+       linear, which is every element's value while Chrome 155 ships no animation-easing. */
+    JS_SetPropertyStr(ctx, fx, "easing", JS_NewString(ctx, "linear"));
     /* Web Animations §4.6.7's effect target: the element the keyframes apply to, here the owning element. */
     JS_SetPropertyStr(ctx, fx, "target", JS_DupValue(ctx, target));
     return fx;

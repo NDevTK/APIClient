@@ -17,6 +17,7 @@
 #include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
+#include "core/css/css_easing_function.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
@@ -1090,7 +1091,9 @@ bool animation_active_time(JSContext *ctx, JSValueConst animation, bool fill_bot
     return resolved;
 }
 
-bool animation_current_iteration(JSContext *ctx, JSValueConst animation, double *out)
+/* §4.7.4's simple iteration progress and §4.7.5's current iteration index; false where the active time is
+   unresolved. */
+static bool an_iteration(JSContext *ctx, JSValueConst animation, double *simple_out, double *out)
 {
     AnimationPhase p = animation_effect_phase(ctx, animation);
     double active, duration, iterations, start, overall, simple;
@@ -1099,7 +1102,11 @@ bool animation_current_iteration(JSContext *ctx, JSValueConst animation, double 
     duration = animation_effect_number(ctx, animation, "duration");
     iterations = animation_effect_number(ctx, animation, "iterations");
     start = animation_effect_number(ctx, animation, "iterationStart");
-    if (p == ANIMATION_PHASE_AFTER && isinf(iterations)) { *out = INFINITY; return true; }
+    if (p == ANIMATION_PHASE_AFTER && isinf(iterations)) {
+        *simple_out = fmod(start, 1.0);
+        *out = INFINITY;
+        return true;
+    }
     /* §4.7.3 overall progress. */
     overall = duration == 0 ? (p == ANIMATION_PHASE_BEFORE ? 0 : iterations) : active / duration;
     overall += start;
@@ -1109,8 +1116,53 @@ bool animation_current_iteration(JSContext *ctx, JSValueConst animation, double 
         active == animation_effect_number(ctx, animation, "activeDuration") && iterations != 0)
         simple = 1.0;
     /* §4.7.5. */
+    *simple_out = simple;
     *out = simple == 1.0 ? floor(overall) - 1 : floor(overall);
     return true;
+}
+
+bool animation_current_iteration(JSContext *ctx, JSValueConst animation, double *out)
+{
+    double simple;
+
+    return an_iteration(ctx, animation, &simple, out);
+}
+
+bool animation_transformed_progress(JSContext *ctx, JSValueConst animation, double *out)
+{
+    JSValue slots = animation_slots(ctx, animation), effect = sget(ctx, slots, "effect");
+    JSValue dv = JS_GetPropertyStr(ctx, effect, "direction"), ev = JS_GetPropertyStr(ctx, effect, "easing");
+    const char *dir = JS_ToCString(ctx, dv), *easing = JS_ToCString(ctx, ev);
+    AnimationPhase phase = animation_effect_phase(ctx, animation);
+    double simple, iteration, d;
+    bool resolved, forwards = true;
+    CssEasingFunction f;
+
+    DCHECK(JS_IsString(dv) && JS_IsString(ev) && dir != NULL && easing != NULL,
+           "an effect's progress was asked with no direction or easing in its timing: its producer sets both");
+    resolved = an_iteration(ctx, animation, &simple, &iteration);
+    if (resolved) {
+        /* §4.7.6 Calculating the directed progress. */
+        if (strcmp(dir, "reverse") == 0) {
+            forwards = false;
+        } else if (strcmp(dir, "normal") != 0) {
+            d = iteration + (strcmp(dir, "alternate-reverse") == 0);
+            forwards = isinf(d) || fmod(d, 2) == 0;
+        }
+        /* §4.7.7 Calculating the transformed progress: the before flag, then the effect easing function. */
+        css_easing_function_parse_computed(easing, &f);
+        *out = css_easing_function_output(&f, forwards ? simple : 1.0 - simple,
+                                          (phase == ANIMATION_PHASE_BEFORE && forwards) ||
+                                              (phase == ANIMATION_PHASE_AFTER && !forwards));
+        css_easing_function_release(&f);
+    }
+    JS_FreeCString(ctx, dir);
+    JS_FreeCString(ctx, easing);
+    JS_FreeValue(ctx, dv);
+    JS_FreeValue(ctx, ev);
+    JS_FreeValue(ctx, effect);
+    JS_FreeValue(ctx, slots);
+    return resolved;
 }
 
 bool animation_replaceable(JSContext *ctx, JSValueConst animation)
