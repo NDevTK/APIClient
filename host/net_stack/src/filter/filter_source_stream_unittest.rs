@@ -4,7 +4,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::filter_source_stream::{Filter, FilterSourceStream, get_content_encoding_types};
+use super::filter_source_stream::{
+    Filter, FilterSourceStream, create_decoding_source_stream, get_content_encoding_types,
+};
 use super::mock_source_stream::{MockSourceStream, Mode};
 use super::source_stream::SourceStream;
 use super::source_stream_type::SourceStreamType;
@@ -481,5 +483,70 @@ fn get_content_encoding_types_cases() {
     for (headers, expected, comment) in cases {
         let headers = HttpResponseHeaders::new(&assemble_raw_headers(headers.as_bytes()));
         assert_eq!(get_content_encoding_types(&headers), *expected, "{comment}");
+    }
+}
+
+/// `content` as a zstd frame of raw blocks (RFC 8878 §3.1.1.2.2 Block_Type), 1 KiB each, window 2^17.
+fn raw_zstd_frame(content: &[u8]) -> Vec<u8> {
+    let mut f = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    f.extend_from_slice(&[0x00, 7 << 3]);
+    let blocks: Vec<&[u8]> = if content.is_empty() {
+        vec![&[]]
+    } else {
+        content.chunks(1024).collect()
+    };
+    for (i, block) in blocks.iter().enumerate() {
+        let last = u32::from(i + 1 == blocks.len());
+        f.extend_from_slice(&(last | ((block.len() as u32) << 3)).to_le_bytes()[..3]);
+        f.extend_from_slice(block);
+    }
+    f
+}
+
+/// CreateDecodingSourceStream, which the C++ suite does not test: each arm, and chains decoded last coding
+/// first.
+#[test]
+fn create_decoding_source_stream_chains() {
+    use SourceStreamType::*;
+    let ramp: Vec<u8> = (0..4032u32).map(|i| i as u8).collect();
+    let deflate = include_bytes!("testdata/deflate.bin");
+    let google_txt = include_bytes!("../brotli/filter_unittests/google.txt");
+    let google_br = include_bytes!("../brotli/filter_unittests/google.br");
+    let gzip_hello = [
+        0x1f, 0x8b, 0x08, 0x00, 0x2b, 0x02, 0x84, 0x55, 0x00, 0x03, 0xf3, 0x48, 0xcd, 0xc9, 0xc9,
+        0xd7, 0x51, 0x08, 0xcf, 0x2f, 0xca, 0x49, 0x51, 0x04, 0x00, 0xd0, 0xc3, 0x4a, 0xec, 0x0d,
+        0x00, 0x00, 0x00,
+    ];
+    let cases: [(&[SourceStreamType], Vec<u8>, &[u8]); 5] = [
+        (&[Gzip], gzip_hello.to_vec(), b"Hello, World!"),
+        (&[Brotli], google_br.to_vec(), google_txt),
+        (&[Brotli, Zstd], raw_zstd_frame(google_br), google_txt),
+        (
+            &[Deflate, Zstd, Zstd],
+            raw_zstd_frame(&raw_zstd_frame(deflate)),
+            &ramp,
+        ),
+        (&[], b"identity".to_vec(), b"identity"),
+    ];
+    for (types, body, want) in cases {
+        let source = Rc::new(MockSourceStream::new());
+        source.add_read_result(&body, OK, Mode::Sync);
+        source.add_read_result(&[], OK, Mode::Sync);
+        let stream = create_decoding_source_stream(source, types);
+        let out = IoBuffer::new(1000);
+        let mut decoded = Vec::new();
+        loop {
+            let rv = stream.read(
+                &out,
+                1000,
+                Box::new(|_| unreachable!("every read is synchronous")),
+            );
+            assert!(rv >= OK, "{types:?} answered {rv}");
+            if rv == OK {
+                break;
+            }
+            decoded.extend_from_slice(&out.span()[..rv as usize]);
+        }
+        assert!(decoded == want, "{types:?}");
     }
 }

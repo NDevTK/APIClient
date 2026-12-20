@@ -8,8 +8,11 @@
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
+use super::brotli_source_stream::create_brotli_source_stream;
+use super::gzip_source_stream::create_gzip_source_stream;
 use super::source_stream::SourceStream;
 use super::source_stream_type::SourceStreamType;
+use super::zstd_source_stream::create_zstd_source_stream;
 use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::{DrainableIoBuffer, IoBuffer};
 use crate::base::net_errors::{ERR_IO_PENDING, NetError, OK};
@@ -326,4 +329,26 @@ pub fn get_content_encoding_types(headers: &HttpResponseHeaders) -> Vec<SourceSt
         }
     }
     types
+}
+
+/// CreateDecodingSourceStream: `upstream` decoded through each coding of `types` (Content-Encoding's order),
+/// the last applied coding decoded first. Every type is one get_content_encoding_types answers; kNone and
+/// kUnknown never reach here. Chrome answers nullptr only for zstd in a build without it, which this port is not.
+pub fn create_decoding_source_stream(
+    mut upstream: Rc<dyn SourceStream>,
+    types: &[SourceStreamType],
+) -> Rc<dyn SourceStream> {
+    for &ty in types.iter().rev() {
+        upstream = match ty {
+            SourceStreamType::Brotli => create_brotli_source_stream(upstream),
+            SourceStreamType::Gzip | SourceStreamType::Deflate => {
+                create_gzip_source_stream(upstream, ty)
+            }
+            SourceStreamType::Zstd => create_zstd_source_stream(upstream),
+            SourceStreamType::None | SourceStreamType::Unknown => {
+                unreachable!("{ty:?} is no coding to decode")
+            }
+        };
+    }
+    upstream
 }
