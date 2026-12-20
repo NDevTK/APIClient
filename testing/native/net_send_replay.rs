@@ -113,7 +113,12 @@ fn main() {
                 let r = request.take().expect("a send follows a request");
                 let mut out = stdout.lock();
                 let answer = net
-                    .issue(partition, PrivacyMode::Disabled, &r)
+                    .issue(
+                        partition,
+                        PrivacyMode::Disabled,
+                        &r,
+                        apiclient_net::CredentialState::Credentialed,
+                    )
                     .and_then(|id| {
                         let done = net.next_answers();
                         assert!(

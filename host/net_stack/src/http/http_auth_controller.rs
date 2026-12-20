@@ -367,6 +367,11 @@ impl HttpAuthController {
         }
     }
 
+    /// The source of the identity in use, which a send's record states in place of the field it made.
+    pub fn identity_source(&self) -> IdentitySource {
+        self.identity.source
+    }
+
     pub fn have_auth_handler(&self) -> bool {
         self.handler.is_some()
     }

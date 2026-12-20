@@ -6,6 +6,7 @@
 mod broker;
 pub mod protocol;
 pub mod proxy;
+pub mod proxy_auth;
 pub mod tls_sessions;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,11 +17,12 @@ use std::time::Duration;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
 use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
+use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
-use apiclient_net_stack::base::net_errors::ERR_PROXY_AUTH_REQUESTED;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
+pub use proxy_auth::CredentialState;
 
 pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 pub use apiclient_net_stack::base::request_priority::{
@@ -100,14 +102,15 @@ pub enum SendError {
 /// One send's answer: the reply, or why there is none.
 pub type Answer = Result<Reply, SendError>;
 
-/// A send that is out, as the zone decided it when it issued it: its partition, privacy mode, URL and proxy, and
-/// the peer its new connections reach.
+/// A send that is out, as the zone decided it when it issued it: its partition, privacy mode, URL and proxy, the
+/// peer its new connections reach, and whether the person's credentials may ride on it.
 struct Out {
     partition: String,
     privacy_mode: PrivacyMode,
     url: String,
     proxy: Option<String>,
     peer: broker::Peer,
+    credentials: CredentialState,
 }
 
 /// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
@@ -122,6 +125,10 @@ pub struct NetProcess {
     out: BTreeMap<u64, Out>,
     /// The TLS session cache and what it keeps of each TLS connection handed to the process.
     tls_sessions: tls_sessions::TlsSessions,
+    /// The proxy authentication cache and each tunnelling send's controller.
+    proxy_auth: proxy_auth::ProxyAuth,
+    /// Test only: the person's answer to every prompt, in place of the panel's.
+    prompt_answer_for_test: Option<AuthCredentials>,
     /// The sends out whose request the process stated written (FromProcess::Written).
     written: BTreeSet<u64>,
     /// How the zone resolves each peer it connects.
@@ -233,6 +240,8 @@ impl NetProcess {
             next_id: 1,
             out: BTreeMap::new(),
             tls_sessions: tls_sessions::TlsSessions::default(),
+            proxy_auth: proxy_auth::ProxyAuth::default(),
+            prompt_answer_for_test: None,
             written: BTreeSet::new(),
             resolver: broker::Resolver::default(),
             connecting: None,
@@ -281,7 +290,8 @@ impl NetProcess {
 
     /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
     /// top-level site) at `privacy_mode`, whose connections and TLS sessions no other partition or privacy mode
-    /// shares, and answers the id its answer carries; Err at once when the process broke earlier.
+    /// shares, carrying the person's proxy credentials only where `credentials` says, and answers the id its
+    /// answer carries; Err at once when the process broke earlier.
     ///
     /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
     /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
@@ -293,6 +303,7 @@ impl NetProcess {
         partition: &str,
         privacy_mode: PrivacyMode,
         request: &Request,
+        credentials: CredentialState,
     ) -> Result<u64, SendError> {
         if request.url.len() > MAX_URL_CHARS {
             return Err(SendError::Refused(format!(
@@ -333,6 +344,7 @@ impl NetProcess {
                 url: request.url.clone(),
                 proxy,
                 peer,
+                credentials,
             },
         );
         Ok(id)
@@ -479,6 +491,7 @@ impl NetProcess {
                 "the network process answered id {id}, which is no send that is out"
             ));
         }
+        self.proxy_auth.end(id);
         self.written.remove(&id);
         if self.connecting.as_ref().is_some_and(|c| c.send == id) {
             return Err(format!(
@@ -490,12 +503,13 @@ impl NetProcess {
     }
 
     /// Send `id`'s CONNECT met a 407 whose sanitized head is `head`, which is input: a send that is out through an
-    /// HTTP proxy to an https URL, and a parsed 407. The zone answers it at once.
+    /// HTTP proxy to an https URL, and a parsed 407. The zone's controller answers it.
     ///
-    /// Named residual. Not covered: the challenge's answer, every tunnel failing ERR_PROXY_AUTH_REQUESTED. Next
-    /// diff: the zone's HttpAuthController for the proxy, over the profile's HttpAuthCache, gated by the egress
-    /// policy's credential-state signal (docs/net-stack-design.md §3, HTTP authentication). Absence shows as a
-    /// send through a proxy that asks for credentials failing where Chrome prompts for them.
+    /// Named residual. Not covered: the person's answer to a prompt (Chrome's LoginHandler, shown with the
+    /// AuthChallengeInfo), so a challenge only the person can answer is cancelled at once. Next diff: the panel's
+    /// prompt, the send waiting with its tunnel kept until the person's ProxyAuth::set_auth or cancel_auth. Its
+    /// absence shows as a send through a proxy whose credentials the cache does not hold failing
+    /// ERR_PROXY_AUTH_REQUESTED where Chrome asks the person for them.
     fn proxy_auth_challenge(&mut self, id: u64, head: &[u8]) -> Result<(), String> {
         let Some(out) = self.out.get(&id) else {
             return Err(format!(
@@ -509,22 +523,37 @@ impl NetProcess {
                 "the network process stated a proxy challenge for send {id}, which makes no CONNECT tunnel"
             ));
         }
-        let code = HttpResponseHeaders::new(head).response_code();
+        let headers = HttpResponseHeaders::new(head);
+        let code = headers.response_code();
         if code != 407 {
             return Err(format!(
                 "the network process stated a proxy challenge for send {id} whose head has the status {code}"
             ));
         }
+        let (answer, identity) = match self.proxy_auth.challenge(id, headers) {
+            proxy_auth::Answer::Prompt(_) => match &self.prompt_answer_for_test {
+                Some(credentials) => (self.proxy_auth.set_auth(id, credentials), "person"),
+                None => (self.proxy_auth.cancel_auth(id), "person"),
+            },
+            a => (a, "cache"),
+        };
+        let m = match answer {
+            proxy_auth::Answer::Restart(proxy_authorization) => {
+                if proxy_authorization.is_some() {
+                    record_proxy_authorization(out, identity);
+                }
+                ToProcess::RestartWithAuth {
+                    id,
+                    proxy_authorization,
+                }
+            }
+            proxy_auth::Answer::Fail(error) => ToProcess::ProxyAuthFailed { id, error },
+            proxy_auth::Answer::Prompt(_) => unreachable!("a prompt was cancelled above"),
+        };
         self.peer
             .as_ref()
             .expect("a live process has its peer")
-            .send(
-                ToProcess::ProxyAuthFailed {
-                    id,
-                    error: ERR_PROXY_AUTH_REQUESTED,
-                }
-                .encode(),
-            );
+            .send(m.encode());
         Ok(())
     }
 
@@ -554,7 +583,7 @@ impl NetProcess {
             c.send,
             c.peer
         );
-        let socket = made.and_then(|m| {
+        let socket = made.and_then(|m| -> Result<_, String> {
             let at = m.stream.peer_addr().map_err(|e| format!("the connection closed: {e}"))?;
             assert!(
                 m.resolved.contains(&at) && at.port() == decided.port,
@@ -586,20 +615,42 @@ impl NetProcess {
             } else {
                 protocol::Tls::Cleartext
             };
+            // A tunnel's first CONNECT on this connection carries the field the controller has now.
+            let proxy_authorization = match out.proxy.as_deref() {
+                Some(proxy) if proxy.starts_with("http:") && out.url.starts_with("https:") => {
+                    let (host, port) = proxy::host_port(&out.url);
+                    let host = host
+                        .strip_prefix('[')
+                        .and_then(|h| h.strip_suffix(']'))
+                        .unwrap_or(host);
+                    let field = self.proxy_auth.round(
+                        c.send,
+                        proxy,
+                        HostPortPair::new(host, port),
+                        &out.partition,
+                        out.credentials,
+                    );
+                    field.map(|f| {
+                        record_proxy_authorization(out, f.identity);
+                        f.value
+                    })
+                }
+                _ => None,
+            };
             let h = peer
                 .hand_off(m.stream)
                 .map_err(|e| format!("the socket could not be handed to the network process: {e}"))?;
-            Ok((h, tls))
+            Ok((h, tls, proxy_authorization))
         });
         let id = c.send;
         match socket {
-            Ok((h, tls)) => {
+            Ok((h, tls, proxy_authorization)) => {
                 let m = ToProcess::Connected {
                     id,
                     socket: Ok(protocol::Handed {
                         socket: h.bytes.clone(),
                         tls,
-                        proxy_authorization: None,
+                        proxy_authorization,
                     }),
                 };
                 peer.send_handing(m.encode(), h);
@@ -612,6 +663,11 @@ impl NetProcess {
                 .encode(),
             ),
         }
+    }
+
+    /// Test only: every prompt is answered with `credentials`, as the person would answer the panel's prompt.
+    pub fn answer_prompts_for_test(&mut self, credentials: AuthCredentials) {
+        self.prompt_answer_for_test = Some(credentials);
     }
 
     /// The process's record, once its first answer shows its program has run.
@@ -632,6 +688,7 @@ impl NetProcess {
         self.connecting = None;
         self.written.clear();
         for id in std::mem::take(&mut self.out).into_keys() {
+            self.proxy_auth.end(id);
             done.push((id, Err(SendError::Network(why.to_owned()))));
         }
     }
@@ -668,4 +725,17 @@ impl NetProcess {
             .endpoints
             .insert((partition.to_owned(), peer), address);
     }
+}
+
+/// A send's record of a CONNECT that carried a `Proxy-Authorization` field: the identity it came from, never the
+/// field (docs/net-stack-design.md §3, Recording), beside the send's `@SEND` line.
+fn record_proxy_authorization(out: &Out, identity: &str) {
+    eprintln!(
+        "[host] @PROXY_AUTHORIZATION {{\"url\":{:?},\"proxy\":{:?},\"identity\":{:?}}}",
+        out.url,
+        out.proxy
+            .as_deref()
+            .expect("a tunnelling send has its proxy"),
+        identity
+    );
 }

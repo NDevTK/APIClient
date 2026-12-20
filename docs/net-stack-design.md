@@ -112,8 +112,8 @@ The zone's state:
   process beside the sockets, as Chrome's live in its network service (§4 step 9 says why).
 - **HTTP authentication** (HttpAuthCache, http/http_auth_cache.rs, and HttpAuthController,
   http/http_auth_controller.rs, with the handlers). The cache's entries are the person's credentials.
-  - Where: the zone holds the cache in ZoneFetch beside the cookie store, and runs the controller for each
-    send's target, proxy or server, its handler included (a connection-based scheme's handler is kept against
+  - Where: the zone holds the cache in its network-process client (host/net/src/proxy_auth.rs, beside the TLS
+    session cache), and runs the controller for each send's target, proxy or server, its handler included (a connection-based scheme's handler is kept against
     the connection the zone handed). The network process never holds the cache, a credential or a handler: a
     Send carries the `Authorization` field the zone computed for that one request, and a Connect through an HTTP
     proxy carries the `Proxy-Authorization` field for that one CONNECT.

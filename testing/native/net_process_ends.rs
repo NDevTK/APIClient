@@ -174,7 +174,12 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
         priority_incremental: true,
     };
     let id = net
-        .issue("p", PrivacyMode::Disabled, &request)
+        .issue(
+            "p",
+            PrivacyMode::Disabled,
+            &request,
+            apiclient_net::CredentialState::Credentialed,
+        )
         .expect("a live process takes a send");
     let done = net.next_answers();
     assert!(
@@ -245,7 +250,12 @@ fn main() {
     };
     let mut closed = spawn(&pump, "close-sleep");
     let id = closed
-        .issue("https://example.com", PrivacyMode::Disabled, &request)
+        .issue(
+            "https://example.com",
+            PrivacyMode::Disabled,
+            &request,
+            apiclient_net::CredentialState::Credentialed,
+        )
         .expect("a live process takes a send");
     let done = closed.next_answers();
     assert!(
@@ -273,16 +283,31 @@ fn main() {
             ..request.clone()
         }
     };
-    match reorder.issue("p", PrivacyMode::Disabled, &at_limit(1)) {
+    match reorder.issue(
+        "p",
+        PrivacyMode::Disabled,
+        &at_limit(1),
+        apiclient_net::CredentialState::Credentialed,
+    ) {
         Err(SendError::Refused(why)) => assert!(why.contains("url::kMaxURLChars"), "{why}"),
         r => panic!("a URL over url::kMaxURLChars was issued: {r:?}"),
     }
     assert_eq!(reorder.outstanding(), 0, "a refused send is not out");
     let first = reorder
-        .issue("p", PrivacyMode::Disabled, &at_limit(0))
+        .issue(
+            "p",
+            PrivacyMode::Disabled,
+            &at_limit(0),
+            apiclient_net::CredentialState::Credentialed,
+        )
         .expect("a live process takes a send");
     let second = reorder
-        .issue("p", PrivacyMode::Disabled, &at_limit(0))
+        .issue(
+            "p",
+            PrivacyMode::Disabled,
+            &at_limit(0),
+            apiclient_net::CredentialState::Credentialed,
+        )
         .expect("a live process takes a send");
     let mut order = Vec::new();
     while reorder.outstanding() > 0 {
@@ -309,6 +334,7 @@ fn main() {
                     body: Some(body.clone()),
                     ..request.clone()
                 },
+                apiclient_net::CredentialState::Credentialed,
             )
             .expect("a live process takes a send");
         let done = echo.next_answers();

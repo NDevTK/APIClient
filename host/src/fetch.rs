@@ -24,7 +24,7 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_net::{
-    Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
+    CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
 };
 use apiclient_zone::chrome_request::{
@@ -1420,7 +1420,18 @@ impl ZoneFetch {
                                "incremental": sent.priority_incremental, "headers": listed})
         );
         self.relied(id, x.grant.as_ref());
-        match net.issue(&x.partition, privacy_mode, &sent) {
+        // Fetch §4.6 HTTP-network-or-cache fetch uses a proxy-authentication entry whatever the request's
+        // credentials mode, so the page's own act carries the person's proxy credentials; the tool's act only
+        // where the egress decision admitted it credentialed (docs/net-stack-design.md §3).
+        let credentials = match x.answerer {
+            Answerer::Person => CredentialState::Credentialed,
+            Answerer::Tool if x.act.credentialed => CredentialState::Credentialed,
+            Answerer::Tool => CredentialState::Uncredentialed,
+            Answerer::Record => {
+                unreachable!("a re-execution is answered from its record, never sent")
+            }
+        };
+        match net.issue(&x.partition, privacy_mode, &sent, credentials) {
             Ok(send) => {
                 self.sends.insert(
                     send,
