@@ -8,7 +8,7 @@
 
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingRow, InputClass,
-    Performer, Proof, Provenance, RecordClass, Row, UrlAuthority, Verification,
+    Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
 };
 
 use crate::poc_steps::{self, Actor};
@@ -190,6 +190,22 @@ fn api(l: &mut Lines, a: &ApiRow) {
             AddressRoot::Sources(s) => s.clone(),
         },
     );
+    // Which of the address's bytes each source supplied, where some did: a concrete address is one literal span.
+    if a.address_spans.iter().any(|x| x.root != Root::Literal) {
+        l.heading("Address bytes");
+        for x in &a.address_spans {
+            let (label, from) = match &x.root {
+                Root::Literal => ("the page's", None),
+                Root::Attacker(r) => ("attacker's", Some(r.as_str())),
+                Root::Other(r) => ("other source's", Some(r.as_str())),
+                Root::Unsourced => ("unsourced", None),
+            };
+            match from {
+                Some(r) => l.field(label, &format!("{} from {r}", x.text)),
+                None => l.field(label, &x.text),
+            }
+        }
+    }
     l.heading("Egress signals");
     l.field("destination", &a.destinations.join(", "));
     for c in &a.credentials {
@@ -465,6 +481,78 @@ pub fn lines(row: &Row) -> Vec<DetailLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::identity::{Identity, Kind};
+    use apiclient_view::surface::Segment;
+
+    /// An address some sources supplied states each span with the source it came from; a concrete one states no
+    /// span.
+    #[test]
+    fn address_bytes_by_source() {
+        let span = |text: &str, root: Root| Segment {
+            text: text.to_owned(),
+            provenance: Provenance::Observed,
+            root,
+        };
+        let mut a = ApiRow {
+            partition: "https://a.test".to_owned(),
+            identity: Identity {
+                kind: Kind::Endpoint,
+                digest: 1,
+            },
+            class: RecordClass::SecurityApi,
+            method: "GET".to_owned(),
+            address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
+            address_spans: vec![
+                span("/api/users/", Root::Literal),
+                span("{id}", Root::Attacker("location.search:id".to_owned())),
+                span("/", Root::Literal),
+                span("{t}", Root::Other("reply".to_owned())),
+                span("{u}", Root::Unsourced),
+                span("?v=1", Root::Literal),
+            ],
+            provenance: Provenance::Observed,
+            driven: false,
+            door: "fetch".to_owned(),
+            address_class: "concolic".to_owned(),
+            witness_class: "observed".to_owned(),
+            address_root: AddressRoot::Sources("location.search:id".to_owned()),
+            attacker: None,
+            credentials: vec![],
+            destinations: vec![],
+            url_authority: UrlAuthority::Unknown,
+            needs: None,
+            assumes: None,
+            input_class: None,
+            params: vec![],
+            headers: vec![],
+            body: None,
+            witnesses: vec![],
+        };
+        let bytes = |a: &ApiRow| -> Vec<(String, String)> {
+            let mut l = Lines::default();
+            api(&mut l, a);
+            l.0.iter()
+                .skip_while(|x| !(x.heading && x.label == "Address bytes"))
+                .skip(1)
+                .take_while(|x| !x.heading)
+                .map(|x| (x.label.clone(), x.value.clone()))
+                .collect()
+        };
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(
+            bytes(&a),
+            [
+                pair("the page's", "/api/users/"),
+                pair("attacker's", "{id} from location.search:id"),
+                pair("the page's", "/"),
+                pair("other source's", "{t} from reply"),
+                pair("unsourced", "{u}"),
+                pair("the page's", "?v=1"),
+            ]
+        );
+        a.address_spans = vec![span("/api/users/42", Root::Literal)];
+        assert_eq!(bytes(&a), []);
+    }
 
     /// A value's exact bytes stay readable: control characters and the backslash are escaped.
     #[test]
