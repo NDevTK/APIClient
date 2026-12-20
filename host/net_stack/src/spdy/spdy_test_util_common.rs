@@ -17,8 +17,9 @@ use super::spdy_buffer::SpdyBuffer;
 use super::spdy_http_utils::convert_request_priority_to_spdy_priority;
 use super::spdy_read_queue::SpdyReadQueue;
 use super::spdy_session::{
-    CompletionOnceCallback, DEFAULT_INITIAL_WINDOW_SIZE, SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES,
-    SpdySession, SpdySessionParams, SpdySessionPool, SpdyStreamRequest,
+    CompletionOnceCallback, DEFAULT_INITIAL_WINDOW_SIZE, GreasedHttp2Frame,
+    SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES, SpdySession, SpdySessionParams, SpdySessionPool,
+    SpdyStreamRequest,
 };
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamDelegate, SpdyStreamType};
 use crate::base::io_buffer::IoBuffer;
@@ -53,8 +54,8 @@ pub const UPLOAD_DATA_SIZE: usize = UPLOAD_DATA.len();
 
 /// http_network_session.h's kSpdyMaxHeaderTableSize and kSpdyMaxHeaderListSize, and
 /// http_network_session.cc's kSpdyDisablePush.
-const SPDY_MAX_HEADER_TABLE_SIZE: u32 = 64 * 1024;
-const SPDY_MAX_HEADER_LIST_SIZE: u32 = 256 * 1024;
+pub const SPDY_MAX_HEADER_TABLE_SIZE: u32 = 64 * 1024;
+pub const SPDY_MAX_HEADER_LIST_SIZE: u32 = 256 * 1024;
 const SPDY_DISABLE_PUSH: u32 = 0;
 
 /// CreateMockRead(frame, seq): an ASYNC read of `frame`.
@@ -369,6 +370,7 @@ pub struct SpdySessionDependencies {
     pub enable_sending_initial_data: bool,
     pub http2_end_stream_with_data_frame: bool,
     pub enable_priority_update: bool,
+    pub greased_http2_frame: Option<GreasedHttp2Frame>,
     /// TimeFunc, given base::TimeTicks::Now; None is base::TimeTicks::Now.
     pub time_func: Option<Rc<dyn Fn(TimeTicks) -> TimeTicks>>,
 }
@@ -388,6 +390,7 @@ impl Default for SpdySessionDependencies {
             enable_sending_initial_data: false,
             http2_end_stream_with_data_frame: false,
             enable_priority_update: false,
+            greased_http2_frame: None,
             time_func: None,
         }
     }
@@ -717,7 +720,7 @@ impl SessionEnv {
             session_max_queued_capped_frames: deps.session_max_queued_capped_frames,
             initial_settings: deps.initial_settings(),
             enable_http2_settings_grease: false,
-            greased_http2_frame: None,
+            greased_http2_frame: deps.greased_http2_frame.clone(),
             http2_end_stream_with_data_frame: deps.http2_end_stream_with_data_frame,
             enable_priority_update: deps.enable_priority_update,
         };
@@ -962,6 +965,8 @@ pub trait StreamDelegateKind: Sized + 'static {
         delegate.queue_received_data(buffer);
     }
 
+    fn on_data_sent(_delegate: &StreamDelegateBase<Self>) {}
+
     fn on_close(delegate: &StreamDelegateBase<Self>, status: NetError) {
         delegate.record_close(status);
     }
@@ -1087,7 +1092,9 @@ impl<K: StreamDelegateKind> SpdyStreamDelegate for StreamDelegateBase<K> {
         K::on_data_received(self, buffer);
     }
 
-    fn on_data_sent(&self) {}
+    fn on_data_sent(&self) {
+        K::on_data_sent(self);
+    }
 
     fn on_trailers(&self, _trailers: &HttpHeaderBlock) {}
 
@@ -1159,25 +1166,33 @@ impl StreamDelegateSendImmediate {
 pub struct WithBody {
     buf: IoBuffer,
 }
-impl StreamDelegateKind for WithBody {
-    fn on_headers_sent(delegate: &StreamDelegateBase<Self>) {
+
+impl WithBody {
+    pub fn new(data: &[u8]) -> Self {
+        Self {
+            buf: string_io_buffer(data),
+        }
+    }
+
+    /// StreamDelegateWithBody::OnHeadersSent, for a delegate kind that extends it.
+    pub fn on_headers_sent<K: StreamDelegateKind>(&self, delegate: &StreamDelegateBase<K>) {
         delegate.record_headers_sent();
-        let buf = &delegate.kind.buf;
         delegate
             .stream()
-            .send_data(buf, buf.size(), SpdySendStatus::NoMoreDataToSend);
+            .send_data(&self.buf, self.buf.size(), SpdySendStatus::NoMoreDataToSend);
+    }
+}
+
+impl StreamDelegateKind for WithBody {
+    fn on_headers_sent(delegate: &StreamDelegateBase<Self>) {
+        delegate.kind.on_headers_sent(delegate);
     }
 }
 pub type StreamDelegateWithBody = StreamDelegateBase<WithBody>;
 
 impl StreamDelegateWithBody {
     pub fn new(stream: &WeakPtr<SpdyStream>, data: &[u8]) -> Rc<Self> {
-        Self::with_kind(
-            stream,
-            WithBody {
-                buf: string_io_buffer(data),
-            },
-        )
+        Self::with_kind(stream, WithBody::new(data))
     }
 }
 

@@ -16,8 +16,10 @@ use crate::base::weak_ptr::WeakPtr;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_protocol::{
-    FRAME_HEADER_SIZE, SESSION_FLOW_CONTROL_STREAM_ID, SETTINGS_INITIAL_WINDOW_SIZE,
-    SETTINGS_MAX_CONCURRENT_STREAMS, SettingsMap, SpdyErrorCode,
+    FRAME_HEADER_SIZE, HTTP2_CONNECTION_HEADER_PREFIX, SESSION_FLOW_CONTROL_STREAM_ID,
+    SETTINGS_ENABLE_CONNECT_PROTOCOL, SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE,
+    SETTINGS_INITIAL_WINDOW_SIZE, SETTINGS_MAX_CONCURRENT_STREAMS, SETTINGS_MAX_HEADER_LIST_SIZE,
+    SettingsMap, SpdyErrorCode, SpdySerializedFrame,
 };
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
@@ -4128,6 +4130,835 @@ fn resume_session_with_stalled_stream() {
     assert!(env.all_write_data_consumed());
     assert!(env.all_read_data_consumed());
 }
+
+/// StreamBrokenConnectionDetectionCheckDelegate: checks, as its stream closes, whether the session still detects
+/// broken connections, in place of StreamDelegateBase's OnClose.
+struct StreamBrokenConnectionDetectionCheck {
+    session: WeakPtr<SpdySession>,
+    expected_is_broken_connection_detection_enabled: bool,
+}
+
+impl StreamDelegateKind for StreamBrokenConnectionDetectionCheck {
+    fn on_close(delegate: &StreamDelegateBase<Self>, _status: NetError) {
+        let kind = delegate.kind();
+        assert_eq!(
+            kind.expected_is_broken_connection_detection_enabled,
+            kind.session
+                .get()
+                .expect("the session is alive")
+                .is_broken_connection_detection_enabled()
+        );
+    }
+}
+
+type StreamBrokenConnectionDetectionCheckDelegate =
+    StreamDelegateBase<StreamBrokenConnectionDetectionCheck>;
+
+fn broken_connection_detection_check_delegate(
+    stream: &WeakPtr<SpdyStream>,
+    session: &WeakPtr<SpdySession>,
+    expected_is_broken_connection_detection_enabled: bool,
+) -> Rc<StreamBrokenConnectionDetectionCheckDelegate> {
+    StreamBrokenConnectionDetectionCheckDelegate::with_kind(
+        stream,
+        StreamBrokenConnectionDetectionCheck {
+            session: session.clone(),
+            expected_is_broken_connection_detection_enabled,
+        },
+    )
+}
+
+/// SpdySessionTest's kHeartbeatInterval, for the broken connection detection cases.
+const HEARTBEAT_INTERVAL: TimeDelta = TimeDelta::from_seconds(10);
+
+/// A stream that asked for broken connection detection, closed by EOF: detection is off as it closes.
+#[test]
+fn broken_connection_detection_eof() {
+    let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    assert!(!live().is_broken_connection_detection_enabled());
+    let stream = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(stream.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate = broken_connection_detection_check_delegate(&stream, &session, false);
+    set_delegate(&stream, &delegate);
+
+    // The delegate checks the detection's state in OnClose.
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+#[test]
+fn broken_connection_detection_close_session() {
+    let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    assert!(!live().is_broken_connection_detection_enabled());
+    let stream = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(stream.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate = broken_connection_detection_check_delegate(&stream, &session, false);
+    set_delegate(&stream, &delegate);
+
+    live().close_session_on_error(ERR_ABORTED, "Aborting session", false);
+    assert!(!live().is_broken_connection_detection_enabled());
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+#[test]
+fn broken_connection_detection_close_stream() {
+    let reads = [MockRead::result(IoMode::Async, 0, 0)]; // EOF
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    assert!(!live().is_broken_connection_detection_enabled());
+    let stream = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(stream.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate = broken_connection_detection_check_delegate(&stream, &session, false);
+    set_delegate(&stream, &delegate);
+
+    stream.get().unwrap().close();
+    assert!(!live().is_broken_connection_detection_enabled());
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+#[test]
+fn broken_connection_detection_cancel_stream() {
+    let reads = [MockRead::result(IoMode::Async, 0, 0)];
+    let env = SessionEnv::new(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    assert!(!live().is_broken_connection_detection_enabled());
+    let stream = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(stream.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate = broken_connection_detection_check_delegate(&stream, &session, false);
+    set_delegate(&stream, &delegate);
+
+    stream.get().unwrap().cancel(ERR_ABORTED);
+    assert!(!live().is_broken_connection_detection_enabled());
+
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// With several streams asking for broken connection detection, only the last to close turns it off.
+#[test]
+fn broken_connection_detection_multiple_requests() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let goaway = spdy_util.construct_spdy_go_away(1);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&goaway, 3),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 4),
+        MockRead::result(IoMode::Async, 0, 5), // EOF
+    ];
+    let req1 = spdy_util.construct_spdy_get(1, MEDIUM);
+    let req2 = spdy_util.construct_spdy_get(3, MEDIUM);
+    let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    assert!(!live().is_broken_connection_detection_enabled());
+    let spdy_stream1 = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(spdy_stream1.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate1 = broken_connection_detection_check_delegate(&spdy_stream1, &session, false);
+    set_delegate(&spdy_stream1, &delegate1);
+
+    let spdy_stream2 = create_stream_synchronously_detecting(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        MEDIUM,
+        true,
+        HEARTBEAT_INTERVAL,
+    );
+    assert!(spdy_stream2.get().is_some());
+    assert!(live().is_broken_connection_detection_enabled());
+    let delegate2 = broken_connection_detection_check_delegate(&spdy_stream2, &session, true);
+    set_delegate(&spdy_stream2, &delegate2);
+
+    for stream in [&spdy_stream1, &spdy_stream2] {
+        stream.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+            SpdySendStatus::NoMoreDataToSend,
+        );
+    }
+
+    env.run_until_idle();
+
+    assert!(live().is_broken_connection_detection_enabled());
+    assert_eq!(1, spdy_stream1.get().unwrap().stream_id());
+    assert_eq!(3, spdy_stream2.get().unwrap().stream_id());
+
+    // Read and process the GOAWAY frame.
+    env.resume();
+    env.run_until_idle();
+
+    assert!(live().is_broken_connection_detection_enabled());
+    assert!(!live().is_stream_active(3));
+    assert!(spdy_stream2.get().is_none());
+    assert!(live().is_stream_active(1));
+    assert!(live().is_going_away());
+
+    // Closing the last stream closes the session.
+    spdy_stream1.get().unwrap().close();
+    assert!(spdy_stream1.get().is_none());
+
+    assert!(session.get().is_some());
+    assert!(!live().is_broken_connection_detection_enabled());
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+}
+
+/// StreamClosingDelegate: StreamDelegateWithBody that closes a given stream once its body is sent.
+struct StreamClosing {
+    with_body: WithBody,
+    stream_to_close: RefCell<WeakPtr<SpdyStream>>,
+}
+
+impl StreamDelegateKind for StreamClosing {
+    fn on_headers_sent(delegate: &StreamDelegateBase<Self>) {
+        delegate.kind().with_body.on_headers_sent(delegate);
+    }
+
+    fn on_data_sent(delegate: &StreamDelegateBase<Self>) {
+        let stream_to_close = delegate.kind().stream_to_close.borrow().clone();
+        if let Some(stream) = stream_to_close.get() {
+            stream.close();
+            assert!(stream_to_close.get().is_none());
+        }
+    }
+}
+
+type StreamClosingDelegate = StreamDelegateBase<StreamClosing>;
+
+/// With the send window at 0, unstalling the session handles streams deleted meanwhile.
+#[test]
+fn send_window_size_increase_with_deleted_streams() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_post(DEFAULT_URL, 1, BODY_DATA.len() as i64, LOWEST, &[]);
+    let req2 = spdy_util.construct_spdy_post(DEFAULT_URL, 3, BODY_DATA.len() as i64, LOWEST, &[]);
+    let req3 = spdy_util.construct_spdy_post(DEFAULT_URL, 5, BODY_DATA.len() as i64, LOWEST, &[]);
+    let body2 = spdy_util.construct_spdy_data_frame_with(3, BODY_DATA, true);
+    let writes = [
+        create_mock_write(&req1, 0),
+        create_mock_write(&req2, 1),
+        create_mock_write(&req3, 2),
+        create_mock_write(&body2, 3),
+    ];
+
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 3);
+    let reads = [
+        create_mock_read(&resp2, 4),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 5),
+        MockRead::result(IoMode::Async, 0, 6), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+
+    let delegate1 = StreamDelegateWithBody::new(&stream1, BODY_DATA);
+    set_delegate(&stream1, &delegate1);
+
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream2.get().is_some());
+
+    let delegate2 = StreamClosingDelegate::with_kind(
+        &stream2,
+        StreamClosing {
+            with_body: WithBody::new(BODY_DATA),
+            stream_to_close: RefCell::new(WeakPtr::null()),
+        },
+    );
+    set_delegate(&stream2, &delegate2);
+
+    let stream3 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream3.get().is_some());
+
+    let delegate3 = StreamDelegateWithBody::new(&stream3, BODY_DATA);
+    set_delegate(&stream3, &delegate3);
+
+    let stalled =
+        |stream: &WeakPtr<SpdyStream>| stream.get().unwrap().send_stalled_by_flow_control();
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+    assert!(!stalled(&stream3));
+
+    stall_session_send(&live());
+
+    for (stream, id) in [(&stream1, 1), (&stream2, 3), (&stream3, 5)] {
+        assert_eq!(
+            ERR_IO_PENDING,
+            stream.get().unwrap().send_request_headers(
+                SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+                SpdySendStatus::MoreDataToSend,
+            )
+        );
+        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+
+        env.run_until_idle();
+        assert_eq!(id, stream.get().unwrap().stream_id());
+        assert!(stalled(stream));
+    }
+
+    let stream_id1 = stream1.get().unwrap().stream_id();
+    let stream_id2 = stream2.get().unwrap().stream_id();
+    let stream_id3 = stream3.get().unwrap().stream_id();
+
+    // Close the first stream before it can send.
+    live().close_active_stream(stream_id1, ERR_CONNECTION_CLOSED);
+    assert!(stream1.get().is_none());
+
+    assert!(!live().is_stream_active(stream_id1));
+    assert!(live().is_stream_active(stream_id2));
+    assert!(live().is_stream_active(stream_id3));
+
+    // Unstall the second stream, which then closes the third.
+    delegate2.kind().stream_to_close.replace(stream3.clone());
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    env.run_until_idle();
+    assert!(stream3.get().is_none());
+
+    assert!(!stalled(&stream2));
+    assert!(!live().is_stream_active(stream_id1));
+    assert!(live().is_stream_active(stream_id2));
+    assert!(!live().is_stream_active(stream_id3));
+
+    env.resume();
+    env.run_until_idle();
+    assert!(stream2.get().is_none());
+    assert!(session.get().is_none());
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate1.wait_for_close(&env));
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
+    assert_eq!(OK, delegate3.wait_for_close(&env));
+
+    assert!(delegate1.send_headers_completed());
+    assert_eq!("", delegate1.take_received_data());
+
+    assert!(delegate2.send_headers_completed());
+    assert_eq!("200", delegate2.get_response_header_value(":status"));
+    assert_eq!("", delegate2.take_received_data());
+
+    assert!(delegate3.send_headers_completed());
+    assert_eq!("", delegate3.take_received_data());
+
+    assert!(env.all_write_data_consumed());
+}
+
+/// With the send window at 0, unstalling the session handles the session's own closing.
+#[test]
+fn send_window_size_increase_with_deleted_session() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_post(DEFAULT_URL, 1, BODY_DATA.len() as i64, LOWEST, &[]);
+    let req2 = spdy_util.construct_spdy_post(DEFAULT_URL, 3, BODY_DATA.len() as i64, LOWEST, &[]);
+    let _body1 = spdy_util.construct_spdy_data_frame_with(1, BODY_DATA, false);
+    let writes = [create_mock_write(&req1, 0), create_mock_write(&req2, 1)];
+
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream1.get().is_some());
+
+    let delegate1 = StreamDelegateWithBody::new(&stream1, BODY_DATA);
+    set_delegate(&stream1, &delegate1);
+
+    let stream2 =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(stream2.get().is_some());
+
+    let delegate2 = StreamDelegateWithBody::new(&stream2, BODY_DATA);
+    set_delegate(&stream2, &delegate2);
+
+    let stalled =
+        |stream: &WeakPtr<SpdyStream>| stream.get().unwrap().send_stalled_by_flow_control();
+    assert!(!stalled(&stream1));
+    assert!(!stalled(&stream2));
+
+    stall_session_send(&live());
+
+    for (stream, id) in [(&stream1, 1), (&stream2, 3)] {
+        assert_eq!(
+            ERR_IO_PENDING,
+            stream.get().unwrap().send_request_headers(
+                SpdyTestUtil::construct_post_header_block(DEFAULT_URL, BODY_DATA.len() as i64),
+                SpdySendStatus::MoreDataToSend,
+            )
+        );
+        assert_eq!(DEFAULT_URL, stream.get().unwrap().url().spec());
+
+        env.run_until_idle();
+        assert_eq!(id, stream.get().unwrap().stream_id());
+        assert!(stalled(stream));
+    }
+
+    assert!(env.pool.has_spdy_session(&session));
+
+    // Unstall the first stream.
+    unstall_session_send(&live(), BODY_DATA.len() as i32);
+
+    // Close the session, which a delegate cannot do from within the stream's loop.
+    live().close_session_on_error(ERR_CONNECTION_CLOSED, "Closing session", false);
+    env.resume();
+    env.run_until_idle();
+    assert!(session.get().is_none());
+
+    assert!(!env.pool.has_spdy_session(&session));
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate1.wait_for_close(&env));
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
+
+    assert!(delegate1.send_headers_completed());
+    assert_eq!("", delegate1.take_received_data());
+
+    assert!(delegate2.send_headers_completed());
+    assert_eq!("", delegate2.take_received_data());
+
+    assert!(env.all_write_data_consumed());
+}
+
+/// DATA past the session's receive window is a flow control error: the session sends GOAWAY and closes.
+#[test]
+fn go_away_on_session_flow_control_error() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, LOWEST);
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_FLOW_CONTROL_ERROR,
+        "delta_window_size is 6 in DecreaseRecvWindowSize, which is larger than the receive \
+         window size of 1",
+    );
+    let writes = [create_mock_write(&req, 0), create_mock_write(&goaway, 4)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body = spdy_util.construct_spdy_data_frame(1, true);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        create_mock_read(&resp, 2),
+        create_mock_read(&body, 3),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream =
+        create_stream_synchronously(SpdyStreamType::RequestResponse, &session, &test_url, LOWEST);
+    assert!(spdy_stream.get().is_some());
+    let delegate = StreamDelegateDoNothing::new(&spdy_stream);
+    set_delegate(&spdy_stream, &delegate);
+
+    spdy_stream.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    // Write the request.
+    env.run_until_idle();
+
+    // The session's receive window is at the edge.
+    session
+        .get()
+        .unwrap()
+        .set_session_recv_window_size_for_test(1);
+
+    // Read the response headers and body. The body overflows the session's window, and a GOAWAY is written.
+    env.resume();
+    env.run_until_idle();
+
+    assert_eq!(ERR_HTTP2_FLOW_CONTROL_ERROR, delegate.wait_for_close(&env));
+    assert!(session.get().is_none());
+}
+
+/// An unknown frame is ignored on a stream this end could have opened or on stream 0, and rejected elsewhere.
+#[test]
+fn reject_invalid_unknown_frames() {
+    let reads = [
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0), // Stall forever.
+    ];
+    let env = SessionEnv::new_static(&reads, &[], &SpdySessionDependencies::default());
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    live().set_stream_hi_water_mark_for_test(5);
+    // Low client (odd) ids are fine.
+    assert!(live().on_unknown_frame_for_test(3, 0));
+    // A client id past the high water mark.
+    assert!(!live().on_unknown_frame_for_test(9, 0));
+
+    // Frames on push streams are rejected.
+    assert!(!live().on_unknown_frame_for_test(2, 0));
+}
+
+#[test]
+fn enable_web_socket() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings_map = SettingsMap::new();
+    settings_map.insert(SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+    let settings = spdy_util.construct_spdy_settings(&settings_map);
+    let reads = [
+        create_mock_read(&settings, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3),
+    ];
+
+    let ack = spdy_util.construct_spdy_settings_ack();
+    let writes = [create_mock_write(&ack, 1)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+
+    assert!(!session.get().unwrap().support_websocket());
+
+    // Read the SETTINGS frame.
+    env.run_until_idle();
+
+    assert!(session.get().unwrap().support_websocket());
+
+    // Read EOF.
+    env.resume();
+    env.run_until_idle();
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+    assert!(session.get().is_none());
+}
+
+#[test]
+fn disable_web_socket_does_nothing() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings_map = SettingsMap::new();
+    settings_map.insert(SETTINGS_ENABLE_CONNECT_PROTOCOL, 0);
+    let settings = spdy_util.construct_spdy_settings(&settings_map);
+    let reads = [
+        create_mock_read(&settings, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3),
+    ];
+
+    let ack = spdy_util.construct_spdy_settings_ack();
+    let writes = [create_mock_write(&ack, 1)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+
+    assert!(!session.get().unwrap().support_websocket());
+
+    // Read the SETTINGS frame.
+    env.run_until_idle();
+
+    assert!(!session.get().unwrap().support_websocket());
+
+    // Read EOF.
+    env.resume();
+    env.run_until_idle();
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+    assert!(session.get().is_none());
+}
+
+#[test]
+fn enable_web_socket_then_disable_is_protocol_error() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings_map1 = SettingsMap::new();
+    settings_map1.insert(SETTINGS_ENABLE_CONNECT_PROTOCOL, 1);
+    let settings1 = spdy_util.construct_spdy_settings(&settings_map1);
+    let mut settings_map2 = SettingsMap::new();
+    settings_map2.insert(SETTINGS_ENABLE_CONNECT_PROTOCOL, 0);
+    let settings2 = spdy_util.construct_spdy_settings(&settings_map2);
+    let reads = [
+        create_mock_read(&settings1, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&settings2, 3),
+    ];
+
+    let ack1 = spdy_util.construct_spdy_settings_ack();
+    let ack2 = spdy_util.construct_spdy_settings_ack();
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR,
+        "Invalid value for spdy::SETTINGS_ENABLE_CONNECT_PROTOCOL.",
+    );
+    let writes = [
+        create_mock_write(&ack1, 1),
+        create_mock_write(&ack2, 4),
+        create_mock_write(&goaway, 5),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+
+    assert!(!session.get().unwrap().support_websocket());
+
+    // Read the first SETTINGS frame.
+    env.run_until_idle();
+
+    assert!(session.get().unwrap().support_websocket());
+
+    // Read the second SETTINGS frame.
+    env.resume();
+    env.run_until_idle();
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+    assert!(session.get().is_none());
+}
+
+/// The greased frame goes out on stream 0 right after the initial SETTINGS frame.
+#[test]
+fn grease_frame_type_after_settings() {
+    let frame_type: u8 = 0x0b;
+    let flags: u8 = 0xcc;
+    let payload = b"foo".to_vec();
+    let deps = SpdySessionDependencies {
+        greased_http2_frame: Some(GreasedHttp2Frame {
+            frame_type,
+            flags,
+            payload,
+        }),
+        // SpdySessionPoolPeer::SetEnableSendingInitialData(true).
+        enable_sending_initial_data: true,
+        ..SpdySessionDependencies::default()
+    };
+
+    // The connection preface.
+    let preface = SpdySerializedFrame::new(HTTP2_CONNECTION_HEADER_PREFIX.to_vec());
+
+    // The initial SETTINGS frame.
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut expected_settings = SettingsMap::new();
+    expected_settings.insert(SETTINGS_HEADER_TABLE_SIZE, SPDY_MAX_HEADER_TABLE_SIZE);
+    expected_settings.insert(SETTINGS_MAX_HEADER_LIST_SIZE, SPDY_MAX_HEADER_LIST_SIZE);
+    expected_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    let settings_frame = spdy_util.construct_spdy_settings(&expected_settings);
+
+    let combined_frame = combine_frames(&[&preface, &settings_frame]);
+
+    // The greased frame, on stream 0, after the initial SETTINGS frame.
+    let raw_frame_data: [u8; 12] = [
+        0x00, 0x00, 0x03, // length
+        0x0b, // type
+        0xcc, // flags
+        0x00, 0x00, 0x00, 0x00, // stream id
+        b'f', b'o', b'o', // payload
+    ];
+    let grease = SpdySerializedFrame::new(raw_frame_data.to_vec());
+
+    let writes = [
+        create_mock_write(&combined_frame, 0),
+        create_mock_write(&grease, 1),
+    ];
+
+    let reads = [MockRead::result(IoMode::Async, 0, 2)];
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    env.run_until_idle();
+
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// SpdySessionReadIfReadyTest.ReadIfReady, with ReadIfReady supported. The instance where the transport does not
+/// implement ReadIfReady is not ported: the session reads only through ReadIfReady, which every StreamSocket the
+/// network process gives it implements.
+#[test]
+fn read_if_ready() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_get(1, HIGHEST);
+    let writes = [create_mock_write(&req, 0)];
+
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let body = spdy_util.construct_spdy_data_frame(1, true);
+    let reads = [
+        create_mock_read(&resp, 1),
+        create_mock_read(&body, 2),
+        MockRead::result(IoMode::Async, 0, 3), // EOF
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+
+    let spdy_stream = create_stream_synchronously(
+        SpdyStreamType::RequestResponse,
+        &session,
+        &test_url,
+        HIGHEST,
+    );
+    assert!(spdy_stream.get().is_some());
+    assert_eq!(0, spdy_stream.get().unwrap().stream_id());
+    let delegate = StreamDelegateDoNothing::new(&spdy_stream);
+    set_delegate(&spdy_stream, &delegate);
+
+    spdy_stream.get().unwrap().send_request_headers(
+        SpdyTestUtil::construct_get_header_block(DEFAULT_URL),
+        SpdySendStatus::NoMoreDataToSend,
+    );
+
+    env.run_until_idle();
+
+    assert!(spdy_stream.get().is_none());
+    assert_eq!(1, delegate.stream_id());
+}
+
+/// SendInitialSettingsOnNewSpdySessionTest::RunInitialSettingsTest: the session's first write is the preface
+/// and a SETTINGS frame of `expected_settings`.
+fn run_initial_settings_test(mut deps: SpdySessionDependencies, expected_settings: &SettingsMap) {
+    let reads = [MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 0)];
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let preface = SpdySerializedFrame::new(HTTP2_CONNECTION_HEADER_PREFIX.to_vec());
+    let settings_frame = spdy_util.construct_spdy_settings(expected_settings);
+
+    let combined_frame = combine_frames(&[&preface, &settings_frame]);
+    let writes = [create_mock_write(&combined_frame, 0)];
+
+    // SpdySessionPoolPeer::SetEnableSendingInitialData(true).
+    deps.enable_sending_initial_data = true;
+    let env = SessionEnv::new_static(&reads, &writes, &deps);
+
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+}
+
+/// SendInitialSettingsOnNewSpdySessionTest.Empty: with no http2_settings given. SETTINGS_INITIAL_WINDOW_SIZE is
+/// sent in production, at a value not the default, and not here, where the protocol's default is used.
+#[test]
+fn send_initial_settings_on_new_spdy_session_empty() {
+    let mut expected_settings = SettingsMap::new();
+    expected_settings.insert(SETTINGS_HEADER_TABLE_SIZE, SPDY_MAX_HEADER_TABLE_SIZE);
+    expected_settings.insert(SETTINGS_MAX_HEADER_LIST_SIZE, SPDY_MAX_HEADER_LIST_SIZE);
+    expected_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    run_initial_settings_test(SpdySessionDependencies::default(), &expected_settings);
+}
+
+/// SendInitialSettingsOnNewSpdySessionTest.ProtocolDefault: a setting at the protocol's default is not sent.
+#[test]
+fn send_initial_settings_on_new_spdy_session_protocol_default() {
+    let mut deps = SpdySessionDependencies::default();
+    // SETTINGS_ENABLE_PUSH is always 0.
+    deps.http2_settings.insert(SETTINGS_ENABLE_PUSH, 1);
+
+    // The protocol's defaults, set explicitly.
+    deps.http2_settings.insert(SETTINGS_HEADER_TABLE_SIZE, 4096);
+    deps.http2_settings
+        .insert(SETTINGS_INITIAL_WINDOW_SIZE, 64 * 1024 - 1);
+
+    let mut expected_settings = SettingsMap::new();
+    expected_settings.insert(SETTINGS_MAX_HEADER_LIST_SIZE, SPDY_MAX_HEADER_LIST_SIZE);
+    expected_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    run_initial_settings_test(deps, &expected_settings);
+}
+
+/// SendInitialSettingsOnNewSpdySessionTest.OverwriteValues: http2_settings replace Chrome's defaults.
+#[test]
+fn send_initial_settings_on_new_spdy_session_overwrite_values() {
+    let mut deps = SpdySessionDependencies::default();
+    deps.http2_settings
+        .insert(SETTINGS_HEADER_TABLE_SIZE, 16 * 1024);
+    deps.http2_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    deps.http2_settings
+        .insert(SETTINGS_MAX_CONCURRENT_STREAMS, 42);
+    deps.http2_settings
+        .insert(SETTINGS_INITIAL_WINDOW_SIZE, 32 * 1024);
+    deps.http2_settings
+        .insert(SETTINGS_MAX_HEADER_LIST_SIZE, 101 * 1024);
+
+    let mut expected_settings = SettingsMap::new();
+    expected_settings.insert(SETTINGS_HEADER_TABLE_SIZE, 16 * 1024);
+    expected_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    expected_settings.insert(SETTINGS_MAX_CONCURRENT_STREAMS, 42);
+    expected_settings.insert(SETTINGS_INITIAL_WINDOW_SIZE, 32 * 1024);
+    expected_settings.insert(SETTINGS_MAX_HEADER_LIST_SIZE, 101 * 1024);
+    run_initial_settings_test(deps, &expected_settings);
+}
+
+/// SendInitialSettingsOnNewSpdySessionTest.UnknownSettings: parameters HTTP/2 does not define are sent too.
+#[test]
+fn send_initial_settings_on_new_spdy_session_unknown_settings() {
+    let mut deps = SpdySessionDependencies::default();
+    deps.http2_settings.insert(7, 1234);
+    deps.http2_settings.insert(25, 5678);
+
+    let mut expected_settings = SettingsMap::new();
+    expected_settings.insert(SETTINGS_HEADER_TABLE_SIZE, SPDY_MAX_HEADER_TABLE_SIZE);
+    expected_settings.insert(SETTINGS_MAX_HEADER_LIST_SIZE, SPDY_MAX_HEADER_LIST_SIZE);
+    expected_settings.insert(SETTINGS_ENABLE_PUSH, 0);
+    expected_settings.insert(7, 1234);
+    expected_settings.insert(25, 5678);
+    run_initial_settings_test(deps, &expected_settings);
+}
+
+// Not ported yet: the AltSvcFrameTest cases (ProcessAltSvcFrame through InvalidOrigin), which read the ALTSVC
+// frame's entries in the zone's HttpServerProperties, the named residual at on_alt_svc; no zone holds those
+// properties yet.
 
 // Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose
 // functions feed only a histogram.

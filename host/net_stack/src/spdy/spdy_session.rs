@@ -2469,6 +2469,14 @@ impl SpdySession {
         self.stream_initial_send_window_size.get()
     }
 
+    pub(crate) fn on_unknown_frame_for_test(
+        &self,
+        stream_id: SpdyStreamId,
+        frame_type: u8,
+    ) -> bool {
+        self.on_unknown_frame(stream_id, frame_type)
+    }
+
     pub(crate) fn set_in_io_loop_for_test(&self, in_io_loop: bool) {
         self.in_io_loop.set(in_io_loop);
     }
