@@ -2241,6 +2241,10 @@ lxb_css_property_state_visibility(lxb_css_parser_t *parser,
     return lxb_css_parser_success(parser);
 }
 
+static bool
+lxb_css_property_state_negative(const lxb_css_value_length_percentage_t *lp);
+
+/* css-sizing-3 §3.2's `<length-percentage [0,∞]>`: a negative size is not in the grammar. */
 bool
 lxb_css_property_state_width(lxb_css_parser_t *parser,
                              const lxb_css_syntax_token_t *token, void *ctx)
@@ -2273,7 +2277,8 @@ lxb_css_property_state_width(lxb_css_parser_t *parser,
     }
 
     if (!lxb_css_property_state_length_percentage(parser, token,
-                                                  declar->u.user))
+                                                  declar->u.user)
+        || lxb_css_property_state_negative(declar->u.user))
     {
         return lxb_css_parser_failed(parser);
     }
@@ -2366,7 +2371,8 @@ lxb_css_property_state_max_width(lxb_css_parser_t *parser,
     }
 
     if (!lxb_css_property_state_length_percentage(parser, token,
-                                                  declar->u.user))
+                                                  declar->u.user)
+        || lxb_css_property_state_negative(declar->u.user))
     {
         return lxb_css_parser_failed(parser);
     }
