@@ -77,6 +77,17 @@ static JSValue af_candidates(JSContext *ctx)
     return list;
 }
 
+bool autofocus_candidates_pending(JSContext *docctx)
+{
+    JSValue list = af_candidates(docctx), len = JS_GetPropertyStr(docctx, list, "length");
+    uint32_t n = 0;
+
+    JS_ToUint32(docctx, &n, len);
+    JS_FreeValue(docctx, len);
+    JS_FreeValue(docctx, list);
+    return n > 0;
+}
+
 static bool af_processed(JSContext *ctx)
 {
     JSValue rec = af_record(ctx), v = JS_GetPropertyStr(ctx, rec, "processed");

@@ -100,6 +100,13 @@ void performance_observer_declare_entry_type(const char *name, double max_buffer
     g_entry_types[g_n_entry_types++] = name;
 }
 
+bool performance_observer_entry_type_declared(const char *name)
+{
+    for (int i = 0; i < g_n_entry_types; i++)
+        if (strcmp(g_entry_types[i], name) == 0) return true;
+    return false;
+}
+
 /* ---- small list helpers ----------------------------------------------------------------------------------- */
 
 static uint32_t po_len(JSContext *ctx, JSValueConst arr)

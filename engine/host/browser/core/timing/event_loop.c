@@ -8,6 +8,7 @@
 #include "core/agent.h"
 #include "core/agent_state.h"
 #include "core/timing/event_loop.h"
+#include "core/timing/performance_observer.h"   /* clause 3: Resource Timing stamps an arrival */
 #include "solver/concolic.h"   /* a moment can be unknown external input, and its ordering is a predicate */
 #include "solver/decide.h"     /* …asked as a restartable branch, and read back by this file's invariants */
 #include "solver/engine.h"     /* the delivery arm's deadline race is asked by the scheduler through its hooks */
@@ -527,8 +528,8 @@ static int el_arrival_outstanding(const Flow *f)
    re-execution whose delivery changed the work before the timer was armed asks the same race at another moment,
    and the key must name the race for the record to answer it. A second ask of one pair on a path is decided by
    the first. `example` (consumed) is the arrival's example, JS_UNDEFINED for none. */
-static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, const char *what,
-                                         JSValue example)
+static int el_deadline_before_arrival_ask(JSContext *ctx, JSValueConst when, const char *name, const char *what,
+                                          JSValue example, int ask)
 {
     char src[sizeof EL_ARRIVAL + EL_ARRIVAL_WHAT_MAX + 2], shape[sizeof src + 2];
     JSValue arrival;
@@ -542,9 +543,15 @@ static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, cons
     DCHECK(name != NULL && name[0] != '\0',
            "a deadline was raced against an arrival with no name — the name is the race's key, and its moment "
            "depends on the work done before it was armed");
-    first = el_rel(ctx, when, name, arrival, EL_BEFORE, 1);
+    first = el_rel(ctx, when, name, arrival, EL_BEFORE, ask);
     JS_FreeValue(ctx, arrival);
     return first;
+}
+
+static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, const char *what,
+                                         JSValue example)
+{
+    return el_deadline_before_arrival_ask(ctx, when, name, what, example, 1);
 }
 
 /* The clock's example, owned: an answered arrival came no later than the clock. */
@@ -592,18 +599,17 @@ static uint32_t el_delivered_entry(void)
     return pending_entry_ordinal(reg, i);
 }
 
-int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
+/* The arrival the idle half races a deadline against, the earlier of the two kinds (a register entry already landed,
+   `due` 0, is the earliest), named into `what`, and its example, owned. Asked only where the clock may not advance,
+   so one is outstanding. */
+static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap)
 {
-    char what[EL_ARRIVAL_WHAT_MAX];
     int64_t due = 0, peer_due = 0;
     uint32_t entry;
-    int first, peer, replies;
+    int peer, replies;
     JSValue example;
 
-    if (event_loop_may_advance()) return 1;
-    g_deadline_race_asked++;
-    /* The earlier of the two kinds is raced: a register entry already landed (`due` 0) is the earliest. */
-    peer = engine_peer_arrival_ahead(flow_running(), &peer_due, what, sizeof what);
+    peer = engine_peer_arrival_ahead(flow_running(), &peer_due, what, cap);
     replies = pending_arrival_outstanding(flow_running()->pending);
     entry = replies ? pending_next_arrival(flow_running()->pending, &due) : 0;
     DCHECK(!replies || entry != 0, "a reply is outstanding and no register entry is next to arrive — "
@@ -611,10 +617,10 @@ int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *nam
     DCHECK(replies || peer, "the clock may not advance (event_loop_may_advance) and no arrival is outstanding — "
                             "el_arrival_outstanding and this ask read different sources");
     if (entry != 0 && (!peer || due <= peer_due))
-        example = el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, sizeof what);
-    else {
-        /* A peer arrival is a source, minted once with its first ask's example and read from the record after: on
-           an unknown clock the example is the clock's plus the units ahead, which a later ask sums another way. */
+        return el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, cap);
+    /* A peer arrival is a source, minted once with its first ask's example and read from the record after: on
+       an unknown clock the example is the clock's plus the units ahead, which a later ask sums another way. */
+    {
         double at;
 
         if (engine_peer_arrival_held(flow_running(), what, &at)) {
@@ -625,7 +631,40 @@ int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *nam
                 engine_peer_arrival_hold(flow_running(), what, at);
         }
     }
+    return example;
+}
+
+int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
+{
+    char what[EL_ARRIVAL_WHAT_MAX];
+    JSValue example;
+    int first;
+
+    if (event_loop_may_advance()) return 1;
+    g_deadline_race_asked++;
+    example = el_next_arrival_example(ctx, what, sizeof what);
     first = el_deadline_before_arrival_of(ctx, when, name, what, example);
+    if (first) el_num_set(ctx, g_atom_licence, 1);
+    return first;
+}
+
+int event_loop_deadline_first_commuting(JSContext *ctx, JSValueConst when, const char *name)
+{
+    char what[EL_ARRIVAL_WHAT_MAX];
+    JSValue example;
+    int first;
+
+    if (event_loop_may_advance()) return 1;
+    g_deadline_race_asked++;
+    example = el_next_arrival_example(ctx, what, sizeof what);
+    /* A race this path already decided over the pair (the delivery arm's, event_loop_race_arrival, whose deadline-
+       first arm runs this source's step) is answered by that decision, so the step runs what the race put first. */
+    first = el_deadline_before_arrival_ask(ctx, when, name, what, JS_DupValue(ctx, example), 0);
+    if (first < 0) first = el_rel_nonforking(ctx, when, example, EL_BEFORE);
+    JS_FreeValue(ctx, example);
+    /* With no example on either side no order is computed, and the orders are one outcome, so the deadline is
+       taken: the clock moves and the arrivals follow it. */
+    if (first == SOLVER_NO_NONFORKING_ARM) first = 1;
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
@@ -671,13 +710,42 @@ static int el_stamped_before_arrival(JSContext *ctx, JSValueConst when, const ch
     return first;
 }
 
+int event_loop_deadline_before_arrival_commuting(JSContext *ctx, JSValueConst when, const char *name)
+{
+    char what[EL_ARRIVAL_WHAT_MAX];
+    JSValue example;
+    int first;
+
+    g_deadline_arrival_asked++;
+    example = el_entry_arrival(el_delivered_entry(), el_answered_arrival_example(ctx), what, sizeof what);
+    first = el_deadline_before_arrival_ask(ctx, when, name, what, JS_DupValue(ctx, example), 0);
+    if (first < 0) first = el_rel_nonforking(ctx, when, example, EL_BEFORE);
+    JS_FreeValue(ctx, example);
+    if (first == SOLVER_NO_NONFORKING_ARM) first = 1;
+    if (first) el_num_set(ctx, g_atom_licence, 1);
+    return first;
+}
+
+int event_loop_race_commutes(JSContext *ctx, EventLoopDeadline which)
+{
+    DCHECK(which < EVENT_LOOP_DEADLINE_N && g_deadline_ops[which] != NULL,
+           "a race was asked whether it commutes for a source the event loop does not hold");
+    if (g_deadline_ops[which]->runs_page_code(ctx) || engine_arrivals_run_page_code(ctx)) return 0;
+    DCHECK(!performance_observer_entry_type_declared("resource"),
+           "a deadline race was taken as commuting while Resource Timing is built — a PerformanceResourceTiming "
+           "entry stamps an arrival's moment where the page reads it, so clause 3 (no page-visible record stamps "
+           "the arrival) needs the race to ask whether such an entry is observed");
+    return 1;
+}
+
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops)
 {
     DCHECK(which < EVENT_LOOP_DEADLINE_N, "a deadline source claimed a slot the event loop does not hold");
     DCHECK(ops == NULL || g_deadline_ops[which] == NULL,
            "a second component claimed one of the event loop's clock-driven sources — one per event loop");
-    DCHECK(ops == NULL || (ops->pending != NULL && ops->deadline != NULL && ops->run != NULL),
-           "a deadline source was claimed without one of its three answers");
+    DCHECK(ops == NULL || (ops->pending != NULL && ops->deadline != NULL && ops->run != NULL &&
+                           ops->runs_page_code != NULL),
+           "a deadline source was claimed without one of its four answers");
     g_deadline_ops[which] = ops;
 }
 
@@ -728,8 +796,10 @@ int event_loop_race_arrival(JSContext *ctx, int stamped)
        asked there for every source, beside the measured family size its rendering opportunities add. Absence
        shows as: a reply that landed during a long task always delivered before a timer or frame the task
        also reached, when the reply was asked for before that deadline. */
-    first = ahead ? event_loop_deadline_before_arrival(ctx, best, best_name.s)
-                  : stamped && el_stamped_before_arrival(ctx, best, best_name.s);
+    first = !ahead ? stamped && el_stamped_before_arrival(ctx, best, best_name.s)
+          : event_loop_race_commutes(ctx, (EventLoopDeadline)src)
+          ? event_loop_deadline_before_arrival_commuting(ctx, best, best_name.s)
+          : event_loop_deadline_before_arrival(ctx, best, best_name.s);
     JS_FreeValue(ctx, now);
     JS_FreeValue(ctx, best);
     /* A candidate whose delivery contradicted its recorded path at that ask has no timeline from here: the

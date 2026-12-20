@@ -244,12 +244,19 @@ typedef struct { char s[EVENT_LOOP_DEADLINE_NAME_MAX]; } EventLoopDeadlineName;
    decides it, since it is the same principle at factorial cost. Absence shows as: a page whose behaviour depends
    on which of two requests answers first explored in one order only. */
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name);
+/* The same order where the caller has shown that both orders are one outcome (the frame and every arrival still
+   to come run no page code): no predicate is asked and no arm forked. A decision the path already holds over the
+   pair answers it; otherwise the examples decide it as a concrete run takes it, the deadline where either has
+   none. A 1 licenses the move as above. */
+int event_loop_deadline_first_commuting(JSContext *ctx, JSValueConst when, const char *name);
 
 /* The same predicate asked before an arrival that has already been answered: the delivery arm's half of the
    race (event_loop_race_arrival below). Asked whatever is owed, since the reply about to be delivered is the
    arrival in question; a 1 licenses the move as above. The paid arrival's example is the clock, so the run
    carrying the examples delivers it first and the deadline-first arm is an assumption. */
 int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name);
+/* The same order where it commutes (event_loop_race_commutes), asked as event_loop_deadline_first_commuting is. */
+int event_loop_deadline_before_arrival_commuting(JSContext *ctx, JSValueConst when, const char *name);
 
 /* The event loop's clock-driven task sources, in the order the idle ladder asks them: HTML §8.1.7.3 Processing
    model's in-parallel half (the rendering task source) and HTML §8.7 Timers (the timer task source). */
@@ -258,12 +265,21 @@ typedef enum { EVENT_LOOP_DEADLINE_RENDERING, EVENT_LOOP_DEADLINE_TIMER, EVENT_L
 /* What a clock-driven source answers the loop. `pending` is a read: 1 when the source may hold a deadline for
    the running flow; it asks nothing a fork would decide. `deadline` answers 1 and the source's next deadline
    in `*when` (JS_UNDEFINED on entry, owned by the caller on return) and its name in `*name`; it may ask the
-   order among the source's own entries. `run` is the source's idle step (1 when it queued or fired its task). */
+   order among the source's own entries. `run` is the source's idle step (1 when it queued or fired its task).
+   `runs_page_code` is a read: 0 only when the task `run` would queue now runs and queues none of the page's code. */
 typedef struct {
     int (*pending)(JSContext *ctx);
     int (*deadline)(JSContext *ctx, JSValue *when, EventLoopDeadlineName *name);
     int (*run)(JSContext *ctx);
+    int (*runs_page_code)(JSContext *ctx);
 } EventLoopDeadlineOps;
+
+/* Are the two orders of source `which`'s deadline and the arrivals still to come one outcome? They are when page
+   code runs on neither side: (1) no arrival's delivery runs it (engine_arrivals_run_page_code), (2) the source's
+   task runs and queues none (its `runs_page_code`), and (3) no page-visible record stamps an arrival's moment (no
+   Resource Timing producer, asserted). A reaction attached later sees both settled either way, and the task's own
+   effects are those of its moment, which the order does not move. A race that commutes places no fork. */
+int event_loop_race_commutes(JSContext *ctx, EventLoopDeadline which);
 
 /* A source claims its slot at its init with a static record and gives it back with NULL at its release. */
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops);

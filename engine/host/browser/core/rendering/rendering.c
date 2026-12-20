@@ -173,6 +173,35 @@ static JSValue rendering_collect_docs(JSContext *ctx, RenderingExclusions *ex)
     return docs;
 }
 
+/* Can the frame the in-parallel step would queue now run or queue the page's code? Asked of each document steps 2-5
+   keep, step by step: 6's `pagereveal`, 7's focusing steps, 8's `resize`, 9's `scroll`, 10's `change`, 11's
+   animation events and promise reactions, 14's callbacks, 16's ResizeObserver callbacks, 17's fixup unless the
+   viewport holds the focus, and 19's IntersectionObserver task. A step that can is counted as one whose listeners
+   are not inspected, except 6's, whose one target is asked for a listener. The walk's end asserts the answer
+   (`quiet_framed`). */
+static bool rendering_frame_runs_page_code(JSContext *ctx)
+{
+    JSValue docs = rendering_collect_docs(ctx, NULL), len = JS_GetPropertyStr(ctx, docs, "length");
+    uint32_t n = 0, i;
+    bool runs = false;
+
+    JS_ToUint32(ctx, &n, len);
+    JS_FreeValue(ctx, len);
+    for (i = 0; i < n && !runs; i++) {
+        JSValue proxy = JS_GetPropertyUint32(ctx, docs, i);
+        JSContext *docctx = window_proxy_realm(ctx, proxy);
+
+        runs = page_reveal_runs_page_code(docctx) || autofocus_candidates_pending(docctx) ||
+               viewport_resize_pending(docctx) || scroll_events_pending(docctx) ||
+               media_query_list_pending(docctx) || document_animations_run_page_code(docctx) ||
+               animation_frame_pending(docctx) || resize_observer_any(docctx) ||
+               !focus_focused_area_is_viewport(docctx) || intersection_observer_pending(docctx);
+        JS_FreeValue(ctx, proxy);
+    }
+    JS_FreeValue(ctx, docs);
+    return runs;
+}
+
 /* ---- the machine ------------------------------------------------------------------------------------------ */
 
 #define UPDATE_RENDERING_STAGES(X)                                                                             \
@@ -283,6 +312,9 @@ typedef struct JSUpdateRendering {
     uint8_t   reporting;    /* the report is in flight and must be resumed before the walk continues */
     uint8_t   checkpointing;   /* a callback returned: its clean up's checkpoint is owed before the report */
     struct UrPaint *paint;  /* step 22's paint of docs[i] while it rests between offers (owned, a cache) */
+    /* The flow's framed coordinate where steps 1-5 found that this frame runs no page code
+       (rendering_frame_runs_page_code), -1 where it can: the walk's end asserts the coordinate did not move. */
+    int64_t   quiet_framed;
 } JSUpdateRendering;
 
 /* Step 22's paint of one document across its rests: the layout job its offers ask on and the frame being
@@ -753,6 +785,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
            loop recorded when it decided there was one, not the moment this task happens to run. */
         s->frame_ts = event_loop_last_render(ctx);
         /* STEPS 2-5 */
+        s->quiet_framed = rendering_frame_runs_page_code(ctx) ? -1 : engine_framed_coord();
         s->docs = rendering_collect_docs(ctx, NULL);
         {
             JSValue len = JS_GetPropertyStr(ctx, s->docs, "length");
@@ -1369,7 +1402,14 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
        §E.2's offers: each activation paints rest_unit_items(REST_UNIT_PAINT_OFFERS) of them on the job the
        paint owns, and the next activation continues at the offer the walk stopped before. */
     JS_FreeValue(ctx, cb_result);
-    if (s->i >= s->ndocs) return JS_STEP_DONE;
+    if (s->i >= s->ndocs) {
+        DCHECKF(s->quiet_framed < 0 || engine_framed_coord() == s->quiet_framed,
+                "a frame whose documents held nothing that runs the page's code (rendering_frame_runs_page_code) "
+                "ran %lld units of it — the frame-vs-arrival race takes such a frame as commuting with an "
+                "arrival (clause 2: the frame queues no page code), so the step that ran it belongs in that "
+                "predicate", (long long)(engine_framed_coord() - s->quiet_framed));
+        return JS_STEP_DONE;
+    }
     docctx = doc_realm(ctx, s);
     {
         size_t n = rest_unit_items(REST_UNIT_PAINT_OFFERS);
@@ -1499,6 +1539,16 @@ static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
     return next;
 }
 
+/* The frame at `next` against the arrivals still to come, the race the in-parallel step's move asks: forked, or,
+   where its two orders are one outcome (event_loop_race_commutes), ordered with no fork. This merges nothing:
+   where the orders cannot differ there is no fork to merge. */
+static int rendering_frame_before_arrival(JSContext *ctx, JSValueConst next, const char *name)
+{
+    return event_loop_race_commutes(ctx, EVENT_LOOP_DEADLINE_RENDERING)
+         ? event_loop_deadline_first_commuting(ctx, next, name)
+         : event_loop_deadline_first(ctx, next, name);
+}
+
 int rendering_run_opportunity(JSContext *ctx, bool due_only)
 {
     JSValue now, next;
@@ -1557,7 +1607,7 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
        On the arm where the arrival is first nothing is dropped: the frame is not consumed, the last render
        opportunity time is not moved, and the flow parks host-owed until the reply is paid. */
     rendering_deadline_name(ctx, &name);
-    if (event_loop_before(ctx, now, next) && !event_loop_deadline_first(ctx, next, name.s)) {
+    if (event_loop_before(ctx, now, next) && !rendering_frame_before_arrival(ctx, next, name.s)) {
         JS_FreeValue(ctx, next);
         JS_FreeValue(ctx, now);
         return rendering_declined(RENDERING_DECLINE_REPLY_OWED);
@@ -1622,8 +1672,10 @@ static int rendering_deadline(JSContext *ctx, JSValue *when, EventLoopDeadlineNa
 
 static int rendering_run_idle(JSContext *ctx) { return rendering_run_opportunity(ctx, false); }
 
+static int rendering_deadline_runs_page_code(JSContext *ctx) { return rendering_frame_runs_page_code(ctx); }
+
 static const EventLoopDeadlineOps rendering_deadline_ops = { rendering_deadline_pending, rendering_deadline,
-                                                             rendering_run_idle };
+                                                             rendering_run_idle, rendering_deadline_runs_page_code };
 
 void rendering_init(JSContext *ctx)
 {

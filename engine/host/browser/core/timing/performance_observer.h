@@ -63,6 +63,8 @@ void performance_observer_free(JSRuntime *rt);
    reason the name does: a list somebody maintains beside the producers is the second copy of a generated fact,
    and the copy that drifts is the one nobody runs against reality. */
 void performance_observer_declare_entry_type(const char *name, double max_buffer_size);
+/* Whether a producer of this build declared the entry type `name`: whether the page can be handed entries of it. */
+bool performance_observer_entry_type_declared(const char *name);
 
 /* THIS REALM'S §2 PERFORMANCE ENTRY BUFFER for one entry type — the Array §5.1 step 8.2 appends into. OWNED.
    Its READER today is USER TIMING §3.1 "Convert a mark to a timestamp"; see core/timing/performance_entry.h

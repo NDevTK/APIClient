@@ -7,6 +7,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/events/event.h"
+#include "core/events/event_target.h"
 #include "core/rendering/page_reveal.h"
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;          /* the per-realm "has been revealed" record (a baseline object) */
@@ -182,6 +183,18 @@ bool page_reveal_pending(JSContext *ctx)
     JS_FreeValue(ctx, v);
     JS_FreeValue(ctx, rec);
     return !revealed;
+}
+
+bool page_reveal_runs_page_code(JSContext *ctx)
+{
+    JSValue global;
+    bool runs;
+
+    if (!page_reveal_pending(ctx)) return false;
+    global = JS_GetGlobalObject(ctx);
+    runs = event_target_has_listener_for(ctx, global, "pagereveal", /*capture_only*/ false);
+    JS_FreeValue(ctx, global);
+    return runs;
 }
 
 JSValue page_reveal_begin(JSContext *ctx)

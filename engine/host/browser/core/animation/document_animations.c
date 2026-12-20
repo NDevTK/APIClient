@@ -10,6 +10,8 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/document_animations.h"
+#include "core/events/event.h"
+#include "core/events/event_target.h"
 #include "core/realm.h"
 #include "solver/flow.h"
 
@@ -166,6 +168,59 @@ bool document_animations_pending(JSContext *docctx)
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
         any = animation_needs_frame(docctx, a);
+        JS_FreeValue(docctx, a);
+    }
+    JS_FreeValue(docctx, as);
+    JS_FreeValue(docctx, record);
+    return any;
+}
+
+/* A queued event runs the page's code where a listener for its type stands on its path. An event at the animation it
+   is about (a playback event, §4.4.18) has that animation alone on its path, which is asked; one at an element (CSS
+   Animations §4.2's) bubbles through the tree, whose listeners are not inspected. */
+static bool da_event_runs_page_code(JSContext *docctx, JSValueConst e)
+{
+    JSValue ev = JS_GetPropertyUint32(docctx, e, DA_EVENT), target = JS_GetPropertyUint32(docctx, e, DA_TARGET);
+    JSValue animation = JS_GetPropertyUint32(docctx, e, DA_ANIMATION), type;
+    bool runs = true;
+
+    if (JS_IsStrictEqual(docctx, target, animation)) {
+        const char *t;
+
+        type = event_type(docctx, ev);
+        DCHECK(JS_IsString(type), "a queued animation event has no type — every producer mints it with one");
+        t = JS_ToCString(docctx, type);
+        CHECK(t != NULL, "OOM reading a queued animation event's type");
+        runs = event_target_has_listener_for(docctx, target, t, /*capture_only*/ false);
+        JS_FreeCString(docctx, t);
+        JS_FreeValue(docctx, type);
+    }
+    JS_FreeValue(docctx, animation);
+    JS_FreeValue(docctx, target);
+    JS_FreeValue(docctx, ev);
+    return runs;
+}
+
+bool document_animations_run_page_code(JSContext *docctx)
+{
+    JSValue record = document_animations_record(docctx), q = da_list(docctx, record, "events");
+    JSValue as;
+    bool any = false;
+    uint32_t i, n = da_len(docctx, q);
+
+    for (i = 0; i < n && !any; i++) {
+        JSValue e = JS_GetPropertyUint32(docctx, q, i);
+
+        any = da_event_runs_page_code(docctx, e);
+        JS_FreeValue(docctx, e);
+    }
+    JS_FreeValue(docctx, q);
+    as = da_animations(docctx, record);
+    n = da_len(docctx, as);
+    for (i = 0; i < n && !any; i++) {
+        JSValue a = JS_GetPropertyUint32(docctx, as, i);
+
+        any = animation_runs_page_code(docctx, a);
         JS_FreeValue(docctx, a);
     }
     JS_FreeValue(docctx, as);

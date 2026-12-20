@@ -937,6 +937,29 @@ bool animation_needs_frame(JSContext *ctx, JSValueConst animation)
     return needs;
 }
 
+/* A frame's update runs the page's code for this animation through its playback events (§4.4.18, dispatched at the
+   animation), the reactions of a pending ready or finished promise it settles (§4.5.7, §4.5.12), and, for a CSS
+   animation with an owning element, CSS Animations §4.2's events, which bubble from that element through the tree;
+   whether a listener stands on that path is not inspected, so such an animation answers yes. */
+bool animation_runs_page_code(JSContext *ctx, JSValueConst animation)
+{
+    static const char *const fns[] = { "readyResolve", "readyReject", "finishedResolve", "finishedReject" };
+    JSValue slots = animation_slots(ctx, animation);
+    bool runs = event_target_has_any_listener(ctx, animation) ||
+                (css_animations_is(ctx, animation) && css_animations_has_owning_element(ctx, animation));
+
+    for (size_t i = 0; i < sizeof fns / sizeof fns[0] && !runs; i++) {
+        JSValue fn = sget(ctx, slots, fns[i]);
+
+        DCHECK(JS_IsFunction(ctx, fn),
+               "an Animation's promise has no resolving function — an_new_promise stores both");
+        runs = JS_ResolvingFunctionHasReaction(ctx, fn);
+        JS_FreeValue(ctx, fn);
+    }
+    JS_FreeValue(ctx, slots);
+    return runs;
+}
+
 /* ---- §4.6 phases, §4.6.7 relevance, §5.4.2 composite order, §5.5.2 replaceable ------------------------------ */
 
 typedef enum { FX_NONE, FX_BEFORE, FX_ACTIVE, FX_AFTER } FxPhase;

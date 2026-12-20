@@ -95,6 +95,9 @@ void resize_observer_gather(JSContext *docctx, int32_t depth);
  * flag, because they answer two questions about two different lists: the first decides whether the loop turns
  * again, the second decides whether §3.4.6 delivers an error after it stops. One bit for both is the shape
  * CLAUDE.md §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS names. */
+/* Does `docctx`'s document hold a ResizeObserver (§3.2.1 [[resizeObservers]] non-empty), whose callback step 16 can
+   invoke? */
+bool resize_observer_any(JSContext *docctx);
 bool resize_observer_has_active(JSContext *docctx);
 bool resize_observer_has_skipped(JSContext *docctx);
 

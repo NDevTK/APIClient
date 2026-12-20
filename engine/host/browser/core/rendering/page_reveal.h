@@ -43,6 +43,9 @@ void page_reveal_free(JSRuntime *rt);
    never been shown has a visible effect pending by definition, which is exactly what §8.1.7.3 step 4's
    "no visible effect" test is about. */
 bool page_reveal_pending(JSContext *ctx);
+/* Does the reveal still owed run the page's code: step 4's `pagereveal`, which does not bubble, fired at the
+   relevant global object holding a listener for it? */
+bool page_reveal_runs_page_code(JSContext *ctx);
 
 /* §7.4.6.3 steps 1-4a: return without an event if the document has already been revealed; otherwise set
    `has been revealed`, read the active view transition, and MINT the PageRevealEvent. Answers the event

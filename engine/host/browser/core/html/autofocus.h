@@ -78,6 +78,9 @@ void autofocus_focusing_steps_tail(JSContext *ctlctx);
  *   JS_STEP_CALL = return it, 0 = the flush has finished. */
 /* step_call_run's operand shape is [this, func, args…] and the flush takes no arguments. */
 #define AUTOFOCUS_FLUSH_CB_SLOTS (2 + 0)
+/* Does this realm's document hold an autofocus candidate, which update the rendering step 7 focuses at the page's
+   focus listeners? */
+bool autofocus_candidates_pending(JSContext *docctx);
 int autofocus_flush_run(JSContext *docctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValue in,
                         JSValue **out_cb, int *out_argc);
 

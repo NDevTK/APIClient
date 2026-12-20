@@ -7396,6 +7396,13 @@ static int64_t engine_step_framed(void) {
     return engine_step_ran() - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless)
            + (g_compose_work - g_step_open_compose);
 }
+/* See engine.h. */
+int64_t engine_framed_coord(void) {
+    const Flow *f = flow_running();
+
+    DCHECK(f != NULL, "the framed coordinate was asked with no flow running — the page's code runs on a flow");
+    return f->pc.framed_work + (g_in_step > 0 ? engine_step_framed() : 0);
+}
 /* `sib`, just assembled off the running `parent`, resumes at the top of a step and runs the rungs before its ask, and
    their births, again on its way to it (a delivery-time fork, a restartable fork, a declined request's
    same-origin ask): it takes the parent's counters where the step's current pass began, and its birth share there;
@@ -8755,21 +8762,16 @@ static long g_gate_asks, g_gate_arm[GATE_ARMS];
  * Named residual. Not covered: a resource, XHR, module or async rendezvous reply counts as able to run page
  * code, because whether its object has a listener is not inspected. Next diff builds: the listener test on the delivery's target. How
  * its absence would show: `orphanGate.uninspected` nonzero on a run whose drives stay at zero. */
-static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_awaits) {
+static int engine_register_runs_page_code(JSContext *ctx, Flow *f) {
     int arm = GATE_NONE, n, i, ready;
 
-    /* A clock-driven source holds nothing: a page may re-arm one for as long as it lives (setInterval, a rAF loop),
-       so a seed held for it is never offered, and a replay's order is the seed's recorded arrival. Evidence: a
-       recorded gitpod replay asked this 341,449 times, an active timer answered 341,441, and nothing was driven. */
-    g_gate_asks++;
-    if (seq_awaits) arm = GATE_PROGRAM;
     /* An answered reply still on the register here is one this timeline has not taken: a replay holds it
        (flow_reply_held), or held it when this step chose its unit and has since consumed the slot it stood
        behind. Either way it is in flight to the timeline, as it was when the recording asked this gate, so it is
        judged by its kind as an owed one is; a stricter answer for a held one refuses a drive the record took
        before that reply landed. */
-    ready = arm == GATE_NONE && (flow_pending_ready(f) || pending_answer_ahead(f->pending));
-    n = arm == GATE_NONE ? pending_count(f->pending) : 0;
+    ready = flow_pending_ready(f) || pending_answer_ahead(f->pending);
+    n = pending_count(f->pending);
     for (i = 0; i < n && arm == GATE_NONE; i++) {
         JSValue e = pending_entry(f->pending, i);
         int kind = (int)pending_get_int(e, PEND_KIND);
@@ -8792,8 +8794,29 @@ static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_aw
         }
         JS_FreeValue(ctx, e);
     }
+    return arm;
+}
+
+static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_awaits) {
+    /* A clock-driven source holds nothing: a page may re-arm one for as long as it lives (setInterval, a rAF loop),
+       so a seed held for it is never offered, and a replay's order is the seed's recorded arrival. Evidence: a
+       recorded gitpod replay asked this 341,449 times, an active timer answered 341,441, and nothing was driven. */
+    int arm = seq_awaits ? GATE_PROGRAM : engine_register_runs_page_code(ctx, f);
+
+    g_gate_asks++;
     g_gate_arm[arm]++;
     return arm;
+}
+
+/* See engine.h. The register's half is the orphan gate's (engine_register_runs_page_code); a peer's record or
+   operation becomes a task of the page, so one ahead can. */
+bool engine_arrivals_run_page_code(JSContext *ctx) {
+    Flow *f = flow_running();
+    char what[64];
+    int64_t due;
+
+    DCHECK(f != NULL, "the arrivals still to come were asked of no running flow");
+    return engine_peer_arrival_ahead(f, &due, what, sizeof what) || engine_register_runs_page_code(ctx, f) != GATE_NONE;
 }
 
 EngineOrphanGateCensus engine_orphan_gate_census(void) {
@@ -14209,6 +14232,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
        completes, never how many turns, which makes it a granularity and not a cap. Only the task arms that
        continue set it. */
     int turn_task_done = 0;
+    /* The framed coordinate where this step delivers a reply that, with every other arrival still to come, runs no
+       page code (engine_register_runs_page_code), -1 otherwise: the turn's end asserts it did not move. */
+    int64_t quiet_turn_framed = -1;
     /* Whether this call began with a live frame, read once before the loop: the question is about the call, and its
        one consumer is the `!framed_at_entry` assert beside `g_unframed_steps++`. The loop may move `flow_frame(f)`, and
        the two disagreeing is what makes that assert a check. In release it is only type-checked inside `sizeof`. */
@@ -14489,7 +14515,15 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* One iteration of §8.1.7.3 Processing model step 2 ends here: the task is done (2.6) and the
                checkpoint above has drained (2.8), so the next task is the next iteration and the next step. This
                return keeps the continuation from becoming a drain: one task per call of flow_step. */
-            if (nu.arm == NEXT_TURN_DONE) return 0;
+            if (nu.arm == NEXT_TURN_DONE) {
+                DCHECKF(quiet_turn_framed < 0 || engine_framed_coord() == quiet_turn_framed,
+                        "a reply delivered while no arrival still to come could run the page's code "
+                        "(engine_register_runs_page_code) ran %lld units of it in its turn — the frame-vs-arrival "
+                        "race takes such an arrival as commuting with a frame (clause 1: its delivery runs no page "
+                        "code), so the kind that ran it belongs in that predicate",
+                        (long long)(engine_framed_coord() - quiet_turn_framed));
+                return 0;
+            }
             /* HTML §13.2.7 "The end" step 4, "Update the current document readiness to 'interactive'", in the
                parser's own task: the program that held the last parse position has left the stack and its
                checkpoint has drained, and nothing else of this flow may start first, because step 5's spin is
@@ -14606,6 +14640,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "step 3 of clean up after running script)");
                 if (flow_job_pending(f) > 0) g_task_held_deliv++;
                 g_step_unit = STEP_UNIT_DELIVER_REPLY;
+                if (engine_register_runs_page_code(ctx, f) == GATE_NONE) quiet_turn_framed = engine_framed_coord();
                 flow_deliver_one_reply(ctx, f);   /* §8.1.7.3 step 2.6 */
                 /* And its checkpoint, in the same turn: the settle enqueued this reply's reactions (step 2.8's), the
                    checkpoint arm stands above every task arm, and the `turn_task_done` return ends the step when they

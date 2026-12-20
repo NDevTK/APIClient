@@ -152,6 +152,15 @@ static JSValue ro_doc_list(JSContext *ctx)
     return arr;
 }
 
+bool resize_observer_any(JSContext *docctx)
+{
+    JSValue list = ro_doc_list(docctx);
+    bool any = ro_len(docctx, list) > 0;
+
+    JS_FreeValue(docctx, list);
+    return any;
+}
+
 /* ---- §3.4.7 "Calculate depth for node" --------------------------------------------------------------------- */
 
 /* "Let p be the parent-traversal path from node to a root Element of this element’s flattened DOM tree.

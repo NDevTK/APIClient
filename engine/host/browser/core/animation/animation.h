@@ -58,6 +58,9 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation);
 /* Does this animation owe its Document another update animations and send events: a pending task, or a running
    playback whose end the timeline has not reached? */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation);
+/* Can an update animations and send events that services this animation run the page's code: a listener on it, a
+   reaction on a promise it would settle, or CSS animation events on its owning element's path? */
+bool animation_runs_page_code(JSContext *ctx, JSValueConst animation);
 /* §5.5.2's replaceable. */
 bool animation_replaceable(JSContext *ctx, JSValueConst animation);
 /* §4.6.7: is this animation relevant (associated effect current or in effect, replace state not removed)? */

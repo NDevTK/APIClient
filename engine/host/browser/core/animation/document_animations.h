@@ -44,6 +44,10 @@ void document_animations_style_resolved(JSContext *docctx);
 /* HTML §8.1.7.3 step 4's "no visible effect" term for this document: an animation of it owes a pending task,
    a finish its timeline has not reached, or an event the queue holds. */
 bool document_animations_pending(JSContext *docctx);
+/* Can this document's update animations and send events run the page's code: an event its queue holds with a
+   listener on its path (an element target's path is not inspected), or an animation of it that can
+   (animation_runs_page_code)? */
+bool document_animations_run_page_code(JSContext *docctx);
 
 /* §4.4 steps 1-5 for the Document of `docctx` at `now` (borrowed): update every timeline and the animations
    associated with them, remove replaced animations, the microtask checkpoint, and the copy, clear and stable sort

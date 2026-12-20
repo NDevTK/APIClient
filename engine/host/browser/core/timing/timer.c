@@ -667,7 +667,11 @@ static int timer_deadline(JSContext *ctx, JSValue *when, EventLoopDeadlineName *
     return 1;
 }
 
-static const EventLoopDeadlineOps timer_deadline_ops = { timer_deadline_pending, timer_deadline, timer_run_due };
+/* A timer's task runs its callback, the page's code. */
+static int timer_deadline_runs_page_code(JSContext *ctx) { (void)ctx; return 1; }
+
+static const EventLoopDeadlineOps timer_deadline_ops = { timer_deadline_pending, timer_deadline, timer_run_due,
+                                                         timer_deadline_runs_page_code };
 
 /* §8.7 Timers's TIMER IDENTIFIER, out of THIS global's own counter — the timer initialization steps' step 2,
    "an implementation-defined integer that is greater than zero and does not already exist in global's map of
