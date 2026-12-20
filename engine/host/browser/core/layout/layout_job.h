@@ -96,7 +96,8 @@ typedef struct {
    for LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis, held in the job's answer storage),
    `flex_cross` for LAYOUT_Q_FLEX_CROSS (a content-box extent), `flex_lines` for LAYOUT_Q_FLEX_LINES
    (core/layout/flex_line.c's members and used main sizes, in the answer storage), and `flex_place` for
-   LAYOUT_Q_FLEX_PLACE (core/layout/flex_position.c's placement of every element item, in the answer storage). */
+   LAYOUT_Q_FLEX_PLACE (core/layout/flex_position.c's placement of every element item, in the answer storage).
+   LAYOUT_Q_INTRINSIC_INLINE answers no member: its sizes are in core/layout/intrinsic_size.c's record. */
 struct GridAxisAnswer;
 struct FlexLinesAnswer;
 struct FlexPlaceAnswer;
@@ -301,10 +302,10 @@ void layout_job_line_metrics_spend(size_t n);
 
 /* ---- the stacked questions --------------------------------------------------------------------------------- */
 
-/* Ask a BF_BOX, BF_WALK, GRID_AXIS, FLEX_CROSS, FLEX_LINES or FLEX_PLACE question. Asserts a drive is open: every ask has one beneath it on
-   the C stack. True with `*out` written when the memo holds the answer; otherwise the question is pushed suspended
-   and the caller returns "not yet". No body runs inside its asker's frame: the drive loop is the one caller of a
-   body (`layout_job_drive_next`), so the C stack a body uses does not grow with the depth of the box tree, and a
+/* Ask a stacked question (any kind but USED_VALUE_PX and UV_SIZED). Asserts a drive is open: every ask has one
+   beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is
+   pushed suspended and the caller returns "not yet". No body runs inside its asker's frame: the drive loop is the
+   one caller of a body (`layout_job_drive_next`), so the C stack a body uses does not grow with the depth of the box tree, and a
    question is answered once per job however many readers ask it. A contribution's body takes one box; a stack counts
    its steps, and a grid axis or a flex container's cross size counts what its own asks take. A drive nested inside a
    resting job runs to completion in the activation, so the step machine owning the job could not rest there: taking

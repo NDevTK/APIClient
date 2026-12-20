@@ -29,7 +29,8 @@
    - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis, constraint and emptiness (grid_track.c's).
    - LAYOUT_Q_FLEX_CROSS: a flex container; `name` NULL; `code` 1.
    - LAYOUT_Q_FLEX_LINES: a flex container; `name` NULL; `code` 1.
-   - LAYOUT_Q_FLEX_PLACE: a flex container; `name` NULL; `code` 1. */
+   - LAYOUT_Q_FLEX_PLACE: a flex container; `name` NULL; `code` 1.
+   - LAYOUT_Q_INTRINSIC_INLINE: any element; `name` NULL; `code` 1. */
 #define LAYOUT_QUESTIONS(X) \
     X(LAYOUT_Q_USED_VALUE_PX, "CSS 2.1 §6.1.3 \"Used values\"' used box-model length") \
     X(LAYOUT_Q_UV_SIZED, \
@@ -39,7 +40,8 @@
     X(LAYOUT_Q_GRID_AXIS, "css-grid-1 §11.3 \"Track Sizing Algorithm\"' tracks of one axis") \
     X(LAYOUT_Q_FLEX_CROSS, "css-flexbox-1 §9.6 \"Cross-Axis Alignment\"' content-based cross size") \
     X(LAYOUT_Q_FLEX_LINES, "css-flexbox-1 §9.3 \"Main Size Determination\"' lines and used main sizes") \
-    X(LAYOUT_Q_FLEX_PLACE, "css-flexbox-1 §9.5 \"Main-Axis Alignment\"' and §9.6's operands of every item")
+    X(LAYOUT_Q_FLEX_PLACE, "css-flexbox-1 §9.5 \"Main-Axis Alignment\"' and §9.6's operands of every item") \
+    X(LAYOUT_Q_INTRINSIC_INLINE, "css-sizing-3 §5.1 \"Intrinsic Sizes\"' inline sizes of one box")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

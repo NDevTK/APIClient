@@ -36,6 +36,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/table_box.h"
 
 /* CSS 2.2 §9.4.2 "Inline formatting contexts"' outer size at one side of an inline box, as used values in CSS
@@ -120,12 +121,17 @@ bool intrinsic_declared_sizing_px(lxb_dom_element_t *el, IntrinsicAxis axis, con
    0"; §4: "the anonymous item's box is unstyleable"), so its outer size is its inner size. */
 IntrinsicInlineSizes intrinsic_inline_run_sizes(lxb_dom_element_t *el, BlockFlowRun run);
 
-/* Whether `el`'s intrinsic inline sizes, or one run's, are ready to read: false ("not yet") when a resting
-   drive's line box items (core/layout/layout_job.h) ran out first, with the measurement held for the next
-   ask. Outside a resting drive, or under a drive nested in a body, each answers true. The two readers above
-   are drives over these asks, so a body that can propagate "not yet" asks first and the read is served. */
+/* Whether `el`'s intrinsic inline sizes, or one run's, are ready to read: false ("not yet") when the element's
+   question was pushed onto the job's stack for the drive loop to compute (core/layout/layout_job.h), or when a
+   resting drive's line box items ran out first, with the measurement held for the next ask. The two readers
+   above are drives over these asks, so a body that can propagate "not yet" asks first and the read is served. */
 bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
 bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run);
+
+/* The body of a LAYOUT_Q_INTRINSIC_INLINE question at stack entry `at`, which only core/layout/block_flow.c's
+   drive loop runs: it answers once every operand `intrinsic_inline_sizes` reads is answered, and suspends on a
+   deferred operand or a spent allowance. */
+void intrinsic_size_question_run(LayoutQuestion q, size_t at);
 
 /* The pair for table box `table`, an element's (intrinsic_inline_sizes of the element) or CSS 2.1 §17.2.1's
    anonymous one, whose initial properties leave table_width.h's pair as it is; and its ask. */

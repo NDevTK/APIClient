@@ -1855,7 +1855,8 @@ static bool is_contained_as_empty(lxb_dom_element_t *el, IntrinsicInlineSizes *o
     return true;
 }
 
-bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+/* `intrinsic_inline_sizes`' dispatch, asking each operand its read takes: the body of `el`'s question. */
+static bool is_dispatch_ask(lxb_dom_element_t *el)
 {
     CssDisplay d;
     IntrinsicInlineSizes empty;
@@ -1888,6 +1889,40 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         return intrinsic_inline_run_sizes_ask(el, whole);
     }
     return is_block_context_ask(el);
+}
+
+void intrinsic_size_question_run(LayoutQuestion q, size_t at)
+{
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+
+    DCHECKF(q.kind == LAYOUT_Q_INTRINSIC_INLINE && q.element != NULL && q.code == 1,
+            "an intrinsic inline size body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    if (!is_dispatch_ask(q.element)) {
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    memset(&a, 0, sizeof a);
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
+}
+
+/* A stacked question, so a container's measurement asking a child's pushes it rather than measuring it in its
+   own C frame: the drive loop runs the child's body, and the container's held walk resumes over the answer. */
+bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+{
+    LayoutQuestion q;
+    LayoutAnswer a;
+
+    DCHECK(el != NULL, "css-sizing-3 §5.1's intrinsic inline sizes were asked for with no element");
+    q = layout_question(LAYOUT_Q_INTRINSIC_INLINE, el, NULL, 1);
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A box's intrinsic inline sizes asked for themselves: a descendant's contribution read its ancestor's "
+        "min-content or max-content size, which is what is being measured. Fix it at the rule that re-enters, "
+        "never by a limit.");
+    return layout_job_ask(q, &a);
 }
 
 IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
