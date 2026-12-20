@@ -1,17 +1,17 @@
 /* The replay gate: whether a document's features time-travel. It runs one native fixture binary over each named
- * document four ways, one run at a time:
+ * document these ways, one run at a time:
  *   plain    `--doc X`                                    the document as tipwatch runs it
  *   ram      `--doc X --ram-share 1`                      RAM pressure sells flows, and each is rebuilt by replay
  *   park     `--doc X --cold-park <store>`                the frontier parks to a store
  *   resume   `--doc X --cold-resume <store> --cold-resume-other-build`   every member replays from its recipe
- * A feature whose state is not per flow, or whose step reads something that is not path state, makes a replay
- * diverge from its recording, and the engine's own replay DCHECKs name the construct. A document that fails
- * under ram, park or resume while plain passes is a time-travel defect; one whose plain run already fails is
- * reported as such, so its replay verdict is unscored rather than read as a pass.
+ *   slice    park and resume as above at `--slice-work 1999`, which moves the answers a recording found paid
+ * A feature whose state is not per flow, or whose step reads something that is not path state (payment timing
+ * included), makes a replay diverge from its recording, and the engine's replay DCHECKs name the construct. A
+ * document failing a replay mode while plain passes is a time-travel defect; one whose plain run fails is unscored.
  *
  *   node engine/replaygate.mjs --bin <qjs-native-none|reach> --out <dir> [--timeout <s>] [--heavy <heavy.sh>] doc...
  *
- * Exit 0 when every scored document's three replay runs pass; 1 otherwise. Each run's log is <out>/<doc>.<mode>.log
+ * Exit 0 when every scored document's replay runs pass; 1 otherwise. Each run's log is <out>/<doc>.<mode>.log
  * and the table is <out>/replaygate.md. */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
@@ -30,6 +30,8 @@ if (!bin || !out || docs.length === 0) {
 if (!existsSync(bin)) throw new Error(`[replaygate] no binary at ${bin}`);
 mkdirSync(out, { recursive: true });
 const cwd = resolve(dirname(bin), "..");
+/* The slice mode's work quantum: odd and far from the default, as stages.mjs's slicing twins are. */
+const SLICE_WORK = "1999";
 
 /* One run's verdict: OK needs exit 0 and the mode's own verdict line, which for a cold resume is test_forced's
    `PASS: the residue …` and otherwise the harness's `=> OK`; failing that, the last DCHECK/DFAIL/@WHY line, or the exit
@@ -68,19 +70,28 @@ for (const doc of docs) {
   const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build"])
                : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
                : { ok: false, rc: null, why: "not run: the park failed", log: "" };
+  const sliceStore = join(out, `${doc}.slice.store`);
+  rmSync(sliceStore, { recursive: true, force: true });
+  const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore]);
+  const slice = slicePark.ok && existsSync(sliceStore)
+    ? run(doc, "slice-resume", ["--slice-work", SLICE_WORK, "--cold-resume", sliceStore, "--cold-resume-other-build"])
+    : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
+    : { ...slicePark, why: `the park failed: ${slicePark.why}` };
   const scored = plain.ok;
-  const pass = [ram, park, resume].every((r) => r.ok || r.timedOut);
+  const pass = [ram, park, resume, slice].every((r) => r.ok || r.timedOut);
   if (scored && !pass) failed++;
-  rows.push({ doc, scored, pass, plain, ram, park, resume });
+  rows.push({ doc, scored, pass, plain, ram, park, resume, slice });
   const v = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : `FAIL (${r.why})`);
   console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : pass ? "PASS" : "FAIL"}` +
-              (scored && !pass ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}` : ""));
+              (scored && !pass ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; slice ${v(slice)}` : ""));
 }
 
 const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `${r.why} (unscored)` : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
 const md = [`# Replay gate`, ``, `Binary: ${resolve(bin)}`, ``,
-  `| document | plain | ram-share 1 | cold park | resume, other build |`, `|---|---|---|---|---|`,
-  ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} |`),
+  `| document | plain | ram-share 1 | cold park | resume, other build | park and resume, slice ${SLICE_WORK} |`,
+  `|---|---|---|---|---|---|`,
+  ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} | ` +
+                     `${cell(r.slice)} |`),
   ``, `${rows.filter((r) => r.scored).length} scored, ${failed} failing a replay; ` +
   `${rows.filter((r) => !r.scored).length} unscored because the plain run fails.`].join("\n");
 writeFileSync(join(out, "replaygate.md"), md + "\n");
