@@ -1,7 +1,8 @@
 //! Chromium net/socket/transport_client_socket_pool.cc at 155.0.8059.84 for the network process: each group's
 //! idle connections, its six-socket limit (client_socket_pool_manager.cc's g_max_sockets_per_group), and the
 //! requests waiting for one, which make HTTP/1.x streams (HttpBasicStream) for HttpNetworkTransaction. A group is
-//! the destination, the Send's partition and its proxy. A new connection is the zone's: the pool asks it a Connect
+//! ClientSocketPool::GroupId's destination and privacy mode, the Send's partition as its network anonymization
+//! key, and its proxy chain. A new connection is the zone's: the pool asks it a Connect
 //! for the send, one at a time (broker.rs), and runs a SOCKS5 proxy's handshake over it (the connect job's).
 //!
 //! The pool also keeps the connections a stream or a handshake waits on, so the loop can forward their
@@ -9,10 +10,9 @@
 //!
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
-//! the privacy mode in the group, and the pool-wide limits (256 sockets, 128 per proxy chain). Next diff: the
-//! pending requests ordered by the RequestPriority the Send now carries, and the Send's privacy mode. Absence
-//! shows as an uncredentialed request reusing a credentialed request's connection, or a high-priority request
-//! waiting behind earlier low-priority ones of its group, where Chrome's would not.
+//! and the pool-wide limits (256 sockets, 128 per proxy chain). Next diff: the pending requests ordered by the
+//! RequestPriority the Send carries. Absence shows as a high-priority request waiting behind earlier low-priority
+//! ones of its group, where Chrome's would not.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::net_errors::*;
+use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
 use apiclient_net_stack::base::proxy_server::{ProxyServer, Scheme};
 use apiclient_net_stack::base::request_priority::RequestPriority;
@@ -102,6 +103,7 @@ pub fn proxy_chain_of(proxy: Option<&str>) -> ProxyChain {
 pub struct GroupId {
     /// The request's scheme, host and port.
     pub destination: (String, String, u16),
+    pub privacy_mode: PrivacyMode,
     /// The Send's partition, the network anonymization key's top-frame site.
     pub partition: String,
     pub proxy_chain: ProxyChain,

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_short, c_void};
 use std::ptr::{self, NonNull};
 
-use apiclient_net::{Header, Protocol, Reply, Request, SendError};
+use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
 use apiclient_net_stack::quic::quic_http_utils::convert_request_priority_to_quic_priority;
 use apiclient_net_stack::quiche::http2::core::spdy_protocol::spdy3_priority_to_http2_weight;
 use apiclient_net_stack::quiche::quic::core::quic_stream_priority::{
@@ -29,18 +29,20 @@ use crate::broker::Broker;
 use crate::request_check::refusal;
 use crate::{chrome_wire, curl};
 
-/// One send as the zone handed it: the request, its partition, its proxy (None for direct) and the `host:port`
+/// One send as the zone handed it: the request, its partition and privacy mode, its proxy (None for direct) and
+/// the `host:port`
 /// its new connections reach.
 pub struct Send {
     pub partition: String,
+    pub privacy_mode: PrivacyMode,
     pub request: Request,
     pub proxy: Option<String>,
     pub peer: String,
 }
 
-/// One network partition (Fetch §2.7 Network partition keys: here the top-level site): a curl share handle
-/// holding its connection pool, TLS session cache and DNS cache, which every send of the partition uses and no
-/// other partition's does.
+/// One network partition (Fetch §2.7 Network partition keys: here the top-level site) at one privacy mode: a
+/// curl share handle holding its connection pool, TLS session cache and DNS cache, which every send of the
+/// partition at that mode uses and no other's does, as Chrome keys a socket group and a TLS session by both.
 pub struct Partition {
     share: NonNull<curl::Share>,
 }
@@ -787,7 +789,7 @@ pub struct Stack {
     ca: CString,
     /// What each transfer's new connections ask the zone through; boxed so its address outlives every transfer.
     broker: Box<Broker>,
-    partitions: HashMap<String, Partition>,
+    partitions: HashMap<(String, PrivacyMode), Partition>,
     /// The transfers on the multi handle, by their easy handle's address.
     transfers: HashMap<usize, Transfer>,
 }
@@ -855,7 +857,7 @@ impl Stack {
     pub fn start(&mut self, id: u64, send: &Send) -> Result<(), SendError> {
         let partition = self
             .partitions
-            .entry(send.partition.clone())
+            .entry((send.partition.clone(), send.privacy_mode))
             .or_insert_with(Partition::new);
         let t = Transfer::new(&self.ca, partition, &self.broker, id, send)?;
         // SAFETY: both handles are live; the easy handle is in no multi handle yet.

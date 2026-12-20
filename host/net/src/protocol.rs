@@ -1,4 +1,4 @@
-//! The network process protocol, version 9: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 10: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
@@ -18,10 +18,10 @@ use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
-use crate::{Header, Protocol, Reply, Request, RequestPriority, SendError};
+use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -79,13 +79,15 @@ impl RequestHead {
 /// A message from the zone to the network process.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToProcess {
-    /// Sends `request` in the partition `partition` (the top-level site its connections belong to), its
+    /// Sends `request` in the partition `partition` (the top-level site its connections belong to) at
+    /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
     /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host; `peer`
     /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's. `body_length` is
     /// None for a request with no body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
         partition: String,
+        privacy_mode: PrivacyMode,
         request: RequestHead,
         body_length: Option<u64>,
         proxy: Option<String>,
@@ -452,6 +454,7 @@ impl ToProcess {
             ToProcess::Send {
                 id,
                 partition,
+                privacy_mode,
                 request: r,
                 body_length,
                 proxy,
@@ -460,6 +463,7 @@ impl ToProcess {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
                 w.bytes(partition.as_bytes());
+                w.u8(*privacy_mode as u8);
                 match proxy {
                     Some(p) => {
                         w.u8(1);
@@ -507,6 +511,10 @@ impl ToProcess {
             SEND => {
                 let id = r.u64()?;
                 let partition = r.string()?;
+                let privacy_mode = match PrivacyMode::ALL.get(usize::from(r.u8()?)) {
+                    Some(&m) => m,
+                    None => return Err(Malformed("a privacy mode past the four".to_owned())),
+                };
                 let proxy = match r.u8()? {
                     0 => None,
                     1 => Some(r.string()?),
@@ -533,6 +541,7 @@ impl ToProcess {
                 ToProcess::Send {
                     id,
                     partition,
+                    privacy_mode,
                     request: RequestHead {
                         method,
                         url,
@@ -739,6 +748,7 @@ mod tests {
             ToProcess::Send {
                 id: 7,
                 partition: "https://example.com".into(),
+                privacy_mode: PrivacyMode::Enabled,
                 request: RequestHead {
                     method: "POST".into(),
                     url: "https://example.com/a".into(),
@@ -753,6 +763,7 @@ mod tests {
             ToProcess::Send {
                 id: 6,
                 partition: "https://example.com".into(),
+                privacy_mode: PrivacyMode::Disabled,
                 request: RequestHead {
                     method: "GET".into(),
                     url: "https://example.com/".into(),
@@ -844,13 +855,15 @@ mod tests {
         );
     }
 
-    /// A Send's last two bytes are its priority and incremental flag: a priority past HIGHEST and a flag other
-    /// than 0 or 1 are refused, and HIGHEST with 1 is the control.
+    /// A Send's privacy mode follows its partition, and its last two bytes are its priority and incremental
+    /// flag: a privacy mode past the four, a priority past HIGHEST and a flag other than 0 or 1 are refused, and
+    /// DISABLED with HIGHEST and 1 is the control.
     #[test]
-    fn priority_refusals() {
+    fn privacy_and_priority_refusals() {
         let m = ToProcess::Send {
             id: 1,
             partition: "https://a.test".into(),
+            privacy_mode: PrivacyMode::Disabled,
             request: RequestHead {
                 method: "GET".into(),
                 url: "https://a.test/".into(),
@@ -872,11 +885,20 @@ mod tests {
             ToProcess::decode(&past),
             Err(Malformed("a request priority past HIGHEST".to_owned()))
         );
-        let mut flag = p;
+        let mut flag = p.clone();
         flag[n - 1] = 2;
         assert_eq!(
             ToProcess::decode(&flag),
             Err(Malformed("an incremental flag of 2".to_owned()))
+        );
+        // The magic, the version, the kind, the id and the partition's length and bytes come first.
+        let at = 4 + 2 + 1 + 8 + 8 + "https://a.test".len();
+        assert_eq!(p[at], PrivacyMode::Disabled as u8);
+        let mut privacy = p;
+        privacy[at] = 4;
+        assert_eq!(
+            ToProcess::decode(&privacy),
+            Err(Malformed("a privacy mode past the four".to_owned()))
         );
     }
 

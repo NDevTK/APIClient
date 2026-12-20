@@ -15,7 +15,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess, UploadBodies};
-use apiclient_net::{Header, MAX_URL_CHARS, NetProcess, Protocol, Reply, Request, SendError};
+use apiclient_net::{
+    Header, MAX_URL_CHARS, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
+};
 use apiclient_sandbox::pump::Pump;
 use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
@@ -172,7 +174,7 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
         priority_incremental: true,
     };
     let id = net
-        .issue("p", &request)
+        .issue("p", PrivacyMode::Disabled, &request)
         .expect("a live process takes a send");
     let done = net.next_answers();
     assert!(
@@ -249,7 +251,7 @@ fn main() {
     };
     let mut closed = spawn(&pump, "close-sleep");
     let id = closed
-        .issue("https://example.com", &request)
+        .issue("https://example.com", PrivacyMode::Disabled, &request)
         .expect("a live process takes a send");
     let done = closed.next_answers();
     assert!(
@@ -277,16 +279,16 @@ fn main() {
             ..request.clone()
         }
     };
-    match reorder.issue("p", &at_limit(1)) {
+    match reorder.issue("p", PrivacyMode::Disabled, &at_limit(1)) {
         Err(SendError::Refused(why)) => assert!(why.contains("url::kMaxURLChars"), "{why}"),
         r => panic!("a URL over url::kMaxURLChars was issued: {r:?}"),
     }
     assert_eq!(reorder.outstanding(), 0, "a refused send is not out");
     let first = reorder
-        .issue("p", &at_limit(0))
+        .issue("p", PrivacyMode::Disabled, &at_limit(0))
         .expect("a live process takes a send");
     let second = reorder
-        .issue("p", &at_limit(0))
+        .issue("p", PrivacyMode::Disabled, &at_limit(0))
         .expect("a live process takes a send");
     let mut order = Vec::new();
     while reorder.outstanding() > 0 {
@@ -307,6 +309,7 @@ fn main() {
         let id = echo
             .issue(
                 "p",
+                PrivacyMode::Disabled,
                 &Request {
                     method: "POST".into(),
                     body: Some(body.clone()),

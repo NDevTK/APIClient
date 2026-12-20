@@ -17,7 +17,9 @@ use std::ffi::OsStr;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use apiclient_net::{Header, NetProcess, Request, RequestPriority, request_priority_to_string};
+use apiclient_net::{
+    Header, NetProcess, PrivacyMode, Request, RequestPriority, request_priority_to_string,
+};
 use apiclient_sandbox::Exit;
 use apiclient_sandbox::pump::Pump;
 
@@ -108,14 +110,16 @@ fn main() {
             "send" => {
                 let r = request.take().expect("a send follows a request");
                 let mut out = stdout.lock();
-                let answer = net.issue(partition, &r).and_then(|id| {
-                    let done = net.next_answers();
-                    assert!(
-                        done.len() == 1 && done[0].0 == id,
-                        "one send is out, so its answer is the one that arrives"
-                    );
-                    done.into_iter().next().expect("one answer").1
-                });
+                let answer = net
+                    .issue(partition, PrivacyMode::Disabled, &r)
+                    .and_then(|id| {
+                        let done = net.next_answers();
+                        assert!(
+                            done.len() == 1 && done[0].0 == id,
+                            "one send is out, so its answer is the one that arrives"
+                        );
+                        done.into_iter().next().expect("one answer").1
+                    });
                 match answer {
                     Ok(reply) => writeln!(
                         out,

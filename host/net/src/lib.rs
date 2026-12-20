@@ -18,6 +18,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use protocol::{FromProcess, ToProcess};
 
+pub use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 pub use apiclient_net_stack::base::request_priority::{
     RequestPriority, request_priority_to_string,
 };
@@ -244,15 +245,20 @@ impl NetProcess {
     }
 
     /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
-    /// top-level site), whose connections no other partition shares, and answers the id its answer carries; Err
-    /// at once when the process broke earlier.
+    /// top-level site) at `privacy_mode`, whose connections and TLS sessions no other partition or privacy mode
+    /// shares, and answers the id its answer carries; Err at once when the process broke earlier.
     ///
     /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
     /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
     /// (qjs_provide_body) and ends a send whose head has not begun within Firefox's
     /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request
     /// whose server holds its response open staying unanswered, its body read by no flow before its end.
-    pub fn issue(&mut self, partition: &str, request: &Request) -> Result<u64, SendError> {
+    pub fn issue(
+        &mut self,
+        partition: &str,
+        privacy_mode: PrivacyMode,
+        request: &Request,
+    ) -> Result<u64, SendError> {
         if request.url.len() > MAX_URL_CHARS {
             return Err(SendError::Refused(format!(
                 "a URL of {} characters, over Chromium's url::kMaxURLChars of {MAX_URL_CHARS}",
@@ -272,6 +278,7 @@ impl NetProcess {
         let m = ToProcess::Send {
             id,
             partition: partition.to_owned(),
+            privacy_mode,
             request: protocol::RequestHead::of(request),
             body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy,

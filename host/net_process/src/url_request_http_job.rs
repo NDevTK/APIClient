@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use apiclient_net::{Header, Protocol, Reply, Request, SendError};
+use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
 use apiclient_net_stack::base::completion_once_callback::CompletionOnceCallback;
 use apiclient_net_stack::base::elements_upload_data_stream::ElementsUploadDataStream;
 use apiclient_net_stack::base::io_buffer::IoBuffer;
@@ -81,7 +81,7 @@ pub struct UrlRequestHttpJob {
 
 /// The request the transaction sends: the zone's fields, and the body as an in-memory element, as the network
 /// service reads a body of bytes (url_loader_util.cc's CreateUploadDataStream).
-fn request_info(request: &Request) -> HttpRequestInfo {
+fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo {
     let mut extra_headers = HttpRequestHeaders::new();
     for h in &request.headers {
         extra_headers.set_header(&h.name, &h.value);
@@ -100,19 +100,21 @@ fn request_info(request: &Request) -> HttpRequestInfo {
         extra_headers,
         upload_data_stream,
         priority_incremental: request.priority_incremental,
+        privacy_mode,
     }
 }
 
 impl UrlRequestHttpJob {
-    /// Starts send `id` of `request` in `partition`, its connections through `proxy`, on `pool`.
+    /// Starts send `id` of `request` in `partition` at `privacy_mode`, its connections through `proxy`, on `pool`.
     pub fn start(
         pool: &Rc<Pool>,
         id: u64,
         partition: &str,
+        privacy_mode: PrivacyMode,
         request: &Request,
         proxy: Option<&str>,
     ) -> UrlRequestHttpJob {
-        let info = request_info(request);
+        let info = request_info(request, privacy_mode);
         assert!(
             info.url.is_valid() && info.url.scheme_is("http"),
             "the zone sent {} to the cleartext stack",
@@ -125,6 +127,7 @@ impl UrlRequestHttpJob {
                 u16::try_from(info.url.effective_int_port())
                     .expect("a valid http URL's port fits 16 bits"),
             ),
+            privacy_mode,
             partition: partition.to_owned(),
             proxy_chain: proxy_chain_of(proxy),
         };

@@ -185,6 +185,7 @@ fn serve(
                 Ok(Some(ToProcess::Send {
                     id,
                     partition,
+                    privacy_mode,
                     request,
                     body_length,
                     proxy,
@@ -192,6 +193,7 @@ fn serve(
                 })) => {
                     let send = stack::Send {
                         partition,
+                        privacy_mode,
                         request: request.with_body(None),
                         proxy,
                         peer,
@@ -237,6 +239,7 @@ fn serve(
                 &pool,
                 id,
                 &send.partition,
+                send.privacy_mode,
                 &send.request,
                 send.proxy.as_deref(),
             );

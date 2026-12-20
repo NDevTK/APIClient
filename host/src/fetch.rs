@@ -24,7 +24,8 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_net::{
-    Header, NetProcess, Protocol, Reply, Request, SendError, request_priority_to_string,
+    Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
+    request_priority_to_string,
 };
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
@@ -296,6 +297,19 @@ impl Answer {
             headers: r.headers.clone(),
             body: r.body.clone(),
         }
+    }
+}
+
+/// URLRequestHttpJob::DeterminePrivacyMode (url_request_http_job.cc at 155.0.8059.84) for a send whose
+/// credentials are `include_credentials`. Without credentials the request still sends client certificates
+/// (services/network's ShouldSendClientCertificates while kOmitCorsClientCert is disabled, its default), so its
+/// mode is PRIVACY_MODE_ENABLED. With them, the cookie settings answer (CookieSettings::IsPrivacyModeEnabled):
+/// the zone's one store blocks no site's cookies, so state is allowed and the mode is PRIVACY_MODE_DISABLED.
+fn privacy_mode(include_credentials: bool) -> PrivacyMode {
+    if include_credentials {
+        PrivacyMode::Disabled
+    } else {
+        PrivacyMode::Enabled
     }
 }
 
@@ -1397,14 +1411,16 @@ impl ZoneFetch {
             .iter()
             .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
             .collect();
+        let privacy_mode = privacy_mode(x.act.credentialed);
         eprintln!(
             "[host] @SEND {}",
             serde_json::json!({"method": sent.method, "url": sent.url, "hop": x.hop,
+                               "privacy_mode": format!("{privacy_mode:?}"),
                                "priority": request_priority_to_string(sent.priority),
                                "incremental": sent.priority_incremental, "headers": listed})
         );
         self.relied(id, x.grant.as_ref());
-        match net.issue(&x.partition, &sent) {
+        match net.issue(&x.partition, privacy_mode, &sent) {
             Ok(send) => {
                 self.sends.insert(
                     send,
