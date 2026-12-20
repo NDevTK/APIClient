@@ -3,6 +3,8 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
 #include "solver/entry_point.h"
+#include "solver/decide.h"
+#include "solver/concolic.h"
 
 /* The registered rows functions, sorted by their file; registration order breaks a tie. */
 static struct { TfRowsFn fn; const char *file; } *g_tf_rows;
@@ -1028,7 +1030,22 @@ int s_num(const char *js, const char *sink, const char *src, const char *key) {
     return 0;
 }
 
-
+/* THE STAGE AN @S SEARCH REACHED, read off the entry the report already carries. ONE boolean per sink
+ * collapses four mechanisms — detection, the context probe, the derivation, the fire — so its 0 names none of
+ * them, which is the defect `idb-record` and the taint row were each split for. It is not a theoretical
+ * objection here: the SAME five rows read 1 over HTML_MIN and 0 over HTML at one commit, and nothing about
+ * them says which stage the two documents differ at.
+ *
+ * NOTHING IS ADDED TO THE ENGINE TO ANSWER IT — every stage is already a fact of the emitted entry, and
+ * solve.h declares exactly two entry shapes: a sink no attacker source reached has NO entry, a parked entry
+ * carries `tried` (candidates seeded) and `reached` (candidates whose bytes arrived at the sink), and only a
+ * fired one carries a `poc`.
+ *
+ * S_UNSEEN IS TWO FACTS AND THEY ARE TOLD APART, which is the whole point of splitting a row: "no attacker
+ * source reached this sink" and "the report format moved under this reader" would otherwise both be 0 here,
+ * and the second is not a measurement at all. The sink NAMES are the engine's own table, so a document that
+ * emitted no entry for one still emitted entries — the assert is that the array this is reading is an @S
+ * array at all. */
 int s_stage(const char *js, const char *sink, const char *src) {
     static const char PARKED[] = ",\"search\":\"parked\",\"tried\":";
     const char *e;
@@ -1959,4 +1976,416 @@ const char *tf_entry_row(const char *const *needles, int n) {
         hit = g_tf_entries[r].line;
     }
     return hit;
+}
+
+/* HOW MANY ELEMENTS A NUMERIC ARRAY FIELD OF ONE RECORD HAS — `survivedBy`, which solve.h declares as one entry
+ * per `payloads` entry and in the same order. It is read for its LENGTH: `payloads` holds the candidate TEXTS,
+ * so counting its elements means counting commas that are not inside a JSON string, while `survivedBy` is
+ * integers and commas alone. The two lengths are the same by construction (push_breakout grows them together),
+ * so the cheap one is the one to count. */
+static int s_arraylen(const char *js, const char *sink, const char *src, const char *key) {
+    char k[64];
+    const char *e, *p;
+    size_t span;
+    int w = snprintf(k, sizeof k, ",\"%s\":[", key);
+
+    CHECK(w > 0 && (size_t)w < sizeof k, "an @S array field's key did not fit its buffer");
+    e = s_record(js, sink, src, &span);
+    DCHECK(e != NULL, "an array field was read from an @S record this document does not carry");
+    for (p = e; p + (size_t)w <= e + span; p++)
+        if (!memcmp(p, k, (size_t)w)) {
+            const char *q = p + w;
+            int n;
+
+            if (*q == ']') return 0;
+            for (n = 1; q < e + span && *q != ']'; q++) {
+                DCHECK(*q == ',' || (*q >= '0' && *q <= '9') || *q == '-',
+                       "a byte that is neither a digit nor a separator appeared in an @S numeric array — this "
+                       "reader counts elements by their separators and a string in there would be counted by "
+                       "whatever commas its bytes happen to contain");
+                if (*q == ',') n++;
+            }
+            DCHECK(q < e + span && *q == ']',
+                   "an @S numeric array ran past the end of its own record without closing — the count would "
+                   "be taken over bytes belonging to the next entry");
+            return n;
+        }
+    DFAILF("the parked @S entry %s <- %s carries no `%s` — solve.h declares that array for every parked entry, "
+           "so the shape has moved under this reader and a length read off it would be a fact about nothing",
+           sink, src, key);
+    return 0;
+}
+
+/* The distinct sink writes a deriving search's probe reached. A search that has pushed no probe (one the cold tier
+   rebuilt and no pick has run) emits `probes:0` and no `witnessed`, as solve.c decides both on cand_probes. */
+int s_nwit(const char *js, const char *sink, const char *src) {
+    return s_num(js, sink, src, "probes") > 0 ? s_num(js, sink, src, "witnessed") : 0;
+}
+/* THE TWO RUNGS BETWEEN `RAN` AND `ARRIVED`, AND THEY ARE READ FOR EVERY DERIVED SEARCH RATHER THAN FOR ONE.
+ * A DERIVED class builds nothing until its CONTEXT PROBE reaches the sink — the §12 / §13.2.5 state is read off
+ * the string a REAL run handed the write and there is no other observation to read one off — so `-atsink=0`
+ * stands for FOUR facts that take four different actions: never scheduled, scheduled and never got to the sink,
+ * got there and built no escape, built one that never arrived. `-seen`/`-ran` split the first off. These two
+ * split the rest, and they were computed for exactly ONE of the five derived searches this fixture drives while
+ * the producer emitted them for all of them — a rung whose ABSENCE and whose ZERO read alike, which is the tell
+ * §@S names, present in the very instrument built to end it.
+ * THE FACTS ARE THE PRODUCER'S AND ARE NOT RE-DERIVED HERE. solve.h declares `witnessed` as the number of
+ * DISTINCT sink writes whose string this search stored (learn_witness dedups by text), `probes` as how many of
+ * `payloads`' LEADING entries are inert locators, and `survivedBy` as one entry per `payloads` entry — so
+ * `survivedBy` length past `probes` IS "this search has constructed an escape", stated at the field's own
+ * declaration and asserted at queue_derived. Deciding either from POSITION would be a view restating a producer
+ * fact it cannot check.
+ * THE FIRED ARM IS A POSITIVE STATEMENT AND NOT A HOLE: a fired record carries the reproduction envelope in
+ * place of the search's counters, and a search that fired has BY CONSTRUCTION witnessed a context and built the
+ * escape that fired. S_UNSEEN is the other end — there is no record to ask, and asking one would abort inside
+ * s_num for a document that simply never detected this sink.
+ * ASKED ONLY OF A DERIVING CLASS. `witnessed` is emitted where the search holds a probe, so a single-context
+ * class (SINK_URL states its two written-down vectors at detection and runs no probe at all) has no such field,
+ * and a 0 read for one would say "the probe never arrived" about a search that has none. s_num aborts there by
+ * name rather than defaulting, which is what keeps that a routing question and not a silent zero. */
+int s_witnessed(const char *js, const char *sink, const char *src, int stage) {
+    if (stage == S_FIRED)  return 1;
+    if (stage == S_UNSEEN) return 0;
+    return s_nwit(js, sink, src) > 0;
+}
+int s_derived(const char *js, const char *sink, const char *src, int stage) {
+    if (stage == S_FIRED)  return 1;
+    if (stage == S_UNSEEN) return 0;
+    return s_arraylen(js, sink, src, "survivedBy") > s_num(js, sink, src, "probes");
+}
+
+/* THE TWO RUNGS BELOW `-witnessed`, AND THE LOWER OF THEM IS THE ONLY ONE ON THE RUNWAY. §@S(i) requires every
+ * rung to have an observation site STRICTLY BEFORE the thing it is a distance to, and names the failure by
+ * name: a fitness whose sites all sit at or past the sink "is not a distance at all, it is the outcome
+ * restated". Read against this file that was exact — `-seeded` is flow creation and `-ran` is a switch-in, and
+ * then the ladder jumped straight to `-witnessed`, which is the CONTEXT PROBE arriving AT the sink. Everything
+ * between "the WFQ gave this search the thread" and "its bytes were in a string a sink was handed" was one
+ * unmeasured gap, and every 0 above `-ran` sat behind it.
+ * `substituted` IS THE RUNG IN THAT GAP AND THE PRODUCER HAS EMITTED IT ALL ALONG. solve.c raises it from
+ * solve_observe_substitution, which solver/concolic.c calls at the moment it performs the substitution — the
+ * SOURCE READ, which is the last point in the program strictly before any sink — and solve.h declares it
+ * unconditional on every parked entry. Nothing in this file read it, so `-ran=1, -witnessed=0` went on saying
+ * two opposite things at once:
+ *   substituted:0  the candidate flows held the thread and none of them reached its own source read. A
+ *                  question about the PATH IN FRONT OF THE SOURCE — a gate turning the flows away — and
+ *                  nothing whatever about the payload, the filter or the sink.
+ *   substituted:D  the bytes ARE in the page's own program and the distance question begins there.
+ * That is CLAUDE.md's own tell (an observation with a computed writer and no reader is not a mechanism) inside
+ * the instrument built to end it, and it is the one rung a search sitting at `turns:0` would report differently
+ * from a search whose flows run and are turned back.
+ * `sinkStrings` IS THE NEXT ONE UP AND ITS SITE IS AT A SINK, WHICH IS WHY IT IS A SEPARATE ROW AND NOT THIS
+ * ONE. It counts every string a code-execution sink was handed while this search's substitution was live —
+ * class-independently, on the RUNNING FLOW'S search, wherever the bytes surface — so it is what splits
+ * `substituted:D, -witnessed=0` into "no sink has run at all while these bytes were live" (a distance question)
+ * and "sinks RAN and this search's probe was in none of their strings" (a question about the page's own
+ * transform or routing). Those take opposite work.
+ * THE FIRED ARM IS A POSITIVE STATEMENT FOR BOTH, on the same ground s_witnessed states it: a fired record
+ * carries the reproduction envelope in place of the search's counters, and a PoC exists only because a breakout
+ * arrived at a sink — breakout_arrived DCHECKs `substituted > 0` at the arrival and filter_survived raises
+ * `sinkStrings` on the same string one call earlier, at all three sink classes. S_UNSEEN is the other end:
+ * there is no record to ask.
+ * ASKED OF EVERY CLASS, WHICH IS THE ONE PLACE THESE DIFFER FROM `witnessed`. solve.c emits `witnessed` only
+ * where `derive != SINK_DERIVE_NONE`, so the single-context URL search has no such field and no such row; both
+ * of these are emitted unconditionally for every parked entry, and solve.c says why in as many words — "the
+ * zero is the load-bearing reading in both cases, so there is no absence here to read positively". So the URL
+ * search gains both rungs, and it is the search for which they say the most: it has no derivation to wait on,
+ * so `-ran=1, -substituted=0` on it is a pure statement about the path to the source read. */
+int s_substituted(const char *js, const char *sink, const char *src, int stage) {
+    if (stage == S_FIRED)  return 1;
+    if (stage == S_UNSEEN) return 0;
+    return s_num(js, sink, src, "substituted") > 0;
+}
+int s_sinkstrings(const char *js, const char *sink, const char *src, int stage) {
+    if (stage == S_FIRED)  return 1;
+    if (stage == S_UNSEEN) return 0;
+    return s_num(js, sink, src, "sinkStrings") > 0;
+}
+
+/* AND THE ONE RUNG BELOW `-substituted`, WHICH IS THE FIRST THING IN THIS FILE OBSERVED STRICTLY BEFORE THE
+ * SOURCE READ. Every rung above it — the delivery, the survival fraction, the two sink booleans — has its site
+ * AT or PAST a point the candidate has to arrive at, so with all of them at 0 this fixture could say only that
+ * the runs "ended before their own source read" and nothing whatever about how far they got. On a runway of
+ * hundreds of statements that is the whole remaining question, and it is §@S(i)'s own objection ("a candidate
+ * 800 gates into its replay and one that has not yet reached its own SOURCE READ both stand at exactly 0")
+ * arriving in the instrument rather than in the comparator.
+ * THE FACT IS THE PRODUCER'S. solve.c emits `runwayPerMille` as the search's BEST reading of flow.h's
+ * `cand_replay` — the fraction of a candidate's own recorded decision path that a run has REPLAYED, written by
+ * flow.c's flow_observe_replay one arm at a time and pinned to 1.0 at the delivery — so this row is a read and
+ * not a re-derivation. THE BOOLEAN IS `> 0` AND NOT `== 1000` because a saturation row would be a
+ * second question and the number itself is in the document for whoever is asking it.
+ * THE SENTENCE HERE SAID THERE ARE TWO STATES THAT TAKE OPPOSITE WORK — "the replay was turned back at its
+ * first arm" and "it moved at all" — AND THERE ARE THREE. The third is a search that was never OFFERED an
+ * arm: flow_observe_replay is reached only from the one line that CONSUMES a recorded arm, so a candidate
+ * with no recorded path to replay never reaches the observation site at all and this fraction stays at its
+ * initial 0, byte-identical to a first-arm refusal. That is a question about the DETECTION rather than about
+ * any gate, and the two take opposite work.
+ * IT IS STILL CORRECT ABOUT THIS ROW, WHICH IS WHY IT IS REWRITTEN RATHER THAN DELETED: `> 0` over `== 1000`
+ * is an argument about the SATURATION end, and the third state sits at the zero end, so the boolean this row
+ * computes is unchanged. What was wrong is the count of what its 0 covers.
+ * THE DISCRIMINATORS ARE IN THE DOCUMENT AND NOT IN THIS ROW. solve.c emits `runwayArms` beside the fraction
+ * — the length of the frozen re-injection path, so 0 there is "no candidate had anything to replay" and N
+ * there beside a 0 fraction is the first-arm reading — and `runwayWalked`/`runwayOf`, the fraction's own
+ * operands, which separate a consumed arm from one the per-mille conversion rounded away.
+ * A ROW ASSERTING `runwayArms > 0` IS NOT ADDED, AND DELIBERATELY: for a source read with no gate in front of
+ * it a zero-length frozen path is the CORRECT answer, so such a row would fail by design on exactly the
+ * population this fixture binds to `location.hash`, which is the wrong shape for a gate.
+ * THE FIRED AND UNSEEN ARMS ARE s_substituted's, on its ground exactly: a fired record carries the reproduction
+ * envelope instead of the counters, and a search that fired has by construction delivered, which pins this rung
+ * to its ceiling; S_UNSEEN has no record to ask and s_num would abort rather than default. */
+int s_runway(const char *js, const char *sink, const char *src, int stage) {
+    if (stage == S_FIRED)  return 1;
+    if (stage == S_UNSEEN) return 0;
+    return s_num(js, sink, src, "runwayPerMille") > 0;
+}
+
+/* HOW MANY TIMES THIS SEARCH'S DELIVERY PROBE REACHED A SINK, AND -1 WHERE IT HOLDS NONE — the reader
+ * `deliveryProbed` was emitted for and did not have.
+ * THE FIELD IS CONDITIONAL, SO THE ABSENCE IS PART OF THE ANSWER AND MUST NOT BE COLLAPSED INTO THE ZERO. That
+ * is the whole defect it was added to close one level down: solve.h declares it ABSENT where the search holds
+ * no delivery probe and `0` where it holds one that has not arrived, and those are a ROUTING fact and a
+ * DISTANCE fact. Reading an absent key as 0 would state that a class which runs no such probe has one that
+ * never arrived — so presence is asked first, with s_field over the key's own bytes, and s_num (which aborts by
+ * name on an absent key) is only reached once the key is known to be there.
+ * -1 AND NOT A BOOLEAN PAIR, because the two questions want two rows off ONE read: a second call would ask the
+ * same record twice and could answer a different instant of a live run, which is the reading-two-moments defect
+ * this file already refuses one row up (see the frontier census taken once per table). */
+int s_delivery_probed(const char *js, const char *sink, const char *src) {
+    if (!s_field(js, sink, src, ",\"deliveryProbed\":")) return -1;
+    return s_num(js, sink, src, "deliveryProbed");
+}
+
+/* One JSON string starting at its opening quote `p`, decoded into `out`; answers the byte past its closing
+   quote. Decodes the escapes json_buf_str writes for ASCII; anything else is refused by name. */
+static const char *s_json_str(const char *p, const char *end, char *out, size_t cap) {
+    size_t o = 0;
+
+    CHECK(p < end && *p == '"', "an @S string field was read from a byte that does not open a JSON string");
+    for (p++; p < end && *p != '"'; p++) {
+        char c = *p;
+        if (c == '\\') {
+            p++;
+            CHECK(p < end, "an @S JSON string ends inside an escape");
+            switch (*p) {
+            case '"': case '\\': case '/': c = *p; break;
+            case 'n': c = '\n'; break;
+            case 't': c = '\t'; break;
+            case 'u': {
+                unsigned v = 0;
+                CHECK(p + 4 < end && sscanf(p + 1, "%4x", &v) == 1 && v < 0x80,
+                      "an @S JSON string carries a \\u escape outside ASCII, which no fixture payload holds");
+                c = (char)v; p += 4; break;
+            }
+            default: CHECK_FAIL("an @S JSON string carries an escape json_buf_str does not write");
+            }
+        }
+        CHECK(o + 1 < cap, "an @S JSON string does not fit its reader's buffer — a truncated payload would be "
+                           "judged on a prefix of its bytes");
+        out[o++] = c;
+    }
+    CHECK(p < end, "an @S JSON string ran past the end of its record");
+    out[o] = 0;
+    return p + 1;
+}
+
+/* HOW MANY ESCAPES A PARKED SEARCH STILL HOLDS AS DELIVERABLE WHILE CARRYING A BYTE ITS SOURCE DECLARES THE
+   BROWSER PERCENT-ENCODES. solve.h declares `payloads` and `withdrawn` one entry per candidate, in one order,
+   with the `probes` inert locators leading; an escape the delivery table contradicts is withdrawn. A kept
+   escape holding a declared byte is a breakout the browser cannot carry, judged deliverable anyway. */
+int s_kept_undeliverable(const char *js, const char *sink, const char *src) {
+    static const char PL[] = ",\"payloads\":[", WD[] = ",\"withdrawn\":[", ENC[] = ",\"sourceEncodes\":";
+    char enc[64], pay[512];
+    const char *e, *end, *p, *w, *x;
+    size_t span;
+    int i, probes = s_num(js, sink, src, "probes"), bad = 0;
+
+    e = s_record(js, sink, src, &span);
+    CHECK(e != NULL, "the deliverable-escape census was asked of an @S record this document does not carry");
+    end = e + span;
+    for (x = e; x + sizeof ENC - 1 <= end && memcmp(x, ENC, sizeof ENC - 1); x++) {}
+    CHECK(x + sizeof ENC - 1 <= end, "a parked @S search over a percent-encoding source carries no `sourceEncodes`");
+    s_json_str(x + sizeof ENC - 1, end, enc, sizeof enc);
+    for (p = e; p + sizeof PL - 1 <= end && memcmp(p, PL, sizeof PL - 1); p++) {}
+    for (w = e; w + sizeof WD - 1 <= end && memcmp(w, WD, sizeof WD - 1); w++) {}
+    CHECK(p + sizeof PL - 1 <= end && w + sizeof WD - 1 <= end,
+          "a parked @S record carries no `payloads` or no `withdrawn` — solve.h declares both on every one");
+    p += sizeof PL - 1; w += sizeof WD - 1;
+    for (i = 0; *p != ']'; i++) {
+        char *wend;
+        long kept;
+
+        if (i) { CHECK(*p == ',' && *w == ',', "an @S candidate array is not comma-separated"); p++; w++; }
+        p = s_json_str(p, end, pay, sizeof pay);
+        kept = strtol(w, &wend, 10);
+        CHECK(wend != w, "`withdrawn` holds fewer entries than `payloads` — solve.h declares them one per candidate");
+        w = wend;
+        if (i >= probes && kept == 0 && strpbrk(pay, enc)) bad++;
+    }
+    CHECK(*w == ']', "`withdrawn` holds more entries than `payloads` — solve.h declares them one per candidate");
+    return bad;
+}
+
+/* One composer's bytes flattened for a fixture's string reads; NULL when the allocator refused them. */
+static char *tf_take(int (*compose)(JsonBuf *)) {
+    JsonBuf b = JSON_BUF_AT_REST;
+
+    compose(&b);
+    return json_buf_take(&b);
+}
+
+/* The `boot-fork` row's census reading: folds its clauses into `row` and `why`, and answers whether this run
+   decided `state.admin`'s branch rather than forking it, the state the rows of `isolation` and `operands`
+   route on. */
+int tf_boot_fork(int *row, const char **why) {
+    /* ─── DID THE BRANCH FORK AT ALL — THE ONE BIT NO ROW IN THIS DOCUMENT MEASURED ────────────────────────
+       Every row about `if (cfg.admin)` — the seven above, and every `*fork` row in this file — asks whether an
+       ARM EMITTED, and an arm emits only if its flow was created AND scheduled AND ran to its own sink. So all
+       of them go 0 together for a branch that never forked, for a sibling never handed the thread, and for a
+       delta that was lost, and none of them can name the first. That first state is the one §Solver-half
+       forbids by name: server-injected absent state stays SYMBOLIC and "a loaded `features.admin:false` must
+       NOT concretize the gate, or the admin endpoint is lost". A concretized gate is not a slow arm — it is
+       the headline claim of this tool, "learn the LOGGED-IN API surface WHILE LOGGED OUT", not happening.
+       IT IS A BIT THE SCHEDULE CANNOT MOVE ONLY IN ONE DIRECTION, AND THIS PARAGRAPH USED TO CLAIM BOTH. The
+       fork census is keyed by the PREDICATE (solver/decide.h: "two forks at one source and operation are one
+       row however many call sites spell it"), so a row APPEARS the instant the branch forks — that half is
+       true and is what makes a 1 here mean the fork happened whatever the sibling later does. What stood
+       beside it was "and stands there whether the sibling ever runs, emits, parks or is outranked", and that
+       is FALSE: it enumerates four ways a row might be thought to vanish and misses the one the table is
+       built on. `g_fork_keys` is SPACE-SAVING at DECIDE_FORK_KEYS=64 rows, and ss_admit's third case is that
+       on a full table "the LIGHTEST row gives up its NAME" — so residency is a frequency question, and the
+       schedule decides which OTHER predicates run how often, which decides what evicts what.
+       AND THIS KEY IS THE MOST EVICTABLE ROW THE TABLE CAN HOLD, which is why the omission lands exactly
+       here rather than somewhere harmless. `state.admin` is minted ONCE (absent.c reads it at `var cfg = {
+       admin: state.admin };` and the object literal holds that one value), so every later `cfg.admin` site
+       shares its key and the FIRST fork is the only one that files: a flow that has decided the branch does
+       not re-ask it. A count-1 row admitted during boot is the argmin of a filling table, so it is the first
+       name evicted — the one row of this census whose absence a reader must NOT read as never-filed.
+       So absence is two states and the census publishes the discriminator. decide_fork_json
+       writes `_the most any site this table is not holding can have taken` on every object that has rows at
+       all, and its own note states the bit this row needs: "`spill == 0` IS `every key ever seen is
+       resident`". Above zero, absence is Space-Saving's silence and this row may say nothing about the
+       branch. A 1 here beside a 0 on `role-public` still separates (fork happened, arm did not arrive) from (no
+       fork); what the clauses below add is that a 0 no longer collapses those last two into the first.
+       THE NEEDLES ARE COMPOSED BY THE ENGINE'S OWN SPELLER, never typed as bytes: `concolic_ident_compose` is
+       the ONE encoding every constraint key is written in, so a probe that restated `<len>:<bytes>` here would
+       be the second copy of a fact concolic.c owns and would silently read a name nothing writes the day the
+       encoding moves. What is typed is `state` and `admin`, which are this fixture's own program text one
+       screen up (`var cfg = { admin: state.admin };`) — absent.c spells an injected member's `src` UNBRACED
+       (`{state}` is the display SHAPE and `state` is the identity), which is why the first field is not the
+       braced form the emitted records carry.
+       CLAUSE 1 IS THE CONTROL AND IT IS WHAT MAKES CLAUSE 2 READABLE. If no key in the table names this source
+       at all, then either no gate over the whole injected-state surface forked — which is a bigger finding
+       than this row's own and is stated as such — or the source tag is not what this probe composed, and
+       either way clause 2's silence is not evidence about the branch. Only with clause 1 green does clause 2's
+       absence mean the predicate is missing from a table that holds its siblings.
+       RESIDUAL. WHAT IS NOT COVERED: the ENCODING is derived and the three TAGS are restated — `"s"`
+       (concolic.c's concolic_new, a source read), `"."` (its concolic_exotic_get, a member read) and
+       `"branch"` (decide.c's decide_key, which wraps the branch identity before the census files it). Clause 1
+       covers the first, because a wrong `"s"` makes it red; a change to either of the other two would redden
+       clause 2 exactly as a branch that did not fork does. WHAT THE NEXT DIFF BUILDS: an accessor on
+       solver/decide.h that hands a probe the CONSTRAINT KEY of a named source member — `decide_key_of_member(
+       "state", "admin")`, composed by the same three calls the engine makes — so all three tags are asked of
+       the files that own them exactly as the encoding already is. HOW ITS ABSENCE WOULD SHOW: clause 1 green
+       and clause 2 red on a run whose `role-public` is 1 — a branch that demonstrably forked while this row
+       says it did not, which is impossible if the composed key is right. That combination is the falsifier to
+       check FIRST if this row ever reads 0 on a run where any arm of this gate emitted. */
+    const char *bootfork_why = *why;
+    int bootfork_tt = *row;
+    /* THE ONE OF `boot-fork`'s FAILING STATES THAT SPEAKS FOR THE ROWS BELOW IT, hoisted because they
+       must ROUTE on it rather than on the row. A branch this run DECIDED has no sibling, so every
+       schedule sentence under `role-public` is about nothing; a branch that forked and was EVICTED
+       from a full census, or filed under a shape, has one — and reading those two as `no sibling`
+       is the misdirection this repair exists to remove, since it withholds the schedule reading in
+       exactly the state where the schedule is the answer. */
+    int bootfork_decided = 0;
+    {
+        char *fa = tf_take(decide_fork_json);
+        const char *sfield[1], *mfield[2], *bfield[1];
+        char *sid, *mid, *key;
+        char q[256];
+        int qn;
+        /* THE CENSUS'S OWN STATEMENT ABOUT THE KEYS IT IS NOT HOLDING, and it is READ rather than assumed
+           because the alternative is this row accusing the engine of concretizing §Boot's gate on the
+           evidence that a 64-slot table evicted a count-1 name. It is decide_fork_json's own literal and is
+           the one fact this block restates from that file — see the residual under the ladder. */
+        static const char BOUND[] =
+            "\"_the most any site this table is not holding can have taken\":";
+        const char *bp;
+        int complete, named, resident;
+
+        CHECK(fa, "the fork census could not render — this row's whole claim is a function of that table, and "
+                  "the question it answers (did §Boot's own gate fork) has no other statement anywhere in "
+                  "this document");
+        sfield[0] = FIXTURE_STATE_SRC;
+        sid = concolic_ident_compose("s", sfield, 1);          /* concolic.c's concolic_new: a source read */
+        mfield[0] = sid; mfield[1] = "admin";
+        mid = sid ? concolic_ident_compose(".", mfield, 2) : NULL;  /* its concolic_exotic_get member read */
+        /* …AND THE THIRD WRAP, WHICH IS THE ONE A TWO-LEVEL COMPOSITION WOULD HAVE MISSED SILENTLY. The census
+           is filed under decide.c's `decide_key`, which is `compose("branch", {branch identity}, 1)` and NOT
+           the identity itself — so a needle built to the value's own key is a SUBSTRING of the real one, the
+           quoted match fails, and this row would have accused the branch of never forking on every run there
+           has ever been. It is in the diff because it was caught by reading decide_key rather than by the
+           row going red, which is the direction that does not announce itself. */
+        bfield[0] = mid;
+        key = mid ? concolic_ident_compose("branch", bfield, 1) : NULL;
+        DCHECK(sid != NULL && mid != NULL && key != NULL,
+               "the engine's own identity speller refused one of the three compositions that build the "
+               "constraint key of `state.admin`, every field of which is a present literal — "
+               "concolic_ident_compose returns NULL only for an ABSENT member, so this is the speller's "
+               "contract having changed under a probe that reads it");
+        qn = snprintf(q, sizeof q, "\"%s\"", key);
+        DCHECK(qn > 0 && (size_t)qn < sizeof q,
+               "the quoted constraint key did not fit its needle buffer — a truncated key is a PREFIX match "
+               "against a table whose keys are length-prefixed, so this row would answer about some other "
+               "predicate; raise q[] here");
+        named    = !!strstr(fa, sid);
+        resident = !!strstr(fa, q);
+        bp       = strstr(fa, BOUND);
+        /* decide_fork_json emits that member with EVERY non-empty object — its own comment says a member
+           that came and went "cannot be told from a member a PRODUCER PREDATING IT never wrote" — and rows
+           exist only where forks were counted. So rows without the bound is this probe and that writer
+           disagreeing about the object's shape, not a census with nothing to say. */
+        DCHECK(!named || bp != NULL,
+               "the fork census published ROWS and not the bound on the keys it is not holding — that member "
+               "is written with every non-empty object precisely so a reader can tell an EVICTED key from one "
+               "never seen, so its absence beside rows means this probe is reading a census shape "
+               "decide_fork_json no longer writes, and the clauses below would silently go back to reading "
+               "Space-Saving's silence as a concretized gate");
+        complete = bp != NULL && strtol(bp + sizeof BOUND - 1, NULL, 10) == 0;
+        fold_row(&bootfork_tt, &bootfork_why, named,
+                 "NO PREDICATE OVER THE `state` SOURCE FORKED IN THIS RUN: the fork census names that source "
+                 "in no key at all. Either the whole injected-state surface is being DECIDED rather than "
+                 "forked — which §Solver-half forbids and which would cost this document every gated arm it "
+                 "has, not just the boot one — or this probe composed a source identity the engine does not "
+                 "use, and the clauses below are then silent about the branch rather than negative about it");
+        /* THE ACCUSATION IS NOW THE NARROWEST CLAUSE AND NOT THE WIDEST, which is the whole of this repair.
+           It stood as `strstr(fa, q)` alone and therefore fired on two states — a gate that was decided and a
+           name a full table evicted — of which only the first is the thing it names. `fold_row` keeps the
+           FIRST failing clause, so the order below is what routes each of them to its own sentence: this clause
+           can only be reached when the census is COMPLETE (nothing has ever been excluded) and the branch has no
+           row, which is the one state in which "it did not fork" is the only reading left. */
+        bootfork_decided = named && !resident && complete;
+        fold_row(&bootfork_tt, &bootfork_why, resident || !complete,
+                 "the `state` source forks elsewhere, this census has NEVER EXCLUDED A KEY, and `state.admin` "
+                 "is not in the predicate table: §Boot's own `if(cfg.admin)` was "
+                 "DECIDED by a concrete operand rather than forked into two arms. That is the concretized "
+                 "gate §Solver-half forbids for server-injected absent state, and it is upstream of every "
+                 "`*fork` row in this file — a sibling that was never created cannot be starved, lost or "
+                 "short of its sink");
+        fold_row(&bootfork_tt, &bootfork_why, resident,
+                 "THIS RUN CANNOT SAY: `state.admin` is not in the fork table and the census reports that it "
+                 "has EXCLUDED keys, so Space-Saving's silence and a branch that never forked are the same "
+                 "absence here. This key is the most evictable row the table can hold — it is filed once, at "
+                 "boot, and every later `cfg.admin` site shares it — so an eviction is the LIKELIER of the "
+                 "two and the concretized-gate reading above is withheld rather than published. Read the "
+                 "census's own bound beside this row; raise DECIDE_FORK_KEYS to resolve it");
+        /* Named residual. Not covered: `BOUND` is decide.c's literal restated here, which is the second copy
+           of a fact that file owns — the same debt the three tags above carry, one level out. Next diff
+           builds: `decide_fork_bound()` on solver/decide.h, answering the excluded-mass bound as a long
+           from the table itself. How its absence would show: the DCHECK above fires the day decide_fork_json
+           renames that member, because rows without it is a shape that writer does not produce. */
+        free(key); free(mid); free(sid); free(fa);
+    }
+    *row = bootfork_tt;
+    *why = bootfork_why;
+    return bootfork_decided;
 }

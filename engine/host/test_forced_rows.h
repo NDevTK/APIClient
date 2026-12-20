@@ -429,6 +429,125 @@ int s_stage(const char *js, const char *sink, const char *src);
 int s_field(const char *js, const char *sink, const char *src, const char *needle);
 int s_poc(const char *js, const char *sink, const char *src, const char *poc);
 int s_stage_prefix(const char *js, const char *sink, const char *prefix, char *src, size_t cap);
+int s_nwit(const char *js, const char *sink, const char *src);
+int s_witnessed(const char *js, const char *sink, const char *src, int stage);
+int s_derived(const char *js, const char *sink, const char *src, int stage);
+int s_substituted(const char *js, const char *sink, const char *src, int stage);
+int s_sinkstrings(const char *js, const char *sink, const char *src, int stage);
+int s_runway(const char *js, const char *sink, const char *src, int stage);
+int s_delivery_probed(const char *js, const char *sink, const char *src);
+int s_kept_undeliverable(const char *js, const char *sink, const char *src);
+
+/* THE ATTRIBUTE-VALUE SEARCH'S SOURCE, SPELLED ONCE. `location.hash.slice(1)` composes this identity byte for
+ * byte (concolic.h states the derivation), and four rows plus a stage read it — four copies of one string, each
+ * free to drift from concolic.c's composition on its own.
+ * THE ARGUMENT IS IN IT, and that is the composition and not a decoration on it: concolic_call_hook renders every
+ * argument it composes into the call's IDENTITY, because a shape must separate every pair of operands its
+ * identity separates — `h.slice(1)` and `h.slice(2)` are two derivations and were one shape, which made them
+ * one property atom (keyname_record, solver/concolic.c). This define is the one place in the tree that names a
+ * with-arguments call shape as a literal, so it is the one place that moves with that rule. */
+#define ATTR_SRC "{" LOCATION_HASH_SRC "}.slice(1)"
+
+/* AND THE LADDER IS MONOTONE, ASSERTED AT EACH SEARCH RATHER THAN ONCE FOR ALL OF THEM. Every implication below
+ * is an invariant the ENGINE already asserts at the site that establishes it, read back off the emitted
+ * document — breakout_arrived DCHECKs `npl > nprobe` at the arrival, derive_from_witness runs only on a stored
+ * witness, filter_survived raises `sinkStrings` on the same string learn_witness is about and one call before
+ * it, and escape_reached DCHECKs `reached > 0` — so a pair can only disagree if a number is being written
+ * about a different quantity than the field it lands in.
+ * IT IS A MACRO AND NOT A FUNCTION, WHICH IS THE POINT. A DCHECK stamps the line it is WRITTEN at, so five
+ * searches sharing one helper would share one reported line and the remedy ("open this search's record") would
+ * name an action with no object — the defect CLAUDE.md §AN-ASSERT-THAT-NAMES-A-REMEDY describes, which is why
+ * that section says an invariant over a transition is a macro expanded at each site. The (sink, source) pair is
+ * carried in the message besides, because it is the key the record is found by and therefore the whole of the
+ * address a reader needs.
+ * ONE DIRECTION ONLY on the first two, because only one direction is an implication: a witnessed search that has
+ * built nothing is the CORRECT and final answer for a source whose percent-encode set holds every byte the
+ * state's exit needs, which is exactly what the raw-fragment markup search must report.
+ * AND ITS BOTTOM LINK NOW LANDS ON THE RUNG BELOW IT INSTEAD OF THREE RUNGS DOWN. It read `!wit || stage >=
+ * S_RAN`, which was TRUE and skipped `sinkStrings` and `substituted` because neither was measured here — so
+ * when it fired, three different links could be the broken one and the crash named none of them. The chain is
+ * now one link per rung: this macro holds the DERIVING half (witness, build, arrival, escape) and
+ * S_RUNWAY_MONOTONE below holds the half every class has, and `!wit || strings` is the joint between them.
+ * `!wit || stage >= S_RAN` is not lost — it follows from the two, and the LOWEST failing link is the one that
+ * names what to open. */
+#define S_LADDER_MONOTONE(js, sink, src, stage, strings, wit, built)                                            \
+    do {                                                                                                        \
+        DCHECKF((stage) < S_ARRIVED || (built),                                                                  \
+                "the @S search %s <- %s reports a BREAKOUT arriving at its sink while its own record says it "   \
+                "has constructed none — solve.c asserts `npl > nprobe` at the arrival itself, so these two "     \
+                "numbers are about different searches or `probes`/`survivedBy` no longer mean what solve.h "     \
+                "declares", (sink), (src));                                                                      \
+        DCHECKF(!(built) || (wit),                                                                               \
+                "the @S search %s <- %s constructed a breakout with no context witness behind it — a derived "   \
+                "class reads its lexical state off the string a real run handed the sink and has no other "      \
+                "observation to read one off, so an escape with no witness was built from a static shape of "    \
+                "the expression", (sink), (src));                                                                \
+        DCHECKF(!(wit) || (strings),                                                                             \
+                "the @S search %s <- %s witnessed a context while its own record says no string has ever "       \
+                "reached a code-execution sink while its substitution was live — learn_witness runs DOWNSTREAM " \
+                "of filter_survived on the SAME string at every sink class, and filter_survived raises "         \
+                "`sinkStrings` before it looks at a byte, so a witness standing over `sinkStrings:0` is a "      \
+                "second route into the witness that the observation counter does not see",                       \
+                (sink), (src));                                                                                  \
+        DCHECKF((stage) != S_ESCAPED || s_num((js), (sink), (src), "reached") > 0,                                \
+                "the @S search %s <- %s reports its marker at an EXECUTABLE position while no breakout of it "   \
+                "has been recorded as ARRIVING — escape_reached asserts the arrival at the escape site itself, " \
+                "so these are two counts about two different strings", (sink), (src));                           \
+    } while (0)
+
+/* AND THE HALF OF THE LADDER EVERY CLASS HAS, WHICH IS WHY IT IS ITS OWN MACRO AND NOT THREE MORE LINES ABOVE.
+ * `witnessed` and `survivedBy` are emitted only where the class DERIVES, so the macro above is expanded at six
+ * of this fixture's seven searches and the single-context URL search is deliberately absent from it. Both rungs
+ * here are emitted UNCONDITIONALLY for every parked entry, so all seven get these — and splitting along the
+ * line the PRODUCER splits its own fields on is what keeps the URL search from either losing the invariants or
+ * being handed a claim about a mechanism it has not got.
+ * EVERY LINK IS AN INVARIANT THE ENGINE ALREADY ASSERTS AT THE SITE THAT ESTABLISHES IT, read back off the
+ * emitted document: solve_observe_substitution DCHECKs `turns > 0` before it increments, filter_survived
+ * DCHECKs `substituted > 0` at the line that raises `sinkStrings`, and breakout_arrived DCHECKs `substituted >
+ * 0` at the arrival. So a pair can only disagree if a number is being written about a different quantity than
+ * the field it lands in — which is the same thing the macro above says and the reason both are read-backs
+ * rather than second copies of the producer's rule.
+ * A MACRO AND NOT A FUNCTION, for the reason the macro above gives: seven searches sharing one helper would
+ * share one reported line and the remedy would name an action with no object. */
+#define S_RUNWAY_MONOTONE(sink, src, stage, subst, strings)                                                     \
+    do {                                                                                                        \
+        DCHECKF(!(subst) || (stage) >= S_RAN,                                                                    \
+                "the @S search %s <- %s performed a substitution while the scheduler reports it has never "     \
+                "been given a turn — solve_observe_substitution DCHECKs `turns > 0` before it increments, and " \
+                "a flow reaches its own source read only while it holds the thread, so `turns` is counting "    \
+                "something other than the flows that do this search's work and `turns:0` would be read as WFQ " \
+                "starvation for a search that ran", (sink), (src));                                             \
+        DCHECKF(!(strings) || (subst),                                                                           \
+                "the @S search %s <- %s reports a string reaching a code-execution sink while its substitution " \
+                "was live and no substitution recorded — filter_survived DCHECKs `substituted > 0` on the very " \
+                "line that raises `sinkStrings`, so this is a second door into the substitution that does not "  \
+                "report one and the parked card would state these runs never reached their own source read",    \
+                (sink), (src));                                                                                  \
+        DCHECKF((stage) < S_ARRIVED || (subst),                                                                  \
+                "the @S search %s <- %s reports a BREAKOUT arriving at its sink over a record that has never "  \
+                "recorded a substitution — the bytes got there, so they entered the program, and "              \
+                "breakout_arrived asserts `substituted > 0` at the arrival itself", (sink), (src));             \
+    } while (0)
+
+/* AND THE DELIVERY PROBE'S OWN TWO LINKS, HELD ONLY WHERE THE SEARCH RUNS ONE. `sourceDelivers` is emitted only
+ * when a token of the probe was OBSERVED arriving (cand_delivers gates on `deliv_seen`), and observe_delivery
+ * counts the ARRIVAL before it looks for a token — so a measured delivery set standing over `deliveryProbed:0`,
+ * or over an ABSENT `deliveryProbed`, is a byte learned without a run behind it. The producer asserts the first
+ * of those at the emitter; this reads it back, and adds the one the producer cannot ask: that the two fields
+ * are about the same entry of the same record. */
+#define S_DELIVERY_MONOTONE(sink, src, probed, measured)                                                        \
+    do {                                                                                                        \
+        DCHECKF(!(measured) || (probed) > 0,                                                                     \
+                "the @S search %s <- %s carries a MEASURED delivery set while its delivery probe has never "    \
+                "reached a sink (or it holds no such probe at all) — observe_delivery counts the arrival "      \
+                "before it looks for a single token, so a set narrowed with no arrival behind it is a "         \
+                "constraint no run of this search measured, and every derived escape is constructed under it",  \
+                (sink), (src));                                                                                  \
+    } while (0)
+
+/* The `boot-fork` row's census reading (test_forced_rows.c): folds into `row` and `why`, and answers whether
+   this run decided `state.admin`'s branch rather than forking it. */
+int tf_boot_fork(int *row, const char **why);
 void probes_append(Probe *tab, int *n, const Probe *rows, int k);
 int tf_cpt_value(const EmittedRec *r, const char *pname, char *out, size_t cap);
 /* The result document as a tree (RFC 8259): a member's name is `key` (NULL outside an object), a string's decoded

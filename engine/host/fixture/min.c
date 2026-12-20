@@ -67,3 +67,38 @@ static void probes_min(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_min);
+
+/* The rows of the `min` document that the generator-sharing statements answer. */
+static void probes_min_genshare(const char *js, Probe *tab, int *n) {
+    /* §27.8.3.3 GeneratorResume across a fork made outside the generator's body: each arm resumes the
+       baseline generator once, so each reads its second yield, and nothing else. */
+    const char *genshare_why = NULL;
+    int genshare_tt = 1;
+    FORK_ROW(js, &genshare_tt, &genshare_why, "/api/genshare", "v",
+             "a generator suspended across a fork outside its body, resumed once by each arm",
+             "sg2A", "sg2P");
+    fold_row(&genshare_tt, &genshare_why,
+             param_value_count_of(js, "/api/genshare", "v", "sg2A") +
+             param_value_count_of(js, "/api/genshare", "v", "sg2P") == param_value_count(js, "/api/genshare", "v"),
+             "a /api/genshare value is neither `sg2A` nor `sg2P`: an arm resumed a generator state record its "
+             "sibling had already advanced, so the two arms share one [[GeneratorState]]");
+    /* §27.9.3.7 AsyncGeneratorEnqueue and the body run across a fork made outside the async generator's body:
+       each arm's request settles with the second yield, and nothing else. */
+    const char *agenshare_why = NULL;
+    int agenshare_tt = 1;
+    FORK_ROW(js, &agenshare_tt, &agenshare_why, "/api/agenshare", "v",
+             "an async generator suspended across a fork outside its body, resumed once by each arm",
+             "ag2A", "ag2P");
+    fold_row(&agenshare_tt, &agenshare_why,
+             param_value_count_of(js, "/api/agenshare", "v", "ag2A") +
+             param_value_count_of(js, "/api/agenshare", "v", "ag2P") == param_value_count(js, "/api/agenshare", "v"),
+             "a /api/agenshare value is neither `ag2A` nor `ag2P`: an arm wrote an async generator record its "
+             "sibling had already advanced, so the two arms share one [[AsyncGeneratorState]] and queue");
+    const Probe rows[] = {
+        { "genshare", genshare_tt, "/api/genshare", SESS_EXPLORE, genshare_why },
+        { "agenshare", agenshare_tt, "/api/agenshare", SESS_EXPLORE, agenshare_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+TF_ROWS(probes_min_genshare);

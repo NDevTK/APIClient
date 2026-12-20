@@ -51,6 +51,10 @@ void tf_host_register(const TfHost *h);
     static const TfHost tf_host_##name = { __VA_ARGS__ };                                                 \
     __attribute__((constructor)) static void tf_host_register_##name(void) { tf_host_register(&tf_host_##name); }
 
+/* The source the host mints the injected application state as (`state` in a document's program); the braces
+   are part of the name, and every reader of the fork census composes its keys from this one literal. */
+#define FIXTURE_STATE_SRC "{state}"
+
 /* Whether this run explores the TF_DOCS member `name`. */
 int tf_doc_is(const char *name);
 /* Whether this run's session is the exploring one (SESS_EXPLORE). */
