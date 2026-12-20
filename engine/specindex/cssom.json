@@ -2,8 +2,8 @@
  "spec": "CSS Object Model (CSSOM)",
  "key": "cssom",
  "base": "https://drafts.csswg.org/cssom/",
- "specUpdated": "10 June 2026",
- "fetched": "2026-09-03",
+ "specUpdated": "31 July 2026",
+ "fetched": "2026-12-20",
  "sections": {
   "1": {
    "title": "Introduction",
@@ -310,38 +310,14 @@
   "add a css style sheet": [
    "6.2"
   ],
-  "addrule( selector block optionalindex )": [
-   "6.1.2.1"
-  ],
-  "addrule(selector block optionalindex)": [
-   "6.1.2.1"
-  ],
-  "addrule(selector style index)": [
-   "6.1.2.1"
-  ],
-  "addrule(selector style)": [
-   "6.1.2.1"
-  ],
-  "alternate flag": [
-   "6.1"
-  ],
-  "appendmedium( medium )": [
-   "4.4"
-  ],
   "associated css style sheet": [
    "6.3.2"
-  ],
-  "camel cased attribute": [
-   "6.6.1"
   ],
   "case sensitive flag": [
    "6.5"
   ],
   "change the preferred css style sheet set name": [
    "6.2"
-  ],
-  "charset rule": [
-   "6.4.2"
   ],
   "child css rules": [
    "6.4"
@@ -354,12 +330,6 @@
   ],
   "computed flag": [
    "6.6"
-  ],
-  "constructed flag": [
-   "6.1"
-  ],
-  "constructor document": [
-   "6.1"
   ],
   "create a constructed cssstylesheet": [
    "6.1"
@@ -382,9 +352,6 @@
   "css rule": [
    "6.4"
   ],
-  "css rules": [
-   "6.1"
-  ],
   "css style sheet": [
    "6.1"
   ],
@@ -393,28 +360,6 @@
   ],
   "css style sheet set name": [
    "6.2"
-  ],
-  "cssstylesheet( options )": [
-   "6.1"
-  ],
-  "dashed attribute": [
-   "6.6.1"
-  ],
-  "default style": [
-   "10.1"
-  ],
-  "deletemedium( medium )": [
-   "4.4"
-  ],
-  "deleterule( index )": [
-   "6.1.2",
-   "6.4.5"
-  ],
-  "disabled flag": [
-   "6.1"
-  ],
-  "disallow modification flag": [
-   "6.1"
   ],
   "document or shadow root css style sheets": [
    "6.2"
@@ -428,44 +373,14 @@
   "escape a character": [
    "2.1"
   ],
-  "escape a character as code point": [
-   "2.1"
-  ],
-  "escape( ident )": [
-   "8.1"
-  ],
-  "escaped as code point": [
-   "2.1"
-  ],
   "fetch a css style sheet": [
    "6.3.1"
   ],
   "final css style sheets": [
    "6.2"
   ],
-  "font face rule": [
-   "6.4.2"
-  ],
-  "getcomputedstyle( elt pseudoelt )": [
-   "7.2"
-  ],
-  "getcomputedstyle(elt pseudoelt)": [
-   "7.2"
-  ],
-  "getpropertypriority( property )": [
-   "6.6.1"
-  ],
-  "getpropertyvalue( property )": [
-   "6.6.1"
-  ],
-  "http default style": [
-   "10.1"
-  ],
   "idl attribute to css property": [
    "6.6.1"
-  ],
-  "import rule": [
-   "6.4.2"
   ],
   "important flag": [
    "6.5"
@@ -473,67 +388,14 @@
   "insert a css rule": [
    "6.4"
   ],
-  "insertrule( rule index )": [
-   "6.1.2",
-   "6.4.5"
-  ],
-  "insertrule(rule index)": [
-   "6.1.2",
-   "6.4.5"
-  ],
-  "item( index )": [
-   "4.4",
-   "6.2.2",
-   "6.4.1",
-   "6.6.1"
-  ],
   "last css style sheet set name": [
    "6.2"
   ],
-  "margin bottom": [
-   "6.4.7"
-  ],
-  "margin left": [
-   "6.4.7"
-  ],
-  "margin right": [
-   "6.4.7"
-  ],
-  "margin rule": [
-   "6.4.2"
-  ],
-  "margin top": [
-   "6.4.7"
-  ],
-  "media rule": [
-   "6.4.2"
-  ],
-  "namespace rule": [
-   "6.4.2"
-  ],
-  "origin clean flag": [
-   "6.1"
-  ],
-  "owner css rule": [
-   "6.1"
-  ],
   "owner node": [
-   "6.1",
    "6.6"
-  ],
-  "page orientation": [
-   "6.4.7"
-  ],
-  "page rule": [
-   "6.4.2"
   ],
   "parent css rule": [
-   "6.4",
    "6.6"
-  ],
-  "parent css style sheet": [
-   "6.1",
-   "6.4"
   ],
   "parse a css declaration block": [
    "6.6"
@@ -562,7 +424,7 @@
   "preferred css style sheet set name": [
    "6.2"
   ],
-  "preferred order": [
+  "preferred shorthand order": [
    "6.6"
   ],
   "property name": [
@@ -576,18 +438,6 @@
   ],
   "remove a css style sheet": [
    "6.2"
-  ],
-  "removeproperty( property )": [
-   "6.6.1"
-  ],
-  "removerule( index )": [
-   "6.1.2.1"
-  ],
-  "replace( text )": [
-   "6.1.2"
-  ],
-  "replacesync( text )": [
-   "6.1.2"
   ],
   "resolved value": [
    "9"
@@ -670,26 +520,8 @@
   "set a css declaration": [
    "6.6.1"
   ],
-  "setproperty( property value priority )": [
-   "6.6.1"
-  ],
-  "setproperty(property value priority)": [
-   "6.6.1"
-  ],
-  "setproperty(property value)": [
-   "6.6.1"
-  ],
-  "specified order": [
-   "6.4.3"
-  ],
   "stringification behavior": [
    "4.4"
-  ],
-  "style rule": [
-   "6.4.2"
-  ],
-  "stylesheet base url": [
-   "6.1"
   ],
   "supported css property": [
    "2"
@@ -705,42 +537,21 @@
   ],
   "updating flag": [
    "6.6"
-  ],
-  "webkit cased attribute": [
-   "6.6.1"
   ]
  },
  "ops": {},
  "uses": {
-  "addrule( selector block optionalindex )": {
-   "14": 6
-  },
-  "alternate flag": {
-   "6.2": 2
-  },
-  "appendmedium( medium )": {
-   "14": 2
-  },
-  "camel cased attribute": {
-   "14": 2
-  },
-  "charset rule": {
-   "14": 2
-  },
   "child css rules": {
    "6.4.5": 3
   },
   "compare media queries": {
    "4.4": 2
   },
-  "constructed flag": {
-   "6.1.2": 3
-  },
   "create a medialist object": {
    "6.1": 3
   },
   "css declaration": {
-   "6.6": 7,
+   "6.6": 4,
    "6.6.1": 15
   },
   "css declaration block": {
@@ -749,112 +560,19 @@
   "css rule": {
    "6.4.2": 2
   },
-  "css rules": {
-   "6.1.2": 5
-  },
   "css style sheet": {
    "6.2": 16,
    "6.2.2": 4,
    "6.4.4": 4
   },
-  "cssstylesheet( options )": {
-   "14": 5
-  },
-  "dashed attribute": {
-   "14": 2
-  },
-  "default style": {
-   "6.2.1": 2
-  },
-  "deletemedium( medium )": {
-   "14": 2
-  },
-  "deleterule( index )": {
-   "14": 4
-  },
-  "disabled flag": {
-   "6.2": 8
-  },
-  "disallow modification flag": {
-   "6.1.2": 6
-  },
-  "escape a character as code point": {
-   "14": 2
-  },
-  "escape( ident )": {
-   "14": 2
-  },
-  "font face rule": {
-   "14": 2
-  },
-  "getcomputedstyle( elt pseudoelt )": {
-   "9": 2,
-   "14": 3
-  },
-  "getpropertypriority( property )": {
-   "14": 2
-  },
-  "getpropertyvalue( property )": {
-   "14": 2
-  },
-  "import rule": {
-   "14": 2
-  },
   "important flag": {
    "6.6": 3,
    "6.6.1": 6
-  },
-  "insertrule( rule index )": {
-   "14": 6
-  },
-  "item( index )": {
-   "14": 8
-  },
-  "margin bottom": {
-   "14": 2
-  },
-  "margin left": {
-   "14": 2
-  },
-  "margin right": {
-   "14": 2
-  },
-  "margin rule": {
-   "14": 2
-  },
-  "margin top": {
-   "14": 2
-  },
-  "media rule": {
-   "14": 2
-  },
-  "namespace rule": {
-   "14": 2
-  },
-  "origin clean flag": {
-   "6.1.2": 3
-  },
-  "owner node": {
-   "14": 2,
-   "6.2": 2
-  },
-  "page orientation": {
-   "14": 2
-  },
-  "page rule": {
-   "14": 2
-  },
-  "parent css rule": {
-   "14": 2
-  },
-  "parent css style sheet": {
-   "14": 2
   },
   "parse a media query": {
    "4.4": 2
   },
   "property name": {
-   "6.6": 3,
    "6.6.1": 12
   },
   "readonly flag": {
@@ -862,18 +580,6 @@
   },
   "remove a css rule": {
    "6.1.2": 3
-  },
-  "removeproperty( property )": {
-   "14": 2
-  },
-  "removerule( index )": {
-   "14": 3
-  },
-  "replace( text )": {
-   "14": 2
-  },
-  "replacesync( text )": {
-   "14": 2
   },
   "serialize a comma separated list": {
    "5.2": 2,
@@ -901,13 +607,7 @@
    "5.2": 6,
    "6.4": 2
   },
-  "setproperty( property value priority )": {
-   "14": 3
-  },
   "stringification behavior": {
-   "14": 2
-  },
-  "style rule": {
    "14": 2
   },
   "supported css property": {
@@ -918,9 +618,6 @@
   },
   "update style attribute for": {
    "6.6.1": 3
-  },
-  "webkit cased attribute": {
-   "14": 2
   }
  }
 }
