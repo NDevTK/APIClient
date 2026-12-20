@@ -1,9 +1,13 @@
-//! Chromium //net/socket: the TLS client socket over a transport the network process hands it.
+//! Chromium //net/socket: the TLS client socket and the SOCKS5 tunnel over a transport the network process hands
+//! it.
 
 pub mod socket_bio_adapter;
 pub mod socket_tag;
 #[cfg(test)]
 pub mod socket_test_util;
+pub mod socks5_client_socket;
+#[cfg(test)]
+mod socks5_client_socket_unittest;
 pub mod ssl_client_socket_impl;
 pub mod stream_socket;
 pub mod stream_socket_handle;

@@ -134,6 +134,13 @@ pub fn mock_peer_address() -> IpEndPoint {
     IpEndPoint::new(IpAddress::from_bytes(&[192, 0, 2, 33]), 0)
 }
 
+/// kSOCKS5GreetRequest: version 5 offering no authentication.
+pub const K_SOCKS5_GREET_REQUEST: &[u8] = &[0x05, 0x01, 0x00];
+/// kSOCKS5GreetResponse: no authentication chosen.
+pub const K_SOCKS5_GREET_RESPONSE: &[u8] = &[0x05, 0x00];
+/// kSOCKS5OkResponse: succeeded, bound to 127.0.0.1:80.
+pub const K_SOCKS5_OK_RESPONSE: &[u8] = &[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x00, 0x50];
+
 /// IoMode: whether a mock operation completes within the call or in a task it posts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoMode {
