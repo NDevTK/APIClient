@@ -32,7 +32,7 @@ fn ascii_isprint(c: u8) -> bool {
 }
 
 /// absl::StripAsciiWhitespace, whose whitespace is absl::ascii_isspace's.
-fn strip_ascii_whitespace(s: &[u8]) -> &[u8] {
+pub(crate) fn strip_ascii_whitespace(s: &[u8]) -> &[u8] {
     let space = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
     let start = s.iter().position(|c| !space(c)).unwrap_or(s.len());
     let end = s.iter().rposition(|c| !space(c)).map_or(start, |i| i + 1);
