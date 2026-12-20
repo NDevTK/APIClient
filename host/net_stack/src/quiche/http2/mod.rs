@@ -5,4 +5,4 @@ pub mod decoder;
 pub mod hpack;
 
 #[cfg(test)]
-mod test_tools;
+pub(crate) mod test_tools;
