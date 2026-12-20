@@ -21499,6 +21499,8 @@ int main(int argc, char **argv) {
        pick passes host-owed members, so the session stalls at its first step and parks them again. Its stand series
        is not asked, which is no verdict on the revision. */
     int rs_unrunnable = resumed_doc && !g_cr.refused && g_cr.flows + g_cr.cands > 0 && flow_picks_lifetime() == 0;
+    /* A session that drains between two of the hook's samples has asked its question of every member without a
+       moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
     if (resumed_doc && g_resumed_doc_moment) {
@@ -21512,7 +21514,8 @@ int main(int argc, char **argv) {
         rs_armed = g_resumed_doc_stand.armed;
     }
     h_ok = lifecycle ? 1
-         : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 && g_resumed_doc_moment)
+         : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
+                                           (g_resumed_doc_moment || rs_met == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc) unasked[0] = 0;
     if (resumed_doc && !h_ok)
