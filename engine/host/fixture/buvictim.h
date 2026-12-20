@@ -17,7 +17,9 @@ static const char HTML_BUVICTIM[] =
     "  navigator.sendBeacon('/api/buv-before');"
     "  e.preventDefault();"
     "});"
-    "addEventListener('pagehide', function buvOnHide(e) { navigator.sendBeacon('/api/buv-hide?t=' + e.type); });"
+    "addEventListener('pagehide', function buvOnHide(e) {"
+    "  navigator.sendBeacon('/api/buv-hide?t=' + e.type + '&a=' + navigator.userActivation.hasBeenActive);"
+    "});"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
