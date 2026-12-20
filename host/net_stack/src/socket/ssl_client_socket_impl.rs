@@ -161,6 +161,9 @@ pub struct SslClientSocketImpl {
     /// server_cert_: the chain the server sent, once VerifyCert has read it.
     server_cert: Option<Arc<X509Certificate>>,
     server_cert_verify_result: CertVerifyResult,
+    /// What this socket answered the handshake's WantCertificateVerify with: the verifier's result for the
+    /// server's chain, or ERR_SSL_SERVER_CERT_BAD_FORMAT for a chain it could not hold.
+    verify_answer: Option<NetError>,
 }
 
 impl SslClientSocketImpl {
@@ -200,6 +203,7 @@ impl SslClientSocketImpl {
             peek_posted: false,
             negotiated_protocol: None,
             server_cert: None,
+            verify_answer: None,
             server_cert_verify_result: CertVerifyResult::default(),
         }
     }
@@ -581,7 +585,18 @@ impl SslClientSocketImpl {
                     let answer = self.verify_cert();
                     self.ssl().set_certificate_verify_result(answer);
                 }
-                SslIo::Done(HandshakeStatus::Complete) => break OK,
+                SslIo::Done(HandshakeStatus::Complete) => {
+                    // A handshake completes past the server's certificate only on the verifier's OK: a full
+                    // handshake asked WantCertificateVerify and verify_cert answered it, and a resumption
+                    // carries the verified session the zone offered.
+                    let reused = self.ssl().session_reused();
+                    assert!(
+                        reused || self.verify_answer == Some(OK),
+                        "a handshake completed (resumed: {reused}) with the verifier's answer {:?}",
+                        self.verify_answer
+                    );
+                    break OK;
+                }
                 SslIo::Done(HandshakeStatus::WantClientCertificate) => {
                     assert!(
                         !self.ssl_config.send_client_cert,
@@ -788,6 +803,7 @@ impl SslClientSocketImpl {
             .next()
             .and_then(|leaf| X509Certificate::create_from_buffer(leaf, buffers.collect()));
         let Some(server_cert) = server_cert else {
+            self.verify_answer = Some(ERR_SSL_SERVER_CERT_BAD_FORMAT);
             return SslVerifyResult::Invalid {
                 net_error: Some(ERR_SSL_SERVER_CERT_BAD_FORMAT),
             };
@@ -806,6 +822,7 @@ impl SslClientSocketImpl {
             &mut self.server_cert_verify_result,
         );
         self.server_cert = Some(server_cert);
+        self.verify_answer = Some(result);
         Self::handle_verify_result(result)
     }
 
