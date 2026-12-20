@@ -7,17 +7,10 @@
 use std::ffi::{CStr, CString};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use apiclient_net_stack::base::address_family::AddressFamily;
 use apiclient_net_stack::base::net_errors::{
     ERR_NAME_NOT_RESOLVED, ERR_NAME_RESOLUTION_FAILED, NetError, OK,
 };
-
-/// AddressFamily: the family a resolve is restricted to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddressFamily {
-    Unspecified,
-    Ipv4,
-    Ipv6,
-}
 
 /// HostResolverFlags, those SystemHostResolverCall reads on Linux.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

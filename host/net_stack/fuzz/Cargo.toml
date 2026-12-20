@@ -350,3 +350,10 @@ path = "fuzz_targets/https_record_rdata.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dns_hosts_parse"
+path = "fuzz_targets/dns_hosts_parse.rs"
+test = false
+doc = false
+bench = false

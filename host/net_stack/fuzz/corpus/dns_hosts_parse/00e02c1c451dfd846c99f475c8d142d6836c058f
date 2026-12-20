@@ -1,0 +1,6 @@
+127.0.0.1       localhost # standard
+::1	localhost ip6-localhost
+	 fe00::0 ip6-localnet
+2048::2 example,b
+256.0.0.0 cache3
+127.0.0.5 fóó.test

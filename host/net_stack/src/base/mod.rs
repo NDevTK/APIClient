@@ -1,5 +1,6 @@
 //! Chromium //net/base and the //base pieces the stack shares.
 
+pub mod address_family;
 pub mod auth;
 pub mod base64;
 pub mod chunked_upload_data_stream;
