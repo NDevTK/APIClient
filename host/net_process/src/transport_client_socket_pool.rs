@@ -510,11 +510,13 @@ impl Pool {
             Ok((stream, Tls::Cleartext)) => (Ok(stream), None),
             Err(why) => (Err(why), None),
         };
-        assert_eq!(
-            record.is_some() || socket.is_err(),
-            request.group.destination.0 == "https",
-            "the zone offers a TLS session exactly to an https send's connection"
-        );
+        if socket.is_ok() {
+            assert_eq!(
+                record.is_some(),
+                request.group.destination.0 == "https",
+                "the zone offers a TLS session exactly to an https send's connection"
+            );
+        }
         let transport = match socket {
             Ok(stream) => Transport::new(stream, &self.pump, on_ready),
             Err(why) => {
@@ -1348,16 +1350,24 @@ mod tests {
     }
 
     fn https_request(send: u64) -> Rc<Request> {
+        request_for("https", send)
+    }
+
+    /// A GET of `scheme`://example.test/ on the scheme's default port, direct.
+    fn request_for(scheme: &str, send: u64) -> Rc<Request> {
+        let port = if scheme == "https" { 443 } else { 80 };
         Rc::new(Request {
             send,
             group: GroupId {
-                destination: ("https".into(), "example.test".into(), 443),
+                destination: (scheme.into(), "example.test".into(), port),
                 privacy_mode: PrivacyMode::Disabled,
                 partition: "https://example.test".into(),
                 proxy_chain: ProxyChain::direct(),
             },
             request_info: Rc::new(HttpRequestInfo {
-                url: apiclient_net_stack::url::gurl::Gurl::new("https://example.test/"),
+                url: apiclient_net_stack::url::gurl::Gurl::new(&format!(
+                    "{scheme}://example.test/"
+                )),
                 method: b"GET".to_vec(),
                 extra_headers: Default::default(),
                 upload_data_stream: None,
@@ -1457,6 +1467,20 @@ mod tests {
             pool.live.borrow().is_empty(),
             "no connection is left waiting"
         );
+    }
+
+    /// The zone's refusal of a connection fails the request, http or https; neither has a TLS record.
+    #[test]
+    fn refused_connection_fails_the_send() {
+        for scheme in ["http", "https"] {
+            let pool = pool();
+            pool.request_socket(request_for(scheme, 1));
+            assert!(!pool.run(), "nothing is handed over before a connection");
+            assert_eq!(pool.next_connect(), Some(1));
+            pool.on_connected(1, Err("refused".into()));
+            assert_eq!(take_failure(&pool), Some(ERR_CONNECTION_FAILED), "{scheme}");
+            assert_eq!(pool.next_connect(), None);
+        }
     }
 
     /// One TLS record the client wrote: its header and fragment, read from the server's end.
