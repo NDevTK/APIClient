@@ -19,6 +19,8 @@
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/html_iframe.h"
+#include "core/layout/block_flow.h"   /* the drive loop the viewport's open asks under */
+#include "solver/rest_unit.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/idl_args.h"
@@ -1146,13 +1148,26 @@ static int js_vp_scroll_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
     /* Steps 5 and 6, the viewport's width and height, are the measured box's extent; the box's overflow
-       directions read the root's computed style on the job. */
-    layout_job_enter(s->job);
-    element_scrolling_measure_viewport(&s->m, ctx);
-    layout_job_leave(s->job);
-    if (layout_job_declined(s->job)) {
-        rc = layout_job_fork(ctx, hdr, s->job);
-        return rc ? rc : JS_STEP_YIELD;
+       directions read the root's and the body's computed styles, asked on the job under a resting drive. */
+    {
+        LayoutJobDrive d;
+        bool opened = false;
+
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+        layout_job_enter(s->job);
+        (void)layout_job_drive_begin_resting(&d);
+        while (!opened && block_flow_drive_deferred(&d)) opened = element_scrolling_measure_viewport_ask(&s->m, ctx);
+        layout_job_drive_end(&d);
+        layout_job_leave(s->job);
+        rest_unit_end();
+        if (layout_job_declined(s->job)) {
+            rc = layout_job_fork(ctx, hdr, s->job);
+            return rc ? rc : JS_STEP_YIELD;
+        }
+        if (!opened) {
+            layout_job_rested(s->job);
+            return JS_STEP_YIELD;
+        }
     }
     hdr->stage = VP_SCROLL_AREA;
 

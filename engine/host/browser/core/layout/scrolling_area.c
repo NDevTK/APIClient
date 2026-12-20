@@ -740,6 +740,19 @@ lxb_dom_element_t *scrolling_area_principal_writing_mode_element(lxb_dom_node_t 
     return lxb_dom_interface_element(root);
 }
 
+bool scrolling_area_viewport_ending_edge_ask(lxb_dom_node_t *doc)
+{
+    lxb_dom_node_t *root, *body;
+
+    DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+           "a viewport's overflow directions were asked of a node that is not a Document");
+    root = document_document_element_of(doc);
+    body = document_body_of(doc);
+    if (root == NULL) return true;
+    if (root->type == LXB_DOM_NODE_TYPE_ELEMENT && !cssom_style_ask(lxb_dom_interface_element(root))) return false;
+    return body == NULL || element_view_box_tests_ask(body);
+}
+
 bool scrolling_area_viewport_ending_edge_at_higher_coordinate(lxb_dom_node_t *doc, bool vertical)
 {
     char nbuf[160];

@@ -381,7 +381,7 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
     return true;
 }
 
-void element_scrolling_measure_viewport(ElementScrollingMeasure *m, JSContext *dctx)
+bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContext *dctx)
 {
     lxb_dom_node_t *root = document_root_node(dctx);
 
@@ -390,10 +390,12 @@ void element_scrolling_measure_viewport(ElementScrollingMeasure *m, JSContext *d
     CHECK(root != NULL && root->owner_document != NULL,
           "CSSOM VIEW §4's scroll() measured a viewport whose realm presents no document element; its step 4, "
           "\"if there is no viewport\", is the step that should have returned");
+    if (!scrolling_area_viewport_ending_edge_ask(lxb_dom_interface_node(root->owner_document))) return false;
     m->doc = lxb_dom_interface_node(root->owner_document);
     es_box_open_viewport(m->doc, dctx, &m->box);
     m->axis = ES_X;
     es_area_begin(m);
+    return true;
 }
 
 /* The walk folds boxes until the drive spends its work (REST_UNIT_LAYOUT_WORK), each fold charging its node, and
@@ -455,6 +457,26 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                "a scrolling box's own layout answered \"not yet\" with no question suspended and no allowance "
                "spent, so its next activation would ask the same thing for ever");
+    }
+    layout_job_drive_end(&d);
+    rest_unit_end();
+    return ready;
+}
+
+/* The viewport's overflow directions' styles, asked under a resting drive as es_box_layout_ask asks an element's
+   layout. */
+static bool es_viewport_styles_ask(lxb_dom_node_t *doc)
+{
+    LayoutJobDrive d;
+    bool ready = false;
+
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    (void)layout_job_drive_begin_resting(&d);
+    while (!ready && block_flow_drive_deferred(&d)) {
+        ready = scrolling_area_viewport_ending_edge_ask(doc);
+        DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
+               "a viewport's styles answered \"not yet\" with no question suspended and no allowance spent, so "
+               "its next activation would ask the same thing for ever");
     }
     layout_job_drive_end(&d);
     rest_unit_end();
@@ -536,7 +558,9 @@ bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *b
     }
     if (w->phase == ES_INTO_VIEW_VIEWPORT) {
         /* The viewport is the outermost scrolling box of every document and always one: §2 gives it its own
-           column of the scrolling-area table, so it has no scroll-container question to pass. */
+           column of the scrolling-area table, so it has no scroll-container question to pass. Its overflow
+           directions read the root's and the body's styles, asked first. */
+        if (!es_viewport_styles_ask(w->doc)) return true;
         w->phase = ES_INTO_VIEW_CONTAINER;
         es_into_view_open(w, NULL, dctx);
         return true;

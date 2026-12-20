@@ -99,8 +99,10 @@ typedef struct {
    yes for, in the active document of a navigable, under the caller's resting drive: false ("not yet") with the
    box's own layout question suspended on the current job, and the open repeated once it is answered. */
 bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_element_t *el);
-/* Open the viewport of the document `dctx` presents, which has one (§4's step 4 has not aborted). */
-void element_scrolling_measure_viewport(ElementScrollingMeasure *m, JSContext *dctx);
+/* Open the viewport of the document `dctx` presents, which has one (§4's step 4 has not aborted), under the
+   caller's resting drive: false ("not yet") when the styles its overflow directions read were not yet answered
+   (scrolling_area_viewport_ending_edge_ask), and the open is repeated. */
+bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContext *dctx);
 /* One rest unit of the walk; false once both axes are measured. */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m);
 /* §6's "the element has no overflow", negated: the scrolling area exceeds the padding box on either axis. The

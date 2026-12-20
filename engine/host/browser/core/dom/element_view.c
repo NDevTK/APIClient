@@ -768,17 +768,14 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
             /* Steps 8 and 9 reach §4's scroll() on the window, whose step 4 aborts with no viewport and whose
                steps 5 to 13 run over the viewport's measured box. Otherwise step 10's first two disjuncts; the
                third is the measurement below. */
-            if (arm == EV_SCROLL_TO_WINDOW) {
-                measures = viewport_exists(t.dctx);
-                if (measures) element_scrolling_measure_viewport(&s->m, t.dctx);
-            } else {
-                measures = arm == EV_SCROLL_TO_ELEMENT && t.has_box && scroll_container_is(el);
-                while (measures && !opened && block_flow_drive_deferred(&d)) {
-                    opened = element_scrolling_measure_element_ask(&s->m, el);
-                    DCHECK(opened || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
-                           "a scrolling box's open answered \"not yet\" with no question suspended and no "
-                           "allowance spent, so its next activation would ask the same thing for ever");
-                }
+            if (arm == EV_SCROLL_TO_WINDOW) measures = viewport_exists(t.dctx);
+            else measures = arm == EV_SCROLL_TO_ELEMENT && t.has_box && scroll_container_is(el);
+            while (measures && !opened && block_flow_drive_deferred(&d)) {
+                opened = arm == EV_SCROLL_TO_WINDOW ? element_scrolling_measure_viewport_ask(&s->m, t.dctx)
+                                                    : element_scrolling_measure_element_ask(&s->m, el);
+                DCHECK(opened || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
+                       "a scrolling box's open answered \"not yet\" with no question suspended and no "
+                       "allowance spent, so its next activation would ask the same thing for ever");
             }
         }
         layout_job_drive_end(&d);
@@ -788,7 +785,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
             rc = layout_job_fork(ctx, hdr, s->job);
             return rc ? rc : JS_STEP_YIELD;
         }
-        if (!matched || (measures && arm == EV_SCROLL_TO_ELEMENT && !opened)) {
+        if (!matched || (measures && !opened)) {
             layout_job_rested(s->job);
             return JS_STEP_YIELD;
         }

@@ -18,6 +18,8 @@
 #include "core/frame/navigation.h"
 #include "core/frame/session_history.h"
 #include "core/frame/viewport.h"
+#include "core/layout/block_flow.h"   /* the drive loop the restore's viewport open asks under */
+#include "solver/rest_unit.h"
 #include "core/layout/layout_job.h"   /* §7.4.6.5's restore measures the viewport on a job */
 #include "core/dom/perform_scroll.h"   /* ScrollRequest */
 #include "core/frame/window_proxy.h"
@@ -1032,12 +1034,26 @@ static int sh_update_document_for_history_step(JSContext *ctx, JSStepHdr *hdr, S
             (void *)hdr, (void *)a->restore_job);
     r = layout_job_fork(ctx, hdr, a->restore_job);
     if (r) return r;
-    layout_job_enter(a->restore_job);
-    element_scrolling_measure_viewport(&a->restore_m, ctx);
-    layout_job_leave(a->restore_job);
-    if (layout_job_declined(a->restore_job)) {
-        r = layout_job_fork(ctx, hdr, a->restore_job);
-        return r ? r : JS_STEP_YIELD;
+    {
+        LayoutJobDrive d;
+        bool opened = false;
+
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+        layout_job_enter(a->restore_job);
+        (void)layout_job_drive_begin_resting(&d);
+        while (!opened && block_flow_drive_deferred(&d))
+            opened = element_scrolling_measure_viewport_ask(&a->restore_m, ctx);
+        layout_job_drive_end(&d);
+        layout_job_leave(a->restore_job);
+        rest_unit_end();
+        if (layout_job_declined(a->restore_job)) {
+            r = layout_job_fork(ctx, hdr, a->restore_job);
+            return r ? r : JS_STEP_YIELD;
+        }
+        if (!opened) {
+            layout_job_rested(a->restore_job);
+            return JS_STEP_YIELD;
+        }
     }
     STEP_GOTO(a->stage, SH_APPLY_RESTORE_AREA, &a->nav.phase, &a->fire_phase, NULL);
     return JS_STEP_YIELD;

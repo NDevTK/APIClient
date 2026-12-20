@@ -128,6 +128,11 @@ CssPx scrolling_area_walk_extent(const ScrollingAreaWalk *w);
    with two answers, free to disagree about `<html><body dir=rtl>` in exactly the document where it matters. */
 bool scrolling_area_viewport_ending_edge_at_higher_coordinate(lxb_dom_node_t *doc, bool vertical);
 
+/* The computed styles the entry above reads, asked under the caller's resting drive (cssom_style_ask): the root's,
+   and the body's with its ancestors' for §8's "display value is not none". False ("not yet") when a build parked
+   or a question was left suspended; the caller's step rests and asks again. */
+bool scrolling_area_viewport_ending_edge_ask(lxb_dom_node_t *doc);
+
 /* css-writing-modes-4 §8 "The Principal Writing Mode"'s element: the root's first `body` child where it has a
    box, otherwise the root. Asserts `doc` has a document element. §8.1 "Propagation to the Initial Containing
    Block" makes its values the initial containing block's and the viewport's. */
