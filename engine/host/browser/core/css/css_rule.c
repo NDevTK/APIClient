@@ -5067,6 +5067,8 @@ typedef struct {
     const ContainerQuery **cq;
     /* beside `layer`, the innermost `@scope` each emitted rule is a scoped style rule of, NULL outside every one */
     const CssScope     **scope;
+    /* beside `layer`, each emitted rule's stored declarations (CssRuleCascadeSheet's `decls`), owned */
+    CssomExactDeclarations **decls;
     uint32_t             n, cap;
     CssLayerOrder       *order;
     /* the `@container` queries the walk met, owned */
@@ -5109,24 +5111,56 @@ STATIC_ACTIVATION static MediaQueryMemo *g_emit_memo;
    it is nested in. NULL layer is CSSOM §6.4's non-style rules — see the header for why the caller reads that as
    a statement rather than as a hole. */
 static void cascade_emit_mark(CascadeEmit *e, const CssLayerNode *layer, const ContainerQuery *cq,
-                              const CssScope *scope)
+                              const CssScope *scope, CssomExactDeclarations *decls)
 {
     if (e->n == e->cap) {
         uint32_t cap = e->cap ? e->cap * 2 : 16;
         const CssLayerNode **grown = lexbor_realloc(e->layer, (size_t)cap * sizeof(*grown));
         const ContainerQuery **grown_cq = lexbor_realloc(e->cq, (size_t)cap * sizeof(*grown_cq));
         const CssScope **grown_scope = lexbor_realloc(e->scope, (size_t)cap * sizeof(*grown_scope));
+        CssomExactDeclarations **grown_decls = lexbor_realloc(e->decls, (size_t)cap * sizeof(*grown_decls));
 
-        CHECK(grown != NULL && grown_cq != NULL && grown_scope != NULL,
+        CHECK(grown != NULL && grown_cq != NULL && grown_scope != NULL && grown_decls != NULL,
               "cssom: OOM recording a rule's cascade layer for the author cascade");
         e->layer = grown;
         e->cq = grown_cq;
         e->scope = grown_scope;
+        e->decls = grown_decls;
         e->cap = cap;
     }
     e->cq[e->n] = cq;
     e->scope[e->n] = scope;
+    e->decls[e->n] = decls;
     e->layer[e->n++] = layer;
+}
+
+/* The declarations `r`'s CSSOM §6.6 block stores while `block` (the rule's block text, `bl` bytes) is that store's
+   projection, or NULL where the emitted text is what the match parses: a rule no page took `style` of, a block
+   text written by anything but the block, and a scratch emitter, whose text is discarded. OWNED. */
+static CssomExactDeclarations *cascade_stored_decls(JSContext *ctx, const CascadeEmit *e, const CssRuleData *r,
+                                                    const char *block, size_t bl)
+{
+    CssomExactDeclarations *d;
+
+    if (e->scratch || !JS_IsObject(r->style)) return NULL;
+    d = calloc(1, sizeof *d);
+    CHECK(d != NULL, "cssom: OOM recording a rule's stored declarations for the author cascade");
+    if (cssom_block_exact_declarations(ctx, r->style, block, bl, d)) return d;
+    free(d);
+    return NULL;
+}
+
+/* The per-rule stored declarations `e` owns, `n` of them. */
+static void cascade_emit_decls_free(CssomExactDeclarations **decls, uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0; decls != NULL && i < n; i++)
+        if (decls[i] != NULL) {
+            cssom_exact_declarations_free(decls[i]);
+            free(decls[i]);
+        }
+    free(decls);
 }
 
 /* CSS Conditional 5 §5.4's condition of the `@container` rule `r`, nested in `up`, owned by `e`. */
@@ -5246,6 +5280,7 @@ static void cascade_frame_free(JSContext *ctx, CascadeFrame *f)
     if (f->owns_scratch) {
         free(f->scratch.out.s);
         free(f->scratch.layer);
+        cascade_emit_decls_free(f->scratch.decls, f->scratch.n);
         cascade_emit_queries_free(&f->scratch);
         cascade_emit_registrations_free(&f->scratch);
     }
@@ -5326,6 +5361,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
     const CssRuleData *r = rule_of(rule);
     size_t sl = 0, bl = 0;
     char *sel, *block;
+    CssomExactDeclarations *stored;
 
     DCHECK(r != NULL,
            "a CSS style sheet's rule list holds something that is not a CSS rule — CSSOM §6.4's insert is the only "
@@ -5386,7 +5422,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
         if (!namespace_rule_serialize(ctx, r, &one)) { free(one.s); return false; }
         rbuf_add(&e->out, one.s);
         free(one.s);
-        cascade_emit_mark(e, NULL, NULL, NULL);
+        cascade_emit_mark(e, NULL, NULL, NULL, NULL);
         return true;
     }
     /* AN `@import` CONTRIBUTES NO STYLE RULE TO THIS SHEET AND STILL CONTRIBUTES TO THE LAYER ORDER. Its declarations
@@ -5580,8 +5616,9 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
         rbuf_add(&e->out, "{");
         if (block) rbuf_add_n(&e->out, block, bl);
         rbuf_add(&e->out, "}");
+        stored = cascade_stored_decls(ctx, e, r, block, bl);
         free(block);
-        cascade_emit_mark(e, cur, cq, scope);
+        cascade_emit_mark(e, cur, cq, scope, stored);
         return true;
     }
     if (r->type == RULE_TYPE_SCOPE) {
@@ -5639,8 +5676,9 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
     rbuf_add(&e->out, "{");
     if (block) rbuf_add_n(&e->out, block, bl);
     rbuf_add(&e->out, "}");
+    stored = cascade_stored_decls(ctx, e, r, block, bl);
     free(block);
-    cascade_emit_mark(e, cur, cq, scope);
+    cascade_emit_mark(e, cur, cq, scope, stored);
     /* AND THEN ITS OWN NESTED RULES, AFTER IT, which CSS Nesting 1 §3.4 "Mixing Nesting Rules and Declarations"
        requires rather than merely permits: "For the purpose of determining the Order Of Appearance, nested style rules
        and nested group rules are considered to come after their parent rule." So the parent's declarations go in first
@@ -5720,6 +5758,7 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
     out->cq_owned = w->e.cq_owned;
     out->ncq_owned = w->e.ncq_owned;
     out->scope = w->e.scope;
+    out->decls = w->e.decls;
     out->scope_owned = w->e.scope_owned;
     out->nscope_owned = w->e.nscope_owned;
     out->n = w->e.n;
@@ -5741,6 +5780,7 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
     w->e.cq_owned = NULL;
     w->e.ncq_owned = w->e.cq_owned_cap = 0;
     w->e.scope = NULL;
+    w->e.decls = NULL;
     w->e.scope_owned = NULL;
     w->e.nscope_owned = w->e.scope_owned_cap = 0;
     w->e.n = 0;
@@ -5766,6 +5806,7 @@ void css_rule_cascade_walk_free(JSContext *ctx, CssRuleCascadeWalk *w)
     }
     free(w->e.out.s);
     free(w->e.layer);
+    cascade_emit_decls_free(w->e.decls, w->e.n);
     cascade_emit_queries_free(&w->e);
     cascade_emit_registrations_free(&w->e);
     free(w);
@@ -5778,6 +5819,8 @@ void css_rule_cascade_sheet_free(CssRuleCascadeSheet *s)
     DCHECK(s != NULL, "the author cascade's view of a sheet was freed through nothing");
     free(s->text);
     free((void *)s->layer);
+    cascade_emit_decls_free(s->decls, s->n);
+    s->decls = NULL;
     free((void *)s->cq);
     for (i = 0; i < s->ncq_owned; i++) container_query_free(s->cq_owned[i]);
     free(s->cq_owned);

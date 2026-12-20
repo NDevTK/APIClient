@@ -6,6 +6,7 @@
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_STYLE_DECLARATION_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 #include "quickjs.h"
@@ -74,6 +75,22 @@ const char *cssom_supported_css_property_named(const char *name);
  * `CSS.supports(property, value)`, whose closing clause — "and value successfully parses according to that
  * property's grammar" — is this question and whose second Note is §6.7.1's Note said again. */
 char *cssom_parse_a_css_value(const char *name, const char *value);
+
+/* A declaration block's declarations, collapsed and in order, with their numbers exact: parallel arrays of `n`,
+   a value NULL for a declaration with none. The strings are owned. */
+typedef struct {
+    char   **name;
+    char   **value;
+    bool    *important;
+    uint32_t n;
+} CssomExactDeclarations;
+
+/* The declarations of `style` (a CSSOM §6.6 block, as a rule's `style` holds it) as its value store holds them,
+   into `*out`, while its backing still holds the bytes `text` that store was filed beside; false otherwise, and the
+   caller parses `text`. */
+bool cssom_block_exact_declarations(JSContext *ctx, JSValueConst style, const char *text, size_t len,
+                                    CssomExactDeclarations *out);
+void cssom_exact_declarations_free(CssomExactDeclarations *d);
 
 /* §6.6.1's two prototypes, CSS Fonts 5 §9.1's third and CSSOM §6.4.7's fourth, for ONE realm — declared into
    core/realm.h's list, run once per realm. */

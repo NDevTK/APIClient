@@ -1689,7 +1689,8 @@ static JSValue cssd_inline_block_peek(JSContext *ctx, lxb_dom_element_t *el)
    other. css-cascade-5 §6.1 puts them in the author origin, after every style sheet in Order of Appearance and
    in no explicit layer, and compares their importance before their attached-ness. They are the element's §7.1
    block's declarations (its value store, while the attribute holds the projection a CSSOM write filed beside
-   it), else the attribute's text parsed; values carry their numbers exactly. */
+   it), else the attribute's text parsed; values carry their numbers exactly. A style rule's block is read the
+   same way (cssom_block_exact_declarations). */
 static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssLayerOrder *order,
                                 uint32_t seq)
 {
@@ -2095,6 +2096,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 lxb_css_selector_specificity_t spec = 0;
                 uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
                 CssDecls rd = { 0 };
+                const CssomExactDeclarations *sd;
                 uint32_t j;
 
                 DCHECK((r->type == LXB_CSS_RULE_STYLE) == (layer != NULL),
@@ -2143,6 +2145,16 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                    so every declaration of one rule shares `seq + rule` (css-cascade-5 §6.1's Order of
                    Appearance, and §7.3.6 `revert-rule`'s rule identity) and is ordered within it by its
                    index. css-logical-1 §4's pair is two names in one such block. Numbers are exact. */
+                /* A rule whose block a CSSOM write filed declarations for answers from that store, which keeps
+                   what the projection in the emission hides. */
+                sd = view->decls != NULL ? view->decls[at->rule] : NULL;
+                if (sd != NULL) {
+                    for (j = 0; j < sd->n; j++)
+                        if (sd->value[j])
+                            css_match_result_add(m, sd->name[j], sd->value[j], sd->important[j], layer,
+                                                 (uint32_t)spec, proximity, at->seq + at->rule, j);
+                    continue;
+                }
                 cssd_decls_from_list(st->declarations, view->text, strlen(view->text), &rd);
                 for (j = 0; j < rd.n; j++)
                     if (rd.v[j].exact)
@@ -4808,11 +4820,8 @@ static void cssd_declarations_write(JSContext *ctx, JSValueConst block, const ch
  * ANSWER to a question this store can answer, and there is none: where the projection matches, the text is not
  * consulted at all.
  *
- * Named residual. Not covered: a style rule's block. The author cascade parses the sheet's emission, which
- * carries each rule's projection, so what a rule's store holds and its projection hides (exact numbers, a
- * transition's zero duration before a delay) does not reach the cascade. Next diff: the emission records each
- * style rule's stored declarations beside its layer and the match takes them. Its absence shows as a value a
- * page wrote through `rule.style` computing otherwise than the same value written through `el.style`. */
+ * The author cascade reads a style rule's store the same way: the emission records it per rule
+ * (core/css/css_rule.h's CssRuleCascadeSheet `decls`) while the rule's block text is its projection. */
 #define CSSD_DECLS_FIELD      "declarations"
 /* The bytes the write that filed those declarations left in the backing — the whole of the staleness test. */
 #define CSSD_DECLS_TEXT_FIELD "declarationsProjection"
@@ -4968,6 +4977,48 @@ static bool cssd_decls_load(JSContext *ctx, JSValueConst block, const char *cur,
     }
 #endif
     return true;
+}
+
+bool cssom_block_exact_declarations(JSContext *ctx, JSValueConst style, const char *text, size_t len,
+                                    CssomExactDeclarations *out)
+{
+    CssDecls d = { 0 };
+    JSValue block = cssd_block_peek(ctx, style);
+    bool loaded;
+    uint32_t i;
+
+    DCHECK(JS_IsObject(block), "a rule's `style` is not a declaration block this file minted");
+    memset(out, 0, sizeof *out);
+    loaded = JS_IsObject(block) && cssd_decls_load(ctx, block, text, len, &d);
+    JS_FreeValue(ctx, block);
+    if (!loaded) return false;
+    out->n = d.n;
+    if (d.n > 0) {
+        out->name = calloc(d.n, sizeof *out->name);
+        out->value = calloc(d.n, sizeof *out->value);
+        out->important = calloc(d.n, sizeof *out->important);
+        CHECK(out->name != NULL && out->value != NULL && out->important != NULL,
+              "cssom: OOM handing a block's stored declarations to the cascade");
+    }
+    for (i = 0; i < d.n; i++) {
+        out->name[i] = d.v[i].name;
+        out->value[i] = d.v[i].exact;
+        out->important[i] = d.v[i].important;
+        d.v[i].name = d.v[i].exact = NULL;
+    }
+    cssd_decls_free(&d);
+    return true;
+}
+
+void cssom_exact_declarations_free(CssomExactDeclarations *d)
+{
+    uint32_t i;
+
+    for (i = 0; i < d->n; i++) { free(d->name[i]); free(d->value[i]); }
+    free(d->name);
+    free(d->value);
+    free(d->important);
+    memset(d, 0, sizeof *d);
 }
 
 /* THE BLOCK'S DECLARATIONS — the store when it still describes the backing, and a parse of the backing's text

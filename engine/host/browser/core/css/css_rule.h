@@ -426,6 +426,10 @@ typedef struct {
     const struct CssScope **scope;
     struct CssScope    **scope_owned;
     uint32_t             nscope_owned;
+    /* one entry per emitted rule: the declarations its CSSOM §6.6 block's value store holds while the rule's
+       block text is that store's projection, which the match takes in place of the emitted text's; NULL
+       elsewhere. The array and every entry are OWNED. */
+    CssomExactDeclarations **decls;
     uint32_t             n;       /* how many rules were emitted, and how long `layer` is */
     CssPropertyRegistrationEntry *regs;   /* the sheet's `@property` registrations in document order. OWNED. */
     uint32_t             nregs;
