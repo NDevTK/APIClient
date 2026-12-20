@@ -759,16 +759,17 @@ impl<'a> SerializedPacket<'a> {
     }
 }
 
-/// CopySerializedPacket: a copy of `serialized` and its frames. With `copy_buffer` the copy owns a copy of the
-/// encrypted bytes; without it, it borrows them from `serialized`.
-pub fn copy_serialized_packet<'b>(
-    serialized: &'b SerializedPacket<'_>,
+/// CopySerializedPacket: a copy of `serialized` and its frames, for as long as their data. With `copy_buffer` the
+/// copy owns a copy of the encrypted bytes; without it, it borrows them as `serialized` does, and copies bytes
+/// `serialized` owns, which a copy outliving the borrow of `serialized` cannot borrow.
+pub fn copy_serialized_packet<'a>(
+    serialized: &SerializedPacket<'a>,
     copy_buffer: bool,
-) -> SerializedPacket<'b> {
+) -> SerializedPacket<'a> {
     let encrypted_buffer = if copy_buffer {
         Cow::Owned(self::copy_buffer(serialized))
     } else {
-        Cow::Borrowed(&*serialized.encrypted_buffer)
+        serialized.encrypted_buffer.clone()
     };
     SerializedPacket {
         encrypted_buffer,

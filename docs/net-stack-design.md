@@ -361,7 +361,11 @@ Each step is its own commits, each with its readings.
         QuicheSocketAddress (SerializedPacket and QuicCoalescedPacket carry socket addresses, so they land first),
         quic_packets, QuicCoalescedPacket, and the version 1 AEADs and header protection (AES-128-GCM, AES-256-GCM and
         ChaCha20-Poly1305 over net_stack's crypto) with CryptoUtils' Initial secrets, Retry integrity and key
-        update. RFC 9001 Appendix A's packets are added as vectors. With a fuzz target over packets.
+        update. RFC 9001 Appendix A's packets are added as vectors. With a fuzz target over packets. Its pieces
+        land in this order: quic_versions, the socket addresses, quic_packets, the framer's packet writers, its
+        packet readers, the AEADs and header protection, CryptoUtils, QuicCoalescedPacket and the fuzz target.
+        QuicCoalescedPacket is the send side's coalescer, which QuicPacketCreator and QuicConnection (member 6)
+        use; the read side's coalesced packets are the framer's.
      3. Transport parameters and QuicConfig (3,640 lines): TransportParameters with its parse, serialize and
         GREASE, crypto_protocol's connection-option tags and QuicConfig.
         The wire-test rows below hold. With a fuzz target over transport parameters (Chrome's

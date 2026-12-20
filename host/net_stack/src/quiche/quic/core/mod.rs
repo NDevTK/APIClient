@@ -3,6 +3,7 @@
 pub mod crypto;
 pub mod frames;
 pub mod quic_clock;
+pub mod quic_coalesced_packet;
 pub mod quic_connection_id;
 pub mod quic_constants;
 pub mod quic_data_reader;
@@ -20,6 +21,8 @@ pub mod quic_time;
 pub mod quic_types;
 pub mod quic_versions;
 
+#[cfg(test)]
+mod quic_coalesced_packet_test;
 #[cfg(test)]
 mod quic_connection_id_test;
 #[cfg(test)]
