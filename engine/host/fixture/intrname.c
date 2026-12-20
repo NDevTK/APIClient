@@ -16,10 +16,16 @@ static void probes_intrname(const char *js, Probe *tab, int *n) {
              "no /api/intrname-proxy?rev=1 record: the arm where the unknown is Proxy.revocable did not run");
     fold_row(&pt, &pwhy, param_value_is(js, "/api/intrname-proxy", "rev", "0"),
              "no /api/intrname-proxy?rev=0 record: the arm where the unknown is another value did not run");
+    const char *lwhy = NULL; int lt = 1;
+    fold_row(&lt, &lwhy, param_value_is(js, "/api/intrname-loc", "loc", "1"),
+             "no /api/intrname-loc?loc=1 record: the arm where the unknown is the Window's Location did not run");
+    fold_row(&lt, &lwhy, param_value_is(js, "/api/intrname-loc", "loc", "0"),
+             "no /api/intrname-loc?loc=0 record: the arm where the unknown is another value did not run");
     const Probe rows[] = {
         { "intrname-error", tt, "/api/intrname", SESS_EXPLORE, why },
         { "intrname-url", ut, "/api/intrname-url", SESS_EXPLORE, uwhy },
         { "intrname-proxy", pt, "/api/intrname-proxy", SESS_EXPLORE, pwhy },
+        { "intrname-loc", lt, "/api/intrname-loc", SESS_EXPLORE, lwhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

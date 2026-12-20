@@ -1932,6 +1932,8 @@ static void location_install_realm(JSContext *ctx)
     loc = JS_NewObjectProtoClass(ctx, proto, g_loc_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(loc), "the Window's associated Location could not be allocated");
+    /* One per Window, made at realm setup, so it is named by its definition as an intrinsic is. */
+    JS_SetDefName(ctx, loc, "%Window.location%");
 
     /* §3.4.10's placement, one member at a time: an OWN, NON-CONFIGURABLE accessor on the Location itself.
        §7.2.4 declares a SETTER for every member but `origin`, and the table is what says which — the loop has

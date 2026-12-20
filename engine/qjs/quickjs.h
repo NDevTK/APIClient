@@ -4999,11 +4999,12 @@ typedef union JSCFunctionType {
 JS_EXTERN JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
                                    const char *name,
                                    int length, JSCFunctionEnum cproto, int magic);
-/* Names C function `fn`, which host code made outside page code (it carries no creation ordinal and no
-   definition name, asserted), by its definition `spelling`, a `%…%` name one object per realm wears (Web IDL
-   §3.7.1 Interface object's `%URL%`), as a builtin a function list defines is named: JS_IntrinsicName answers it
-   in `fn`'s realm. A function made while page code stood is named by its creation and is left as it is. */
-JS_EXTERN void JS_SetFunctionDefName(JSContext *ctx, JSValueConst fn, const char *spelling);
+/* Names `v`, a C function of `ctx` or a platform object that host code made outside page code (no definition
+   name yet, asserted), by its definition `spelling`, a `%…%` name one object per realm wears (Web IDL §3.7.1
+   Interface object's `%URL%`, a Window's `%Window.location%`), as a builtin a function list defines is named:
+   JS_IntrinsicName answers it in that realm. One made while page code stood is named by its creation and is
+   left as it is. */
+JS_EXTERN void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling);
 JS_EXTERN JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
                                    const char *name,
                                    int length, JSCFunctionEnum cproto, int magic,

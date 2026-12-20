@@ -11173,7 +11173,7 @@ static JSValue idl_constructor_mint(JSContext *ctx, const char *name, int stepid
         int n = snprintf(spelled, sizeof spelled, "%%%s%%", name);
 
         CHECK(n > 0 && (size_t)n < sizeof spelled, "idl: an interface name is longer than an intrinsic name");
-        if (!JS_IsException(fn)) JS_SetFunctionDefName(ctx, fn, spelled);
+        if (!JS_IsException(fn)) JS_SetDefName(ctx, fn, spelled);
         return fn;
     }
 }

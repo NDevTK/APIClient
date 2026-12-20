@@ -2552,10 +2552,17 @@ struct JSObject {
         JSObjectCreation object;
         /* The creation name of a class whose own member is a pointer, an opaque or a JSValue, in the bytes past
            it: js_class_named_tail lists the classes, and the asserts after JSObject hold the widths. */
+        /* A platform object the host made at realm setup, one per realm, is named by its definition instead
+           (JS_SetDefName): `def_name` set, `creation_ord` 0, and the member holding the realm's serial, as
+           JSObjectCreation's does. */
         struct {
             uint8_t held[16];
-            uint64_t site;
+            union {
+                uint64_t site;
+                uint64_t def_realm;
+            };
             uint32_t creation_ord;
+            JSAtom def_name;
         } tail;
     } u;
     /* byte sizes: 40/48/72 */
@@ -9738,6 +9745,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     if (js_class_named_tail(class_id)) {
         p->u.tail.site = 0;
         p->u.tail.creation_ord = 0;
+        p->u.tail.def_name = JS_ATOM_NULL;
         if (js_creation_site(ctx, &p->u.tail.site))
             p->u.tail.creation_ord = js_mint_creation_ord(ctx, js_class_creation_tag(class_id), p->u.tail.site);
     }
@@ -10143,19 +10151,29 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     return js_new_cfunction(ctx, func, name, length, cproto, magic, proto_val, n_fields, JS_ATOM_NULL);
 }
 
-void JS_SetFunctionDefName(JSContext *ctx, JSValueConst fn, const char *spelling)
+void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling)
 {
-    JSObject *p = JS_VALUE_GET_OBJ(fn);
+    JSObject *p = JS_VALUE_GET_OBJ(v);
     size_t n = strlen(spelling);
+    JSAtom a;
 
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.realm == ctx,
-           "a definition name was given to something other than a C function of the naming realm");
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT &&
+           ((p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.realm == ctx) || p->class_id >= JS_CLASS_INIT_COUNT),
+           "a definition name was given to something other than a C function of the naming realm or a platform "
+           "object");
     DCHECK(n >= 2 && n < JS_INTRINSIC_NAME_MAX && spelling[0] == '%' && spelling[n - 1] == '%',
            "a definition name is not a `%…%` spelling JS_IntrinsicName composes within its bound");
-    if (p->u.cfunc.creation_ord != 0) return;
-    DCHECK(p->u.cfunc.named.def_name == JS_ATOM_NULL, "a C function was given a second definition name");
-    p->u.cfunc.named.def_name = JS_NewAtom(ctx, spelling);
-    CHECK(p->u.cfunc.named.def_name != JS_ATOM_NULL, "OOM naming a host-made function by its definition");
+    if (p->class_id == JS_CLASS_C_FUNCTION ? p->u.cfunc.creation_ord != 0 : p->u.tail.creation_ord != 0) return;
+    a = JS_NewAtom(ctx, spelling);
+    CHECK(a != JS_ATOM_NULL, "OOM naming a host-made object by its definition");
+    if (p->class_id == JS_CLASS_C_FUNCTION) {
+        DCHECK(p->u.cfunc.named.def_name == JS_ATOM_NULL, "a C function was given a second definition name");
+        p->u.cfunc.named.def_name = a;
+        return;
+    }
+    DCHECK(p->u.tail.def_name == JS_ATOM_NULL, "a platform object was given a second definition name");
+    p->u.tail.def_name = a;
+    p->u.tail.def_realm = ctx->serial;
 }
 
 /* Note: at least 'length' arguments will be readable in 'argv' */
@@ -10897,6 +10915,8 @@ static void free_object(JSRuntime *rt, JSObject *p)
     /* The ordinary class has no finalizer, so a namespace object's definition name is released here. */
     if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL)
         JS_FreeAtomRT(rt, p->u.object.def_name);
+    if (p->class_id >= JS_CLASS_INIT_COUNT && p->u.tail.def_name != JS_ATOM_NULL)
+        JS_FreeAtomRT(rt, p->u.tail.def_name);
     if (rt->class_array[p->class_id].record && p->u.opaque) {
         const JSRecordLayout *l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
         if (rt->class_array[p->class_id].record->index_owner)
@@ -13048,6 +13068,7 @@ int JS_SetGlobalClass(JSContext *ctx, JSClassID class_id)
         return -1;
     p->u.opaque = NULL;
     p->u.tail.creation_ord = 0;   /* made at host time; the bytes held the ordinary object's name */
+    p->u.tail.def_name = JS_ATOM_NULL;
     p->class_id = class_id;
     p->is_exotic = rt->class_array[class_id].exotic != NULL;
     return 0;
@@ -94076,6 +94097,15 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
        list defined (ECMAScript §6.1.7.4 Well-Known Intrinsic Objects' %Math%, %JSON%, %Reflect%, %Atomics%),
        instantiated once per (home, entry), or a function's lazily realized prototype, once per function
        (js_prototype_def_name). */
+    /* A platform object the host named by its definition (JS_SetDefName), in the realm that made it. */
+    if (p->class_id >= JS_CLASS_INIT_COUNT && p->u.tail.def_name != JS_ATOM_NULL) {
+        char db[JS_INTRINSIC_NAME_MAX];
+        DCHECK(p->u.tail.creation_ord == 0, "a platform object carries a creation ordinal beside its definition");
+        if (p->u.tail.def_realm != ctx->serial) return -1;
+        name = intrinsic_atom_str(rt, db, sizeof db, p->u.tail.def_name);
+        DCHECK(name != NULL, "a platform object's definition name is not one JS_SetDefName stored");
+        return snprintf(buf, buf_size, "%s", name);
+    }
     if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
         char db[JS_INTRINSIC_NAME_MAX];
         DCHECK(p->u.object.creation_ord == 0, "a namespace object carries a creation ordinal beside its definition");
@@ -94262,6 +94292,10 @@ static JSContext *js_intrinsic_realm(JSContext *ctx, JSValueConst v)
             return p->u.cfunc.realm;
         if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
             while ((r = JS_NextRealm(ctx->rt, r)) != NULL && r->serial != p->u.object.def_realm) { }
+            return r;
+        }
+        if (p->class_id >= JS_CLASS_INIT_COUNT && p->u.tail.def_name != JS_ATOM_NULL) {
+            while ((r = JS_NextRealm(ctx->rt, r)) != NULL && r->serial != p->u.tail.def_realm) { }
             return r;
         }
     }
