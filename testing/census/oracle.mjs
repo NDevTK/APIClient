@@ -1,14 +1,12 @@
 /* The differential oracle's comparison: what the followed Chrome observed loading each seed (chrome_observe.cjs)
  * against the engine's observed world on the same seed (census.mjs's <id>.engine.json).
  *   node testing/census/oracle.mjs <census-out-dir> <chrome-dir>
- * writes <census-out-dir>/oracle.{json,md}. A Chrome load counts when its navigation answered a status, its
- * renderer did not crash and it ended at the engine's seed document; a status the engine's seed reply does not
- * share is a divergence, since a site that challenges one client and serves the other tells them apart. Live
- * pages vary between loads, so each kind compares identities, never bytes: a request is its method and
- * identity.cjs's identity, a page error its message with digit runs folded, a mutation chrome_observe.cjs's
- * kind, and a fact is STABLE when every counted Chrome load observed it and VARYING when only some did. A
- * divergence is stated against the stable set; Chrome's own variance is stated beside it, so an engine
- * difference inside what Chrome varies on reads as such.
+ * writes <census-out-dir>/oracle.{json,md}. A Chrome load counts when its navigation answered a status, its renderer
+ * did not crash and it ended at the engine's seed document; a seed status the engine's reply does not share diverges,
+ * since a site that challenges one client and serves the other tells them apart. Live pages vary, so each kind
+ * compares identities, never bytes: a request is its method and identity.cjs's identity, a page error its message
+ * with digit runs folded, a mutation chrome_observe.cjs's kind. A fact is STABLE when every counted Chrome load saw
+ * it, VARYING when only some did; a divergence is stated against the stable set, Chrome's own variance beside it.
  *
  * The engine's observed world is the unforced run: its requests are the zone's `@SEND`s (under the egress default
  * only the page's own unforced acts are sent; a forced world's request is `@DECLINED`), and its page errors, DOM
