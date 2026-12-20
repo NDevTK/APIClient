@@ -10,6 +10,7 @@ pub mod http_request_headers;
 pub mod http_request_info;
 pub mod http_response_headers;
 pub mod http_response_info;
+pub mod http_server_properties;
 pub mod http_status_code;
 pub mod http_stream;
 pub mod http_stream_parser;
@@ -24,5 +25,7 @@ mod broken_alternative_services_unittest;
 mod http_basic_stream_unittest;
 #[cfg(test)]
 pub(crate) mod http_response_headers_test_util;
+#[cfg(test)]
+mod http_server_properties_unittest;
 #[cfg(test)]
 mod http_stream_parser_unittest;

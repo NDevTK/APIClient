@@ -73,6 +73,11 @@ impl<K: Ord + Clone, V> LruCache<K, V> {
         self.index.get(key).map(|(_, value)| value)
     }
 
+    /// Peek, for a value to be changed in place.
+    pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.index.get_mut(key).map(|(_, value)| value)
+    }
+
     /// Swap: exchanges the contents of the two caches, their maximum sizes included.
     pub fn swap(&mut self, other: &mut Self) {
         std::mem::swap(self, other);
@@ -96,7 +101,7 @@ impl<K: Ord + Clone, V> LruCache<K, V> {
     }
 
     /// ShrinkToSize: the least recent entries erased until at most `new_size` remain.
-    fn shrink_to_size(&mut self, new_size: usize) {
+    pub fn shrink_to_size(&mut self, new_size: usize) {
         while self.size() > new_size {
             let (_, oldest) = self
                 .ordering

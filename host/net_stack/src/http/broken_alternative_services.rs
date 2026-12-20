@@ -386,6 +386,35 @@ impl BrokenAlternativeServices {
     }
 }
 
+#[cfg(test)]
+impl BrokenAlternativeServices {
+    /// HttpServerPropertiesPeer::AddBrokenAlternativeServiceWithExpirationTime: lists the service as broken
+    /// until `when` and counts one more mark, scheduling nothing.
+    pub(crate) fn add_broken_alternative_service_with_expiration_time(
+        &self,
+        broken_alternative_service: &BrokenAlternativeService,
+        when: TimeTicks,
+    ) {
+        let mut state = self.state.borrow_mut();
+        let lists = &mut state.lists;
+        lists.add_to_broken_list_and_map(broken_alternative_service, when);
+        let recently = &mut lists.recently_broken_alternative_services;
+        match recently.get(broken_alternative_service) {
+            Some(count) => *count += 1,
+            None => {
+                recently.put(broken_alternative_service.clone(), 1);
+            }
+        }
+    }
+
+    /// HttpServerPropertiesPeer::ExpireBrokenAlternateProtocolMappings.
+    pub(crate) fn expire_broken_alternate_protocol_mappings(&self) {
+        self.state
+            .borrow_mut()
+            .expire_broken_alternate_protocol_mappings();
+    }
+}
+
 /// The empty host means the origin's host, which callers substitute before asking.
 fn debug_assert_has_host(broken_alternative_service: &BrokenAlternativeService) {
     debug_assert!(

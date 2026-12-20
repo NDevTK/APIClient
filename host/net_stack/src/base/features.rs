@@ -1,7 +1,7 @@
 //! Chromium net/base/features.cc at 155.0.8059.84: the features the stack reads, at their defaults. A feature a
 //! field trial turns on in shipping Chrome is a measured difference, recorded where it is read.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::time::TimeDelta;
 
@@ -87,5 +87,67 @@ impl ScopedBrokenAlternativeServiceFeatures {
 impl Drop for ScopedBrokenAlternativeServiceFeatures {
     fn drop(&mut self) {
         BROKEN_ALTERNATIVE_SERVICE_FEATURES.with(|f| f.set(self.previous));
+    }
+}
+
+/// kConfigureQuicHints, FEATURE_DISABLED_BY_DEFAULT, with its params kQuicHintHostPortPairs ("quic_hints") and
+/// kWildcardQuicHintHostPortPairs ("wildcard_quic_hints"), both empty by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuicHintsFeature {
+    pub enabled: bool,
+    pub quic_hints: String,
+    pub wildcard_quic_hints: String,
+}
+
+thread_local! {
+    static QUIC_HINTS_FEATURE: RefCell<QuicHintsFeature> = RefCell::new(QuicHintsFeature::default());
+}
+
+/// FeatureList::IsEnabled(kConfigureQuicHints).
+pub fn configure_quic_hints_enabled() -> bool {
+    QUIC_HINTS_FEATURE.with(|f| f.borrow().enabled)
+}
+
+/// kQuicHintHostPortPairs.Get(): the param while the feature is enabled, else its default.
+pub fn quic_hint_host_port_pairs() -> String {
+    QUIC_HINTS_FEATURE.with(|f| {
+        let f = f.borrow();
+        if f.enabled {
+            f.quic_hints.clone()
+        } else {
+            String::new()
+        }
+    })
+}
+
+/// kWildcardQuicHintHostPortPairs.Get().
+pub fn wildcard_quic_hint_host_port_pairs() -> String {
+    QUIC_HINTS_FEATURE.with(|f| {
+        let f = f.borrow();
+        if f.enabled {
+            f.wildcard_quic_hints.clone()
+        } else {
+            String::new()
+        }
+    })
+}
+
+/// kConfigureQuicHints and its params replaced on this thread until the guard drops (ScopedFeatureList).
+pub struct ScopedQuicHintsFeature {
+    previous: QuicHintsFeature,
+}
+
+impl ScopedQuicHintsFeature {
+    pub fn new(feature: QuicHintsFeature) -> Self {
+        Self {
+            previous: QUIC_HINTS_FEATURE.with(|f| f.replace(feature)),
+        }
+    }
+}
+
+impl Drop for ScopedQuicHintsFeature {
+    fn drop(&mut self) {
+        let previous = std::mem::take(&mut self.previous);
+        QUIC_HINTS_FEATURE.with(|f| f.replace(previous));
     }
 }

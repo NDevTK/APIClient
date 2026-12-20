@@ -158,6 +158,14 @@ impl Add<TimeDelta> for TimeTicks {
     }
 }
 
+/// TimeBase::operator-: Microseconds(us_) - delta, so it clamps.
+impl Sub<TimeDelta> for TimeTicks {
+    type Output = TimeTicks;
+    fn sub(self, rhs: TimeDelta) -> TimeTicks {
+        TimeTicks((TimeDelta(self.0) - rhs).0)
+    }
+}
+
 /// TimeBase::operator-: the difference of the readings, clamped.
 impl Sub for TimeTicks {
     type Output = TimeDelta;
