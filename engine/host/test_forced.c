@@ -1368,6 +1368,8 @@ static const TfServed TF_SERVED[] = {
       "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\",\"c\":\"/a\"}" },
     /* HTML_UNKOPEN's record: the member the document gates and then opens. */
     { "https://x.test/api/unkopenrec", "application/json", "{\"o\":\"/a\"}" },
+    /* HTML_FOLDSITE's record: a member the document compares with its own Array literal. */
+    { "https://x.test/api/foldsiterec", "application/json", "{\"k\":\"a\"}" },
     /* HTML_UNKNAV's record: the members the document gates and then navigates to, and the one it navigates to as
        observed. */
     { "https://x.test/api/unknavrec", "application/json",
@@ -2527,6 +2529,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/unkaddr.h"
 #include "fixture/unkopen.h"
 #include "fixture/unknav.h"
+#include "fixture/foldsite.h"
 #include "fixture/formsink.h"
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
@@ -3220,6 +3223,7 @@ TF_DOCS[] = {
     { "unkaddr", HTML_UNKADDR },
     { "unkopen", HTML_UNKOPEN },
     { "unknav", HTML_UNKNAV },
+    { "foldsite", HTML_FOLDSITE },
     { "formsink", HTML_FORMSINK },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
