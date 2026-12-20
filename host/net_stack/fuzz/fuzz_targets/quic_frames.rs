@@ -33,7 +33,9 @@ use apiclient_net_stack::quiche::quic::core::frames::quic_streams_blocked_frame:
 use apiclient_net_stack::quiche::quic::core::frames::quic_window_update_frame::QuicWindowUpdateFrame;
 use apiclient_net_stack::quiche::quic::core::quic_data_reader::QuicDataReader;
 use apiclient_net_stack::quiche::quic::core::quic_error_codes::QuicErrorCode;
-use apiclient_net_stack::quiche::quic::core::quic_framer::{QuicFramer, QuicFramerVisitorInterface};
+use apiclient_net_stack::quiche::quic::core::quic_framer::{
+    QuicFramer, QuicFramerVisitorInterface,
+};
 use apiclient_net_stack::quiche::quic::core::quic_packet_number::QuicPacketNumber;
 use apiclient_net_stack::quiche::quic::core::quic_time::QuicTimeDelta;
 use apiclient_net_stack::quiche::quic::core::quic_types::{EncryptionLevel, QuicEcnCounts};
@@ -69,7 +71,10 @@ impl Checker<'_> {
 impl QuicFramerVisitorInterface for Checker<'_> {
     fn on_error(&mut self, framer: &QuicFramer) {
         assert_ne!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
-        assert!(!framer.detailed_error().is_empty(), "an error without detail");
+        assert!(
+            !framer.detailed_error().is_empty(),
+            "an error without detail"
+        );
         self.errors += 1;
     }
     fn on_stream_frame(&mut self, frame: &QuicStreamFrame<'_>) -> bool {
@@ -85,7 +90,10 @@ impl QuicFramerVisitorInterface for Checker<'_> {
         true
     }
     fn on_ack_frame_start(&mut self, largest_acked: QuicPacketNumber, _: QuicTimeDelta) -> bool {
-        assert!(self.ack_low.is_none(), "an ACK frame started within another");
+        assert!(
+            self.ack_low.is_none(),
+            "an ACK frame started within another"
+        );
         assert!(largest_acked.to_uint64() >= 1);
         self.ack_low = Some(largest_acked.to_uint64() + 2);
         true
@@ -94,12 +102,19 @@ impl QuicFramerVisitorInterface for Checker<'_> {
         let low = self.ack_low.expect("an ACK range outside an ACK frame");
         let (start, end) = (start.to_uint64(), end.to_uint64());
         assert!(1 <= start && start < end, "ACK range [{start}, {end})");
-        assert!(end < low, "ACK range [{start}, {end}) not below the one before, from {low}");
+        assert!(
+            end < low,
+            "ACK range [{start}, {end}) not below the one before, from {low}"
+        );
         self.ack_low = Some(start);
         true
     }
     fn on_ack_frame_end(&mut self, start: QuicPacketNumber, _: &Option<QuicEcnCounts>) -> bool {
-        assert_eq!(self.ack_low.take(), Some(start.to_uint64()), "an ACK frame ended off its last range");
+        assert_eq!(
+            self.ack_low.take(),
+            Some(start.to_uint64()),
+            "an ACK frame ended off its last range"
+        );
         true
     }
     fn on_padding_frame(&mut self, frame: &QuicPaddingFrame) -> bool {
