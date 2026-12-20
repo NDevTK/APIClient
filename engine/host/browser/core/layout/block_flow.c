@@ -2961,6 +2961,7 @@ static bool bf_height_needs_content(lxb_dom_element_t *el)
    words — and only the SIZE is still taken from used_value.h. */
 /* It answers false ("not yet") when a walk it ran answered false; `*result` is then unwritten. */
 static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out);
+static bool bf_stack_ask(lxb_dom_element_t *el, BfBaseline pass, BfBox *out);
 
 static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
 {
@@ -2991,7 +2992,7 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
     if (wrapper) {
         BfBox w;
 
-        if (!bf_walk(el, BF_BASELINE_NONE, &w)) return false;
+        if (!bf_stack_ask(el, BF_BASELINE_NONE, &w)) return false;
         b.content_h = w.content_h;
         b.border_h = w.content_h;
         *result = b;
@@ -3201,7 +3202,7 @@ static bool bf_require_entry(lxb_dom_element_t *el)
             DCHECKF(x != NULL, "%s is in no context root's subtree", box_subject(top, nbuf, sizeof nbuf));
         }
         if (top == NULL) return true;
-        if (!bf_walk(x, BF_BASELINE_NONE, &unused)) return false;
+        if (!bf_stack_ask(x, BF_BASELINE_NONE, &unused)) return false;
         if (!flow_placement_bfc_entry_peek(top, &e))
             DFAILF("%s: the walk of %s, its containing block, ended without writing where its formatting context "
                    "puts it, so it is on no stack of that box's", box_subject(top, nbuf, sizeof nbuf),
@@ -3209,7 +3210,9 @@ static bool bf_require_entry(lxb_dom_element_t *el)
     }
 }
 
-static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
+/* The LAYOUT_Q_BF_WALK question alone: the stack as its body answers it, with no baseline read after it. The
+   readers that take no baseline ask this, so nothing a baseline pass reads is reached from them. */
+static bool bf_stack_ask(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
 {
     LayoutQuestion q;
 
@@ -3220,7 +3223,12 @@ static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
         "position, its own content height or baseline, a run's start or its anonymous boxes. The asking rule "
         "reads its own output; fix it at the rule that re-enters, never by a limit.");
     if (!bf_require_entry(el)) return false;
-    if (!bf_question_ask(q, out)) return false;
+    return bf_question_ask(q, out);
+}
+
+static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
+{
+    if (!bf_stack_ask(el, pass, out)) return false;
     if (pass != BF_BASELINE_NONE && containment_layout(el)) out->has_line_box = false;
     /* A button's line boxes sit its content offset below the top content edge the baseline is measured from. */
     if (pass != BF_BASELINE_NONE && out->has_line_box) {
@@ -3444,7 +3452,7 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
                "its own module states as an arm of this entry",
                box_subject(el, nbuf, sizeof nbuf));
     }
-    if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
+    if (!bf_stack_ask(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     return true;
 }
@@ -3457,7 +3465,7 @@ bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)
     DCHECKF(block_flow_display_is_block_container(css_computed_display(el)),
             "%s: §9.4.1's stack height was asked of a box that is not a block container",
             box_subject(el, nbuf, sizeof nbuf));
-    if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
+    if (!bf_stack_ask(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     /* The walk adds §10.6.7's float bottoms only where the height behaves as auto, so a context root of any
        height asks them here; the maximum is idempotent where the walk already took them. */
@@ -3661,7 +3669,7 @@ bool block_flow_child_top_ask(lxb_dom_element_t *el, CssPx *out)
     flow_placement_walked();
     /* A wrapper's members are the table box and its captions, which no inline box holds. */
     if (!table_wrapper_generates(css_computed_display(cb))) bf_require_want_on_the_stack(cb, el);
-    if (!bf_walk(cb, BF_BASELINE_NONE, &unused)) return false;
+    if (!bf_stack_ask(cb, BF_BASELINE_NONE, &unused)) return false;
     if (!flow_placement_peek(el, &top))
         DFAIL("CSS 2 §9.4.1's walk over this box's containing block placed every in-flow block-level child it "
               "found and NEVER REACHED THIS BOX, so there is no position to report. The walk skips exactly what "
@@ -3911,7 +3919,7 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
         /* A run start recorded before the stack stopped is final, as a position is. */
         held = flow_placement_run_peek(cb, ae, &start);
         if (!held) {
-            if (!bf_walk(cb, BF_BASELINE_NONE, &w)) return false;
+            if (!bf_stack_ask(cb, BF_BASELINE_NONE, &w)) return false;
             held = flow_placement_run_peek(cb, ae, &start);
         }
     }
@@ -4031,7 +4039,7 @@ bool block_flow_walk_ask(lxb_dom_element_t *el)
     DCHECKF(el != NULL && block_flow_display_is_block_container(css_computed_display(el)),
             "%s: a walk was asked of a box that is not a block container",
             el != NULL ? box_subject(el, nbuf, sizeof nbuf) : "(no element)");
-    return bf_walk(el, BF_BASELINE_NONE, &b);
+    return bf_stack_ask(el, BF_BASELINE_NONE, &b);
 }
 
 bool block_flow_anonymous_boxes_ask(lxb_dom_element_t *el, BlockFlowAnonBox **out, size_t *count)
@@ -4062,7 +4070,7 @@ bool block_flow_anonymous_boxes_ask(lxb_dom_element_t *el, BlockFlowAnonBox **ou
         bool closed;
 
         flow_placement_anon_derived();
-        if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
+        if (!bf_stack_ask(el, BF_BASELINE_NONE, &b)) return false;
         /* The read is the answer, so it is made outside the assert, which a release build does not evaluate. */
         closed = flow_placement_anon_peek(el, &held, &hn);
         DCHECK(closed,
@@ -4085,7 +4093,7 @@ bool block_flow_table_box_top_ask(lxb_dom_element_t *table, CssPx *out)
     DCHECKF(wrapper, "%s: a table box's offset was asked of an element that generates no table wrapper box",
             box_subject(table, nbuf, sizeof nbuf));
     if (!flow_placement_table_box_peek(table, &top)) {
-        if (!bf_walk(table, BF_BASELINE_NONE, &w)) return false;
+        if (!bf_stack_ask(table, BF_BASELINE_NONE, &w)) return false;
         if (!flow_placement_table_box_peek(table, &top))
             DFAILF("%s: the table wrapper's stack never placed its table box", box_subject(table, nbuf, sizeof nbuf));
     }
@@ -4102,7 +4110,7 @@ bool block_flow_anon_table_top_ask(TableRef table, CssPx *out)
     DCHECK(table.element == NULL && out != NULL,
            "an anonymous table's place was asked of a table an element generates, or with nowhere to put it");
     if (!flow_placement_anon_table_peek(table, &top)) {
-        if (!bf_walk(table.container, BF_BASELINE_NONE, &w)) return false;
+        if (!bf_stack_ask(table.container, BF_BASELINE_NONE, &w)) return false;
         if (!flow_placement_anon_table_peek(table, &top))
             DFAILF("%s: its container's stack never placed it", table_ref_subject(table, nbuf, sizeof nbuf));
     }
@@ -4129,7 +4137,7 @@ bool block_flow_table_wrapper_height_ask(lxb_dom_element_t *table, CssPx *out)
 
     DCHECKF(wrapper, "%s: a table wrapper box's height was asked of an element that generates none",
             box_subject(table, nbuf, sizeof nbuf));
-    if (!bf_walk(table, BF_BASELINE_NONE, &w)) return false;
+    if (!bf_stack_ask(table, BF_BASELINE_NONE, &w)) return false;
     *out = w.content_h;
     return true;
 }
