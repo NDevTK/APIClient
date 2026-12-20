@@ -1114,9 +1114,6 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
     DCHECK(!world_doc_hosted(doc),
            "a navigable was navigated to a PEER's document that this agent holds — the incoming Document's "
            "origin is not this agent's, so its name must be one this instance minted and never adopted");
-    DCHECK(!proxy_has_parent(p),
-           "a nested navigable's active document was moved to a peer — the record a peer needs to attach a "
-           "Document to a navigable whose parent and container are here is not built");
     DCHECK(!p->destroyed && !p->bc_discarded,
            "a navigable §7.5.10 destroyed or §7.1.3.2 swapped past was navigated to a peer's document");
     DCHECK(quantum_slice_open(),
@@ -1137,9 +1134,12 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
     p->url = proxy_intern(url);       /* the old strings stay: a parked flow's saved bytes still name them */
     DCHECK(origin != NULL, "a navigable was navigated to a peer's document with no origin — the load computed one");
     p->origin = origin;               /* borrowed, and replaced rather than mutated; see the field */
-    /* A top-level traversable's environment moves with its document (HTML §8.1.3.1): its address and origin. */
-    p->top_level_url = proxy_intern(url);
-    p->top_level_origin = origin;
+    /* A top-level traversable's environment moves with its document (HTML §8.1.3.1): its address and origin. A
+       nested navigable's stays where its creation put it. */
+    if (!proxy_has_parent(p)) {
+        p->top_level_url = proxy_intern(url);
+        p->top_level_origin = origin;
+    }
     p->ever_navigated = 1;
     p->active_document++;
     DCHECK(window_proxy_is_remote(proxy),

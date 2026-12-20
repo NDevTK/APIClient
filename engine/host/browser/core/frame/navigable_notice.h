@@ -47,10 +47,12 @@
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 
 /* `navigable.swap` (HTML §7.1.3.2's browsing context group swap, core/frame/browsing_context_group.c) and
-   `navigable.navigate` (a top-level traversable navigated into a peer, core/frame/navigable.c): one record,
-   since both provision a top-level document with no creator-side container. It is asked as a rendezvous, not
-   told (core/frame/navigable_provision.h), and every arm forked while it is out asks again under the same
-   document name, which the zone answers from its one provisioning. */
+   `navigable.navigate` (a navigable navigated into a peer, core/frame/navigable.c): one record. A nested
+   navigable's carries the facts its container holds, computed where the container is, in the create notice's
+   grammars; a top-level traversable's states each grammar's word for none (`-`, `u`, Permissions Policy's no
+   container, `none`, `-,-`). It is asked as a rendezvous, not told (core/frame/navigable_provision.h), and every
+   arm forked while it is out asks again under the same document name, which the zone answers from its one
+   provisioning. */
 #define NAVIGABLE_PROVISION_FIELDS(X)                                                                      \
     X(DOCUMENT, document, TOKEN)               /* the new document's world name */                               \
     X(ADDRESS, address, TOKEN)                 /* the address loaded */                                          \
@@ -65,7 +67,12 @@
     X(METHOD, method, TOKEN)                   /* for HELD `-`: §7.4.5 step 6's `GET` or `POST`; else `-` */      \
     X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
     X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */ \
-    X(SANDBOX_FLAGS, sandboxFlags, TOKEN)      /* HTML §7.1.5's set the engine states for the new document */
+    X(SANDBOX_FLAGS, sandboxFlags, TOKEN)      /* HTML §7.1.5's set the engine states for the new document */    \
+    X(TOP_LEVEL_URL, topLevelUrl, TOKEN)       /* HTML §8.1.3.1's top-level creation URL a nested one keeps */   \
+    X(PARENT, parent, TOKEN)                   /* HTML §7.3.1.3's parent navigable (remote_object.h), or `u` */  \
+    X(CONTAINER_POLICY, containerPolicy, TOKEN) /* Permissions Policy §9.5's result for the container */         \
+    X(ANCESTOR_ORIGINS, ancestorOrigins, TOKEN) /* HTML §3.1.3's internal ancestor origin objects list */        \
+    X(FRAME_OWNER, frameOwner, TOKEN)          /* HTML §15.3.2's container frame element margins */
 
 /* `navigable.open`: an auxiliary navigable this agent created and holds (HTML §7.3.1.7 step 8), so the zone has
    its own record of it before any navigation of it reaches a peer: who created it, under which record (the

@@ -586,7 +586,8 @@ static void navigable_announce_child(JSContext *ctx, uint32_t child, JSValueCons
    load (SECURITY.md). A top-level traversable has no parent, container or ancestor list, and its environments'
    top-level creation URL is its own address, so the zone derives those rather than being sent them. */
 static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, uint32_t incoming,
-                                 const char *url, const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const char *url, const Origin *origin, SandboxFlags final_sandbox_flags,
+                                 const NavigableNesting *nest, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
                                  const char *method, const char *content_type, const char *body)
 {
@@ -638,6 +639,11 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
             /* §7.4.2.1's target snapshot params' set (with the response's CSP-derived flags when the engine
                read the response), which the zone unions with its own record of the navigable's set. */
             [NAVIGABLE_PROVISION_SANDBOX_FLAGS] = sandbox,
+            [NAVIGABLE_PROVISION_TOP_LEVEL_URL] = nest->top_level_url,
+            [NAVIGABLE_PROVISION_PARENT] = nest->parent,
+            [NAVIGABLE_PROVISION_CONTAINER_POLICY] = nest->container_policy,
+            [NAVIGABLE_PROVISION_ANCESTOR_ORIGINS] = nest->ancestor_origins,
+            [NAVIGABLE_PROVISION_FRAME_OWNER] = nest->frame_owner,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
@@ -1272,10 +1278,11 @@ static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char 
     JS_FreeValue(ctx, pb);
 }
 
-/* Hands a top-level traversable's load whose response is another origin's (`origin`) to that origin's
-   instance, with the running path's marks (nav_path_marks), the job's sourceDocument and the sandboxing `flags`
-   known here. `held` is the zone's token for the response it already fetched for this load, or `-` when the
-   zone is to load `addr` for the destination's instance; either way under the zone's own record. */
+/* Hands a navigable's load whose response is another origin's (`origin`) to that origin's instance, with the
+   running path's marks (nav_path_marks), the job's sourceDocument, the sandboxing `flags` known here and, for a
+   nested navigable, the facts its container holds (navigable_nesting_of). `held` is the zone's token for the
+   response it already fetched for this load, or `-` when the zone is to load `addr` for the destination's
+   instance; either way under the zone's own record. */
 static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr,
                              const Origin *origin, SandboxFlags flags, const char *held)
 {
@@ -1283,11 +1290,6 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
     CHECK(iss != NULL, "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
-    DCHECK(window_proxy_is_top_level(proxy),
-           "a NESTED navigable's navigation went to another origin, and a nested navigable's Document moving to a "
-           "peer is not built: the record naming the address with §7.1.7's container, §8.1.3.1's pair, §7.3.1.3's "
-           "parent and §9.5's container answer, the nested form of window_proxy_navigate_to_peer, and its host "
-           "route");
     /* The request the zone makes for `-`, §7.4.5 step 6's POST resource included; a held response's load is the
        zone's own record, so its record restates no request. */
     const char *ctype = NULL;
@@ -1299,10 +1301,15 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
                                   ? world_mint_doc(window_proxy_doc(proxy))
                                   : nav_load_incoming(ctx, s);
 
+    NavigableNesting nest;
+
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
-    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, m.provenance,
-                         m.driven, m.pinned, iss, held, strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
+    navigable_nesting_of(ctx, proxy, origin, &nest);
+    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest,
+                         m.provenance, m.driven, m.pinned, iss, held,
+                         strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
                          strcmp(held, "-") || !b64 ? "-" : b64);
+    navigable_nesting_free(&nest);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
     JS_FreeCString(ctx, iss);

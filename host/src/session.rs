@@ -4354,6 +4354,19 @@ impl Session {
             }
             return Ok(());
         }
+        // The zone's own record of the outgoing document says whether its navigable is nested, and the engine's
+        // nesting fields must agree with it.
+        match (&nav.navigable, p.nesting.is_some()) {
+            (Navigable::Child(_), true) => {
+                return self.provision_nested(at, req, p, issuer, nav, what);
+            }
+            (Navigable::TopLevel(_), false) => {}
+            _ => {
+                let r = refused("blocked-asker:nesting-misstated");
+                self.answer_provision(at, req, doc, r);
+                return Ok(());
+            }
+        }
         let opener = if p.swap {
             // §7.3.2.3 creates the new browsing context with a null opener: a swap severs it.
             refuse_unless(
@@ -4450,6 +4463,136 @@ impl Session {
         };
         self.top_level_loaded(t, load)
     }
+    /// A `navigable.navigate` rendezvous `req` of instance `at` for a nested navigable (`nav` the zone's record
+    /// of its outgoing document, a child navigable's): its document is seated as HTML §7.3.1.3's create seats a
+    /// cross-origin child's (`provisioned`), under the record of its parent's document, the container's, with
+    /// the facts the navigating instance computed where the container is. A child navigable has no opener
+    /// (HTML §7.2.2.4). The load is HTML §7.4.2.2's request for a child navigable, made from the issuing
+    /// document, partitioned by the parent's top-level site.
+    /// Named residual. Not covered: HTML §7.1.7's initiator policy container, which the provision record does
+    /// not carry, so a local-scheme destination (`data:`, `about:`, `blob:`) is refused. Next diff: the load
+    /// job's clone on navigable_notice.h's provision record. Its absence shows as a nested navigable navigated
+    /// to a `data:` URL keeping its previous document.
+    fn provision_nested(
+        &mut self,
+        at: InstanceId,
+        req: u32,
+        p: Provision,
+        issuer: Seated,
+        nav: Seated,
+        what: String,
+    ) -> Result<(), EngineFailure> {
+        let nesting = p
+            .nesting
+            .expect("provision_top_level routes only a nested record here");
+        let doc = p.document.clone();
+        let refuse = |s: &mut Self, why: &str| -> Result<(), EngineFailure> {
+            declined(&what, why);
+            s.answer_provision(at, req, &doc, Err(why.to_owned()));
+            Ok(())
+        };
+        if Url::parse(&p.address).is_ok_and(|u| matches!(u.scheme(), "about" | "blob" | "data")) {
+            return refuse(self, "blocked-asker:nested-local-scheme");
+        }
+        // HTML §7.3.1.3: the parent navigable's active document is the container's node document, a document of
+        // the navigating instance.
+        let parent = match navigable_identity(&nesting.parent) {
+            Ok(Some((d, _))) => self.reg.asker(at, &d).cloned(),
+            _ => None,
+        };
+        let Some(container) = parent else {
+            return refuse(self, "blocked-asker:parent-unprovisioned");
+        };
+        if p.opener != "N" {
+            return refuse(self, "blocked-asker:child-opener");
+        }
+        let record = join(
+            join(issuer.record.record, nav.record.record),
+            DocRecord {
+                reach: p.provenance,
+                driven: p.driven == Driven::Driven,
+                pinned: p.pinned == Pinned::Pinned,
+            },
+        );
+        let c = Create {
+            child: doc.clone(),
+            creator: container.record.name.clone(),
+            address: p.address.clone(),
+            top_level_url: nesting.top_level_url,
+            csp: Vec::new(),
+            csp_report_only: Vec::new(),
+            csp_self_origin: String::new(),
+            coep: [
+                "unsafe-none".to_owned(),
+                String::new(),
+                "unsafe-none".to_owned(),
+                String::new(),
+            ],
+            referrer_policy: "strict-origin-when-cross-origin".to_owned(),
+            parent: nesting.parent,
+            opener: p.opener,
+            container_policy: Some(nesting.container_policy),
+            ancestor_origins: nesting.ancestor_origins,
+            frame_owner: nesting.frame_owner,
+            group: "creator".to_owned(),
+            sandbox: p.sandbox,
+            provenance: p.provenance,
+            driven: p.driven,
+            pinned: p.pinned,
+            clock: p.clock,
+            post: p.post,
+        };
+        // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
+        let sandbox = nav.sandbox | p.sandbox;
+        let prov = Provisioning {
+            at,
+            c,
+            creator: container,
+            sandbox,
+            policy: nesting.container_policy,
+            record,
+            what: what.clone(),
+        };
+        self.loading.insert(doc.clone(), Vec::new());
+        self.provision_askers
+            .entry(doc.clone())
+            .or_default()
+            .push((at, req));
+        let Some(token) = p.held else {
+            let request = navigation_request(
+                &p.address,
+                "iframe",
+                &issuer,
+                ReferrerPolicy::StrictOriginWhenCrossOrigin,
+                &prov.c.post,
+                (p.provenance, p.driven, p.pinned),
+                self.reg.role(at),
+            );
+            let id = self.zone.begin(
+                &mut self.net,
+                request,
+                Some(prov.creator.top_level_site.clone()),
+            );
+            self.waiting.insert(id, Then::Provision(Box::new(prov)));
+            return Ok(());
+        };
+        // A held response is the zone's own load for this navigation, judged when it was fetched.
+        let Some(r) = self.held.get(at, &token, &p.address) else {
+            self.refuse_create(
+                &doc,
+                &what,
+                "blocked-asker:held-response-unknown".to_owned(),
+            );
+            return self.seated_or_refused(&doc);
+        };
+        let load = Load::Loaded {
+            url: r.url.clone(),
+            headers: r.headers.clone(),
+            body: r.body.clone(),
+        };
+        self.provisioned(prov, load)
+    }
+
     /// The child's load ended with `load`: its document seated in a new instance of its agent cluster,
     /// referenced (a peer holds a WindowProxy for it), its record the creator's joined with the notice's, or
     /// joined to the instance already running that cluster; then the posts held for it routed.

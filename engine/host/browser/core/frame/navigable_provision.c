@@ -1,10 +1,17 @@
 /* The provision rendezvous and its delivery. See navigable_provision.h. */
 #include <string.h>
 
+#include <stdlib.h>
+
 #include "check.h"
 #include "quickjs-step.h"
+#include "core/css/css_presentational_hints.h"
+#include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/frame/navigable_provision.h"
+#include "core/frame/remote_object.h"
 #include "core/frame/window_proxy.h"
+#include "core/permissions_policy/permissions_policy.h"
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/world.h"
@@ -59,8 +66,8 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
 
     STEP_ARM(COMMIT_ANSWERED);
     DCHECK(s->hdr.argc == 1, "the provision delivery was called with something other than the zone's answer");
-    DCHECK(window_proxy_is(proxy) && window_proxy_is_top_level(proxy),
-           "the provision delivery captured something other than a top-level traversable's WindowProxy");
+    DCHECK(window_proxy_is(proxy) && (kind == NAVIGABLE_COMMIT_TO_PEER || window_proxy_is_top_level(proxy)),
+           "the provision delivery captured something other than a WindowProxy, or a swap of a nested navigable's");
     /* The zone refused the document: the failure arm of flow_decline_fork carries Fetch's network error.
        Named residual. Not covered: HTML §7.4.5 "Populating a session history entry"'s arm for a null navigation
        params, which sets the entry's document to "a document for inline content that doesn't have a DOM" (an
@@ -150,4 +157,51 @@ void navigable_provision_ask(JSContext *ctx, JSValueConst proxy, NavigableCommit
     /* The navigation's commit waits on the zone as §7.4.5's fetch does, so the agent runs on meanwhile. */
     engine_host_request_async(ctx, op, deliver);
     JS_FreeValue(ctx, deliver);
+}
+
+void navigable_nesting_of(JSContext *ctx, JSValueConst proxy, const Origin *origin, NavigableNesting *out)
+{
+    JSValue container, parent;
+    JSContext *pctx;
+    PermissionsPolicy *policy;
+
+    if (window_proxy_is_top_level(proxy)) {
+        out->top_level_url = strdup("-");
+        out->parent = remote_object_encode(ctx, JS_UNDEFINED);
+        out->container_policy = strdup(PERMISSIONS_POLICY_SERIALIZED_NO_CONTAINER);
+        out->ancestor_origins = strdup(DOCUMENT_ANCESTOR_ORIGINS_SERIALIZED_NONE);
+        out->frame_owner = css_frame_owner_margins_serialize(NULL);
+    } else {
+        DCHECK(!window_proxy_parent_is_peer(proxy),
+               "a navigable whose container another instance holds was navigated into a peer: its nesting facts "
+               "(Permissions Policy §9.5 for the new origin, HTML §3.1.3's list) are the container's instance's to "
+               "compute; build the ask to that instance through the zone");
+        container = window_proxy_container(ctx, proxy);
+        DCHECK(JS_IsObject(container) && node_of(container) != NULL,
+               "a nested navigable navigated into a peer has no container element — §7.3.1.6's destroy clears "
+               "the link and ends its navigations, so a live one has its container");
+        pctx = document_realm_of(node_of(container));
+        DCHECK(pctx != NULL, "a nested navigable's container is in a document with no realm");
+        parent = window_proxy_parent_navigable(ctx, proxy);
+        policy = document_permissions_policy_for_container(container, origin);
+        out->top_level_url = strdup(window_proxy_top_level_url(proxy));
+        out->parent = remote_object_encode(pctx, parent);
+        out->container_policy = permissions_policy_serialize(policy);
+        out->ancestor_origins = document_ancestor_origins_for_child(pctx, container, origin);
+        out->frame_owner = css_frame_owner_margins_serialize(lxb_dom_interface_element(node_of(container)));
+        permissions_policy_free(policy);
+        JS_FreeValue(ctx, parent);
+        JS_FreeValue(ctx, container);
+    }
+    CHECK(out->top_level_url && out->parent && out->container_policy && out->ancestor_origins && out->frame_owner,
+          "navigable_provision: OOM stating a navigable's nesting facts for the zone");
+}
+
+void navigable_nesting_free(NavigableNesting *n)
+{
+    free(n->top_level_url);
+    free(n->parent);
+    free(n->container_policy);
+    free(n->ancestor_origins);
+    free(n->frame_owner);
 }

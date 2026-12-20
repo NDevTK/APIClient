@@ -100,12 +100,14 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
        induction every other document name here rests on. */
     swapped = world_mint_doc(window_proxy_doc(proxy));
     char clock[ENGINE_CLOCK_TOKEN_CAP];
+    NavigableNesting nest;
 
     engine_notice_clock(clock);
+    navigable_nesting_of(ctx, proxy, origin, &nest);
     /* The provision record (navigable_notice.h). It has no creator and no policy field, because §7.3.2.3 creates
        this browsing context "with null, null, and group": there is no creator to clone a policy container from
-       and none to inherit an opener policy from. It has no top-level creation URL either, since the swapped-to
-       navigable is a top-level traversable and HTML §8.1.3.1's URL is its own address, which the zone derives.
+       and none to inherit an opener policy from. Its nesting fields are a top-level traversable's words for none:
+       HTML §8.1.3.1's top-level creation URL is its own address, which the zone derives.
        The provenance and the two marks are statements about the path the engine ran, which nothing outside the
        engine can see; each is ASCII lowercase (solver/engine.h), so none holds a TAB. */
     const char *const fields[NAVIGABLE_PROVISION_N] = {
@@ -126,12 +128,18 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
         [NAVIGABLE_PROVISION_CONTENT_TYPE] = "",
         [NAVIGABLE_PROVISION_BODY] = "-",
         [NAVIGABLE_PROVISION_SANDBOX_FLAGS] = sandbox,
+        [NAVIGABLE_PROVISION_TOP_LEVEL_URL] = nest.top_level_url,
+        [NAVIGABLE_PROVISION_PARENT] = nest.parent,
+        [NAVIGABLE_PROVISION_CONTAINER_POLICY] = nest.container_policy,
+        [NAVIGABLE_PROVISION_ANCESTOR_ORIGINS] = nest.ancestor_origins,
+        [NAVIGABLE_PROVISION_FRAME_OWNER] = nest.frame_owner,
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "
                                       "§7.4.2.2's initiator document on every path, and the zone judges the "
                                       "navigation by that document's record");
     op = engine_notice_build("navigable.swap", fields, NAVIGABLE_PROVISION_N);
+    navigable_nesting_free(&nest);
     /* The old browsing context is discarded once the zone seats the swapped-to Document: step 10's note,
        "browsingContext will not be used by the new Document that we are about to create", which §7.2.2.1's
        `closed` getter reads as "this's browsing context is null". Per flow, through the WindowProxy record's

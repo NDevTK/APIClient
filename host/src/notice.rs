@@ -9,7 +9,7 @@
 //! the left instance's `unload.done` that the unload of the document the navigation replaced ended.
 //!
 //! The provision record (core/frame/navigable_notice.h's, `navigable.navigate` or `navigable.swap`: a
-//! top-level document of another agent cluster) shares their grammar and is asked by rendezvous instead
+//! navigable's document of another agent cluster) shares their grammar and is asked by rendezvous instead
 //! (core/frame/navigable_provision.h), so it is read here (`provision_record`) and answered by the session.
 
 use apiclient_zone::egress_policy::{
@@ -31,7 +31,7 @@ use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
-const PROVISION_PARTS: usize = 15;
+const PROVISION_PARTS: usize = 20;
 mod p {
     pub const DOCUMENT: usize = 1;
     pub const ADDRESS: usize = 2;
@@ -46,6 +46,11 @@ mod p {
     pub const CONTENT_TYPE: usize = 12;
     pub const BODY: usize = 13;
     pub const SANDBOX_FLAGS: usize = 14;
+    pub const TOP_LEVEL_URL: usize = 15;
+    pub const PARENT: usize = 16;
+    pub const CONTAINER_POLICY: usize = 17;
+    pub const ANCESTOR_ORIGINS: usize = 18;
+    pub const FRAME_OWNER: usize = 19;
 }
 
 /// navigable_notice.h's child record: the split length, and each field's position in it.
@@ -208,9 +213,9 @@ pub struct Open {
     pub pinned: Pinned,
 }
 
-/// A `navigable.navigate` or `navigable.swap` rendezvous: a top-level traversable's load whose document another
-/// agent cluster hosts (`swap` false), or which HTML §7.1.3.2 Browsing context group switches due to opener
-/// policy builds in a new browsing context group (`swap` true).
+/// A `navigable.navigate` or `navigable.swap` rendezvous: a navigable's load whose document another agent
+/// cluster hosts (`swap` false), or which HTML §7.1.3.2 Browsing context group switches due to opener policy
+/// builds in a new browsing context group (`swap` true, a top-level traversable's).
 pub struct Provision {
     pub swap: bool,
     pub document: String,
@@ -231,6 +236,22 @@ pub struct Provision {
     pub post: Option<(String, Vec<u8>)>,
     /// HTML §7.1.5's flag set the engine states for the new document, which the zone floors with its own record.
     pub sandbox: u16,
+    /// What a nested navigable's container holds, as the navigating instance computed it; None for a top-level
+    /// traversable.
+    pub nesting: Option<Nesting>,
+}
+
+/// navigable_notice.h's nesting fields of a nested navigable's provision record, each in the create record's
+/// grammar.
+pub struct Nesting {
+    /// HTML §8.1.3.1's top-level creation URL the navigable's creation gave it.
+    pub top_level_url: String,
+    /// HTML §7.3.1.3's parent navigable, a navigable identity.
+    pub parent: String,
+    /// Permissions Policy §9.5's answer for the container and the new document's origin.
+    pub container_policy: InheritedPolicy,
+    pub ancestor_origins: String,
+    pub frame_owner: String,
 }
 
 /// solver/route_seed.h's `document.seed` record: the address HTML §7.4.4's URL and history update steps moved
@@ -528,6 +549,41 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
             (Some(token.to_owned()), None)
         }
     };
+    let container_policy = InheritedPolicy::parse(f[p::CONTAINER_POLICY])
+        .map_err(|why| bad(&format!("a container permissions policy with {why}")))?;
+    // HTML §7.3.1.3: a nested navigable has a parent and a container; a top-level traversable states each
+    // nesting field's word for none, and §7.1.3.2 swaps only a top-level one.
+    let nesting = match (f[p::PARENT], container_policy) {
+        ("u", None) => {
+            if (
+                f[p::TOP_LEVEL_URL],
+                f[p::ANCESTOR_ORIGINS],
+                f[p::FRAME_OWNER],
+            ) != ("-", "none", "-,-")
+            {
+                return Err(bad(
+                    "a top-level traversable's nesting fields other than their words for none",
+                ));
+            }
+            None
+        }
+        (parent, Some(policy))
+            if parent != "u" && f[p::TOP_LEVEL_URL] != "-" && f[0] != "navigable.swap" =>
+        {
+            Some(Nesting {
+                top_level_url: f[p::TOP_LEVEL_URL].to_owned(),
+                parent: parent.to_owned(),
+                container_policy: policy,
+                ancestor_origins: f[p::ANCESTOR_ORIGINS].to_owned(),
+                frame_owner: f[p::FRAME_OWNER].to_owned(),
+            })
+        }
+        _ => {
+            return Err(bad(
+                "a parent, container permissions policy and top-level creation URL that disagree",
+            ));
+        }
+    };
     Ok(Provision {
         swap: f[0] == "navigable.swap",
         document: f[p::DOCUMENT].to_owned(),
@@ -542,6 +598,7 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
         post,
         sandbox: sandbox_mask(f[p::SANDBOX_FLAGS])
             .ok_or_else(|| bad("a sandboxing flag set outside §7.1.5's flags"))?,
+        nesting,
     })
 }
 
@@ -1159,12 +1216,50 @@ mod tests {
             "text/plain",
             "aGk=",
             "sandboxed scripts browsing context flag",
+            "-",
+            "u",
+            "null",
+            "none",
+            "-,-",
         ];
         let l = line(&fields);
         let f: Vec<&str> = l.split('\t').collect();
         let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
         assert!(!p.swap && p.held.is_none() && p.clock == 7 && p.sandbox == 1 << 7);
+        assert!(p.nesting.is_none());
         assert_eq!(p.post, Some(("text/plain".to_owned(), b"hi".to_vec())));
+        // A nested navigable's record carries its container's facts; a parent without them disagrees.
+        let all = InheritedPolicy::TOP_LEVEL.serialize();
+        let mut nested = fields.clone();
+        nested[15] = "https://a.test/";
+        nested[16] = "Wd1.";
+        nested[17] = &all;
+        nested[18] = "https://a.test";
+        nested[19] = "0,0";
+        let l = line(&nested);
+        let f: Vec<&str> = l.split('\t').collect();
+        let n = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
+        let n = n
+            .nesting
+            .expect("a parent and a container make a nested record");
+        assert_eq!(
+            (
+                n.top_level_url.as_str(),
+                n.parent.as_str(),
+                n.ancestor_origins.as_str(),
+                n.frame_owner.as_str()
+            ),
+            ("https://a.test/", "Wd1.", "https://a.test", "0,0")
+        );
+        nested[17] = "null";
+        let l = line(&nested);
+        let f: Vec<&str> = l.split('\t').collect();
+        assert!(parse_provision(&f, &l).is_err());
+        nested[17] = &all;
+        nested[0] = "navigable.swap";
+        let l = line(&nested);
+        let f: Vec<&str> = l.split('\t').collect();
+        assert!(parse_provision(&f, &l).is_err());
         // A held response's record restates no request.
         fields[9] = "h3";
         let l = line(&fields);
@@ -1655,6 +1750,11 @@ mod tests {
                 ("CONTENT_TYPE", p::CONTENT_TYPE),
                 ("BODY", p::BODY),
                 ("SANDBOX_FLAGS", p::SANDBOX_FLAGS),
+                ("TOP_LEVEL_URL", p::TOP_LEVEL_URL),
+                ("PARENT", p::PARENT),
+                ("CONTAINER_POLICY", p::CONTAINER_POLICY),
+                ("ANCESTOR_ORIGINS", p::ANCESTOR_ORIGINS),
+                ("FRAME_OWNER", p::FRAME_OWNER),
             ],
         );
         check(
