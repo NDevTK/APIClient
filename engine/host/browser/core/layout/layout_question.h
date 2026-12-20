@@ -27,10 +27,8 @@
    - LAYOUT_Q_BF_WALK: the stack of the element's own children LAYOUT_Q_BF_BOX's body asks for, run whatever
      its `height` says; parameters as LAYOUT_Q_BF_BOX.
    - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis, constraint and emptiness (grid_track.c's).
-   - The three flex kinds (a flex container) and LAYOUT_Q_INTRINSIC_INLINE (any element): `name` NULL; `code` 1.
-   - LAYOUT_Q_CONTENT_BOX: any element; `name` NULL; `code` 1 for the horizontal axis, 2 for the vertical.
-   - LAYOUT_Q_ORIGIN: any element with a box; `name` NULL; `code` 1.
-   - LAYOUT_Q_FLEX_MAIN_BLOCK: a `column` flex container; `name` NULL; `code` 1. */
+   - The four flex kinds (a flex container), LAYOUT_Q_INTRINSIC_INLINE and LAYOUT_Q_ORIGIN (any element with a
+     box): `name` NULL; `code` 1. LAYOUT_Q_CONTENT_BOX: the same, `code` 1 horizontal and 2 vertical. */
 #define LAYOUT_QUESTIONS(X) \
     X(LAYOUT_Q_USED_VALUE_PX, "CSS 2.1 §6.1.3 \"Used values\"' used box-model length") \
     X(LAYOUT_Q_UV_SIZED, \
