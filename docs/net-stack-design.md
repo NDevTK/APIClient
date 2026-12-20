@@ -105,6 +105,29 @@ The zone's state:
   against that connection (§4 step 7). No flow reads the cache: §4 step 7 says why it is live-network state.
 - Not zone state: the connection pools (HTTP/1.1 idle sockets, HTTP/2 and QUIC sessions). They live in the
   process beside the sockets, as Chrome's live in its network service (§4 step 9 says why).
+- **HTTP authentication** (HttpAuthCache, http/http_auth_cache.rs, and HttpAuthController,
+  http/http_auth_controller.rs, with the handlers). The cache's entries are the person's credentials.
+  - Where: the zone holds the cache in ZoneFetch beside the cookie store, and runs the controller for each
+    send's target, proxy or server, its handler included (a connection-based scheme's handler is kept against
+    the connection the zone handed). The network process never holds the cache, a credential or a handler: a
+    Send carries the `Authorization` field the zone computed for that one request, and a Connect through an HTTP
+    proxy carries the `Proxy-Authorization` field for that one CONNECT.
+  - Which sends carry one: the egress policy's credential-state signal decides it in the zone (SECURITY.md,
+    egress_policy.rs), for server and proxy credentials alike. The zone computes the field only for a send the
+    policy admits as credentialed: the page's own act on its unforced run, or a forced or tool-composed request
+    to an origin the person widened. Any other send carries none and meets its challenge without an answer.
+  - The flow. A 401, or a CONNECT's 407 (HttpProxyClientSocket's ERR_PROXY_AUTH_REQUESTED, the response
+    already through SanitizeProxyAuth), returns to the zone with the connection kept in the process. The zone's
+    controller runs HandleAuthChallenge: an identity from the cache, from the URL, or from the person (the UI
+    prompts with the AuthChallengeInfo, as Chrome's LoginHandler does) leads to the zone computing the next
+    field and asking the process to restart on the same connection with it (RestartWithAuth, which drains the
+    challenge's body first); no identity leaves the challenge as the result (a tunnel's fails as Chrome's
+    does). In the process, HttpProxyClientSocket's DoGenerateAuthToken and DoCalculateHeaders take the field
+    the zone sends for the round, answering ERR_IO_PENDING until it arrives, and its 407 is HandleAuthChallenge's
+    input in the zone; the switch commit makes that cut and names it at the socket.
+  - Recording: a send's record states that it carried an authorization field and from which identity source,
+    never the field or the credentials; the cache is never written to a recipe, a snapshot or the park store.
+    Its persistence, with the password store, lands with the profile's stores.
 - **Alt-Svc, broken-alternative and HTTP/1.1-required state** (HttpServerProperties,
   http/http_server_properties.rs, with AlternativeService and BrokenAlternativeServices).
   - Where: the zone holds it in ZoneFetch (host/src/fetch.rs) beside the cookie store, the HTTP cache and the
@@ -375,7 +398,8 @@ Each step is its own commits, each with its readings.
        it; `http/1.1` or no ALPN, and every cleartext send, an HttpBasicStream. One ClientHello offers both, so
        TLS sends over HTTP/1.1 and over HTTP/2 switch in one diff; cleartext HTTP/1.1 switches first.
      - Proxies. HttpProxyClientSocket's CONNECT tunnel and SOCKS5ClientSocket under the TLS socket, and an
-       HTTP proxy's absolute-form request for cleartext, ported; the zone keeps the proxy decision (proxy.rs).
+       HTTP proxy's absolute-form request for cleartext, ported; the zone keeps the proxy decision (proxy.rs); a 407's
+       answer is the zone's, with the credentials (§3, HTTP authentication).
      - Body. URLRequestHttpJob's SetUpSourceStream chain from net/filter: FilterSourceStream with
        GzipSourceStream (over a port of third_party/zlib's inflate), BrotliSourceStream (over brotli/) and
        ZstdSourceStream (over a port of zstd's decoder at DEPS 10da6ba6).
