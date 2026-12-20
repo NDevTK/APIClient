@@ -20,7 +20,8 @@ pub struct QuicConnectionCloseFrame {
     /// parsed from the reason phrase, or QUIC_IETF_GQUIC_ERROR_MISSING.
     pub quic_error_code: QuicErrorCode,
     /// More detail. An IETF frame is sent with `quic_error_code` and a colon before it, parsed back on receipt.
-    pub error_details: String,
+    /// Bytes, since a peer's reason phrase need not be UTF-8.
+    pub error_details: Vec<u8>,
     /// A transport close's frame type, the type of the frame that closed the connection; a u64 so an extension's
     /// or an invalid received type is reported too. 0 for other closes.
     pub transport_close_frame_type: u64,
@@ -32,7 +33,7 @@ impl Default for QuicConnectionCloseFrame {
             close_type: QuicConnectionCloseType::GOOGLE_QUIC_CONNECTION_CLOSE,
             wire_error_code: u64::from(QuicErrorCode::QUIC_NO_ERROR.0),
             quic_error_code: QuicErrorCode::QUIC_NO_ERROR,
-            error_details: String::new(),
+            error_details: Vec::new(),
             transport_close_frame_type: 0,
         }
     }
@@ -44,7 +45,7 @@ impl QuicConnectionCloseFrame {
     pub fn new(
         error_code: QuicErrorCode,
         ietf_error: QuicIetfTransportErrorCodes,
-        error_phrase: String,
+        error_phrase: &str,
         transport_close_frame_type: u64,
     ) -> Self {
         let mapping = quic_error_code_to_transport_error_code(error_code);
@@ -68,7 +69,7 @@ impl QuicConnectionCloseFrame {
             close_type,
             wire_error_code,
             quic_error_code: error_code,
-            error_details: error_phrase,
+            error_details: error_phrase.as_bytes().to_vec(),
             transport_close_frame_type,
         }
     }
@@ -93,7 +94,7 @@ impl fmt::Display for QuicConnectionCloseFrame {
             f,
             ", quic_error_code: {}, error_details: '{}'",
             quic_error_code_to_string(self.quic_error_code),
-            self.error_details
+            String::from_utf8_lossy(&self.error_details)
         )?;
         if self.close_type == QuicConnectionCloseType::IETF_QUIC_TRANSPORT_CONNECTION_CLOSE {
             write!(

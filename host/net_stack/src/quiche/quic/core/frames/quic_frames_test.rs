@@ -239,7 +239,7 @@ fn max_streams_frame_to_string() {
 fn connection_close_frame_to_string() {
     let frame = QuicConnectionCloseFrame {
         quic_error_code: QuicErrorCode::QUIC_NETWORK_IDLE_TIMEOUT,
-        error_details: "No recent network activity.".to_string(),
+        error_details: b"No recent network activity.".to_vec(),
         ..QuicConnectionCloseFrame::default()
     };
     assert_eq!(
@@ -257,7 +257,7 @@ fn transport_connection_close_frame_to_string() {
         close_type: QuicConnectionCloseType::IETF_QUIC_TRANSPORT_CONNECTION_CLOSE,
         wire_error_code: QuicIetfTransportErrorCodes::FINAL_SIZE_ERROR.0,
         quic_error_code: QuicErrorCode::QUIC_NETWORK_IDLE_TIMEOUT,
-        error_details: "No recent network activity.".to_string(),
+        error_details: b"No recent network activity.".to_vec(),
         transport_close_frame_type: QuicIetfFrameType::IETF_STREAM.0,
     };
     assert_eq!(
