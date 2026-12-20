@@ -21,13 +21,10 @@
  * answers with the first — which is the same list Headers and URLSearchParams are built on, so it is the
  * same one and not a third copy of it.
  *
- * A VALUE IS A STRING OR A FILE: XHR §4's `append` is overloaded on `(USVString value)` and
- * `(Blob blobValue, optional USVString filename)`, and Web IDL resolves the overload by asking whether the
- * argument is a platform object of the Blob interface — so the arm is chosen by a BRAND TEST on the argument
- * (`fd_entry_value` below), and HTML §4.10.22.4's create an entry then turns a Blob into a File. The
- * paragraph that stood here said this engine had no Blob and that every value therefore took the USVString
- * arm; core/file/blob.c has existed since, and this file has included it and read `blob_bytes_of` off
- * entries for as long. */
+ * A value is a String or a File: XHR §4's `append` is overloaded on `(USVString value)` and
+ * `(Blob blobValue, optional USVString filename)`, and Web IDL §3.6 resolves the overload on the trampoline by
+ * the argument count and a brand test of the value (the declaration's IDL_INTERFACE_OR_USVSTRING), so the body
+ * is handed a Blob or a String; HTML §4.10.22.4's create an entry then turns a Blob into a File. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,10 +47,7 @@
 #include "solver/cow.h"       /* the entry list is per-flow state, a pointer latch over the lists this record built */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* HTML §4.10.22.4 Constructing the entry list's ENTRY: a name, and a value that is EITHER a USVString OR a File. It was the URL Standard's urlencoded
-   list, whose value is bytes, and that was right for exactly as long as nothing could be a File — the file
-   comment said so, and `append`'s overload reached for the string arm on a Blob the moment Blob landed and
-   stringified it out of C, which is the ToPrimitive the engine aborts on.
+/* HTML §4.10.22.4 Constructing the entry list's ENTRY: a name, and a value that is EITHER a USVString OR a File.
    THE VALUE IS A JSValue, so a File entry holds the File ITSELF: XHR §4's `get` must hand back the same object, and
    a copy of its bytes would answer a different one. That makes a FormData a GC ROOT for its entries, which is
    what `gc_mark` below is for — the entry can hold a File whose own properties reach back. */
@@ -725,18 +719,14 @@ static JSValue fd_entry_value(JSContext *ctx, JSValueConst v, JSValueConst filen
     const char *name;
     JSValue r;
 
-    /* THE USVString ARM OVER UNKNOWN EXTERNAL INPUT IS THE UNKNOWN, and converting it here aborted the engine.
-       §7.1.19 ToString step 10 sends an object to ToPrimitive, and a concolic carrier is one — the conversion
-       boundary owes C a real string and cannot derive one, so `JS_ToString` on an unknown is the crash the
-       axios caller fixture died on (`fd.append(k, cfg.value)` reached from its own toFormData). The other
-       consumer of this list was already written for it: html_form.c's fb_value gives a concolic entry its
-       display SHAPE at §4.10.22.4, so the producer converting it away is what disagreed. Keeping the unknown
-       keeps §Solver's rule that opacity survives coercion — a later `fd.get(name)` still forks a branch, and
-       the serializer below asks for the bytes at ITS own edge. */
+    /* The USVString entry's unknown is kept as itself, since opacity survives coercion: a later `fd.get(name)`
+       still forks, and the serializer asks for bytes at its own edge (html_form.c's fb_value gives a concolic
+       entry its display shape at HTML §4.10.22.4). */
     if (!bytes) {
-        if (concolic_is(v))
-            return JS_DupValue(ctx, v);
-        return JS_ToString(ctx, v);   /* the USVString arm — already a string, the declaration converted it */
+        DCHECK(concolic_is(v) || JS_IsString(v),
+               "a FormData value reached the entry as neither a Blob, a String nor an unknown — the declaration's "
+               "§3.6 split converts every other value to the USVString entry's String");
+        return JS_DupValue(ctx, v);
     }
     if (have_filename) {
         name = JS_ToCStringLen(ctx, &nlen, filename);
@@ -1016,7 +1006,11 @@ void form_data_init(JSContext *ctx)
 {
     JSClassDef def = { "FormData", .finalizer = form_data_finalizer, .gc_mark = form_data_gc_mark };
     JSRuntime *rt = JS_GetRuntime(ctx);
-    static const IdlArgType TWO_STR[3] = { IDL_USVSTRING, IDL_ANY, IDL_USVSTRING };
+    static const IdlArgType TWO_STR[1] = { IDL_USVSTRING };
+    /* XHR §4's two `append` (and two `set`) entries as one declaration: the value position is where they split,
+       a Blob on the longer and a USVString on the shorter, so the value is converted by Web IDL §3.6 on the
+       trampoline (a callable's ToString runs its toString there) and the body is handed a Blob or a String. */
+    static const IdlArgType VALUE_ARGS[3] = { IDL_USVSTRING, IDL_INTERFACE_OR_USVSTRING, IDL_USVSTRING };
     /* XHR §4's two arguments are `optional HTMLFormElement form` and `optional HTMLElement? submitter = null`.
        THIS COMMENT GAVE THREE REASONS THE DECLARATION SURFACE COULD EXPRESS NEITHER, AND TWO OF THEM ARE
        RETIRED — they are deleted rather than softened, because an impossibility claim is the one stale
@@ -1082,17 +1076,18 @@ void form_data_init(JSContext *ctx)
     agent_state_class("form_data", &g_fd_class,
                       "XHR §4's FormData class — the brand `formData` and every BodyInit position reads "
                       "through form_data_is and form_data_class_id, and the per-realm prototype slot");
-    /* The value argument is IDL_ANY because XHR §4's overload picks its type: a Blob crosses as itself and
-       everything else is a USVString. With no Blob interface nothing is one, and the member's own
-       JS_ToCStringLen is that arm — declaring it USVString here would convert a Blob too, once there is one. */
-    g_fd_id[FD_APPEND] = idl_method_id(ctx, TWO_STR, 3, js_form_data_member, FD_APPEND);
-    idl_optional_from(2);   /* XHR §4: `append(name, blobValue, optional filename)` — two are required */
+    g_fd_id[FD_APPEND] = idl_method_id(ctx, VALUE_ARGS, 3, js_form_data_member, FD_APPEND);
+    idl_iface_brand(blob_class_id());
+    idl_optional_from(2);                   /* the USVString entry: both arguments required */
+    idl_overload_split_optional_from(2);    /* the Blob entry: `optional USVString filename` */
     g_fd_id[FD_DELETE] = idl_method_id(ctx, TWO_STR, 1, js_form_data_member, FD_DELETE);
     g_fd_id[FD_GET]    = idl_method_id(ctx, TWO_STR, 1, js_form_data_member, FD_GET);
     g_fd_id[FD_GETALL] = idl_method_id(ctx, TWO_STR, 1, js_form_data_member, FD_GETALL);
     g_fd_id[FD_HAS]    = idl_method_id(ctx, TWO_STR, 1, js_form_data_member, FD_HAS);
-    g_fd_id[FD_SET]    = idl_method_id(ctx, TWO_STR, 3, js_form_data_member, FD_SET);
-    idl_optional_from(2);   /* XHR §4: `set(name, blobValue, optional filename)` — two are required */
+    g_fd_id[FD_SET]    = idl_method_id(ctx, VALUE_ARGS, 3, js_form_data_member, FD_SET);
+    idl_iface_brand(blob_class_id());
+    idl_optional_from(2);
+    idl_overload_split_optional_from(2);
 
     g_fd_pair_handle = idl_pair_iter_declare(ctx, "form_data", &FD_PAIR_OPS);
     /* THE REST OF THIS ROW'S AGENT STATE, DECLARED BESIDE THE LINES THAT SET IT, so that the release below can

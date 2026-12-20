@@ -742,9 +742,6 @@ static const PlatformComponent PLATFORM[] = {
     /* URL §6.1 "URL class" and §6.2 "URLSearchParams class", both `[Exposed=*]`: no document half. */
     { "url",                 d_url,                 NULL,        r_url },
     { "url_search_params",   d_usp,                 NULL,        r_usp },
-    /* XHR §4 "Interface FormData", `[Exposed=(Window,Worker)]`: no document half. Its component is in core/html/
-       because HTML §4.10.22.4 builds the entry list as one; the exposure set is `xhr.idl`'s. */
-    { "form_data",           d_form_data,           NULL,        r_form_data },
     /* The Streams Standard's thirteen interfaces (§4.2, §4.4–§4.8, §5.2–§5.4, §6.2, §6.3, §7.2, §7.3), every one
        `[Exposed=*]`: no document half. Thirteen interfaces, four rows: §4.7's and §4.8's belong to
        core/streams/readable_byte_stream.c, which has no row; its prototypes and interface objects come from a
@@ -757,6 +754,10 @@ static const PlatformComponent PLATFORM[] = {
        no document half; blob_install_protos places both interface objects. This row also declares §5 "The
        FileList Interface" (blob_init calls file_list_init), whose own realm intrinsic places its interface object. */
     { "blob",                d_blob,                NULL,        r_blob },
+    /* XHR §4 "Interface FormData", `[Exposed=(Window,Worker)]`: no document half. Its component is in core/html/
+       because HTML §4.10.22.4 builds the entry list as one; the exposure set is `xhr.idl`'s. After `blob`: its
+       `append` and `set` brand their value against §3's Blob. */
+    { "form_data",           d_form_data,           NULL,        r_form_data },
     /* HTML §6.11.3's DataTransfer with its §6.11.3.1 item list and §6.11.3.2 items, `[Exposed=Window]` and
        built per realm. After `blob`: a store's `files` is a §5 FileList of §4 File objects. */
     { "data_transfer",       d_data_transfer,       NULL,        r_data_transfer },

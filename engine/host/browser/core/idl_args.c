@@ -1478,7 +1478,7 @@ static bool idl_type_is_length_split(IdlArgType t)
 {
     return t == IDL_USVSTRING_OR_DICT || t == IDL_UNRESTRICTED_DOUBLE_OR_DICT ||
            t == IDL_CALLBACK_OR_DICT || t == IDL_USVSTRING_OR_DICT_BY_ARITY ||
-           t == IDL_INTERFACE_OR_DOMSTRING_BY_ARITY;
+           t == IDL_INTERFACE_OR_DOMSTRING_BY_ARITY || t == IDL_INTERFACE_OR_USVSTRING;
 }
 
 /* §3.6's SAME-LENGTH SPLIT — the other half of what `a member declaring two overload entries` can mean,
@@ -1562,6 +1562,7 @@ static IdlArgType idl_split_longer_type(IdlArgType t)
        and not "the arm that is not the dictionary", which the two of them made it possible to read it as. */
     case IDL_CALLBACK_OR_DICT:            return IDL_DICT;
     case IDL_INTERFACE_OR_DOMSTRING_BY_ARITY: return IDL_DOMSTRING;
+    case IDL_INTERFACE_OR_USVSTRING:      return IDL_INTERFACE;
     default: break;
     }
     DFAIL("§3.6 steps 3-4 removed the shorter overload entry at a position whose declared type names no LONGER "
@@ -5637,6 +5638,20 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                or DOMString)`) would otherwise take the object arm for every Node and the narrowing would be a
                statement two arms of one file disagreed about. */
             t = idl_arg_implements(ctx, m, ti, a) ? IDL_ANY : IDL_DOMSTRING;
+        }
+        /* §3.6 step 12 at the arity where both entries of an `(I or USVString)` split stand: step 12.4 keeps the
+           longer entry for a platform object implementing I, and step 12.15 the USVString entry for every other
+           value (a callable too, since neither entry declares a callback or object type). The entry settled here
+           is the one whose optionality the positions behind this one read. */
+        if (t == IDL_INTERFACE_OR_USVSTRING) {
+            DCHECK(!step4_only_longer,
+                   "§3.6 steps 3-4 chose the LONGER entry and the position still carries the split type — the "
+                   "rewrite at the top of this loop is what performs that choice, so the two have come apart");
+            DCHECK(idl_arg_iface_stated(m, ti),
+                   "a member declared an interface-or-USVString overload split with no interface to brand "
+                   "against — the interface is the longer entry's type, stated by idl_iface_brand");
+            s->ovl_entry = idl_arg_implements(ctx, m, ti, a) ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
+            t = s->ovl_entry == IDL_OVL_LONGER ? IDL_INTERFACE : IDL_USVSTRING;
         }
         /* §3.2.25 over `(double or T)` — the row above's interface clause with the OTHER arm, so it is the
            same §3.2.15 resolution and for the same reason. Everything the union does NOT name is what makes

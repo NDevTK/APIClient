@@ -236,6 +236,13 @@ typedef enum {
        entry, branded by the position's idl_arg_iface; two are the string entry. Its concolic rule is UNASKED,
        as for IDL_UNRESTRICTED_DOUBLE_OR_DICT. */
     IDL_INTERFACE_OR_DOMSTRING_BY_ARITY,
+    /* A §3.6 length split with an interface on the longer entry and a USVString on the shorter, both standing at
+       the shorter arity: XHR §4's `append(USVString name, USVString value)` against `append(USVString name, Blob
+       blobValue, optional USVString filename)`. A third argument leaves the longer entry (idl_split_longer_type),
+       so the position is the interface and §3.2.15's TypeError for anything else. At the shorter arity step 12.4
+       takes the longer entry for a platform object implementing the interface and step 12.15 the USVString entry
+       for every other value, a callable included. The interface is stated by idl_iface_brand. */
+    IDL_INTERFACE_OR_USVSTRING,
     /* A §3.6 split where neither entry is longer: MessagePort's `postMessage(any, sequence<object> transfer)`
        against `postMessage(any, optional StructuredSerializeOptions options = {})`. Step 4 removes neither, so
        step 12 decides and reads the page's value (a rest point): undefined (12.2) and null (12.3) take the
@@ -537,6 +544,9 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        as the arm block's comment in idl_args.c states. */
     case IDL_STRING_UNLESS_CALLABLE:
     case IDL_STRING_UNLESS_IFACE:
+    /* An unknown implements no interface, so at the shorter arity it is the USVString entry's value; at the
+       longer the position was rewritten to the interface before the rule is asked. */
+    case IDL_INTERFACE_OR_USVSTRING:
     case IDL_DOUBLE_UNLESS_IFACE:
     case IDL_STRING_UNLESS_OBJECT:
     case IDL_STRING_OR_BUFFERSOURCE:
@@ -573,6 +583,8 @@ static inline bool idl_type_brands_interface(IdlArgType t)
     case IDL_ENUM_UNLESS_IFACE:
     /* The shorter entry's position is an interface. */
     case IDL_INTERFACE_OR_DOMSTRING_BY_ARITY:
+    /* The longer entry's position is an interface, and the shorter arity's arm is its brand test. */
+    case IDL_INTERFACE_OR_USVSTRING:
         return true;
     default:
         return false;
