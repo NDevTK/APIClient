@@ -19,16 +19,13 @@ apiclient-check.workspace = true
 # can replace.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
-# SHA-256, SHA-384 and SHA-512 (FIPS 180-4).
-sha2 = "=0.11.3"
 # The record AEADs (RFC 5116): AES-GCM with AES-NI/ARMv8 when present and constant-time fixslicing otherwise, and
 # ChaCha20-Poly1305 (RFC 8439).
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 # TLS 1.2's CBC suites, AES-CBC with HMAC-SHA1 (RFC 5246 §6.2.3.2): the AES block cipher, whose CBC chaining
-# is written here, and SHA-1, whose compression function the constant-time MAC check drives (tls_cbc.cc).
+# is written here.
 aes = { version = "=0.9.4", default-features = false }
-sha1 = { version = "=0.11.0", default-features = false }
 # A peer's CertificateVerify and ServerKeyExchange signatures, verified with the public key only: ECDSA over
 # P-256, P-384 and P-521 (FIPS 186-5), and ML-DSA-44/65/87 (FIPS 204).
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
