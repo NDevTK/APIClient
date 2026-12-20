@@ -35,6 +35,12 @@ pub struct LogInfo {
     pub log_type: LogType,
 }
 
+/// Each disqualified log's ID, the SHA-256 of its key, and when it was disqualified, sorted by ID.
+pub type DisqualifiedLogs = Vec<(Vec<u8>, Time)>;
+
+/// Every known log's LogInfo, by ID.
+pub type LogInfoMap = BTreeMap<Vec<u8>, LogInfo>;
+
 /// IsValidLeafIndexExtension: a leaf_index is five bytes, and any value is valid.
 fn is_valid_leaf_index_extension(extension_data: &mut Cbs<'_>) -> bool {
     extension_data.get_bytes(5).is_some()
@@ -65,10 +71,8 @@ fn has_valid_leaf_index(sct: &SignedCertificateTimestamp) -> bool {
 /// ChromeCTPolicyEnforcer: Chrome's policy, for use only where the log list is kept up to date.
 #[derive(Debug)]
 pub struct ChromeCtPolicyEnforcer {
-    /// Each disqualified log's ID, the SHA-256 of its key, and when it was disqualified, sorted by ID.
-    disqualified_logs: Vec<(Vec<u8>, Time)>,
-    /// Every known log, by ID.
-    log_info: BTreeMap<Vec<u8>, LogInfo>,
+    disqualified_logs: DisqualifiedLogs,
+    log_info: LogInfoMap,
     /// When the two lists above were generated.
     log_list_date: Time,
     /// Whether one SCT must come from an RFC 6962 log (kEnforceOneRfc6962CtPolicy).
@@ -79,8 +83,8 @@ impl ChromeCtPolicyEnforcer {
     /// ChromeCTPolicyEnforcer: `disqualified_logs` must be sorted by log ID.
     pub fn new(
         log_list_date: Time,
-        disqualified_logs: Vec<(Vec<u8>, Time)>,
-        log_info: BTreeMap<Vec<u8>, LogInfo>,
+        disqualified_logs: DisqualifiedLogs,
+        log_info: LogInfoMap,
         enforce_one_rfc6962_ct_policy: bool,
     ) -> Self {
         debug_assert!(

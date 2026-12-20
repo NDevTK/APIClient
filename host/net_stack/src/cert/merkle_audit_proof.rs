@@ -12,7 +12,7 @@ pub fn calculate_audit_path_length(leaf_index: u64, tree_size: u64) -> u64 {
     let mut index = leaf_index;
     let mut last_node = tree_size - 1;
     while last_node != 0 {
-        if index % 2 != 0 || index != last_node {
+        if !index.is_multiple_of(2) || index != last_node {
             length += 1;
         }
         index /= 2;

@@ -712,6 +712,9 @@ fn does_not_conform_to_ct_policy_no_rfc6962_log() {
     }
 }
 
+/// StaticCTAPILeafIndex's SctInfo list: each SCT's log type and extensions.
+type SctInfos = &'static [(LogType, &'static [u8])];
+
 /// StaticCTAPILeafIndex: a Static CT API log's SCT counts only with exactly one valid leaf index; the result is
 /// the same with and without the one-RFC-6962-log policy.
 #[test]
@@ -719,7 +722,7 @@ fn static_ct_api_leaf_index() {
     let f = set_up();
     use CtPolicyCompliance::{CompliesViaScts, NotDiverseScts, NotEnoughScts};
     use LogType::{Rfc6962, StaticCtApi};
-    let test_cases: [(&str, &[(LogType, &[u8])], CtPolicyCompliance); 8] = [
+    let test_cases: [(&str, SctInfos, CtPolicyCompliance); 8] = [
         (
             "Need at least 3 SCTs for longer lived certs",
             &[(Rfc6962, b""), (StaticCtApi, EXTENSION_WITH_LEAF_INDEX)],

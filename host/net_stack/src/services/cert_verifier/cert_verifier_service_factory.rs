@@ -4,14 +4,13 @@
 //! chrome/browser/net/system_network_context_manager.cc's GetStaticCtLogListMojo, ported beside it because this
 //! host has no process boundary between the two and no other list (ct_known_logs.rs says why).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::base::features;
 use crate::base::time::Time;
 use crate::cert::ct_log_verifier::CtLogVerifier;
 use crate::components::certificate_transparency::chrome_ct_policy_enforcer::{
-    ChromeCtPolicyEnforcer, LogInfo, OperatorHistoryEntry,
+    ChromeCtPolicyEnforcer, DisqualifiedLogs, LogInfo, LogInfoMap, OperatorHistoryEntry,
 };
 use crate::components::certificate_transparency::ct_known_logs::{
     LogType, get_disqualified_logs, get_known_logs,
@@ -66,11 +65,9 @@ pub fn get_static_ct_log_list() -> Vec<CtLogInfo> {
 
 /// ComputeCTLogInfo: the disqualified logs by ID, sorted, with their disqualification times, and every log's
 /// operator history and type, by ID, the SHA-256 of its key.
-fn compute_ct_log_info(
-    log_list: &[CtLogInfo],
-) -> (Vec<(Vec<u8>, Time)>, BTreeMap<Vec<u8>, LogInfo>) {
+fn compute_ct_log_info(log_list: &[CtLogInfo]) -> (DisqualifiedLogs, LogInfoMap) {
     let mut disqualified_logs = Vec::new();
-    let mut log_info = BTreeMap::new();
+    let mut log_info = LogInfoMap::new();
     for log in log_list {
         let log_id = sha256(&log.public_key).to_vec();
         if let Some(disqualified_at) = log.disqualified_at {
@@ -127,12 +124,19 @@ mod tests {
         assert_eq!(ct_logs.len(), log_list.len());
         for log in &log_list {
             assert_eq!(log.id, sha256(&log.public_key));
-            assert_eq!(enforcer.get_log_disqualification_time(&log.id), log.disqualified_at);
+            assert_eq!(
+                enforcer.get_log_disqualification_time(&log.id),
+                log.disqualified_at
+            );
         }
         let disqualified: Vec<_> = log_list.iter().filter_map(|l| l.disqualified_at).collect();
         assert_eq!(disqualified.len(), get_disqualified_logs().len());
         let list_date = get_log_list_timestamp();
-        assert!(enforcer.is_log_data_timely(list_date + crate::base::time::TimeDelta::from_days(69)));
-        assert!(!enforcer.is_log_data_timely(list_date + crate::base::time::TimeDelta::from_days(70)));
+        assert!(
+            enforcer.is_log_data_timely(list_date + crate::base::time::TimeDelta::from_days(69))
+        );
+        assert!(
+            !enforcer.is_log_data_timely(list_date + crate::base::time::TimeDelta::from_days(70))
+        );
     }
 }
