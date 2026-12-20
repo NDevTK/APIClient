@@ -1,4 +1,4 @@
-/* THE FRAME-NAVIGATION DOCUMENT: an iframe inserted with no `src`, so its navigable holds this agent's initial
+/* The frame-navigation document: an iframe inserted with no `src`, so its navigable holds this agent's initial
    about:blank, then given a cross-origin `src`. HTML §7.4.2.2 navigates the nested navigable to a response of
    another origin, so its Document is built in a peer instance: the provision record carries what the container
    holds (§7.3.1.3's parent, Permissions Policy §9.5's answer, §3.1.3's ancestor origins, §15.3.2's margins and

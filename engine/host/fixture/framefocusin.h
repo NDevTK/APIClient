@@ -1,4 +1,4 @@
-/* THE FIRST-CLICK-ON-AN-INPUT FRAME DOCUMENT: rooted as a cross-origin child (its parent another instance's), whose
+/* The first-click-on-an-input frame document: rooted as a cross-origin child (its parent another instance's), whose
    exploring session re-executes a person's world whose one click lands on an input while focus is outside the
    frame. HTML §6.6.4's new focus chain then holds two entries this agent fires at, the input and the Document where
    the chain leaves the agent, and the focus update steps run step 4.1 (designate) and the `focus` event, then UI
