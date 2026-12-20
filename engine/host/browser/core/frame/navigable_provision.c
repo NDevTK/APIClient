@@ -205,3 +205,15 @@ void navigable_nesting_free(NavigableNesting *n)
     free(n->ancestor_origins);
     free(n->frame_owner);
 }
+
+void navigable_container_free(NavigableContainer *c)
+{
+    free(c->self_origin);
+    free(c->coep);
+    free(c->coep_endpoint);
+    free(c->coep_report_only);
+    free(c->coep_report_only_endpoint);
+    free(c->referrer_policy);
+    free(c->policy);
+    free(c->policy_report_only);
+}

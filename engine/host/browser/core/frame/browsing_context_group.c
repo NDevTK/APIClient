@@ -52,7 +52,8 @@ void browsing_context_group_release(void)
 }
 
 void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
-                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const Origin *origin, SandboxFlags final_sandbox_flags,
+                                 const NavigableContainer *initiator, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held)
 {
     uint32_t swapped;
@@ -133,6 +134,14 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
         [NAVIGABLE_PROVISION_CONTAINER_POLICY] = nest.container_policy,
         [NAVIGABLE_PROVISION_ANCESTOR_ORIGINS] = nest.ancestor_origins,
         [NAVIGABLE_PROVISION_FRAME_OWNER] = nest.frame_owner,
+        [NAVIGABLE_PROVISION_CSP_SELF_ORIGIN] = initiator->self_origin,
+        [NAVIGABLE_PROVISION_COEP] = initiator->coep,
+        [NAVIGABLE_PROVISION_COEP_ENDPOINT] = initiator->coep_endpoint,
+        [NAVIGABLE_PROVISION_COEP_REPORT_ONLY] = initiator->coep_report_only,
+        [NAVIGABLE_PROVISION_COEP_REPORT_ONLY_ENDPOINT] = initiator->coep_report_only_endpoint,
+        [NAVIGABLE_PROVISION_REFERRER_POLICY] = initiator->referrer_policy,
+        [NAVIGABLE_PROVISION_POLICY] = initiator->policy,
+        [NAVIGABLE_PROVISION_POLICY_REPORT_ONLY] = initiator->policy_report_only,
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "

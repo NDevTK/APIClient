@@ -49,4 +49,13 @@ typedef struct {
 void navigable_nesting_of(JSContext *ctx, JSValueConst proxy, const Origin *origin, NavigableNesting *out);
 void navigable_nesting_free(NavigableNesting *n);
 
+/* The provision record's container fields (navigable_notice.h): HTML §7.1.7's clone of the initiator's policy
+   container a load job carries (core/frame/navigable.c composes them), in the create notice's grammars, the two
+   CSP texts as base64. Owned (malloc'd); navigable_container_free releases them. */
+typedef struct {
+    char *self_origin, *coep, *coep_endpoint, *coep_report_only, *coep_report_only_endpoint, *referrer_policy;
+    char *policy, *policy_report_only;
+} NavigableContainer;
+void navigable_container_free(NavigableContainer *c);
+
 #endif

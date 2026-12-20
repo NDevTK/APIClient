@@ -4407,6 +4407,10 @@ impl Session {
                 .group(at)
                 .expect("the registry holds the navigating instance")
         };
+        // Named residual. Not covered: the initiator's policy container the record carries reaches a top-level
+        // document as none (top_level_facts). Next diff hands it to that document's facts. Its absence shows as
+        // a top-level local-scheme document another instance seats answering with no CSP its initiator's
+        // container holds.
         let t = TopLevel {
             at,
             document: p.document.clone(),
@@ -4469,10 +4473,8 @@ impl Session {
     /// the facts the navigating instance computed where the container is. A child navigable has no opener
     /// (HTML §7.2.2.4). The load is HTML §7.4.2.2's request for a child navigable, made from the issuing
     /// document, partitioned by the parent's top-level site.
-    /// Named residual. Not covered: HTML §7.1.7's initiator policy container, which the provision record does
-    /// not carry, so a local-scheme destination (`data:`, `about:`, `blob:`) is refused. Next diff: the load
-    /// job's clone on navigable_notice.h's provision record. Its absence shows as a nested navigable navigated
-    /// to a `data:` URL keeping its previous document.
+    /// The child's instance is created with the initiator's policy container the record carries (HTML §7.1.7's
+    /// determine navigation params policy container reads it for a local-scheme response).
     fn provision_nested(
         &mut self,
         at: InstanceId,
@@ -4491,9 +4493,6 @@ impl Session {
             s.answer_provision(at, req, &doc, Err(why.to_owned()));
             Ok(())
         };
-        if Url::parse(&p.address).is_ok_and(|u| matches!(u.scheme(), "about" | "blob" | "data")) {
-            return refuse(self, "blocked-asker:nested-local-scheme");
-        }
         // HTML §7.3.1.3: the parent navigable's active document is the container's node document, a document of
         // the navigating instance.
         let parent = match navigable_identity(&nesting.parent) {
@@ -4519,16 +4518,11 @@ impl Session {
             creator: container.record.name.clone(),
             address: p.address.clone(),
             top_level_url: nesting.top_level_url,
-            csp: Vec::new(),
-            csp_report_only: Vec::new(),
-            csp_self_origin: String::new(),
-            coep: [
-                "unsafe-none".to_owned(),
-                String::new(),
-                "unsafe-none".to_owned(),
-                String::new(),
-            ],
-            referrer_policy: "strict-origin-when-cross-origin".to_owned(),
+            csp: p.container.csp,
+            csp_report_only: p.container.csp_report_only,
+            csp_self_origin: p.container.csp_self_origin,
+            coep: p.container.coep,
+            referrer_policy: p.container.referrer_policy,
             parent: nesting.parent,
             opener: p.opener,
             container_policy: Some(nesting.container_policy),
@@ -4563,7 +4557,8 @@ impl Session {
                 &p.address,
                 "iframe",
                 &issuer,
-                ReferrerPolicy::StrictOriginWhenCrossOrigin,
+                ReferrerPolicy::named(&prov.c.referrer_policy)
+                    .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin),
                 &prov.c.post,
                 (p.provenance, p.driven, p.pinned),
                 self.reg.role(at),

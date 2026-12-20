@@ -79,6 +79,7 @@
 #include "core/frame/opener_policy.h"
 #include "core/frame/sandboxing.h"
 #include "core/url/origin.h"
+#include "core/frame/navigable_provision.h"   /* the provision record's container fields */
 
 /* §7.3.2.3's CROSS-ORIGIN ISOLATION MODE — "one of three possible values". It is three-valued and not a
    boolean because its readers split on different cuts of it: §8.1.2.2's agent cluster key allocation asks
@@ -196,7 +197,8 @@ void browsing_context_group_release(void);
 /* `navigation_id` is §7.4.2.2's navigationId of the load that reached the swap: the discard waits on the zone's
  * answer (navigable_provision.h), and a later navigation of the navigable supersedes it. */
 void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
-                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const Origin *origin, SandboxFlags final_sandbox_flags,
+                                 const NavigableContainer *initiator, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held);
 
 #endif

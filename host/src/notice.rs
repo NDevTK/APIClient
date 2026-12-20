@@ -31,7 +31,7 @@ use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
-const PROVISION_PARTS: usize = 20;
+const PROVISION_PARTS: usize = 28;
 mod p {
     pub const DOCUMENT: usize = 1;
     pub const ADDRESS: usize = 2;
@@ -51,6 +51,14 @@ mod p {
     pub const CONTAINER_POLICY: usize = 17;
     pub const ANCESTOR_ORIGINS: usize = 18;
     pub const FRAME_OWNER: usize = 19;
+    pub const CSP_SELF_ORIGIN: usize = 20;
+    pub const COEP: usize = 21;
+    pub const COEP_ENDPOINT: usize = 22;
+    pub const COEP_REPORT_ONLY: usize = 23;
+    pub const COEP_REPORT_ONLY_ENDPOINT: usize = 24;
+    pub const REFERRER_POLICY: usize = 25;
+    pub const POLICY: usize = 26;
+    pub const POLICY_REPORT_ONLY: usize = 27;
 }
 
 /// navigable_notice.h's child record: the split length, and each field's position in it.
@@ -239,6 +247,17 @@ pub struct Provision {
     /// What a nested navigable's container holds, as the navigating instance computed it; None for a top-level
     /// traversable.
     pub nesting: Option<Nesting>,
+    /// HTML §7.1.7's clone of the initiator's policy container the load carries.
+    pub container: InitiatorContainer,
+}
+
+/// navigable_notice.h's container fields of a provision record, in the create record's grammars.
+pub struct InitiatorContainer {
+    pub csp: Vec<u8>,
+    pub csp_report_only: Vec<u8>,
+    pub csp_self_origin: String,
+    pub coep: [String; 4],
+    pub referrer_policy: String,
 }
 
 /// navigable_notice.h's nesting fields of a nested navigable's provision record, each in the create record's
@@ -584,6 +603,23 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
             ));
         }
     };
+    let b64 = |i: usize, what: &str| {
+        STANDARD
+            .decode(f[i])
+            .map_err(|e| bad(&format!("a {what} that is not base64 ({e})")))
+    };
+    let container = InitiatorContainer {
+        csp: b64(p::POLICY, "CSP list")?,
+        csp_report_only: b64(p::POLICY_REPORT_ONLY, "report-only CSP list")?,
+        csp_self_origin: f[p::CSP_SELF_ORIGIN].to_owned(),
+        coep: [
+            f[p::COEP].to_owned(),
+            f[p::COEP_ENDPOINT].to_owned(),
+            f[p::COEP_REPORT_ONLY].to_owned(),
+            f[p::COEP_REPORT_ONLY_ENDPOINT].to_owned(),
+        ],
+        referrer_policy: f[p::REFERRER_POLICY].to_owned(),
+    };
     Ok(Provision {
         swap: f[0] == "navigable.swap",
         document: f[p::DOCUMENT].to_owned(),
@@ -599,6 +635,7 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
         sandbox: sandbox_mask(f[p::SANDBOX_FLAGS])
             .ok_or_else(|| bad("a sandboxing flag set outside §7.1.5's flags"))?,
         nesting,
+        container,
     })
 }
 
@@ -1221,12 +1258,27 @@ mod tests {
             "null",
             "none",
             "-,-",
+            "https://a.test",
+            "unsafe-none",
+            "",
+            "unsafe-none",
+            "",
+            "no-referrer",
+            "ZGVmYXVsdC1zcmMgJ3NlbGYn",
+            "",
         ];
         let l = line(&fields);
         let f: Vec<&str> = l.split('\t').collect();
         let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
         assert!(!p.swap && p.held.is_none() && p.clock == 7 && p.sandbox == 1 << 7);
         assert!(p.nesting.is_none());
+        assert_eq!(
+            (
+                p.container.csp.as_slice(),
+                p.container.referrer_policy.as_str()
+            ),
+            (&b"default-src 'self'"[..], "no-referrer")
+        );
         assert_eq!(p.post, Some(("text/plain".to_owned(), b"hi".to_vec())));
         // A nested navigable's record carries its container's facts; a parent without them disagrees.
         let all = InheritedPolicy::TOP_LEVEL.serialize();
@@ -1755,6 +1807,14 @@ mod tests {
                 ("CONTAINER_POLICY", p::CONTAINER_POLICY),
                 ("ANCESTOR_ORIGINS", p::ANCESTOR_ORIGINS),
                 ("FRAME_OWNER", p::FRAME_OWNER),
+                ("CSP_SELF_ORIGIN", p::CSP_SELF_ORIGIN),
+                ("COEP", p::COEP),
+                ("COEP_ENDPOINT", p::COEP_ENDPOINT),
+                ("COEP_REPORT_ONLY", p::COEP_REPORT_ONLY),
+                ("COEP_REPORT_ONLY_ENDPOINT", p::COEP_REPORT_ONLY_ENDPOINT),
+                ("REFERRER_POLICY", p::REFERRER_POLICY),
+                ("POLICY", p::POLICY),
+                ("POLICY_REPORT_ONLY", p::POLICY_REPORT_ONLY),
             ],
         );
         check(

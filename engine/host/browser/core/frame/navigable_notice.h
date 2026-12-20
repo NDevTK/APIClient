@@ -50,7 +50,8 @@
    `navigable.navigate` (a navigable navigated into a peer, core/frame/navigable.c): one record. A nested
    navigable's carries the facts its container holds, computed where the container is, in the create notice's
    grammars; a top-level traversable's states each grammar's word for none (`-`, `u`, Permissions Policy's no
-   container, `none`, `-,-`). It is asked as a rendezvous, not told (core/frame/navigable_provision.h), and every
+   container, `none`, `-,-`). Every record carries HTML §7.1.7's clone of the initiator's policy container the
+   load job holds, in the create notice's grammars. It is asked as a rendezvous, not told (core/frame/navigable_provision.h), and every
    arm forked while it is out asks again under the same document name, which the zone answers from its one
    provisioning. */
 #define NAVIGABLE_PROVISION_FIELDS(X)                                                                      \
@@ -72,7 +73,15 @@
     X(PARENT, parent, TOKEN)                   /* HTML §7.3.1.3's parent navigable (remote_object.h), or `u` */  \
     X(CONTAINER_POLICY, containerPolicy, TOKEN) /* Permissions Policy §9.5's result for the container */         \
     X(ANCESTOR_ORIGINS, ancestorOrigins, TOKEN) /* HTML §3.1.3's internal ancestor origin objects list */        \
-    X(FRAME_OWNER, frameOwner, TOKEN)          /* HTML §15.3.2's container frame element margins */
+    X(FRAME_OWNER, frameOwner, TOKEN)          /* HTML §15.3.2's container frame element margins */           \
+    X(CSP_SELF_ORIGIN, cspSelfOrigin, TOKEN)   /* CSP §2.2's self-origin of the initiator's list */            \
+    X(COEP, coep, TOKEN)                       /* HTML §7.1.4's embedder policy value */                         \
+    X(COEP_ENDPOINT, coepEndpoint, TOKEN)      /* its reporting endpoint */                                      \
+    X(COEP_REPORT_ONLY, coepReportOnly, TOKEN) /* its report-only value */                                       \
+    X(COEP_REPORT_ONLY_ENDPOINT, coepReportOnlyEndpoint, TOKEN)                                                  \
+    X(REFERRER_POLICY, referrerPolicy, TOKEN)  /* HTML §7.1.7's referrer policy item, Referrer Policy §3 */    \
+    X(POLICY, policy, BASE64)                  /* the initiator's CSP list's enforce policies (CSP §2.2) */      \
+    X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 
 /* `navigable.open`: an auxiliary navigable this agent created and holds (HTML §7.3.1.7 step 8), so the zone has
    its own record of it before any navigation of it reaches a peer: who created it, under which record (the

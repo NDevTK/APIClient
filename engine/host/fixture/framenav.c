@@ -32,10 +32,10 @@ static const char *fn_field(int i, char *out, size_t cap) {
     return out;
 }
 
-/* The rows of the `framenav` document (fixture/framenav.h): the provision record's nesting fields, in
-   navigable_notice.h's order after its fourteen others, and the parent's view of the frame after the move. */
+/* The rows of the `framenav` document (fixture/framenav.h): the provision record's nesting and container fields,
+   in navigable_notice.h's order after its fourteen others, and the parent's view of the frame after the move. */
 static void probes_framenav(const char *js, Probe *tab, int *n) {
-    char tlu[64], parent[16], policy[16], ancestors[64], owner[16];
+    char tlu[64], parent[16], policy[16], ancestors[64], owner[16], self[64], coep[32];
     const char *rec_why = NULL, *rem_why = NULL;
     int rec_tt = 1, rem_tt = 1;
 
@@ -47,11 +47,16 @@ static void probes_framenav(const char *js, Probe *tab, int *n) {
     fn_field(17, policy, sizeof policy);
     fn_field(18, ancestors, sizeof ancestors);
     fn_field(19, owner, sizeof owner);
+    fn_field(20, self, sizeof self);
+    fn_field(21, coep, sizeof coep);
     fold_row(&rec_tt, &rec_why, !strcmp(tlu, "https://x.test/p") && parent[0] == 'W' &&
                                 strcmp(policy, "null") && !strcmp(ancestors, "https://x.test") &&
                                 !strcmp(owner, "7,5"),
              "the record's nesting fields are not the container's: top-level creation URL https://x.test/p, a "
              "parent identity, a §9.5 answer, ancestor origins https://x.test and margins 7,5");
+    fold_row(&rec_tt, &rec_why, !strcmp(self, "https://x.test") && !strcmp(coep, "unsafe-none"),
+             "the record's container is not the initiator's clone: CSP self-origin https://x.test, embedder policy "
+             "unsafe-none");
     fold_row(&rem_tt, &rem_why, param_value_is(js, "/api/fn-remote", "par", "true"),
              "no /api/fn-remote record reads par=true: after the provision the iframe still had a content "
              "document, or its content window's parent was not this window");

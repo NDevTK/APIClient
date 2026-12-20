@@ -587,7 +587,7 @@ static void navigable_announce_child(JSContext *ctx, uint32_t child, JSValueCons
    top-level creation URL is its own address, so the zone derives those rather than being sent them. */
 static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, uint32_t incoming,
                                  const char *url, const Origin *origin, SandboxFlags final_sandbox_flags,
-                                 const NavigableNesting *nest, const char *provenance,
+                                 const NavigableNesting *nest, const NavigableContainer *ic, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
                                  const char *method, const char *content_type, const char *body)
 {
@@ -644,6 +644,14 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
             [NAVIGABLE_PROVISION_CONTAINER_POLICY] = nest->container_policy,
             [NAVIGABLE_PROVISION_ANCESTOR_ORIGINS] = nest->ancestor_origins,
             [NAVIGABLE_PROVISION_FRAME_OWNER] = nest->frame_owner,
+            [NAVIGABLE_PROVISION_CSP_SELF_ORIGIN] = ic->self_origin,
+            [NAVIGABLE_PROVISION_COEP] = ic->coep,
+            [NAVIGABLE_PROVISION_COEP_ENDPOINT] = ic->coep_endpoint,
+            [NAVIGABLE_PROVISION_COEP_REPORT_ONLY] = ic->coep_report_only,
+            [NAVIGABLE_PROVISION_COEP_REPORT_ONLY_ENDPOINT] = ic->coep_report_only_endpoint,
+            [NAVIGABLE_PROVISION_REFERRER_POLICY] = ic->referrer_policy,
+            [NAVIGABLE_PROVISION_POLICY] = ic->policy,
+            [NAVIGABLE_PROVISION_POLICY_REPORT_ONLY] = ic->policy_report_only,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
@@ -1278,6 +1286,35 @@ static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char 
     JS_FreeValue(ctx, pb);
 }
 
+static char *nav_notice_base64(const char *text);
+
+/* The load job `s`'s HTML §7.1.7 clone of the initiator's policy container (its NAV_LOAD_ARG_CSP through
+   NAV_LOAD_ARG_REFERRER_POLICY slots) as a provision record's container fields; a job that states no referrer
+   policy item states Referrer Policy §3.9's empty string. */
+static void nav_job_container(JSContext *ctx, const NavLoadState *s, NavigableContainer *out)
+{
+    static const int TEXT[] = { NAV_LOAD_ARG_SELF_ORIGIN, NAV_LOAD_ARG_COEP, NAV_LOAD_ARG_COEP_ENDPOINT,
+                                NAV_LOAD_ARG_COEP_REPORT_ONLY, NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT,
+                                NAV_LOAD_ARG_REFERRER_POLICY, NAV_LOAD_ARG_CSP, NAV_LOAD_ARG_CSP_REPORT_ONLY };
+    char **const into[] = { &out->self_origin, &out->coep, &out->coep_endpoint, &out->coep_report_only,
+                            &out->coep_report_only_endpoint, &out->referrer_policy, &out->policy,
+                            &out->policy_report_only };
+
+    for (size_t i = 0; i < sizeof TEXT / sizeof TEXT[0]; i++) {
+        JSValueConst v = nav_load_arg(s, TEXT[i]);
+        const char *t;
+
+        DCHECK(JS_IsString(v) || (TEXT[i] == NAV_LOAD_ARG_REFERRER_POLICY && JS_IsNull(v)),
+               "a load job's policy container slot is neither its string nor the referrer policy's null for none");
+        t = JS_IsString(v) ? JS_ToCString(ctx, v) : NULL;
+        CHECK(t != NULL || !JS_IsString(v), "navigable: OOM reading a load job's policy container");
+        *into[i] = TEXT[i] == NAV_LOAD_ARG_CSP || TEXT[i] == NAV_LOAD_ARG_CSP_REPORT_ONLY ? nav_notice_base64(t)
+                                                                                         : strdup(t ? t : "");
+        CHECK(*into[i] != NULL, "navigable: OOM stating a load job's policy container for the zone");
+        if (t) JS_FreeCString(ctx, t);
+    }
+}
+
 /* Hands a navigable's load whose response is another origin's (`origin`) to that origin's instance, with the
    running path's marks (nav_path_marks), the job's sourceDocument, the sandboxing `flags` known here and, for a
    nested navigable, the facts its container holds (navigable_nesting_of). `held` is the zone's token for the
@@ -1302,13 +1339,16 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
                                   : nav_load_incoming(ctx, s);
 
     NavigableNesting nest;
+    NavigableContainer ic;
 
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
     navigable_nesting_of(ctx, proxy, origin, &nest);
-    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest,
+    nav_job_container(ctx, s, &ic);
+    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest, &ic,
                          m.provenance, m.driven, m.pinned, iss, held,
                          strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
                          strcmp(held, "-") || !b64 ? "-" : b64);
+    navigable_container_free(&ic);
     navigable_nesting_free(&nest);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
@@ -2073,9 +2113,13 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 /* …and §7.4.2.2's sourceDocument, the document whose act the navigation is. */
                 const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
+                NavigableContainer ic;
+
                 CHECK(swap_iss != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
+                nav_job_container(ctx, s, &ic);
                 browsing_context_group_swap(ctx, proxy, nav_load_navigation_id(ctx, s), dest_url, origin,
-                                            final_flags, m.provenance, m.driven, m.pinned, swap_iss, held);
+                                            final_flags, &ic, m.provenance, m.driven, m.pinned, swap_iss, held);
+                navigable_container_free(&ic);
                 JS_FreeCString(ctx, swap_iss);
             }
         }
