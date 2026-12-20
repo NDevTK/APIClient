@@ -378,7 +378,9 @@ impl FrameDecoder {
 
     /// ZSTD_decompressContinue: consumes `src_size` bytes of input, exactly what the stage expects, and writes
     /// what it decodes to `dst` from `op`, which has `dst_capacity` bytes of room. `which` names the buffer
-    /// `dst` is. `src` holds the bytes, except that a skipped frame's are never read and `src` is empty.
+    /// `dst` is, and `dict` holds the dictionary's bytes. `src` holds the input, except that a skipped frame's
+    /// is never read and `src` is empty.
+    #[allow(clippy::too_many_arguments)]
     fn decompress_continue(
         &mut self,
         dst: &mut [u8],
@@ -387,6 +389,7 @@ impl FrameDecoder {
         dst_capacity: usize,
         src: &[u8],
         src_size: usize,
+        dict: Option<&[u8]>,
     ) -> ZstdResult<usize> {
         debug_assert!(
             src.len() == src_size || (self.stage == DStage::SkipFrame && src.is_empty()),
@@ -467,9 +470,10 @@ impl FrameDecoder {
             DStage::DecompressBlock | DStage::DecompressLastBlock => {
                 let r_size = match self.b_type {
                     BlockType::Compressed => {
+                        let w = self.history.window(which, dict);
                         let r = decompress_block_internal(
                             &mut self.block,
-                            &self.history,
+                            &w,
                             self.f_params.block_size_max as usize,
                             dst,
                             op,
@@ -564,7 +568,12 @@ impl FrameDecoder {
 
     /// ZSTD_decompressFrame: decodes the frame `*src` starts with into `dst` in one pass and advances `*src`
     /// past it. `dst` is the caller's room (Buf::Dst).
-    fn decompress_frame(&mut self, dst: &mut [u8], src: &mut &[u8]) -> ZstdResult<usize> {
+    fn decompress_frame(
+        &mut self,
+        dst: &mut [u8],
+        src: &mut &[u8],
+        dict: Option<&[u8]>,
+    ) -> ZstdResult<usize> {
         let input = *src;
         let mut ip = 0;
         let oend = dst.len();
@@ -590,7 +599,7 @@ impl FrameDecoder {
             let decoded_size = match bp.block_type {
                 BlockType::Compressed => decompress_block_internal(
                     &mut self.block,
-                    &self.history,
+                    &self.history.window(Buf::Dst, dict),
                     self.f_params.block_size_max as usize,
                     dst,
                     op,
@@ -751,6 +760,7 @@ impl DCtx {
             dst_size,
             src,
             src_size,
+            self.ddict.as_deref(),
         )?;
         if decoded_size == 0 && !is_skip_frame {
             self.stream_stage = StreamStage::Read;
@@ -1062,7 +1072,7 @@ impl DCtx {
                 },
                 dst_capacity,
             );
-            match self.d.decompress_frame(&mut dst[op..], &mut src) {
+            match self.d.decompress_frame(&mut dst[op..], &mut src, dict) {
                 Err(ErrorCode::PrefixUnknown) if more_than_1_frame => {
                     return Err(ErrorCode::SrcSizeWrong);
                 }

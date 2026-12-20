@@ -487,3 +487,101 @@ fn raw_and_rle_literals() {
     let (_, result) = decode(&mut DCtx::new(), &trailing, trailing.len(), 64);
     assert_eq!(result, Err(ErrorCode::CorruptionDetected));
 }
+
+/// Words from a fixed list picked by the LCG of lcg_text: the text testdata/words_*.zst compress, with
+/// repeats near and far.
+fn word_text(n: usize) -> Vec<u8> {
+    const WORDS: [&str; 16] = [
+        "zstd",
+        "window",
+        "offset",
+        "literal",
+        "match",
+        "sequence",
+        "frame",
+        "block",
+        "huffman",
+        "entropy",
+        "repeat",
+        "dictionary",
+        "stream",
+        "chrome",
+        "decoder",
+        "the",
+    ];
+    let mut x: u64 = 1;
+    let mut out = Vec::new();
+    while out.len() < n {
+        x = (x * 1_103_515_245 + 12_345) % (1 << 31);
+        out.extend_from_slice(WORDS[((x >> 16) % 16) as usize].as_bytes());
+        out.push(b' ');
+    }
+    out.truncate(n);
+    out
+}
+
+/// Frames with sequences, made by a scratch build of upstream zstd 10da6ba6's compressor over word_text(60000):
+/// words_w10.zst at level 19 with a 1 KiB window (ZSTD_c_windowLog 10) and a checksum, so the stream's window
+/// wraps many times and matches reach into the extDict; words_w17.zst at level 3 with a 128 KiB window;
+/// words_l1.zst at level 1 with a checksum. Each decodes in one pass and through the window, in pieces.
+#[test]
+fn sequences() {
+    let text = word_text(60_000);
+    for (name, data) in [
+        ("w10", &include_bytes!("../testdata/words_w10.zst")[..]),
+        ("w17", &include_bytes!("../testdata/words_w17.zst")[..]),
+        ("l1", &include_bytes!("../testdata/words_l1.zst")[..]),
+    ] {
+        for (in_step, out_step) in [
+            (data.len(), 1 << 20),
+            (data.len(), 60_000),
+            (data.len(), 4096),
+            (999, 1 << 20),
+            (1, 1),
+            (13, 3333),
+        ] {
+            let (output, result) = decode(&mut DCtx::new(), data, in_step, out_step);
+            assert_eq!(result, Ok(0), "{name}, input {in_step}, output {out_step}");
+            assert!(output == text, "{name}, input {in_step}, output {out_step}");
+        }
+    }
+}
+
+/// words_dict.zst: word_text(60000) compressed at level 19 against word_text(3000) as a raw-content
+/// dictionary (ZSTD_dct_rawContent), decoded with that dictionary loaded by reference; without it, it fails.
+#[test]
+fn raw_content_dictionary() {
+    let text = word_text(60_000);
+    let data = include_bytes!("../testdata/words_dict.zst");
+    let dict: std::rc::Rc<[u8]> = word_text(3000).into();
+    for (in_step, out_step) in [(data.len(), 1 << 20), (data.len(), 4096), (7, 1)] {
+        let mut dctx = DCtx::new();
+        dctx.load_dictionary_raw_content(dict.clone());
+        let (output, result) = decode(&mut dctx, data, in_step, out_step);
+        assert_eq!(result, Ok(0), "input {in_step}, output {out_step}");
+        assert!(output == text, "input {in_step}, output {out_step}");
+    }
+    let (_, result) = decode(&mut DCtx::new(), data, data.len(), 1 << 20);
+    assert!(result.is_err());
+}
+
+/// A frame with sequences and a checksum, corrupted anywhere, never panics, and decodes to the text or fails:
+/// some bits the format ignores (upstream zstd decodes byte 103 ^ 0x80 to the same text).
+#[test]
+fn sequences_corrupt() {
+    let data = include_bytes!("../testdata/words_w10.zst");
+    let text = word_text(60_000);
+    for at in (6..data.len()).step_by(97) {
+        for flip in [0x01, 0x80] {
+            let mut bad = data.to_vec();
+            bad[at] ^= flip;
+            for out_step in [1 << 20, 1000] {
+                let (output, result) = decode(&mut DCtx::new(), &bad, bad.len(), out_step);
+                assert!(
+                    result.is_err() || output == text,
+                    "byte {at} ^ {flip:#x}, output {out_step}"
+                );
+            }
+        }
+    }
+}
