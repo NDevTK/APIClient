@@ -1,9 +1,9 @@
-//! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1.
-//! - Named residual. Not covered: the frame cases' packets read whole, each driving its frame bytes through
-//!   process_ietf_frame_data after its header; and the cases whose crypters CryptoUtils::CreateInitialObfuscators
-//!   makes (UndecryptablePacketWithDecrypter, UndecryptableCoalescedPacket, CoalescedPacketWithZeroesRoundTrip,
-//!   ConstructEncryptedPacket*, whose builder also needs QuicPacketCreator). Next diff: the frame cases move to
-//!   ProcessPacket as the direct drive is deleted. Absence shows as a frame case whose header no reader checks.
+//! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1. The read cases read whole packets through
+//! ProcessPacket (the QuicFramerTest fixture); the Build cases build them with BuildDataPacket.
+//! - Named residual. Not covered: the cases whose crypters CryptoUtils::CreateInitialObfuscators makes
+//!   (UndecryptablePacketWithDecrypter, UndecryptableCoalescedPacket, CoalescedPacketWithZeroesRoundTrip, and
+//!   ConstructEncryptedPacket*, whose builder also needs QuicPacketCreator). Next diff: CryptoUtils' Initial
+//!   obfuscators with the version 1 AEADs. Absence shows as no case reading a packet AES-GCM protected.
 //! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
 //!   borrowed mutably while it calls the visitor; the cases only gQUIC runs (AckFrameFirstAckBlockLengthZero,
 //!   AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY, public reset, LongPacketHeader,
@@ -277,9 +277,6 @@ fn framer_test_connection_id_plus_one() -> QuicConnectionId {
     test_connection_id(0xFEDCBA9876543211)
 }
 
-/// The fragments of a short-header packet: type byte, 8-byte connection ID and 4-byte packet number.
-const SHORT_HEADER_FRAGMENTS: usize = 3;
-
 /// A piece of a test packet, and the error a packet cut off within it gives.
 struct Fragment {
     error_if_missing: &'static str,
@@ -293,10 +290,7 @@ fn frag(error_if_missing: &'static str, fragment: &[u8]) -> Fragment {
     }
 }
 
-/// A client's short header, which carries no connection ID: type byte and 4-byte packet number.
-const CLIENT_SHORT_HEADER_FRAGMENTS: usize = 2;
-
-/// A short header, which the direct drive skips.
+/// A short header to a server: type byte, 8-byte connection ID and 4-byte packet number.
 fn short_header() -> Vec<Fragment> {
     vec![
         frag("", &[0x43]),
@@ -747,76 +741,64 @@ impl QuicFramerTest {
     }
 }
 
-/// The direct drive: `packet`'s frames, after its header's `header_len` bytes, read at the 1-RTT level.
-fn process_frames(
-    framer: &mut QuicFramer,
-    visitor: &mut TestQuicVisitor,
-    packet: &[u8],
-    header_len: usize,
-) -> bool {
-    let mut reader = QuicDataReader::new(&packet[header_len..]);
-    framer.process_ietf_frame_data(
-        visitor,
-        &mut reader,
-        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
-        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
-    )
+/// The fixture of a frame case, SetDecrypterLevel(ENCRYPTION_FORWARD_SECURE) made, at `perspective`.
+fn frame_test(perspective: Perspective) -> QuicFramerTest {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+    t.framer.set_perspective_for_tests(perspective);
+    t
 }
 
-/// CheckFramingBoundaries: each prefix of the packet that ends within a fragment with an error fails with it.
+/// `packet`, a short header packet to `perspective`, read whole by a frame case's fixture; one that reads was
+/// decrypted as CheckDecryption checks, after an 8-byte connection ID to a server and none to a client.
+fn process_whole_packet(
+    packet: &[u8],
+    perspective: Perspective,
+) -> (QuicFramer, TestQuicVisitor, bool) {
+    let mut t = frame_test(perspective);
+    let ok = t.process_packet(packet);
+    if ok {
+        let destination_connection_id_length = match perspective {
+            Perspective::IS_SERVER => 8,
+            Perspective::IS_CLIENT => 0,
+        };
+        t.check_decryption(
+            packet,
+            !INCLUDE_VERSION,
+            destination_connection_id_length,
+            0,
+        );
+    }
+    (t.framer, t.visitor, ok)
+}
+
+/// The packet `fragments` assemble, to a server, read as process_whole_packet reads it.
+fn process_fragments(fragments: &[Fragment]) -> (QuicFramer, TestQuicVisitor, bool) {
+    process_whole_packet(&assemble(fragments), Perspective::IS_SERVER)
+}
+
+/// `packet` encrypted by the fixture's TestEncrypter at the Initial level, which leaves it as it is.
+fn encrypt_initial_payload(framer: &mut QuicFramer, packet: &QuicPacket<'_>) -> Vec<u8> {
+    let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    let header = build_header();
+    let encrypted_length = framer.encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        header.packet_number,
+        packet,
+        &mut buffer,
+    );
+    assert_ne!(0, encrypted_length);
+    buffer.truncate(encrypted_length);
+    buffer
+}
+
+/// CheckFramingBoundaries over a frame case's fixture at `perspective`.
 fn check_framing_boundaries(
     fragments: &[Fragment],
-    header_fragments: usize,
+    perspective: Perspective,
     error_code: QuicErrorCode,
 ) {
-    let packet = assemble(fragments);
-    let header_len: usize = fragments[..header_fragments]
-        .iter()
-        .map(|f| f.fragment.len())
-        .sum();
-    for i in header_len..packet.len() {
-        let mut len = 0;
-        let mut expected_error = "";
-        for fragment in fragments {
-            len += fragment.fragment.len();
-            if i < len {
-                expected_error = fragment.error_if_missing;
-                break;
-            }
-        }
-        if expected_error.is_empty() {
-            continue;
-        }
-        let mut framer = test_framer();
-        let mut visitor = TestQuicVisitor::default();
-        assert!(
-            !process_frames(&mut framer, &mut visitor, &packet[..i], header_len),
-            "len: {i}"
-        );
-        assert_eq!(expected_error, framer.detailed_error(), "len: {i}");
-        assert_eq!(error_code, framer.error(), "len: {i}");
-    }
-}
-
-/// Processes `fragments`' frames with a fresh framer, returning it, the visitor and whether processing succeeded.
-fn process_fragments(fragments: &[Fragment]) -> (QuicFramer, TestQuicVisitor, bool) {
-    process_fragments_after(fragments, SHORT_HEADER_FRAGMENTS)
-}
-
-/// process_fragments for a header of `header_fragments` fragments.
-fn process_fragments_after(
-    fragments: &[Fragment],
-    header_fragments: usize,
-) -> (QuicFramer, TestQuicVisitor, bool) {
-    let packet = assemble(fragments);
-    let header_len: usize = fragments[..header_fragments]
-        .iter()
-        .map(|f| f.fragment.len())
-        .sum();
-    let mut framer = test_framer();
-    let mut visitor = TestQuicVisitor::default();
-    let ok = process_frames(&mut framer, &mut visitor, &packet, header_len);
-    (framer, visitor, ok)
+    frame_test(perspective).check_framing_boundaries(fragments, error_code);
 }
 
 /// A short-header packet followed by `frames`.
@@ -974,9 +956,8 @@ fn padding_frame() {
         // paddings
         0x00, 0x00,
     ];
-    let mut framer = test_framer();
-    let mut visitor = TestQuicVisitor::default();
-    assert!(process_frames(&mut framer, &mut visitor, &packet_ietf, 13));
+    let (framer, visitor, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
+    assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
 
     assert_eq!(1, visitor.stream_frames.len());
@@ -1032,7 +1013,7 @@ fn stream_frame() {
 
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_DATA,
     );
 }
@@ -1074,7 +1055,7 @@ fn empty_stream_frame() {
 
     check_framing_boundaries(
         &packet,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_DATA,
     );
 }
@@ -1109,7 +1090,7 @@ fn ack_frame_one_ack_block() {
 
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1133,7 +1114,7 @@ fn first_ack_frame_underflow() {
     assert!(!ok);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1175,7 +1156,7 @@ fn third_ack_block_underflow_gap() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1221,7 +1202,7 @@ fn third_ack_block_underflow_ack() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1253,7 +1234,7 @@ fn ack_block_underflow_gap_wrap() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1283,7 +1264,7 @@ fn ack_block_underflow_ack_wrap() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -1353,36 +1334,35 @@ fn ack_receive_timestamps_disabled_by_default() {
         (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 5), received),
         (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 4), received),
     ];
-    let mut framer = test_framer();
-    let data = build_data_packet(&mut framer, &[QuicFrame::Ack(Box::new(ack_frame))], None)
-        .map(|packet| packet.data().to_vec());
-    assert_eq!(without_times, data);
-    let data = data.expect("the ACK is written");
-
-    let mut visitor = TestQuicVisitor::default();
-    assert!(process_frames(
-        &mut framer,
-        &mut visitor,
-        &data,
-        BUILD_HEADER_SIZE
-    ));
-    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
-    assert_eq!(1, visitor.ack_frames.len());
-    assert!(visitor.ack_frames[0].received_packet_times.is_empty());
+    let mut t = frame_test(Perspective::IS_CLIENT);
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
+        Box::new(TaggingDecrypter::strict(0)),
+    );
+    t.framer.set_key_update_support_for_connection(true);
+    let data = build_data_packet(&mut t.framer, &[QuicFrame::Ack(Box::new(ack_frame))], None)
+        .expect("the ACK is written");
+    assert_eq!(without_times.as_deref(), Some(data.data()));
+    let encrypted = encrypt_packet_with_tag_and_phase(&data, 0, false);
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    assert!(t.process_packet(&encrypted));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(1, t.visitor.ack_frames.len());
+    assert!(t.visitor.ack_frames[0].received_packet_times.is_empty());
 }
 
 /// With no maximum of receive timestamps per ACK, which Chrome never sets, an ACK_RECEIVE_TIMESTAMPS frame is
-/// refused.
+/// refused. quiche has its peer write the frame, which this port's writer never does, so the frame is written by
+/// hand.
 #[test]
 fn ack_receive_timestamps_error_by_default() {
     for frame_type in [0x03178307u32, 0x03178308] {
         // The type as a 4-byte variable-length integer, then an ACK's largest acked, delay, count and block.
-        let mut packet = vec![0u8; 13];
+        let mut packet = assemble(&short_header());
         packet.extend((frame_type | 0x8000_0000).to_be_bytes());
         packet.extend([VAR_INT62_TWO_BYTES + 0x12, 0x34, 0x00, 0x00, 0x00]);
-        let mut framer = test_framer();
-        let mut visitor = TestQuicVisitor::default();
-        assert!(!process_frames(&mut framer, &mut visitor, &packet, 13));
+        let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
+        assert!(!ok);
         assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, framer.error());
         assert_eq!("Unsupported frame type.", framer.detailed_error());
         assert!(visitor.ack_frames.is_empty());
@@ -2379,18 +2359,16 @@ fn ietf_ack_frame_truncation() {
     ack_frame.ecn_counters = Some(QuicEcnCounts::new(100, 10000, 1000000));
     let num_intervals = ack_frame.packets.num_intervals();
     let frames = [QuicFrame::Ack(Box::new(ack_frame))];
-    let mut framer = test_framer();
-    let raw_ack_packet = build_data_packet(&mut framer, &frames, None).expect("the ACK is written");
+    let mut t = frame_test(Perspective::IS_CLIENT);
+    let raw_ack_packet =
+        build_data_packet(&mut t.framer, &frames, None).expect("the ACK is written");
+    let encrypted = encrypt_initial_payload(&mut t.framer, &raw_ack_packet);
 
-    let mut visitor = TestQuicVisitor::default();
-    assert!(process_frames(
-        &mut framer,
-        &mut visitor,
-        raw_ack_packet.data(),
-        BUILD_HEADER_SIZE
-    ));
-    assert_eq!(1, visitor.ack_frames.len());
-    let processed_ack_frame = &visitor.ack_frames[0];
+    // The ACK packet reads back as an ACK frame.
+    t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+    assert!(t.process_packet(&encrypted));
+    assert_eq!(1, t.visitor.ack_frames.len());
+    let processed_ack_frame = &t.visitor.ack_frames[0];
     assert_eq!(
         QuicPacketNumber::new(MAX_IETF_VAR_INT),
         largest_acked(processed_ack_frame)
@@ -2921,14 +2899,6 @@ fn check_ack_packet_sizes_with_two_ranges() {
     assert_eq!(vec![8, 10], get_ack_frame_sizes(&ack_frame));
 }
 
-/// A packet's frames after its first `header_len` bytes, read with a fresh framer.
-fn process_packet(packet: &[u8], header_len: usize) -> (QuicFramer, TestQuicVisitor, bool) {
-    let mut framer = test_framer();
-    let mut visitor = TestQuicVisitor::default();
-    let ok = process_frames(&mut framer, &mut visitor, packet, header_len);
-    (framer, visitor, ok)
-}
-
 /// FramerTestConnectionIdNineBytes.
 fn framer_test_connection_id_nine_bytes() -> QuicConnectionId {
     QuicConnectionId::new(&[0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10, 0x42])
@@ -2979,7 +2949,7 @@ fn stream_frame_2_byte_stream_id() {
     assert_eq!(b"hello world!", data.as_slice());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_DATA,
     );
 }
@@ -3029,7 +2999,7 @@ fn stream_frame_1_byte_stream_id() {
     assert_eq!(b"hello world!", data.as_slice());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_DATA,
     );
 }
@@ -3064,7 +3034,7 @@ fn ack_frame_one_ack_block_max_length() {
     assert_eq!(4660, frame.packets.num_packets_slow());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_ACK_DATA,
     );
 }
@@ -3112,7 +3082,7 @@ fn rst_stream_frame() {
     assert_eq!(STREAM_OFFSET, frame.byte_offset);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_RST_STREAM_DATA,
     );
 }
@@ -3167,7 +3137,7 @@ fn connection_close_frame() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
     );
 }
@@ -3222,7 +3192,7 @@ fn connection_close_frame_with_unknown_error_code() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
     );
 }
@@ -3280,7 +3250,7 @@ fn connection_close_frame_with_extracted_info_ignore_gquic() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
     );
 }
@@ -3331,7 +3301,7 @@ fn application_close_frame() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
     );
 }
@@ -3388,7 +3358,7 @@ fn application_close_frame_extract() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_CONNECTION_CLOSE_DATA,
     );
 }
@@ -3421,7 +3391,7 @@ fn max_data_frame() {
     assert_eq!(STREAM_OFFSET, frame.max_data);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_MAX_DATA_FRAME_DATA,
     );
 }
@@ -3459,7 +3429,7 @@ fn max_stream_data_frame() {
     assert_eq!(STREAM_OFFSET, frame.max_data);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_MAX_STREAM_DATA_FRAME_DATA,
     );
 }
@@ -3497,7 +3467,7 @@ fn blocked_frame() {
     assert_eq!(STREAM_ID, frame.stream_id);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_BLOCKED_DATA,
     );
 }
@@ -3517,7 +3487,7 @@ fn ping_frame() {
         // frame type (IETF_PING frame)
         0x01,
     ];
-    let (framer, visitor, ok) = process_packet(&packet_ietf, 13);
+    let (framer, visitor, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(1, visitor.ping_frames.len());
@@ -3537,7 +3507,7 @@ fn handshake_done_frame() {
         // frame type (Handshake done frame)
         0x1e,
     ];
-    let (framer, visitor, ok) = process_packet(&packet, 13);
+    let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(1, visitor.handshake_done_frames.len());
@@ -3565,7 +3535,7 @@ fn parse_ack_frequency_frame() {
         // reordering_threshold = 0 (ignore order)
         0x00,
     ];
-    let (framer, visitor, ok) = process_packet(&packet, 13);
+    let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(1, visitor.ack_frequency_frames.len());
@@ -3590,7 +3560,7 @@ fn parse_immediate_ack_frame() {
         // immediate ack frame type
         0x1F,
     ];
-    let (framer, visitor, ok) = process_packet(&packet, 13);
+    let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(1, visitor.immediate_ack_frames.len());
@@ -3618,13 +3588,13 @@ fn parse_reset_stream_at_frame() {
         // reliable size
         0x10,
     ];
-    let mut framer = test_framer();
-    framer.set_process_reset_stream_at(true);
-    let mut visitor = TestQuicVisitor::default();
-    assert!(process_frames(&mut framer, &mut visitor, &packet, 13));
-    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
-    assert_eq!(1, visitor.reset_stream_at_frames.len());
-    let frame = &visitor.reset_stream_at_frames[0];
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.framer.set_process_reset_stream_at(true);
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    t.check_decryption(&packet, !INCLUDE_VERSION, 8, 0);
+    assert_eq!(1, t.visitor.reset_stream_at_frames.len());
+    let frame = &t.visitor.reset_stream_at_frames[0];
     assert_eq!(0x00, frame.stream_id);
     assert_eq!(0x1e, frame.error);
     assert_eq!(0x20, frame.final_offset);
@@ -3653,12 +3623,11 @@ fn parse_invalid_reset_stream_at_frame() {
         // reliable size
         0x30,
     ];
-    let mut framer = test_framer();
-    framer.set_process_reset_stream_at(true);
-    let mut visitor = TestQuicVisitor::default();
-    assert!(!process_frames(&mut framer, &mut visitor, &packet, 13));
-    assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, framer.error());
-    assert_eq!(0, visitor.reset_stream_at_frames.len());
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.framer.set_process_reset_stream_at(true);
+    assert!(!t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, t.framer.error());
+    assert_eq!(0, t.visitor.reset_stream_at_frames.len());
 }
 
 #[test]
@@ -3683,7 +3652,7 @@ fn datagram_frame() {
     assert_eq!(8, visitor.datagram_frames[1].len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_DATAGRAM_DATA,
     );
 }
@@ -3722,7 +3691,7 @@ fn crypto_frame() {
     assert_eq!(b"hello world!", data.as_slice());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_FRAME_DATA,
     );
 }
@@ -3768,15 +3737,14 @@ fn stop_packet_processing() {
         VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
         VAR_INT62_ONE_BYTE,
     ];
-    let mut framer = test_framer();
-    let mut visitor = TestQuicVisitor {
-        stop_on_stream_frame: true,
-        ..TestQuicVisitor::default()
-    };
-    assert!(process_frames(&mut framer, &mut visitor, &packet_ietf, 13));
-    assert_eq!(1, visitor.stream_frames.len());
-    assert_eq!(0, visitor.ack_frames.len());
-    assert_eq!(0, visitor.error_count);
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.visitor.stop_on_stream_frame = true;
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    assert_eq!(0, t.visitor.error_count);
+    assert_eq!(1, t.visitor.complete_packets);
 }
 
 #[test]
@@ -3805,7 +3773,7 @@ fn ietf_blocked_frame() {
     assert_eq!(STREAM_OFFSET, visitor.blocked_frames[0].offset);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_BLOCKED_DATA,
     );
 }
@@ -3841,29 +3809,25 @@ fn ietf_stream_blocked_frame() {
     assert_eq!(STREAM_OFFSET, visitor.blocked_frames[0].offset);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STREAM_BLOCKED_DATA,
     );
 }
 
-/// The MAX_STREAMS frame `fragments` hold, after `header_fragments`, read and checked against `stream_count`
-/// and `unidirectional`, and its boundaries.
+/// The MAX_STREAMS frame of `fragments`, a packet to `perspective`, read and checked against `stream_count` and
+/// `unidirectional`, and its boundaries.
 fn check_max_streams(
     fragments: &[Fragment],
-    header_fragments: usize,
+    perspective: Perspective,
     stream_count: u32,
     unidirectional: bool,
 ) {
-    let (framer, visitor, ok) = process_fragments_after(fragments, header_fragments);
+    let (framer, visitor, ok) = process_whole_packet(&assemble(fragments), perspective);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(stream_count, visitor.max_streams_frames[0].stream_count);
     assert_eq!(unidirectional, visitor.max_streams_frames[0].unidirectional);
-    check_framing_boundaries(
-        fragments,
-        header_fragments,
-        QuicErrorCode::QUIC_MAX_STREAMS_DATA,
-    );
+    check_framing_boundaries(fragments, perspective, QuicErrorCode::QUIC_MAX_STREAMS_DATA);
 }
 
 #[test]
@@ -3877,7 +3841,7 @@ fn bidi_max_streams_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, false);
+    check_max_streams(&packet_ietf, Perspective::IS_SERVER, 3, false);
 }
 
 #[test]
@@ -3891,7 +3855,7 @@ fn unidi_max_streams_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_max_streams(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+    check_max_streams(&packet_ietf, Perspective::IS_CLIENT, 3, true);
 }
 
 #[test]
@@ -3905,7 +3869,7 @@ fn server_unidi_max_streams_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, true);
+    check_max_streams(&packet_ietf, Perspective::IS_SERVER, 3, true);
 }
 
 #[test]
@@ -3919,13 +3883,13 @@ fn client_unidi_max_streams_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_max_streams(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+    check_max_streams(&packet_ietf, Perspective::IS_CLIENT, 3, true);
 }
 
 /// A stream count whose stream IDs would pass the 32 bits the implementation keeps is read as it is; the
 /// four combinations of direction and initiator.
-fn check_max_streams_too_big(packet_ietf: &[u8], header_len: usize, unidirectional: bool) {
-    let (framer, visitor, ok) = process_packet(packet_ietf, header_len);
+fn check_max_streams_too_big(packet_ietf: &[u8], perspective: Perspective, unidirectional: bool) {
+    let (framer, visitor, ok) = process_whole_packet(packet_ietf, perspective);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(0x40000000, visitor.max_streams_frames[0].stream_count);
@@ -3950,7 +3914,7 @@ fn bidi_max_streams_frame_too_big() {
         // IDs in the range 0x1 00000000 to 0x1 00000003.
         VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
     ];
-    check_max_streams_too_big(&packet_ietf, 13, false);
+    check_max_streams_too_big(&packet_ietf, Perspective::IS_SERVER, false);
 }
 
 #[test]
@@ -3970,7 +3934,7 @@ fn client_bidi_max_streams_frame_too_big() {
         // IDs in the range 0x1 00000000 to 0x1 00000003.
         VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
     ];
-    check_max_streams_too_big(&packet_ietf, 5, false);
+    check_max_streams_too_big(&packet_ietf, Perspective::IS_CLIENT, false);
 }
 
 #[test]
@@ -3991,7 +3955,7 @@ fn server_unidi_max_streams_frame_too_big() {
         // IDs in the range 0x1 00000000 to 0x1 00000003.
         VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
     ];
-    check_max_streams_too_big(&packet_ietf, 13, true);
+    check_max_streams_too_big(&packet_ietf, Perspective::IS_SERVER, true);
 }
 
 #[test]
@@ -4011,7 +3975,7 @@ fn client_unidi_max_streams_frame_too_big() {
         // IDs in the range 0x1 00000000 to 0x1 00000003.
         VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
     ];
-    check_max_streams_too_big(&packet_ietf, 5, true);
+    check_max_streams_too_big(&packet_ietf, Perspective::IS_CLIENT, true);
 }
 
 #[test]
@@ -4029,7 +3993,7 @@ fn max_streams_frame_zero_count() {
         // max. streams == 0.
         VAR_INT62_ONE_BYTE,
     ];
-    let (_, _, ok) = process_packet(&packet_ietf, 13);
+    let (_, _, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert!(ok);
 }
 
@@ -4044,18 +4008,18 @@ fn server_bidi_streams_blocked_frame() {
             &[VAR_INT62_ONE_BYTE],
         ),
     ]);
-    check_max_streams(&packet_ietf, SHORT_HEADER_FRAGMENTS, 0, true);
+    check_max_streams(&packet_ietf, Perspective::IS_SERVER, 0, true);
 }
 
-/// The STREAMS_BLOCKED frame `fragments` hold, after `header_fragments`, read and checked against
-/// `stream_count` and `unidirectional`, and its boundaries.
+/// The STREAMS_BLOCKED frame of `fragments`, a packet to `perspective`, read and checked against `stream_count`
+/// and `unidirectional`, and its boundaries.
 fn check_streams_blocked(
     fragments: &[Fragment],
-    header_fragments: usize,
+    perspective: Perspective,
     stream_count: u32,
     unidirectional: bool,
 ) {
-    let (framer, visitor, ok) = process_fragments_after(fragments, header_fragments);
+    let (framer, visitor, ok) = process_whole_packet(&assemble(fragments), perspective);
     assert!(ok);
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(stream_count, visitor.streams_blocked_frames[0].stream_count);
@@ -4065,7 +4029,7 @@ fn check_streams_blocked(
     );
     check_framing_boundaries(
         fragments,
-        header_fragments,
+        perspective,
         QuicErrorCode::QUIC_STREAMS_BLOCKED_DATA,
     );
 }
@@ -4081,7 +4045,7 @@ fn bidi_streams_blocked_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, false);
+    check_streams_blocked(&packet_ietf, Perspective::IS_SERVER, 3, false);
 }
 
 #[test]
@@ -4095,7 +4059,7 @@ fn unidi_streams_blocked_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 3, true);
+    check_streams_blocked(&packet_ietf, Perspective::IS_SERVER, 3, true);
 }
 
 #[test]
@@ -4109,7 +4073,7 @@ fn client_unidi_streams_blocked_frame() {
             &[VAR_INT62_ONE_BYTE + 0x03],
         ),
     ]);
-    check_streams_blocked(&packet_ietf, CLIENT_SHORT_HEADER_FRAGMENTS, 3, true);
+    check_streams_blocked(&packet_ietf, Perspective::IS_CLIENT, 3, true);
 }
 
 /// A STREAMS_BLOCKED count past the implementation's limit is refused; direction and initiator do not matter.
@@ -4130,7 +4094,7 @@ fn streams_blocked_frame_too_big() {
         // IDs in the range 0x1 00000000 to 0x1 00000003.
         VAR_INT62_EIGHT_BYTES, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x01,
     ];
-    let (framer, _, ok) = process_packet(&packet_ietf, 5);
+    let (framer, _, ok) = process_whole_packet(&packet_ietf, Perspective::IS_CLIENT);
     assert!(!ok);
     assert_eq!(QuicErrorCode::QUIC_STREAMS_BLOCKED_DATA, framer.error());
     assert_eq!(
@@ -4150,7 +4114,7 @@ fn streams_blocked_frame_zero_count() {
             &[VAR_INT62_ONE_BYTE],
         ),
     ]);
-    check_streams_blocked(&packet_ietf, SHORT_HEADER_FRAGMENTS, 0, true);
+    check_streams_blocked(&packet_ietf, Perspective::IS_SERVER, 0, true);
 }
 
 #[test]
@@ -4196,7 +4160,7 @@ fn new_connection_id_frame() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
     );
 }
@@ -4244,7 +4208,7 @@ fn new_connection_id_frame_variable_length() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_NEW_CONNECTION_ID_DATA,
     );
 }
@@ -4406,7 +4370,7 @@ fn new_token_frame() {
     );
     check_framing_boundaries(
         &packet,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_NEW_TOKEN,
     );
 }
@@ -4438,7 +4402,7 @@ fn ietf_stop_sending_frame() {
     assert_eq!(0x7654, frame.ietf_error_code);
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_STOP_SENDING_FRAME_DATA,
     );
 }
@@ -4463,7 +4427,7 @@ fn ietf_path_challenge_frame() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_PATH_CHALLENGE_DATA,
     );
 }
@@ -4488,7 +4452,7 @@ fn ietf_path_response_frame() {
     );
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_PATH_RESPONSE_DATA,
     );
 }
@@ -4654,7 +4618,7 @@ fn retire_connection_id_frame() {
     assert_eq!(0, visitor.ack_frames.len());
     check_framing_boundaries(
         &packet_ietf,
-        SHORT_HEADER_FRAGMENTS,
+        Perspective::IS_SERVER,
         QuicErrorCode::QUIC_INVALID_RETIRE_CONNECTION_ID_DATA,
     );
 }
@@ -4681,7 +4645,7 @@ fn ack_frame_with_invalid_largest_observed() {
         // First ack block length
         VAR_INT62_ONE_BYTE,
     ];
-    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    let (framer, _, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert!(!ok);
     assert_eq!("Largest acked is 0.", framer.detailed_error());
 }
@@ -4708,7 +4672,7 @@ fn first_ack_block_just_under_flow() {
         // First ack block length
         VAR_INT62_ONE_BYTE + 0x02,
     ];
-    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    let (framer, _, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert!(!ok);
     assert_eq!(
         "Underflow with first ack block length 3 largest acked is 2.",
@@ -4746,7 +4710,7 @@ fn third_ack_block_just_underflow() {
         // ack block length
         VAR_INT62_ONE_BYTE + 0x05,
     ];
-    let (framer, _, ok) = process_packet(&packet_ietf, 13);
+    let (framer, _, ok) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert!(!ok);
     assert_eq!(
         "Underflow with ack block length 6 latest ack block end is 5.",
@@ -4835,7 +4799,7 @@ fn overly_large_ack_delay() {
         // first ack block length.
         VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
     ];
-    let (_, visitor, _) = process_packet(&packet_ietf, 13);
+    let (_, visitor, _) = process_whole_packet(&packet_ietf, Perspective::IS_SERVER);
     assert_eq!(1, visitor.ack_frames.len());
     assert_eq!(
         QuicTimeDelta::infinite(),
@@ -4869,19 +4833,16 @@ fn error_when_unexpected_frame_type_encountered() {
         // unexpected ietf ack frame type in 0-RTT packet
         0x02,
     ];
-    let mut framer = test_framer();
-    let mut visitor = TestQuicVisitor::default();
-    let mut reader = QuicDataReader::new(&packet[28..]);
-    assert!(!framer.process_ietf_frame_data(
-        &mut visitor,
-        &mut reader,
-        EncryptionLevel::ENCRYPTION_ZERO_RTT,
-        EncryptionLevel::ENCRYPTION_ZERO_RTT,
-    ));
-    assert_eq!(QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION, framer.error());
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    assert!(!t.process_packet(&packet));
+    assert_eq!(
+        QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+        t.framer.error()
+    );
     assert_eq!(
         "IETF frame type IETF_ACK is unexpected at encryption level ENCRYPTION_ZERO_RTT",
-        framer.detailed_error()
+        t.framer.detailed_error()
     );
 }
 
@@ -4897,21 +4858,20 @@ fn report_ecn_counts_if_present() {
             QuicFrame::Padding(padding_frame),
             QuicFrame::Ack(Box::new(ack_frame)),
         ];
-        let mut framer = test_framer();
+        let mut t = frame_test(Perspective::IS_CLIENT);
         let raw_ack_packet =
-            build_data_packet(&mut framer, &frames, None).expect("the frames are written");
+            build_data_packet(&mut t.framer, &frames, None).expect("the frames are written");
+        let encrypted = encrypt_initial_payload(&mut t.framer, &raw_ack_packet);
 
-        let mut visitor = TestQuicVisitor::default();
-        assert!(process_frames(
-            &mut framer,
-            &mut visitor,
-            raw_ack_packet.data(),
-            BUILD_HEADER_SIZE
-        ));
-        assert_eq!(1, visitor.padding_frames.len());
-        assert_eq!(1, visitor.ack_frames.len());
-        assert_eq!(1, visitor.ack_frames[0].packets.num_intervals());
-        assert_eq!(ecn_counters, visitor.ack_frames[0].ecn_counters);
+        // The ACK packet reads back as an ACK frame.
+        t.framer.set_perspective_for_tests(Perspective::IS_SERVER);
+        assert!(t.process_packet(&encrypted));
+        assert_eq!(1, t.visitor.packet_count);
+        assert_eq!(1, t.visitor.padding_frames.len());
+        assert_eq!(1, t.visitor.ack_frames.len());
+        assert_eq!(1, t.visitor.ack_frames[0].packets.num_intervals());
+        assert_eq!(ecn_counters, t.visitor.ack_frames[0].ecn_counters);
+        assert_eq!(1, t.visitor.complete_packets);
     }
 }
 
@@ -4923,14 +4883,15 @@ fn ack_frame_infinite_delay_sized_as_written() {
         let ack_frame = init_ack_frame(5);
         assert!(ack_frame.ack_delay_time.is_infinite());
         let frames = [QuicFrame::Ack(Box::new(ack_frame))];
-        let mut framer = test_framer();
+        let mut t = frame_test(Perspective::IS_SERVER);
+        let framer = &mut t.framer;
         framer.set_local_ack_delay_exponent(exponent);
         framer.set_peer_ack_delay_exponent(exponent);
         let size = framer.get_serialized_frame_length(&frames[0], 100, true, true);
         // The type, largest acked, delay, range count and first range.
         assert_eq!(1 + 1 + 8 + 1 + 1, size, "exponent {exponent}");
         let data = build_unsized_data_packet_sized(
-            &mut framer,
+            framer,
             &build_header(),
             &frames,
             BUILD_HEADER_SIZE + size,
@@ -4939,15 +4900,9 @@ fn ack_frame_infinite_delay_sized_as_written() {
         .expect("the ACK is written");
         assert_eq!(BUILD_HEADER_SIZE + size, data.length());
 
-        let mut visitor = TestQuicVisitor::default();
-        assert!(process_frames(
-            &mut framer,
-            &mut visitor,
-            data.data(),
-            BUILD_HEADER_SIZE
-        ));
-        assert!(visitor.ack_frames[0].ack_delay_time.is_infinite());
-        assert_eq!(5, visitor.ack_frames[0].packets.num_packets_slow());
+        assert!(t.process_packet(data.data()));
+        assert!(t.visitor.ack_frames[0].ack_delay_time.is_infinite());
+        assert_eq!(5, t.visitor.ack_frames[0].packets.num_packets_slow());
     }
 }
 
