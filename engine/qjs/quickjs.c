@@ -1833,13 +1833,19 @@ typedef struct JSObjectCreation {
     /* Where the page was standing: JS_RunningSiteHash's fold of the running body's locator with the source
        line and column of the opcode it is at. 0 is not a reserved "no site": the ORDINAL says whether there is
        a name, for the reason JS_RunningSiteHash returns a code rather than a sentinel hash — host time is a large and
-       meaningful population and a reserved value real sites can also fold to would seat it on top of them. */
-    uint64_t site;
+       meaningful population and a reserved value real sites can also fold to would seat it on top of them.
+       Where `def_name` is set the object is named by its definition and has no site: the member holds the
+       serial of the realm whose function list defined it (JSContext.serial), which JS_IntrinsicName compares
+       against the asking realm so one name never denotes two realms' objects. */
+    union {
+        uint64_t site;
+        uint64_t def_realm;
+    };
     uint32_t creation_ord;
     /* The definition name of an object a realm's function list defines (JS_DEF_OBJECT: `%globalThis.Math%`),
-       an owned atom freed by free_object, JS_ATOM_NULL on every other object. It is read only to compose the
-       names of the builtins defined on this object (js_def_name), never answered for the object itself: a
-       plain object records no realm, and a name must not denote two realms' objects. */
+       an owned atom freed by free_object, JS_ATOM_NULL on every other object. It names the object in its own
+       realm (JS_IntrinsicName) and composes the names of the builtins defined on it (js_def_name). Such an
+       object has creation ordinal 0: it is named by its definition, as a builtin C function is. */
     JSAtom def_name;
 } JSObjectCreation;
 
@@ -52031,8 +52037,14 @@ static void fg_name(FGWriter *w, FGBuf *out, JSObject *p)
     if (*s.def_name == JS_ATOM_NULL) {
         fg_u8(out, 'N');
     } else {
+        JSContext *realm = NULL;
+
+        /* The defining realm by its serial (JSObjectCreation's def_realm), held by index as a function's is. */
+        while ((realm = JS_NextRealm(w->ctx->rt, realm)) != NULL && realm->serial != p->u.object.def_realm) { }
+        CHECK(realm != NULL, "flow graph: a namespace object's defining realm is not in its runtime");
         fg_u8(out, 'D');
         fg_key(w, out, *s.def_name);
+        fg_u32(out, fg_realm(w, realm));
     }
 }
 
@@ -54093,7 +54105,14 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                 CHECK(t == 'N' || t == 'D', "flow graph: an object's definition name carries a tag this reader "
                                             "does not know");
                 DCHECK(*s.def_name == JS_ATOM_NULL, "a rebuilt object's shell was allocated with a definition name");
-                if (t == 'D') *s.def_name = fg_rkey(&r);
+                if (t == 'D') {
+                    uint32_t ri;
+
+                    *s.def_name = fg_rkey(&r);
+                    ri = fg_r32(&r);
+                    CHECK(ri < g->n_realms, "flow graph: a namespace object names a realm the graph does not hold");
+                    sp->u.object.def_realm = g->realms[ri]->serial;
+                }
             }
         }
         if (scratch && g->named_objs[i]) {
@@ -75874,7 +75893,13 @@ static JSValue js_new_object_def_list(JSContext *ctx, JSValueConst proto, const 
         JS_FreeAtom(ctx, def_name);
         return obj;
     }
-    JS_VALUE_GET_OBJ(obj)->u.object.def_name = def_name;
+    if (def_name != JS_ATOM_NULL) {
+        JSObject *p = JS_VALUE_GET_OBJ(obj);
+
+        p->u.object.def_name = def_name;
+        p->u.object.def_realm = ctx->serial;
+        p->u.object.creation_ord = 0;
+    }
     if (JS_SetPropertyFunctionList(ctx, obj, fields, n_fields)) {
         JS_FreeValue(ctx, obj);
         return JS_EXCEPTION;
@@ -93912,6 +93937,17 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
         if (p->u.cfunc.realm != ctx) return -1;
         name = intrinsic_atom_str(rt, db, sizeof db, p->u.cfunc.named.def_name);
         DCHECK(name != NULL, "a C function's definition name is not one js_def_name composed");
+        return snprintf(buf, buf_size, "%s", name);
+    }
+    /* A namespace object a realm's function list defined (ECMAScript §6.1.7.4 Well-Known Intrinsic Objects'
+       %Math%, %JSON%, %Reflect%, %Atomics%), named by its definition in the realm that defined it, which is
+       the one its definition is instantiated in once per (home, entry). */
+    if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
+        char db[JS_INTRINSIC_NAME_MAX];
+        DCHECK(p->u.object.creation_ord == 0, "a namespace object carries a creation ordinal beside its definition");
+        if (p->u.object.def_realm != ctx->serial) return -1;
+        name = intrinsic_atom_str(rt, db, sizeof db, p->u.object.def_name);
+        DCHECK(name != NULL, "a namespace object's definition name is not one js_def_name composed");
         return snprintf(buf, buf_size, "%s", name);
     }
     /* A REALM BUILT WITHOUT INTRINSICS (JS_NewContextRaw) HAS NEITHER ARRAY, and it holds no intrinsic to

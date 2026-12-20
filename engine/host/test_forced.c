@@ -2454,6 +2454,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fileparseset.h"
 #include "fixture/mrkeys.h"
 #include "fixture/arrname.h"
+#include "fixture/mathname.h"
 #include "fixture/propkeyunk.h"
 #include "fixture/fdunkname.h"
 #include "fixture/mruid.h"
@@ -3127,6 +3128,7 @@ TF_DOCS[] = {
     { "fileparse-set", HTML_FILEPARSE_SET },
     { "mrkeys", HTML_MRKEYS },
     { "arrname", HTML_ARRNAME },
+    { "mathname", HTML_MATHNAME },
     { "propkeyunk", HTML_PROPKEYUNK },
     { "fdunkname", HTML_FDUNKNAME },
     { "mruid", HTML_MRUID },
