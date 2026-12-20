@@ -136,20 +136,20 @@ pub fn create_spdy_headers_from_http_request(
     }
 
     // The Priority field, unless the request set one. QUIC's helpers write it; its value is the same over HTTP/2.
-    if let Some(priority) = priority {
-        if !headers.contains(HTTP2_PRIORITY_HEADER) {
-            let quic_priority = HttpStreamPriority {
-                urgency: i32::from(convert_request_priority_to_quic_priority(priority)),
-                incremental: info.priority_incremental,
-            };
-            let serialized_priority = serialize_priority_field_value(quic_priority);
-            if !serialized_priority.is_empty() {
-                add_unique_spdy_header(
-                    HTTP2_PRIORITY_HEADER,
-                    serialized_priority.as_bytes(),
-                    headers,
-                );
-            }
+    if let Some(priority) = priority
+        && !headers.contains(HTTP2_PRIORITY_HEADER)
+    {
+        let quic_priority = HttpStreamPriority {
+            urgency: i32::from(convert_request_priority_to_quic_priority(priority)),
+            incremental: info.priority_incremental,
+        };
+        let serialized_priority = serialize_priority_field_value(quic_priority);
+        if !serialized_priority.is_empty() {
+            add_unique_spdy_header(
+                HTTP2_PRIORITY_HEADER,
+                serialized_priority.as_bytes(),
+                headers,
+            );
         }
     }
 }
