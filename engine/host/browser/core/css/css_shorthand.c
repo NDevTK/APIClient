@@ -2916,6 +2916,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
         /* css-images-3 §4.5 and §5.1, each declared standalone. */
         "object-fit", "image-orientation",
+        /* css-scrollbars-1 §3, declared standalone. */
+        "scrollbar-width",
         /* css-masking-1 §5.1 and Appendix A, each declared standalone. */
         "clip-path", "clip",
         /* css-ui-4 §5.1.1 and §6.1, each declared standalone. */

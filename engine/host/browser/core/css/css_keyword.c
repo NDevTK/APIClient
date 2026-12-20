@@ -271,6 +271,12 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     case CSS_KEYWORDS_OBJECT_FIT:
         return k == CSS_KEYWORD_FILL || k == CSS_KEYWORD_CONTAIN || k == CSS_KEYWORD_COVER || k == CSS_KEYWORD_NONE ||
                k == CSS_KEYWORD_SCALE_DOWN;
+    /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property": `auto | thin | none`. No reader: this
+       user agent renders no scrollbar (core/dom/element_view.c's clientWidth step 3), as Chrome 155's overlay
+       scrollbars render none in the oracle's profile (measured: a 100x50 `overflow: scroll` box reads clientWidth
+       100 under each keyword), so no thickness reaches layout or paint. */
+    case CSS_KEYWORDS_SCROLLBAR_WIDTH:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_THIN || k == CSS_KEYWORD_NONE;
     }
     DFAILF("keyword set %u is none of the sets core/css/css_keyword.h declares", (unsigned)set);
     return false;

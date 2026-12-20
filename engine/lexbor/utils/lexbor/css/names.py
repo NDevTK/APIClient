@@ -319,6 +319,8 @@ styles = {
     "image-orientation": {"values": ["from-image", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FROM_IMAGE}"},
     # css-images-3 §4.5 "Sizing Objects: the object-fit property".
     "object-fit": {"values": ["fill", "contain", "cover", "none", "scale-down"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FILL}"},
+    # css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property".
+    "scrollbar-width": {"values": ["auto", "thin", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
 
     # https://drafts.csswg.org/css-flexbox/
 

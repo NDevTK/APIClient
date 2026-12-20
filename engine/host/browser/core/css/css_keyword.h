@@ -221,7 +221,8 @@ typedef enum {
     CSS_KEYWORDS_MIX_BLEND_MODE,
     CSS_KEYWORDS_ISOLATION,
     CSS_KEYWORDS_IMAGE_ORIENTATION,
-    CSS_KEYWORDS_OBJECT_FIT
+    CSS_KEYWORDS_OBJECT_FIT,
+    CSS_KEYWORDS_SCROLLBAR_WIDTH
 } CssKeywordSet;
 
 /* The keyword `ident` (its first `n` bytes) spells, ASCII case-insensitively, or CSS_KEYWORD_INVALID when it

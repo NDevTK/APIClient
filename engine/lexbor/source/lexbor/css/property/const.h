@@ -140,42 +140,43 @@ enum {
     LXB_CSS_PROPERTY_QUOTES                     = 0x0076,
     LXB_CSS_PROPERTY_RIGHT                      = 0x0077,
     LXB_CSS_PROPERTY_ROW_GAP                    = 0x0078,
-    LXB_CSS_PROPERTY_STOP_COLOR                 = 0x0079,
-    LXB_CSS_PROPERTY_STOP_OPACITY               = 0x007a,
-    LXB_CSS_PROPERTY_STROKE                     = 0x007b,
-    LXB_CSS_PROPERTY_STROKE_DASHARRAY           = 0x007c,
-    LXB_CSS_PROPERTY_STROKE_DASHOFFSET          = 0x007d,
-    LXB_CSS_PROPERTY_STROKE_LINECAP             = 0x007e,
-    LXB_CSS_PROPERTY_STROKE_LINEJOIN            = 0x007f,
-    LXB_CSS_PROPERTY_STROKE_MITERLIMIT          = 0x0080,
-    LXB_CSS_PROPERTY_STROKE_OPACITY             = 0x0081,
-    LXB_CSS_PROPERTY_STROKE_WIDTH               = 0x0082,
-    LXB_CSS_PROPERTY_TAB_SIZE                   = 0x0083,
-    LXB_CSS_PROPERTY_TABLE_LAYOUT               = 0x0084,
-    LXB_CSS_PROPERTY_TEXT_ALIGN                 = 0x0085,
-    LXB_CSS_PROPERTY_TEXT_ALIGN_LAST            = 0x0086,
-    LXB_CSS_PROPERTY_TEXT_COMBINE_UPRIGHT       = 0x0087,
-    LXB_CSS_PROPERTY_TEXT_DECORATION            = 0x0088,
-    LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR      = 0x0089,
-    LXB_CSS_PROPERTY_TEXT_DECORATION_LINE       = 0x008a,
-    LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE      = 0x008b,
-    LXB_CSS_PROPERTY_TEXT_INDENT                = 0x008c,
-    LXB_CSS_PROPERTY_TEXT_JUSTIFY               = 0x008d,
-    LXB_CSS_PROPERTY_TEXT_ORIENTATION           = 0x008e,
-    LXB_CSS_PROPERTY_TEXT_OVERFLOW              = 0x008f,
-    LXB_CSS_PROPERTY_TEXT_TRANSFORM             = 0x0090,
-    LXB_CSS_PROPERTY_TOP                        = 0x0091,
-    LXB_CSS_PROPERTY_UNICODE_BIDI               = 0x0092,
-    LXB_CSS_PROPERTY_VERTICAL_ALIGN             = 0x0093,
-    LXB_CSS_PROPERTY_VISIBILITY                 = 0x0094,
-    LXB_CSS_PROPERTY_WHITE_SPACE                = 0x0095,
-    LXB_CSS_PROPERTY_WIDTH                      = 0x0096,
-    LXB_CSS_PROPERTY_WORD_BREAK                 = 0x0097,
-    LXB_CSS_PROPERTY_WORD_SPACING               = 0x0098,
-    LXB_CSS_PROPERTY_WORD_WRAP                  = 0x0099,
-    LXB_CSS_PROPERTY_WRITING_MODE               = 0x009a,
-    LXB_CSS_PROPERTY_Z_INDEX                    = 0x009b,
-    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x009c
+    LXB_CSS_PROPERTY_SCROLLBAR_WIDTH            = 0x0079,
+    LXB_CSS_PROPERTY_STOP_COLOR                 = 0x007a,
+    LXB_CSS_PROPERTY_STOP_OPACITY               = 0x007b,
+    LXB_CSS_PROPERTY_STROKE                     = 0x007c,
+    LXB_CSS_PROPERTY_STROKE_DASHARRAY           = 0x007d,
+    LXB_CSS_PROPERTY_STROKE_DASHOFFSET          = 0x007e,
+    LXB_CSS_PROPERTY_STROKE_LINECAP             = 0x007f,
+    LXB_CSS_PROPERTY_STROKE_LINEJOIN            = 0x0080,
+    LXB_CSS_PROPERTY_STROKE_MITERLIMIT          = 0x0081,
+    LXB_CSS_PROPERTY_STROKE_OPACITY             = 0x0082,
+    LXB_CSS_PROPERTY_STROKE_WIDTH               = 0x0083,
+    LXB_CSS_PROPERTY_TAB_SIZE                   = 0x0084,
+    LXB_CSS_PROPERTY_TABLE_LAYOUT               = 0x0085,
+    LXB_CSS_PROPERTY_TEXT_ALIGN                 = 0x0086,
+    LXB_CSS_PROPERTY_TEXT_ALIGN_LAST            = 0x0087,
+    LXB_CSS_PROPERTY_TEXT_COMBINE_UPRIGHT       = 0x0088,
+    LXB_CSS_PROPERTY_TEXT_DECORATION            = 0x0089,
+    LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR      = 0x008a,
+    LXB_CSS_PROPERTY_TEXT_DECORATION_LINE       = 0x008b,
+    LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE      = 0x008c,
+    LXB_CSS_PROPERTY_TEXT_INDENT                = 0x008d,
+    LXB_CSS_PROPERTY_TEXT_JUSTIFY               = 0x008e,
+    LXB_CSS_PROPERTY_TEXT_ORIENTATION           = 0x008f,
+    LXB_CSS_PROPERTY_TEXT_OVERFLOW              = 0x0090,
+    LXB_CSS_PROPERTY_TEXT_TRANSFORM             = 0x0091,
+    LXB_CSS_PROPERTY_TOP                        = 0x0092,
+    LXB_CSS_PROPERTY_UNICODE_BIDI               = 0x0093,
+    LXB_CSS_PROPERTY_VERTICAL_ALIGN             = 0x0094,
+    LXB_CSS_PROPERTY_VISIBILITY                 = 0x0095,
+    LXB_CSS_PROPERTY_WHITE_SPACE                = 0x0096,
+    LXB_CSS_PROPERTY_WIDTH                      = 0x0097,
+    LXB_CSS_PROPERTY_WORD_BREAK                 = 0x0098,
+    LXB_CSS_PROPERTY_WORD_SPACING               = 0x0099,
+    LXB_CSS_PROPERTY_WORD_WRAP                  = 0x009a,
+    LXB_CSS_PROPERTY_WRITING_MODE               = 0x009b,
+    LXB_CSS_PROPERTY_Z_INDEX                    = 0x009c,
+    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x009d
 };
 typedef uintptr_t lxb_css_property_type_t;
 
@@ -1548,6 +1549,13 @@ enum {
     LXB_CSS_ROW_GAP__MATH       = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_row_gap_type_t;
+
+enum {
+    LXB_CSS_SCROLLBAR_WIDTH_AUTO = LXB_CSS_VALUE_AUTO,
+    LXB_CSS_SCROLLBAR_WIDTH_THIN = LXB_CSS_VALUE_THIN,
+    LXB_CSS_SCROLLBAR_WIDTH_NONE = LXB_CSS_VALUE_NONE
+};
+typedef unsigned int lxb_css_scrollbar_width_type_t;
 
 
 
