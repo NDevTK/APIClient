@@ -1954,7 +1954,12 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
 {
     LayoutJobDrive d;
     LayoutAnswer a;
+    ReplacedElement rep = replaced_element_of(el);
 
+    /* A replaced box's natural sizes and a box sized as if empty read no operand, so they are no question: a
+       container's dispatch asks neither, and its read takes them here. */
+    if (rep.replaced) return is_replaced_sizes(el, &rep);
+    if (is_contained_as_empty(el, &a.intrinsic)) return a.intrinsic;
     layout_job_drive_begin(&d);
     while (!is_question_ask(el, &a)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
