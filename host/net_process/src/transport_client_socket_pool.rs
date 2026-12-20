@@ -2,11 +2,11 @@
 //! idle connections, its six-socket limit (client_socket_pool_manager.cc's g_max_sockets_per_group), and the
 //! requests waiting for one, which make HTTP/1.x streams (HttpBasicStream) for HttpNetworkTransaction. A group is
 //! ClientSocketPool::GroupId's destination and privacy mode, the Send's partition as its network anonymization
-//! key, and its proxy chain. A new connection is the zone's: the pool asks it a Connect
-//! for the send, one at a time (broker.rs), and runs a SOCKS5 proxy's handshake over it (the connect job's).
+//! key, and its proxy chain. A new connection is the zone's: the pool asks it a Connect for the send, one at a
+//! time (broker.rs), and runs the connect job's handshakes over it, a SOCKS5 proxy's and an https group's TLS.
 //!
 //! The pool also keeps the connections a stream or a handshake waits on, so the loop can forward their
-//! readiness (tcp_client_socket.rs).
+//! readiness (tcp_client_socket.rs), through the TLS layer where there is one.
 //!
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
@@ -21,6 +21,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
+use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
 use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
@@ -33,9 +34,13 @@ use apiclient_net_stack::http::http_network_transaction::{
 };
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::socket::socks5_client_socket::Socks5ClientSocket;
+use apiclient_net_stack::socket::ssl_client_socket_impl::{
+    Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
+};
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
-use apiclient_net_stack::ssl::ssl_config::NextProto;
+use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
+use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
 use crate::tcp_client_socket::{TcpClientSocket, Transport};
 
@@ -109,9 +114,68 @@ pub struct GroupId {
     pub proxy_chain: ProxyChain,
 }
 
+/// The TLS socket a stream holds, shared with the loop's entry for its connection, which forwards the
+/// transport's readiness to it and runs its posted tasks (ssl_client_socket_impl.rs's Completions).
+struct SslSocket(Rc<RefCell<SslClientSocketImpl>>);
+
+impl StreamSocket for SslSocket {
+    fn read_if_ready(&mut self, buf: &mut [u8]) -> NetError {
+        self.0.borrow_mut().read_if_ready(buf)
+    }
+
+    fn write(&mut self, buf: &[u8]) -> NetError {
+        self.0.borrow_mut().write(buf)
+    }
+
+    fn disconnect(&mut self) {
+        self.0.borrow_mut().disconnect();
+    }
+
+    fn is_connected(&self) -> bool {
+        self.0.borrow().is_connected()
+    }
+
+    fn is_connected_and_idle(&self) -> bool {
+        self.0.borrow().is_connected_and_idle()
+    }
+
+    fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        StreamSocket::get_peer_address(&*self.0.borrow())
+    }
+
+    fn was_ever_used(&self) -> bool {
+        self.0.borrow().was_ever_used()
+    }
+
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        self.0.borrow().get_ssl_info()
+    }
+
+    fn confirm_handshake(&mut self) -> NetError {
+        self.0.borrow_mut().confirm_handshake()
+    }
+
+    fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        self.0.borrow().negotiated_protocol()
+    }
+}
+
+/// A connection the loop waits on: the zone's socket, and the TLS layer over it for an https group.
+#[derive(Clone)]
+struct Connection {
+    transport: Rc<Transport>,
+    tls: Option<Rc<RefCell<SslClientSocketImpl>>>,
+}
+
+impl Connection {
+    fn is(&self, transport: &Rc<Transport>) -> bool {
+        Rc::ptr_eq(&self.transport, transport)
+    }
+}
+
 struct IdleSocket {
     socket: Socket,
-    transport: Rc<Transport>,
+    connection: Connection,
     start_time: Instant,
 }
 
@@ -136,6 +200,9 @@ struct Request {
     cancelled: Rc<Cell<bool>>,
     /// The zone was asked, or is to be asked, a connection for this request.
     connecting: Cell<bool>,
+    /// SSLConnectJob's disable_legacy_crypto_with_fallback_: a TLS handshake that fails as a legacy server would
+    /// is retried once, on a new connection.
+    tls_fallback: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -143,7 +210,7 @@ struct Group {
     idle: Vec<IdleSocket>,
     /// Sockets handed out to streams.
     active: usize,
-    /// Connections asked of the zone or in their SOCKS5 handshake.
+    /// Connections asked of the zone or in their SOCKS5 or TLS handshake.
     connecting: usize,
     pending: VecDeque<Rc<Request>>,
 }
@@ -155,13 +222,16 @@ impl Group {
 }
 
 /// What a connection the loop waits on is for.
+#[derive(Clone)]
 enum Owner {
     Stream(Weak<Stream>),
     Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
+    /// The connection's TLS handshake, for this request.
+    Ssl(Rc<Request>),
 }
 
 struct Live {
-    transport: Rc<Transport>,
+    connection: Connection,
     owner: Owner,
 }
 
@@ -183,6 +253,9 @@ pub struct Pool {
     /// Why the zone made no connection for a send, for its answer.
     refusals: RefCell<HashMap<u64, String>>,
     clock_start: Instant,
+    ssl_client_context: Rc<SslClientContext>,
+    /// What each TLS connection reads from its environment.
+    connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
 }
 
 /// HttpStreamRequest: cancelled when the transaction drops it.
@@ -224,13 +297,18 @@ impl HttpStreamFactory for SendStreamFactory {
             delegate,
             cancelled: cancelled.clone(),
             connecting: Cell::new(false),
+            tls_fallback: Cell::new(true),
         }));
         Box::new(PoolRequest(cancelled))
     }
 }
 
 impl Pool {
-    pub fn new() -> Rc<Self> {
+    /// A pool whose TLS connections share `ssl_client_context`, each reading `connection_inputs`.
+    pub fn new(
+        ssl_client_context: Rc<SslClientContext>,
+        connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
+    ) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
             groups: RefCell::default(),
@@ -240,6 +318,8 @@ impl Pool {
             outcomes: RefCell::default(),
             refusals: RefCell::default(),
             clock_start: Instant::now(),
+            ssl_client_context,
+            connection_inputs,
         })
     }
 
@@ -314,10 +394,7 @@ impl Pool {
         let transport = match transport {
             Ok(t) => t,
             Err(error) => {
-                self.group_mut(&request.group, |g| g.connecting -= 1);
-                self.outcomes
-                    .borrow_mut()
-                    .push_back(Outcome::Failed(request, error));
+                self.connect_job_failed(request, error);
                 return;
             }
         };
@@ -325,19 +402,20 @@ impl Pool {
         let proxy = &request.group.proxy_chain;
         if !proxy.is_direct() && !proxy.is_get_to_proxy_allowed() {
             // SOCKSConnectJob: the SOCKS5 handshake to the destination over the proxy's connection.
-            let (_, host, port) = &request.group.destination;
-            let host = host
-                .strip_prefix('[')
-                .and_then(|h| h.strip_suffix(']'))
-                .unwrap_or(host);
             let socks = Rc::new(RefCell::new(Socks5ClientSocket::new(
                 socket,
-                &HostPortPair::new(host, *port),
+                &HostPortPair::new(
+                    destination_host(&request.group),
+                    request.group.destination.2,
+                ),
             )));
             let rv = socks.borrow_mut().connect();
             if rv == ERR_IO_PENDING {
                 self.live.borrow_mut().push(Live {
-                    transport,
+                    connection: Connection {
+                        transport,
+                        tls: None,
+                    },
                     owner: Owner::Socks(request, socks),
                 });
                 return;
@@ -345,7 +423,7 @@ impl Pool {
             self.on_socks_connected(request, socks, transport, rv);
             return;
         }
-        self.connect_job_done(request, socket, transport);
+        self.on_nested_connected(request, socket, transport);
     }
 
     fn on_socks_connected(
@@ -357,22 +435,115 @@ impl Pool {
     ) {
         self.live
             .borrow_mut()
-            .retain(|l| !Rc::ptr_eq(&l.transport, &transport));
+            .retain(|l| !l.connection.is(&transport));
         if rv != OK {
-            self.group_mut(&request.group, |g| g.connecting -= 1);
-            self.outcomes
-                .borrow_mut()
-                .push_back(Outcome::Failed(request, rv));
+            self.connect_job_failed(request, rv);
             return;
         }
         let socks = Rc::try_unwrap(socks)
             .unwrap_or_else(|_| panic!("a finished handshake's socket is held once"))
             .into_inner();
-        self.connect_job_done(request, Box::new(socks), transport);
+        self.on_nested_connected(request, Box::new(socks), transport);
+    }
+
+    /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
+    /// (ssl_connect_job.cc's DoSSLConnect); any other's is done.
+    ///
+    /// Named residual. Not covered: SSLConnectJob's 30-second handshake timeout (kSSLHandshakeTimeout), its
+    /// CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob), and an h2 connection's SpdySession. Next diff:
+    /// the poll(2) wrapper whose timers the timeout runs on. Absence shows as a TLS handshake that stalls where
+    /// Chrome's fails with ERR_TIMED_OUT; the tunnel and h2 panic, unreachable while the zone sends TLS to curl.
+    fn on_nested_connected(&self, request: Rc<Request>, nested: Socket, transport: Rc<Transport>) {
+        let scheme = request.group.destination.0.as_str();
+        if scheme != "https" {
+            assert_eq!(scheme, "http", "a group's destination is http or https");
+            self.connect_job_done(
+                request,
+                nested,
+                Connection {
+                    transport,
+                    tls: None,
+                },
+            );
+            return;
+        }
+        assert!(
+            request.group.proxy_chain.is_direct()
+                || !request.group.proxy_chain.is_get_to_proxy_allowed(),
+            "an https request through an HTTP proxy needs HttpProxyConnectJob's CONNECT tunnel, which is unbuilt"
+        );
+        // GetCertVerifyFlags of an SSLConfig whose request sets no LOAD_DISABLE_CERT_NETWORK_FETCHES.
+        let tls = Rc::new(RefCell::new(SslClientSocketImpl::new(
+            &self.ssl_client_context,
+            nested,
+            destination_host(&request.group),
+            SslConfig::https(),
+            0,
+            (self.connection_inputs)(),
+        )));
+        let connection = Connection {
+            transport,
+            tls: Some(tls.clone()),
+        };
+        let rv = tls.borrow_mut().connect();
+        if rv == ERR_IO_PENDING {
+            self.live.borrow_mut().push(Live {
+                connection,
+                owner: Owner::Ssl(request),
+            });
+            return;
+        }
+        self.on_ssl_connected(request, connection, rv);
+    }
+
+    /// DoSSLConnectComplete: the TLS socket serves its request; a failure a legacy server's handshake gives is
+    /// retried once on a new connection; any other failure, a certificate error among them, fails the request.
+    fn on_ssl_connected(&self, request: Rc<Request>, connection: Connection, rv: NetError) {
+        self.live
+            .borrow_mut()
+            .retain(|l| !l.connection.is(&connection.transport));
+        let tls = connection
+            .tls
+            .clone()
+            .expect("a TLS handshake's connection has its TLS layer");
+        if rv != OK {
+            tls.borrow_mut().disconnect();
+            if request.tls_fallback.get()
+                && [
+                    ERR_CONNECTION_CLOSED,
+                    ERR_CONNECTION_RESET,
+                    ERR_SSL_PROTOCOL_ERROR,
+                    ERR_SSL_VERSION_OR_CIPHER_MISMATCH,
+                ]
+                .contains(&rv)
+            {
+                // ResetStateForRestart, then the transport connect again: the zone is asked a new connection.
+                request.tls_fallback.set(false);
+                self.connect_queue.borrow_mut().push_back(request);
+                return;
+            }
+            self.connect_job_failed(request, rv);
+            return;
+        }
+        let protocol = tls.borrow().negotiated_protocol();
+        assert_ne!(
+            protocol,
+            Some(NextProto::Http2),
+            "the server negotiated h2, whose SpdySession over this socket is unbuilt"
+        );
+        self.connect_job_done(request, Box::new(SslSocket(tls)), connection);
+    }
+
+    /// OnConnectJobComplete with an error: the request fails with it.
+    fn connect_job_failed(&self, request: Rc<Request>, error: NetError) {
+        self.group_mut(&request.group, |g| g.connecting -= 1);
+        self.outcomes
+            .borrow_mut()
+            .push_back(Outcome::Failed(request, error));
     }
 
     /// OnConnectJobComplete: the new socket serves its request, or goes idle when that request was cancelled.
-    fn connect_job_done(&self, request: Rc<Request>, socket: Socket, transport: Rc<Transport>) {
+    fn connect_job_done(&self, request: Rc<Request>, socket: Socket, connection: Connection) {
         let mut groups = self.groups.borrow_mut();
         let group = groups
             .get_mut(&request.group)
@@ -382,14 +553,14 @@ impl Pool {
         if request.cancelled.get() {
             group.idle.push(IdleSocket {
                 socket,
-                transport,
+                connection,
                 start_time: Instant::now(),
             });
             return;
         }
         group.active += 1;
         drop(groups);
-        let stream = self.hand_out(&request, socket, transport, SocketReuseType::Unused);
+        let stream = self.hand_out(&request, socket, connection, SocketReuseType::Unused);
         self.outcomes
             .borrow_mut()
             .push_back(Outcome::Ready(request, stream));
@@ -408,12 +579,12 @@ impl Pool {
         &self,
         request: &Request,
         socket: Socket,
-        transport: Rc<Transport>,
+        connection: Connection,
         reuse_type: SocketReuseType,
     ) -> Rc<Stream> {
         let pool = self.this.clone();
         let group = request.group.clone();
-        let released = transport.clone();
+        let released = connection.clone();
         let handle = StreamSocketHandle::from_pool(
             socket,
             reuse_type,
@@ -433,17 +604,17 @@ impl Pool {
             }),
         );
         self.live.borrow_mut().push(Live {
-            transport,
+            connection,
             owner: Owner::Stream(Rc::downgrade(&stream)),
         });
         stream
     }
 
     /// ReleaseSocket: a socket connected with nothing unread goes idle; any other closes.
-    fn release_socket(&self, group: &GroupId, mut socket: Socket, transport: Rc<Transport>) {
+    fn release_socket(&self, group: &GroupId, mut socket: Socket, connection: Connection) {
         self.live
             .borrow_mut()
-            .retain(|l| !Rc::ptr_eq(&l.transport, &transport));
+            .retain(|l| !l.connection.is(&connection.transport));
         let mut groups = self.groups.borrow_mut();
         let g = groups
             .get_mut(group)
@@ -453,7 +624,7 @@ impl Pool {
         if socket.is_connected_and_idle() {
             g.idle.push(IdleSocket {
                 socket,
-                transport,
+                connection,
                 start_time: Instant::now(),
             });
         } else {
@@ -514,12 +685,12 @@ impl Pool {
             }
         }
         for (request, idle, reuse_type) in assigned {
-            let stream = self.hand_out(&request, idle.socket, idle.transport, reuse_type);
+            let stream = self.hand_out(&request, idle.socket, idle.connection, reuse_type);
             self.outcomes
                 .borrow_mut()
                 .push_back(Outcome::Ready(request, stream));
         }
-        let mut progressed = false;
+        let mut progressed = self.run_posted_tasks();
         loop {
             let outcome = self.outcomes.borrow_mut().pop_front();
             let Some(outcome) = outcome else {
@@ -547,60 +718,264 @@ impl Pool {
         }
     }
 
+    /// The tasks each TLS socket posted (its peek, its adapter's read readiness), run in its owner's turn, as
+    /// Chrome's task runner would after the posting call returned. Whether any ran.
+    fn run_posted_tasks(&self) -> bool {
+        let posted: Vec<(Connection, Owner)> = self
+            .live
+            .borrow()
+            .iter()
+            .filter(|l| {
+                l.connection
+                    .tls
+                    .as_ref()
+                    .is_some_and(|t| t.borrow().has_posted_tasks())
+            })
+            .map(|l| (l.connection.clone(), l.owner.clone()))
+            .collect();
+        let ran = !posted.is_empty();
+        for (connection, owner) in posted {
+            let tls = connection.tls.clone().expect("filtered on its TLS layer");
+            let completions = tls.borrow_mut().run_posted_tasks();
+            self.complete_tls(connection, owner, completions);
+        }
+        ran
+    }
+
     /// The connections the loop waits on, with what each waits for: (transport, readable, writable).
     pub fn interests(&self) -> Vec<(Rc<Transport>, bool, bool)> {
         self.live
             .borrow()
             .iter()
             .filter_map(|l| {
-                let (r, w) = l.transport.interest();
-                (r || w).then(|| (l.transport.clone(), r, w))
+                let (r, w) = l.connection.transport.interest();
+                (r || w).then(|| (l.connection.transport.clone(), r, w))
             })
             .collect()
     }
 
-    /// The loop saw `transport` readable or writable: the operation that waited on it continues.
+    /// The loop saw `transport` readable or writable: the operation that waited on it continues, through the
+    /// connection's TLS layer where it has one.
     pub fn on_ready(&self, transport: &Rc<Transport>, readable: bool, writable: bool) {
-        let owner = {
+        let (connection, owner) = {
             let live = self.live.borrow();
-            let Some(l) = live.iter().find(|l| Rc::ptr_eq(&l.transport, transport)) else {
+            let Some(l) = live.iter().find(|l| l.connection.is(transport)) else {
                 return;
             };
-            match &l.owner {
-                Owner::Stream(s) => Owner::Stream(s.clone()),
-                Owner::Socks(r, s) => Owner::Socks(r.clone(), s.clone()),
-            }
+            (l.connection.clone(), l.owner.clone())
         };
+        let write = if writable {
+            transport
+                .complete_pending_write()
+                .filter(|&rv| rv != ERR_IO_PENDING)
+        } else {
+            None
+        };
+        let read = readable && transport.take_read_ready();
+        if let Some(tls) = connection.tls.clone() {
+            // The borrow ends before any completion runs, since the stream reads and writes through it.
+            let mut completions = Completions::default();
+            if let Some(rv) = write {
+                completions = tls.borrow_mut().on_transport_write_complete(rv);
+            }
+            if read {
+                let c = tls.borrow_mut().on_transport_read_ready(OK);
+                completions.connect = completions.connect.or(c.connect);
+                completions.read = completions.read.or(c.read);
+                completions.write = completions.write.or(c.write);
+            }
+            self.complete_tls(connection, owner, completions);
+            return;
+        }
         match owner {
             Owner::Stream(stream) => {
                 let Some(stream) = stream.upgrade() else {
                     return;
                 };
-                if writable
-                    && let Some(rv) = transport.complete_pending_write()
-                    && rv != ERR_IO_PENDING
-                {
+                if let Some(rv) = write {
                     stream.on_io_complete(rv);
                 }
-                if readable && transport.take_read_ready() {
+                if read {
                     stream.on_read_ready(OK);
                 }
             }
             Owner::Socks(request, socks) => {
                 let mut done = None;
-                if writable
-                    && let Some(rv) = transport.complete_pending_write()
-                    && rv != ERR_IO_PENDING
-                {
+                if let Some(rv) = write {
                     done = socks.borrow_mut().on_transport_write_complete(rv);
                 }
-                if done.is_none() && readable && transport.take_read_ready() {
+                if done.is_none() && read {
                     done = socks.borrow_mut().on_transport_read_ready(OK);
                 }
                 if let Some(rv) = done {
                     self.on_socks_connected(request, socks, transport.clone(), rv);
                 }
             }
+            Owner::Ssl(_) => unreachable!("a TLS handshake's connection has its TLS layer"),
         }
+    }
+
+    /// A TLS socket's completed operations, run in Chrome's order: its Connect's callback for the handshake's
+    /// connect job, or its ReadIfReady's then its Write's for the stream that holds it.
+    fn complete_tls(&self, connection: Connection, owner: Owner, completions: Completions) {
+        match owner {
+            Owner::Ssl(request) => {
+                assert!(
+                    completions.read.is_none() && completions.write.is_none(),
+                    "a socket in its handshake has no read or write of its owner's"
+                );
+                if let Some(rv) = completions.connect {
+                    self.on_ssl_connected(request, connection, rv);
+                }
+            }
+            Owner::Stream(stream) => {
+                assert!(
+                    completions.connect.is_none(),
+                    "a stream's socket finished its handshake before it was handed out"
+                );
+                let Some(stream) = stream.upgrade() else {
+                    return;
+                };
+                if let Some(rv) = completions.read {
+                    stream.on_read_ready(rv);
+                }
+                if let Some(rv) = completions.write {
+                    stream.on_io_complete(rv);
+                }
+            }
+            Owner::Socks(..) => unreachable!("a SOCKS5 handshake runs below the TLS layer"),
+        }
+    }
+}
+
+/// The destination's host as a connect job names it: an IPv6 literal without its brackets.
+fn destination_host(group: &GroupId) -> &str {
+    let host = group.destination.1.as_str();
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn pool() -> Rc<Pool> {
+        Pool::new(
+            Rc::new(crate::ssl_client_context()),
+            Box::new(crate::connection_inputs),
+        )
+    }
+
+    fn https_request(send: u64) -> Rc<Request> {
+        Rc::new(Request {
+            send,
+            group: GroupId {
+                destination: ("https".into(), "example.test".into(), 443),
+                privacy_mode: PrivacyMode::Disabled,
+                partition: "https://example.test".into(),
+                proxy_chain: ProxyChain::direct(),
+            },
+            request_info: Rc::new(HttpRequestInfo {
+                url: apiclient_net_stack::url::gurl::Gurl::new("https://example.test/"),
+                method: b"GET".to_vec(),
+                extra_headers: Default::default(),
+                upload_data_stream: None,
+                priority_incremental: false,
+                privacy_mode: PrivacyMode::Disabled,
+            }),
+            delegate: Weak::new(),
+            cancelled: Rc::new(Cell::new(false)),
+            connecting: Cell::new(false),
+            tls_fallback: Cell::new(true),
+        })
+    }
+
+    /// The zone's connection for `send`: a loopback socket, made non-blocking as the sandbox's hand-off makes
+    /// it, and the server's end.
+    fn connect(pool: &Pool, send: u64) -> std::net::TcpStream {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let client =
+            std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connects");
+        client.set_nonblocking(true).expect("non-blocking");
+        assert_eq!(pool.next_connect(), Some(send));
+        pool.on_connected(send, Ok(client));
+        listener.accept().expect("the client connected").0
+    }
+
+    /// The server reads the hello the handshake wrote, answers it with `alert`, and the loop forwards the
+    /// readiness; the handshake's outcome is then in the pool.
+    fn answer_hello_with_alert(pool: &Pool, mut server: std::net::TcpStream, alert: u8) {
+        let mut hello = [0u8; 5];
+        server
+            .read_exact(&mut hello)
+            .expect("the hello's record header");
+        assert_eq!(
+            hello[0], 22,
+            "the client's first record is a handshake record"
+        );
+        server
+            .write_all(&[21, 3, 3, 0, 2, 2, alert])
+            .expect("the alert is written");
+        // The server's bytes have arrived once the descriptor polls readable.
+        for (transport, r, _) in pool.interests() {
+            assert!(r, "the handshake waits on the server");
+            wait_readable(&transport);
+            pool.on_ready(&transport, true, false);
+        }
+    }
+
+    /// Blocks until the transport has bytes, peeking through a blocking duplicate of its descriptor.
+    fn wait_readable(transport: &Rc<Transport>) {
+        let fd = transport.raw().expect("an open connection");
+        // SAFETY: the descriptor is the transport's, open for the duration of this call.
+        let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+        let dup = std::net::TcpStream::from(borrowed.try_clone_to_owned().expect("dup"));
+        dup.set_nonblocking(false).expect("blocking duplicate");
+        dup.peek(&mut [0]).expect("the server's bytes arrive");
+        dup.set_nonblocking(true).expect("restored");
+    }
+
+    fn take_failure(pool: &Pool) -> Option<NetError> {
+        match pool.outcomes.borrow_mut().pop_front() {
+            Some(Outcome::Failed(_, e)) => Some(e),
+            Some(Outcome::Ready(..)) => panic!("a refused handshake handed out a stream"),
+            None => None,
+        }
+    }
+
+    /// SSLConnectJob's legacy-crypto fallback: a handshake_failure alert, which maps to
+    /// ERR_SSL_VERSION_OR_CIPHER_MISMATCH, asks the zone a second connection for the same request, and the
+    /// second failure fails the request.
+    #[test]
+    fn tls_fallback_retries_once_on_a_new_connection() {
+        let pool = pool();
+        pool.request_socket(https_request(1));
+        assert!(!pool.run(), "nothing is handed over before a connection");
+        let server = connect(&pool, 1);
+        answer_hello_with_alert(&pool, server, 40);
+        assert_eq!(take_failure(&pool), None, "the first failure is retried");
+        let server = connect(&pool, 1);
+        answer_hello_with_alert(&pool, server, 40);
+        assert_eq!(
+            take_failure(&pool),
+            Some(ERR_SSL_VERSION_OR_CIPHER_MISMATCH)
+        );
+        assert_eq!(pool.next_connect(), None);
+        assert!(pool.interests().is_empty(), "no connection is left waiting");
+    }
+
+    /// A failure the fallback does not cover (a decrypt_error alert) fails the request on its first connection.
+    #[test]
+    fn tls_failure_outside_the_fallback_is_final() {
+        let pool = pool();
+        pool.request_socket(https_request(2));
+        pool.run();
+        let server = connect(&pool, 2);
+        answer_hello_with_alert(&pool, server, 51);
+        assert_eq!(take_failure(&pool), Some(ERR_SSL_DECRYPT_ERROR_ALERT));
+        assert_eq!(pool.next_connect(), None);
     }
 }

@@ -28,9 +28,27 @@ use std::ffi::CString;
 use std::io::{Read, Write};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::SendError;
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
+use apiclient_net_stack::base::time::Time;
+use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
+use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
+use apiclient_net_stack::cert::crl_set::CrlSet;
+use apiclient_net_stack::cert::ev_root_ca_metadata::EvRootCaMetadata;
+use apiclient_net_stack::cert::internal::platform_trust_store::PlatformTrustStore;
+use apiclient_net_stack::cert::internal::system_trust_store::create_ssl_system_trust_store_chrome_root;
+use apiclient_net_stack::cert::internal::trust_store_chrome::TrustStoreChrome;
+use apiclient_net_stack::cert::multi_log_ct_verifier::MultiLogCtVerifier;
+use apiclient_net_stack::components::certificate_transparency::ct_known_logs::get_log_list_timestamp;
+use apiclient_net_stack::services::cert_verifier::cert_verifier_service_factory::{
+    get_static_ct_log_list, update_ct_log_list,
+};
+use apiclient_net_stack::socket::ssl_client_socket_impl::{ConnectionInputs, SslClientContext};
+use apiclient_net_stack::ssl::cipher_suites::has_aes_hardware;
+use apiclient_net_stack::ssl::client_hello::Platform;
+use apiclient_net_stack::ssl::ssl_config::SslContextConfig;
 use apiclient_sandbox::Channel;
 use apiclient_sandbox::socket::Inbox;
 
@@ -174,7 +192,10 @@ fn serve(
             .and_then(|()| w.flush())
             .expect("the zone's channel is writable");
     };
-    let pool = transport_client_socket_pool::Pool::new();
+    let pool = transport_client_socket_pool::Pool::new(
+        Rc::new(ssl_client_context()),
+        Box::new(connection_inputs),
+    );
     // The cleartext sends in flight, each with whether its Written was stated.
     let mut jobs: BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)> = BTreeMap::new();
     // The sends whose body is still arriving, each with its body's bytes so far.
@@ -282,6 +303,57 @@ fn serve(
         }
         while pool.run() {}
         answer_jobs(&pool, &mut jobs, &answer);
+    }
+}
+
+/// The profile's SSLClientContext: Chrome's TLS settings, and CertVerifyProcBuiltin over the Chrome Root Store with
+/// the built-in CRLSet and the static Certificate Transparency log list.
+///
+/// Named residual. Not covered: the roots a person added to the platform's store, which Chrome's
+/// TrustStoreNSS reads beside the Chrome Root Store, and the zone's test root
+/// (InstanceParams.additional_trust_anchors). Next diff: the switch of TLS sends from curl to this stack, whose
+/// Connect carries the zone's anchors in place of the --ca-bundle file. Absence shows as a TLS send to a
+/// server whose chain ends at such a root failing with ERR_CERT_AUTHORITY_INVALID.
+fn ssl_client_context() -> SslClientContext {
+    let (ct_logs, ct_policy_enforcer) =
+        update_ct_log_list(&get_static_ct_log_list(), get_log_list_timestamp());
+    SslClientContext {
+        config: SslContextConfig::chrome(),
+        platform: Platform {
+            aes_hardware: has_aes_hardware(),
+        },
+        cert_verifier: Rc::new(CertVerifyProcBuiltin::new(
+            CrlSet::builtin_crl_set(),
+            Box::new(MultiLogCtVerifier::new(&ct_logs)),
+            Rc::new(ct_policy_enforcer),
+            create_ssl_system_trust_store_chrome_root(
+                TrustStoreChrome::new(),
+                PlatformTrustStore::empty(),
+            ),
+            &InstanceParams::default(),
+            EvRootCaMetadata::compiled(),
+        )),
+    }
+}
+
+/// What a TLS connection reads from its environment: the OS's random source and the system clock.
+///
+/// Named residual. Not covered: the verification time the zone stamps on the Send and records for it
+/// (docs/net-stack-design.md §4 step 9, TLS). Next diff: the Send's verify time, read here. Absence shows as a
+/// replayed send whose certificate expired since its recording verifying against the time of the replay.
+fn connection_inputs() -> ConnectionInputs {
+    fn since_epoch() -> std::time::Duration {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after 1970")
+    }
+    ConnectionInputs {
+        rng: Box::new(rand_core::UnwrapErr(getrandom::SysRng)),
+        current_time: Box::new(|| since_epoch().as_secs()),
+        verify_time: Time::from_milliseconds_since_unix_epoch(
+            i64::try_from(since_epoch().as_millis()).expect("milliseconds since 1970 fit an i64"),
+        ),
+        network_time: None,
     }
 }
 

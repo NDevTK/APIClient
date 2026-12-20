@@ -156,6 +156,8 @@ dependencies = [
  "apiclient-net",
  "apiclient-net-stack",
  "apiclient-sandbox",
+ "getrandom",
+ "rand_core",
 ]
 
 [[package]]
