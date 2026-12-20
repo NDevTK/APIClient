@@ -763,6 +763,22 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
     return true;
 }
 
+/* Whether `el` has an outline to draw: `outline-style` is not `none` and the drawn width is not zero (`auto`'s is
+   2px whatever `outline-width` is). An outline that is not drawn reads no geometry, so its offer asks none. The
+   style is asked first: the widths are snapped to device pixels, a question for presented documents only. */
+static bool bp_outline_drawn(lxb_dom_element_t *el)
+{
+    CssKeyword style = css_computed_keyword(el, "outline-style");
+    CssLength width;
+
+    if (style == CSS_KEYWORD_NONE) return false;
+    if (style == CSS_KEYWORD_AUTO) return true;
+    width = css_computed_length(el, "outline-width");
+    DCHECKF(width.kind == CSS_LENGTH_ABSOLUTE, "an outline's width computed to kind %u, not an absolute length",
+            (unsigned)width.kind);
+    return width.px.px != 0.0;
+}
+
 /* css-ui-4 §3 "Outline properties"' outline of `el` as Chrome 155 draws it, one BORDER mark (measured,
    css23-chrome/ord-chrome155.png and ord2-chrome155.png, lane scratchpad). A styled outline is the ring outside
    the border box at the used `outline-offset`, `outline-width` thick, its outer radii the border radii grown by
@@ -782,15 +798,13 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
     DisplayMark mark;
     int i, c;
 
-    /* Asked first: the widths are snapped to device pixels, a question for presented documents only. */
-    if (style == CSS_KEYWORD_NONE) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
+    if (!bp_outline_drawn(el)) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
     width = css_computed_length(el, "outline-width");
     offset = css_computed_length(el, "outline-offset");
     DCHECKF(width.kind == CSS_LENGTH_ABSOLUTE && offset.kind == CSS_LENGTH_ABSOLUTE, "an outline's width (kind %u) "
             "or offset (kind %u) computed to other than an absolute length", (unsigned)width.kind,
             (unsigned)offset.kind);
     w = ring ? css_px(2.0) : width.px;
-    if (w.px == 0.0) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
     used_value_border_radii_px(el, rect[2], rect[3], radii);
@@ -2360,7 +2374,10 @@ bool box_paint_ready(BoxPaintWalk *w)
            "job the walk paints on");
     if (!bp_hold_next(w)) return bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
-    ready = layout_job_drive_begin_resting(&d) && element_view_client_rects_ask(w->el, &d) &&
+    /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
+    ready = layout_job_drive_begin_resting(&d) &&
+            ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
+             element_view_client_rects_ask(w->el, &d)) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();
