@@ -6,8 +6,8 @@
  * Chrome 155 is followed where the spec leaves it open (css22-chrome/tr2-chrome155.txt): a shorthand component goes
  * to the first unset of behavior, duration, timing function, delay and property admitting it; `none` is only a
  * whole property list; a supported property name is lowercased. The specified shorthand omits literal zero times,
- * `ease`, `all` and `normal` over the longest list (a zero duration before a delay is kept, so the text parses back
- * to the same values); the computed one follows `transition-property`'s items.
+ * `ease`, `all` and `normal` over the longest list (a zero duration is kept before a delay the duration's
+ * grammar admits, so the text parses back to the same values); the computed one follows `transition-property`'s items.
  * Named residual: a property name the engine does not support keeps the case it was written in, where Chrome
  * lowercases every name it knows. The next diff lowercases every name of Chrome's property list. Its absence shows
  * as an uppercase name of a property this engine lacks reading back uppercase. */

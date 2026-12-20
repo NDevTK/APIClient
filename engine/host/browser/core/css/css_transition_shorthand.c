@@ -296,6 +296,16 @@ static bool tr_specified_default(int idx, const char *v)
     }
 }
 
+/* Would the duration's `<time [0s,∞]>` admit a specified delay item (a non-negative literal or a math function)? */
+static bool tr_admits_duration(const char *delay)
+{
+    char *t = css_time_value_specified(delay, strlen(delay), true);
+    bool admits = t != NULL;
+
+    free(t);
+    return admits;
+}
+
 char *css_transition_shorthand_value(const char *const *values)
 {
     char **items[CSS_TRANSITION_SHORTHAND_N], *wide = tr_wide(values);
@@ -312,16 +322,18 @@ char *css_transition_shorthand_value(const char *const *values)
     for (j = 0; j < layers; j++) {
         size_t at;
 
-        bool shows_delay = j < count[TR_DELAY] && !tr_specified_default(TR_DELAY, items[TR_DELAY][j]);
+        /* A delay the duration's grammar would also admit is read as the duration when the text is parsed again,
+           so a zero duration is written before it. */
+        bool keep_duration = j < count[TR_DELAY] && !tr_specified_default(TR_DELAY, items[TR_DELAY][j]) &&
+                             tr_admits_duration(items[TR_DELAY][j]);
 
         if (j) tr_add(&b, ", ");
         at = b.n;
         for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) {
-            /* A list shorter than the longest contributes nothing to the items past its end. A zero duration is
-               written before a delay, since the first `<time>` is the duration when the text is parsed again;
-               Chrome 155 omits it (`transition: 0s 1s` reads back `transition: 1s`, which parses as a 1s
-               duration), and this engine's declaration blocks are text a read parses again. */
-            if (j >= count[i] || (tr_specified_default(i, items[i][j]) && !(i == TR_DURATION && shows_delay)))
+            /* A list shorter than the longest contributes nothing to the items past its end. Chrome 155 omits the
+               zero duration before such a delay too (`transition: 0s 1s` reads back `transition: 1s`, a 1s
+               duration when parsed); this engine's declaration blocks are text a read parses again. */
+            if (j >= count[i] || (tr_specified_default(i, items[i][j]) && !(i == TR_DURATION && keep_duration)))
                 continue;
             if (b.n > at) tr_add(&b, " ");
             tr_add(&b, items[i][j]);
