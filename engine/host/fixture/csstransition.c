@@ -4,7 +4,8 @@
 /* The rows of the `csstransition` document (fixture/csstransition.h). css-transition-properties: the transition
    longhands' and shorthand's grammar, specified serialization and computed values matched Chrome 155's for every
    value the page tries. css-transition-fork: after a fork, each world reads the transition its own style change
-   set. */
+   set. css-legacy-name-alias: Compat §3.4.1's aliases of the engine's own properties declare and read back as
+   Chrome 155's do. */
 static void probes_csstransition(const char *js, Probe *tab, int *n) {
     const char *fk_why = NULL;
     int fk_tt = 1;
@@ -18,6 +19,7 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "css-transition-properties", strstr(js, "CSSTRANSITIONOK") != NULL, "/api/csstransition", SESS_EXPLORE },
         { "css-transition-fork", fk_tt, "/api/csstransitionfork", SESS_EXPLORE, fk_why },
+        { "css-legacy-name-alias", strstr(js, "CSSALIASOK") != NULL, "/api/csslegacyalias", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

@@ -136,6 +136,7 @@
 #include "core/css/css_scope.h"
 #include "core/css/css_sheet_parse.h"
 #include "core/css/css_animation_shorthand.h"
+#include "core/css/css_legacy_name_alias.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_shorthand.h"
@@ -1209,6 +1210,19 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
  * declaration whose value is empty, which is why §6.6's step 4 is conditional — and a `__UNDEF` can never be
  * that, because the re-judge is asked ABOUT the raw span and there is none to ask about.
  * ON FALSE NEITHER OUT-PARAMETER IS WRITTEN, so a caller cannot free what it never received. */
+/* Compat §3.4.1's unprefixed property for `name` where this engine can honour the alias: the property is supported
+   and its grammar is the engine's own, so a declaration renamed to it is validated by that grammar. NULL otherwise.
+   Named residual: an alias of a property lexbor's registry types (`-webkit-align-items`, `-webkit-flex`, the
+   `-webkit-border-*-radius` four, ...) is not honoured, since its value reaches no grammar under the alias. The next
+   diff adds those rows to lexbor's own alias table. Its absence shows as such a declaration dropped. */
+static const char *cssd_host_alias_target(const char *name)
+{
+    const char *target = css_legacy_name_alias_target(name);
+
+    if (target == NULL || lxb_css_property_by_name((const lxb_char_t *)target, strlen(target)) != NULL) return NULL;
+    return cssom_supported_css_property_named(target);
+}
+
 static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text, size_t len,
                            CssomBlockContext context, lxb_css_number_form_t form, char **pname, char **pvalue)
 {
@@ -1237,6 +1251,16 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
     }
     name = cssd_decl_name(d);
     if (!name) return false;                       /* lexbor has no id for the property either */
+    /* Compat §3.4.1's legacy name alias of a property this engine's own grammar owns: the declaration is the
+       unprefixed property's, and its raw value reaches that grammar under the unprefixed name. */
+    {
+        const char *target = cssd_host_alias_target(name);
+
+        if (target != NULL) {
+            free(name);
+            name = cssd_strdup(target);
+        }
+    }
     /* CSS View Transitions 2 §8.3.1's and css-counter-styles-3 §3's descriptors, ahead of every property arm:
        the name is folded as a descriptor name is (ASCII case-insensitively), and the value is the page's own
        span through the descriptor's grammar, NULL being a declaration that is ignored. */
@@ -5682,7 +5706,11 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     LayoutJobDrive d;
     bool matched, done = false;
     int rc;
+    /* A legacy name alias reads the property it names (css-cascade-5 §3.1: "requests for the old property name
+       transparently transfer to the new property name"); every other name is its own. */
+    const char *canonical = cssom_supported_css_property_named(name);
 
+    if (canonical != NULL) name = canonical;
     if (JS_IsException(block)) return JS_STEP_ABRUPT;
     if (!cssd_flag(ctx, block, "computed")) {
         *presult = cssd_specified_value(ctx, block, name);
@@ -6188,7 +6216,24 @@ static const char *cssd_property_spelling(uintptr_t k, uintptr_t *id, bool *end)
     }
     alias = lxb_css_property_alias_at(k - cssd_property_id_end());
     if (alias == NULL) {
-        *end = true;
+        size_t lexbor_n = 0, j;
+        const char *row, *target, *own;
+
+        while (lxb_css_property_alias_at(lexbor_n) != NULL) lexbor_n++;
+        row = css_legacy_name_alias_at(k - cssd_property_id_end() - lexbor_n, &target);
+        if (row == NULL) {
+            *end = true;
+            return NULL;
+        }
+        /* Compat §3.4.1's aliases the engine honours, each under its own property's id. */
+        own = cssd_host_alias_target(row);
+        if (own == NULL) return NULL;
+        for (j = 0; j < g_own_n; j++)
+            if (g_own[j] == own || strcmp(g_own[j], own) == 0) {
+                *id = LXB_CSS_PROPERTY__LAST_ENTRY + j;
+                return row;
+            }
+        DFAIL("a legacy name alias resolved to an engine-owned property with no id in this engine's own list");
         return NULL;
     }
     DCHECK(alias->unique > LXB_CSS_PROPERTY__CUSTOM && alias->unique < LXB_CSS_PROPERTY__LAST_ENTRY &&
@@ -6264,7 +6309,8 @@ const char *cssom_supported_css_property_named(const char *name)
     /* And the SHORTHANDS core/css/css_shorthand.h expands, asked of that component rather than listed here. */
     own = css_shorthand_property_named(name);
     if (own != NULL) return own;
-    return NULL;
+    /* Compat §3.4.1's legacy name aliases of those properties answer for the property they alias. */
+    return cssd_host_alias_target(name);
 }
 
 /* An IDL attribute name is bounded by the property name it comes from, since §6.6.1's algorithm only ever

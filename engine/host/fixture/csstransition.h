@@ -6,6 +6,8 @@
    The fork paragraph reads a computed `transition`, then branches on a storage read the page never stored, so the
    branch forks two worlds; each sets its own inline transition and reads it again, reporting R or X where the
    reads are Chrome's for its arm, and BAD where a world read the other's value or a stale one.
+   The alias paragraph declares Compat §3.4.1's legacy name aliases of the transition, animation, box-shadow, filter
+   and background-origin properties through a rule, CSSOM's webkit-cased attribute and setProperty.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
@@ -89,7 +91,26 @@ static const char HTML_CSSTRANSITION[] =
     "fe.style.transition = 'color 2s ease-in'; else tfe.style.transition = 'opacity 50ms 1s'; tfr += getCompute"
     "dStyle(tfe).transition + '|' + getComputedStyle(tfe).transitionDuration; fetch('/api/csstransitionfork?r='"
     " + (tfr === 'all|color 2s ease-in|2s' ? 'R' : tfr === 'all|opacity 0.05s 1s|0.05s' ? 'X' : 'BAD'));</scrip"
-    "t>"
+    "t><div id=ap>z</div><script>var ap = document.getElementById('ap'), as = document.createElement('style'), "
+    "ao = []; document.head.appendChild(as); [['-webkit-transition', 'color 1s'], ['-WEBKIT-TRANSITION', 'color"
+    " 2s'], ['-webkit-transition-property', 'opacity'], ['-webkit-transition-duration', '2s'], ['-webkit-transi"
+    "tion-timing-function', 'linear'], ['-webkit-transition-delay', '1s'], ['-webkit-transition-behavior', 'all"
+    "ow-discrete'], ['-webkit-animation-name', 'spin'], ['-webkit-animation-duration', '3s'], ['-webkit-box-sha"
+    "dow', '1px 2px red'], ['-webkit-filter', 'blur(2px)'], ['-webkit-background-origin', 'content-box']].forEa"
+    "ch(function (d) {   as.textContent = '#ap { ' + d[0] + ': ' + d[1] + ' }';   var st = as.sheet.cssRules[0]"
+    ".style;   ao.push(CSS.supports(d[0], d[1]) + ',' + st.cssText + ',' + st.getPropertyValue(d[0]) + ',' + ge"
+    "tComputedStyle(ap).getPropertyValue(d[0])); }); ap.style.webkitTransition = 'opacity 3s'; ap.style.setProp"
+    "erty('-webkit-box-shadow', '3px 4px blue'); ao.push(ap.getAttribute('style') + ';' + ap.style.transition +"
+    " ';' + ap.style.WebkitTransition + ';' + ['webkitTransition', 'WebkitTransition', 'webkitTransitionDuratio"
+    "n', 'webkitAnimation', 'webkitBoxShadow', 'webkitFilter', 'webkitTransitionBehavior'].map(function (n) { r"
+    "eturn n in ap.style; }).join(',')); var av = ao.join('|'); fetch('/api/csslegacyalias?v=' + (av === 'true,"
+    "transition: color 1s;,color 1s,color 1s|true,transition: color 2s;,color 2s,color 2s|true,transition-prope"
+    "rty: opacity;,opacity,opacity|true,transition-duration: 2s;,2s,2s|true,transition-timing-function: linear;"
+    ",linear,linear|true,transition-delay: 1s;,1s,1s|false,,,|true,animation-name: spin;,spin,spin|true,animati"
+    "on-duration: 3s;,3s,3s|true,box-shadow: red 1px 2px;,red 1px 2px,rgb(255, 0, 0) 1px 2px 0px 0px|true,filte"
+    "r: blur(2px);,blur(2px),blur(2px)|true,background-origin: content-box;,content-box,content-box|transition:"
+    " opacity 3s; box-shadow: blue 3px 4px;;opacity 3s;opacity 3s;true,true,true,true,true,true,false' ? 'CSSAL"
+    "IASOK' : 'CSSALIASBAD:' + encodeURIComponent(av)));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
