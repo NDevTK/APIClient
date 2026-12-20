@@ -5,6 +5,7 @@
 #include "check.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/style_change_event.h"
+#include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_style_declaration.h"
 #include "core/dom/named_walk.h"
 #include "core/layout/layout_job.h"
@@ -48,13 +49,16 @@ void style_change_walk_destroy(JSContext *ctx, void *walk)
     free(w);
 }
 
-/* Is `el`'s style readable now: its author match and its ancestors', which its `display: none` test reads? */
+/* Is `el`'s style readable now: its author match and those of the ancestors its `display: none` test reads,
+   which are CSS Cascade §7.2's parent elements on the flattened tree (a slotted element's slot, a shadow root's
+   host), the chain core/css/css_computed_value.h's css_parent_element walks for the read itself. */
 static bool walk_style_ask(lxb_dom_node_t *el)
 {
-    lxb_dom_node_t *e;
+    lxb_dom_element_t *e;
 
-    for (e = el; e != NULL && e->type == LXB_DOM_NODE_TYPE_ELEMENT; e = e->parent)
-        if (!cssom_style_ask(lxb_dom_interface_element(e))) return false;
+    DCHECK(el->type == LXB_DOM_NODE_TYPE_ELEMENT, "a style change walk asked the style of a node that is no element");
+    for (e = lxb_dom_interface_element(el); e != NULL; e = css_parent_element(e))
+        if (!cssom_style_ask(e)) return false;
     return true;
 }
 
