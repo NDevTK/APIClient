@@ -7,6 +7,7 @@
 
 #include "quickjs.h"
 #include "solver/flow.h"
+#include "solver/cold.h"
 
 /* One line of the zone's bill as fixture_provide splits it (engine_pending_split): `abs` its URL resolved
    against the document's address and serialized, `line` the line whole, and `key` the identity a reply is
@@ -69,6 +70,36 @@ int tf_served_answers(const char *abs);
 int tf_payments(void);
 /* Whether two bill lines name one request: the eight identity fields PendRequestKey holds. */
 int tf_line_same_request(const char *a, const char *b);
+
+/* The session this process runs (SESS_*), set once in main before the scheduler runs. */
+extern int g_sess;
+/* The cold page's host facts its rows read (fixture/cold.c), written by main's session machinery: the park and
+   resume censuses, filled after the run (an exploring session leaves them at zero); the build verdicts of the
+   residue session TWO resumed under three writer records (cold_resume_build): the host's own, a different binary
+   while the residue claims this one, and a different binary the residue also claims; whether the park moment
+   was met; whether the window that requested a park ever closed; and whether a resumed member's lineage is
+   the whole run's (`emitting` its members that emit, `why` the first difference). */
+extern ColdParked g_cp;
+extern ColdResumed g_cr, g_cr_writer_own, g_cr_writer_forged, g_cr_writer_other;
+int fixture_cold_moment_met(void);
+int fixture_op_asked(void);
+int fixture_whole_same(long *emitting, const char **why);
+/* The members tagged at the park moment, -1 before the tag; the stubs a re-parking session's frontier held at
+   its park, restoring and unwritten, -1 before it; and the exploring members on the arm of the document's
+   memory.grow that went against its example, at the moment's tag and at a resume's first consultation. */
+extern int g_moment_tagged, g_repark_restoring, g_repark_unwritten, g_moment_grow_assumed, g_resume_grow_assumed;
+/* The zone's sends of the cold page's in-flight request (test_forced.c's tf_cold_late_*): the distinct lines
+   held and their URLs, owned; a resume's, the park session's, owned; and how many lines were shown, paid,
+   resent and served from what the park session kept. */
+#define TF_COLD_LATE_CAP 8
+typedef struct {
+    char *line[TF_COLD_LATE_CAP], *abs[TF_COLD_LATE_CAP];
+    int n;
+    char *kept[TF_COLD_LATE_CAP], *kept_abs[TF_COLD_LATE_CAP];
+    int kept_n;
+    long shown, paid, resent, kept_served;
+} TfColdLate;
+extern TfColdLate g_tf_late;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin (engine/build.mjs's pressure parity stage compares the two). */
