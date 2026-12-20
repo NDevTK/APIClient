@@ -1,8 +1,9 @@
 /* The CSS clip document: css-masking-1 "Appendix A: The deprecated clip property", read through the grammar
    (CSS.supports, the inline specified value) and getComputedStyle on an absolutely positioned element and a
    static one, then its effect: getBoundingClientRect and the offset and client sizes ignore it, elementFromPoint
-   sees only what is inside it for the clipped box, its absolutely positioned child and its `position: fixed`
-   child, and so does the painted frame, for its in-flow child too. The expected string and the hit letters are
+   sees only what is inside it for the clipped box, its in-flow child (painted inside the box's CSS 2.1 §E.2
+   pseudo-context), its absolutely positioned child and its `position: fixed` child, and so does the painted
+   frame. The expected string and the hit letters are
    Chrome for Testing 155.0.8059.84's for this page's own bytes, with fetch mocked, and the sampled pixels are
    that Chrome's screenshot of it.
    The geometry and hits are reported apart from the encoded grammar string, as OK or BAD, since layout values
@@ -42,24 +43,25 @@ static const char HTML_CSSCLIP[] =
     "romPoint(70, 30) === a) + ',' + (document.elementFromPoint(30, 22) === a)); a.style.display = 'none'; var c "
     "= document.getElementById('c'), q = document.getElementById('q'), f = document.getElementById('f'), p = docu"
     "ment.getElementById('p'); function hit(x, y) { var e = document.elementFromPoint(x, y); return e === c ? 'c'"
-    " : e === q ? 'q' : e === f ? 'f' : e === p ? 'p' : 'n'; } g.push(hit(205, 5) + hit(220, 35) + hit(235, 45) +"
-    " hit(250, 50) + hit(310, 10)); var cv = o.join('|'), gv = g.join('|'); fetch('/api/cssclip?v=' + (cv === 'au"
-    "to;true;auto;auto;auto|rect(1px, 2px, 3px, 4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);rect("
-    "1px, 2px, 3px, 4px)|rect(1px 2px 3px 4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2"
-    "px, 3px, 4px)|rect(1px,2px,3px,4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3p"
-    "x, 4px)|rect(auto, auto, auto, auto);true;rect(auto, auto, auto, auto);rect(auto, auto, auto, auto);rect(aut"
-    "o, auto, auto, auto)|rect(auto 5px auto 6px);true;rect(auto, 5px, auto, 6px);rect(auto, 5px, auto, 6px);rect"
-    "(auto, 5px, auto, 6px)|rect(1px, 2px 3px, 4px);false;;auto;auto|rect(-1px, 2em, 0, 4pt);true;rect(-1px, 2em,"
-    " 0px, 4pt);rect(-1px, 32px, 0px, 5.33333px);rect(-1px, 32px, 0px, 5.33333px)|rect(1px, 2px, 3px);false;;auto"
-    ";auto|rect(1%, 2px, 3px, 4px);false;;auto;auto|rect(calc(1px + 2px), 2px, 3px, 4px);true;rect(calc(3px), 2px"
-    ", 3px, 4px);rect(3px, 2px, 3px, 4px);rect(3px, 2px, 3px, 4px)|RECT(1PX, 2PX, 3PX, 4PX);true;rect(1px, 2px, 3"
-    "px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px)|rect( 1px , 2px , 3px , 4px );true;rect(1px, 2px,"
-    " 3px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px)|inherit;true;inherit;auto;auto|rect(1, 2px, 3px"
-    ", 4px);false;;auto;auto|inset(1px);false;;auto;auto|rect(0, 0, 0, 0);true;rect(0px, 0px, 0px, 0px);rect(0px,"
-    " 0px, 0px, 0px);rect(0px, 0px, 0px, 0px)|rect(0px 0 0 0);true;rect(0px, 0px, 0px, 0px);rect(0px, 0px, 0px, 0"
-    "px);rect(0px, 0px, 0px, 0px)|rect(1px,, 2px, 3px);false;;auto;auto|rect(1px, 2px, 3px, 4px) auto;false;;auto"
-    ";auto|rect (1px, 2px, 3px, 4px);false;;auto;auto' ? 'CSSCLIPOK' : 'CSSCLIPBAD:' + encodeURIComponent(cv))); "
-    "fetch('/api/cssclipgeom?g=' + (gv === '10,20,110x60,110x60,106|true,false,false|nqnnn' ? 'OK' : 'BAD')); req"
+    " : e === q ? 'q' : e === f ? 'f' : e === p ? 'p' : 'n'; } g.push(hit(205, 5) + hit(220, 20) + hit(220, 35) +"
+    " hit(235, 45) + hit(250, 50) + hit(310, 10)); var cv = o.join('|'), gv = g.join('|'); fetch('/api/cssclip?v="
+    "' + (cv === 'auto;true;auto;auto;auto|rect(1px, 2px, 3px, 4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, "
+    "3px, 4px);rect(1px, 2px, 3px, 4px)|rect(1px 2px 3px 4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4"
+    "px);rect(1px, 2px, 3px, 4px)|rect(1px,2px,3px,4px);true;rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);re"
+    "ct(1px, 2px, 3px, 4px)|rect(auto, auto, auto, auto);true;rect(auto, auto, auto, auto);rect(auto, auto, auto,"
+    " auto);rect(auto, auto, auto, auto)|rect(auto 5px auto 6px);true;rect(auto, 5px, auto, 6px);rect(auto, 5px, "
+    "auto, 6px);rect(auto, 5px, auto, 6px)|rect(1px, 2px 3px, 4px);false;;auto;auto|rect(-1px, 2em, 0, 4pt);true;"
+    "rect(-1px, 2em, 0px, 4pt);rect(-1px, 32px, 0px, 5.33333px);rect(-1px, 32px, 0px, 5.33333px)|rect(1px, 2px, 3"
+    "px);false;;auto;auto|rect(1%, 2px, 3px, 4px);false;;auto;auto|rect(calc(1px + 2px), 2px, 3px, 4px);true;rect"
+    "(calc(3px), 2px, 3px, 4px);rect(3px, 2px, 3px, 4px);rect(3px, 2px, 3px, 4px)|RECT(1PX, 2PX, 3PX, 4PX);true;r"
+    "ect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px)|rect( 1px , 2px , 3px , 4px );true"
+    ";rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px);rect(1px, 2px, 3px, 4px)|inherit;true;inherit;auto;auto|r"
+    "ect(1, 2px, 3px, 4px);false;;auto;auto|inset(1px);false;;auto;auto|rect(0, 0, 0, 0);true;rect(0px, 0px, 0px,"
+    " 0px);rect(0px, 0px, 0px, 0px);rect(0px, 0px, 0px, 0px)|rect(0px 0 0 0);true;rect(0px, 0px, 0px, 0px);rect(0"
+    "px, 0px, 0px, 0px);rect(0px, 0px, 0px, 0px)|rect(1px,, 2px, 3px);false;;auto;auto|rect(1px, 2px, 3px, 4px) a"
+    "uto;false;;auto;auto|rect (1px, 2px, 3px, 4px);false;;auto;auto' ? 'CSSCLIPOK' : 'CSSCLIPBAD:' + encodeURICo"
+    "mponent(cv))); fetch('/api/cssclipgeom?g=' + (gv === '10,20,110x60,110x60,106|true,false,false|ncqnnn' ? 'OK"
+    "' : 'BAD')); req"
     "uestAnimationFrame(function () { setTimeout(function () { var q = [[205, 5], [220, 20], [220, 35], [235, 45]"
     ", [310, 10], [210, 10], [209, 10], [239, 39], [240, 39], [239, 40]]; fetch('/api/cssclippaint?' + q.map(func"
     "tion (p, i) { return 'p' + i + '=' + paintedFramePixel(p[0], p[1]); }).join('&')); }, 0); });</script>"

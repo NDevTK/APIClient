@@ -19,6 +19,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/table_box.h"
+#include "core/paint/paint_order.h"
 #include "core/paint/stacking_order.h"
 
 /* THE COMPUTED VALUE OF A KEYWORD PROPERTY, with the one invariant this component may assert about it: the
@@ -506,6 +507,37 @@ static int so_tree_order(lxb_dom_element_t *a, lxb_dom_element_t *b)
    z-indices (excluding 0) in z-index order (most negative first) then tree order" and step 9 is "Stacking
    contexts formed by positioned descendants with z-indices greater than or equal to 1 in z-index order
    (smallest first) then tree order". Most negative first and smallest first are the same direction. */
+/* CSS 2.1 §E.2's pseudo-stacking contexts, the boxes it paints "as if it created a new stacking context, but any
+   positioned descendants and descendants which actually create a new stacking context should be considered part
+   of the parent stacking context, not this new one": step 5's floats, step 7.2.1 item 4's atomic inline-level
+   boxes (paint_order_inline_kind, the predicate core/paint/paint_order.c pushes them by) and step 8's positioned
+   boxes with `z-index: auto`. A positioned box with an integer z-index forms a real context. */
+static bool so_paints_as_pseudo_context(lxb_dom_element_t *el)
+{
+    StackingLayer layer;
+
+    if (stacking_context_forms(el)) return false;
+    if (so_is_positioned(el)) return true;
+    layer = stacking_layer_of(el);
+    return layer == STACKING_LAYER_FLOAT ||
+           (layer == STACKING_LAYER_INLINE && paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC);
+}
+
+/* The context or pseudo-context `el`'s box is painted inside: for a positioned box or one forming a context, its
+   stacking context; for any other box, the nearest flat-tree ancestor with a box that forms either, since §E.2
+   paints such a box within its pseudo-context's own sequence. NULL for the root. */
+static lxb_dom_element_t *so_paint_parent(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *p;
+
+    if (so_is_positioned(el) || stacking_context_forms(el)) return stacking_context_of(el);
+    for (p = css_parent_element(el); p != NULL; p = css_parent_element(p))
+        if (stacking_generates_box(p) && (stacking_context_forms(p) || so_paints_as_pseudo_context(p))) return p;
+    DFAIL("a box that is neither positioned nor a stacking context has no ancestor forming one, though the root "
+          "element forms the root stacking context");
+    return NULL;
+}
+
 static int so_compare_in(lxb_dom_element_t *a, lxb_dom_element_t *b)
 {
     StackingLayer la = stacking_layer_of(a), lb = stacking_layer_of(b);
@@ -558,10 +590,10 @@ int stacking_order_compare(lxb_dom_element_t *a, lxb_dom_element_t *b)
     /* THE ANCESTOR ARMS, FIRST, because they are the ONE case where the answer is a layer rather than a
        comparison. §9.9.1's layer 1 is "the background and borders of the element forming the stacking
        context", which is painted before every one of that context's descendants — so a box compared against
-       the stacking context it lives inside is ordered by that sentence alone, whatever layer it is in. */
-    for (pa = stacking_context_of(a); pa != NULL; pa = stacking_context_of(pa))
+       the context or §E.2 pseudo-context it lives inside is ordered by that sentence alone, whatever its layer. */
+    for (pa = so_paint_parent(a); pa != NULL; pa = so_paint_parent(pa))
         if (pa == b) return 1;
-    for (pb = stacking_context_of(b); pb != NULL; pb = stacking_context_of(pb))
+    for (pb = so_paint_parent(b); pb != NULL; pb = so_paint_parent(pb))
         if (pb == a) return -1;
 
     /* THE REDUCTION ATOMICITY BUYS. §9.9.1: "A stacking context is atomic from the point of view of its parent
@@ -572,16 +604,17 @@ int stacking_order_compare(lxb_dom_element_t *a, lxb_dom_element_t *b)
        deepest-first, so the first member of `a`'s chain that appears anywhere in `b`'s is the deepest common
        one; iterating `b`'s outermost would find whichever pairing came first rather than the deepest, and a
        common context that is not the nearest orders the wrong pair of members.
-       BOTH CHAINS END AT THE ROOT, so the loops terminate with a match: `stacking_context_of` returns NULL
+       A pseudo-context is a link of the chain (so_paint_parent), since §E.2 paints its interior as a unit too.
+       Both chains end at the root, so the loops terminate with a match: `so_paint_parent` returns NULL
        only for the root element itself, and the root forms a context. */
-    for (pa = a, prev_a = NULL; pa != NULL; prev_a = pa, pa = stacking_context_of(pa))
-        for (pb = b, prev_b = NULL; pb != NULL; prev_b = pb, pb = stacking_context_of(pb))
+    for (pa = a, prev_a = NULL; pa != NULL; prev_a = pa, pa = so_paint_parent(pa))
+        for (pb = b, prev_b = NULL; pb != NULL; prev_b = pb, pb = so_paint_parent(pb))
             if (pa == pb) {
                 DCHECK(prev_a != NULL && prev_b != NULL,
                        "CSS 2.1 §9.9.1's paint order found its nearest common stacking context AT one of the "
                        "two elements, which the ancestor arms above have already answered and returned for. "
                        "Reaching here means those two walks and this one disagree about the same chain — they "
-                       "are the identical `stacking_context_of` climb, so the disagreement is that the chain "
+                       "are the identical `so_paint_parent` climb, so the disagreement is that the chain "
                        "changed under the comparison, which a question about a document may not do");
                 return so_compare_in(prev_a, prev_b);
             }
