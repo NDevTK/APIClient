@@ -671,6 +671,13 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     /* The walk reads the whole child sequence, a text child's §4 text sequence past its next sibling included,
        so every style the sequence resolves is asked first (core/layout/box_tree.h). */
     if (!box_tree_children_style_ask(el)) return false;
+    /* Those lines break at the container's own content height where it does not behave as auto
+       (`fis_column_inner_main`). */
+    if (column_lines && !used_value_height_behaves_as_auto(el)) {
+        CssPx h;
+
+        if (!used_value_content_ask(el, true, &h)) return false;
+    }
     if (!w->begun) {
         w->at = box_tree_child_node(box_tree_first_child(el));
         w->begun = true;
@@ -808,7 +815,8 @@ void flex_intrinsic_main_block_question_run(LayoutQuestion q, size_t at)
             "a column container's block size body was handed a question of kind %d with parameter %u",
             (int)q.kind, q.code);
     thread_work_begin(&tw);
-    if (!fis_item_heights_ask(q.element)) {
+    if (!fis_item_heights_ask(q.element) ||
+        (flex_container_is_multi_line(q.element) && !used_value_limits_ask(q.element, true))) {
         thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
         layout_job_suspend(at);
         return;

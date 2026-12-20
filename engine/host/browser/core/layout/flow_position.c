@@ -977,13 +977,15 @@ CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionE
    and the solve then finds them answered. */
 static bool fp_abs_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 {
-    CssPx x0, y0;
+    CssPx x0, y0, ml, mt;
 
-    if (!used_value_abs_solve_ask(el, false) || !used_value_abs_solve_ask(el, true)) return false;
+    if (!used_value_abs_solve_ask(el, false) || !used_value_abs_solve_ask(el, true) ||
+        !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
+        return false;
     if (!fp_abs_cb_leading_ask(el, false, false, &x0) || !fp_abs_cb_leading_ask(el, true, false, &y0))
         return false;
-    out->x = css_px_add(css_px_add(x0, used_value_abs_offset_px(el, false)), used_value_px(el, "margin-left"));
-    out->y = css_px_add(css_px_add(y0, used_value_abs_offset_px(el, true)), used_value_px(el, "margin-top"));
+    out->x = css_px_add(css_px_add(x0, used_value_abs_offset_px(el, false)), ml);
+    out->y = css_px_add(css_px_add(y0, used_value_abs_offset_px(el, true)), mt);
     return true;
 }
 
@@ -995,6 +997,14 @@ static CssPx fp_relative_offset(lxb_dom_element_t *el, bool vertical)
 {
     if (!css_computed_keyword_is(el, "position", CSS_KEYWORD_RELATIVE)) return css_px(0.0);
     return used_value_rel_offset_px(el, vertical);
+}
+
+/* The used lengths `fp_relative_offset` reads of `el` on both axes, asked. False ("not yet") when one was
+   deferred. */
+static bool fp_relative_offset_ask(lxb_dom_element_t *el)
+{
+    return !css_computed_keyword_is(el, "position", CSS_KEYWORD_RELATIVE) ||
+           (used_value_insets_ask(el, false, false) && used_value_insets_ask(el, true, false));
 }
 
 /* §10.1's second case re-derived from the record, for an assertion only (the check core/layout/
@@ -1015,6 +1025,16 @@ static bool fp_same_example(CssPx a, CssPx b)
     return a.px == b.px || (a.px != a.px && b.px != b.px);
 }
 
+/* Whether one of `el`'s two insets on an axis is a percentage or a math function that may hold one. */
+static bool fp_inset_has_percentage(lxb_dom_element_t *el, bool vertical)
+{
+    CssLength a = css_computed_length(el, vertical ? "top" : "left");
+    CssLength b = css_computed_length(el, vertical ? "bottom" : "right");
+
+    return a.kind == CSS_LENGTH_PERCENTAGE || a.kind == CSS_LENGTH_CALCULATED || b.kind == CSS_LENGTH_PERCENTAGE ||
+           b.kind == CSS_LENGTH_CALCULATED;
+}
+
 static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb, FlowPoint rec)
 {
     FlowPoint o;
@@ -1025,6 +1045,16 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     if (button_layout_flow_root((lxb_dom_element_t *)cb)) return true;
     if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
     if (!flow_placement_peek(el, &top)) return true;
+    /* The used lengths the composition reads are peeked, never asked: a check inside an assert takes no question,
+       and a shed may have released them. A relative box's percentage offset reads its containing block's. */
+    if (!flow_placement_cb_width_peek(el, &x, NULL) || !used_value_px_held(el, "margin-left") ||
+        !used_value_px_held(el, "margin-right") || !used_value_px_held(el, "width") ||
+        !used_value_px_held(el, "padding-left") || !used_value_px_held(el, "padding-right") ||
+        !used_value_px_held((lxb_dom_element_t *)cb, "padding-left") ||
+        !used_value_px_held((lxb_dom_element_t *)cb, "padding-top") ||
+        (css_computed_keyword_is(el, "position", CSS_KEYWORD_RELATIVE) &&
+         (fp_inset_has_percentage(el, false) || fp_inset_has_percentage(el, true))))
+        return true;
     x = css_px_add(css_px_add(o.x, used_value_leading_edge_px((lxb_dom_element_t *)cb, false)),
                    fp_left_offset(el, used_value_containing_block_width(el)));
     y = css_px_add(css_px_add(o.y, used_value_leading_edge_px((lxb_dom_element_t *)cb, true)), top);
@@ -1046,14 +1076,19 @@ static bool fp_float_origin(lxb_dom_element_t *el, FlowPoint *out)
     lxb_dom_element_t *root;
     FlowFloatBox b;
     FlowPoint o;
+    CssPx ml, mt;
     char nbuf[160];
 
     DCHECKF(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT, "%s floats with no element parent",
             box_subject(el, nbuf, sizeof nbuf));
     root = block_flow_context_root(lxb_dom_interface_element(parent));
-    if (!float_placement_ask(el, &b) || !flow_content_origin_ask(root, &o)) return false;
-    out->x = css_px_add(o.x, css_px_add(b.left, used_value_px(el, "margin-left")));
-    out->y = css_px_add(o.y, css_px_add(b.top, used_value_px(el, "margin-top")));
+    if (!float_placement_ask(el, &b) || !flow_content_origin_ask(root, &o) ||
+        !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
+        return false;
+    for (n = parent; n != lxb_dom_interface_node(root); n = flat_tree_parent(n))
+        if (!fp_relative_offset_ask(lxb_dom_interface_element(n))) return false;
+    out->x = css_px_add(o.x, css_px_add(b.left, ml));
+    out->y = css_px_add(o.y, css_px_add(b.top, mt));
     for (n = parent; n != lxb_dom_interface_node(root); n = flat_tree_parent(n)) {
         out->x = css_px_add(out->x, fp_relative_offset(lxb_dom_interface_element(n), false));
         out->y = css_px_add(out->y, fp_relative_offset(lxb_dom_interface_element(n), true));
@@ -1091,7 +1126,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
        block" and "must be placed as high as possible", and "a left-floating box must be put as far to the left
        as possible, a right-floating box as far to the right as possible", so its outer edges are the ICB's. */
     if (block_flow_is_floated(el) && fp_is_root(n)) {
-        p.y = used_value_px(el, "margin-top");
+        if (!used_value_offset_operands_ask(el, false) || !used_value_px_ask(el, "margin-top", &p.y)) return false;
         if (!block_flow_float_is_right(el)) {
             p.x = used_value_px(el, "margin-left");
         } else {
@@ -1126,10 +1161,9 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
        and "margins of the root element's box do not collapse" (§8.3.1 'Collapsing margins'), so the vertical
        distance is its own used `margin-top`. */
     if (fp_is_root(n)) {
-        if (!used_value_offset_operands_ask(el, false)) return false;
-        p.x = fp_left_offset(el, fp_icb_width(el));
         /* §9.4.1's vertical rule at the top of the containing block, with §8.3.1's root-element exception. */
-        p.y = used_value_px(el, "margin-top");
+        if (!used_value_offset_operands_ask(el, false) || !used_value_px_ask(el, "margin-top", &p.y)) return false;
+        p.x = fp_left_offset(el, fp_icb_width(el));
         *out = p;
         return true;
     }
@@ -1211,7 +1245,7 @@ void flow_position_origin_question_run(LayoutQuestion q, size_t at)
     DCHECKF(q.kind == LAYOUT_Q_ORIGIN && el != NULL && q.code == 1u,
             "a border-box origin body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     thread_work_begin(&tw);
-    if (!fp_border_box_origin_compute(el, &cb, &p)) {
+    if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) {
         thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
         layout_job_suspend(at);
         return;

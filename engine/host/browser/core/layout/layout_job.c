@@ -170,7 +170,8 @@ static bool lj_is_stacked(LayoutQuestionKind kind)
 {
     return lj_is_bf(kind) || kind == LAYOUT_Q_GRID_AXIS || kind == LAYOUT_Q_FLEX_CROSS ||
            kind == LAYOUT_Q_FLEX_LINES || kind == LAYOUT_Q_FLEX_PLACE || kind == LAYOUT_Q_INTRINSIC_INLINE ||
-           kind == LAYOUT_Q_CONTENT_BOX || kind == LAYOUT_Q_ORIGIN || kind == LAYOUT_Q_FLEX_MAIN_BLOCK;
+           kind == LAYOUT_Q_CONTENT_BOX || kind == LAYOUT_Q_ORIGIN || kind == LAYOUT_Q_FLEX_MAIN_BLOCK ||
+           kind == LAYOUT_Q_USED_VALUE_PX;
 }
 
 static void lj_memo_grow(LayoutJob *job)
@@ -934,7 +935,8 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
     DCHECKF(e->state == LJ_SUSPENDED && lj_is_stacked(e->q.kind),
             "a drive found a %s entry of kind %d at the top of its stack — only a deferred stacked question "
             "(a §9.4.1 contribution or stack, a grid axis, a flex cross size, lines or placement operands, or a "
-            "box's intrinsic inline sizes, content extent, border-box origin or `column` container's block size) is left "
+            "box's intrinsic inline sizes, content extent, used length, border-box origin or `column` container's block "
+            "size) is left "
             "above a drive's mark, "
             "because every other entry is closed by its own frame",
             e->state == LJ_COMPUTING ? "computing" : "suspended", (int)e->q.kind);
@@ -1014,6 +1016,20 @@ static void lj_rederive(LayoutJob *job, LayoutQuestion q)
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     thread_work_residency_end();
+}
+
+bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
+{
+    LayoutJob *job = lj_current();
+    LjSlot *s;
+
+    DCHECK(lj_is_stacked(q.kind) && q.element != NULL && q.code != 0 && out != NULL,
+           "a stacked layout question was peeked with a kind the job does not stack, no element, no parameter "
+           "or nowhere to put the answer");
+    s = job->memo_cap != 0 ? lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx) : NULL;
+    if (s == NULL || s->gen != job->gen || s->a == NULL) return false;
+    *out = *s->a;
+    return true;
 }
 
 bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)

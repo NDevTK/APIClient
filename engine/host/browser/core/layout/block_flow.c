@@ -1777,7 +1777,8 @@ static bool bf_walk_resume(size_t body, lxb_dom_element_t *el, BfWalk *w, BfBox 
 {
     LayoutBfCursor c;
 
-    if (!layout_job_bf_resume(body, el, &c)) return false;
+    /* A walk staged before it classified stands at its start, so it runs as a fresh one. */
+    if (!layout_job_bf_resume(body, el, &c) || !c.classified) return false;
     w->prev = c.prev;
     w->brk = c.brk;
     w->wi = c.wi;
@@ -2013,11 +2014,13 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
     BlockFlowRun whole = { NULL, NULL };
     bool ifc = false, exists = false, cl = false, cr = false;
     BoxTreeChild c;
+    CssPx mt;
 
     *known = false;
     if (!block_flow_display_is_block_container(css_computed_display(ce)) || bf_no_collapse_through_edges(ce))
         return true;
-    *out = bf_run_of(used_value_px(ce, "margin-top"));
+    if (!used_value_px_ask(ce, "margin-top", &mt) || !used_value_surround_ask(ce, true)) return false;
+    *out = bf_run_of(mt);
     if (!bf_edge_is_open(ce, true)) {
         *known = true;
         return true;
@@ -2205,6 +2208,20 @@ static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_
                                                                               : used_value_border_edge_px(ce, true);
 }
 
+/* The used lengths `bf_fit_inputs` reads, asked: `el`'s content-left chain, and `ce`'s border box on each axis
+   it fits by. False ("not yet") when one was deferred. */
+static bool bf_fit_inputs_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool table)
+{
+    bool auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(ce);
+    CssPx unused;
+
+    if (!float_placement_content_left_ask(el, root)) return false;
+    if (auto_w ? table && !used_value_surround_ask(ce, false) : !used_value_border_edge_ask(ce, false, &unused))
+        return false;
+    return (used_value_height_behaves_as_auto(ce) && !replaced_element_is(ce)) ||
+           used_value_border_edge_ask(ce, true, &unused);
+}
+
 /* CSS 2.2 §9.5's placement of child `ce` of `el`'s stack beside or below the floats before it: "If necessary,
    implementations should clear the said element by placing it below any preceding floats, but may place it
    adjacent to such floats if there is sufficient space. They may even make the border box of said element
@@ -2246,12 +2263,12 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     }
     table = table_wrapper_generates(css_computed_display(ce));
     /* The band's right edge is `el`'s content width (bf_fit_inputs). */
-    if ((table && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y)) {
+    root = block_flow_context_root(el);
+    if ((table && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y) ||
+        !used_value_px_ask(ce, "margin-top", &mt) || !bf_fit_inputs_ask(el, ce, root, table)) {
         free(v);
         return false;
     }
-    root = block_flow_context_root(el);
-    mt = used_value_px(ce, "margin-top");
     /* A float `el` holds sits at `el`'s top content edge, which the run escaping through it decides, so that edge
        is decided before the floats are placed. Chrome for Testing 155.0.8059.84 collapses the box's own top
        margin into that run where the box fits beside the floats at the edge that margin gives, and not where it
@@ -2381,6 +2398,22 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
    not a mode: what it decides is whether a `has_line_box` of false is a measurement or the initialisation,
    and it is a flag because answering it walks into a child whose own `height` already decided its size
    (`bf_height_needs_content`), which a height walk must not pay for. */
+/* The used lengths of `el` its stack reads before the walk classifies: its vertical paddings (§8.3.1's open
+   edges) and, where the walk's runs hold them, its vertical margins. False ("not yet"), with a fresh walk
+   staged, when one was deferred. */
+static bool bf_walk_edges_ask(size_t body, lxb_dom_element_t *el)
+{
+    BfWalk w;
+    BfBox out;
+
+    if (used_value_surround_ask(el, true) &&
+        (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true)))
+        return true;
+    memset(&w, 0, sizeof w);
+    memset(&out, 0, sizeof out);
+    return bf_walk_stage(body, el, &w, &out);
+}
+
 static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox *result)
 {
     /* §8.3.1's THIRD and FOURTH adjoining pairs are different conditions and were one flag here, which got
@@ -2457,8 +2490,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     w.pos = css_px(0.0);
     w.run = bf_run_empty();
     w.esc_run = bf_run_empty();
-    /* A walk staged before it classified stands at its start, so it runs as a fresh one. */
-    resumed = bf_walk_resume(body, el, &w, &out) && w.classified;
+    resumed = bf_walk_resume(body, el, &w, &out);
     /* The stack reads every child's `display`, and §9.2.1.1's break test (`bf_inline_box_breaks`) the children of
        each inline box below it: asked first under the caller's resting drive, so a long child list's cascade
        parks between activations instead of running inside this body. A resumed walk took its branch on its
@@ -3022,7 +3054,7 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
 
             if (used_value_height_behaves_as_auto(el) && !block_flow_auto_height_ask(el, &h)) return false;
         }
-        b.border_h = used_value_border_edge_px(el, true);
+        if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
         *result = b;
         return true;
     }
@@ -3033,14 +3065,14 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
                        !bf_no_collapse_through_edges(el) && bf_edge_is_open(el, true);
 
         if (pass == BF_BASELINE_NONE && !escapes) {
-            b.border_h = used_value_border_edge_px(el, true);
+            if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
             *result = b;
             return true;
         }
         /* The SIZE is settled and the LINE BOXES and the top run are not, so the walk runs for those alone:
            everything else it answers is about a height this box does not take from its content, and taking any
            of it would be §10.6.3's rule running for a box §10.6.2 already sized. */
-        b.border_h = used_value_border_edge_px(el, true);
+        if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
         {
             BfBox inner;
 
@@ -3079,7 +3111,7 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
 
         b.border_h = used_value_border_edge_from_content_px(el, content, true);
     } else {
-        b.border_h = used_value_border_edge_px(el, true);
+        if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
     }
     *result = b;
     return true;
@@ -3130,11 +3162,11 @@ static bool bf_question_run(LayoutQuestion q, size_t at, BfBox *out)
 
     thread_work_begin(&tw);
     if (q.kind == LAYOUT_Q_BF_WALK) {
-        done = bf_layout(q.element, pass, at, out);
+        done = bf_walk_edges_ask(at, q.element) && bf_layout(q.element, pass, at, out);
         if (done && pass == BF_BASELINE_NONE) flow_placement_anon_close(q.element);
     } else {
         DCHECK(q.kind == LAYOUT_Q_BF_BOX, "a layout job handed block_flow.c a question of another kind");
-        done = bf_box_compute(q.element, pass, out);
+        done = used_value_margins_ask(q.element, true) && bf_box_compute(q.element, pass, out);
     }
     if (!done) {
         thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
@@ -3277,6 +3309,9 @@ bool block_flow_drive_deferred(LayoutJobDrive *d)
             break;
         case LAYOUT_Q_FLEX_MAIN_BLOCK:
             flex_intrinsic_main_block_question_run(q, at);
+            break;
+        case LAYOUT_Q_USED_VALUE_PX:
+            used_value_px_question_run(q, at);
             break;
         default:
             DFAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "

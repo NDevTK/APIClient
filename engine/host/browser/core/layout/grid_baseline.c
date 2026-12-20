@@ -69,8 +69,9 @@ bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
     *has = first != NULL;
     if (first == NULL) return true;
     /* The item's border-box top, in the container's content box. */
-    if (!grid_item_area_origin_ask(container, first, &x, &y)) return false;
-    top = css_px_add(y, used_value_px(first, "margin-top"));
+    if (!grid_item_area_origin_ask(container, first, &x, &y) || !used_value_px_ask(first, "margin-top", &top))
+        return false;
+    top = css_px_add(y, top);
     /* §10.6's third step takes "the baseline set from the first such grid item in grid order" among the items
        that have one, and its fourth synthesizes from the first item. Chrome 155 takes the first item in grid
        order whether or not it has a baseline set, synthesizing from it when it has none, and is followed here:
@@ -78,7 +79,8 @@ bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
        border-box bottom in that browser. Grid items synthesize from their border edges (css-align-3 §9.1
        "Determining the Baselines of a Box"), the alphabetic baseline from the line-under edge. */
     if (!box_first_baseline_ask(first, &inner_has, &inner)) return false;
-    *out = css_px_add(top, inner_has ? inner : used_value_border_edge_px(first, true));
+    if (!inner_has && !used_value_border_edge_ask(first, true, &inner)) return false;
+    *out = css_px_add(top, inner);
     return true;
 }
 

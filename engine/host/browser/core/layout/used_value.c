@@ -2332,7 +2332,9 @@ bool used_value_width_ask(lxb_dom_element_t *el)
 
         if (!table_box_kind_generates_table_box(uv_table_box_kind(el)) && !table_box_table_of_ask(el, &table))
             return false;
-        return intrinsic_table_inline_sizes_ask(table);
+        /* §17.5.2's width adds the table box's horizontal paddings (table_width.c's tw_table_edges). */
+        return intrinsic_table_inline_sizes_ask(table) &&
+               (table.element == NULL || used_value_surround_ask(table.element, false));
     }
     case UV_BOX_ITEM: {
         /* A grid item's width is its column's, whose operands are every item's intrinsic sizes, and a fit-content
@@ -3378,6 +3380,18 @@ static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *oppo
    width exists at all has no element descendant, and there is therefore no element for it to be the containing
    block of. The day §5.2's contributions make an element child measurable, this becomes reachable in the same
    diff, and §8.4's "undefined" is what it has to answer with — a real arm to build, not a case that vanished. */
+/* css-values-4 §9.1 "Numeric Functions"'s clamp of a padding at used-value time. CSS 2.1 §8.4 states the range
+   in words: "unlike margin properties, values for padding values cannot be negative", and css-values-4 §5.1
+   "Range Restrictions and Range Definition Notation" makes a negative literal a dropped declaration, so a
+   negative here is a math function's top-level result, which §9.1 says "never cause[s] a declaration to become
+   invalid". `css_px_max` and not an `if`, so the clamped-away operand's environment facts stay in the domain:
+   `calc(2% - 1rem)` is a function of the containing block and of the reader's default font size at the
+   viewports where it floors as well as at the ones where it does not. */
+static CssPx uv_padding_floor(CssPx used)
+{
+    return css_px_max(used, css_px(0.0));
+}
+
 static CssPx uv_padding(lxb_dom_element_t *el, CssLength len)
 {
     CssPx used;
@@ -3396,16 +3410,7 @@ static CssPx uv_padding(lxb_dom_element_t *el, CssLength len)
                "should have dropped");
         used = css_length_resolve_pct(len, used_value_containing_block_width(el));
     }
-    /* css-values-4 §9.1 "Numeric Functions"'s CLAMP, at §9.1's own "at USED VALUE TIME otherwise" — this is the
-       first point at which the percentage has a basis, so it is the first point at which there is a number to
-       range-check. CSS 2.1 §8.4 states the range in words: "unlike margin properties, values for padding
-       values cannot be negative", and css-values-4 §5.1 "Range Restrictions and Range Definition Notation" makes a negative
-       LITERAL a dropped declaration — so a negative here is a math function's top-level result and §9.1 says
-       outright that one "never cause[s] a declaration to become invalid". `css_px_max` and not an `if`, so the
-       clamped-away operand's environment facts stay in the domain: `calc(2% - 1rem)` is a function of the
-       containing block AND of the reader's default font size at the viewports where it floors as well as at
-       the ones where it does not. */
-    return css_px_max(used, css_px(0.0));
+    return uv_padding_floor(used);
 }
 
 /* CSS 2.1 §10.3.3's RULE 5 — "if 'width' is set to 'auto', any other 'auto' values become '0' and 'width'
@@ -3679,6 +3684,16 @@ CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedEl
 {
     DCHECK(rep != NULL && rep->replaced, "a replaced element's auto height was asked of a box that is not one");
     return uv_replaced_height(el, rep);
+}
+
+static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
+
+bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedElement *rep)
+{
+    DCHECK(rep != NULL && rep->replaced, "a replaced element's auto height was asked of a box that is not one");
+    /* `uv_replaced_height`'s arms in its order: only the ratio arm reads the used width. */
+    if ((css_computed_length_is(el, "width", CSS_KEYWORD_AUTO) && rep->has_height) || !rep->has_ratio) return true;
+    return uv_edge_ask(el, false);
 }
 
 CssPx used_value_replaced_content_based_minimum(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical)
@@ -5190,37 +5205,59 @@ static void uv_abs_margins(lxb_dom_element_t *el, bool vertical, CssPx *before, 
     }
 }
 
-static CssPx uv_px_ask(lxb_dom_element_t *el, const char *name)
+/* The ten physical box-model lengths `used_value_px` answers, in LAYOUT_Q_USED_VALUE_PX's parameter order: a
+   question's `code` is its property's index plus one. The four margins and the four paddings are each in CSS 2.1
+   §8.1's side order, top, right, bottom and left, so a side's opposite is two entries on. */
+static const char *const UV_PX_PROPERTIES[] = {
+    "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "width", "height",
+};
+enum { UV_PX_PADDING = 4, UV_PX_WIDTH = 8, UV_PX_HEIGHT = 9, UV_PX_N = 10 };
+
+const char *used_value_px_property(unsigned code)
 {
-    static const char *const MARGINS[] = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
-    static const char *const PADDINGS[] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
+    return code >= 1 && code <= UV_PX_N ? UV_PX_PROPERTIES[code - 1] : NULL;
+}
+
+/* The question parameter of `name`, or 0 after the DFAIL for a property this component does not compute. */
+static unsigned uv_px_code(const char *name)
+{
+    unsigned i;
+
+    DCHECK(name != NULL, "a used value was asked for with no property name");
+    for (i = 0; i < UV_PX_N; i++)
+        if (strcmp(UV_PX_PROPERTIES[i], name) == 0) return i + 1;
+    DFAIL("CSSOM §9 routed a property to CSS 2.1 §10's used value that this component does not compute. It "
+          "carries the ten PHYSICAL box-model lengths — the four margins, the four paddings, `width` and "
+          "`height`. §9's own used-if-rendered list also names the LOGICAL spellings (`inline-size`, "
+          "`margin-block-start`, `padding-inline-end`), which need css-writing-modes §6's mapping to a "
+          "physical property before §10 can be asked anything, and `transform-origin`, whose used value is "
+          "a position in the TRANSFORM REFERENCE BOX (css-transforms §5) and not a length at all");
+    return 0;
+}
+
+/* Whether the length `code` names is on the block axis: `height` and the `-top`/`-bottom` sides. */
+static bool uv_px_vertical(unsigned code)
+{
+    unsigned i = code - 1;
+
+    return i < UV_PX_WIDTH ? i % 2 == 0 : i == UV_PX_HEIGHT;
+}
+
+/* The used value LAYOUT_Q_USED_VALUE_PX's body computes, over operands its ask phase answered. */
+static CssPx uv_px_compute(lxb_dom_element_t *el, unsigned code)
+{
+    const char *name = UV_PX_PROPERTIES[code - 1];
+    unsigned i = code - 1;
+    int group = i < UV_PX_PADDING ? 0 : i < UV_PX_WIDTH ? 1 : 2;   /* margin, padding, size */
+    int side = i < UV_PX_WIDTH ? (int)(i % 4) : -1;
+    bool vertical = uv_px_vertical(code);
     CssLength len;
     UvBox box;
     CssPx out;
-    bool vertical = false;
-    unsigned i;
-    int group = -1;   /* 0 = margin, 1 = padding, 2 = size */
-    int side = -1;    /* the index into the two four-side tables above: top, right, bottom, left */
 
-    DCHECK(el != NULL && name != NULL, "a used value was asked for with no element or no property name");
-    for (i = 0; i < sizeof(MARGINS) / sizeof(MARGINS[0]); i++) {
-        if (strcmp(MARGINS[i], name) == 0)  { group = 0; side = (int)i; }
-        if (strcmp(PADDINGS[i], name) == 0) { group = 1; side = (int)i; }
-    }
-    if (side >= 0) vertical = (side % 2) == 0;   /* top and bottom are the even entries */
-    if (group < 0 && (strcmp(name, "width") == 0 || strcmp(name, "height") == 0)) {
-        group = 2;
-        vertical = strcmp(name, "height") == 0;
-    }
-    if (group < 0) {
-        DFAIL("CSSOM §9 routed a property to CSS 2.1 §10's used value that this component does not compute. It "
-              "carries the ten PHYSICAL box-model lengths — the four margins, the four paddings, `width` and "
-              "`height`. §9's own used-if-rendered list also names the LOGICAL spellings (`inline-size`, "
-              "`margin-block-start`, `padding-inline-end`), which need css-writing-modes §6's mapping to a "
-              "physical property before §10 can be asked anything, and `transform-origin`, whose used value is "
-              "a position in the TRANSFORM REFERENCE BOX (css-transforms §5) and not a length at all");
-        return css_px(0.0);
-    }
+    DCHECK(el != NULL && code >= 1 && code <= UV_PX_N, "a used value was computed with no element or no property");
     len = css_computed_length(el, name);
     box = uv_box_kind(el);
     /* CSS 2.1 §10.3.1 "Inline, NON-REPLACED elements" and §10.6.1 are what make `width` and `height` not apply
@@ -5248,8 +5285,8 @@ static CssPx uv_px_ask(lxb_dom_element_t *el, const char *name)
     if (group == 0) {
         /* The margin and its opposite, named on both axes: css-flexbox-1 §9.6 step 13 gives a cross-axis pair's
            two `auto` margins different values, as §10.3.3 does a horizontal pair's. */
-        const char *self = MARGINS[side];
-        const char *opposite = MARGINS[(side + 2) % 4];
+        const char *self = UV_PX_PROPERTIES[side];
+        const char *opposite = UV_PX_PROPERTIES[(side + 2) % 4];
 
         /* A table item's margins are its wrapper's (css-tables-3 §3.6.1 "Overrides applying in all modes"), and
            the wrapper is the flex or grid item (css-flexbox-1 §4 "Flex Items"), so its container resolves them
@@ -5281,34 +5318,64 @@ static CssPx uv_px_ask(lxb_dom_element_t *el, const char *name)
     return out;
 }
 
-/* ---- the used-value graph is acyclic, asserted at the ask ------------------------------------------------
-   A used value is a function of the document, so `used_value_px(el, name)` asked while the same pair is open
-   is a rule reading a term it is a term of, with no fixed point to reach. The pair is a
-   LAYOUT_Q_USED_VALUE_PX question on the layout job's stack (core/layout/layout_job.h), opened and closed by
-   this frame in dev builds, and the cycle test there turns what would end on the stack guard page as a
-   SIGSEGV with no @WHY into a DFAIL naming the stack.
-   The pair is (element, property) because this entry answers the ten physical box-model lengths its own
-   DFAIL enumerates, as a function of exactly that pair. A rule that needs a term of its own box reaches it
-   internally (`uv_block_auto_width` calls `uv_margin`; `used_value_block_level_content_px` spells out
-   css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"'s conversion), and css-sizing-3 §5.2.1
-   "Intrinsic Contributions of Percentage-Sized Boxes" resolves a self-referential percentage against zero
-   in core/layout/intrinsic_size.c, so an arrival here is an ask, and a repeat is a defect. */
+/* A used length is LAYOUT_Q_USED_VALUE_PX, a stacked question keyed by (element, property): a function of the
+   document, so it is derived once per job and sizing context, and a pair asked while the same pair is open is a
+   rule reading a term it is a term of. A rule that needs a term of its own box reaches it internally
+   (`uv_block_auto_width` calls `uv_margin`), and css-sizing-3 §5.2.1 "Intrinsic Contributions of
+   Percentage-Sized Boxes" resolves a self-referential percentage against zero in core/layout/intrinsic_size.c. */
+/* A padding or margin whose computed value is a length is its own used value, so it lays nothing out and is
+   answered without stacking: CSS 2.1 §8.4 for a padding, and for a margin every rule of §10.3 and §10.6 but
+   §10.3.3's over-constrained horizontal margin of a block in normal flow (`uv_margin`), which reads the width. A
+   percentage reads the containing block's width, and `auto` is solved: those are the question. True with `*a`
+   written where this answers. */
+static bool uv_px_without_question(lxb_dom_element_t *el, unsigned code, LayoutAnswer *a)
+{
+    CssLength len;
+
+    if (code - 1 >= UV_PX_WIDTH) return false;
+    len = css_computed_length(el, UV_PX_PROPERTIES[code - 1]);
+    if (len.kind != CSS_LENGTH_ABSOLUTE ||
+        (code - 1 < UV_PX_PADDING && !uv_px_vertical(code) && uv_box_kind(el) == UV_BOX_BLOCK_FLOW))
+        return false;
+    memset(a, 0, sizeof *a);
+    a->px = code - 1 >= UV_PX_PADDING ? uv_padding_floor(len.px) : len.px;
+    return true;
+}
+
+static bool uv_px_question_ask(lxb_dom_element_t *el, unsigned code, LayoutAnswer *a)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_USED_VALUE_PX, el, NULL, code);
+
+    if (uv_px_without_question(el, code, a)) return true;
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "Fix it at the rule that re-enters and by construction, never by a limit: read the stack for the one link "
+        "whose operand the calling frame already holds and split it off there, which is what CSS 2.1 §10.6.4 "
+        "\"Absolutely positioned, non-replaced elements\"' two margins are.");
+    return layout_job_ask(q, a);
+}
+
+bool used_value_px_held(lxb_dom_element_t *el, const char *name)
+{
+    unsigned code = uv_px_code(name);
+    LayoutAnswer a;
+
+    DCHECK(el != NULL, "a used value's residency was asked of no element");
+    return code != 0 && (uv_px_without_question(el, code, &a) ||
+                         layout_job_peek(layout_question(LAYOUT_Q_USED_VALUE_PX, el, NULL, code), &a));
+}
+
 CssPx used_value_px(lxb_dom_element_t *el, const char *name)
 {
-#if APICLIENT_DEV
-    size_t open;   /* this question's entry on the job's stack; release stacks none */
-#endif
-    CssPx answer;
+    unsigned code = uv_px_code(name);
+    LayoutJobDrive d;
+    LayoutAnswer a;
 
-    LAYOUT_QUESTION_OPEN(open, layout_question(LAYOUT_Q_USED_VALUE_PX, el, name, 0),
-                         "Fix it at the rule that re-enters and by construction, never by a limit: read the "
-                         "stack for the one link whose operand the calling frame already holds and split it "
-                         "off there, which is what CSS 2.1 §10.6.4 \"Absolutely positioned, non-replaced "
-                         "elements\"' two margins are — the `margin-top` that walk went looking for was "
-                         "sitting in `uv_abs_solve`'s own `r.m_before`.");
-    answer = uv_px_ask(el, name);
-    LAYOUT_QUESTION_CLOSE(open);
-    return answer;
+    DCHECK(el != NULL, "a used value was asked for with no element");
+    if (code == 0) return css_px(0.0);
+    layout_job_drive_begin(&d);
+    while (!uv_px_question_ask(el, code, &a)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    return a.px;
 }
 
 /* The operands a used length of `el` lays out, asked so a resting drive can defer them: the intrinsic inline
@@ -5324,8 +5391,15 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
     /* A computed length on `el` or on its containing block chain can be CSS Conditional 5 §7's, which reads the
        content box of an ancestor query container; those are asked before any of them is derived. */
     if (!container_selector_extents_ask(el)) return false;
-    for (x = el; x != NULL; x = uv_cb(x).element)
-        if (!used_value_width_ask(x)) return false;
+    /* A width reads the widths on §10.1's chain of containing blocks. A height reads none of them: its walk asks
+       its own content width (`block_flow_auto_height_ask`), and a replaced box's ratio and §10.4's constraint
+       table read its own used width. */
+    if (!vertical) {
+        for (x = el; x != NULL; x = uv_cb(x).element)
+            if (!used_value_width_ask(x)) return false;
+    } else if (replaced_element_of(el).replaced && !uv_edge_ask(el, false)) {
+        return false;
+    }
     /* A table box's height, and a cell's, row's or row group's, is CSS 2.1 §17.5.3's over its table, whose
        operands are the cells' content heights and baselines. */
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE) {
@@ -5399,7 +5473,7 @@ void used_value_content_question_run(LayoutQuestion q, size_t at)
     DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && (q.code == 1 || q.code == 2),
             "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     thread_work_begin(&tw);
-    if (!uv_operands_ask(q.element, vertical)) {
+    if (!uv_operands_ask(q.element, vertical) || !uv_edge_ask(q.element, vertical)) {
         thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
         layout_job_suspend(at);
         return;
@@ -5413,7 +5487,7 @@ void used_value_content_question_run(LayoutQuestion q, size_t at)
 bool used_value_padding_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a padding edge's extent was asked for with no element or no answer");
-    if (!uv_operands_ask(el, vertical)) return false;
+    if (!uv_operands_ask(el, vertical) || !uv_edge_ask(el, vertical)) return false;
     *out = used_value_padding_edge_px(el, vertical);
     return true;
 }
@@ -5430,44 +5504,231 @@ bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 
 bool used_value_px_ask(lxb_dom_element_t *el, const char *name, CssPx *out)
 {
-    size_t n;
-    bool vertical;
+    unsigned code;
+    LayoutAnswer a;
 
-    DCHECK(el != NULL && name != NULL && out != NULL,
-           "a used value was asked for with no element, no property name or no answer");
-    /* The block axis of the ten physical lengths `used_value_px` carries: `height` and the `-top`/`-bottom`
-       sides. Any other name reaches that entry's own refusal. */
-    n = strlen(name);
-    vertical = strcmp(name, "height") == 0 || (n > 4 && strcmp(name + n - 4, "-top") == 0) ||
-               (n > 7 && strcmp(name + n - 7, "-bottom") == 0);
-    if (!uv_operands_ask(el, vertical)) return false;
-    /* A flex item's `auto` margin is a term of its container's §9.5 and §9.6 placement
-       (flex_position_item_margin), whose operands are every member's on both axes. */
-    if (strncmp(name, "margin-", 7) == 0 && css_computed_length_is(el, name, CSS_KEYWORD_AUTO)) {
-        UvBox box = uv_box_kind(el);
-        lxb_dom_element_t *flex;
-
-        if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
-        flex = uv_flex_item_container(el, box);
-        if (flex != NULL && !flex_position_operands_ask(flex)) return false;
+    DCHECK(el != NULL && out != NULL, "a used value was asked for with no element or no answer");
+    code = uv_px_code(name);
+    if (code == 0) {
+        *out = css_px(0.0);
+        return true;
     }
-    *out = used_value_px(el, name);
+    if (!uv_px_question_ask(el, code, &a)) return false;
+    *out = a.px;
     return true;
+}
+
+/* The paddings `uv_surround(el, vertical)` reads, asked: none for a box §8.4 gives no padding or a table under
+   §17.6.2's collapsing model. False ("not yet") when one was deferred. */
+bool used_value_surround_ask(lxb_dom_element_t *el, bool vertical)
+{
+    UvEdgeModel model = uv_edge_model(el);
+    LayoutAnswer a;
+
+    if (model == UV_EDGES_INTERNAL_NONE || model == UV_EDGES_COLLAPSED_TABLE) return true;
+    return uv_px_question_ask(el, UV_PX_PADDING + (vertical ? 1u : 4u), &a) &&
+           uv_px_question_ask(el, UV_PX_PADDING + (vertical ? 3u : 2u), &a);
+}
+
+/* The used lengths `used_value_containing_block_width(el)` reads, asked: an ancestor's width and horizontal
+   paddings where §10.1's second or fourth case names its content or padding edge, or §17.4's wrapper its table's
+   border edge. Each of those is its own question, whose body asks the next containing block's, so the chain is
+   one stacked question per ancestor. False ("not yet") when one was deferred. */
+static bool uv_cb_width_ask(lxb_dom_element_t *el)
+{
+    UvCb cb;
+    CssPx w;
+    LayoutAnswer a;
+
+    if (uv_grid_item_container(el) != NULL || flow_placement_cb_width_peek(el, &w, NULL)) return true;
+    cb = uv_cb(el);
+    /* A cell's is its row's (`uv_table_row_used_width`), and an anonymous cell's content width, both §17.5.2's
+       columns of their table. */
+    if (cb.box == UV_CB_ANON_CELL)
+        return used_value_table_border_box_ask(table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
+                                                   ? table_ref_of_element(cb.element)
+                                                   : table_box_table_of(cb.element),
+                                               false, &w);
+    if ((cb.box == UV_CB_TABLE_WRAPPER || cb.box == UV_CB_ANON_TABLE_WRAPPER) &&
+        uv_table_box_kind(el) == TABLE_BOX_CELL)
+        return used_value_table_border_box_ask(table_box_table_of(el), false, &w);
+    if (cb.box != UV_CB_PRINCIPAL && cb.box != UV_CB_POSITIONED_PADDING && cb.box != UV_CB_TABLE_WRAPPER)
+        return true;
+    return uv_px_question_ask(cb.element, UV_PX_WIDTH + 1u, &a) && used_value_surround_ask(cb.element, false);
+}
+
+/* The used lengths `uv_edge_px(el, vertical, …)` reads, asked: the box's used size and its surround on the axis,
+   except a row group's block-axis edges, which are its §17.5 rule 2 extent. False ("not yet") when one was
+   deferred. */
+static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
+{
+    LayoutAnswer a;
+
+    if (vertical && uv_box_kind(el) == UV_BOX_TABLE && table_box_kind_is_row_group(uv_table_box_kind(el))) return true;
+    return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
+           used_value_surround_ask(el, vertical);
+}
+
+bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical)
+{
+    LayoutAnswer a;
+
+    return uv_px_question_ask(el, vertical ? 1u : 4u, &a) && uv_px_question_ask(el, vertical ? 3u : 2u, &a);
+}
+
+/* The used lengths `used_value_containing_block_height(el)` reads, asked: a positioned ancestor's padding box, or
+   the content height of a containing block whose height does not behave as auto. A grid area's rows and an
+   inline containing block's line boxes are asked by their own readers. False ("not yet") when one was
+   deferred. */
+static bool uv_cb_height_ask(lxb_dom_element_t *el)
+{
+    UvCb cb = uv_cb(el);
+    LayoutAnswer a;
+
+    if (cb.box == UV_CB_POSITIONED_PADDING)
+        return uv_content_question_ask(cb.element, true, &a) && used_value_surround_ask(cb.element, true);
+    if (cb.box != UV_CB_PRINCIPAL) return true;
+    if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return true;
+    return uv_content_question_ask(cb.element, true, &a);
+}
+
+bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical)
+{
+    const char *lo = vertical ? "min-height" : "min-width", *hi = vertical ? "max-height" : "max-width";
+
+    DCHECK(el != NULL, "a box's limits' operands were asked of no element");
+    if (!used_value_surround_ask(el, vertical)) return false;
+    if (!uv_len_has_pct(css_computed_length(el, lo)) && !uv_len_has_pct(css_computed_length(el, hi))) return true;
+    return vertical ? uv_cb_height_ask(el) : uv_cb_width_ask(el);
+}
+
+bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved)
+{
+    static const char *const SIDES[2][2] = { { "left", "right" }, { "top", "bottom" } };
+    LayoutAnswer a;
+    unsigned i;
+
+    DCHECK(el != NULL, "an inset's operands were asked of no element");
+    for (i = 0; i < 2; i++) {
+        CssLength len = css_computed_length(el, SIDES[vertical ? 1 : 0][i]);
+
+        if (len.kind != CSS_LENGTH_PERCENTAGE && len.kind != CSS_LENGTH_CALCULATED) continue;
+        if (!(vertical ? uv_cb_height_ask(el) : uv_cb_width_ask(el))) return false;
+        if (vertical && resolved && uv_cb(el).box == UV_CB_PRINCIPAL &&
+            !uv_content_question_ask(uv_cb(el).element, true, &a))
+            return false;
+    }
+    return true;
+}
+
+/* The operands of LAYOUT_Q_USED_VALUE_PX's body for `code` on `el`, exactly what `uv_px_compute` reads: a size's
+   are `uv_operands_ask`'s and its own surround's, and the containing block's width or percentage height (and
+   for an absolutely positioned height its width too, which §10.6.4's percentage margins read); a
+   percentage padding's or margin's the containing block's width; a horizontal margin stated over the used
+   `width` (§10.3.3) also the width's; an absolutely positioned box's margins §10.3.7's or §10.6.4's solve; a
+   flex item's `auto` margin its container's §9.5 and §9.6 placement. False ("not yet") when one was
+   deferred. */
+/* The columns a table-internal box's used width reads (`uv_pass_size`): §17.5.2's over its table, whose own
+   width the table box's border box answers. None for a table box, whose own operands are these, or a table
+   item, whose width is its container's. False ("not yet") when they were deferred. */
+static bool uv_table_columns_ask(lxb_dom_element_t *el)
+{
+    CssPx w;
+
+    if (uv_box_kind(el) != UV_BOX_TABLE || uv_table_item_container(el) != NULL ||
+        table_box_kind_generates_table_box(uv_table_box_kind(el)))
+        return true;
+    return used_value_table_border_box_ask(table_box_table_of(el), false, &w);
+}
+
+/* Whether `el`'s used height reads its containing block's: a percentage in `height`, `min-height` or
+   `max-height` (§10.5, §10.7). */
+static bool uv_size_reads_cb_height(lxb_dom_element_t *el)
+{
+    return uv_len_has_pct(css_computed_length(el, "height")) ||
+           uv_len_has_pct(css_computed_length(el, "min-height")) ||
+           uv_len_has_pct(css_computed_length(el, "max-height"));
+}
+
+static bool uv_px_operands_ask(lxb_dom_element_t *el, unsigned code)
+{
+    unsigned i = code - 1;
+    bool vertical = uv_px_vertical(code);
+    CssLength len;
+    UvBox box;
+    lxb_dom_element_t *flex;
+
+    if (i >= UV_PX_WIDTH)
+        return uv_operands_ask(el, vertical) && used_value_surround_ask(el, vertical) &&
+               (vertical ? (!uv_size_reads_cb_height(el) || uv_cb_height_ask(el)) &&
+                               (!uv_abs_positioned(el, uv_box_kind(el)) || uv_cb_width_ask(el))
+                         : uv_cb_width_ask(el) && uv_table_columns_ask(el));
+    if (!container_selector_extents_ask(el)) return false;
+    len = css_computed_length(el, UV_PX_PROPERTIES[i]);
+    if (uv_len_has_pct(len) && !uv_cb_width_ask(el)) return false;
+    if (i >= UV_PX_PADDING) return true;
+    box = uv_box_kind(el);
+    if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
+    /* §10.3.7's and §10.6.4's margins come out of the solve where neither offset is `auto`, and otherwise
+       resolve against the containing block's width alone (`uv_abs_margins`). */
+    if (uv_abs_positioned(el, box)) {
+        if (uv_len_is_auto(css_computed_length(el, vertical ? "top" : "left")) ||
+            uv_len_is_auto(css_computed_length(el, vertical ? "bottom" : "right")))
+            return uv_cb_width_ask(el);
+        return uv_operands_ask(el, vertical) && used_value_surround_ask(el, vertical) && uv_cb_width_ask(el);
+    }
+    if (!vertical && uv_margin_reads_width(box) &&
+        !(uv_operands_ask(el, false) && used_value_surround_ask(el, false) && uv_cb_width_ask(el)))
+        return false;
+    if (!uv_len_is_auto(len)) return true;
+    flex = uv_flex_item_container(el, box);
+    return flex == NULL || flex_position_operands_ask(flex);
+}
+
+void used_value_px_question_run(LayoutQuestion q, size_t at)
+{
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+
+    DCHECKF(q.kind == LAYOUT_Q_USED_VALUE_PX && q.element != NULL && q.code >= 1 && q.code <= UV_PX_N,
+            "a used length body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    if (!uv_px_operands_ask(q.element, q.code)) {
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    memset(&a, 0, sizeof a);
+    a.px = uv_px_compute(q.element, q.code);
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
 }
 
 bool used_value_offset_operands_ask(lxb_dom_element_t *el, bool vertical)
 {
     UvCb cb = uv_cb(el);
+    UvBox box = uv_box_kind(el);
+    LayoutAnswer a;
+    unsigned side;
 
     DCHECK(el != NULL, "a used offset's operands were asked for with no element");
-    if (!uv_operands_ask(el, vertical)) return false;
+    if (!uv_operands_ask(el, vertical) || !uv_edge_ask(el, vertical)) return false;
+    /* The two margins on the axis, except a flex item's `auto` one: that is its container's §9.5 or §9.6
+       placement (`flex_position_item_margin`), whose operands are these. */
+    if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
+    for (side = vertical ? 0u : 1u; side < 4u; side += 2u) {
+        if (uv_flex_item_container(el, box) != NULL &&
+            css_computed_length_is(el, UV_PX_PROPERTIES[side], CSS_KEYWORD_AUTO))
+            continue;
+        if (!uv_px_question_ask(el, side + 1u, &a)) return false;
+    }
     return cb.element == NULL || uv_operands_ask(cb.element, vertical);
 }
 
 bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a border edge's extent was asked for with no element or no answer");
-    if (!uv_operands_ask(el, vertical)) return false;
+    if (!uv_operands_ask(el, vertical) || !uv_edge_ask(el, vertical)) return false;
     *out = used_value_border_edge_px(el, vertical);
     return true;
 }
@@ -5518,7 +5779,8 @@ bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
 bool used_value_margin_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a margin edge's extent was asked for with no element or no answer");
-    if (!uv_operands_ask(el, vertical)) return false;
+    if (!uv_operands_ask(el, vertical) || !uv_edge_ask(el, vertical) || !used_value_margins_ask(el, vertical))
+        return false;
     *out = used_value_margin_edge_px(el, vertical);
     return true;
 }

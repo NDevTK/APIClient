@@ -18,7 +18,8 @@
 /* The kinds. A kind is an entry the cluster re-enters by name, admitted only where arrival is an ask that is
    its own input (a kind whose re-entry is legitimate would abort a working engine); its label is display text
    for a DFAIL reason and never an identity anything matches on. Parameters, per kind:
-   - LAYOUT_Q_USED_VALUE_PX: `name` is the property; `code` is 0.
+   - LAYOUT_Q_USED_VALUE_PX: `name` NULL; `code` the property, one-based in used_value.c's order
+     (used_value_px_property names it).
    - LAYOUT_Q_UV_SIZED: `name` is the axis as the property naming it; `code` is the box type plus one, part of
      the question because css-flexbox-1 §9.4 "Cross Size Determination" step 7 lays a flex item out as a
      block-level box, a different question about the same element.

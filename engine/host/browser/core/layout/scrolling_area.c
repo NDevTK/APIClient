@@ -205,7 +205,9 @@ static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_
     /* §3.3: "Border boxes with zero area do not affect the scrollable overflow area." Both extents are asked so
        the other axis's operands are answered under the resting drive before the border edges are read.
        Cross-engine note: Chrome and Firefox both count a zero-height block 500px wide. */
-    if (!used_value_padding_edge_ask(d, false, &w) || !used_value_padding_edge_ask(d, true, &h)) return false;
+    if (!used_value_padding_edge_ask(d, false, &w) || !used_value_padding_edge_ask(d, true, &h) ||
+        !used_value_margins_ask(d, vertical))
+        return false;
     *contributes = used_value_border_edge_px(d, false).px > 0.0 && used_value_border_edge_px(d, true).px > 0.0;
     if (*contributes) *out = sa_edge_from_origin(d, o, vertical, ending_at_hi);
     return true;

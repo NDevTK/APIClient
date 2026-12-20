@@ -497,7 +497,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
         item = lxb_dom_interface_element(m[i].first);
         /* Step 7's block arm lays the item out as a block-level box, whose automatic height is §10.6.3's. */
         if (used_value_height_behaves_as_auto(item)) done = block_flow_auto_height_ask(item, &h);
-        if (done) done = item_edges_wrapper_extent_ask(item);
+        if (done) done = item_edges_ask(item);
         if (done && flex_baseline_participates(container, &m[i])) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);
@@ -625,7 +625,7 @@ bool flex_cross_size_used_item_cross_ask(lxb_dom_element_t *container, lxb_dom_e
     /* Step 11's first arm reads the line: the container's inner cross size, and a multi-line container's step 8
        measurement of every line with step 9 over it. */
     if (fx_stretched_now(container, item, vertical))
-        return used_value_content_ask(container, vertical, &inner) && item_edges_wrapper_extent_ask(item) &&
+        return used_value_content_ask(container, vertical, &inner) && item_edges_ask(item) &&
                (!flex_container_is_multi_line(container) || flex_cross_size_lines_ask(container));
     /* Step 7 lays the item out in §9.2's available space, never in the container's cross size, which a
        content-based container computes from this item's own hypothetical size and baseline (step 8). The block

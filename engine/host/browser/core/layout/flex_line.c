@@ -590,7 +590,7 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
         case FLEX_ITEM_CHILD_ELEMENT:
             if (!(vertical ? intrinsic_block_size_ask(lxb_dom_interface_element(c))
                            : intrinsic_inline_sizes_ask(lxb_dom_interface_element(c))) ||
-                !item_edges_wrapper_extent_ask(lxb_dom_interface_element(c)))
+                !item_edges_ask(lxb_dom_interface_element(c)))
                 return false;
             break;
         }

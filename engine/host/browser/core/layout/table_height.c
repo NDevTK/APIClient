@@ -373,7 +373,8 @@ bool table_heights_ask(TableRef table, const TableGrid *grid)
             continue;
         }
         if (replaced_element_of(cell).replaced) continue;
-        ready = block_flow_auto_height_ask(cell, &unused);
+        /* The cell's vertical paddings are a term of its box height (th_cell_vertical_edges_pair). */
+        ready = block_flow_auto_height_ask(cell, &unused) && used_value_surround_ask(cell, true);
     }
     /* The baselines `th_row_min` measures, row by row under `th_row_reads_baselines`. */
     for (r = 0; r < grid->nrows && ready; r++) {

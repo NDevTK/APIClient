@@ -33,6 +33,15 @@ CssPx float_placement_content_left(lxb_dom_element_t *cb, lxb_dom_element_t *roo
     return left;
 }
 
+bool float_placement_content_left_ask(lxb_dom_element_t *cb, lxb_dom_element_t *root)
+{
+    lxb_dom_element_t *x;
+
+    for (x = cb; x != NULL && x != root; x = used_value_containing_block(x))
+        if (!used_value_offset_operands_ask(x, false) || !used_value_surround_ask(x, false)) return false;
+    return true;
+}
+
 /* Whether the placed margin box `o` shares a vertical position with the band `[y, y + h)` a float of height `h`
    would take. A float of zero height occupies the line `y` alone, which a box spanning it still shares. */
 static bool get_overlaps(const FlowFloatBox *o, CssPx y, CssPx h)
@@ -62,14 +71,10 @@ bool float_placement_band(const FlowFloatBox *placed, size_t n, CssPx y, CssPx h
 
 bool float_placement_margin_width_ask(lxb_dom_element_t *f, CssPx *out)
 {
-    CssPx border;
-
     /* §10.3.5's shrink-to-fit width reads the float's content, and §10.1's chain of containing-block widths
        (which `get_place` reads for the float's band) can itself be a shrink-to-fit width that reads its
        content; both are asked first so a resting drive can stop. */
-    if (!used_value_border_edge_ask(f, false, &border)) return false;
-    *out = css_px_add(border, css_px_add(used_value_px(f, "margin-left"), used_value_px(f, "margin-right")));
-    return true;
+    return used_value_margin_edge_ask(f, false, out);
 }
 
 /* §9.5.1's placement of float `f`, given the margin boxes of every earlier float of its context (`placed`, `n`
@@ -80,7 +85,7 @@ static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowF
                       const CssPx *start_at, const lxb_dom_element_t *frame_el, CssPx frame_at, FlowFloatBox *out)
 {
     lxb_dom_element_t *cb = block_flow_static_position_containing_block(f);
-    CssPx start, frame_top = css_px(0.0), cb_left, cb_right, y, w, h, ignored;
+    CssPx start, frame_top = css_px(0.0), cb_left, cb_right, y, w, h;
     bool clear_left, clear_right;
     size_t i;
     char fbuf[160], cbuf[160];
@@ -89,7 +94,7 @@ static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowF
     /* The border box's height, read below, is asked first so a resting drive can stop where it reads the float's
        content: §10.6.7's for a block container, and css-grid-1 §5.2's or css-flexbox-1's for a floated grid or
        flex container, which is no block container. */
-    if (!used_value_border_edge_ask(f, true, &ignored)) return false;
+    if (!used_value_margin_edge_ask(f, true, &h) || !float_placement_content_left_ask(cb, root)) return false;
     /* "A floating box's outer top may not be higher than the top of its containing block. When the float occurs
        between two collapsing margins, the float is positioned as if it had an otherwise empty anonymous block
        parent taking part in the flow", which is where §9.4.1's stack stands at the float's place
@@ -112,8 +117,6 @@ static bool get_place(lxb_dom_element_t *f, lxb_dom_element_t *root, const FlowF
     }
     cb_left = float_placement_content_left(cb, root);
     cb_right = css_px_add(cb_left, used_value_containing_block_width(f));
-    h = css_px_add(used_value_border_edge_px(f, true),
-                   css_px_add(used_value_px(f, "margin-top"), used_value_px(f, "margin-bottom")));
     out->width = w;
     out->height = h;
     out->right = block_flow_float_is_right(f);

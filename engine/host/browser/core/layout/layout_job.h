@@ -99,8 +99,9 @@ typedef struct {
    LAYOUT_Q_FLEX_PLACE (core/layout/flex_position.c's placement of every element item, in the answer storage).
    `intrinsic` for LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes), `content` for
    LAYOUT_Q_CONTENT_BOX (core/layout/used_value.h's content extent), `origin` for LAYOUT_Q_ORIGIN
-   (core/layout/flow_position.h's border-box origin), and `flex_main_block` for LAYOUT_Q_FLEX_MAIN_BLOCK (a
-   `column` container's automatic block size, core/layout/flex_intrinsic_size.h). */
+   (core/layout/flow_position.h's border-box origin), `flex_main_block` for LAYOUT_Q_FLEX_MAIN_BLOCK (a
+   `column` container's automatic block size, core/layout/flex_intrinsic_size.h), and `px` for
+   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length). */
 struct GridAxisAnswer;
 struct FlexLinesAnswer;
 struct FlexPlaceAnswer;
@@ -114,6 +115,7 @@ typedef union {
     CssPx                         content;
     FlowPoint                     origin;
     CssPx                         flex_main_block;
+    CssPx                         px;
 } LayoutAnswer;
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -316,7 +318,11 @@ void layout_job_line_metrics_charge(size_t n);
 
 /* ---- the stacked questions --------------------------------------------------------------------------------- */
 
-/* Ask a stacked question (any kind but USED_VALUE_PX and UV_SIZED). Asserts a drive is open: every ask has one
+/* True with `*out` written when the current job's memo holds stacked question `q`'s answer in the current sizing
+   context; it pushes nothing and re-derives nothing, so a dev check may call it inside an unpriced span. */
+bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
+
+/* Ask a stacked question (any kind but UV_SIZED). Asserts a drive is open: every ask has one
    beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is
    pushed suspended and the caller returns "not yet". No body runs inside its asker's frame: the drive loop is the
    one caller of a body (`layout_job_drive_next`), so the C stack a body uses does not grow with the depth of the box tree, and a

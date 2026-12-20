@@ -89,15 +89,19 @@ CssPx intrinsic_block_run_size(lxb_dom_element_t *style, BlockFlowRun run)
     }
 }
 
-/* A replaced box's §10.6.2 height reads its own natural dimensions and declarations, no descendant walk; a
-   block container's is block_flow_auto_height's walk. */
+/* A replaced box's §10.6.2 height reads its own natural dimensions and declarations, and through a ratio its used
+   width, no descendant walk; a block container's is block_flow_auto_height's walk. */
 bool intrinsic_block_size_ask(lxb_dom_element_t *el)
 {
     CssPx h;
 
     DCHECK(el != NULL, "css-sizing-3 §3.2's intrinsic block size was asked for with no element");
     ibs_require_horizontal_tb(el);
-    if (replaced_element_of(el).replaced) return true;
+    {
+        ReplacedElement rep = replaced_element_of(el);
+
+        if (rep.replaced) return used_value_replaced_auto_height_ask(el, &rep);
+    }
     return block_flow_auto_height_ask(el, &h);
 }
 

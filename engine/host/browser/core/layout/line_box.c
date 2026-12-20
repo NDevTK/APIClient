@@ -431,6 +431,7 @@ static bool lb_atomic_ask(lxb_dom_element_t *el)
     if (!layout_text_control_baseline_ask(el)) return false;
     if (replaced_element_of(el).replaced) return used_value_margin_edge_ask(el, true, &unused);
     if (used_value_height_behaves_as_auto(el) && !block_flow_auto_height_ask(el, &unused)) return false;
+    if (!used_value_margin_edge_ask(el, true, &unused)) return false;
     if (css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID)) return grid_container_first_baseline_ask(el, &has, &unused);
     if (css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX)) return flex_container_first_baseline_ask(el, &has, &unused);
     if (lb_inline_block_overflow_excepts_baseline(el)) return true;
@@ -739,7 +740,11 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
        css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes" resolves a cyclic one against
        zero while a contribution is measured, and otherwise "the percentage is resolved against the containing
        block's size". A line is filled at a determined width (the one `lb_fill` reads), so `margin-left: 5%`
-       occupies 5% of it here and contributes zero to §5.2's measurement. */
+       occupies 5% of it here and contributes zero to §5.2's measurement. The box's margins and paddings on both
+       axes, which its edges here and its line's extent read, are asked first. */
+    if (!used_value_margins_ask(el, false) || !used_value_margins_ask(el, true) ||
+        !used_value_surround_ask(el, false) || !used_value_surround_ask(el, true))
+        return LB_CHILD_NOT_YET;
     text_run_measure_add_box_edge(m, el, used_inline_box_edge_px(el, false));
     /* §10.8's step 1 is over every inline-level box on the line, nested ones included (§10.8.1's "boxes of
        child elements do not influence this height" is about the parent's own height), so the walk descends
@@ -998,6 +1003,19 @@ static size_t lb_line_walk_enter(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *
     while (w->depth > common) lb_line_walk_close(w, s);
     for (; common < k; common++, opened++) lb_line_walk_open(w, s, w->chain[k - 1 - common]);
     return opened;
+}
+
+/* The used lengths `lb_line_walk_item` reads of item `i`'s box through `lb_has_nonzero_box_edges`, asked: its
+   margins and paddings on both axes. False ("not yet") when one was deferred. */
+static bool lb_line_walk_item_ask(const TextRunMeasure *m, size_t i)
+{
+    lxb_dom_element_t *box = text_run_measure_item_style(m, i);
+
+    if (text_run_measure_item_is_float(m, i) || text_run_measure_item_is_placeholder(m, i) ||
+        text_run_measure_item_is_text(m, i) || text_run_measure_item_is_atomic(m, i) || lb_is_text_wrapper(box))
+        return true;
+    return used_value_margins_ask(box, false) && used_value_margins_ask(box, true) &&
+           used_value_surround_ask(box, false) && used_value_surround_ask(box, true);
 }
 
 static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts *s)
@@ -1289,6 +1307,7 @@ typedef struct LbFill {
     size_t         extents;
     size_t         atomics;    /* items below this have had their atomic inline's walks answered */
     bool           walking;
+    bool           closing;    /* line `extents` is walked and its waiting floats are being placed */
     LbLineWalk     walk;
     LbShifts       shifts;     /* every line's boxes, each line's range in its facts */
     CssPx          top;
@@ -1347,6 +1366,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->extents = 0;
     f->atomics = 0;
     f->walking = false;
+    f->closing = false;
     f->walk.frames = NULL;
     f->walk.frames_cap = 0;
     f->walk.depth = 0;
@@ -1510,7 +1530,8 @@ void line_box_record_release(LineBoxRecord *r)
    holds is a function of its key and of how far those walks went. */
 static bool lb_fill_complete(const LbFill *f)
 {
-    return f->phase == LB_FILL_LINES && !f->stepping && !f->walking && f->partial == NULL && f->span != LB_SPAN_PART;
+    return f->phase == LB_FILL_LINES && !f->stepping && !f->walking && !f->closing && f->partial == NULL &&
+           f->span != LB_SPAN_PART;
 }
 
 void line_box_record_shed(LineBoxRecord *r)
@@ -1683,8 +1704,11 @@ static bool lb_fill_bands_ask(LbFill *f)
             return false;
         }
     free(v);
-    /* The content box's width the bands narrow, asked over §10.1's chain its percentage or `auto` reads. */
-    if (!used_value_content_ask(f->style, false, &f->content_w)) return false;
+    /* The content box's width the bands narrow, asked over §10.1's chain its percentage or `auto` reads, and
+       the used lengths of the chain that places its left edge in the context root's frame. */
+    if (!used_value_content_ask(f->style, false, &f->content_w) ||
+        !float_placement_content_left_ask(f->style, block_flow_context_root(f->style)))
+        return false;
     f->bands_n = k;
     f->origin_top = top;
     f->origin_left = float_placement_content_left(f->style, block_flow_context_root(f->style));
@@ -1793,7 +1817,7 @@ static bool lb_fill_band_pull(LbFill *f)
     while (f->extents < n) {
         LbLineFacts *v = &f->partial[f->extents];
 
-        if (!f->walking) {
+        if (!f->walking && !f->closing) {
             if (!lb_left()) return false;
             /* A step can close two lines (an overflow and then a forced break or the end of the text), so the
                second takes its band here, at its own top, from the line just walked. */
@@ -1809,25 +1833,31 @@ static bool lb_fill_band_pull(LbFill *f)
             f->walking = true;
             layout_job_line_items_charge(1);
         }
-        while (!lb_line_walk_done(&f->walk)) {
+        while (!f->closing && !lb_line_walk_done(&f->walk)) {
             size_t i = f->walk.i;
 
-            if (!lb_left()) return false;
+            if (!lb_left() || !lb_line_walk_item_ask(&f->m, i)) return false;
             if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
                 return false;
             layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
             layout_job_line_items_charge(1);
         }
-        lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
-        v->top = f->top;
-        if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
-        f->walking = false;
+        /* The line closes once: a placement below that rests comes back here, past the walk, with its extent
+           taken. */
+        if (!f->closing) {
+            lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
+            v->top = f->top;
+            if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
+            f->walking = false;
+            f->closing = true;
+        }
         /* The floats that waited for this line start at the next one's top, in the order the run holds them. */
         while (f->waiting_n > 0) {
             if (!lb_fill_place_float(f, f->waiting[0], f->top)) return false;
             memmove(f->waiting, f->waiting + 1, (f->waiting_n - 1) * sizeof *f->waiting);
             f->waiting_n--;
         }
+        f->closing = false;
         f->extents++;
     }
     if (!text_run_fill_done(&f->dist) && f->banded == n) {
@@ -1983,7 +2013,7 @@ static bool lb_fill_extents_pull(LbFill *f)
                 layout_job_line_items_charge(1);
             }
             while (!lb_line_walk_done(&f->walk)) {
-                if (!lb_left()) return false;
+                if (!lb_left() || !lb_line_walk_item_ask(&f->m, f->walk.i)) return false;
                 layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
                 layout_job_line_items_charge(1);
             }

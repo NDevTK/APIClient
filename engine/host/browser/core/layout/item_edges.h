@@ -22,6 +22,10 @@
 CssPx item_edges_wrapper_extent(lxb_dom_element_t *el, bool vertical);
 /* Asks what `item_edges_wrapper_extent` reads: false ("not yet") when a caption's box deferred. */
 bool item_edges_wrapper_extent_ask(lxb_dom_element_t *el);
+/* Asks what a container's algorithm reads of item `el`'s edges: its wrapper extent, its non-`auto` margins (an
+   `auto` one is the container's own to resolve) and its paddings, on both axes. False ("not yet") when one was
+   deferred. */
+bool item_edges_ask(lxb_dom_element_t *el);
 
 /* The item's border and padding on one axis as the container's algorithm reads them: the element's used
    border widths and paddings plus `item_edges_wrapper_extent`. */

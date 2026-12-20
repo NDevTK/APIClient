@@ -29,6 +29,19 @@ bool item_edges_wrapper_extent_ask(lxb_dom_element_t *el)
     return block_flow_table_caption_extents_ask(el, &above, &below);
 }
 
+bool item_edges_ask(lxb_dom_element_t *el)
+{
+    static const char *const MARGINS[] = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
+    CssPx m;
+    unsigned i;
+
+    if (!item_edges_wrapper_extent_ask(el)) return false;
+    for (i = 0; i < 4; i++)
+        if (!css_computed_length_is(el, MARGINS[i], CSS_KEYWORD_AUTO) && !used_value_px_ask(el, MARGINS[i], &m))
+            return false;
+    return used_value_surround_ask(el, false) && used_value_surround_ask(el, true);
+}
+
 /* `used_value_border_widths_px` writes CSS 2.1 §8.5.1's top/right/bottom/left order, so the vertical pair is
    entries 0 and 2, the horizontal 1 and 3. */
 CssPx item_edges_border_padding(lxb_dom_element_t *el, bool vertical)

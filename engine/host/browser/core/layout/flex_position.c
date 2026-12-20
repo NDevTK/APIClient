@@ -654,7 +654,7 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
         }
         el = lxb_dom_interface_element(m[i].first);
         done = used_value_offset_operands_ask(el, false) && used_value_offset_operands_ask(el, true) &&
-               item_edges_wrapper_extent_ask(el);
+               item_edges_ask(el);
         if (done) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);

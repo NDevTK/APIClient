@@ -151,7 +151,7 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
         content = used_value_block_level_content_px(item, true);
     }
     /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
-    if (!item_edges_wrapper_extent_ask(item)) return false;
+    if (!item_edges_ask(item)) return false;
     *out = css_px_add(css_px_add(used_value_border_edge_from_content_px(item, content, true),
                                  item_edges_wrapper_extent(item, true)),
                       css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));

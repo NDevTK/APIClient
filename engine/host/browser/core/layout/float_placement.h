@@ -38,6 +38,10 @@ bool float_placement_margin_width_ask(lxb_dom_element_t *f, CssPx *out);
 
 /* The left content edge of block container `cb` in the content-box frame of its context root `root`. */
 CssPx float_placement_content_left(lxb_dom_element_t *cb, lxb_dom_element_t *root);
+/* The used lengths the entry above reads, asked: each block container's on the chain from `cb` up to `root`,
+   its margins and border edge (`used_value_offset_operands_ask`) and its paddings. False ("not yet") when one was
+   deferred. */
+bool float_placement_content_left_ask(lxb_dom_element_t *cb, lxb_dom_element_t *root);
 
 /* The band the placed margin boxes `placed[0..n)` leave for a box spanning `[y, y + h)` (the line `y` alone when
    `h` is zero): `*left` and `*right`, given as the edges with no float, are narrowed by each float beside the

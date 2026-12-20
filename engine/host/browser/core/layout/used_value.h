@@ -113,8 +113,22 @@
    routes here (the four margins, the four paddings, `width`, `height`), and the caller has established §9's
    two conjuncts (the property applies, and the element generates a box). A case CSS 2.1 §10 defines and this
    component does not compute crashes naming its section. A caller reporting the value to a page mints its
-   domain through `viewport_env_derived`; arithmetic on it uses css_length.h's, which unions operands' facts. */
+   domain through `viewport_env_derived`; arithmetic on it uses css_length.h's, which unions operands' facts.
+   It is a read of LAYOUT_Q_USED_VALUE_PX: inside layout the pair was asked (`used_value_px_ask`), so the memo
+   serves it, and elsewhere it drives the question to its answer. */
 CssPx used_value_px(lxb_dom_element_t *el, const char *name);
+
+/* Whether `used_value_px(el, name)` would be served without laying anything out (its value needs no question, or
+   the current job's memo holds it). It asks nothing, so a dev check may gate a read on it. */
+bool used_value_px_held(lxb_dom_element_t *el, const char *name);
+
+/* The property LAYOUT_Q_USED_VALUE_PX's `code` names, or NULL for a code no property has. Total, for a
+   question's formatter. */
+const char *used_value_px_property(unsigned code);
+
+/* The body of LAYOUT_Q_USED_VALUE_PX, run only by core/layout/block_flow.h's drive loop: asks the used length's
+   operands and answers it once they are answered, or suspends the entry at `at`. */
+void used_value_px_question_run(LayoutQuestion q, size_t at);
 
 /* The used extent of the padding edge on one axis (horizontal for `vertical` false), in CSS pixels: the
    content box plus the two paddings, with css-sizing-3 §3.3 deciding which box `used_value_px` handed back.
@@ -150,9 +164,25 @@ bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out
    2.1 §17.6.2 the half-borders table_border_collapse.h answers, around §17.5.2's width or §17.5.3's height. */
 bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out);
 
-/* `used_value_px` asked under a step machine's resting drive, as `used_value_padding_edge_ask` asks its own:
-   false ("not yet") with `*out` unwritten when an operand was deferred. */
+/* `used_value_px` asked under a step machine's resting drive: the question is pushed and answered by its body.
+   False ("not yet") with `*out` unwritten when it was deferred. */
 bool used_value_px_ask(lxb_dom_element_t *el, const char *name, CssPx *out);
+
+/* The used paddings CSS 2.1 §8.1's surround of `el` has on one axis (none for a box §8.4 gives no padding or a
+   table under §17.6.2's collapsing model), and its two used margins on it, asked as `used_value_px_ask` asks
+   one. False ("not yet") when one was deferred. */
+bool used_value_surround_ask(lxb_dom_element_t *el, bool vertical);
+bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical);
+
+/* The used lengths `el`'s percentage insets on one axis resolve against, asked: the containing block's width or
+   height (CSS 2.2 §9.3.2, §10.5), and where `resolved` the laid-out content height CSSOM's resolved value reads
+   when that height is not definite. False ("not yet") when one was deferred. */
+bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved);
+
+/* The used lengths §10.4's or §10.7's limits of `el` on one axis read (`used_value_content_max_px`), asked: its
+   surround, which §3.3's conversion reads, and the containing block's width or height a percentage resolves
+   against. False ("not yet") when one was deferred. */
+bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical);
 
 /* The operands of `el`'s used insets and margins on one axis — its own size's and its containing block's, which
    a percentage, §10.3.3's `auto` margins and §10.3.7/§10.6.4's constraint equation read — asked under a resting
@@ -316,6 +346,9 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
 /* CSS 2.1 §10.6.2's used `height` of the replaced element `el` with a computed `height` of `auto`, as a
    content-box extent: its natural height, its used width through its ratio, or 150px. */
 CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedElement *rep);
+/* The used lengths the entry above reads, asked: the width and horizontal paddings where its ratio arm reads the
+   used width. False ("not yet") when one was deferred. */
+bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedElement *rep);
 
 /* css-grid-1 §6.6's content-based minimum of the replaced grid item `el` on one axis when it has no specified
    size suggestion: "its transferred size suggestion if that exists and the element is replaced, else its

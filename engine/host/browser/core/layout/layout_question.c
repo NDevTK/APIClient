@@ -9,6 +9,7 @@
 
 #include "core/layout/box_subject.h"
 #include "core/layout/layout_question.h"
+#include "core/layout/used_value.h"
 
 static const char *const LAYOUT_QUESTION_LABELS[] = { LAYOUT_QUESTIONS(LAYOUT_QUESTION_LABEL) };
 
@@ -35,7 +36,9 @@ const char *layout_question_ask(LayoutQuestion q, char *buf, size_t cap)
 
     if (buf == NULL || cap == 0) return "(nowhere to compose a layout question)";
     /* The parameter renders as whichever of the two fields the kind uses; both empty is the bare label. */
-    if (q.name != NULL && q.code != 0)     n = snprintf(pbuf, sizeof pbuf, " `%s`#%u", q.name, q.code);
+    if (q.kind == LAYOUT_Q_USED_VALUE_PX && used_value_px_property(q.code) != NULL)
+        n = snprintf(pbuf, sizeof pbuf, " `%s`", used_value_px_property(q.code));
+    else if (q.name != NULL && q.code != 0) n = snprintf(pbuf, sizeof pbuf, " `%s`#%u", q.name, q.code);
     else if (q.name != NULL)               n = snprintf(pbuf, sizeof pbuf, " `%s`", q.name);
     else if (q.code != 0)                  n = snprintf(pbuf, sizeof pbuf, " #%u", q.code);
     else                                   { pbuf[0] = '\0'; n = 0; }

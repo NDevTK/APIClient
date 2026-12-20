@@ -5183,7 +5183,9 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
     case CSS_RESOLVED_USED_IF_POSITIONED:
         if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
-        if (!used_value_offset_operands_ask(el, false) || !used_value_offset_operands_ask(el, true)) return false;
+        if (!used_value_offset_operands_ask(el, false) || !used_value_offset_operands_ask(el, true) ||
+            !used_value_insets_ask(el, false, true) || !used_value_insets_ask(el, true, true))
+            return false;
         if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||
             css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED))
             return flow_border_box_origin_ask(el, &o);

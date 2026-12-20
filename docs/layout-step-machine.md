@@ -73,9 +73,10 @@ names the hubs: `used_value_content_px`, `uv_operands_ask`, the drive loop, `use
    - float placement.
 
    Their callers already answer "not yet". Their held records already resume.
-2. **Open-chain kinds** (`LAYOUT_Q_USED_VALUE_PX` and `LAYOUT_Q_UV_SIZED`) become stacked kinds whose answer
-   the memo holds. Today they are computed per read and recurse up the containing-block chain. `used_value_px`
-   becomes a served read of that answer.
+2. **Open-chain kinds** become stacked kinds whose answer the memo holds, and their reader a served read of that
+   answer. `LAYOUT_Q_USED_VALUE_PX` is one: its body asks the length's exact operands, one question per
+   ancestor on the containing-block chain, and each reader inside layout asks the lengths it reads before
+   `used_value_px` reads them. `LAYOUT_Q_UV_SIZED` is still computed per read.
 3. **Read twins** are readers with a nested synchronous drive, such as `block_flow_auto_height`,
    `intrinsic_inline_run_sizes`, `block_flow_establishes_inline_context` and `flow_border_box_origin`. Inside
    layout, the caller takes the answer from its ask through an out parameter, so no separate read can be reached
