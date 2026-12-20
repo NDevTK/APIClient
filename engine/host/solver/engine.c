@@ -14928,6 +14928,16 @@ static int flow_step(JSContext *ctx, Flow *f) {
                the point (flow_perform_due). A rebuild waits here where its path waited for the question's due
                point (the rung below, reached on the deadline race's arrival-first arm too), since the take point
                is the one that path took it at. */
+            /* A peer's operation, a join or a routed record the rungs above made due, since they retire work on
+               the open step: the step ends at its point, so the next step's selection takes it in its order. A
+               clock move below would pass it, and whether one does would turn on whether the host had answered the
+               request it waits for. */
+            else if (flow_perform_due(ctx, f) || flow_join_due(f) ||
+                     (flow_deliver_pending(f) && flow_deliver_head_ready(ctx, f))) {
+                DCHECKF(engine_step_ran() > 0, "a source was due at reply clock %lld with nothing run since the "
+                        "step's selection, which takes a due source ahead of this ladder — the two disagree about "
+                        "whether it is due", (long long)engine_reply_clock(f));
+                g_step_unit = STEP_UNIT_SOURCE_DUE_NOW; return 0; }
             else if (flow_perform_clock_owed(f)) {
                 engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_OPERATION_CLOCK_MOVE;
