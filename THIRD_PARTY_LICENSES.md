@@ -21,6 +21,7 @@ behaves as Chrome 155.0.8059.84 does. The test data those projects publish is ca
 | Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `host/net_stack/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
 | Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/net_stack/src/brotli` and its test data | MIT |
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.3.2 (09a1572aa624e5ddb6c075dc013880de70b1b9b9), at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
+| Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
@@ -747,6 +748,41 @@ Copyright notice:
 
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
+```
+
+### Zstandard
+
+```text
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### serde_json_lenient
