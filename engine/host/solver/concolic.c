@@ -911,6 +911,16 @@ static void concolic_nameless_note(JSContext *ctx, JSValueConst v, ConcolicNamel
     g_nameless_note_class = (uint16_t)JS_GetClassID(v);
 }
 
+/* A nameless value's reason, noted for the value about to be composed from it: every read of another value's
+   identity (concolic_ident_c, concolic_branch_ident_c) carries it, so the composed value states the operand's
+   reason rather than UNNOTED. */
+static void nameless_carry(const Concolic *c)
+{
+    g_nameless_note = c->nameless;
+    g_nameless_note_tag = c->nameless_tag;
+    g_nameless_note_class = c->nameless_class;
+}
+
 ConcolicNameless concolic_nameless(JSValueConst v, const char **tag)
 {
     Concolic *c = JS_GetConcolicRecord(v);
@@ -1017,14 +1027,7 @@ static char *ident_of_operand(JSContext *ctx, JSValueConst v)
     if (concolic_is(v)) {
         const char *id = concolic_ident_c(v);
         char *r;
-        if (!id) {
-            /* The operand's own reason travels to the value composed from it. */
-            const Concolic *c = JS_GetConcolicRecord(v);
-            g_nameless_note = c->nameless;
-            g_nameless_note_tag = c->nameless_tag;
-            g_nameless_note_class = c->nameless_class;
-            return NULL;
-        }
+        if (!id) return NULL;   /* concolic_ident_c noted the operand's reason */
         r = reclaim_strdup(id);   /* a running flow's allocation: it sells the frontier's tail before it fails */
         CHECK(r, "concolic: OOM copying an operand's identity");
         return r;
@@ -12828,6 +12831,7 @@ int concolic_root_some(JSValueConst v, int (*member)(const char *p, size_t n)) {
 
 const char *concolic_ident_c(JSValueConst v) {
     Concolic *c = JS_GetConcolicRecord(v);
+    if (c && !c->ident) nameless_carry(c);
     return c ? c->ident : NULL;
 }
 
@@ -12840,6 +12844,7 @@ const char *concolic_branch_ident_c(JSValueConst v) {
            "a value names another predicate as its branch key while having no identity of its own — the two "
            "are composed from the same operand at one mint, so one present without the other is a negation "
            "whose own derivations would collide with something else's");
+    if (!c->ident) nameless_carry(c);
     return c->br_key ? c->br_key : c->ident;
 }
 
