@@ -1893,6 +1893,20 @@ static bool is_dispatch_ask(lxb_dom_element_t *el)
 
 static IntrinsicInlineSizes is_read(lxb_dom_element_t *el);
 
+/* Whether one of `is_read`'s arms sizes `el`'s box: the dispatch's order, where a box no arm sizes is answered by
+   the dispatch with nothing asked and refused by the read. */
+static bool is_sized(lxb_dom_element_t *el)
+{
+    IntrinsicInlineSizes empty;
+    CssDisplay d;
+
+    if (replaced_element_of(el).replaced || is_contained_as_empty(el, &empty)) return true;
+    d = css_computed_display(el);
+    return flex_item_display_is_flex_container(d) || table_box_kind_generates_table_box(table_box_kind(d)) ||
+           css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID) ||
+           block_flow_display_is_block_container(d);
+}
+
 void intrinsic_size_question_run(LayoutQuestion q, size_t at)
 {
     LayoutAnswer a;
@@ -1907,7 +1921,7 @@ void intrinsic_size_question_run(LayoutQuestion q, size_t at)
         return;
     }
     memset(&a, 0, sizeof a);
-    a.intrinsic = is_read(q.element);
+    if (is_sized(q.element)) a.intrinsic = is_read(q.element);
     thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
     layout_job_answer(at, &a);
 }
@@ -1944,7 +1958,8 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
     layout_job_drive_begin(&d);
     while (!is_question_ask(el, &a)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
-    return a.intrinsic;
+    /* A box no arm sizes was answered unread, and its read is the refusal naming it. */
+    return is_sized(el) ? a.intrinsic : is_read(el);
 }
 
 /* css-sizing-3 §5.1's pair from the operands the question's body asked, each child's read from the memo. */
