@@ -3093,6 +3093,62 @@ lxb_css_property_state_inset_inline_end(lxb_css_parser_t *parser,
 }
 
 bool
+lxb_css_property_state_margin_block_start(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_margin_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_margin_block_end(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_margin_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_margin_inline_start(lxb_css_parser_t *parser,
+                                           const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_margin_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_margin_inline_end(lxb_css_parser_t *parser,
+                                         const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_margin_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_padding_block_start(lxb_css_parser_t *parser,
+                                           const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_padding_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_padding_block_end(lxb_css_parser_t *parser,
+                                         const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_padding_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_padding_inline_start(lxb_css_parser_t *parser,
+                                            const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_padding_top(parser, token, ctx);
+}
+
+bool
+lxb_css_property_state_padding_inline_end(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_padding_top(parser, token, ctx);
+}
+
+bool
 lxb_css_property_state_text_transform(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token, void *ctx)
 {

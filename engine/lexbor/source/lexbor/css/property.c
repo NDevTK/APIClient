@@ -1271,6 +1271,182 @@ lxb_css_property_padding_left_serialize(const void *property,
     return lxb_css_value_length_percentage_sr(property, cb, ctx);
 }
 
+/* css-logical-1's margin-block-start, a `<'margin-top'>`. */
+
+void *
+lxb_css_property_margin_block_start_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_margin_block_start_t));
+}
+
+void *
+lxb_css_property_margin_block_start_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_margin_block_start_serialize(const void *property,
+                                              lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's margin-block-end, a `<'margin-top'>`. */
+
+void *
+lxb_css_property_margin_block_end_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_margin_block_end_t));
+}
+
+void *
+lxb_css_property_margin_block_end_destroy(lxb_css_memory_t *memory,
+                                          void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_margin_block_end_serialize(const void *property,
+                                            lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's margin-inline-start, a `<'margin-top'>`. */
+
+void *
+lxb_css_property_margin_inline_start_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_margin_inline_start_t));
+}
+
+void *
+lxb_css_property_margin_inline_start_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_margin_inline_start_serialize(const void *property,
+                                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's margin-inline-end, a `<'margin-top'>`. */
+
+void *
+lxb_css_property_margin_inline_end_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_margin_inline_end_t));
+}
+
+void *
+lxb_css_property_margin_inline_end_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_margin_inline_end_serialize(const void *property,
+                                             lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's padding-block-start, a `<'padding-top'>`. */
+
+void *
+lxb_css_property_padding_block_start_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_padding_block_start_t));
+}
+
+void *
+lxb_css_property_padding_block_start_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_padding_block_start_serialize(const void *property,
+                                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's padding-block-end, a `<'padding-top'>`. */
+
+void *
+lxb_css_property_padding_block_end_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_padding_block_end_t));
+}
+
+void *
+lxb_css_property_padding_block_end_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_padding_block_end_serialize(const void *property,
+                                             lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's padding-inline-start, a `<'padding-top'>`. */
+
+void *
+lxb_css_property_padding_inline_start_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_padding_inline_start_t));
+}
+
+void *
+lxb_css_property_padding_inline_start_destroy(lxb_css_memory_t *memory,
+                                              void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_padding_inline_start_serialize(const void *property,
+                                                lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
+/* css-logical-1's padding-inline-end, a `<'padding-top'>`. */
+
+void *
+lxb_css_property_padding_inline_end_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_padding_inline_end_t));
+}
+
+void *
+lxb_css_property_padding_inline_end_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_padding_inline_end_serialize(const void *property,
+                                              lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_percentage_sr(property, cb, ctx);
+}
+
 /* Border. */
 
 void *

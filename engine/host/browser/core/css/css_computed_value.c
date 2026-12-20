@@ -4791,31 +4791,18 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
         { "left",   false, false },
     };
     const char *phys = name;
-    CssLogicalGroup group;
     bool physical = true;
     int side = -1;
     unsigned i;
     CssLength len;
     CssKeyword pos;
 
-    group = css_logical_group_of(name, &physical);
-    DCHECK(group == CSS_LOGICAL_GROUP_INSET,
-           "CSSOM §9 \"Resolved Values\"' inset arm was reached for a property css-logical-1 §4 does not put "
-           "in the `inset` group, and the two lists are one: §9's used-if-positioned entry names the same "
-           "eight longhands as that group's `Logical property group: inset` line. css_resolved_kind and "
-           "core/css/css_logical.c have come apart");
-    /* css-writing-modes-4 §6.4 "Abstract-to-Physical Mappings", which core/css/css_logical.c holds. §7.4
-       makes the ELEMENT whose writing mode governs the box's own for its own insets — §3.1 says the inset is
-       "with respect to the box's own writing mode" in its own words — so `el` is the element asked about. */
-    if (!physical) {
-        phys = css_logical_partner_of(el, name);
-        DCHECK(phys != NULL,
-               "css-logical-1 §4's pairing answered no partner for a flow-relative inset, and the group "
-               "question one line up has already said this property is in the `inset` group — the two read "
-               "the same table and only one of them found the row");
-    }
+    /* A flow-relative inset arrives as its partner (css_resolved_physical). */
+    DCHECKF(css_logical_group_of(name, &physical) == CSS_LOGICAL_GROUP_INSET && physical,
+            "CSSOM §9's inset arm was reached for `%s`, which is not a physical member of css-logical-1 §4's "
+            "`inset` group", name);
     for (i = 0; i < sizeof(PHYS) / sizeof(PHYS[0]); i++)
-        if (phys != NULL && strcmp(PHYS[i].name, phys) == 0) side = (int)i;
+        if (strcmp(PHYS[i].name, phys) == 0) side = (int)i;
     /* THE RELEASE ARM IS §9's OWN "OTHERWISE", STATED RATHER THAN FALLEN INTO: the assert above is dev-only,
        so a build with it compiled out has to leave this somewhere defined, and the computed value is the one
        answer that is right for every property whose scheme §9.3.1 does not name. */
@@ -4956,11 +4943,27 @@ static JSValue css_resolved_value_held(JSContext *ctx, lxb_dom_element_t *el, co
     return css_resolved_longhand_held(ctx, el, name);
 }
 
+/* css-logical-1 §4 "Flow-Relative Box Model Properties": "[CSSOM] APIs that return computed values (such as
+   getComputedStyle()) must return the same value for each individual property in such a pair", so a
+   flow-relative longhand resolves as its physical partner, paired by `el`'s own computed writing mode. A
+   static name. */
+static const char *css_resolved_physical(lxb_dom_element_t *el, const char *name)
+{
+    const char *partner;
+    bool physical;
+
+    if (css_logical_group_of(name, &physical) == CSS_LOGICAL_GROUP_NONE || physical) return name;
+    partner = css_logical_partner_of(el, name);
+    DCHECKF(partner != NULL, "`%s` is in a css-logical-1 §4 group and the pairing answered no partner", name);
+    return partner != NULL ? partner : name;
+}
+
 /* §9's resolved value of a longhand, inside the caller's hold. */
 static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     JSValue out;
 
+    name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
     case CSS_RESOLVED_COMPUTED:
         break;
@@ -5169,6 +5172,7 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
     CssPx px;
     FlowPoint o;
 
+    name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
     case CSS_RESOLVED_USED_IF_RENDERED:
         if (!resolved_display_generates_a_box_ask(el)) return false;

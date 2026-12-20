@@ -186,6 +186,15 @@ styles = {
     "padding-right": {"values": margin_padding, "initial": "&(lxb_css_property_padding_right_t) " + length_percentage_0},
     "padding-bottom": {"values": margin_padding, "initial": "&(lxb_css_property_padding_bottom_t) " + length_percentage_0},
     "padding-left": {"values": margin_padding, "initial": "&(lxb_css_property_padding_left_t) " + length_percentage_0},
+    # css-logical-1 §4.2 and §4.4: each flow-relative margin is `<'margin-top'>` and each padding `<'padding-top'>`.
+    "margin-block-start": {"values": margin_padding, "initial": "&(lxb_css_property_margin_block_start_t) " + length_percentage_0},
+    "margin-block-end": {"values": margin_padding, "initial": "&(lxb_css_property_margin_block_end_t) " + length_percentage_0},
+    "margin-inline-start": {"values": margin_padding, "initial": "&(lxb_css_property_margin_inline_start_t) " + length_percentage_0},
+    "margin-inline-end": {"values": margin_padding, "initial": "&(lxb_css_property_margin_inline_end_t) " + length_percentage_0},
+    "padding-block-start": {"values": margin_padding, "initial": "&(lxb_css_property_padding_block_start_t) " + length_percentage_0},
+    "padding-block-end": {"values": margin_padding, "initial": "&(lxb_css_property_padding_block_end_t) " + length_percentage_0},
+    "padding-inline-start": {"values": margin_padding, "initial": "&(lxb_css_property_padding_inline_start_t) " + length_percentage_0},
+    "padding-inline-end": {"values": margin_padding, "initial": "&(lxb_css_property_padding_inline_end_t) " + length_percentage_0},
 
     # https://drafts.csswg.org/css-backgrounds/
 

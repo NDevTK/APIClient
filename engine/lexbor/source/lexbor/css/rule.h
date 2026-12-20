@@ -140,6 +140,14 @@ struct lxb_css_rule_declaration {
         lxb_css_property_padding_right_t         *padding_right;
         lxb_css_property_padding_bottom_t        *padding_bottom;
         lxb_css_property_padding_left_t          *padding_left;
+        lxb_css_property_margin_block_start_t    *margin_block_start;
+        lxb_css_property_margin_block_end_t      *margin_block_end;
+        lxb_css_property_margin_inline_start_t   *margin_inline_start;
+        lxb_css_property_margin_inline_end_t     *margin_inline_end;
+        lxb_css_property_padding_block_start_t   *padding_block_start;
+        lxb_css_property_padding_block_end_t     *padding_block_end;
+        lxb_css_property_padding_inline_start_t  *padding_inline_start;
+        lxb_css_property_padding_inline_end_t    *padding_inline_end;
         lxb_css_property_border_t                *border;
         lxb_css_property_border_top_t            *border_top;
         lxb_css_property_border_right_t          *border_right;

@@ -65,6 +65,14 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_padding_top_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_right_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_bottom_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_padding_left_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_margin_block_start_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_margin_block_end_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_margin_inline_start_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_margin_inline_end_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_padding_block_start_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_padding_block_end_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_padding_inline_start_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_padding_inline_end_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_row_gap_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_column_gap_t;
 
@@ -1194,6 +1202,102 @@ lxb_css_property_left_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_left_serialize(const void *style,
                                 lexbor_serialize_cb_f cb, void *ctx);
+
+/* Margin-block-start. */
+
+LXB_API void *
+lxb_css_property_margin_block_start_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_margin_block_start_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_margin_block_start_serialize(const void *style,
+                                              lexbor_serialize_cb_f cb, void *ctx);
+
+/* Margin-block-end. */
+
+LXB_API void *
+lxb_css_property_margin_block_end_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_margin_block_end_destroy(lxb_css_memory_t *memory,
+                                          void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_margin_block_end_serialize(const void *style,
+                                            lexbor_serialize_cb_f cb, void *ctx);
+
+/* Margin-inline-start. */
+
+LXB_API void *
+lxb_css_property_margin_inline_start_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_margin_inline_start_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_margin_inline_start_serialize(const void *style,
+                                               lexbor_serialize_cb_f cb, void *ctx);
+
+/* Margin-inline-end. */
+
+LXB_API void *
+lxb_css_property_margin_inline_end_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_margin_inline_end_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_margin_inline_end_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Padding-block-start. */
+
+LXB_API void *
+lxb_css_property_padding_block_start_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_padding_block_start_destroy(lxb_css_memory_t *memory,
+                                             void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_padding_block_start_serialize(const void *style,
+                                               lexbor_serialize_cb_f cb, void *ctx);
+
+/* Padding-block-end. */
+
+LXB_API void *
+lxb_css_property_padding_block_end_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_padding_block_end_destroy(lxb_css_memory_t *memory,
+                                           void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_padding_block_end_serialize(const void *style,
+                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Padding-inline-start. */
+
+LXB_API void *
+lxb_css_property_padding_inline_start_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_padding_inline_start_destroy(lxb_css_memory_t *memory,
+                                              void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_padding_inline_start_serialize(const void *style,
+                                                lexbor_serialize_cb_f cb, void *ctx);
+
+/* Padding-inline-end. */
+
+LXB_API void *
+lxb_css_property_padding_inline_end_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_padding_inline_end_destroy(lxb_css_memory_t *memory,
+                                            void *style, bool self_destroy);
+LXB_API lxb_status_t
+lxb_css_property_padding_inline_end_serialize(const void *style,
+                                              lexbor_serialize_cb_f cb, void *ctx);
 
 /* Inset-block-start. */
 

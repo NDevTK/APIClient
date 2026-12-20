@@ -2160,6 +2160,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/objectfit.h"
 #include "fixture/touchaction.h"
 #include "fixture/resizerender.h"
+#include "fixture/logicalbox.h"
 #include "fixture/scrollbarwidth.h"
 #include "fixture/cssshadow.h"
 #include "fixture/csstransition.h"
@@ -2835,6 +2836,7 @@ TF_DOCS[] = {
     { "objectfit", HTML_OBJECTFIT },
     { "touchaction", HTML_TOUCHACTION },
     { "resizerender", HTML_RESIZERENDER },
+    { "logicalbox", HTML_LOGICALBOX },
     { "scrollbarwidth", HTML_SCROLLBARWIDTH },
     { "cssshadow", HTML_CSSSHADOW },
     { "csstransition", HTML_CSSTRANSITION },

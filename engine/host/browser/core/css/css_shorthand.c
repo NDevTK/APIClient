@@ -134,8 +134,8 @@ bool css_shorthand_string(const char *w, size_t n)
             i++;
             continue;
         }
-        /* §4.4: "Double quotes cannot occur inside double quotes, unless escaped ... Analogously for single
-           quotes", and §4.3.5 ends a string at a newline with a `<bad-string-token>`. §3.3 "Preprocessing the
+        /* css-values-4 §4.4: "Double quotes cannot occur inside double quotes, unless escaped ... Analogously for
+           single quotes", and §4.3.5 ends a string at a newline with a `<bad-string-token>`. §3.3 "Preprocessing the
            input stream" is why all three spellings of a newline are refused and not only U+000A: it folds CR,
            FF and CRLF to one LF, so each of them IS a newline wherever a declaration's raw bytes are read. */
         if (w[i] == q || w[i] == '\n' || w[i] == '\r' || w[i] == '\f') return false;
@@ -321,54 +321,42 @@ static int border_side_index(const char *longhand, const char *part)
     return -1;
 }
 
-/* ---- css-position-3 §3.2 "Box Insets Shorthands: the inset-block , inset-inline , and inset properties" ----
+/* ---- css-position-3 §3.2's `inset`, `inset-block` and `inset-inline`, and css-logical-1 §4.2's `margin-block`
+ * and `margin-inline` and §4.4's `padding-block` and `padding-inline` --------------------------------------
  *
- * THE THREE ROWS ARE ONE GRAMMAR, which is why their longhand lists sit HERE beside it rather than beside
- * the rest of the table's: §3.2 declares all three on two `Name:` lines of one section over
- * ONE component production, and the arm below and the table both read these two arrays, so there is no second
- * copy of either list to drift from the first. `inset`'s own list needs no array at all — it IS `SIDES`,
- * because §3.2 assigns "to the corresponding physical longhand properties — top , right , bottom , and left"
- * in exactly the order every four-side rule in CSS states them.
- *
- * WHY THE SHORTHANDS ARE THIS COMPONENT'S AND THE LONGHANDS ARE NOT. Lexbor's property registry carries all
- * EIGHT §3.1 longhands — `top`, `right`, `bottom`, `left` and the four `inset-*-start`/`-end` — and NONE of
- * §3.2's three shorthands, so a longhand declaration has been through lexbor's own grammar (which is why
- * `css_shorthand_validates_longhand` must go on answering FALSE for all eight: a second grammar standing
- * beside the registry's parser is the `border-*-color` mistake one property along) while `inset: 0` reaches
- * the cascade as a `__CUSTOM` holding the raw token stream with nothing having validated or lower-cased it.
- * The one `inset` lexbor does know is `LXB_CSS_VALUE_INSET`, the `<line-style>` KEYWORD of
- * css-backgrounds-3 §3.2 "Line Patterns: the border-style properties", which is a VALUE and not a property
- * and types nothing here.
- *
- * AND THE LOGICAL PAIR IS WHY ALL THREE ROWS LAND TOGETHER RATHER THAN `inset` ALONE. css-logical-1 §4
- * "Flow-Relative Box Model Properties" makes `left` and `inset-inline-start` share ONE computed value
- * "determined by cascading the declarations of both properties together as one", and `cssom_cascaded_value`
- * implements that by resolving the partner and collecting BOTH members' declarations. So an `inset-inline: 10px`
- * two lines above a `left` read is a declaration of `left`'s own cascade, and a `css_shorthand_complete_for`
- * that recorded the four physical insets on the strength of the `inset` row alone would be claiming a
- * completeness that is false in exactly the direction the predicate exists to catch — the answer would be a
- * real number with nothing to say the declaration was never looked at. */
-static const char *const LH_INSET_BLOCK[]  = { "inset-block-start",  "inset-block-end"  };
-static const char *const LH_INSET_INLINE[] = { "inset-inline-start", "inset-inline-end" };
+ * Each is a multiplier over ONE longhand's `Value:` line (`<'top'>`, `<'margin-top'>`, `<'padding-top'>`), and
+ * every longhand they set is a lexbor registry row, so a component is parsed by that longhand's own registry
+ * grammar and serialized as a declaration of it would be. `css_shorthand_validates_longhand` answers false for
+ * all of them: the registry is their one grammar. */
+static const char *const LH_INSET_BLOCK[]    = { "inset-block-start",    "inset-block-end"    };
+static const char *const LH_INSET_INLINE[]   = { "inset-inline-start",   "inset-inline-end"   };
+static const char *const LH_MARGIN_BLOCK[]   = { "margin-block-start",   "margin-block-end"   };
+static const char *const LH_MARGIN_INLINE[]  = { "margin-inline-start",  "margin-inline-end"  };
+static const char *const LH_PADDING_BLOCK[]  = { "padding-block-start",  "padding-block-end"  };
+static const char *const LH_PADDING_INLINE[] = { "padding-inline-start", "padding-inline-end" };
 
-/* css-position-3 §3.1 "Box Insets: the top , right , bottom , left , inset-block-start , inset-inline-start ,
-   inset-block-end , and inset-inline-end properties"' `Value:` line is `auto | <length-percentage>`, and that
-   ONE line is what `<'top'>` names in all three of §3.2's multipliers — so the component test is one entry the
-   three rows route to rather than a copy per row. §3.1's own value prose admits the sign on both arms
-   ("Negative values are allowed", said of `<length>` and again of `<percentage>`), which is why nothing here
-   range-checks: `sh_length_component` answers the PRODUCTION and a negative inset is a valid declaration. */
-static bool inset_component(const char *w, size_t n)
+/* Component `w` (`n` bytes) as registry longhand `longhand`'s specified value, numbers in `form`, or NULL where
+   its grammar refuses it. A CSS-wide keyword is a whole value (css-cascade-5 §3 "Shorthand Properties") and
+   never a component, though the longhand's own grammar admits it. OWNED. */
+static char *registry_component(const char *longhand, const char *w, size_t n, lxb_css_number_form_t form)
 {
-    return css_word_is(w, n, "auto") || sh_length_component(w, n, true);
-}
+    const lxb_css_entry_data_t *e = lxb_css_property_by_name((const lxb_char_t *)longhand, strlen(longhand));
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
+    char *out = NULL, *word;
 
-/* THE COMPONENT AS THE LONGHAND'S SPECIFIED VALUE, and the keyword is CANONICALIZED where the length is
-   copied. Lexbor types no `inset` at all, so EVERY `inset` declaration arrives as the author's own bytes — `inset: AUTO` is an ordinary stylesheet and would otherwise put `AUTO` into
-   `left`'s cascaded value for every consumer downstream to be case-insensitive about one at a time. */
-static char *inset_take(const char *w, size_t n)
-{
-    if (css_word_is(w, n, "auto")) return css_sh_strdup("auto");
-    return css_sh_dupn(w, n);
+    DCHECKF(e != NULL, "`%s` is set by a registry-component shorthand and is no lexbor registry row", longhand);
+    word = css_sh_dupn(w, n);
+    if (css_wide_keyword(word)) {
+        free(word);
+        return NULL;
+    }
+    free(word);
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, e->unique, w, n);
+    if (d != NULL) out = css_value_parse_serialize(&vp, d->u.user, e->unique, form);
+    css_value_parse_end(&vp);
+    return out;
 }
 
 /* css-backgrounds-3 §3.4's OTHER HALF, which its own prose states outright: "The border shorthand also resets
@@ -1168,45 +1156,46 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
         }
         return NULL;   /* a border shorthand this component does not expand, or one that does not set this side */
     }
-    /* ---- css-position-3 §3.2's `inset`, `inset-block` and `inset-inline` -----------------------------------
-       ONE ARM FOR THREE ROWS, because §3.2 gives them one component production and they differ only in the
-       MULTIPLIER and in which list the index is into. `inset` is `<'top'>{1,4}` and takes CSS 2.1 §8.3's
-       rotation, which §3.2 states as the whole of its rule — "assigning values to the longhands representing
-       each side exactly as the margin property does for its longhands" — so it reads SIDE_OF like
-       `border-width` rather than carrying a rotation of its own. `inset-block` and `inset-inline` are
-       `<'top'>{1,2}` and §3.2 states THEIR rule outright too: "The first component value sets the start side,
-       the second sets the end ; if omitted, the second value defaults to the first." */
+    /* ---- css-position-3 §3.2's `inset`, `inset-block`, `inset-inline`; css-logical-1 §4.2's `margin-block`,
+       `margin-inline` and §4.4's `padding-block`, `padding-inline` ------------------------------------------
+       `inset` is `<'top'>{1,4}` and takes CSS 2.1 §8.3's rotation ("exactly as the margin property does for its
+       longhands"). The six others are `{1,2}`: "The first component value sets the start side, the second sets
+       the end ; if omitted, the second value defaults to the first" (css-position-3 §3.2), and css-logical-1
+       §4.2 and §4.4 say the same. Every component is validated before any sets a longhand, since an invalid
+       shorthand is dropped whole. */
     {
+        static const struct { const char *name; const char *const *lh; int m; } ROWS[] = {
+            { "inset", SIDES, 4 },
+            { "inset-block", LH_INSET_BLOCK, 2 },         { "inset-inline", LH_INSET_INLINE, 2 },
+            { "margin-block", LH_MARGIN_BLOCK, 2 },       { "margin-inline", LH_MARGIN_INLINE, 2 },
+            { "padding-block", LH_PADDING_BLOCK, 2 },     { "padding-inline", LH_PADDING_INLINE, 2 },
+        };
         const char *const *lh = NULL;
         int m = 0, k, comp;
+        unsigned r;
 
-        if (strcmp(shorthand, "inset") == 0)             { lh = SIDES;           m = 4; }
-        else if (strcmp(shorthand, "inset-block") == 0)  { lh = LH_INSET_BLOCK;  m = 2; }
-        else if (strcmp(shorthand, "inset-inline") == 0) { lh = LH_INSET_INLINE; m = 2; }
+        for (r = 0; r < CSS_SH_N(ROWS); r++)
+            if (strcmp(shorthand, ROWS[r].name) == 0) { lh = ROWS[r].lh; m = ROWS[r].m; }
         if (lh != NULL) {
+            char *c[4] = { NULL, NULL, NULL, NULL }, *out;
+
             side = -1;
             for (k = 0; k < m; k++)
                 if (strcmp(lh[k], longhand) == 0) { side = k; break; }
             if (side < 0) return NULL;   /* this shorthand does not name that longhand */
-            /* csscascade-5 §3 "Shorthand Properties": "if a shorthand is specified as one of the CSS-wide
-               keywords, it sets all of its sub-properties to that keyword" — the ENTIRE value, ahead of
-               §3.2's own grammar, in which `inherit` is no component at all. CSS Cascade §7's DEFAULTING step
-               is what resolves it. */
             if (css_wide_keyword(value)) return css_sh_strdup(value);
-            /* A COMPONENT COUNT PAST THE MULTIPLIER IS AN INVALID DECLARATION AND NOT A TRUNCATION, which is
-               `css_shorthand_components`' own -1: nothing typed this
-               value, so the count is the page's and CSS Syntax 3 §5.5.6 "Consume a declaration" drops what
-               the grammar refuses. */
             n = css_shorthand_components(value, w, wl, m);
             if (n < 1) return NULL;
-            /* EVERY COMPONENT IS VALIDATED BEFORE ANY OF THEM SETS ANYTHING, because an invalid shorthand is
-               a declaration the cascade drops WHOLE rather than one that sets the sides before the bad
-               component. This is the only grammar these bytes meet — see `inset_take` — so a `2` admitted
-               here would be copied into `left` and abort core/css/css_length.c's parse on a page's own typo. */
-            for (k = 0; k < n; k++)
-                if (!inset_component(w[k], wl[k])) return NULL;
             comp = (m == 4) ? SIDE_OF[n][side] : ((side == 1 && n > 1) ? 1 : 0);
-            return inset_take(w[comp], wl[comp]);
+            for (k = 0; k < n; k++) {
+                /* A row's longhands share one `Value:` line, so `lh[k]`'s grammar is component k's. */
+                c[k] = registry_component(lh[k], w[k], wl[k], form);
+                if (c[k] == NULL) break;
+            }
+            out = (k == n) ? c[comp] : NULL;
+            for (k = 0; k < n; k++)
+                if (c[k] != out) free(c[k]);
+            return out;
         }
     }
     /* ---- css-flexbox-1 §7.1 "The flex Shorthand"'s `flex` --------------------------------------------------
@@ -1594,15 +1583,10 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "grid-row", CSS_GRID_ROW_LONGHANDS, 2, CSS_SH_GRID_PLACEMENT, "2 a / span b", NULL, NULL },
     { "grid-template", CSS_GRID_LONGHANDS, CSS_GRID_TEMPLATE_N, CSS_SH_GRID_TEMPLATE,
       "[a] \"x y\" 10px [b c] \"z z\" / 1fr minmax(0px, 2fr)", NULL, NULL },
-    /* css-position-3 §3.2's THREE ROWS, in the ascending name order the table is asserted to be in. The
-       fixtures name every arm of §3.1's `auto | <length-percentage>` that one value can reach: `inset`'s four
-       components are all DIFFERENT, which is the one arrangement in which the rotation writes all four and
-       the serialization drops none, and they are an `auto`, a unitless zero (css-values-4 §6 "Distance Units:
-       the <length> type" makes the unit optional only there), a `<percentage>` and a dimension — the four
-       spellings `inset_component` decides between. The `{1,2}` pair's two components DIFFER for the reason
-       `place-items`' would: an equal pair serializes back to a single word, so it would leave the end side's own
-       index and the omission rule untested in both directions at once. */
-    { "inset",        SIDES,           4, CSS_SH_FOUR_SIDE, "auto 0 10% 2px", NULL, NULL },
+    /* css-position-3 §3.2's three rows. `inset`'s four components all differ, so the rotation writes all four;
+       each `{1,2}` pair differs, since an equal pair serializes back to one word. Each component is in the
+       canonical form its longhand's registry serialization writes. */
+    { "inset",        SIDES,           4, CSS_SH_FOUR_SIDE, "auto 0px 10% 2px", NULL, NULL },
     { "inset-block",  LH_INSET_BLOCK,  2, CSS_SH_TWO_AXIS,  "auto 4px",       NULL, NULL },
     { "inset-inline", LH_INSET_INLINE, 2, CSS_SH_TWO_AXIS,  "3% auto",        NULL, NULL },
     /* css-lists-3 §3.6. The fixture names ALL THREE terms, in the grammar's canonical order and none of them
@@ -1615,8 +1599,14 @@ static const CssShorthandRow SHORTHANDS[] = {
        for all of them at once. */
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
+    /* css-logical-1 §4.2's two rows: `auto`, a negative length and a percentage, which `<'margin-top'>` admits. */
+    { "margin-block",  LH_MARGIN_BLOCK,   2, CSS_SH_TWO_AXIS,  "auto -2px",       NULL, NULL },
+    { "margin-inline", LH_MARGIN_INLINE,  2, CSS_SH_TWO_AXIS,  "3% auto",         NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
+    /* css-logical-1 §4.4's two rows. */
+    { "padding-block", LH_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS,  "3% 4px",          NULL, NULL },
+    { "padding-inline", LH_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "0px 2em",         NULL, NULL },
     /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
        specified serialization writes them. */
     { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
@@ -2643,9 +2633,8 @@ bool css_shorthand_complete_for(const char *longhand)
            anything. IT IS IN lexbor's PROPERTY REGISTRY
            (`LXB_CSS_PROPERTY_CLEAR`, initial `none`), so the row is what lets a declaration
            the cascade already carries be READ as a computed value;
-         the four margins — `margin` is the only shorthand that sets them (CSS 2.1 §8.3; the logical
-           `margin-block`/`margin-inline` set the logical longhands, which are different properties);
-         the four paddings — `padding`, likewise (§8.4);
+         the four margins and the four paddings, physical and flow-relative — see the margin and padding groups
+           below;
          width, height, min-width, max-width, min-height, max-height — NO shorthand sets any of them. CSS 2.1
            has none, and css-sizing adds none: `flex` sets `flex-basis`, not `width`, and `aspect-ratio` is a
            longhand of its own;
@@ -2857,36 +2846,18 @@ bool css_shorthand_complete_for(const char *longhand)
        question the two `justify-*` rows and the four flow-relative inset rows above are in, and a different
        question from this one.
 
-       NAMED RESIDUAL — THE FLOW-RELATIVE SHORTHANDS OF THE OTHER LOGICAL PROPERTY GROUPS THAT HAVE ANY,
-       WHICH THIS LIST STILL RECORDS WITHOUT. They are named rather than counted: `margin`, `padding`,
-       `border-width`, `border-style` and `border-color`. The groups core/css/css_logical.c carries that are
-       NOT among them are `size`, `min-size`, `max-size` and `overflow`, and their rows here are SOUND — each
-       group's flow-relative members are longhands of their own — css-logical-1 §4.1 "Logical Height and
-       Logical Width: the block-size / inline-size , min-block-size / min-inline-size , and max-block-size /
-       max-inline-size properties"' `inline-size`, and css-overflow-3 §3.1 "Managing Overflow: the overflow-x ,
-       overflow-y , and overflow properties"' `overflow-inline` — and no module states a shorthand over any of
-       them, which is
-       the same sentence those rows are already recorded under.
-       WHAT IS NOT COVERED: the css-logical-1 §4 argument above is general, and the rows it was derived for
-       are only the inset group's. `margin-top`, `padding-top` and the twelve `border-*-*` longhands are
-       recorded here under the dismissal that a logical group's shorthands set different properties — which
-       the paired cascade makes false for them exactly as it does for `left`, since `margin-top`'s partner is
-       `margin-block-start` and the `margin-block` of css-logical-1 §4.2 "Flow-Relative Margins: the
-       margin-block-start , margin-block-end , margin-inline-start , margin-inline-end properties and
-       margin-block and margin-inline shorthands" sets it. No flow-relative shorthand of
-       those five groups has a row in the table above.
-       WHAT THE NEXT DIFF BUILDS: §4.2's `margin-block`/`margin-inline` first, and it is a LARGER
-       subproblem than this one was rather than another three rows — the inset group needed shorthand rows
-       ALONE because lexbor's registry types all eight of its longhands, and lexbor carries NO
-       `margin-block-start` (nor any other flow-relative box-model longhand), so each row there needs
-       `css_shorthand_validates_longhand` to own that longhand's own grammar as well, and an initial value
-       apiece in core/css/css_style_declaration.c's CSSD_INITIAL_UNREGISTERED. Verify that registry claim
-       before building to it rather than taking it from here.
-       HOW ITS ABSENCE WOULD SHOW: a rule that sets a box's edge flow-relatively and a rule that sets it
-       physically lay the same box out differently — a `margin-block: 2em` reads as the initial `0` at
-       core/layout, with a real number to show for it, while the byte-identical `margin-top: 2em` is honoured.
-       RETIREMENT: this record goes when no name in the list below belongs to a css-logical-1 §4 property group
-       whose flow-relative shorthands have no row in the table above. */
+       The margin and padding groups are complete: `margin`/`padding` and css-logical-1 §4.2's `margin-block`/
+       `margin-inline` and §4.4's `padding-block`/`padding-inline` are all in the table above, and the paired
+       cascade makes each a declaration of both members of a pair, so the physical and the flow-relative
+       longhands of both groups are recorded below.
+       Named residual, what is not covered: the `border-width`, `border-style` and `border-color` groups.
+       Their twelve physical longhands are recorded under the dismissal that a flow-relative shorthand sets
+       different properties, which the paired cascade makes false: `border-top-width`'s partner is
+       `border-block-start-width`, which css-logical-1 §4.5.1's `border-block-width` sets. What the next diff
+       builds: css-logical-1 §4.5's flow-relative border longhands as registry rows (lexbor carries none) with
+       their shorthands, §4.5.4's `border-block`/`border-inline` included. How its absence would show: a
+       border declared flow-relatively draws nothing and reads back as the physical side's initial value,
+       while the same border declared physically is honoured. */
     static const char *const RECORDED[] = {
         "overflow-x", "overflow-y", "display", "float", "clear", "position", "box-sizing", "color",
         "white-space", "tab-size",
@@ -2961,6 +2932,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "font-size-adjust", "font-variation-settings",
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "width", "height", "min-width", "max-width", "min-height", "max-height",
         "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
         "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
