@@ -8,22 +8,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::platform_trust_snapshot::{
+    IssuerNameMatch, PlatformTrustSnapshot, PlatformTrustSnapshotError,
+};
 use crate::cert::x509_util::default_parse_certificate_options;
 use crate::pki::cert_errors::CertErrors;
 use crate::pki::cert_issuer_source::{CertIssuerSource, CertIssuerSourceRequest};
 use crate::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use crate::pki::trust_store::{CertificateTrust, TrustStore};
-
-/// How the platform's store finds the certificates whose subject is a certificate's issuer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IssuerNameMatch {
-    /// The issuer TLV and the subject TLV are the same bytes: TrustStoreNSS hands the raw issuer to
-    /// CERT_CreateSubjectCertList, and TrustStoreWin to CertFindCertificateInStore's CERT_FIND_SUBJECT_NAME.
-    Exact,
-    /// The normalized names are equal: TrustStoreMac's domain caches and keychain intermediates are each a
-    /// CertIssuerSourceStatic.
-    Normalized,
-}
 
 impl IssuerNameMatch {
     /// The key a candidate issuer is filed under.
@@ -43,38 +35,6 @@ impl IssuerNameMatch {
     }
 }
 
-/// One certificate of the platform's store.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlatformTrustRecord {
-    pub der: Arc<[u8]>,
-    /// GetTrust's answer: Unspecified for a certificate the store holds only as an issuer.
-    pub trust: CertificateTrust,
-    /// Whether SyncGetIssuersOf returns it. Windows' Disallowed and TrustedPeople stores are not searched for
-    /// issuers, and TrustStoreNSS drops a candidate that its strict-serial ParsedCertificate::Create rejects.
-    pub issuer: bool,
-}
-
-/// What a platform reader read: each certificate once, ordered as the platform's SyncGetIssuersOf returns the
-/// certificates of one subject.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlatformTrustSnapshot {
-    pub issuer_name_match: IssuerNameMatch,
-    pub records: Vec<PlatformTrustRecord>,
-}
-
-/// Why a snapshot is refused. A snapshot comes from a sandboxed reader, so it is input; one the reader could not
-/// have read from any OS store is refused whole. Each names the offending record's index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlatformTrustSnapshotError {
-    /// An earlier record holds the same certificate: GetTrust has one answer per DER.
-    DuplicateCertificate(usize),
-    /// The record neither carries trust nor is an issuer, so it changes no answer.
-    IneffectiveRecord(usize),
-    /// The certificate does not parse under DefaultParseCertificateOptions, the most lenient options the
-    /// verifier parses with, so no certificate the verifier holds can be it.
-    UnparsableCertificate(usize),
-}
-
 /// A TrustStore over a PlatformTrustSnapshot: GetTrust by exact DER, SyncGetIssuersOf by the snapshot's name
 /// match, in record order.
 pub struct PlatformTrustStore {
@@ -86,30 +46,26 @@ pub struct PlatformTrustStore {
 }
 
 impl PlatformTrustStore {
-    /// The store a snapshot describes, or the first reason to refuse it.
+    /// The store `snapshot` describes, or UnparsableCertificate naming the first record whose certificate does
+    /// not parse; the snapshot's other rules held when it was made.
     pub fn new(snapshot: &PlatformTrustSnapshot) -> Result<Self, PlatformTrustSnapshotError> {
         let mut store = Self {
-            issuer_name_match: snapshot.issuer_name_match,
+            issuer_name_match: snapshot.issuer_name_match(),
             trust: BTreeMap::new(),
             issuers: BTreeMap::new(),
         };
-        for (index, record) in snapshot.records.iter().enumerate() {
-            if record.trust.has_unspecified_trust() && !record.issuer {
-                return Err(PlatformTrustSnapshotError::IneffectiveRecord(index));
-            }
+        for (index, record) in snapshot.records().iter().enumerate() {
             let cert = ParsedCertificate::create(
                 record.der.clone(),
                 &default_parse_certificate_options(),
                 &mut CertErrors::new(),
             )
             .ok_or(PlatformTrustSnapshotError::UnparsableCertificate(index))?;
-            if store
-                .trust
-                .insert(record.der.clone(), record.trust)
-                .is_some()
-            {
-                return Err(PlatformTrustSnapshotError::DuplicateCertificate(index));
-            }
+            let earlier = store.trust.insert(record.der.clone(), record.trust);
+            debug_assert!(
+                earlier.is_none(),
+                "PlatformTrustSnapshot::new refuses a certificate held twice, as record {index} is"
+            );
             if record.issuer {
                 let key = store.issuer_name_match.subject_key(&cert).to_vec();
                 store.issuers.entry(key).or_default().push(cert);
@@ -118,13 +74,10 @@ impl PlatformTrustStore {
         Ok(store)
     }
 
-    /// The store of a platform whose person added nothing; with no records the name match decides nothing.
+    /// The store of a platform whose person added nothing.
     pub fn empty() -> Self {
-        Self {
-            issuer_name_match: IssuerNameMatch::Exact,
-            trust: BTreeMap::new(),
-            issuers: BTreeMap::new(),
-        }
+        Self::new(&PlatformTrustSnapshot::empty())
+            .expect("an empty snapshot holds no certificate to parse")
     }
 
     /// GetTrust: the record's trust for a certificate with `cert`'s DER, Unspecified when there is none.
@@ -169,6 +122,7 @@ impl TrustStore for PlatformTrustStore {
 mod tests {
     use super::*;
     use crate::base::time::Time;
+    use crate::cert::internal::platform_trust_snapshot::PlatformTrustRecord;
     use crate::pki::test_helpers::read_cert_chain_from_file;
     use crate::pki::trust_store_collection::TrustStoreCollection;
     use crate::ssl::bytestring::{CBS_ASN1_PRINTABLESTRING, CBS_ASN1_UTF8STRING};
@@ -219,10 +173,7 @@ mod tests {
         issuer_name_match: IssuerNameMatch,
         records: Vec<PlatformTrustRecord>,
     ) -> PlatformTrustSnapshot {
-        PlatformTrustSnapshot {
-            issuer_name_match,
-            records,
-        }
+        PlatformTrustSnapshot::new(issuer_name_match, records).expect("a well-formed snapshot")
     }
 
     /// A store of trust anchors and distrusted certificates, every one an issuer, as TrustStoreInMemory holds them.
@@ -421,39 +372,29 @@ mod tests {
         }
     }
 
-    /// This port's own: a snapshot no OS store could have produced is refused with its first offending record.
+    /// This port's own: a certificate DefaultParseCertificateOptions rejects is refused by its index, and the
+    /// empty snapshot makes a store.
     #[test]
-    fn malformed_snapshots_are_refused() {
+    fn unparsable_certificates_are_refused() {
         let c = certs();
         let anchor = CertificateTrust::for_trust_anchor();
-        let refused =
-            |records| PlatformTrustStore::new(&snapshot(IssuerNameMatch::Exact, records)).err();
+        let garbage = PlatformTrustRecord {
+            der: Arc::from(&b"\x30\x00"[..]),
+            trust: anchor,
+            issuer: false,
+        };
         assert_eq!(
-            refused(vec![
-                record(&c.newroot, anchor, true),
-                record(&c.newroot, CertificateTrust::for_distrusted(), false),
-            ]),
-            Some(PlatformTrustSnapshotError::DuplicateCertificate(1))
-        );
-        assert_eq!(
-            refused(vec![record(
-                &c.newroot,
-                CertificateTrust::for_unspecified(),
-                false
-            )]),
-            Some(PlatformTrustSnapshotError::IneffectiveRecord(0))
-        );
-        assert_eq!(
-            refused(vec![
-                record(&c.newroot, anchor, true),
-                PlatformTrustRecord {
-                    der: Arc::from(&b"\x30\x00"[..]),
-                    trust: anchor,
-                    issuer: false,
-                },
-            ]),
+            PlatformTrustStore::new(&snapshot(
+                IssuerNameMatch::Exact,
+                vec![record(&c.newroot, anchor, true), garbage]
+            ))
+            .err(),
             Some(PlatformTrustSnapshotError::UnparsableCertificate(1))
         );
-        assert_eq!(refused(Vec::new()), None);
+        let mut empty = PlatformTrustStore::empty();
+        let mut issuers = ParsedCertificateList::new();
+        empty.sync_get_issuers_of(&c.newintermediate, &mut issuers);
+        assert!(issuers.is_empty());
+        assert!(empty.get_trust(&c.newroot).has_unspecified_trust());
     }
 }

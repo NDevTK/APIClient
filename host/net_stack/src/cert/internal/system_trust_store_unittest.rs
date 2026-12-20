@@ -12,9 +12,8 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::platform_trust_store::{
-    IssuerNameMatch, PlatformTrustRecord, PlatformTrustSnapshot, PlatformTrustStore,
-};
+use super::platform_trust_snapshot::{IssuerNameMatch, PlatformTrustRecord, PlatformTrustSnapshot};
+use super::platform_trust_store::PlatformTrustStore;
 use super::system_trust_store::create_ssl_system_trust_store_chrome_root;
 use super::trust_store_chrome::{ConstraintOverrideMap, TrustStoreChrome};
 use crate::base::net_errors::{ERR_CERT_AUTHORITY_INVALID, NetError, OK};
@@ -69,11 +68,11 @@ fn record(der: &Arc<[u8]>, trust: CertificateTrust) -> PlatformTrustRecord {
 }
 
 fn platform(records: Vec<PlatformTrustRecord>) -> PlatformTrustStore {
-    PlatformTrustStore::new(&PlatformTrustSnapshot {
-        issuer_name_match: IssuerNameMatch::Exact,
-        records,
-    })
-    .expect("a well-formed snapshot")
+    PlatformTrustStore::new(
+        &PlatformTrustSnapshot::new(IssuerNameMatch::Exact, records)
+            .expect("a well-formed snapshot"),
+    )
+    .expect("every certificate parses")
 }
 
 /// TrustStoreChrome::CreateTrustStoreForTesting over chrome-root-store-test-data-inc.cc, version 1.

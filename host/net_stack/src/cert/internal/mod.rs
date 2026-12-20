@@ -1,5 +1,6 @@
 //! Chromium //net/cert/internal: the pieces of the verifier the rest of //net does not see.
 
+pub mod platform_trust_snapshot;
 pub mod platform_trust_store;
 pub mod revocation_checker;
 pub mod system_trust_store;

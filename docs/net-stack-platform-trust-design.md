@@ -140,9 +140,12 @@ self-issuance and validity (SortRemainingIssuers), so the order decides only amo
 The slot or store class each record came from, for the census, joins the record with the first reader that
 writes it (step 3).
 
-A snapshot is identified by the SHA-256 of its canonical serialization. Canonical means each certificate once,
-every record parsing under DefaultParseCertificateOptions, and no record that neither carries trust nor is an
-issuer; PlatformTrustStore refuses any other snapshot.
+A snapshot is identified by the SHA-256 of its bytes (net_stack's cert/internal/platform_trust_snapshot.rs):
+the magic `ACPT`, a u16 version, the name match's byte, then per record its trust type, flags and issuer bytes
+and its DER as a u64 length and the bytes, little-endian. The bytes are canonical: the parse refuses a
+certificate held twice, a record that neither carries trust nor is an issuer, a flag its trust type does not
+read, and any tag or length the format does not define, so one snapshot has one encoding. The parse reads no
+DER; PlatformTrustStore then refuses a snapshot holding a certificate DefaultParseCertificateOptions rejects.
 
 **Host state.** The snapshot is host state that a flow reads, so it is part of the recipe, like the
 CRLSet (verify design §4):
