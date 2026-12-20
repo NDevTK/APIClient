@@ -9,9 +9,9 @@ static void probes_textsizeadjust(const char *js, Probe *tab, int *n) {
     int fk_tt = 1;
 
     fold_row(&fk_tt, &fk_why, param_value_is(js, "/api/textsizeadjustfork", "r", "W"),
-             "no world where the storage read pinned `w` read its own `150%` with its font size unchanged");
+             "no world where the storage read pinned `w` read its own `150%`");
     fold_row(&fk_tt, &fk_why, param_value_is(js, "/api/textsizeadjustfork", "r", "A"),
-             "no world on the other arm read its own `none` computed as `100%` with its font size unchanged");
+             "no world on the other arm read its own `none` computed as `100%`");
     fold_row(&fk_tt, &fk_why, param_value_count(js, "/api/textsizeadjustfork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
