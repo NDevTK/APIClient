@@ -17,7 +17,8 @@
 import { createServer } from 'node:net';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { createSocket } from 'node:dgram';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { launchChrome } from './chrome_launch.mjs';
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -706,60 +707,17 @@ function compareHellos(a, b) {
   return diffs;
 }
 
-// Real Chrome's navigation to the endpoint: a fresh profile, headed (headless Chrome sends a different user-agent),
-// under Xvfb on Linux and on the session's own display elsewhere; wire.test mapped to loopback so the hello
-// carries SNI, and the certificate error ignored. Chrome for Testing is built with FIELDTRIAL_TESTING_ENABLED and
-// so runs testing/variations/fieldtrial_testing_config.json's experiments, which a person's Chrome does not run
-// by default; --disable-field-trial-config leaves every feature at its default state. Chrome is stopped with its process tree once its requests have
-// had time to arrive: through the process group it was started in, or on Windows, which has none, by taskkill.
-// The managed policies a Linux Chrome binary reads, printed to stderr with each capture: a policy file there
-// changes the wire (EncryptedClientHelloEnabled false drops ECH GREASE from every ClientHello, AuthSchemes
-// changes the schemes a 401 can answer with), so a reading names what its Chrome ran under. The directory is the
-// kPolicyPath the binary's branding compiled in (components/policy/core/common/policy_paths.cc: Google Chrome,
-// Chrome for Testing or Chromium).
-function reportManagedPolicies(chrome) {
-  if (process.platform !== 'linux') return;
-  const binary = readFileSync(chrome);
-  const dirs = ['/etc/opt/chrome_for_testing/policies', '/etc/opt/chrome/policies', '/etc/chromium/policies']
-    .filter((d) => binary.includes(d));
-  if (dirs.length !== 1) throw new Error(`${chrome} names ${dirs.length} known policy directories: ${dirs}`);
-  const managed = join(dirs[0], 'managed');
-  const files = existsSync(managed) ? readdirSync(managed).filter((f) => f.endsWith('.json')).sort() : [];
-  console.error(`[wire_capture] Chrome's managed policies (${managed}): ${files.length ? '' : 'none'}`);
-  for (const f of files) console.error(`[wire_capture]   ${f}: ${readFileSync(join(managed, f), 'utf8').trim().slice(0, 300)}`);
-}
-
+// Real Chrome's navigation to the endpoint (chrome_launch.mjs), wire.test mapped to loopback so the hello carries
+// SNI, and the certificate error ignored. Chrome is stopped once its requests have had time to arrive.
 async function captureChrome(chrome, out, port) {
-  const { spawn, spawnSync } = await import('node:child_process');
-  reportManagedPolicies(chrome);
   serve(port, out);
   const hosts = SITE ? SITE.hosts : ['wire.test'];
-  const profile = mkdtempSync(join(tmpdir(), 'wire-capture-profile-'));
-  const argv = [`--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run', '--disable-field-trial-config',
-                '--no-default-browser-check', '--no-proxy-server', '--disable-background-networking',
-                '--disable-component-update', '--disable-sync', '--ignore-certificate-errors',
-                '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
-                ...(QUIC ? ['--enable-quic', '--origin-to-force-quic-on=' + hosts.map((h) => `${h}:${port}`).join(',')] : []),
-                `https://${hosts[0]}:${port}${SITE ? SITE.start : '/'}`];
-  const windows = process.platform === 'win32';
-  const child = process.platform === 'linux'
-    ? spawn('xvfb-run', ['-a', chrome, ...argv], { detached: true, stdio: 'ignore' })
-    : spawn(chrome, argv, { detached: !windows, stdio: 'ignore' });
-  const exited = new Promise((r) => child.on('exit', r));
+  const c = launchChrome(chrome, `https://${hosts[0]}:${port}${SITE ? SITE.start : '/'}`,
+                         ['--no-proxy-server', '--ignore-certificate-errors',
+                          '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
+                          ...(QUIC ? ['--enable-quic', '--origin-to-force-quic-on=' + hosts.map((h) => `${h}:${port}`).join(',')] : [])]);
   await new Promise((r) => setTimeout(r, SITE ? SITE.wait : 8000));
-  if (windows) {
-    const k = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { encoding: 'utf8' });
-    if (k.status !== 0) throw new Error('taskkill of Chrome ' + child.pid + ' failed: ' + k.stdout + k.stderr);
-    await exited;
-  } else {
-    process.kill(-child.pid, 'SIGTERM');
-    await exited;
-    // The group outlives its leader while Chrome's own processes exit; the profile is removed once none is left.
-    const alive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } };
-    while (alive()) await new Promise((r) => setTimeout(r, 200));
-  }
-  // Windows releases a killed process's files shortly after it ends.
-  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  await c.stop();
   process.exit(0);
 }
 

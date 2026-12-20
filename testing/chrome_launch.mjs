@@ -1,0 +1,61 @@
+// Real Chrome as the wire oracles run it: headed from a fresh profile, because headless Chrome's requests differ
+// from the ones a person's Chrome sends (its `User-Agent` names HeadlessChrome, and it sends `Accept-Language`
+// among the client hints where headed Chrome's URLRequestHttpJob appends it after `Accept-Encoding`). On Linux it
+// runs under Xvfb; elsewhere on the session's own display. Chrome for Testing is built with
+// FIELDTRIAL_TESTING_ENABLED and so runs testing/variations/fieldtrial_testing_config.json's experiments, which a
+// person's Chrome does not run by default; --disable-field-trial-config leaves every feature at its default state.
+// Each launch prints, to stderr, the managed policies the binary reads, since a policy file changes the wire.
+"use strict";
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// The managed policies a Linux Chrome binary reads, printed to stderr: a policy file there changes the wire
+// (EncryptedClientHelloEnabled false drops ECH GREASE from every ClientHello, AuthSchemes changes the schemes a
+// 401 can answer with), so a reading names what its Chrome ran under. The directory is the kPolicyPath the
+// binary's branding compiled in (components/policy/core/common/policy_paths.cc: Google Chrome, Chrome for Testing
+// or Chromium).
+export function reportManagedPolicies(chrome) {
+  if (process.platform !== 'linux') return;
+  const binary = readFileSync(chrome);
+  const dirs = ['/etc/opt/chrome_for_testing/policies', '/etc/opt/chrome/policies', '/etc/chromium/policies']
+    .filter((d) => binary.includes(d));
+  if (dirs.length !== 1) throw new Error(`${chrome} names ${dirs.length} known policy directories: ${dirs}`);
+  const managed = join(dirs[0], 'managed');
+  const files = existsSync(managed) ? readdirSync(managed).filter((f) => f.endsWith('.json')).sort() : [];
+  console.error(`[chrome_launch] Chrome's managed policies (${managed}): ${files.length ? '' : 'none'}`);
+  for (const f of files) console.error(`[chrome_launch]   ${f}: ${readFileSync(join(managed, f), 'utf8').trim().slice(0, 300)}`);
+}
+
+// Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `stop()`, which ends
+// Chrome with its process tree (its process group, or taskkill on Windows, which has none) and removes the
+// profile once none of its processes is left.
+export function launchChrome(chrome, url, flags = []) {
+  reportManagedPolicies(chrome);
+  const profile = mkdtempSync(join(tmpdir(), 'chrome-launch-profile-'));
+  const argv = [`--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run', '--disable-field-trial-config',
+                '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+                '--disable-sync', ...flags, url];
+  const windows = process.platform === 'win32';
+  const child = process.platform === 'linux'
+    ? spawn('xvfb-run', ['-a', chrome, ...argv], { detached: true, stdio: 'ignore' })
+    : spawn(chrome, argv, { detached: !windows, stdio: 'ignore' });
+  const exited = new Promise((r) => child.on('exit', r));
+  const stop = async () => {
+    if (windows) {
+      const k = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { encoding: 'utf8' });
+      if (k.status !== 0) throw new Error('taskkill of Chrome ' + child.pid + ' failed: ' + k.stdout + k.stderr);
+      await exited;
+    } else {
+      process.kill(-child.pid, 'SIGTERM');
+      await exited;
+      // The group outlives its leader while Chrome's own processes exit.
+      const alive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } };
+      while (alive()) await new Promise((r) => setTimeout(r, 200));
+    }
+    // Windows releases a killed process's files shortly after it ends.
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  };
+  return { stop };
+}

@@ -4,16 +4,15 @@
 // testing/native/net_send_replay.rs sends the same requests through the sandboxed network process, each with
 // Chrome's header list less the fields the process frames itself (Host, Connection, Content-Length), at a
 // priority whose HTTP/2 `priority` field an HTTP/1.1 send never carries, and Chrome's body. Each request's
-// line, head and body are compared. Chrome's headless `User-Agent` token is replayed as Chrome sent it.
+// line, head and body are compared. Chrome runs headed from a fresh profile (chrome_launch.mjs).
 //
 //   node testing/wire_h1_process.mjs --chrome <binary> --process <apiclient-net-process>
 //                                    --replay <net_send_replay> --ca-bundle <pem> [--out <capture.json>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
@@ -66,25 +65,12 @@ const seed = `http://127.0.0.1:${port}/`;
 const chrome = [];
 run = chrome;
 {
-  const profile = mkdtempSync(join(tmpdir(), 'wire-h1-process-'));
-  const c = spawn(args.chrome, ['--headless=new', '--no-sandbox', '--no-first-run', `--user-data-dir=${profile}`, seed],
-                  { stdio: 'ignore' });
+  const c = launchChrome(args.chrome, seed, ['--no-proxy-server']);
   const until = Date.now() + 30000;
   while (!chrome.some((r) => r.head.startsWith('GET /end ')) && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 200));
   }
-  c.kill();
-  await new Promise((r) => c.on('close', r));
-  // Chrome's child processes may still be writing the profile as they end.
-  for (let tries = 0; ; tries++) {
-    try {
-      rmSync(profile, { recursive: true, force: true });
-      break;
-    } catch (e) {
-      if (tries === 20) throw e;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-  }
+  await c.stop();
 }
 if (!chrome.some((r) => r.head.startsWith('GET /end '))) {
   console.log('FAIL: Chrome did not reach /end');
