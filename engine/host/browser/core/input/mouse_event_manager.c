@@ -24,6 +24,7 @@
 #include "core/agent_state.h"
 #include "core/idl_slots.h"
 #include "core/dom/document.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/events/mouse_event.h"
@@ -46,7 +47,7 @@
     X(CLICK_MOUSEDOWN,   "Pointer Events handle native mouse down (dispatch mousedown unless PREVENT MOUSE " \
                          "EVENT is set, after HTML §6.4.2's activation notification)") \
     X(CLICK_FOCUS,       "Pointer Events handle native mouse down (run HTML §6.6.4's focusing steps at a click " \
-                         "focusable target)") \
+                         "focusable target, else at its document's viewport)") \
     X(CLICK_POINTERUP,   "Pointer Events handle native mouse up (maybe send pointerup)") \
     X(CLICK_MOUSEUP,     "Pointer Events handle native mouse up (dispatch mouseup unless PREVENT MOUSE EVENT is " \
                          "set)") \
@@ -61,6 +62,7 @@ typedef struct {
     bool        not_canceled;   /* the last dispatch's answer */
     bool        prevent_mouse;  /* Pointer Events' PREVENT MOUSE EVENT flag for the "mouse" pointerType */
     bool        focus;          /* mousedown's result: whether the focusing steps run */
+    bool        viewport;       /* they run for the target's document's viewport, no ancestor being an area */
     bool        started;        /* the state's values are initialized (the block starts zeroed) */
     JSValue     ev;             /* the event of the stage's dispatch (owned), JS_UNDEFINED before it is built */
     EventFireCb cb;             /* the request buffer, wide enough for a fire and for the focusing steps */
@@ -336,23 +338,38 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == CLICK_FOCUS) {
+        JSValue area = JS_UNDEFINED;
+
         if (s->focus && s->fphase == 0) {
             /* HTML §6.6 Focus: "User agents should consider focusable areas with non-null tabindex values to be
-               click focusable"; Chrome 155 focused a button on the measured click, so every focusable area is. */
+               click focusable"; Chrome 155 focused a button on the measured click, so every focusable area is.
+               The area activated is the target's nearest flat-tree inclusive ancestor that is one, as
+               MouseEventManager::HandleMouseFocus walks; with none it is the document's viewport, whose focusing
+               clears the focused element as Chrome 155's did (a click on a plain div blurred a focused input, and
+               one into a cross-origin frame fired its Window's `focus`). */
             LayoutJob *job = layout_job_new();
-            bool focusable;
+            lxb_dom_node_t *n;
 
             layout_job_enter(job);
-            focusable = focus_focusable_area_exists(ctx, target);
+            for (n = node_of(target); n && n->type == LXB_DOM_NODE_TYPE_ELEMENT; n = flat_tree_parent(n)) {
+                area = node_wrap(ctx, n);
+                if (focus_focusable_area_exists(ctx, area)) break;
+                JS_FreeValue(ctx, area);
+                area = JS_UNDEFINED;
+            }
             layout_job_leave(job);
             layout_job_free(job);
-            s->focus = focusable;
+            s->viewport = JS_IsUndefined(area);
         }
         if (s->focus) {
             JSValue v = in;
 
             in = JS_UNDEFINED;
-            r = focus_element_run(ctx, target, &s->fphase, STEP_CB(s->cb), v, out_cb, out_argc);
+            /* The element is read on the first leg only; a resume forwards the parked call's own copy. */
+            r = s->viewport ? focus_viewport_run(ctx, &s->fphase, STEP_CB(s->cb), v, out_cb, out_argc)
+                            : focus_element_run(ctx, JS_IsUndefined(area) ? target : area, &s->fphase,
+                                                STEP_CB(s->cb), v, out_cb, out_argc);
+            JS_FreeValue(ctx, area);
             if (r > 0) return r;
             DCHECK(r == 0, "HTML §6.6.4's focusing steps answered a click with neither a park nor a completion");
         }

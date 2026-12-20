@@ -193,6 +193,82 @@ static JSContext *content_navigable_realm(JSContext *ctx, JSValueConst el)
     return realm;
 }
 
+/* The outermost document of `ctx`'s navigable ancestry this agent holds, as a realm: the top-level traversable's
+   (`*framed` false), or a FRAMED ROOT, whose parent navigable another instance holds (`*framed` true), where
+   §6.6.2's focus chain leaves this agent. */
+static JSContext *agent_root_realm(JSContext *ctx, bool *framed)
+{
+    JSContext *realm = ctx;
+
+    for (;;) {
+        JSValue parent = window_proxy_parent_navigable(realm, document_window_proxy(realm));
+        JSContext *up;
+
+        if (!JS_IsObject(parent)) {
+            JS_FreeValue(realm, parent);
+            *framed = false;
+            return realm;
+        }
+        up = navigable_realm_local(realm, parent);
+        JS_FreeValue(realm, parent);
+        if (!up) {
+            *framed = true;
+            return realm;
+        }
+        realm = up;
+    }
+}
+
+/* Whether the top-level traversable's focus chain enters this agent through the framed root `root`, as the focus
+   update steps last left it: set when a new chain ends at `root`'s Document, cleared when an old one does. Per flow,
+   in the realm's focus record. */
+static bool focus_entered(JSContext *root)
+{
+    JSValue rec = realm_value_get(root, g_focus_slot), v;
+    bool entered;
+
+    DCHECK(JS_IsObject(rec), "a framed root answered whether focus entered it with no focus record");
+    v = JS_GetPropertyStr(root, rec, "entered");
+    DCHECK(JS_IsBool(v), "a focus record's `entered` is not the boolean focus_install_document_members set");
+    entered = JS_ToBool(root, v);
+    JS_FreeValue(root, rec);
+    return entered;
+}
+
+/* The focus update steps passing `doc`'s entry (a Document of a new chain when `entering`, of an old one when not):
+   a framed root's records whether the top's focus chain now enters through it. Any other Document has no such
+   fact. */
+static void focus_entered_note(JSValueConst doc, bool entering)
+{
+    JSContext *realm = document_active_realm_of(node_of(doc)), *root;
+    JSValue rec;
+    bool framed;
+
+    DCHECK(realm != NULL, "§6.6.4's focus update steps passed a Document that is no realm's active document");
+    root = agent_root_realm(realm, &framed);
+    if (root != realm || !framed) return;
+    rec = realm_value_get(root, g_focus_slot);
+    JS_SetPropertyStr(root, rec, "entered", JS_NewBool(root, entering));
+    JS_FreeValue(root, rec);
+}
+
+/* Where §6.6.2's currently focused area of the top-level traversable is walked from in this agent: the top's realm
+   when this agent holds it, else `ctx`'s framed root while the top's focus chain enters through it; NULL when it
+   does not.
+   Named residual. Not covered: the chain's entries other instances hold (the container's designation in its
+   parent's Document, that Window's `blur`, and the blur of the frame the focus left), and an agent holding two
+   framed roots of one page, which answers from `ctx`'s root alone. Next diff builds the zone's transfer of the
+   focused frame to every instance of the page, as Chromium's FrameTree::SetFocusedFrame tells each renderer.
+   Absence shows as: a parent Document's activeElement not becoming the iframe, and hasFocus() staying true in a
+   cross-origin frame after the person clicked outside it. */
+static JSContext *focus_entry_realm(JSContext *ctx)
+{
+    bool framed;
+    JSContext *root = agent_root_realm(ctx, &framed);
+
+    return !framed || focus_entered(root) ? root : NULL;
+}
+
 /* §7.4's CONTAINER of the navigable whose active document `child` is — the `<iframe>` element the child is
    nested through, as a wrapper (OWNED), and JS_UNDEFINED for a top-level navigable.
  *
@@ -212,10 +288,8 @@ static JSValue navigable_container_of(JSContext *child)
     if (!JS_IsObject(proxy_parent)) { JS_FreeValue(child, proxy_parent); return JS_UNDEFINED; }
     parent = navigable_realm_local(child, proxy_parent);
     JS_FreeValue(child, proxy_parent);
-    DCHECK(parent != NULL, "HTML §6.6.2's focus chain climbed out of a document whose PARENT navigable is in "
-                           "another WASM instance — the chain then spans two instances and its blur/focus "
-                           "events fire in both, so the climb is a cross-instance read (SECURITY.md's closed "
-                           "set) that suspends the flow. Build it in core/frame/window_proxy.c");
+    /* A parent another instance holds: the chain leaves this agent at `child`, a framed root (focus_entry_realm
+       says what of the rest is not covered). */
     if (!parent) return JS_UNDEFINED;
     root = document_root_node(parent);
     /* SHADOW-INCLUDING, and that is the difference between finding the container and aborting on a page that
@@ -754,10 +828,9 @@ static void focus_chain_build(JSContext *ctx, JSValueConst chain, uint32_t *pn, 
     JS_FreeValue(ctx, cur);
 }
 
-/* §6.6.2's CURRENTLY FOCUSED AREA OF A TOP-LEVEL TRAVERSABLE. `*pk` is FA_NONE when the traversable does not
-   have system focus, and when another instance holds it: focus enters a document of this instance under a
-   peer's top only through §6.6.4's chain climbing out of it, which navigable_container_of refuses, so no area
-   here is focused. The value is OWNED. */
+/* §6.6.2's currently focused area of a top-level traversable, the part of it this agent holds. `*pk` is FA_NONE
+   when the traversable does not have system focus, and when another instance holds the top and its focus chain
+   does not enter this agent (focus_entry_realm). The value is owned. */
 static void currently_focused_area(JSContext *ctx, int *pk, JSValue *pv)
 {
     JSContext *realm;
@@ -765,7 +838,7 @@ static void currently_focused_area(JSContext *ctx, int *pk, JSValue *pv)
     *pk = FA_NONE;
     *pv = JS_UNDEFINED;
     if (!traversable_has_system_focus(ctx)) return;                                     /* step 1 */
-    realm = top_traversable_realm(ctx);                                                 /* step 2 */
+    realm = focus_entry_realm(ctx);                                                     /* step 2 */
     if (!realm) return;
     for (;;) {                                                                          /* step 3 */
         JSContext *inner;
@@ -879,7 +952,7 @@ static JSValue js_has_focus(JSContext *ctx, JSValueConst this_val, int argc, JSV
        step 1's condition cannot be met: `implementation.createHTMLDocument("").hasFocus()` is false. */
     if (!target) return JS_FALSE;
     if (!traversable_has_system_focus(target)) return JS_FALSE;                         /* step 1 */
-    realm = top_traversable_realm(target);                                              /* step 2 */
+    realm = focus_entry_realm(target);                                                  /* step 2 */
     if (!realm) return JS_FALSE;
     for (;;) {                                                                          /* step 3 */
         JSContext *inner;
@@ -1264,7 +1337,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             /* §6.6.4's UNFOCUSING STEPS, given the element `blur()` was called on. */
             int fk;
             JSValue focused;
-            JSContext *top = top_traversable_realm(ctx);
+            JSContext *top = focus_entry_realm(ctx);
             lxb_dom_node_t *n;
             uint32_t e;
             bool in_chain = false;
@@ -1434,6 +1507,9 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             JSValue entry = chain_value(ctx, s->old_chain, s->i);
             int kind = chain_kind(ctx, s->old_chain, s->i);
 
+            /* Once per entry, before its event, as step 4.1's designation is: the focus leaves a framed root. */
+            if (blur && kind == FA_DOCUMENT && s->fphase == 0 && JS_IsUndefined(s->ev))
+                focus_entered_note(entry, false);
             tgt = chain_event_target(kind, entry);
             if (!JS_IsObject(tgt)) {
                 JS_FreeValue(ctx, entry);
@@ -1505,6 +1581,10 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                     focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry);
                 }
             }
+            /* A new chain's Document entry where the chain left this agent stands for the container's designation
+               in the parent's Document, the step 4.1 of the entries other instances hold. */
+            if (focus && kind == FA_DOCUMENT && s->fphase == 0 && JS_IsUndefined(s->ev))
+                focus_entered_note(entry, true);
             tgt = chain_event_target(kind, entry);
             if (!JS_IsObject(tgt)) {
                 JS_FreeValue(ctx, entry);
@@ -2395,6 +2475,7 @@ void focus_install_document_members(JSContext *ctx, JSValueConst proto)
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "focus: this realm's §6.6.2 focused-area record could not be allocated");
     JS_SetPropertyStr(ctx, rec, "el", JS_NULL);
+    JS_SetPropertyStr(ctx, rec, "entered", JS_FALSE);
     realm_value_set(ctx, g_focus_slot, rec);
 
     idl_install_accessor(ctx, proto, "activeElement", js_active_element, 0, -1);

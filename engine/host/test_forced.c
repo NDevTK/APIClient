@@ -2483,6 +2483,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mruid.h"
 #include "fixture/mrconsole.h"
 #include "fixture/framemargin.h"
+#include "fixture/framefocus.h"
 #include "fixture/idbname.h"
 #include "fixture/lockgrant.h"
 #include "fixture/protoset.h"
@@ -3430,6 +3431,7 @@ TF_DOCS[] = {
     { "mruid", HTML_MRUID },
     { "mrconsole", HTML_MRCONSOLE },
     { "framemargin", HTML_FRAMEMARGIN, .frame = "20,-" },
+    { "framefocus", HTML_FRAMEFOCUS, .frame = "-,-" },
     { "idbname", HTML_IDBNAME },
     { "lockgrant", HTML_LOCKGRANT },
     { "protoset", HTML_PROTOSET },
