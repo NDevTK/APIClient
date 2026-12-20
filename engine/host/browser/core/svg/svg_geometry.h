@@ -33,9 +33,9 @@ double svg_geometry_size(lxb_dom_element_t *el, const char *name, double vw, dou
    error. */
 bool svg_geometry_viewbox(lxb_dom_element_t *el, double vb[4]);
 
-/* Whether `el` is never rendered by itself (SVG 2 §6.8's `display: none` elements, `symbol`, and the animation
-   and descriptive elements), and whether it is one of §9's and §10's shapes. */
-bool svg_geometry_never_rendered(lxb_dom_element_t *el);
+/* Whether SVG element `el` is one of SVG 2 §3.2.1's renderable elements (no other element is rendered), and whether
+   it is one of §9's and §10's shapes. */
+bool svg_geometry_renderable(lxb_dom_element_t *el);
 bool svg_geometry_is_shape(lxb_dom_element_t *el);
 
 /* Shape `el`'s equivalent path into `p`, in its user units against a viewport of `vw` by `vh`. False when the

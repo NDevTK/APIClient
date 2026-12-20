@@ -236,19 +236,22 @@ bool svg_geometry_viewbox(lxb_dom_element_t *el, double vb[4])
     return ok;
 }
 
-/* SVG 2 §6.8 "User agent style sheet"'s never-rendered elements (`display: none !important`), the elements whose
-   rendering is a use element's alone (`symbol`), and the animation and descriptive elements, which render
-   nothing.
-   Named residual: the user agent style sheet's rule is applied here rather than in the cascade's UA origin; the
-   next diff adds SVG 2 §6.8's sheet to that origin; its absence shows as getComputedStyle answering `inline` for
-   the display of a `defs` element. */
-bool svg_geometry_never_rendered(lxb_dom_element_t *el)
+/* SVG 2 §3.2.1 "Definitions"' renderable element: "‘a’, ‘circle’, ‘ellipse’, ‘foreignObject’, ‘g’, ‘image’,
+   ‘line’, ‘path’, ‘polygon’, ‘polyline’, ‘rect’, ‘svg’, ‘switch’, ‘text’, ‘textPath’, ‘tspan’ and ‘use’; it also
+   includes a ‘symbol’ element that is the instance root of a use-element shadow tree", which this engine does not
+   build (svg_paint.c renders a referenced symbol's children). Every other element, a never-rendered one, an
+   animation or filter primitive element, or an unknown one, is not rendered (§3.2.2), nor are its descendants.
+   Named residual: SVG 2 §6.8 "User agent style sheet"'s `display: none` on the never-rendered elements is not in
+   the cascade's UA origin; the next diff adds that sheet; its absence shows as getComputedStyle answering
+   `inline` for the display of a `defs` element. */
+bool svg_geometry_renderable(lxb_dom_element_t *el)
 {
-    static const char *const NAMES[] = { "defs", "clipPath", "mask", "marker", "pattern", "linearGradient",
-                                         "radialGradient", "desc", "title", "metadata", "script", "style",
-                                         "symbol", "animate", "animateMotion", "animateTransform", "set",
-                                         "mpath", "view", "filter", "stop", NULL };
+    static const char *const NAMES[] = { "a", "circle", "ellipse", "foreignObject", "g", "image", "line", "path",
+                                         "polygon", "polyline", "rect", "svg", "switch", "text", "textPath",
+                                         "tspan", "use", NULL };
 
+    DCHECK(lxb_dom_interface_node(el)->ns == LXB_NS_SVG, "SVG 2's renderable element was asked of an element "
+                                                         "outside the SVG namespace");
     for (const char *const *n = NAMES; *n != NULL; n++)
         if (svg_geometry_name_is(el, *n)) return true;
     return false;
@@ -392,7 +395,7 @@ static bool svg_object_bounding_box(lxb_dom_element_t *el, double vw, double vh,
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_SVG) continue;
         c = lxb_dom_interface_element(n);
         d = css_computed_display(c);
-        if (svg_geometry_never_rendered(c) || (d.kind == CSS_DISPLAY_BOX && d.keyword == CSS_KEYWORD_NONE)) continue;
+        if (!svg_geometry_renderable(c) || (d.kind == CSS_DISPLAY_BOX && d.keyword == CSS_KEYWORD_NONE)) continue;
         if (!svg_object_bounding_box(c, vw, vh, b)) continue;
         m = css_transform_matrix_svg_local(c, NULL, vw, vh);
         for (k = 0; k < 4; k++) {

@@ -14,6 +14,7 @@
 #include "core/css/css_transform.h"
 #include "core/layout/containment.h"
 #include "core/layout/replaced_element.h"
+#include "core/svg/svg_geometry.h"
 
 /* §2 Terminology's FIRST category's own exclusions, which are computed `display` values — "table-column boxes,
    and table-column-group boxes". They are css-display §2.4's `<display-internal>` keywords, and they are the
@@ -47,19 +48,13 @@ static bool css_tr_local_name_in(lxb_dom_element_t *el, const char *const *set, 
 
 /* SVG 2 §14.2 "Gradients" and §14.3 "Patterns" list the paint server elements — "paint server elements —
    ‘linearGradient’, ‘radialGradient’, ‘pattern’" in each content model — and css-transforms-1 §2 adds
-   `clipPath`. SVG 2 §3.2.1 "Definitions"' renderable element "includes the following elements: ‘a’, ‘circle’, ‘ellipse’,
-   ‘foreignObject’, ‘g’, ‘image’, ‘line’, ‘path’, ‘polygon’, ‘polyline’, ‘rect’, ‘svg’, ‘switch’, ‘text’,
-   ‘textPath’, ‘tspan’ and ‘use’; it also includes a ‘symbol’ element that is the instance root of a
-   use-element shadow tree" — this engine builds no use-element shadow tree, so no `symbol` is one. */
+   `clipPath`; the rest are SVG 2 §3.2.1's renderable elements, the one predicate the SVG painter enters by
+   (core/svg/svg_geometry.h). */
 static bool css_tr_svg_category_member(lxb_dom_element_t *el)
 {
-    static const char *const MEMBERS[] = {
-        "linearGradient", "radialGradient", "pattern", "clipPath",
-        "a", "circle", "ellipse", "foreignObject", "g", "image", "line", "path", "polygon", "polyline", "rect",
-        "svg", "switch", "text", "textPath", "tspan", "use",
-    };
+    static const char *const MEMBERS[] = { "linearGradient", "radialGradient", "pattern", "clipPath" };
 
-    return css_tr_local_name_in(el, MEMBERS, COUNTOF(MEMBERS));
+    return css_tr_local_name_in(el, MEMBERS, COUNTOF(MEMBERS)) || svg_geometry_renderable(el);
 }
 
 /* "with the exception of any descendant element of text content elements": SVG 2 §11.1.1 "Definitions"' "The

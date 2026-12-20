@@ -57,7 +57,6 @@ typedef struct {
     double vw, vh;
     double clip[4];          /* x0, y0, x1, y1 */
     bool exit;               /* the frame closes `el`'s opacity group */
-    bool via_use;            /* `el` is a use element's referenced element, rendered through it */
     size_t chain;            /* the innermost use reference `el` is rendered under, or SVG_NO_CHAIN */
 } SvgFrame;
 
@@ -445,7 +444,6 @@ static void svg_push_children(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame 
         if (!svg_is_svg_element(n)) continue;
         c.el = lxb_dom_interface_element(n);
         c.exit = false;
-        c.via_use = false;
         sw_push(w, &c);
     }
 }
@@ -459,7 +457,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     CssTransformMatrix t;
     double opacity;
 
-    if (svg_geometry_never_rendered(el) && !(f.via_use && svg_geometry_name_is(el, "symbol"))) return;
+    if (!svg_geometry_renderable(el)) return;
     display = css_computed_display(el);
     if (display.kind == CSS_DISPLAY_BOX && display.keyword == CSS_KEYWORD_NONE) return;
     if (svg_geometry_name_is(el, "text") || svg_geometry_name_is(el, "image") ||
@@ -510,10 +508,13 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         double x = svg_geometry_length(el, "x", SVG_AXIS_X, f.vw, f.vh, 0);
         double y = svg_geometry_length(el, "y", SVG_AXIS_Y, f.vw, f.vh, 0);
 
-        if (target == NULL || svg_contains(target, el) || svg_chain_has(w, f.chain, target)) return;
+        /* SVG 2 §5.5 "The ‘use’ element": "If the referenced element that results from resolving the URL is not an
+           SVG element, then the reference is invalid and the ‘use’ element is in error", as it is for an ancestor. */
+        if (target == NULL || !svg_is_svg_element(lxb_dom_interface_node(target)) || svg_contains(target, el) ||
+            svg_chain_has(w, f.chain, target))
+            return;
         f.m = sm_mul(f.m, sm_translate_scale(x, y, 1, 1));
         f.el = target;
-        f.via_use = true;
         f.chain = svg_chain_push(w, f.chain, target);
         /* Named residual: the referenced element is rendered with its own computed style, where SVG 2 §5.5.1
            "The use-element shadow tree" clones it into a shadow tree that inherits from the use element. The next
