@@ -14,7 +14,7 @@ static int js_symbol_ctor_precheck(JSContext *ctx, const JSStepHdr *h)
 static JSValue js_symbol_constructor(JSContext *ctx, JSValueConst new_target,
                                      int argc, JSValueConst *argv)
 {
-    JSValue str;
+    JSValue str, sym;
     JSString *p;
 
     /* the NewTarget test is the declaration's precheck and the ToString its coercion, so `argv[0]` is already a
@@ -38,7 +38,10 @@ static JSValue js_symbol_constructor(JSContext *ctx, JSValueConst new_target,
             return JS_EXCEPTION;
         p = JS_VALUE_GET_STRING(str);
     }
-    return JS_NewSymbolInternal(ctx, p, JS_ATOM_TYPE_SYMBOL);
+    sym = JS_NewSymbolInternal(ctx, p, JS_ATOM_TYPE_SYMBOL);
+    if (!JS_IsException(sym))
+        js_symbol_name_creation(ctx, sym);
+    return sym;
 }
 
 /* §20.4.3.4.1 ThisSymbolValue ( arg ). Over an unknown carrier the Symbol is unknown too. */

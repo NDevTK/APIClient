@@ -586,6 +586,10 @@ struct JSRuntime {
     uint32_t *atom_hash;
     JSAtomStruct **atom_array;
     int atom_free_index; /* 0 = none */
+    /* The creation names of the page's Symbols (JSSymbolCreation), `sym_creation_cap` slots (0 or a power of two),
+       `sym_creation_n` used. */
+    struct JSSymbolCreation *sym_creation;
+    uint32_t sym_creation_cap, sym_creation_n;
 
     JSClassID js_class_id_alloc; /* counter for user defined classes */
     int class_count;    /* size of class_array */
@@ -3315,6 +3319,8 @@ static void flow_marks_free_check(JSRuntime *rt, const JSGCObjectHeader *gp, con
 #endif
 static void js_baseline_forget(JSRuntime *rt, JSGCObjectHeader *h);
 static void js_baseline_forget_symbol(JSRuntime *rt, const JSAtomStruct *p);
+static void js_sym_creation_drop(JSRuntime *rt, const JSAtomStruct *p);
+static void js_symbol_name_creation(JSContext *ctx, JSValueConst sym);
 static void js_baseline_free(JSRuntime *rt);
 static void js_compiled_free(JSRuntime *rt);
 static void js_compiled_note(JSContext *ctx, const char *src, size_t len, const char *name, int flags,
@@ -5564,6 +5570,7 @@ void JS_FreeRuntime(JSRuntime *rt)
     }
     js_free_rt(rt, rt->atom_array);
     js_free_rt(rt, rt->atom_hash);
+    js_free_rt(rt, rt->sym_creation);
     DCHECK(rt->weak_reset_n == 0,
            "the runtime is freed with symbols still queued for their weak references' reset");
     js_free_rt(rt, rt->weak_reset_q);
@@ -94183,7 +94190,7 @@ static uint64_t regexp_site_hash(JSRegExp *re)
  * a file that cannot tell a bound function from a Proxy — the exact reason this function exists rather than
  * JS_OrphanHash. So there is ONE entry, it answers -1 for everything it has no site composer for, and the
  * CLASS NAMESPACE RIDES THE NAME: `fn@` for a closure, `re@` for a RegExp, `ob@` for a plain object, `ar@` for an
- * Array. Two names can never collide across classes, which is what lets the solver spend this answer under one
+ * Array, `sy@` for a Symbol (JSSymbolCreation). Two names can never collide across classes, which is what lets the solver spend this answer under one
  * tag. The list is what a reader greps to find which classes are named, so it is kept current.
  *
  * WHY -1 IS AN ANSWER AND NOT A FAILURE, AND WHY THIS FUNCTION EXISTS AT ALL BESIDE JS_OrphanHash. That
@@ -94213,6 +94220,91 @@ static uint64_t regexp_site_hash(JSRegExp *re)
  *
  * ALLOCATION-FREE and side-effect-free, like the three above: no property is read, so no accessor and no Proxy
  * trap runs, which is what lets a caller with no flow base under it ask the question at all. */
+/* A Symbol the page made with §20.4.1.1 Symbol ( [ description ] ) is named by its creation like a page-created
+   object, `sy@<site>#<ordinal>`. A symbol is an atom, which has no member to hold a name, so the runtime keeps the
+   name by the atom's address from the call that made it until JS_FreeAtomStruct frees it: open addressing,
+   deletion by backward shift, so a freed atom's address taken by a new one finds no stale entry. */
+typedef struct JSSymbolCreation {
+    const JSAtomStruct *sym;   /* NULL marks a free slot */
+    uint64_t site;
+    uint32_t ord;
+} JSSymbolCreation;
+
+static uint32_t js_sym_creation_home(const JSAtomStruct *p, uint32_t cap)
+{
+    uint64_t h = (uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ULL;
+    return (uint32_t)(h >> 32) & (cap - 1);
+}
+
+static JSSymbolCreation *js_sym_creation_find(JSRuntime *rt, const JSAtomStruct *p)
+{
+    uint32_t i;
+
+    if (rt->sym_creation_n == 0) return NULL;
+    for (i = js_sym_creation_home(p, rt->sym_creation_cap); rt->sym_creation[i].sym;
+         i = (i + 1) & (rt->sym_creation_cap - 1))
+        if (rt->sym_creation[i].sym == p) return &rt->sym_creation[i];
+    return NULL;
+}
+
+static void js_sym_creation_put(JSRuntime *rt, const JSAtomStruct *p, uint64_t site, uint32_t ord)
+{
+    uint32_t i;
+
+    DCHECK(p->atom_type == JS_ATOM_TYPE_SYMBOL && ord != 0 && !js_sym_creation_find(rt, p),
+           "a symbol creation name was entered for no page Symbol, with no ordinal, or a second time");
+    if ((rt->sym_creation_n + 1) * 2 > rt->sym_creation_cap) {
+        uint32_t cap = rt->sym_creation_cap ? rt->sym_creation_cap * 2 : 64, j;
+        JSSymbolCreation *old = rt->sym_creation, *t = js_mallocz_rt(rt, sizeof *t * cap);
+
+        CHECK(t != NULL, "OOM growing the symbol creation-name table");
+        for (j = 0; j < rt->sym_creation_cap; j++) {
+            if (!old[j].sym) continue;
+            for (i = js_sym_creation_home(old[j].sym, cap); t[i].sym; i = (i + 1) & (cap - 1)) { }
+            t[i] = old[j];
+        }
+        js_free_rt(rt, old);
+        rt->sym_creation = t;
+        rt->sym_creation_cap = cap;
+    }
+    for (i = js_sym_creation_home(p, rt->sym_creation_cap); rt->sym_creation[i].sym;
+         i = (i + 1) & (rt->sym_creation_cap - 1)) { }
+    rt->sym_creation[i] = (JSSymbolCreation){ p, site, ord };
+    rt->sym_creation_n++;
+}
+
+static void js_sym_creation_drop(JSRuntime *rt, const JSAtomStruct *p)
+{
+    JSSymbolCreation *e = js_sym_creation_find(rt, p);
+    uint32_t i, j, h, m = rt->sym_creation_cap - 1;
+
+    if (!e) return;
+    i = (uint32_t)(e - rt->sym_creation);
+    rt->sym_creation[i].sym = NULL;
+    rt->sym_creation_n--;
+    /* Backward shift: an entry after the hole whose home is not cyclically in (i, j] moves into the hole. */
+    for (j = (i + 1) & m; rt->sym_creation[j].sym; j = (j + 1) & m) {
+        h = js_sym_creation_home(rt->sym_creation[j].sym, rt->sym_creation_cap);
+        if (((j - h) & m) >= ((j - i) & m)) {
+            rt->sym_creation[i] = rt->sym_creation[j];
+            rt->sym_creation[j].sym = NULL;
+            i = j;
+        }
+    }
+}
+
+/* Name the Symbol `sym` the page's code just made, where it stands (JS_MintCreation); one made with no page frame
+   or where no ordinal is minted keeps none. */
+static void js_symbol_name_creation(JSContext *ctx, JSValueConst sym)
+{
+    uint64_t site;
+    uint32_t ord;
+
+    DCHECK(JS_VALUE_GET_TAG(sym) == JS_TAG_SYMBOL, "a creation name was minted for a Symbol that is not one");
+    if (JS_MintCreation(ctx, &site, &ord))
+        js_sym_creation_put(ctx->rt, JS_VALUE_GET_PTR(sym), site, ord);
+}
+
 /* The creation name's parts for the class of `p`: its tag, its site and its ordinal (0 for none), answering 1;
    0 where the class has no site composer, and -1 for a RegExp whose pattern and bytecode are not attached yet.
    The one class question, asked by JS_CreationName and JS_CreationNameAbsence alike, so the two cannot list the
@@ -94276,8 +94368,15 @@ int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
     DCHECK(buf != NULL && buf_size > 0,
            "a creation name was asked for with nowhere to write it — the answer is the NAME and not a "
            "boolean, so a caller with no buffer is asking a question it cannot receive the answer to");
-    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return -1;
-    if (js_creation_parts(ctx->rt, JS_VALUE_GET_OBJ(v), &tag, &site, &ord) <= 0 || ord == 0) return -1;
+    if (JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL) {
+        const JSSymbolCreation *e = js_sym_creation_find(ctx->rt, JS_VALUE_GET_PTR(v));
+
+        if (!e) return -1;
+        tag = "sy"; site = e->site; ord = e->ord;
+    } else if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) ||
+               js_creation_parts(ctx->rt, JS_VALUE_GET_OBJ(v), &tag, &site, &ord) <= 0 || ord == 0) {
+        return -1;
+    }
     /* A C function's site is 32 bits wide (u.cfunc), every other class's 64. */
     n = !strcmp(tag, "cf") ? snprintf(buf, buf_size, "cf@%08x#%u", (unsigned)site, (unsigned)ord)
                            : snprintf(buf, buf_size, "%s@%016llx#%u", tag, (unsigned long long)site, (unsigned)ord);
@@ -94334,7 +94433,7 @@ JSCreationAbsence JS_CreationNameAbsence(JSContext *ctx, JSValueConst v, const c
  *
  * WHAT IT REFUSES, AND WHY NO VALUE CAN BE NAMED TWICE. A well-known symbol is JS_ATOM_TYPE_SYMBOL below
  * JS_ATOM_END and belongs to JS_IntrinsicName; a `Symbol("x")` the page minted is JS_ATOM_TYPE_SYMBOL above
- * it and is named by its creation like any other page-created value, which is NOT built; a private brand is
+ * it and is named by its creation like any other page-created value (JSSymbolCreation); a private brand is
  * TYPE_SYMBOL carrying hash 1. All three are disjoint from this one BY atom_type rather than by an ordering
  * its callers have to remember.
  *

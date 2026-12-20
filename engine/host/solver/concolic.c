@@ -789,7 +789,7 @@ static char *intrinsic_name(JSContext *ctx, JSValueConst v)
    truncate, putting two symbols under one name. Refusing answers absent, so both arms of every branch over
    that symbol stay. The length JS_ToCStringLen returns is what detects it.
    NULL where the value is not a registered symbol: a well-known symbol is intrinsic_name's, and a page's
-   `Symbol("x")` is literal_ident's named residual. */
+   `Symbol("x")` is named by its creation (creation_name). */
 static char *registry_key(JSContext *ctx, JSValueConst v)
 {
     JSValue k = JS_SymbolRegistryKey(ctx, v);
@@ -822,8 +822,8 @@ static char *registry_key(JSContext *ctx, JSValueConst v)
    creation (JSConcolicHooks.mint_ordinal, installed below) and carried by the object.
    One question over several classes, asked once: the per-class site composer lives in the engine (a closure's
    body locator, a RegExp's source and flags, an object's creating code position) and the class namespace rides
-   the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`, `xo@`, `pl@`), so this file keeps no list of
-   classes. NULL where the engine has no creation name: a class with no site composer, a session that mints no
+   the returned name (`fn@`, `re@`, `ob@`, `ar@`, `ta@`, `cf@`, `xo@`, `pl@`, `sy@`), so this file keeps no
+   list of classes. NULL where the engine has no creation name: a class with no site composer, a session that mints no
    ordinals, and a value made at host time. */
 /* Whether `s` spells a creation name: one or more printable ASCII bytes other than space, which every spelling
    above is (a class tag, hex, `#`, decimal, `@`, `%`). An identity's fields are length-prefixed bytes the
@@ -965,12 +965,13 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
            answers NULL, and §7.2.14 IsStrictlyEqual ( x, y ) step 1 is false for every string the solver could
            substitute. A name lets concolic_branch_decided collapse a repeated question; N distinct named
            operands still owe N questions. */
-        /* Named residual. Not covered: a page-minted `Symbol("x")`, which has no site composer, and an object
-           made at host time; a branch over one has no key, which decide_arm refuses. Next diff: a site composer
-           for `Symbol("x")`, an atom above JS_ATOM_END that costs no object a byte. How its absence shows: a
-           rendered shape with `?` at an operand position and decide_arm's keyless DFAIL; at the sharpest,
-           concolic_exotic_own_names' `!c->ident` arm aborting on a record whose shape is spelled except for one
-           `?` argument, since an absent argument makes the whole call identity absent.
+        /* Named residual. Not covered: an object or a Symbol made where no creation ordinal is minted (host
+           time, a compile stint, a fork's assembly, a realization no definition names); a branch over one has no
+           key, which decide_arm refuses. Next diff: a name for each such creation the census reaches. How its
+           absence shows: a rendered shape with `?` at an operand position and decide_arm's keyless DFAIL for
+           that reason; at the sharpest, concolic_exotic_own_names' `!c->ident` arm aborting on a record whose
+           shape is spelled except for one `?` argument, since an absent argument makes the whole call identity
+           absent.
            An object built inside a C builtin (every record `JSON.parse` returns) shares the site of the call,
            so its ordinal does all the naming: locality is lost there, no arm is. */
         char *nm = intrinsic_name(ctx, v);
