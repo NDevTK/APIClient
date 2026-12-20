@@ -24,6 +24,7 @@ struct AdvanceState {
     quote_char: u8,
 }
 
+#[derive(Clone)]
 pub struct StringTokenizer<'a> {
     string: &'a [u8],
     token_begin: usize,

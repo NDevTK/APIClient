@@ -1,10 +1,10 @@
 //! Chromium net/http/http_util.cc at 155.0.8059.84, the part HTTP/1.1 response parsing and request headers use:
-//! LWS and token classes, the header-block locators, AssembleRawHeaders, the header and value iterators, and the
-//! request line.
+//! LWS and token classes, the header-block locators, AssembleRawHeaders, the header, value and name-value pair
+//! iterators with Unquote, and the request line.
 //! Header bytes are bytes, not text: a server may send any octet but CR, LF and NUL in a value.
 //!
-//! Named residual. Not covered: HttpUtil's other parsers (content type, ranges, Retry-After, name-value pairs,
-//! Accept-Encoding, validators) and the request-side helpers (IsSafeHeader, the forbidden header lists,
+//! Named residual. Not covered: HttpUtil's other parsers (content type, ranges, Retry-After, Accept-Encoding,
+//! validators) and the request-side helpers (IsSafeHeader, the forbidden header lists,
 //! Accept-Language). Next diff: each with the consumer that calls it, beginning with the response headers'
 //! content type for the network process's replies. Absence shows as a reply field the zone has to parse itself.
 
@@ -304,6 +304,7 @@ impl<'a> HeadersIterator<'a> {
 
 /// ValuesIterator: the values of a header split at `delimiter` outside double quotes, each LWS-trimmed; empty
 /// values are skipped when `ignore_empty_values`. Offsets are into `values`.
+#[derive(Clone)]
 pub struct ValuesIterator<'a> {
     values: &'a [u8],
     ignore_empty_values: bool,
@@ -350,6 +351,191 @@ impl<'a> ValuesIterator<'a> {
 
     pub fn value(&self) -> &'a [u8] {
         &self.values[self.value_begin..self.value_end]
+    }
+}
+
+/// IsQuote: only the double quote quotes; a single quote is an ordinary character.
+fn is_quote(c: u8) -> bool {
+    c == b'"'
+}
+
+/// UnquoteImpl: `s` without its surrounding double quotes and with each quoted-pair (RFC 9110 §5.6.4) unescaped.
+/// None when `s` is not a quoted string; under `strict_quotes`, also when an unescaped quote or an escaped
+/// terminal quote is inside.
+fn unquote_impl(s: &[u8], strict_quotes: bool) -> Option<Vec<u8>> {
+    let (&first, _) = s.split_first()?;
+    if !is_quote(first) || s.len() < 2 || s[0] != s[s.len() - 1] {
+        return None;
+    }
+    let mut prev_escape = false;
+    let mut unescaped = Vec::with_capacity(s.len() - 2);
+    for &c in &s[1..s.len() - 1] {
+        if c == b'\\' && !prev_escape {
+            prev_escape = true;
+            continue;
+        }
+        if strict_quotes && !prev_escape && is_quote(c) {
+            return None;
+        }
+        prev_escape = false;
+        unescaped.push(c);
+    }
+    if strict_quotes && prev_escape {
+        return None;
+    }
+    Some(unescaped)
+}
+
+/// Unquote: `s` unquoted, or `s` itself when it is not a quoted string.
+pub fn unquote(s: &[u8]) -> Vec<u8> {
+    unquote_impl(s, false).unwrap_or_else(|| s.to_vec())
+}
+
+/// StrictUnquote: `s` unquoted; None when it is not a well-formed quoted string.
+pub fn strict_unquote(s: &[u8]) -> Option<Vec<u8>> {
+    unquote_impl(s, true)
+}
+
+/// NameValuePairsIterator::Values: whether a name may stand without `=` and a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Values {
+    NotRequired,
+    Required,
+}
+
+/// NameValuePairsIterator::Quotes: whether a value with mismatched or misused quotes is a parse error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quotes {
+    StrictQuotes,
+    NotStrict,
+}
+
+/// NameValuePairsIterator: the `name=value` pairs of a header value split at `delimiter` outside double
+/// quotes. A value is a token or a quoted string, which `value` returns unquoted. A missing closing quote is
+/// forgiven unless quotes are strict: the value is then everything after the opening quote.
+#[derive(Clone)]
+pub struct NameValuePairsIterator<'a> {
+    props: ValuesIterator<'a>,
+    valid: bool,
+    name: &'a [u8],
+    value: &'a [u8],
+    unquoted_value: Vec<u8>,
+    value_is_quoted: bool,
+    values_optional: bool,
+    strict_quotes: bool,
+}
+
+impl<'a> NameValuePairsIterator<'a> {
+    /// The iterator Chrome's two-argument constructor makes: values required, quotes not strict.
+    pub fn new(value: &'a [u8], delimiter: u8) -> Self {
+        Self::with_options(value, delimiter, Values::Required, Quotes::NotStrict)
+    }
+
+    pub fn with_options(
+        value: &'a [u8],
+        delimiter: u8,
+        optional_values: Values,
+        strict_quotes: Quotes,
+    ) -> Self {
+        Self {
+            props: ValuesIterator::new(value, delimiter, true),
+            valid: true,
+            name: &[],
+            value: &[],
+            unquoted_value: Vec::new(),
+            value_is_quoted: false,
+            values_optional: optional_values == Values::NotRequired,
+            strict_quotes: strict_quotes == Quotes::StrictQuotes,
+        }
+    }
+
+    /// GetNext: advances to the next pair. False at the end, or on a pair that does not parse, after which
+    /// `valid` is false. Either way every field is cleared, and GetNext is not called again.
+    pub fn get_next(&mut self) -> bool {
+        assert!(self.valid, "GetNext is not called after a parse error");
+        if self.props.get_next() {
+            self.valid = self.parse_name_value_pair(self.props.value());
+            if self.valid {
+                return true;
+            }
+        }
+        self.name = &[];
+        self.value = &[];
+        self.unquoted_value.clear();
+        self.value_is_quoted = false;
+        false
+    }
+
+    pub fn valid(&self) -> bool {
+        self.valid
+    }
+
+    pub fn name(&self) -> &'a [u8] {
+        self.name
+    }
+
+    /// The value, unquoted when it was quoted.
+    pub fn value(&self) -> &[u8] {
+        if self.value_is_quoted {
+            &self.unquoted_value
+        } else {
+            self.value
+        }
+    }
+
+    pub fn value_is_quoted(&self) -> bool {
+        self.value_is_quoted
+    }
+
+    /// The value before unquoting.
+    pub fn raw_value(&self) -> &'a [u8] {
+        self.value
+    }
+
+    /// ParseNameValuePair: `name=value`, `name = value`, `name="value"`, or `name` alone when values are optional.
+    fn parse_name_value_pair(&mut self, name_value_pair: &'a [u8]) -> bool {
+        let equals = name_value_pair.iter().position(|&c| c == b'=');
+        if equals == Some(0) {
+            return false;
+        }
+        if equals.is_none() && !self.values_optional {
+            return false;
+        }
+        self.name = trim_lws(&name_value_pair[..equals.unwrap_or(name_value_pair.len())]);
+        self.value = &[];
+        self.value_is_quoted = false;
+        self.unquoted_value.clear();
+
+        let Some(equals) = equals else {
+            return true;
+        };
+        if self.name.iter().any(|&c| is_quote(c)) {
+            return false;
+        }
+        self.value = trim_lws(&name_value_pair[equals + 1..]);
+        let Some((&first, _)) = self.value.split_first() else {
+            return false;
+        };
+        if is_quote(first) {
+            self.value_is_quoted = true;
+            if self.strict_quotes {
+                return match strict_unquote(self.value) {
+                    Some(unquoted) => {
+                        self.unquoted_value = unquoted;
+                        true
+                    }
+                    None => false,
+                };
+            }
+            if self.value[0] != self.value[self.value.len() - 1] || self.value.len() == 1 {
+                // A missing closing quote: the value is what follows the opening one, and quoted-pairs stay.
+                self.value_is_quoted = false;
+                self.value = &self.value[1..];
+            } else {
+                self.unquoted_value = unquote(self.value);
+            }
+        }
+        true
     }
 }
 
@@ -807,5 +993,244 @@ mod tests {
             generate_request_line(b"POST", &url, false),
             b"POST /? HTTP/1.1\r\n"
         );
+    }
+
+    #[test]
+    fn unquote_cases() {
+        assert_eq!(unquote(b"\"xyz\\\"abc\""), b"xyz\"abc");
+        assert_eq!(unquote(b"\"xyz\\\\abc\""), b"xyz\\abc");
+        assert_eq!(unquote(b"\"xyz\\\\\\\\\\\\abc\""), b"xyz\\\\\\abc");
+        assert_eq!(unquote(b"\"xyz\\Xabc\""), b"xyzXabc");
+        assert_eq!(unquote(b"X"), b"X");
+        assert_eq!(unquote(b"\""), b"\"");
+        assert_eq!(unquote(b"\"foo\"bar\""), b"foo\"bar");
+        assert_eq!(unquote(b"\"foo\\\""), b"foo");
+    }
+
+    #[test]
+    fn strict_unquote_cases() {
+        assert_eq!(strict_unquote(b"\"xyz\\\"abc\"").unwrap(), b"xyz\"abc");
+        assert_eq!(strict_unquote(b"\"xyz\\\\abc\"").unwrap(), b"xyz\\abc");
+        assert_eq!(
+            strict_unquote(b"\"xyz\\\\\\\\\\\\abc\"").unwrap(),
+            b"xyz\\\\\\abc"
+        );
+        assert_eq!(strict_unquote(b"\"xyz\\Xabc\"").unwrap(), b"xyzXabc");
+        assert_eq!(strict_unquote(b"\"\"").unwrap(), b"");
+        assert_eq!(strict_unquote(b"X"), None);
+        assert_eq!(strict_unquote(b""), None);
+        assert_eq!(strict_unquote(b"\""), None);
+        assert_eq!(strict_unquote(b"\"xyz"), None);
+        assert_eq!(strict_unquote(b"\"abc'"), None);
+        assert_eq!(strict_unquote(b"\"abc\\\""), None);
+        assert_eq!(strict_unquote(b"\"\\\""), None);
+        assert_eq!(strict_unquote(b"\"\\\\\"").unwrap(), b"\\");
+        assert_eq!(strict_unquote(b"'x\"'"), None);
+        assert_eq!(strict_unquote(b"\"x'\"").unwrap(), b"x'");
+        assert_eq!(strict_unquote(b"''"), None);
+    }
+
+    /// CheckCurrentNameValuePair: the unquoted value is computed once and stays put.
+    fn check_current(
+        parser: &NameValuePairsIterator<'_>,
+        expect_valid: bool,
+        name: &str,
+        value: &str,
+    ) {
+        assert_eq!(parser.valid(), expect_valid);
+        if !expect_valid {
+            return;
+        }
+        let first_value = parser.value().as_ptr();
+        assert_eq!(parser.name(), name.as_bytes());
+        assert_eq!(parser.value(), value.as_bytes());
+        assert_eq!(parser.value().as_ptr(), first_value);
+    }
+
+    fn check_next(
+        parser: &mut NameValuePairsIterator<'_>,
+        expect_next: bool,
+        expect_valid: bool,
+        name: &str,
+        value: &str,
+    ) {
+        assert_eq!(parser.get_next(), expect_next);
+        assert_eq!(parser.valid(), expect_valid);
+        if !expect_next || !expect_valid {
+            return;
+        }
+        check_current(parser, expect_valid, name, value);
+    }
+
+    /// CheckInvalidNameValuePair: both parsers agree until the valid part ends, where the longer one fails and
+    /// both are cleared.
+    fn check_invalid(valid_part: &str, invalid_part: &str) {
+        let whole = format!("{valid_part}{invalid_part}");
+        let mut valid_parser = NameValuePairsIterator::new(valid_part.as_bytes(), b';');
+        let mut invalid_parser = NameValuePairsIterator::new(whole.as_bytes(), b';');
+        assert!(valid_parser.valid() && invalid_parser.valid());
+        while valid_parser.get_next() {
+            assert!(invalid_parser.get_next());
+            assert!(valid_parser.valid() && invalid_parser.valid());
+            assert_eq!(valid_parser.name(), invalid_parser.name());
+            assert_eq!(valid_parser.value(), invalid_parser.value());
+        }
+        assert!(valid_parser.valid());
+        assert!(valid_parser.name().is_empty() && valid_parser.value().is_empty());
+        assert!(valid_parser.raw_value().is_empty() && !valid_parser.value_is_quoted());
+        assert!(!invalid_parser.get_next());
+        assert!(!invalid_parser.valid());
+        assert!(invalid_parser.name().is_empty() && invalid_parser.value().is_empty());
+        assert!(invalid_parser.raw_value().is_empty() && !invalid_parser.value_is_quoted());
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_copy_and_assign() {
+        let data = b"alpha=\"\\\"a\\\"\"; beta=\" b \"; cappa=\"c;\"; delta=\"d\"";
+        let mut parser_a = NameValuePairsIterator::new(data, b';');
+        assert!(parser_a.valid());
+        check_next(&mut parser_a, true, true, "alpha", "\"a\"");
+        let mut parser_b = parser_a.clone();
+        check_current(&parser_b, true, "alpha", "\"a\"");
+        check_current(&parser_a, true, "alpha", "\"a\"");
+        check_next(&mut parser_a, true, true, "beta", " b ");
+        check_current(&parser_b, true, "alpha", "\"a\"");
+        parser_b = parser_a.clone();
+        check_current(&parser_b, true, "beta", " b ");
+        check_current(&parser_a, true, "beta", " b ");
+        check_next(&mut parser_b, true, true, "cappa", "c;");
+        check_current(&parser_a, true, "beta", " b ");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_empty_input() {
+        let mut parser = NameValuePairsIterator::new(b"", b';');
+        assert!(parser.valid());
+        check_next(&mut parser, false, true, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator() {
+        let data = concat!(
+            "alpha=1; beta= 2 ;",
+            "cappa =' 3; foo=';",
+            "cappa =\" 3; foo=\";",
+            "delta= \" \\\"4\\\" \"; e= \" '5'\"; e=6;",
+            "f=\"\\\"\\h\\e\\l\\l\\o\\ \\w\\o\\r\\l\\d\\\"\";",
+            "g=\"\"; h=\"hello\""
+        );
+        let mut parser = NameValuePairsIterator::new(data.as_bytes(), b';');
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "alpha", "1");
+        check_next(&mut parser, true, true, "beta", "2");
+        // Single quotes do not quote.
+        check_next(&mut parser, true, true, "cappa", "' 3");
+        check_next(&mut parser, true, true, "foo", "'");
+        // Double quotes do, and may hold the delimiter and `=`.
+        check_next(&mut parser, true, true, "cappa", " 3; foo=");
+        check_next(&mut parser, true, true, "delta", " \"4\" ");
+        check_next(&mut parser, true, true, "e", " '5'");
+        check_next(&mut parser, true, true, "e", "6");
+        check_next(&mut parser, true, true, "f", "\"hello world\"");
+        check_next(&mut parser, true, true, "g", "");
+        check_next(&mut parser, true, true, "h", "hello");
+        check_next(&mut parser, false, true, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_optional_values() {
+        let data = b"alpha=1; beta;cappa ;  delta; e    ; f=1";
+        let mut default_parser = NameValuePairsIterator::new(data, b';');
+        assert!(default_parser.valid());
+        check_next(&mut default_parser, true, true, "alpha", "1");
+        check_next(&mut default_parser, false, false, "", "");
+
+        let mut values_required_parser =
+            NameValuePairsIterator::with_options(data, b';', Values::Required, Quotes::NotStrict);
+        assert!(values_required_parser.valid());
+        check_next(&mut values_required_parser, true, true, "alpha", "1");
+        check_next(&mut values_required_parser, false, false, "", "");
+
+        let mut parser = NameValuePairsIterator::with_options(
+            data,
+            b';',
+            Values::NotRequired,
+            Quotes::NotStrict,
+        );
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "alpha", "1");
+        check_next(&mut parser, true, true, "beta", "");
+        check_next(&mut parser, true, true, "cappa", "");
+        check_next(&mut parser, true, true, "delta", "");
+        check_next(&mut parser, true, true, "e", "");
+        check_next(&mut parser, true, true, "f", "1");
+        check_next(&mut parser, false, true, "", "");
+        assert!(parser.valid());
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_illegal_inputs() {
+        check_invalid("alpha=1", "; beta");
+        check_invalid("", "beta");
+        check_invalid("alpha=1", "; \"beta\"=2");
+        check_invalid("", "\"beta\"=2");
+        check_invalid("alpha=1", ";beta=");
+        check_invalid("alpha=1", ";beta=;cappa=2");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_extra_separators() {
+        let data = b" ; ;;alpha=1; ;; ; beta= 2;cappa=3;;; ; ";
+        let mut parser = NameValuePairsIterator::new(data, b';');
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "alpha", "1");
+        check_next(&mut parser, true, true, "beta", "2");
+        check_next(&mut parser, true, true, "cappa", "3");
+        check_next(&mut parser, false, true, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_missing_end_quote() {
+        let mut parser = NameValuePairsIterator::new(b"name=\"value", b';');
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "name", "value");
+        check_next(&mut parser, false, true, "", "");
+    }
+
+    fn strict(data: &[u8]) -> NameValuePairsIterator<'_> {
+        NameValuePairsIterator::with_options(data, b';', Values::Required, Quotes::StrictQuotes)
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_strict_quotes_escaped_end_quote() {
+        let mut parser = strict(b"foo=bar; name=\"value\\\"");
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "foo", "bar");
+        check_next(&mut parser, false, false, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_strict_quotes_quote_in_value() {
+        let mut parser = strict(b"foo=\"bar\"; name=\"va\"lue\"");
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "foo", "bar");
+        check_next(&mut parser, false, false, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_strict_quotes_missing_end_quote() {
+        let mut parser = strict(b"foo=\"bar\"; name=\"value");
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "foo", "bar");
+        check_next(&mut parser, false, false, "", "");
+    }
+
+    #[test]
+    fn name_value_pairs_iterator_strict_quotes_single_quotes() {
+        let mut parser = strict(b"foo=\"bar\"; name='value; ok=it'");
+        assert!(parser.valid());
+        check_next(&mut parser, true, true, "foo", "bar");
+        check_next(&mut parser, true, true, "name", "'value");
+        check_next(&mut parser, true, true, "ok", "it'");
     }
 }

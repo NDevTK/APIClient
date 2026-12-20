@@ -1,11 +1,13 @@
 //! Chromium net/base/url_util.cc at 155.0.8059.84: canonicalizing a bare host, the DNS compliance check over a
-//! canonical one, the URL a request names, and a URL's host and port as a request's authority states them.
+//! canonical one, the URL a request names, a URL's host and port as a request's authority states them, and the
+//! identity a URL carries.
 
 use crate::url::url_canon_host::{
     canonicalize_file_host_verbose, canonicalize_special_host_verbose,
 };
 use public_suffix::{PrivateRegistryFilter, UnknownRegistryFilter, host_is_registry_identifier};
 
+use super::escape::unescape_binary_url_component_safe;
 use super::ip_address::IpAddress;
 use super::registry_controlled_domains::host_has_registry_controlled_domain;
 use crate::url::gurl::Gurl;
@@ -186,4 +188,20 @@ pub fn get_host_and_optional_port_for_scheme_host_port(
     } else {
         scheme_host_port.host().to_owned()
     }
+}
+
+/// UnescapeIdentityString: the text unescaped where that is safe (no escaped control byte) and makes UTF-8;
+/// otherwise the text as it is.
+fn unescape_identity_string(escaped_text: &str) -> String {
+    unescape_binary_url_component_safe(escaped_text.as_bytes(), false)
+        .and_then(|unescaped| String::from_utf8(unescaped).ok())
+        .unwrap_or_else(|| escaped_text.to_owned())
+}
+
+/// GetIdentityFromURL: the URL's username and password, unescaped.
+pub fn get_identity_from_url(url: &Gurl) -> (String, String) {
+    (
+        unescape_identity_string(url.username()),
+        unescape_identity_string(url.password()),
+    )
 }

@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use crate::base::upload_data_stream::UploadDataStream;
 use crate::url::gurl::Gurl;
 
@@ -22,4 +23,16 @@ pub struct HttpRequestInfo {
     /// an HTTP/2 or HTTP/3 request's Priority field states. Chrome's default is
     /// request_priority::DEFAULT_PRIORITY_INCREMENTAL.
     pub priority_incremental: bool,
+}
+
+/// HttpRequestInfo(): an empty URL and method, no body, and the default incremental flag.
+impl Default for HttpRequestInfo {
+    fn default() -> Self {
+        Self {
+            url: Gurl::default(),
+            method: Vec::new(),
+            upload_data_stream: None,
+            priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
+        }
+    }
 }

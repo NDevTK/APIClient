@@ -145,6 +145,11 @@ impl X509Certificate {
         &self.parsed.serial_number
     }
 
+    /// EqualsExcludingChain: the same leaf certificate.
+    pub fn equals_excluding_chain(&self, other: &X509Certificate) -> bool {
+        self.cert_buffer() == other.cert_buffer()
+    }
+
     /// EqualsIncludingChain: the same certificates in the same order.
     pub fn equals_including_chain(&self, other: &X509Certificate) -> bool {
         self.cert_buffers == other.cert_buffers

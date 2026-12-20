@@ -1,9 +1,11 @@
 //! Chromium //net/base and the //base pieces the stack shares.
 
+pub mod auth;
 pub mod base64;
 pub mod chunked_upload_data_stream;
 pub mod completion_once_callback;
 pub mod elements_upload_data_stream;
+pub mod escape;
 pub mod features;
 pub mod host_port_pair;
 pub mod io_buffer;

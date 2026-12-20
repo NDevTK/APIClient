@@ -1,7 +1,16 @@
-//! Chromium net/http at 155.0.8059.84: HTTP/1.1 over a stream, ported one component per file.
+//! Chromium net/http at 155.0.8059.84: HTTP/1.1 over a stream and HTTP authentication, ported one component per
+//! file.
 
 pub mod alternative_service;
 pub mod broken_alternative_services;
+pub mod http_auth;
+pub mod http_auth_cache;
+pub mod http_auth_challenge_tokenizer;
+pub mod http_auth_controller;
+pub mod http_auth_handler;
+pub mod http_auth_handler_basic;
+pub mod http_auth_handler_factory;
+pub mod http_auth_preferences;
 pub mod http_basic_state;
 pub mod http_basic_stream;
 pub mod http_chunked_decoder;
@@ -21,6 +30,16 @@ pub mod http_version;
 mod alternative_service_unittest;
 #[cfg(test)]
 mod broken_alternative_services_unittest;
+#[cfg(test)]
+mod http_auth_cache_unittest;
+#[cfg(test)]
+mod http_auth_controller_unittest;
+#[cfg(test)]
+mod http_auth_handler_factory_unittest;
+#[cfg(test)]
+pub(crate) mod http_auth_handler_mock;
+#[cfg(test)]
+mod http_auth_unittest;
 #[cfg(test)]
 mod http_basic_stream_unittest;
 #[cfg(test)]

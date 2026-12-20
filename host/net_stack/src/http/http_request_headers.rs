@@ -12,10 +12,14 @@ pub const K_GET_METHOD: &str = "GET";
 pub const K_HEAD_METHOD: &str = "HEAD";
 pub const K_POST_METHOD: &str = "POST";
 pub const K_CONNECT_METHOD: &str = "CONNECT";
+pub const K_AUTHORIZATION: &[u8] = b"Authorization";
 pub const K_CONTENT_LENGTH: &[u8] = b"Content-Length";
 pub const K_CONNECTION: &[u8] = b"Connection";
 pub const K_HOST: &[u8] = b"Host";
+pub const K_PROXY_AUTHORIZATION: &[u8] = b"Proxy-Authorization";
+pub const K_PROXY_CONNECTION: &[u8] = b"Proxy-Connection";
 pub const K_TRANSFER_ENCODING: &[u8] = b"Transfer-Encoding";
+pub const K_USER_AGENT: &[u8] = b"User-Agent";
 
 /// HeaderKeyValuePair.
 #[derive(Clone, Debug, PartialEq, Eq)]

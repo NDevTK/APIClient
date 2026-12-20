@@ -1,5 +1,5 @@
 //! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost, kNonUniqueNameTestData, GetHostAndPort and
-//! GetHostAndOptionalPort case for case, and this port's own cases for the CanonicalizeHost entry points, which
+//! GetHostAndOptionalPort and GetIdentityFromURL case for case, and this port's own cases for the CanonicalizeHost entry points, which
 //! url_util_unittest.cc does not test directly.
 
 use super::url_util::{
@@ -285,4 +285,87 @@ fn get_host_and_optional_port() {
 fn negative_control_host_and_port_without_default() {
     let url = Gurl::new("https://www.foo.com/x");
     assert_eq!("www.foo.com", super::url_util::get_host_and_port(&url));
+}
+
+#[test]
+fn get_identity_from_url() {
+    let tests = [
+        (
+            "http://username:password@google.com",
+            "username",
+            "password",
+        ),
+        (
+            "http://username:p@ssword@google.com",
+            "username",
+            "p@ssword",
+        ),
+        // Special URL characters are unescaped.
+        (
+            "http://username:p%3fa%26s%2fs%23@google.com",
+            "username",
+            "p?a&s/s#",
+        ),
+        // The username holds %20 and the password %25.
+        (
+            "http://use rname:password%25@google.com",
+            "use rname",
+            "password%",
+        ),
+        // Forward and backward slashes.
+        (
+            "http://username%2F:password%5C@google.com",
+            "username/",
+            "password\\",
+        ),
+        // %00 and %01 are kept as they are, and so are the other escapes beside them.
+        (
+            "http://use%00rname%20:pass%01word%25@google.com",
+            "use%00rname%20",
+            "pass%01word%25",
+        ),
+        // So are CR and LF.
+        (
+            "http://use%0Arname:pass%0Dword@google.com",
+            "use%0Arname",
+            "pass%0Dword",
+        ),
+        (
+            "http://use+rname:password@google.com",
+            "use+rname",
+            "password",
+        ),
+        (
+            "http://username:p&ssword@google.com",
+            "username",
+            "p&ssword",
+        ),
+        // UTF-8 that UnescapeURLComponent considers unsafe is unescaped in an identity.
+        (
+            "http://%F0%9F%94%92:%E2%80%82@google.com",
+            "\u{1f512}",
+            "\u{2002}",
+        ),
+        // Invalid UTF-8 is left escaped, and so is the whole string around it.
+        (
+            "http://%81:%E2%80%82%E2%80@google.com",
+            "%81",
+            "%E2%80%82%E2%80",
+        ),
+    ];
+    for (input_url, expected_username, expected_password) in tests {
+        let (username, password) = super::url_util::get_identity_from_url(&Gurl::new(input_url));
+        assert_eq!(username, expected_username, "{input_url}");
+        assert_eq!(password, expected_password, "{input_url}");
+    }
+}
+
+#[test]
+fn get_identity_from_url_utf8() {
+    let url = Gurl::new("http://foo:\u{4f60}\u{597d}@blah.com");
+    assert_eq!(url.username(), "foo");
+    assert_eq!(url.password(), "%E4%BD%A0%E5%A5%BD");
+    let (username, password) = super::url_util::get_identity_from_url(&url);
+    assert_eq!(username, "foo");
+    assert_eq!(password, "\u{4f60}\u{597d}");
 }
