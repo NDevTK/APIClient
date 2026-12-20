@@ -22,7 +22,10 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
+#[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_io_error;
+#[cfg(windows)]
+use apiclient_net_stack::base::net_errors_win::map_io_error;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
 pub use proxy_auth::CredentialState;

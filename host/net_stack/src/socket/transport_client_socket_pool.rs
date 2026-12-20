@@ -1768,10 +1768,13 @@ mod tests {
 
     /// One wait of the loop's pump: the server's bytes arrive, and each watcher they reach is told.
     fn dispatch(pool: &Pool) {
-        assert!(
-            pool.pump.wait_for_epoll_events(None),
-            "a connection waits on the server"
-        );
+        #[cfg(target_os = "linux")]
+        let waited = pool.pump.wait_for_epoll_events(None);
+        #[cfg(windows)]
+        let waited = pool
+            .pump
+            .wait_for_io_completion(windows_sys::Win32::System::Threading::INFINITE);
+        assert!(waited, "a connection waits on the server");
     }
 
     fn take_failure(pool: &Pool) -> Option<NetError> {

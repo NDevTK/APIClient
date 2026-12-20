@@ -11,11 +11,13 @@ mod socks5_client_socket_unittest;
 pub mod ssl_client_socket_impl;
 pub mod stream_socket;
 pub mod stream_socket_handle;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod tcp_client_socket;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod tcp_socket;
 #[cfg(target_os = "linux")]
 pub mod tcp_socket_posix;
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+pub mod tcp_socket_win;
+#[cfg(any(target_os = "linux", windows))]
 pub mod transport_client_socket_pool;

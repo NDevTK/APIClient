@@ -55,6 +55,19 @@ libc.workspace = true
 # The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
 base64.workspace = true
 
+# MessagePumpForIO's completion port, ObjectWatcher's waits and TCPSocketWin's Winsock calls: the OS's own
+# interface, as libc is on Linux. The tests' named pipe reads the file system and pipe bindings.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true

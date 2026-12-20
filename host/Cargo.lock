@@ -183,6 +183,7 @@ dependencies = [
  "public_suffix",
  "rand_core",
  "serde_json",
+ "windows-sys 0.61.2",
  "yoke",
 ]
 

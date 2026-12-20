@@ -18,7 +18,10 @@ pub mod location;
 pub mod lru_cache;
 pub mod message_loop;
 pub mod net_errors;
+#[cfg(unix)]
 pub mod net_errors_posix;
+#[cfg(windows)]
+pub mod net_errors_win;
 pub mod network_anonymization_key;
 pub mod network_handle;
 pub mod privacy_mode;
@@ -44,6 +47,8 @@ pub mod values;
 pub mod version;
 pub mod version_info;
 pub mod weak_ptr;
+#[cfg(windows)]
+pub mod win;
 
 #[cfg(test)]
 mod chunked_upload_data_stream_unittest;

@@ -3,9 +3,9 @@
 //! and is answered as it ends, on the process's own stack: url_loader.rs runs net_stack's URLRequestHttpJob over
 //! its transport pool, HTTP/1.1 or, where TLS negotiates h2, HTTP/2. Each new connection is a socket the zone
 //! connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
-//! thread, waking its wait; the stack's thread runs a MessagePumpEpoll (net_stack's
-//! base/message_loop/message_pump_epoll.rs), whose waits take the pool's connections' watches and the stack's
-//! task runner's next due time.
+//! thread, waking its wait; the stack's thread runs this OS's MessagePumpForIo (net_stack's base/message_loop:
+//! MessagePumpEpoll on Linux, MessagePumpForIO on Windows), whose waits take the pool's connections' watches and
+//! the stack's task runner's next due time.
 //!
 //!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -15,10 +15,10 @@
 //! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod broker;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 compile_error!(
-    "the network process's loop runs on MessagePumpEpoll, Chrome's Linux pump; this OS needs Chrome's own \
-     (MessagePumpKqueue on macOS, MessagePumpForIO on Windows) ported beside it"
+    "the network process's loop runs on Chrome's IO pump for its OS, MessagePumpEpoll on Linux and \
+     MessagePumpForIO on Windows; macOS needs MessagePumpKqueue ported beside them"
 );
 mod request_check;
 mod url_loader;
@@ -86,7 +86,8 @@ fn main() {
     }
     let (to_broker, connected) = mpsc::channel::<broker::Connected>();
     let broker = broker::Broker::new(chan.clone(), connected);
-    // The pump's epoll set and wake event are made before the seal, so the sealed process only waits on them.
+    // The pump's wait set and wake are made before the seal (Linux's epoll set and eventfd, Windows' completion
+    // port), so the sealed process only waits on them.
     let pump = MessagePumpForIo::new();
     let scheduler = pump.work_scheduler();
     let (to_stack, messages) = mpsc::channel::<Option<ToProcess>>();

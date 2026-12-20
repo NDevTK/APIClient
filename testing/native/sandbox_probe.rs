@@ -245,19 +245,6 @@ mod common {
         )
     }
 
-    /// A socket as this process owns it.
-    #[cfg(unix)]
-    fn stream_of(raw: apiclient_sandbox::socket::RawSocket) -> std::net::TcpStream {
-        // SAFETY: the zone handed this process the socket, which this call now owns.
-        unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) }
-    }
-
-    #[cfg(windows)]
-    fn stream_of(raw: apiclient_sandbox::socket::RawSocket) -> std::net::TcpStream {
-        // SAFETY: as above.
-        unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(raw) }
-    }
-
     /// `ok`, or the OS error code of what `r` refused.
     fn outcome<T>(r: std::io::Result<T>) -> String {
         match r {
@@ -291,10 +278,20 @@ mod common {
             );
             frame.extend_from_slice(&buf[..n]);
         }
-        let mut s = stream_of(inbox.take(&frame[2..]));
+        // Inbox::take hands the socket non-blocking, for a pump, and the sealed policy leaves no call that makes
+        // it blocking (std's set_nonblocking is ioctl FIONBIO), so the read spins on WouldBlock.
+        let mut s = inbox.take(&frame[2..]);
         let handed = outcome(s.write_all(b"ping").and_then(|()| {
             let mut b = [0u8; 4];
-            s.read_exact(&mut b)?;
+            let mut got = 0;
+            while got < b.len() {
+                match s.read(&mut b[got..]) {
+                    Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                    Ok(n) => got += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::hint::spin_loop(),
+                    Err(e) => return Err(e),
+                }
+            }
             if &b == b"pong" {
                 Ok(())
             } else {

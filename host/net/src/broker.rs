@@ -23,7 +23,10 @@ use apiclient_sandbox::pump::Waker;
 
 use crate::host_resolver_system_task::{self, HostResolverFlags};
 use crate::protocol::{ConnectCause, NoConnection};
+#[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_connect_error;
+#[cfg(windows)]
+use apiclient_net_stack::base::net_errors_win::map_connect_error;
 
 /// TransportConnectJob's timeout for the whole connection (kTransportConnectJobTimeoutInSeconds).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);

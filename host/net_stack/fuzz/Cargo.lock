@@ -72,6 +72,7 @@ dependencies = [
  "p521",
  "public_suffix",
  "rand_core",
+ "windows-sys",
  "yoke",
 ]
 

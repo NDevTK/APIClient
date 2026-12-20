@@ -11,3 +11,5 @@ pub type OnReady<S> = Box<dyn Fn(&Rc<S>, Option<NetError>, bool)>;
 
 #[cfg(target_os = "linux")]
 pub use crate::socket::tcp_socket_posix::TcpSocketPosix as TcpSocket;
+#[cfg(windows)]
+pub use crate::socket::tcp_socket_win::TcpSocketWin as TcpSocket;
