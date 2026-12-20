@@ -356,3 +356,134 @@ fn no_forward_progress() {
         }
     }
 }
+
+/// The test text: byte i of an LCG's stream over 32 letters, the input testdata/literals_*.zst compress. They
+/// were made by upstream zstd 10da6ba6's compressor (a scratch build) at level 19 with ZSTD_c_minMatch 7 and a
+/// checksum, so the text, which has no repeat that long, is all literals: literals_140000.zst holds a
+/// 131072-literal four-stream Huffman block and a Treeless_Literals_Block, literals_200.zst one single-stream
+/// block.
+fn lcg_text(n: usize) -> Vec<u8> {
+    let mut x: u64 = 1;
+    (0..n)
+        .map(|_| {
+            x = (x * 1_103_515_245 + 12_345) % (1 << 31);
+            b'a' + ((x >> 16) % 32) as u8
+        })
+        .collect()
+}
+
+/// Huffman-coded literals, one stream and four, a table and its repeat, decode whatever the room: in one pass
+/// with room for the literals past the block (ZSTD_in_dst), in one pass without it, and through the window
+/// (literals split between the window and the extra buffer).
+#[test]
+fn huffman_literals() {
+    for (data, n) in [
+        (
+            &include_bytes!("../testdata/literals_140000.zst")[..],
+            140_000,
+        ),
+        (&include_bytes!("../testdata/literals_200.zst")[..], 200),
+    ] {
+        let text = lcg_text(n);
+        for (in_step, out_step) in [
+            (data.len(), 1 << 20),
+            (data.len(), n),
+            (data.len(), 4096),
+            (1000, 1 << 20),
+            (1, 7),
+        ] {
+            let (output, result) = decode(&mut DCtx::new(), data, in_step, out_step);
+            assert_eq!(
+                result,
+                Ok(0),
+                "{n} bytes, input {in_step}, output {out_step}"
+            );
+            assert!(
+                output == text,
+                "{n} bytes, input {in_step}, output {out_step}"
+            );
+        }
+    }
+}
+
+/// A Huffman stream not consumed exactly, and a Treeless_Literals_Block with no table before it, fail.
+#[test]
+fn huffman_literals_corrupt() {
+    let data = include_bytes!("../testdata/literals_200.zst");
+    // The block's last byte (before the checksum) is the end of its Huffman stream's bits; the sequence count
+    // after it is 0. The stream's final byte (just before that count) is changed.
+    let mut bad = data.to_vec();
+    let at = bad.len() - 4 - 2;
+    bad[at] ^= 0x40;
+    for out_step in [1 << 20, 16] {
+        let (_, result) = decode(&mut DCtx::new(), &bad, bad.len(), out_step);
+        assert!(result.is_err(), "output {out_step}");
+    }
+    // The block's literals header turned to Treeless_Literals_Block (type 3).
+    let mut treeless = data.to_vec();
+    let lit_header = 6 + 3;
+    assert_eq!(treeless[lit_header] & 3, 2);
+    treeless[lit_header] |= 3;
+    let (_, result) = decode(&mut DCtx::new(), &treeless, treeless.len(), 1 << 20);
+    assert_eq!(result, Err(ErrorCode::DictionaryCorrupted));
+}
+
+/// A compressed block of `literals` as a Raw_Literals_Block (type 0) or an RLE_Literals_Block (type 1) with a
+/// three-byte header, and no sequences, in a frame of unknown size with a window of 2^17.
+fn literals_frame(lit_type: u8, literals: &[u8], n: usize) -> Vec<u8> {
+    let mut block = vec![
+        lit_type | (3 << 2) | ((n as u8 & 0xF) << 4),
+        (n >> 4) as u8,
+        (n >> 12) as u8,
+    ];
+    block.extend_from_slice(literals);
+    block.push(0);
+    let mut f = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    f.extend_from_slice(&[0x00, 7 << 3]);
+    f.extend_from_slice(&(1 | (2 << 1) | ((block.len() as u32) << 3)).to_le_bytes()[..3]);
+    f.extend_from_slice(&block);
+    f
+}
+
+/// Raw literals (copied, since only the sequence count follows them) and RLE literals, each also beyond the
+/// extra buffer's 64 KiB, split between the window and that buffer.
+#[test]
+fn raw_and_rle_literals() {
+    let text = lcg_text(100_000);
+    for n in [5, 40, 70_000, 100_000] {
+        let raw = literals_frame(0, &text[..n], n);
+        let rle = literals_frame(1, b"q", n);
+        for (in_step, out_step) in [
+            (usize::MAX, 1 << 20),
+            (usize::MAX, n),
+            (usize::MAX, 333),
+            (17, 1 << 20),
+        ] {
+            let (output, result) = decode(&mut DCtx::new(), &raw, in_step.min(raw.len()), out_step);
+            assert_eq!(result, Ok(0), "raw {n}, input {in_step}, output {out_step}");
+            assert!(
+                output == text[..n],
+                "raw {n}, input {in_step}, output {out_step}"
+            );
+            let (output, result) = decode(&mut DCtx::new(), &rle, in_step.min(rle.len()), out_step);
+            assert_eq!(result, Ok(0), "rle {n}, input {in_step}, output {out_step}");
+            assert!(
+                output.iter().all(|&b| b == b'q') && output.len() == n,
+                "rle {n}"
+            );
+        }
+    }
+    // Literals past the block's maximum, and a sequences section that does not end where the block does.
+    let (_, result) = decode(
+        &mut DCtx::new(),
+        &literals_frame(0, &text[..5], 1 << 17 | 1),
+        64,
+        64,
+    );
+    assert!(result.is_err());
+    let mut trailing = literals_frame(0, &text[..5], 5);
+    trailing[6] += 8; // Block_Size one larger.
+    trailing.push(0);
+    let (_, result) = decode(&mut DCtx::new(), &trailing, trailing.len(), 64);
+    assert_eq!(result, Err(ErrorCode::CorruptionDetected));
+}

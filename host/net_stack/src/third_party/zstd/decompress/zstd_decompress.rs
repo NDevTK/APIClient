@@ -9,7 +9,7 @@
 use std::rc::Rc;
 
 use super::zstd_decompress_block::{
-    Buf, History, Pos, decompress_block_internal, get_c_block_size,
+    BlockDecoder, Buf, History, Pos, decompress_block_internal, get_c_block_size,
 };
 use crate::third_party::zstd::common::xxhash::Xxh64State;
 use crate::third_party::zstd::common::zstd_internal::{
@@ -294,6 +294,7 @@ struct FrameDecoder {
     xxh_state: Xxh64State,
     dict_id: u32,
     history: History,
+    block: BlockDecoder,
 }
 
 impl FrameDecoder {
@@ -312,6 +313,7 @@ impl FrameDecoder {
             xxh_state: Xxh64State::new(0),
             dict_id: 0,
             history: History::default(),
+            block: BlockDecoder::new(),
         }
     }
 
@@ -325,6 +327,7 @@ impl FrameDecoder {
         self.history = History::default();
         self.dict_id = 0;
         self.b_type = BlockType::Reserved;
+        self.block.begin();
         // ZSTD_copyDDictParameters for a dictionary of raw content: its dictID is 0, it carries no entropy
         // tables, and it is the segment the first block's output follows.
         if let Some(dict) = dict {
@@ -465,7 +468,9 @@ impl FrameDecoder {
                 let r_size = match self.b_type {
                     BlockType::Compressed => {
                         let r = decompress_block_internal(
+                            &mut self.block,
                             &self.history,
+                            self.f_params.block_size_max as usize,
                             dst,
                             op,
                             dst_capacity,
@@ -583,9 +588,16 @@ impl FrameDecoder {
             }
             let block = &input[ip..ip + c_block_size];
             let decoded_size = match bp.block_type {
-                BlockType::Compressed => {
-                    decompress_block_internal(&self.history, dst, op, oend - op, block, false)?
-                }
+                BlockType::Compressed => decompress_block_internal(
+                    &mut self.block,
+                    &self.history,
+                    self.f_params.block_size_max as usize,
+                    dst,
+                    op,
+                    oend - op,
+                    block,
+                    false,
+                )?,
                 BlockType::Raw => copy_raw_block(&mut dst[op..oend], block)?,
                 BlockType::Rle => {
                     set_rle_block(&mut dst[op..oend], block[0], bp.orig_size as usize)?
