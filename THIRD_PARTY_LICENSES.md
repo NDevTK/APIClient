@@ -24,6 +24,8 @@ behaves as Chrome 155.0.8059.84 does. The test data those projects publish is ca
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
+| GNU C Library `resolv/resolv.h` and `resolv/bits/types/res_state.h`: the option bits and limits res_ninit uses | glibc-2.39 | `host/net_stack/src/dns/public/res_state.rs` | LGPL-2.1-or-later |
+| Linux man-pages, resolv.conf(5) | man-pages-6.20 | `host/net_stack/src/dns/public/res_state.rs`, written from its description of the format | BSD-4-Clause-UC-style (the man page's PERMISSIVE_MISC notice, below) |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
 
 ## Specification text
@@ -874,6 +876,25 @@ DEALINGS IN THE SOFTWARE.
  * ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS
  * SOFTWARE.
  */
+```
+
+### Linux man-pages resolv.conf(5)
+
+```text
+Copyright 1986, The Regents of the University of California.
+Copyright, the authors of the Linux man-pages project
+
+Redistribution and use in source and binary forms are permitted
+provided that the above copyright notice and this paragraph are
+duplicated in all such forms and that any documentation,
+advertising materials, and other materials related to such
+distribution and use acknowledge that the software was developed
+by the University of California, Berkeley.  The name of the
+University may not be used to endorse or promote products derived
+from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
 ```
 
 ### IETF RFC 9001

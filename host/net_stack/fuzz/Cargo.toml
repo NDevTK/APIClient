@@ -364,3 +364,10 @@ path = "fuzz_targets/nsswitch_reader.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "res_ninit"
+path = "fuzz_targets/res_ninit.rs"
+test = false
+doc = false
+bench = false

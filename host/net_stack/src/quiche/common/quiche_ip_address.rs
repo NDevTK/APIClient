@@ -326,7 +326,7 @@ fn inet_ntop6(src: &[u8; 16]) -> String {
 }
 
 /// glibc's inet_pton4: exactly four dotted decimal octets, each at most 255 and without a leading zero.
-fn inet_pton4(src: &[u8]) -> Option<[u8; 4]> {
+pub(crate) fn inet_pton4(src: &[u8]) -> Option<[u8; 4]> {
     let mut tmp = [0u8; 4];
     let mut tp = 0;
     let mut saw_digit = false;
@@ -360,7 +360,7 @@ fn inet_pton4(src: &[u8]) -> Option<[u8; 4]> {
 
 /// glibc's inet_pton6 (RFC 4291 §2.2 Text Representation of Addresses): up to eight groups of one to four hex
 /// digits, at most one "::" standing for one or more zero groups, and optionally a dotted quad as the last 32 bits.
-fn inet_pton6(src: &[u8]) -> Option<[u8; 16]> {
+pub(crate) fn inet_pton6(src: &[u8]) -> Option<[u8; 16]> {
     const ENDP: usize = 16;
     let mut tmp = [0u8; ENDP];
     let mut tp = 0;
