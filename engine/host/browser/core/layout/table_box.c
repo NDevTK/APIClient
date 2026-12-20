@@ -386,6 +386,28 @@ static void tb_ref_check(TableRef table, const char *asked)
             "NULL) nor §17.2.1's anonymous one (no element, a container and its run's first node)", asked);
 }
 
+lxb_dom_element_t *table_ref_key(TableRef table)
+{
+    tb_ref_check(table, "question keys");
+    DCHECK(table.element != NULL || table.first->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "an anonymous table's run opens at a node that is no element, and §17.2.1's parts are elements");
+    return table.element != NULL ? table.element : lxb_dom_interface_element(table.first);
+}
+
+TableRef table_ref_of_key(lxb_dom_element_t *key)
+{
+    BoxTreeChild run;
+
+    DCHECK(key != NULL, "a table box was asked for of no question key");
+    if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(key))))
+        return table_ref_of_element(key);
+    run.node = lxb_dom_interface_node(key);
+    run.kind = BOX_TREE_TABLE;
+    DCHECK(box_tree_is_table_part(box_tree_parent(run), box_tree_child_of_node(run.node)),
+           "a table question's key is neither a table element nor a part an anonymous table's run can open at");
+    return table_ref_of_member(box_tree_parent(run), run);
+}
+
 /* The table box's own kind, with the caller's classification asserted rather than re-decided. An anonymous
    table's is §17.2.1's third stage's: "If C's parent is an inline box, then T must be an inline-table box;
    otherwise it must be a table box." */

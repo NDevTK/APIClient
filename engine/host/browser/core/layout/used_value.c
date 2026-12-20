@@ -993,15 +993,11 @@ CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical)
 
 bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out)
 {
-    TableGrid grid;
-    bool ready;
+    const TableUsedHeights *heights;
 
-    if (!intrinsic_inline_sizes_ask(el)) return false;
-    table_grid_build(table_ref_of_element(el), &grid);
-    ready = table_heights_ask(table_ref_of_element(el), &grid);
-    table_grid_release(&grid);
-    if (!ready) return false;
-    *out = used_value_table_unassigned_px(el, true);
+    if (!intrinsic_inline_sizes_ask(el) || !table_heights_question_ask(table_ref_of_element(el), false, &heights))
+        return false;
+    *out = heights->content;
     return true;
 }
 
@@ -4136,8 +4132,6 @@ bool used_value_abs_auto_height_read(lxb_dom_element_t *el)
     DCHECKF(el != NULL && uv_abs_positioned(el, uv_box_kind(el)),
             "%s: CSS 2.1 §10.6.4's content-based height is read only by an absolutely positioned box's solve",
             box_subject(el, nbuf, sizeof nbuf));
-    /* A table's height is CSS 2.1 §17.5.3's, which reads no §10.6.3 walk of its own. */
-    if (uv_box_kind(el) == UV_BOX_TABLE) return false;
     return uv_abs_reads_auto_height(el, css_computed_length(el, "height"));
 }
 
@@ -4173,15 +4167,11 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
     /* A table is sized by CSS 2.1 §17.5.2 and §17.5.3, whose walks are each cell's intrinsic widths and, on
        the block axis, its content height. */
     if (box == UV_BOX_TABLE) {
-        TableGrid grid;
-        bool ready;
+        const TableUsedHeights *heights;
 
         if (!intrinsic_inline_sizes_ask(el)) return false;
         if (!vertical) return true;
-        table_grid_build(table_ref_of_element(el), &grid);
-        ready = table_heights_ask(table_ref_of_element(el), &grid);
-        table_grid_release(&grid);
-        if (!ready) return false;
+        if (!table_heights_question_ask(table_ref_of_element(el), true, &heights)) return false;
     } else if (!vertical) {
         /* §10.3.7's first entry, rule 1 and rule 3 shrink-to-fit: each has `width` and one of `left`/`right`
            auto. A replaced box's width is its natural one (`uv_replaced_size`). */
@@ -5409,16 +5399,12 @@ static bool uv_operands_ask(lxb_dom_element_t *el, bool vertical)
        operands are the cells' content heights and baselines. */
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE) {
         TableRef table = table_ref_of_element(el);
-        TableGrid grid;
-        bool ready;
+        const TableUsedHeights *heights;
 
         if (table_box_kind_generates_table_box(uv_table_box_kind(el)) ? !table_box_ask(table)
                                                                        : !table_box_table_of_ask(el, &table))
             return false;
-        table_grid_build(table, &grid);
-        ready = table_heights_ask(table, &grid);
-        table_grid_release(&grid);
-        if (!ready) return false;
+        if (!table_heights_question_ask(table, true, &heights)) return false;
     }
     /* A flex item's height on its container's cross axis is its line's where it stretches (css-flexbox-1 §9.4
        step 11): the container's inner cross size for a single line, and for several, step 8's measurement of
@@ -5740,9 +5726,7 @@ bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out
 
 bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
 {
-    TableGrid grid;
     CssPx content = css_px(0.0), edges = css_px(0.0);
-    bool ready = true;
 
     DCHECK(out != NULL, "a table box's extent was asked for with nowhere to put it");
     if (table.element != NULL) return used_value_border_edge_ask(table.element, vertical, out);
@@ -5753,25 +5737,21 @@ bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
 
         if (!uv_content_question_ask(table.container, false, &a)) return false;
     }
-    table_grid_build(table, &grid);
     if (vertical) {
-        TableUsedHeights heights;
+        const TableUsedHeights *heights;
 
-        ready = table_heights_ask(table, &grid);
-        if (ready) {
-            table_heights(table, &grid, &heights);
-            content = heights.content;
-            table_heights_release(&heights);
-        }
+        if (!table_heights_question_ask(table, true, &heights)) return false;
+        content = heights->content;
     } else {
+        TableGrid grid;
         TableUsedWidths widths;
 
+        table_grid_build(table, &grid);
         table_widths(table, &grid, &widths);
         content = widths.content;
         table_widths_release(&widths);
+        table_grid_release(&grid);
     }
-    table_grid_release(&grid);
-    if (!ready) return false;
     if (table_border_collapse_selected(table)) {
         TableCollapsedEdges e = table_collapsed_table_edges(table);
 

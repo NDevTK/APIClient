@@ -15,21 +15,20 @@
 
 #include <lexbor/dom/dom.h>
 
-/* The kinds. A kind is an entry the cluster re-enters by name, admitted only where arrival is an ask that is
-   its own input (a kind whose re-entry is legitimate would abort a working engine); its label is display text
-   for a DFAIL reason and never an identity anything matches on. Parameters, per kind:
-   - LAYOUT_Q_USED_VALUE_PX: `name` NULL; `code` the property, one-based in used_value.c's order
-     (used_value_px_property names it).
+/* The kinds. A kind is an entry the cluster re-enters by name, admitted only where arrival is an ask that is its
+   own input (a kind whose re-entry is legitimate would abort a working engine); its label is display text for a
+   DFAIL reason and never an identity anything matches on. Parameters, per kind (`name` NULL unless stated):
+   - LAYOUT_Q_USED_VALUE_PX: `code` the property, one-based in used_value.c's order (used_value_px_property).
    - LAYOUT_Q_UV_SIZED: `name` is the axis as the property naming it; `code` is the box type plus one, part of
      the question because css-flexbox-1 §9.4 "Cross Size Determination" step 7 lays a flex item out as a
      block-level box, a different question about the same element.
-   - LAYOUT_Q_BF_BOX: `name` is NULL; `code` is the baseline pass plus one, so `BF_BASELINE_NONE` (0) still
-     renders as a parameter.
-   - LAYOUT_Q_BF_WALK: the stack of the element's own children LAYOUT_Q_BF_BOX's body asks for, run whatever
-     its `height` says; parameters as LAYOUT_Q_BF_BOX.
-   - LAYOUT_Q_GRID_AXIS: a grid container; `name` NULL; `code` the axis, constraint and emptiness (grid_track.c's).
+   - LAYOUT_Q_BF_BOX: `code` is the baseline pass plus one, so `BF_BASELINE_NONE` (0) still renders as a
+     parameter. LAYOUT_Q_BF_WALK, the stack of children its body asks for whatever `height` says: the same.
+   - LAYOUT_Q_GRID_AXIS: a grid container; `code` the axis, constraint and emptiness (grid_track.c's).
    - The four flex kinds (a flex container), LAYOUT_Q_INTRINSIC_INLINE and LAYOUT_Q_ORIGIN (any element with a
-     box): `name` NULL; `code` 1. LAYOUT_Q_CONTENT_BOX: the same, `code` 1 horizontal and 2 vertical. */
+     box): `code` 1. LAYOUT_Q_CONTENT_BOX: the same, `code` 1 horizontal and 2 vertical.
+   - LAYOUT_Q_TABLE_HEIGHTS: a table box named by core/layout/table_box.h's `table_ref_key`; `code` 1 with the
+     size a flex or grid container assigns and 2 without it. */
 #define LAYOUT_QUESTIONS(X) \
     X(LAYOUT_Q_USED_VALUE_PX, "CSS 2.1 §6.1.3 \"Used values\"' used box-model length") \
     X(LAYOUT_Q_UV_SIZED, \
@@ -43,7 +42,8 @@
     X(LAYOUT_Q_INTRINSIC_INLINE, "css-sizing-3 §5.1 \"Intrinsic Sizes\"' inline sizes of one box") \
     X(LAYOUT_Q_CONTENT_BOX, "CSS 2.1 §8.1 \"Box dimensions\"' content extent of one box on one axis") \
     X(LAYOUT_Q_ORIGIN, "CSS 2 §8.1 \"Box dimensions\"' border-box origin of one box") \
-    X(LAYOUT_Q_FLEX_MAIN_BLOCK, "css-flexbox-1 §9.9.1 \"Flex Container Intrinsic Main Sizes\"' block-axis size")
+    X(LAYOUT_Q_FLEX_MAIN_BLOCK, "css-flexbox-1 §9.9.1 \"Flex Container Intrinsic Main Sizes\"' block-axis size") \
+    X(LAYOUT_Q_TABLE_HEIGHTS, "CSS 2.1 §17.5.3 \"Table height algorithms\"' used row heights")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

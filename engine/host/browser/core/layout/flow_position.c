@@ -239,18 +239,15 @@ static CssPx fp_table_leading_edge(TableRef table, bool vertical)
    box's origin or a walk §17.5.3 reads was deferred; nothing is then held. */
 static bool fp_table_frame_of_ask(TableRef table, FpTableFrame *out)
 {
+    const TableUsedHeights *heights;
     CssPx w;
 
     out->table = table;
-    if (!fp_table_ref_origin_ask(out->table, &out->origin) || !used_value_table_border_box_ask(table, false, &w))
+    if (!fp_table_ref_origin_ask(out->table, &out->origin) || !used_value_table_border_box_ask(table, false, &w) ||
+        !table_heights_question_ask(table, true, &heights))
         return false;
     table_grid_build(out->table, &out->grid);
     table_widths(out->table, &out->grid, &out->widths);
-    if (!table_heights_ask(out->table, &out->grid)) {
-        table_widths_release(&out->widths);
-        table_grid_release(&out->grid);
-        return false;
-    }
     table_heights(out->table, &out->grid, &out->heights);
     return true;
 }

@@ -13,6 +13,7 @@
 #include "core/css/css_property_applies.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_border_collapse.h"
@@ -24,6 +25,7 @@
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
+#include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* ---- §17.6 Borders' two models, asked once at the entry ---------------------------------------------------
@@ -232,7 +234,7 @@ typedef struct {
 } ThRowCell;
 
 /* Whether MIN over `cells` measures baselines: with at most one baseline cell, MIN is `max(H)` by the
-   procedure itself (one cell's `A + (H - A)` is its `H`), so no baseline is measured. `table_heights_ask`
+   procedure itself (one cell's `A + (H - A)` is its `H`), so no baseline is measured. `th_operands_ask`
    asks the baselines under the same test before `th_row_min` reads them. */
 static bool th_row_reads_baselines(const ThRowCell *cells, size_t n)
 {
@@ -340,7 +342,9 @@ static bool th_declared_minimum(TableRef ref, CssPx *out)
     return true;
 }
 
-bool table_heights_ask(TableRef table, const TableGrid *grid)
+/* The walks `th_heights` reads over `table` and its `grid`, asked without a drive: each cell's content height
+   and the cell baselines a row's MIN measures. False ("not yet") when one was deferred. */
+static bool th_operands_ask(TableRef table, const TableGrid *grid)
 {
     ThRowCell *bucket;
     TableUsedWidths widths;
@@ -635,14 +639,82 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
            "non-negative spacing counted a non-negative number of times, or a declared length floored at zero");
 }
 
+bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHeights **out)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_HEIGHTS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    LayoutAnswer a;
+
+    DCHECK(out != NULL, "a table's row heights were asked for with nowhere to put them");
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A table's row heights asked for themselves: a cell's content height or baseline read its own table's "
+        "rows. Fix it at the rule that re-enters, never by a limit.");
+    if (!layout_job_ask(q, &a)) return false;
+    *out = a.table_heights;
+    return true;
+}
+
+void table_heights_question_run(LayoutQuestion q, size_t at)
+{
+    TableRef table;
+    TableGrid grid;
+    TableUsedHeights h;
+    TableUsedHeights *stored;
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+
+    DCHECKF(q.kind == LAYOUT_Q_TABLE_HEIGHTS && q.element != NULL && (q.code == 1 || q.code == 2),
+            "a table's row heights body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    thread_work_begin(&tw);
+    table = table_ref_of_key(q.element);
+    table_grid_build(table, &grid);
+    if (!th_operands_ask(table, &grid)) {
+        table_grid_release(&grid);
+        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
+        layout_job_suspend(at);
+        return;
+    }
+    th_heights(table, &grid, q.code == 1, &h);
+    table_grid_release(&grid);
+    /* The answer and its rows live in the job's storage, which no memoized answer outlives. */
+    stored = layout_job_answer_storage(sizeof *stored + h.nrows * sizeof *h.rows);
+    *stored = h;
+    stored->rows = h.nrows == 0 ? NULL : (CssPx *)(stored + 1);
+    if (h.nrows != 0) memcpy(stored->rows, h.rows, h.nrows * sizeof *h.rows);
+    table_heights_release(&h);
+    memset(&a, 0, sizeof a);
+    a.table_heights = stored;
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
+    layout_job_answer(at, &a);
+}
+
+/* A read of LAYOUT_Q_TABLE_HEIGHTS into the caller's `out`. */
+static void th_read(TableRef table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
+{
+    const TableUsedHeights *answer;
+    LayoutJobDrive d;
+
+    DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
+           "CSS 2.1 §17.5.3's table height was read with no grid, another table's, or nowhere to put it");
+    layout_job_drive_begin(&d);
+    while (!table_heights_question_ask(table, assigned, &answer)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    DCHECKF(answer->nrows == grid->nrows,
+            "CSS 2.1 §17.5.3's answer holds %zu rows and the reader's grid of the same table %zu",
+            answer->nrows, grid->nrows);
+    *out = *answer;
+    out->rows = answer->nrows == 0 ? NULL : lexbor_malloc(answer->nrows * sizeof *out->rows);
+    CHECK(answer->nrows == 0 || out->rows != NULL, "out of memory copying CSS 2.1 §17.5.3's row heights");
+    if (answer->nrows != 0) memcpy(out->rows, answer->rows, answer->nrows * sizeof *out->rows);
+}
+
 void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 {
-    th_heights(table, grid, true, out);
+    th_read(table, grid, true, out);
 }
 
 void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 {
-    th_heights(table, grid, false, out);
+    th_read(table, grid, false, out);
 }
 
 /* See table_height.h for the reading the N-1 spacings encode and for why this is a BORDER-box number. */

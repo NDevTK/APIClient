@@ -171,7 +171,7 @@ static bool lj_is_stacked(LayoutQuestionKind kind)
     return lj_is_bf(kind) || kind == LAYOUT_Q_GRID_AXIS || kind == LAYOUT_Q_FLEX_CROSS ||
            kind == LAYOUT_Q_FLEX_LINES || kind == LAYOUT_Q_FLEX_PLACE || kind == LAYOUT_Q_INTRINSIC_INLINE ||
            kind == LAYOUT_Q_CONTENT_BOX || kind == LAYOUT_Q_ORIGIN || kind == LAYOUT_Q_FLEX_MAIN_BLOCK ||
-           kind == LAYOUT_Q_USED_VALUE_PX;
+           kind == LAYOUT_Q_USED_VALUE_PX || kind == LAYOUT_Q_TABLE_HEIGHTS;
 }
 
 static void lj_memo_grow(LayoutJob *job)
@@ -936,7 +936,7 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
             "a drive found a %s entry of kind %d at the top of its stack — only a deferred stacked question "
             "(a §9.4.1 contribution or stack, a grid axis, a flex cross size, lines or placement operands, or a "
             "box's intrinsic inline sizes, content extent, used length, border-box origin or `column` container's block "
-            "size) is left "
+            "size, or a table's row heights) is left "
             "above a drive's mark, "
             "because every other entry is closed by its own frame",
             e->state == LJ_COMPUTING ? "computing" : "suspended", (int)e->q.kind);

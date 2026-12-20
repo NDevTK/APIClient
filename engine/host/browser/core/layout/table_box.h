@@ -102,6 +102,13 @@ TableRef table_ref_of_member(lxb_dom_element_t *container, BoxTreeChild table);
 /* Whether `a` and `b` name one table box. */
 bool table_ref_same(TableRef a, TableRef b);
 
+/* The element a layout question about `table` names (core/layout/layout_question.h): the table element, or the
+   first part of an anonymous table's run. A part is a cell, a caption or a proper table child (§17.2.1's
+   "Generate missing parents"), which generates no table box of its own, and one run opens at it, so it names no
+   other table box. `table_ref_of_key` answers the table box back. */
+lxb_dom_element_t *table_ref_key(TableRef table);
+TableRef table_ref_of_key(lxb_dom_element_t *key);
+
 /* The element whose computed values are a table box's inherited properties: the table element, or the container
    an anonymous table inherits from (CSS 2 §9.2.1.1 "Anonymous block boxes": "The properties of anonymous boxes
    are inherited from the enclosing non-anonymous box"). An anonymous table's non-inherited properties are their

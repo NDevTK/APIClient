@@ -36,13 +36,14 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/table_grid.h"
 
 /* §17.5.3's answer, one fact in three shapes, the vertical twin of core/layout/table_width.h's
    `TableUsedWidths`: `content` is the sum of `rows` and `spacing` between and around them, asserted at the
    entry's boundary. `spacing` is a field for the width answer's reasons: a table with no rows takes none, and a
    second read of `border-spacing` could disagree with the one the rows were laid out under. */
-typedef struct {
+typedef struct TableUsedHeights {
     /* The used height of each grid row, in core/layout/table_grid.h's row order, as a border-box height of
        its cells (§17.5: in the separated model "the edges coincide with the border edges of cells"). `nrows`
        entries, or NULL when `nrows` is 0. */
@@ -68,16 +69,23 @@ typedef struct {
    generate a table box (`table` or `inline-table`, core/layout/table_box.h's `table_box_kind`); a
    table-internal box crashes. The result is the caller's, released with `table_heights_release`. A table with
    no rows is real; its height is its declared `height` or zero. An input §17.5.3 cannot resolve crashes by
-   name, since every term is a floor under a row. */
+   name, since every term is a floor under a row.
+   It is a read of LAYOUT_Q_TABLE_HEIGHTS: inside layout the table was asked (`table_heights_question_ask`), so
+   the memo serves it, and elsewhere it drives the question to its answer. */
 void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out);
 /* The same algorithm with no height a flex or grid container assigns (core/layout/used_value.h's
    `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
 void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHeights *out);
 
-/* The walks `table_heights` reads over the same `table` and `grid`, asked without a drive: each cell's
-   content height and the cell baselines a row's MIN measures. False ("not yet") when one was deferred, with
-   the question suspended on the current job; true when `table_heights` will find every one answered. */
-bool table_heights_ask(TableRef table, const TableGrid *grid);
+/* LAYOUT_Q_TABLE_HEIGHTS of `table`, with the size a flex or grid container assigns where `assigned`, asked under
+   a step machine's resting drive: true with `*out` the job's answer, or false ("not yet") with the question
+   pushed. */
+bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHeights **out);
+
+/* The body of LAYOUT_Q_TABLE_HEIGHTS, run only by core/layout/block_flow.h's drive loop: asks the walks §17.5.3
+   reads (each cell's content height and the cell baselines a row's MIN measures) and answers once they are
+   answered, or suspends the entry at `at`. */
+void table_heights_question_run(LayoutQuestion q, size_t at);
 
 /* One cell's used border-box height from the answer above, the twin of core/layout/table_width.h's
    `table_cell_used_border_box`: a cell's box fills the rows it covers (§17.5, and §17.5.3: "Cell boxes that are

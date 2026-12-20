@@ -38,6 +38,7 @@
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
+#include "core/layout/table_height.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -3312,6 +3313,9 @@ bool block_flow_drive_deferred(LayoutJobDrive *d)
             break;
         case LAYOUT_Q_USED_VALUE_PX:
             used_value_px_question_run(q, at);
+            break;
+        case LAYOUT_Q_TABLE_HEIGHTS:
+            table_heights_question_run(q, at);
             break;
         default:
             DFAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "

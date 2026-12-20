@@ -100,9 +100,11 @@ typedef struct {
    `intrinsic` for LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes), `content` for
    LAYOUT_Q_CONTENT_BOX (core/layout/used_value.h's content extent), `origin` for LAYOUT_Q_ORIGIN
    (core/layout/flow_position.h's border-box origin), `flex_main_block` for LAYOUT_Q_FLEX_MAIN_BLOCK (a
-   `column` container's automatic block size, core/layout/flex_intrinsic_size.h), and `px` for
-   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length). */
+   `column` container's automatic block size, core/layout/flex_intrinsic_size.h), `px` for
+   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_heights` for
+   LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_height.h's answer, in the answer storage). */
 struct GridAxisAnswer;
+struct TableUsedHeights;
 struct FlexLinesAnswer;
 struct FlexPlaceAnswer;
 typedef union {
@@ -116,6 +118,7 @@ typedef union {
     FlowPoint                     origin;
     CssPx                         flex_main_block;
     CssPx                         px;
+    const struct TableUsedHeights *table_heights;
 } LayoutAnswer;
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
