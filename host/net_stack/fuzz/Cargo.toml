@@ -266,3 +266,10 @@ path = "fuzz_targets/sct_list.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "quic_frames"
+path = "fuzz_targets/quic_frames.rs"
+test = false
+doc = false
+bench = false
