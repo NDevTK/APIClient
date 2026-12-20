@@ -22,6 +22,12 @@
 
 #include "quickjs.h"
 
+/* A list-valued longhand's computed value on `el` as its items, for CSS Values 4 Appendix A "Coordinating
+   List-Valued Properties": items separated by top-level commas, a `<string>` keeping its commas. Owned by `out`. */
+typedef struct { char **v; int n; } CssComputedList;
+void css_computed_list(lxb_dom_element_t *el, const char *name, CssComputedList *out);
+void css_computed_list_free(CssComputedList *l);
+
 /* Declared by core/animation/animation.c's init, as part of its row. */
 void css_animations_init(JSContext *ctx);
 void css_animations_install(JSContext *ctx, JSValueConst global);
@@ -44,6 +50,9 @@ bool css_animations_has_owning_element(JSContext *ctx, JSValueConst animation);
 /* CSS Animations Level 2 §2.2: is `animation` ordered as a CSS animation with an owning element (or, canceled
    and not since played, by the owning element it was canceled off)? */
 bool css_animations_owned(JSContext *ctx, JSValueConst animation);
+/* Tree order of two owning elements' nodes, as §2.2 and CSS Transitions Level 2 §4.1 sort by it: negative when
+   `a` precedes `b`. */
+int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b);
 /* CSS Animations Level 2 §2.2's order between two such animations: tree order of the owning elements, then position in `animation-name`.
    Negative when `a` sorts first. */
 int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b);

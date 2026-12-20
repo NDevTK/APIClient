@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_transitions.h"
 #include "core/animation/style_change_event.h"
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_style_declaration.h"
@@ -80,6 +81,7 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         css_animations_update(lxb_dom_interface_element(w->cursor));
+        css_transitions_update(lxb_dom_interface_element(w->cursor));
         g_elements++;
         w->cursor = w->subtree ? named_walk_successor(w->cursor, w->root) : NULL;
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest

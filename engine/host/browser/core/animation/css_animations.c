@@ -39,7 +39,7 @@ static uint32_t ca_len(JSContext *ctx, JSValueConst arr)
 /* ---- the computed values, as a coordinated value list -------------------------------------------------- */
 
 /* A computed list's items. Items are separated by top-level commas; a `<string>` keeps its commas. */
-typedef struct { char **v; int n; } CaList;
+typedef CssComputedList CaList;
 
 static void ca_list_parse(const char *text, CaList *out)
 {
@@ -92,13 +92,17 @@ static void ca_longhand(lxb_dom_element_t *el, const char *name, CaList *out)
 {
     char *v = css_computed_value(el, name);
 
-    DCHECK(v != NULL, "a CSS Animations longhand computed to no value — its row derives one for every element");
+    DCHECK(v != NULL, "a list-valued longhand computed to no value — its row derives one for every element");
     ca_list_parse(v, out);
     free(v);
-    DCHECK(out->n > 0, "a CSS Animations longhand computed to an empty list — §4's grammar admits none");
+    DCHECK(out->n > 0, "a list-valued longhand computed to an empty list — its grammar admits none");
 }
 
 static const char *ca_item(const CaList *l, int i) { return l->v[i % l->n]; }
+
+void css_computed_list(lxb_dom_element_t *el, const char *name, CssComputedList *out) { ca_longhand(el, name, out); }
+
+void css_computed_list_free(CssComputedList *l) { ca_list_free(l); }
 
 /* A `<keyframes-name>` item as the name it is: a `<string>`'s contents, or the identifier. OWNED. */
 static char *ca_name_of(const char *item)
@@ -482,8 +486,7 @@ static int ca_depth(lxb_dom_node_t *n)
     return d;
 }
 
-/* Tree order of two nodes: negative when `a` precedes `b`. */
-static int ca_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b)
+int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b)
 {
     int da = ca_depth(a), db = ca_depth(b);
     lxb_dom_node_t *x;
@@ -556,7 +559,7 @@ int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b)
     int32_t xa = 0, xb = 0;
 
     DCHECK(JS_IsObject(oa) && JS_IsObject(ob), "CSS Animations §2.2 ordered an animation with no owning element");
-    r = ca_tree_order(node_of(oa), node_of(ob));
+    r = css_animations_tree_order(node_of(oa), node_of(ob));
     /* Within one element, a canceled animation's position sorts before every position not canceled. */
     if (r == 0 && ka != kb) r = ka ? -1 : 1;
     if (r == 0) {

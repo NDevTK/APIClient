@@ -14,6 +14,7 @@
 #include "core/animation/animation_time.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
 #include "core/events/event_target.h"
@@ -381,9 +382,11 @@ static void an_update_finished_state(JSContext *ctx, JSValueConst animation, JSV
         }
     }
     if (!finished && an_settled(ctx, slots, "finished")) an_new_promise(ctx, slots, "finished");
-    /* CSS Animations Level 2 §2.2: a CSS animation disassociated from its owning element joins the global
-       animation list "at the first moment when they transition out of the idle play state". */
+    /* CSS Animations Level 2 §2.2 and CSS Transitions Level 2 §4.1: a CSS animation or transition disassociated
+       from its owning element joins the global animation list "at the first moment when they transition out of
+       the idle play state". */
     if (sint(ctx, slots, "listed") == 0 && !css_animations_owned(ctx, animation) &&
+        !css_transitions_owned(ctx, animation) &&
         an_play_state(ctx, slots) != AN_IDLE)
         sset(ctx, slots, "listed", JS_NewInt32(ctx, (int32_t)document_animations_list_append(ctx)));
 }
@@ -1119,7 +1122,8 @@ bool animation_replaceable(JSContext *ctx, JSValueConst animation)
     /* §5.5.2's conditions in its order. Every timeline here is a document timeline, which §4.3.1 makes
        monotonically increasing, so "associated with a monotonically increasing timeline" is having one. */
     DCHECK(JS_IsNull(tl) || animation_timeline_is(ctx, tl), "an animation's timeline slot holds no AnimationTimeline");
-    r = !css_animations_has_owning_element(ctx, animation) && an_play_state(ctx, slots) == AN_FINISHED &&
+    r = !css_animations_has_owning_element(ctx, animation) && !css_transitions_has_owning_element(ctx, animation) &&
+        an_play_state(ctx, slots) == AN_FINISHED &&
         sint(ctx, slots, "replace") != AN_REPLACE_REMOVED && !JS_IsNull(tl) && !JS_IsNull(effect) &&
         animation_active_time(ctx, animation, false, &active);
     if (r) {
@@ -1135,9 +1139,15 @@ bool animation_replaceable(JSContext *ctx, JSValueConst animation)
 
 int animation_composite_order(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
+    bool ta = css_transitions_owned(ctx, a), tb = css_transitions_owned(ctx, b);
     bool ca = css_animations_owned(ctx, a), cb = css_animations_owned(ctx, b);
     JSValue sa, sb;
     int pa, pb;
+
+    /* CSS Transitions Level 2 §4.1: "CSS Transitions have an earlier composite order that CSS Animations and
+       animations without a specific animation class", and order their class themselves. */
+    if (ta != tb) return ta ? -1 : 1;
+    if (ta) return css_transitions_order(ctx, a, b);
 
     /* §5.4.2's inter-class order: CSS Animations Level 2 §2.2 puts a CSS animation with an owning element
        before every animation without a specific class, and orders the class itself. */
@@ -1370,6 +1380,7 @@ void animation_install(JSContext *ctx, JSValueConst global)
     idl_define_global_property_reference(ctx, global, "Animation", ctor);
     animation_playback_event_install(ctx, global);
     css_animations_install(ctx, global);
+    css_transitions_install(ctx, global);
     animation_event_install(ctx, global);
     transition_event_install(ctx, global);
 }
@@ -1443,6 +1454,7 @@ void animation_init(JSContext *ctx)
     realm_declare_intrinsic(animation_install_realm);
     animation_playback_event_init(ctx);
     css_animations_init(ctx);
+    css_transitions_init(ctx);
     animation_event_init(ctx);
     transition_event_init(ctx);
     animatable_init(ctx);
@@ -1455,6 +1467,7 @@ void animation_free(JSRuntime *rt)
     animatable_free();
     transition_event_free(rt);
     animation_event_free(rt);
+    css_transitions_free(rt);
     css_animations_free(rt);
     animation_playback_event_free(rt);
     animation_timeline_free(rt);

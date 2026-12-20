@@ -8,7 +8,8 @@
    Chrome 155's do. transition-event: TransitionEvent's constructor and attributes as Chrome 155's.
    css-declaration-store: what `el.style` and `rule.style` writes project into text and what the element computes
    from the block's value store, as Chrome 155's. css-declaration-store-fork: after a fork, each world computes the
-   transition its own write stored. */
+   transition its own write stored. css-transition-model: CSS Transitions' running set and CSSTransition objects as
+   getAnimations() reads them, as Chrome 155's. css-transition-model-fork: each world keeps or cancels its own. */
 static void probes_csstransition(const char *js, Probe *tab, int *n) {
     const char *fk_why = NULL;
     int fk_tt = 1;
@@ -28,6 +29,15 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
              "no world on the other arm computed the delay its own write stored");
     fold_row(&sf_tt, &sf_why, param_value_count(js, "/api/cssstorefork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world computed another world's value or a stale one");
+    const char *xm_why = NULL;
+    int xm_tt = 1;
+
+    fold_row(&xm_tt, &xm_why, param_value_is(js, "/api/csstransitionmodelfork", "r", "R"),
+             "no world where the storage read pinned `r` canceled its own running transition");
+    fold_row(&xm_tt, &xm_why, param_value_is(js, "/api/csstransitionmodelfork", "r", "X"),
+             "no world on the other arm kept its own running transition");
+    fold_row(&xm_tt, &xm_why, param_value_count(js, "/api/csstransitionmodelfork", "r") == 2,
+             "the fork did not end in exactly two worlds: a BAD world read another world's transitions");
     const Probe rows[] = {
         { "css-transition-properties", strstr(js, "CSSTRANSITIONOK") != NULL, "/api/csstransition", SESS_EXPLORE },
         { "css-transition-fork", fk_tt, "/api/csstransitionfork", SESS_EXPLORE, fk_why },
@@ -35,6 +45,8 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
         { "transition-event", strstr(js, "TRANSITIONEVENTOK") != NULL, "/api/transitionevent", SESS_EXPLORE },
         { "css-declaration-store", strstr(js, "CSSSTOREOK") != NULL, "/api/cssstore", SESS_EXPLORE },
         { "css-declaration-store-fork", sf_tt, "/api/cssstorefork", SESS_EXPLORE, sf_why },
+        { "css-transition-model", strstr(js, "CSSTRANSITIONMODELOK") != NULL, "/api/csstransitionmodel", SESS_EXPLORE },
+        { "css-transition-model-fork", xm_tt, "/api/csstransitionmodelfork", SESS_EXPLORE, xm_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

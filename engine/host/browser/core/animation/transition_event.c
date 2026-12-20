@@ -4,6 +4,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/animation/css_transitions.h"
 #include "core/animation/transition_event.h"
 #include "core/events/event.h"
 #include "core/idl_args.h"
@@ -84,15 +85,8 @@ static JSValue js_te_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     return r;
 }
 
-/* Level 2 §5.2.1's `CSSTransition? animation`: no CSSTransition exists in this engine, so every non-null value
-   fails the conversion, as Web IDL §3.2.23 "Interface types" makes it for an object implementing no such
-   interface. */
-static bool te_css_transition_is(JSContext *ctx, JSValueConst v)
-{
-    (void)ctx;
-    (void)v;
-    return false;
-}
+/* Level 2 §5.2.1's `CSSTransition? animation`. */
+static bool te_css_transition_is(JSContext *ctx, JSValueConst v) { return css_transitions_is(ctx, v); }
 
 static void transition_event_install_realm(JSContext *ctx)
 {

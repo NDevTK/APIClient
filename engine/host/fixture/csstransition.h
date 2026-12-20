@@ -8,8 +8,9 @@
    The store paragraph writes `transition: 0s 1s` and a width finer than CSSOM's six digits through `el.style` and
    a rule's `style`, and reads the projection beside what the element computes and lays out, then rewrites the
    attribute with the same bytes and with one more; its fork paragraph, on the fork paragraph's pin, has each world
-   write and read back its own zero-duration transition. One of test_forced.c's exploring documents (its TF_DOCS
-   table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   write and read back its own zero-duration transition. The model paragraph starts, keeps and cancels
+   CSSTransitions through getAnimations(); its fork, on the same pin, cancels in one world only. One of
+   test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #define ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #ifndef TF_CANVAS_INK
@@ -142,6 +143,24 @@ static const char HTML_CSSTRANSITION[] =
     "e.transition = sfv === 'r' ? '0s 1s' : '0s 2s'; var sfr = sf.getAttribute('style') + '|' + getComputedStyle"
     "(sf).transitionDuration + ' ' + getComputedStyle(sf).transitionDelay; fetch('/api/cssstorefork?r=' + (sfr ="
     "== 'transition: 1s;|0s 1s' ? 'R' : sfr === 'transition: 2s;|0s 2s' ? 'X' : 'BAD'));</script>"
+    "<script>var xe = document.createElement('div'), xo = []; document.body.appendChild(xe); xe.style.transition"
+    " = 'opacity 100s 1s, margin-left 50s'; xo.push(xe.getAnimations().length); xe.style.opacity = '0.5'; xe.sty"
+    "le.marginLeft = '10px'; xe.style.color = 'red'; var xa = xe.getAnimations(); xo.push(xa.length + ' ' + xa.m"
+    "ap(function (a) { return Object.prototype.toString.call(a) + ':' + a.transitionProperty + ':' + a.playState"
+    " + ':' + (a instanceof CSSTransition) + ':' + (a instanceof Animation); }).join(',')); xo.push(typeof CSSTr"
+    "ansition + ' ' + (Object.getPrototypeOf(CSSTransition.prototype) === Animation.prototype) + ' ' + CSSTransi"
+    "tion.length); xo.push(document.getAnimations().indexOf(xa[1]) >= 0); xe.style.opacity = '0.5'; xo.push(xe.g"
+    "etAnimations().length + ' ' + (xe.getAnimations()[0] === xa[0])); xe.style.transition = 'margin-left 50s'; "
+    "var xb = xe.getAnimations(); xo.push(xb.length + ' ' + xb.map(function (a) { return a.transitionProperty; }"
+    ").join(',') + ' ' + xa[0].playState); xe.style.display = 'none'; xo.push(xe.getAnimations().length + ' ' + "
+    "xa[1].playState); var xv = xo.join('|'); fetch('/api/csstransitionmodel?v=' + (xv === '0|2 [object CSSTrans"
+    "ition]:margin-left:running:true:true,[object CSSTransition]:opacity:running:true:true|function true 0|true|"
+    "2 true|1 margin-left running|0 idle' ? 'CSSTRANSITIONMODELOK' : 'CSSTRANSITIONMODELBAD:' + encodeURICompone"
+    "nt(xv)));</script><script>var xf = document.createElement('div'); document.body.appendChild(xf); xf.style.t"
+    "ransition = 'opacity 100s'; xf.getAnimations(); xf.style.opacity = '0.25'; var xfa = xf.getAnimations()[0];"
+    " if (tfv === 'r') xf.style.transition = 'none'; var xfr = xf.getAnimations().length + ' ' + xfa.playState +"
+    " ' ' + xfa.transitionProperty; fetch('/api/csstransitionmodelfork?r=' + (xfr === '0 idle opacity' ? 'R' : x"
+    "fr === '1 running opacity' ? 'X' : 'BAD'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
