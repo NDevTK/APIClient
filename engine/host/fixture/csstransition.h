@@ -7,7 +7,8 @@
    branch forks two worlds; each sets its own inline transition and reads it again, reporting R or X where the
    reads are Chrome's for its arm, and BAD where a world read the other's value or a stale one.
    The alias paragraph declares Compat §3.4.1's legacy name aliases of the transition, animation, box-shadow, filter
-   and background-origin properties through a rule, CSSOM's webkit-cased attribute and setProperty.
+   and background-origin properties through a rule, CSSOM's webkit-cased attribute and setProperty. The last
+   paragraph constructs TransitionEvents.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
@@ -110,7 +111,21 @@ static const char HTML_CSSTRANSITION[] =
     "on-duration: 3s;,3s,3s|true,box-shadow: red 1px 2px;,red 1px 2px,rgb(255, 0, 0) 1px 2px 0px 0px|true,filte"
     "r: blur(2px);,blur(2px),blur(2px)|true,background-origin: content-box;,content-box,content-box|transition:"
     " opacity 3s; box-shadow: blue 3px 4px;;opacity 3s;opacity 3s;true,true,true,true,true,true,false' ? 'CSSAL"
-    "IASOK' : 'CSSALIASBAD:' + encodeURIComponent(av)));</script>"
+    "IASOK' : 'CSSALIASBAD:' + encodeURIComponent(av)));</script><script>var eo = [], te = new TransitionEvent("
+    "'transitionend', { propertyName: 'opacity', elapsedTime: 1.5, pseudoElement: '::before', bubbles: true });"
+    " eo.push(typeof TransitionEvent + ' ' + TransitionEvent.length + ' ' + te.type + ' ' + te.propertyName + '"
+    " ' + te.elapsedTime + ' ' + te.pseudoElement + ' ' + te.bubbles + ' ' + te.cancelable + ' ' + te.isTrusted"
+    " + ' ' + te.animation + ' ' + (te instanceof Event) + ' ' + Object.prototype.toString.call(te)); var tf = "
+    "new TransitionEvent('x'); eo.push(JSON.stringify([tf.propertyName, tf.elapsedTime, tf.pseudoElement, tf.an"
+    "imation])); try { new TransitionEvent(); } catch (x) { eo.push(x.name); } try { TransitionEvent('x'); } ca"
+    "tch (x) { eo.push(x.name); } try { new TransitionEvent('x', { elapsedTime: 'abc' }); } catch (x) { eo.push"
+    "('e ' + x.name); } try { new TransitionEvent('x', { animation: {} }); } catch (x) { eo.push('a ' + x.name)"
+    "; } var tg = new TransitionEvent('y', { propertyName: { toString: function () { return 'P'; } }, elapsedTi"
+    "me: -2 }); eo.push(tg.propertyName + ' ' + tg.elapsedTime); try { Object.getOwnPropertyDescriptor(Transiti"
+    "onEvent.prototype, 'propertyName').get.call({}); } catch (x) { eo.push('g ' + x.name); } var ev = eo.join("
+    "'|'); fetch('/api/transitionevent?v=' + (ev === 'function 1 transitionend opacity 1.5 ::before true false "
+    "false null true [object TransitionEvent]|[\"\",0,\"\",null]|TypeError|TypeError|e TypeError|a TypeError|P "
+    "-2|g TypeError' ? 'TRANSITIONEVENTOK' : 'TRANSITIONEVENTBAD:' + encodeURIComponent(ev)));</script>"
     TF_CANVAS_INK
     "</body></html>";
 

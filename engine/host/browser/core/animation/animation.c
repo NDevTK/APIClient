@@ -15,6 +15,7 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/document_animations.h"
+#include "core/animation/transition_event.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
@@ -1370,6 +1371,7 @@ void animation_install(JSContext *ctx, JSValueConst global)
     animation_playback_event_install(ctx, global);
     css_animations_install(ctx, global);
     animation_event_install(ctx, global);
+    transition_event_install(ctx, global);
 }
 
 void animation_init(JSContext *ctx)
@@ -1442,6 +1444,7 @@ void animation_init(JSContext *ctx)
     animation_playback_event_init(ctx);
     css_animations_init(ctx);
     animation_event_init(ctx);
+    transition_event_init(ctx);
     animatable_init(ctx);
 }
 
@@ -1450,6 +1453,7 @@ void animation_free(JSRuntime *rt)
     DCHECK(g_rt != NULL, "Web Animations §6.4 was released in an agent that never declared it");
     DCHECK(g_rt == rt, "Web Animations §6.4 was released against a runtime other than the one it was declared in");
     animatable_free();
+    transition_event_free(rt);
     animation_event_free(rt);
     css_animations_free(rt);
     animation_playback_event_free(rt);
