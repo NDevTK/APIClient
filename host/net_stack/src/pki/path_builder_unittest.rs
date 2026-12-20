@@ -1741,10 +1741,8 @@ fn check_path_sets_delegate_data() {
 /// EVP_PKEY_from_private_seed does, marshalled as p_mldsa.cc's EncodePublic writes it: SEQUENCE { SEQUENCE {
 /// id-ml-dsa-44 }, BIT STRING { the encoded key } }, the algorithm's parameters absent.
 fn export_public_key_from_seed(seed: &[u8; 32]) -> Vec<u8> {
-    use ml_dsa::Keypair;
     const OID_ML_DSA_44: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11];
-    let key = ml_dsa::SigningKey::<ml_dsa::MlDsa44>::from_seed(&ml_dsa::Seed::from(*seed));
-    let public_key = key.verifying_key().encode();
+    let public_key = crate::crypto::fipsmodule::mldsa::mldsa44_public_key_from_seed(seed);
     let mut spki = Cbb::new();
     spki.add_asn1(CBS_ASN1_SEQUENCE, |spki| {
         spki.add_asn1(CBS_ASN1_SEQUENCE, |algorithm| {

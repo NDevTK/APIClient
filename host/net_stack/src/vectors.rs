@@ -2,7 +2,7 @@
 //! and NIST ACVP's (usnistgov/ACVP-Server gen-val/json-files) through the calls the stack makes: the record
 //! AEADs, AES-CBC and HMAC, HKDF, X25519 and ECDH as SslKeyShare, ECDSA, RSA PKCS#1 v1.5 and PSS, and ML-DSA as
 //! ssl_parse_peer_subject_public_key_info and ssl_public_key_verify, and ML-KEM-768 as the hybrid share runs it;
-//! also ML-DSA key generation from a seed, which only the pki tests call. A primitive ported from BoringSSL
+//! also ML-DSA's public key from a seed, which only the pki tests derive. A primitive ported from BoringSSL
 //! (crypto/) also runs BoringSSL's own vector files and accumulated tests at the revision lib.rs names, and
 //! NIST CAVP's SHAVS vectors (shabytetestvectors) run crypto/fipsmodule/sha's hashes.
 //! testing/net_stack_vectors.sh fetches the files at pinned commits, checks their digests, and runs these
@@ -19,6 +19,11 @@ use serde_json::Value;
 
 use crate::crypto::fipsmodule::digest::EvpMd;
 use crate::crypto::fipsmodule::keccak::{KeccakConfig, KeccakSt, boringssl_keccak};
+use crate::crypto::fipsmodule::mldsa::{
+    InternalInput, mldsa_verify_internal, mldsa44_parse_public_key, mldsa44_public_key_from_seed,
+    mldsa44_verify, mldsa65_parse_public_key, mldsa65_public_key_from_seed, mldsa65_verify,
+    mldsa87_parse_public_key, mldsa87_public_key_from_seed, mldsa87_verify,
+};
 use crate::crypto::fipsmodule::mlkem::{
     Mlkem768PrivateKey, mlkem768_decap, mlkem768_encap_external_entropy,
     mlkem768_generate_key_external_seed, mlkem768_marshal_private_key, mlkem768_marshal_public_key,
@@ -566,7 +571,7 @@ fn wycheproof_rsa_pss() {
 }
 
 /// ML-DSA-44, -65 and -87 as Chrome verifies them in TLS 1.3, with the empty context; a vector with a context
-/// runs on the ml-dsa crate's verify_with_context, the call the stack makes.
+/// runs on MLDSA*_verify with it (BoringSSL's MLDSAWycheproofVerifyTest).
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn wycheproof_mldsa() {
@@ -595,22 +600,13 @@ fn wycheproof_mldsa() {
     }
 }
 
-/// ML-DSA's external, pure verification with `ctx` (FIPS 204 §5.3), for the parameter set `alg` names.
+/// ML-DSA's external, pure verification with `ctx` (FIPS 204 §5.3), MLDSA*_verify for the parameter set `alg`
+/// names; a key that does not parse is refused.
 fn mldsa_verify_with_context(alg: u16, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    fn run<P: ml_dsa::MlDsaParams>(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-        let (Ok(pk), Ok(sig)) = (
-            ml_dsa::EncodedVerifyingKey::<P>::try_from(pk),
-            ml_dsa::EncodedSignature::<P>::try_from(sig),
-        ) else {
-            return false;
-        };
-        let key = ml_dsa::VerifyingKey::<P>::decode(&pk);
-        ml_dsa::Signature::<P>::decode(&sig).is_some_and(|s| key.verify_with_context(msg, ctx, &s))
-    }
     match alg {
-        0x0904 => run::<ml_dsa::MlDsa44>(pk, msg, ctx, sig),
-        0x0905 => run::<ml_dsa::MlDsa65>(pk, msg, ctx, sig),
-        _ => run::<ml_dsa::MlDsa87>(pk, msg, ctx, sig),
+        0x0904 => mldsa44_parse_public_key(pk).is_some_and(|k| mldsa44_verify(&k, sig, msg, ctx)),
+        0x0905 => mldsa65_parse_public_key(pk).is_some_and(|k| mldsa65_verify(&k, sig, msg, ctx)),
+        _ => mldsa87_parse_public_key(pk).is_some_and(|k| mldsa87_verify(&k, sig, msg, ctx)),
     }
 }
 
@@ -910,8 +906,9 @@ fn boringssl_mlkem768_iterate() {
     println!("Iterate768: 10000 rounds, the accumulated SHAKE128 matches");
 }
 
-/// NIST ACVP ML-DSA sigVer, external pure interface with its context: the verification TLS uses. The internal
-/// and HashML-DSA interfaces are never called.
+/// NIST ACVP ML-DSA sigVer: the external pure interface with its context, the verification TLS uses, and the
+/// internal interface over the message or over μ given directly (BCM_mldsa*_verify_internal and
+/// MLDSA*_verify_message_representative), which run the same verification core. HashML-DSA is never called.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn acvp_mldsa() {
@@ -919,11 +916,8 @@ fn acvp_mldsa() {
     let doc = load("acvp", "ML-DSA-sigVer-FIPS204.json");
     for g in doc["testGroups"].as_array().expect("testGroups") {
         let tests = g["tests"].as_array().expect("tests");
-        if g["signatureInterface"] != "external" || g["preHash"] != "pure" {
-            c.exclude(
-                "the internal or HashML-DSA interface, which TLS never calls",
-                tests.len(),
-            );
+        if g["preHash"] == "preHash" {
+            c.exclude("HashML-DSA, which TLS never calls", tests.len());
             continue;
         }
         let alg = match g["parameterSet"].as_str() {
@@ -932,13 +926,26 @@ fn acvp_mldsa() {
             _ => 0x0906,
         };
         for t in tests {
-            let ok = mldsa_verify_with_context(
-                alg,
-                &field(t, "pk"),
-                &field(t, "message"),
-                &field(t, "context"),
-                &field(t, "signature"),
-            );
+            let (pk, signature) = (field(t, "pk"), field(t, "signature"));
+            let ok = match (g["signatureInterface"].as_str(), g["externalMu"].as_bool()) {
+                (Some("external"), Some(false)) => mldsa_verify_with_context(
+                    alg,
+                    &pk,
+                    &field(t, "message"),
+                    &field(t, "context"),
+                    &signature,
+                ),
+                (Some("internal"), Some(false)) => {
+                    let msg = field(t, "message");
+                    mldsa_verify_internal(&pk, &signature, InternalInput::Message(&msg))
+                }
+                (Some("internal"), Some(true)) => {
+                    let mu = field(t, "mu");
+                    let mu = mu.as_slice().try_into().expect("a 64-byte mu");
+                    mldsa_verify_internal(&pk, &signature, InternalInput::Mu(mu))
+                }
+                other => panic!("ACVP ML-DSA interface {other:?}"),
+            };
             if ok == t["testPassed"].as_bool().expect("testPassed") {
                 *c.passed
                     .entry(format!("testPassed {}", t["testPassed"]))
@@ -952,37 +959,24 @@ fn acvp_mldsa() {
     c.finish();
 }
 
-/// NIST ACVP ML-DSA keyGen: SigningKey::from_seed is FIPS 204's ML-DSA.KeyGen_internal (Algorithm 6) on the
-/// seed, as BoringSSL's EVP_PKEY_from_private_seed is. The stack never generates an ML-DSA key; the pki tests
-/// derive their MTC cosigner keys from seeds with it.
+/// NIST ACVP ML-DSA keyGen: the public key ML-DSA.KeyGen_internal (FIPS 204 Algorithm 6) derives from the seed,
+/// as BoringSSL's EVP_PKEY_from_private_seed does. The stack never generates an ML-DSA key and the port keeps
+/// no private key, so the vectors' sk is not compared; the pki tests derive their MTC cosigner keys from seeds.
 #[test]
 #[ignore = "needs NET_STACK_VECTORS; testing/net_stack_vectors.sh"]
 fn acvp_mldsa_keygen() {
-    fn run<P: ml_dsa::MlDsaParams>(seed: &[u8], pk: &[u8], sk: &[u8]) -> bool {
-        use ml_dsa::Keypair;
-        let seed = ml_dsa::Seed::try_from(seed).expect("a 32-byte seed");
-        let key = ml_dsa::SigningKey::<P>::from_seed(&seed);
-        // The expanded encoding is deprecated in ml-dsa 0.1 in favour of seeds; ACVP's keyGen vectors carry it.
-        #[allow(deprecated)]
-        let expanded = key.expanded_key().to_expanded();
-        key.verifying_key().encode().as_slice() == pk && expanded.as_slice() == sk
-    }
     let mut c = Census::new("ML-DSA-keyGen-FIPS204 (ACVP)");
     let doc = load("acvp", "ML-DSA-keyGen-FIPS204.json");
     for g in doc["testGroups"].as_array().expect("testGroups") {
         for t in g["tests"].as_array().expect("tests") {
-            let (seed, pk, sk) = (field(t, "seed"), field(t, "pk"), field(t, "sk"));
-            let ok = match g["parameterSet"].as_str() {
-                Some("ML-DSA-44") => run::<ml_dsa::MlDsa44>(&seed, &pk, &sk),
-                Some("ML-DSA-65") => run::<ml_dsa::MlDsa65>(&seed, &pk, &sk),
-                Some("ML-DSA-87") => run::<ml_dsa::MlDsa87>(&seed, &pk, &sk),
+            let seed: [u8; 32] = field(t, "seed").try_into().expect("a 32-byte seed");
+            let pk = match g["parameterSet"].as_str() {
+                Some("ML-DSA-44") => mldsa44_public_key_from_seed(&seed),
+                Some("ML-DSA-65") => mldsa65_public_key_from_seed(&seed),
+                Some("ML-DSA-87") => mldsa87_public_key_from_seed(&seed),
                 other => panic!("parameter set {other:?}"),
             };
-            if ok {
-                *c.passed.entry("expected".into()).or_default() += 1;
-            } else {
-                c.failed.push(format!("tcId {}", t["tcId"]));
-            }
+            c.expect("public key", pk == field(t, "pk"), &t["tcId"]);
         }
     }
     c.finish();

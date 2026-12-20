@@ -3,8 +3,6 @@
 //! crypto/evp's decoders), which signature algorithm fits which key (ssl_pkey_supports_algorithm), and the
 //! verification itself (ssl_public_key_verify).
 
-use ml_dsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaParams};
-
 use super::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbs,
 };
@@ -12,6 +10,10 @@ use super::cipher_suites::Auth;
 use super::ssl_config::{SSL_GROUP_SECP256R1, SSL_GROUP_SECP384R1, TLS1_3_VERSION};
 use super::tls_record::Reason;
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::mldsa::{
+    Mldsa44PublicKey, Mldsa65PublicKey, Mldsa87PublicKey, mldsa44_parse_public_key, mldsa44_verify,
+    mldsa65_parse_public_key, mldsa65_verify, mldsa87_parse_public_key, mldsa87_verify,
+};
 use crate::crypto::fipsmodule::rsa::{PssSaltLen, Rsa, rsa_verify, rsa_verify_pss_mgf1};
 use crate::crypto::rsa::rsa_asn1::rsa_public_key_from_bytes;
 
@@ -74,9 +76,9 @@ pub enum PeerKey {
     /// An Ed25519 key parses, as BoringSSL's does, but no verify preference names Ed25519, so it never checks a
     /// signature: tls12_check_peer_sigalg refuses every algorithm for it.
     Ed25519([u8; 32]),
-    MlDsa44(Box<ml_dsa::VerifyingKey<MlDsa44>>),
-    MlDsa65(Box<ml_dsa::VerifyingKey<MlDsa65>>),
-    MlDsa87(Box<ml_dsa::VerifyingKey<MlDsa87>>),
+    MlDsa44(Box<Mldsa44PublicKey>),
+    MlDsa65(Box<Mldsa65PublicKey>),
+    MlDsa87(Box<Mldsa87PublicKey>),
 }
 
 /// EVP_PKEY_id's key types.
@@ -244,12 +246,6 @@ fn ec_key_from_bytes(curve: Curve, key: &[u8]) -> Option<PeerKey> {
     })
 }
 
-/// FIPS 204's pkEncode: a public key is exactly the parameter set's length, and every such string decodes.
-fn ml_dsa_key<P: MlDsaParams>(key: &[u8]) -> Option<Box<ml_dsa::VerifyingKey<P>>> {
-    let enc = ml_dsa::EncodedVerifyingKey::<P>::try_from(key).ok()?;
-    Some(Box::new(ml_dsa::VerifyingKey::decode(&enc)))
-}
-
 /// ssl_parse_peer_subject_public_key_info (EVP_PKEY_from_subject_public_key_info over RSA, P-256, P-384,
 /// P-521, Ed25519 and ML-DSA-44/65/87): a DER SubjectPublicKeyInfo (RFC 5280 §4.1.2.7) and nothing after it.
 /// The refusal is the EVP reason BoringSSL queues: an algorithm or curve not in that list is
@@ -319,9 +315,10 @@ pub fn ssl_parse_peer_subject_public_key_info(spki: &[u8]) -> Result<PeerKey, Re
         // RFC 8410 §3 and FIPS 204 keys (draft-ietf-lamps-dilithium-certificates): the parameters are absent.
         _ if !params.is_empty() => return Err(EVP_DECODE_ERROR),
         OID_ED25519 => key.try_into().ok().map(PeerKey::Ed25519),
-        OID_ML_DSA_44 => ml_dsa_key(key).map(PeerKey::MlDsa44),
-        OID_ML_DSA_65 => ml_dsa_key(key).map(PeerKey::MlDsa65),
-        OID_ML_DSA_87 => ml_dsa_key(key).map(PeerKey::MlDsa87),
+        // FIPS 204's pkDecode: a public key is exactly the parameter set's length, and every such string decodes.
+        OID_ML_DSA_44 => mldsa44_parse_public_key(key).map(PeerKey::MlDsa44),
+        OID_ML_DSA_65 => mldsa65_parse_public_key(key).map(PeerKey::MlDsa65),
+        OID_ML_DSA_87 => mldsa87_parse_public_key(key).map(PeerKey::MlDsa87),
         _ => unreachable!("the algorithm was checked above"),
     };
     decoded.ok_or(EVP_DECODE_ERROR)
@@ -434,19 +431,6 @@ where
     key.verify_prehash(digest, &sig).is_ok()
 }
 
-fn ml_dsa_verify<P: MlDsaParams>(
-    key: &ml_dsa::VerifyingKey<P>,
-    signature: &[u8],
-    input: &[u8],
-) -> bool {
-    let Ok(enc) = ml_dsa::EncodedSignature::<P>::try_from(signature) else {
-        return false;
-    };
-    // FIPS 204 §5.3 ML-DSA.Verify with the empty context string TLS uses (RFC 9881 / BoringSSL's MLDSA*_verify).
-    ml_dsa::Signature::<P>::decode(&enc)
-        .is_some_and(|sig| key.verify_with_context(input, &[], &sig))
-}
-
 /// ssl_public_key_verify: whether `signature` is `key`'s signature of `input` under `sigalg`, which
 /// ssl_pkey_supports_algorithm admitted for the key.
 pub fn ssl_public_key_verify(
@@ -497,9 +481,16 @@ pub fn evp_digest_verify(
                 _ => unreachable!("matched as an EC key"),
             }
         }
-        (PeerKey::MlDsa44(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
-        (PeerKey::MlDsa65(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
-        (PeerKey::MlDsa87(k), None, None) if !is_rsa_pss => ml_dsa_verify(k, signature, input),
+        // FIPS 204 §5.3 ML-DSA.Verify with the empty context string TLS uses (RFC 9881 / BoringSSL's MLDSA*_verify).
+        (PeerKey::MlDsa44(k), None, None) if !is_rsa_pss => {
+            mldsa44_verify(k, signature, input, &[])
+        }
+        (PeerKey::MlDsa65(k), None, None) if !is_rsa_pss => {
+            mldsa65_verify(k, signature, input, &[])
+        }
+        (PeerKey::MlDsa87(k), None, None) if !is_rsa_pss => {
+            mldsa87_verify(k, signature, input, &[])
+        }
         _ => unreachable!("a caller paired {md:?} (PSS {is_rsa_pss}) with a key it does not fit"),
     }
 }
@@ -858,42 +849,51 @@ mod tests {
             .collect()
     }
 
-    /// ML-DSA-65 (FIPS 204) with the empty context, its key exactly 1952 bytes with absent parameters.
+    /// ML-DSA-65 (FIPS 204) with the empty context, its key exactly 1952 bytes with absent parameters: the key,
+    /// data and signature of pki's mldsa-65.pem (Wycheproof's first ML-DSA-65 vector). A signature over a
+    /// nonempty context is refused, since the context enters the message representative.
     #[test]
     fn ml_dsa() {
-        let seed = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[3u8; 32].into());
-        let sk = seed.expanded_key();
-        let vk = sk.verifying_key().encode();
+        use crate::pki::test_helpers::{read_test_data_from_pem_file, required};
+        let blocks = read_test_data_from_pem_file(
+            "testdata/verify_signed_data_unittest/mldsa-65.pem",
+            &[
+                required("PUBLIC KEY"),
+                required("DATA"),
+                required("SIGNATURE"),
+            ],
+        );
+        let key = ssl_parse_peer_subject_public_key_info(&blocks["PUBLIC KEY"]).unwrap();
+        // The SubjectPublicKeyInfo's BIT STRING contents and the SIGNATURE block's, past their headers and
+        // unused-bits bytes.
+        let vk = &blocks["PUBLIC KEY"][22..];
         let mut alg = Cbb::new();
         oid(&mut alg, OID_ML_DSA_65);
         let alg = alg.into_bytes();
-        let key = ssl_parse_peer_subject_public_key_info(&spki(&alg, &vk)).unwrap();
-        let input = b"signed bytes";
-        let sig = sk.sign_deterministic(input, &[]).unwrap().encode();
+        let input = &blocks["DATA"][..];
+        let sig = &blocks["SIGNATURE"][5..];
+        assert!(!mldsa65_verify(
+            &mldsa65_parse_public_key(vk).unwrap(),
+            sig,
+            input,
+            b"ctx"
+        ));
         assert!(ssl_public_key_verify(
             &key,
             SSL_SIGN_ML_DSA_65,
             TLS1_3_VERSION,
-            &sig,
+            sig,
             input
         ));
         assert!(
-            !ssl_public_key_verify(&key, SSL_SIGN_ML_DSA_65, TLS1_2_VERSION, &sig, input),
+            !ssl_public_key_verify(&key, SSL_SIGN_ML_DSA_65, TLS1_2_VERSION, sig, input),
             "TLS 1.3 only"
         );
         assert!(!ssl_public_key_verify(
             &key,
             SSL_SIGN_ML_DSA_44,
             TLS1_3_VERSION,
-            &sig,
-            input
-        ));
-        let ctx_sig = sk.sign_deterministic(input, b"ctx").unwrap().encode();
-        assert!(!ssl_public_key_verify(
-            &key,
-            SSL_SIGN_ML_DSA_65,
-            TLS1_3_VERSION,
-            &ctx_sig,
+            sig,
             input
         ));
         assert!(!ssl_public_key_verify(
@@ -906,6 +906,6 @@ mod tests {
         assert!(ssl_parse_peer_subject_public_key_info(&spki(&alg, &vk[1..])).is_err());
         let mut with_params = alg.clone();
         with_params.extend([5, 0]);
-        assert!(ssl_parse_peer_subject_public_key_info(&spki(&with_params, &vk)).is_err());
+        assert!(ssl_parse_peer_subject_public_key_info(&spki(&with_params, vk)).is_err());
     }
 }

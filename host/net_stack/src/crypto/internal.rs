@@ -86,6 +86,12 @@ pub fn constant_time_select_int(mask: CryptoWord, a: i32, b: i32) -> i32 {
     constant_time_select_w(mask, a as CryptoWord, b as CryptoWord) as i32
 }
 
+/// constant_time_select_32: constant_time_select_w over 32-bit values.
+#[inline(always)]
+pub fn constant_time_select_32(mask: CryptoWord, a: u32, b: u32) -> u32 {
+    constant_time_select_w(mask, a as CryptoWord, b as CryptoWord) as u32
+}
+
 /// constant_time_select_8: `a` where `mask` is all ones and `b` where it is zero. The mask goes through the
 /// barrier as a word, then narrows.
 #[inline(always)]
@@ -143,5 +149,7 @@ mod tests {
         assert_eq!(constant_time_eq_int_8(0, 1), 0);
         assert_eq!(constant_time_select_8(t, 1, 2), 1);
         assert_eq!(constant_time_select_8(0, 1, 2), 2);
+        assert_eq!(constant_time_select_32(t, 1 << 31, 2), 1 << 31);
+        assert_eq!(constant_time_select_32(0, 1 << 31, 2), 2);
     }
 }

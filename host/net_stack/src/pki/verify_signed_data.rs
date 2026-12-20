@@ -5,6 +5,9 @@
 use super::parse_values::BitString;
 use super::signature_algorithm::SignatureAlgorithm;
 use crate::crypto::fipsmodule::digest::EvpMd;
+use crate::crypto::fipsmodule::mldsa::{
+    mldsa44_marshal_public_key, mldsa65_marshal_public_key, mldsa87_marshal_public_key,
+};
 use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_INTEGER, CBS_ASN1_NULL, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb,
@@ -101,9 +104,9 @@ pub fn marshal_public_key(key: &PublicKey) -> Vec<u8> {
             Some(OID_SECP521R1),
             k.to_sec1_point(compress(form)).as_bytes().to_vec(),
         ),
-        PeerKey::MlDsa44(k) => (OID_ML_DSA_44, None, k.encode().to_vec()),
-        PeerKey::MlDsa65(k) => (OID_ML_DSA_65, None, k.encode().to_vec()),
-        PeerKey::MlDsa87(k) => (OID_ML_DSA_87, None, k.encode().to_vec()),
+        PeerKey::MlDsa44(k) => (OID_ML_DSA_44, None, mldsa44_marshal_public_key(k)),
+        PeerKey::MlDsa65(k) => (OID_ML_DSA_65, None, mldsa65_marshal_public_key(k)),
+        PeerKey::MlDsa87(k) => (OID_ML_DSA_87, None, mldsa87_marshal_public_key(k)),
         PeerKey::Ed25519(_) => unreachable!("parse_public_key refuses Ed25519"),
     };
     let mut cbb = Cbb::new();
