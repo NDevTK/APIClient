@@ -12,12 +12,16 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/layout/flow_placement.h"
+#include "core/layout/layout_question.h"
 
-/* The margin box of float `f` in its context root's content-box frame. Places every earlier float of the context
-   that is not yet placed first. False ("not yet") when a walk or measurement it needs was deferred; `*out` is
-   then unwritten. Asked only with a placement record held (checked): the record holds the walks' frames it
-   reads. */
+/* The margin box of float `f` in its context root's content-box frame: the record's, or LAYOUT_Q_FLOAT_PLACE's
+   answer. False ("not yet") when that question was deferred; `*out` is then unwritten. Asked only with a placement
+   record held (checked): the record holds the walks' frames it reads. */
 bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out);
+/* LAYOUT_Q_FLOAT_PLACE's body, entry `at` of the job's stack: asks the placement of the float before `q`'s, then
+   places it and records it, or, for a float on a line, asks its containing block's walk, whose line box fill
+   places it. */
+void float_placement_question_run(LayoutQuestion q, size_t at);
 
 /* The placement of float `f`, which sits on a line (`block_flow_float_on_line`), from `top` in the context root's
    frame: the line box fill's choice of the line it starts at (CSS 2.2 §9.5: "if there is a line box, the outer

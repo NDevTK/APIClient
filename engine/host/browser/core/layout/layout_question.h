@@ -28,7 +28,8 @@
    - The four flex kinds (a flex container), LAYOUT_Q_INTRINSIC_INLINE and LAYOUT_Q_ORIGIN (any element with a
      box): `code` 1. LAYOUT_Q_CONTENT_BOX: the same, `code` 1 horizontal and 2 vertical.
    - LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS: a table box named by core/layout/table_box.h's
-     `table_ref_key`; `code` 1 with the size a flex or grid container assigns and 2 without it. */
+     `table_ref_key`; `code` 1 with the size a flex or grid container assigns and 2 without it.
+   - LAYOUT_Q_FLOAT_PLACE: a float; `code` 1. */
 #define LAYOUT_QUESTIONS(X) \
     X(LAYOUT_Q_USED_VALUE_PX, "CSS 2.1 §6.1.3 \"Used values\"' used box-model length") \
     X(LAYOUT_Q_UV_SIZED, \
@@ -45,7 +46,8 @@
     X(LAYOUT_Q_FLEX_MAIN_BLOCK, "css-flexbox-1 §9.9.1 \"Flex Container Intrinsic Main Sizes\"' block-axis size") \
     X(LAYOUT_Q_TABLE_WIDTHS, \
       "CSS 2.1 §17.5.2 \"Table width algorithms: the 'table-layout' property\"' used column widths") \
-    X(LAYOUT_Q_TABLE_HEIGHTS, "CSS 2.1 §17.5.3 \"Table height algorithms\"' used row heights")
+    X(LAYOUT_Q_TABLE_HEIGHTS, "CSS 2.1 §17.5.3 \"Table height algorithms\"' used row heights") \
+    X(LAYOUT_Q_FLOAT_PLACE, "CSS 2.2 §9.5.1 \"Positioning the float: the float property\"' margin box of one float")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

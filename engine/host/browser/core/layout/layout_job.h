@@ -103,7 +103,7 @@ typedef struct {
    `column` container's automatic block size, core/layout/flex_intrinsic_size.h), `px` for
    LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_widths` and `table_heights` for
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
-   in the answer storage). */
+   in the answer storage), and `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
 struct TableUsedHeights;
@@ -122,6 +122,7 @@ typedef union {
     CssPx                         px;
     const struct TableUsedWidths  *table_widths;
     const struct TableUsedHeights *table_heights;
+    FlowFloatBox                  float_box;
 } LayoutAnswer;
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */

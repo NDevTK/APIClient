@@ -3339,6 +3339,9 @@ bool block_flow_drive_deferred(LayoutJobDrive *d)
         case LAYOUT_Q_TABLE_HEIGHTS:
             table_heights_question_run(q, at);
             break;
+        case LAYOUT_Q_FLOAT_PLACE:
+            float_placement_question_run(q, at);
+            break;
         default:
             DFAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "
                   "stacks only the kinds dispatched here");
@@ -3920,72 +3923,36 @@ lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t
     return NULL;
 }
 
-/* The static top `block_flow_static_child_top_ask` answers, or (`flt`) a float's outer top as §9.5.1 starts
-   it: where §9.4.1's stack stands at the float's place, the margins already met resolved and the float's own
-   not among them (floats' margins do not collapse, §8.3.1). */
-static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
+/* Where §9.4.1's stack stands at the start of the run element `el` sits in, in its static-position containing block
+   `cb`'s content: the run's start as the walk recorded it (`*start`) and the block-level box it follows (`*after`,
+   NULL for the container's first run), and whether the content order reached `el` (`*reached`). Asks `cb`'s
+   content styles and its stack; false ("not yet") when one was deferred. */
+static bool bf_static_run_start_ask(lxb_dom_element_t *el, lxb_dom_element_t *cb, lxb_dom_node_t **after,
+                                    bool *reached, FlowRunStart *start)
 {
-    lxb_dom_element_t *cb;
-    lxb_dom_node_t *n, *after;
-    BlockFlowRun before;
-    FlowRunStart start = { css_px(0.0), css_px(0.0), css_px(0.0), false };
-    BfRun run;
-    CssPx margin;
-    bool reached = false, held, split;
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    lxb_dom_element_t *ae;
+    bool held;
+    BfBox w;
     char nbuf[160], cbuf[160];
 
-    DCHECK(el != NULL, "CSS 2.1 §10.3.7's static position was asked for with no element");
-    n = lxb_dom_interface_node(el);
-    cb = block_flow_static_position_containing_block(el);
-    /* That entry's DFAIL answers no block container on its release arm: the container's top then stands. */
-    if (cb == NULL) {
-        *out = css_px(0.0);
-        return true;
-    }
-    /* §10.3.7's Note first, because every other step below is written about a box on §9.4.1's stack and this
-       is what decides whether the hypothetical box is one. A float has no hypothetical box: it sits where it is
-       in its container's content. */
-    /* An inline-level hypothetical box in a run that generates line boxes is on a line, and its static position
-       is css-position-3 §3.5.3's position along that line (core/layout/line_box.h), never this stack's. In a
-       run that generates none, the line box it would open starts where the stack stands.
-       Named residual: that line's own alignment (css-text-4 §7.1 `text-align`) is not applied, which the next
-       diff builds from the fill over the hypothetical run; its absence shows as an absolutely positioned box
-       with `auto` insets, alone in a centered container's run, placed at the run's start edge. */
     /* Each DFAIL's release arm below reads the start of the run `after` names, the container's first where
        nothing was reached, so a gap places the box at a run start the walk records. */
     if (!block_flow_content_styles_ask(cb)) return false;
-    after = bf_static_run_after(cb, n, &reached);
-    if (!reached)
+    *reached = false;
+    *after = bf_static_run_after(cb, n, reached);
+    if (!*reached)
         DFAILF("%s, whose static-position containing block is %s: CSS 2.2 §9.2.1.1's content order for that "
                "container reaches neither this element nor an in-flow inline box holding it, so a box of another "
                "kind (a table-internal box) stands between them. BUILD the static position that box's own module "
                "states for an absolutely positioned child",
                box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
-    DCHECKF(flt || !block_flow_static_box_on_line(el),
-            "%s, in %s: CSS 2 §9.4.1's stack was asked the static top of a hypothetical box that is inline-level "
-            "and on a line, which is line_box_static_position_ask's to answer",
-            box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
-    /* §9.2.1.1's split: a block-level hypothetical box after inline-level content in its run breaks that run
-       (and any inline box holding it) into the anonymous block box before it and one after, so it sits below
-       the first, whose content is the run up to the element. */
-    before.after = after;
-    before.end = n;
-    /* A float on a line is the line box fill's to place (`block_flow_float_on_line`), so its static top is
-       never asked. */
-    DCHECKF(!flt || !block_flow_float_on_line(el),
-            "%s, in %s: the stack's starting top was asked of a float the line box fill places",
-            box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
-    split = reached && !flt && block_flow_run_generates_box(cb, before);
-    {
-        lxb_dom_element_t *ae = after != NULL ? lxb_dom_interface_element(after) : NULL;
-        BfBox w;
-
-        /* A run start recorded before the stack stopped is final, as a position is. */
-        held = flow_placement_run_peek(cb, ae, &start);
-        if (!held) {
-            if (!bf_stack_ask(cb, BF_BASELINE_NONE, &w)) return false;
-            held = flow_placement_run_peek(cb, ae, &start);
-        }
+    ae = *after != NULL ? lxb_dom_interface_element(*after) : NULL;
+    /* A run start recorded before the stack stopped is final, as a position is. */
+    held = flow_placement_run_peek(cb, ae, start);
+    if (!held) {
+        if (!bf_stack_ask(cb, BF_BASELINE_NONE, &w)) return false;
+        held = flow_placement_run_peek(cb, ae, start);
     }
     if (!held)
         /* Its release arm reads `start`'s zeros: the container's top content edge. */
@@ -3996,11 +3963,52 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
                "have come apart, which they can only do if one of them classified a child differently from "
                "the other",
                box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
+    return true;
+}
+
+/* The static top `block_flow_static_child_top_ask` answers. */
+static bool bf_static_top_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    lxb_dom_element_t *cb;
+    lxb_dom_node_t *after;
+    BlockFlowRun before;
+    FlowRunStart start = { css_px(0.0), css_px(0.0), css_px(0.0), false };
+    BfRun run;
+    CssPx margin;
+    bool reached, split;
+    char nbuf[160], cbuf[160];
+
+    DCHECK(el != NULL, "CSS 2.1 §10.3.7's static position was asked for with no element");
+    cb = block_flow_static_position_containing_block(el);
+    /* That entry's DFAIL answers no block container on its release arm: the container's top then stands. */
+    if (cb == NULL) {
+        *out = css_px(0.0);
+        return true;
+    }
+    /* §10.3.7's Note first, because every other step below is written about a box on §9.4.1's stack and this
+       is what decides whether the hypothetical box is one. */
+    /* An inline-level hypothetical box in a run that generates line boxes is on a line, and its static position
+       is css-position-3 §3.5.3's position along that line (core/layout/line_box.h), never this stack's. In a
+       run that generates none, the line box it would open starts where the stack stands.
+       Named residual: that line's own alignment (css-text-4 §7.1 `text-align`) is not applied, which the next
+       diff builds from the fill over the hypothetical run; its absence shows as an absolutely positioned box
+       with `auto` insets, alone in a centered container's run, placed at the run's start edge. */
+    if (!bf_static_run_start_ask(el, cb, &after, &reached, &start)) return false;
+    DCHECKF(!block_flow_static_box_on_line(el),
+            "%s, in %s: CSS 2 §9.4.1's stack was asked the static top of a hypothetical box that is inline-level "
+            "and on a line, which is line_box_static_position_ask's to answer",
+            box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
+    /* §9.2.1.1's split: a block-level hypothetical box after inline-level content in its run breaks that run
+       (and any inline box holding it) into the anonymous block box before it and one after, so it sits below
+       the first, whose content is the run up to the element. */
+    before.after = after;
+    before.end = lxb_dom_interface_node(el);
+    split = reached && block_flow_run_generates_box(cb, before);
     run.pos = start.run_pos;
     run.neg = start.run_neg;
     /* CSS 2.2 §8.3's vertical margins "will not have any effect on non-replaced inline elements". */
     margin = css_px(0.0);
-    if (!flt && block_flow_hypothetical_is_block_level(el) && !bf_hypothetical_margin_top_ask(el, cb, &margin))
+    if (block_flow_hypothetical_is_block_level(el) && !bf_hypothetical_margin_top_ask(el, cb, &margin))
         return false;
     if (split) {
         BfBox a;
@@ -4028,7 +4036,7 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
 
 bool block_flow_static_child_top_ask(lxb_dom_element_t *el, CssPx *out)
 {
-    return bf_static_top_ask(el, false, out);
+    return bf_static_top_ask(el, out);
 }
 
 bool block_flow_float_on_line(lxb_dom_element_t *f)
@@ -4068,9 +4076,30 @@ bool block_flow_float_top_ask(lxb_dom_element_t *f, CssPx *out)
 {
     char nbuf[160];
 
+    lxb_dom_element_t *cb;
+    lxb_dom_node_t *after;
+    FlowRunStart start = { css_px(0.0), css_px(0.0), css_px(0.0), false };
+    BfRun run;
+    bool reached;
+    char cbuf[160];
+
     DCHECKF(f != NULL && block_flow_is_floated(f), "%s: §9.5.1's starting top was asked of a box that does not "
             "float", f != NULL ? box_subject(f, nbuf, sizeof nbuf) : "(no element)");
-    return bf_static_top_ask(f, true, out);
+    cb = block_flow_static_position_containing_block(f);
+    if (cb == NULL) {
+        *out = css_px(0.0);
+        return true;
+    }
+    /* A float has no hypothetical box: it sits where it is in its container's content, in no split run, and its
+       own margin is not among the margins met (floats' margins do not collapse, §8.3.1). */
+    if (!bf_static_run_start_ask(f, cb, &after, &reached, &start)) return false;
+    DCHECKF(!block_flow_float_on_line(f),
+            "%s, in %s: the stack's starting top was asked of a float the line box fill places",
+            box_subject(f, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
+    run.pos = start.run_pos;
+    run.neg = start.run_neg;
+    *out = bf_static_margin_edge(start.pos, run, css_px(0.0), start.escaping);
+    return true;
 }
 
 CssPx block_flow_static_child_top(lxb_dom_element_t *el)
