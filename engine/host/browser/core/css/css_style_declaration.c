@@ -2228,9 +2228,8 @@ static void cssd_append_declaration(CssBuf *out, bool *first, const char *name, 
  *
  * §6.6 models a block's declarations as a LIST, and its serialization walks that list twice over: once per
  * declaration, and once per shorthand that could cover a group of them. The loop needs to look BACKWARDS and
- * FORWARDS across the whole block — the shorthand's longhands may sit anywhere, and the logical-property-group
- * step asks what sits BETWEEN them — which is one of the two reasons the declarations are lifted out of
- * lexbor's arena into a CssDecls first. The other is that they are LONGHANDS: what the arena holds is what the
+ * FORWARDS across the whole block, since the shorthand's longhands may sit anywhere, which is one of the two
+ * reasons the declarations are lifted out of lexbor's arena into a CssDecls first. The other is that they are LONGHANDS: what the arena holds is what the
  * author wrote. */
 
 /* ONE PASS OF §6.6's SHORTHAND LOOP: can `shorthand` stand for a group of `d`'s not-yet-serialized
@@ -2248,7 +2247,7 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
     const char *const *lh;
     const char *values[CSS_SHORTHAND_MAX_LONGHANDS];
     unsigned at[CSS_SHORTHAND_MAX_LONGHANDS];
-    unsigned n, i, j, lo, hi;
+    unsigned n, i, j;
     bool important;
     char *value;
 
@@ -2285,39 +2284,16 @@ static bool cssd_try_shorthand(const CssDecls *d, bool *done, const char *shorth
         if (!d->v[at[i]].value) return false;
         values[i] = cssd_decl_value_in(&d->v[at[i]], form);
     }
-    lo = hi = at[0];
-    for (i = 1; i < n; i++) {
-        if (at[i] < lo) lo = at[i];
-        if (at[i] > hi) hi = at[i];
-    }
     /* "If there are one or more CSS declarations in current longhands that have their important flag set and
        one or more with it unset, continue" — one declaration cannot carry two priorities. */
     important = d->v[at[0]].important;
     for (i = 1; i < n; i++)
         if (d->v[at[i]].important != important) return false;
-    /* "If there is any declaration in declaration block in between the first and the last longhand in current
-       longhands which belongs to the same logical property group, but has a different mapping logic as any of
-       the longhands in current longhands, and is not in current longhands, continue."
-       css-logical-1 §4 "Flow-Relative Box Model Properties" is why — the same section cssd_decls_collect's
-       own note cites for the same sentence, which is what made the css-logical-1 §2 that stood here visible:
-       the two members of such a pair "share a
-       computed value ... determined by
-       cascading the declarations of both properties together as one", so which of them came LAST decides the
-       answer. Writing the shorthand would move its longhands to one position and reorder them across the
-       flow-relative declaration sitting between — a different cascade for the same bytes. */
-    for (j = lo + 1; j < hi; j++) {
-        CssLogicalGroup group;
-        bool physical = true, mine = true, chosen = false;
-
-        for (i = 0; i < n; i++)
-            if (at[i] == j) { chosen = true; break; }
-        if (chosen) continue;
-        group = css_logical_group_of(d->v[j].name, &physical);
-        /* A property in no group pairs with nothing, so it cannot reorder one. */
-        if (group == CSS_LOGICAL_GROUP_NONE) continue;
-        for (i = 0; i < n; i++)
-            if (css_logical_group_of(lh[i], &mine) == group && mine != physical) return false;
-    }
+    /* §6.6's next step, "If any of the intermixed properties in decls between used longhands belong to the same
+       logical property group as a longhand in used longhands but have a different mapping logic, and are not in
+       used longhands, continue", is not taken: Chrome 155.0.8059.84 serializes `margin-inline-start: 1px;
+       margin-left: 2px; margin-inline-end: 3px` as `margin-inline: 1px 3px; margin-left: 2px;`, and Blink's
+       StylePropertySerializer::AsText at that tag has no such step. */
     /* "Let value be the result of invoking serialize a CSS value with current longhands. If value is the empty
        string, continue with the steps labeled shorthand loop." */
     value = css_shorthand_serialize_value_in(shorthand, (const char *const *)values, form);
