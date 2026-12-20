@@ -5527,6 +5527,15 @@ function coldRoundTripStages(bin, kind) {
                                         coldRoundTrip(v1, v2, store) + " — residue at " + store);
   /* The negative control for cold_resume's root CHECK: the same residue handed to a session rooted under a name
      no instance parked it under must abort at that CHECK, so the positive session above is evidence. */
+  /* The same residue resumed as another build's would be: every record the writer sealed to its own build is
+     skipped and every member replays from its recipe, so the rows test_forced scores in SESS_RESUME_OTHER read. */
+  const v2b = bin === null
+    ? skipped("session TWO-B (--cold-resume-other-build)", "the native program is not this checkout's build")
+    : !residue
+    ? skipped("session TWO-B (--cold-resume-other-build)", "session ONE wrote no residue for it to resume from")
+    : runChild("session TWO-B (--cold-resume-other-build)", bin, ["--cold-resume", store, "--cold-resume-other-build"],
+               "every member replays from its recipe here; a divergence names the feature whose state a replay " +
+               "does not rebuild");
   const v3 = coldRootControl(bin, residue);
   const third = coldThirdSession(bin, residue, store, whole, v2);
   /* COLLECTED, NOT REPORTED, and the difference is a whole stage. `report()` ALWAYS exits — both arms end in
@@ -5540,7 +5549,8 @@ function coldRoundTripStages(bin, kind) {
      fixture records having had three times — and `native cold` answered with a cold verdict and no fixture at
      all. The two are INDEPENDENT questions about one binary, so they are two stages of one report, and a red
      cold round trip must not decide whether the fixture is exercised. */
-  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE), v3,
+  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE),
+          onHost(v2b, STAGE_HOST.NATIVE), v3,
           ...third];
 }
 /* A third session. Session TWO's residue is resumed again and its frontier parked at the first consultation
