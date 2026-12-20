@@ -41,7 +41,8 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
     const char *mk_why[4] = { NULL, NULL, NULL, NULL }, *pr_why[2] = { NULL, NULL }, *pl_why[2] = { NULL, NULL };
     int mk_tt[4] = { 1, 1, 1, 1 }, pr_tt[2] = { 1, 1 }, pl_tt[2] = { 1, 1 }, i, seen, marked, plain;
     const char *to_why = NULL, *tn_why = NULL, *tf_why = NULL, *go_why = NULL, *fg_why = NULL, *gs_why = NULL;
-    int to_tt = 1, tn_tt = 1, tf_tt = 1, go_tt = 1, fg_tt = 1, gs_tt = 1;
+    const char *tl_why = NULL, *gl_why = NULL;
+    int to_tt = 1, tn_tt = 1, tf_tt = 1, go_tt = 1, fg_tt = 1, gs_tt = 1, tl_tt = 1, gl_tt = 1;
     char to_src[1024] = "", go_src[1024] = "";
     int has_go = s_rooted_source(js, "request", "[go]", go_src, sizeof go_src);
 
@@ -57,6 +58,16 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
              "the click-sent request whose host a query value decides did not fire");
     fold_row(&go_tt, &go_why, has_go && s_field(js, "request", go_src, "\"acts\":"),
              "the click-sent request's finding lists no act, so its proof omits the click it needs");
+    /* Each request finding states the request its fire saw leave, with the method and credentials mode its own
+       fetch() call gave, so a value copied from another request or defaulted fails one of the two. */
+    fold_row(&tl_tt, &tl_why,
+             to_src[0] && s_field(js, "request", to_src, "\"requestLeft\":{\"method\":\"GET\",\"url\":\"") &&
+                 s_field(js, "request", to_src, "\"destination\":\"\",\"credentials\":\"include\"}"),
+             "the fragment-addressed request's finding does not state it left as a credentialed GET fetch()");
+    fold_row(&gl_tt, &gl_why,
+             has_go && s_field(js, "request", go_src, "\"requestLeft\":{\"method\":\"POST\",\"url\":\"") &&
+                 s_field(js, "request", go_src, "\"destination\":\"\",\"credentials\":\"omit\"}"),
+             "the click-sent request's finding does not state it left as an uncredentialed POST fetch()");
     for (i = 0; i < 4; i++) {
         rq_marks(js, marked_at[i], &seen, &marked, &plain);
         fold_row(&mk_tt[i], &mk_why[i], seen > 0, "NOT REACHED: there is no record of this address");
@@ -96,6 +107,8 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
         { "rq-to-no-record", tn_tt, "rqTo", SESS_EXPLORE, tn_why, .reach = "rq-to-found" },
         { "rq-to-fired", tf_tt, "rqTo", SESS_EXPLORE, tf_why },
         { "rq-go-fired-with-act", go_tt, "rqGoBtn", SESS_EXPLORE, go_why },
+        { "rq-to-left-stated", tl_tt, "rqTo", SESS_EXPLORE, tl_why, .gate = "rq-to-fired" },
+        { "rq-go-left-stated", gl_tt, "rqGoBtn", SESS_EXPLORE, gl_why },
         { "rq-go-record-same-origin", gs_tt, "rqGoBtn", SESS_EXPLORE, gs_why },
         { "rq-id-marked", mk_tt[0], "rqId", SESS_EXPLORE, mk_why[0] },
         { "rq-other-marked", mk_tt[1], "rqH", SESS_EXPLORE, mk_why[1] },

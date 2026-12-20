@@ -328,7 +328,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
 
 /* EVERY DETECTED SINK as a JSON ARRAY (caller frees). Two entry shapes, because a sink is in one of two states
    and they must never be confused:
-     fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"cspBlocks":".."][,"trustedTypes":"script"]
+     fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"requestLeft":{..}][,"cspBlocks":".."]
+                      [,"trustedTypes":"script"]
                       ,"searched":N[,"deliveryProbed":B][,"sourceEncodes":".."][,"sourceDelivers":".."]
                       [,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."][,"precondition":".."]
                       [,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]][,"pinnedSources":[..]]}`
@@ -567,6 +568,10 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     the string where it stands), "parse-insert" (an auto-firing handler in markup, at insertion,
                     no interaction), "navigation" (a `javascript:` URL, when the navigation happens). ALWAYS
                     present — a PoC that does not say how it fires is not reproducible.
+     `requestLeft`  the request the fire observed leaving for the attacker's host, present exactly on a request
+                    finding: `{method, url, addressClass, destination, credentials}`, `addressClass` and
+                    `credentials` in core/fetch/fetch.h's spellings and `destination` Fetch §2.2.5 Requests'
+                    destination, the empty string included. The trusted zone computes the egress signals from it.
      `cspBlocks`    the page's serialized CSP, present only when it kills THIS vector. Absent = CSP §4.2.3
                     "Should element's inline type behavior be blocked by Content Security Policy?" returned
                     "Allowed", or the class has no inline check: an `eval` fires only past §4.4.1
@@ -585,14 +590,9 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     the strongest thing a parked markup search can say — the source's own transform is the
                     whole of the failure and no re-derivation reaches past it. It is never emitted from the
                     permissive initial table, which would report "all of them arrive" for a question nobody
-                    has asked. ABSENT IS THREE FACTS AND IS READ WITH `deliveryProbed` BELOW OR NOT AT ALL,
-                    and this entry used to say TWO and name the wrong pair: the source declares no
-                    percent-encode set (nothing is in question — `sourceEncodes` is then absent too), no
-                    delivery probe of this search has reached a sink yet (no measurement was taken), or one
-                    HAS and the page destroyed every token it was built out of (a measurement, and the
-                    loudest this instrument takes). The third was invisible: `deliv_seen` is raised per TOKEN
-                    FOUND, so a probe the page ate reported exactly what an unscheduled search reports, and
-                    the two take opposite work.
+                    has asked. Absent is three facts, read with `deliveryProbed` below: the source declares no
+                    percent-encode set (`sourceEncodes` is then absent too), no delivery probe of this search has
+                    reached a sink yet, or one has and the page destroyed every token it was built out of.
      `deliveryProbed` HOW MANY TIMES THAT PROBE REACHED A SINK — `witnessed`'s counterpart for the search's
                     OTHER instrument, and the field that makes the absence above readable. Counted at the
                     arrival, before a single token is looked for, so the zero means "not yet" and nothing

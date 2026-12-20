@@ -393,12 +393,17 @@ static void candidate_measured(void);
    none. `attack` is the attacker's ordered steps the fired world delivered (attack_json), owned. */
 /* `recipe` is the fired world's recipe in solver/recipe.h's format (fired_recipe), `recipe_len` its length and
    `digest` its SHA-256; `marker` the witness marker its payload fired under. */
-/* `left_method` and `left_url` are a request finding's request as its fire observed it leave for the attacker's
-   host (request_parked_at), owned; NULL for every other class. `first` is whether no earlier finding held its
-   NOVELTY_FINDING identity when it was stored: the one the zone's take states for that identity. */
+/* The request a request finding's fire observed leaving for the attacker's host (request_parked_at): its method,
+   URL and Fetch §2.2.5 Requests destination, owned, and the credentials mode and address class its producer
+   stated. */
+typedef struct { char *method, *url, *destination; FetchCredentialsMode credentials; FetchAddressClass address; }
+        RequestLeft;
+/* `left` is a request finding's leaving request; its `method` is NULL for every other class. `first` is whether no
+   earlier finding held its NOVELTY_FINDING identity when it was stored: the one the zone's take states for that
+   identity. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
-                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; char *left_method, *left_url; int first; }
+                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; int first; }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -2042,6 +2047,18 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     recipe_free(r);
 }
 
+/* The facts of leaving request `req` a request finding states, copied; NULL strings where the allocator refused,
+   which record_sink's store check refuses. The park placed both enums before the request left
+   (solver/engine.c's pending_park_request) and declined an address with no bytes. */
+static RequestLeft request_left_of(const FetchRequest *req) {
+    DCHECK(req->destination != NULL && req->credentials != FETCH_CREDENTIALS_UNPLACED &&
+               (req->address == FETCH_ADDRESS_CONCRETE || req->address == FETCH_ADDRESS_EXAMPLE),
+           "a request left the engine with no destination, no credentials mode, or an address that is not bytes");
+    return (RequestLeft){ .method = reclaim_strdup(req->method), .url = reclaim_strdup(req->url),
+                          .destination = reclaim_strdup(req->destination), .credentials = req->credentials,
+                          .address = req->address };
+}
+
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
     /* A finding is a pending search that solved, so the two lists are one list in two states: the parked emit
        subtracts findings by (class, source), and a finding with no pending twin would report as both fired and
@@ -2107,13 +2124,13 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
         .attack = attack_json(ctx, flow_running()),
-        .left_method = cls == SINK_REQUEST ? reclaim_strdup(g_request_left->method) : NULL,
-        .left_url = cls == SINK_REQUEST ? reclaim_strdup(g_request_left->url) : NULL,
+        .left = cls == SINK_REQUEST ? request_left_of(g_request_left) : (RequestLeft){ 0 },
     };
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
-    CHECK(f->source && f->poc && f->root && f->attack && (cls != SINK_REQUEST || (f->left_method && f->left_url)),
+    CHECK(f->source && f->poc && f->root && f->attack &&
+              (cls != SINK_REQUEST || (f->left.method && f->left.url && f->left.destination)),
           "solve: OOM storing a fire-verified @S PoC — the finding is the proof, and a half-stored one corrupts "
           "every later read of the report rather than losing it. The delivery ROOT is part of that proof: §S(d) "
           "requires every emitted PoC to carry its reproduction envelope, and a finding that lost its root "
@@ -3262,8 +3279,8 @@ static int search_link(Cand *e) {
         gate_drop_base(e, fd->root);
         gate_learn(e, fd->root, val, 1);
         free(val);
-        e->serve_method = reclaim_strdup(fd->left_method);
-        e->serve_url = reclaim_strdup(fd->left_url);
+        e->serve_method = reclaim_strdup(fd->left.method);
+        e->serve_url = reclaim_strdup(fd->left.url);
         CHECK(e->serve_method && e->serve_url, "solve: OOM linking a search to its request");
         return 1;
     }
@@ -4623,6 +4640,19 @@ static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
     /* Every PoC carries its reproduction envelope, starting with what makes it run, from the sink's own fire
        oracle (see SINKS). */
     json_buf_raw(b, ","); json_buf_key(b, "firesOn"); json_buf_str(b, sc->fires_on);
+    /* The request a request finding's fire observed leaving, with the facts its egress signals are computed from. */
+    DCHECK((f->cls == SINK_REQUEST) == (f->left.method != NULL),
+           "a request finding holds no leaving request, or another class's finding holds one");
+    if (f->left.method) {
+        json_buf_raw(b, ","); json_buf_key(b, "requestLeft");
+        json_buf_raw(b, "{"); json_buf_key(b, "method"); json_buf_str(b, f->left.method);
+        json_buf_raw(b, ","); json_buf_key(b, "url"); json_buf_str(b, f->left.url);
+        json_buf_raw(b, ","); json_buf_key(b, "addressClass"); json_buf_str(b, fetch_address_token(f->left.address));
+        json_buf_raw(b, ","); json_buf_key(b, "destination"); json_buf_str(b, f->left.destination);
+        json_buf_raw(b, ","); json_buf_key(b, "credentials");
+        json_buf_str(b, fetch_credentials_token(f->left.credentials));
+        json_buf_raw(b, "}");
+    }
     /* A firing breakout in the model is not yet a working exploit: it must run under the page's actual policy,
        and an inline `onerror` is dead under `script-src 'self'`. The finding stays and carries what blocks it
        ("sink real, CSP blocks"). The PoC is the `source` §6.7.3.3 is asked about, with a NULL element because
@@ -5055,7 +5085,7 @@ void solve_free(void) {
         free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
         free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
         free(g_sinks[i].recipe);
-        free(g_sinks[i].left_method); free(g_sinks[i].left_url);
+        free(g_sinks[i].left.method); free(g_sinks[i].left.url); free(g_sinks[i].left.destination);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
     g_sinks_taken = 0;
