@@ -458,7 +458,7 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     if (matched) {

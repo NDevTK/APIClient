@@ -74,7 +74,7 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     }
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     done = layout_job_drive_begin_resting(&d) && hit_test_ask(&s->hit, &d);
     layout_job_drive_end(&d);

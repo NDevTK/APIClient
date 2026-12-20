@@ -51,33 +51,28 @@ typedef enum {
        reached from HTML §7.5.3 "Loading XML documents". Cost: one production instance, whose size the document
        chooses ([14] `CharData` is as long as the response makes it). */
     REST_UNIT_XML_CONSTRUCTS,
-    /* One box folded into a scrolling area, CSSOM View §2 "Terminology"'s extreme over "all of the element's
-       descendants' boxes", walked by core/layout/scrolling_area.h's cursor: a descendant's margin edge, one
-       inline formatting context, or one anonymous block box. core/dom/element_scrolling.c's scroll-into-view
-       yields to the scheduler after each unit. Cost: one box's derivation, which lays out what it asks, so the
-       document sizes it; bound (2) is asserted around each unit. */
-    REST_UNIT_LAYOUT_DESCENDANTS,
     /* One style rule tested against one element by the author origin's match (core/css/css_match_result.h),
        built under a resting drive. Past this many the build parks its position in the job's cascade record and
        the drive rests. Cost: one selector match, whose compound and attribute tests the sheet chooses; bound
-       (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+       (2) is asserted by the REST_UNIT_LAYOUT_WORK bracket. */
     REST_UNIT_CASCADE_RULES,
     /* One rule of a style sheet's rule tree written into the author origin's emission (core/css/css_rule.h's
        cascade walk) under a resting drive. Past this many the walk parks its frames in the job's cascade record
        and the drive rests. Cost: one rule's serialization, and a conditional group rule's condition; bound (2)
-       is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+       is asserted by the REST_UNIT_LAYOUT_WORK bracket. */
     REST_UNIT_CASCADE_EMITS,
     /* One byte of a style sheet's text tokenized by its parse (core/css/css_sheet_parse.h): the run suspends
        after this many, and a resting drive's parse rests between two suspensions. Cost: CSS Syntax 3 §5.4.3's
        tokenization and the rules it builds, linear in the bytes; bound (2) is asserted by the
-       REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+       REST_UNIT_LAYOUT_WORK bracket. */
     REST_UNIT_CSS_PARSE_BYTES,
     /* One unit of engine work (opcodes and host charges, core/timing/thread_work.h) a resting drive spends in
        one activation (core/layout/layout_job.h): layout's rest granularity, beside the cascade's two counts
        above. A box's question body, a line box item and metric, a scanned element's style ask and a cascade the
-       drive builds each charge their work as they run, so a body, a fill or a scan checks the allowance before
-       its next step and holds its place where it is spent, and the step machine that owns the drive rests.
-       Cost: one unit, by definition; bound (2) is asserted by the REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+       drive builds each charge their work as they run, as does a scrolling area walk's fold of one box
+       (core/layout/scrolling_area.h), so a body, a fill, a scan or a walk checks the allowance before its next
+       step and holds its place where it is spent, and the step machine that owns the drive rests. Cost: one
+       unit, by definition; bound (2) is asserted by the bracket each resting step opens around its activation. */
     REST_UNIT_LAYOUT_WORK,
     /* One unit of the cycle collector's work (quickjs.h's JS_GCStep: an object or an edge visited, or a slot a
        teardown releases) in one collector step, of the trial or of the freeing. The slice the collector holds

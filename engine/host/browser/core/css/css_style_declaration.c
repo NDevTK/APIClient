@@ -1882,7 +1882,7 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
    drive (layout_job_parse_take), and `*parked` answers NULL for a parse the drive stopped.
    Named residual. Not covered: without `rests` the parse runs to its end for a reader that cannot rest. Next
    diff: that reader answers "not yet" under a resting drive and the parse rests between steps. Its absence
-   shows as a single sheet's parse charging several rest units of bytes inside one REST_UNIT_LAYOUT_DESCENDANTS
+   shows as a single sheet's parse charging several rest units of bytes inside one REST_UNIT_LAYOUT_WORK
    bracket. */
 static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, size_t len, uint64_t digest,
                                                bool rests, bool *parked, CssdSheetParse *scratch)
@@ -5946,7 +5946,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     /* §7.2's obj: a pseudo-element's record is the job's, so it is named again on every activation. */

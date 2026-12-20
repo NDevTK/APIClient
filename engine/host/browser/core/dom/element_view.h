@@ -288,7 +288,7 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]);
    its own, so it does not rest where the page's own `getBoundingClientRect` does (paint and scrollIntoView ask
    first, and read through the served entry below). Next diff builds: `element_view_client_rects_ask` above,
    asked by its step machine before it reads.
-   Absence shows as: a REST_UNIT_LAYOUT_DESCENDANTS unit over the quantum inside it. */
+   Absence shows as: a REST_UNIT_LAYOUT_WORK unit over the quantum inside it. */
 /* The same read, for a caller whose `asker` asked `el`'s client rectangles first in this job: asserted served
    (core/layout/layout_job.h's LayoutJobServed). */
 void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);

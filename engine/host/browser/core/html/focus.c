@@ -1630,7 +1630,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
             r = layout_job_fork(ctx, hdr, s->job);
             if (r) return r;
-            rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+            rest_unit_begin(REST_UNIT_LAYOUT_WORK);
             layout_job_enter(s->job);
             matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(n);
             layout_job_drive_end(&d);

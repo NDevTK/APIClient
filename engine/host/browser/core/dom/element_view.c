@@ -751,7 +751,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
         rc = layout_job_fork(ctx, hdr, s->job);
         if (rc) return rc;
-        rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(s->job);
         matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
         /* Steps 1 to 10 run inside the same drive, so the computed values they read are the job's held
@@ -884,8 +884,8 @@ static char *ev_scroll_keyword(JSContext *ctx, JSValueConst v, const char *membe
  * for core/dom/element_scrolling.h's reason: every scroll here is an instant one. */
 
 /* Step 8 is §6.1's ancestor walk, one cursor unit per re-entry of EV_SIV_BOX: opening a scrolling box, a
- * run of REST_UNIT_LAYOUT_DESCENDANTS nodes of its scrolling area (cut short where a node's derivation rests
- * mid-node with its questions suspended on the job), or steps 2.2 to 2.4 over it
+ * run of its scrolling area's nodes up to the drive's work (REST_UNIT_LAYOUT_WORK; cut short where a node's
+ * derivation rests mid-node with its questions suspended on the job), or steps 2.2 to 2.4 over it
  * (core/dom/element_scrolling.h). Every layout question is asked through the job this state owns, so its
  * memo and placement record serve every later unit, and the machine rests between units with the job alive:
  * the flow is parked inside its own member call, where it writes nothing, so both stay valid (layout_job.h). */
@@ -1015,7 +1015,7 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
                "content-visibility property\" states over SKIPPED CONTENTS. BUILD the flat-tree walk over the "
                "computed value and terminate here for a skipped element; §6's `checkVisibility` wants the same "
                "walk");
-        rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(s->job);
         matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(element_of_value(hdr->this_val)));
         /* Read inside the job, so the box tests' cascade is held by the job's records for step 8's walk, and
@@ -1194,7 +1194,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
     /* One activation is one unit, measured against the slice like each of `scrollIntoView`'s. */
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     if (layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el))) {
         /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
@@ -1939,7 +1939,7 @@ static int js_ev_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     done = layout_job_drive_begin_resting(&d) && element_view_client_rects_ask(element_of_value(hdr->this_val), &d);
     if (done) {
@@ -2050,7 +2050,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     layout_job_drive_end(&d);
@@ -2098,18 +2098,17 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
     {
-        size_t k = 0, n = rest_unit_items(REST_UNIT_LAYOUT_DESCENDANTS);
         bool done;
 
         /* The walk's drive, as core/dom/element_scrolling.c's into-view walk steps it: a node whose origin
            answers "not yet" leaves its questions suspended, and each activation computes them first, up to the
-           drive's boxes, then retries the node. */
-        rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+           drive's work, then retries the node. */
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(s->job);
         (void)layout_job_drive_begin_resting(&d);
-        while (k < n && !scrolling_area_walk_done(&s->area) && block_flow_drive_deferred(&d)) {
-            if (scrolling_area_walk_step(&s->area)) k++;
-            else if (layout_job_drive_spent(&d)) break;
+        while (!scrolling_area_walk_done(&s->area) && block_flow_drive_deferred(&d)) {
+            (void)scrolling_area_walk_step(&s->area);
+            if (layout_job_drive_spent(&d)) break;
         }
         layout_job_drive_end(&d);
         rest_unit_end();

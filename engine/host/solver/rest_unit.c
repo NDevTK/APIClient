@@ -54,11 +54,6 @@
    currency does not see, so the value is the ceiling's. */
 #define REST_UNIT_LAYOUT_WORK_N   (ENGINE_QUANTUM_WORK / 4)
 
-/* Descendants folded into a scrolling area per rest point. The floor is the cost of asking, which one
-   node's edge does not amortize; the ceiling is bound (2), asserted around each unit. A node whose
-   derivation overruns the slice rests mid-node through its job's resting drive (core/layout/layout_job.h). */
-#define REST_UNIT_LAYOUT_DESCENDANTS_N   32u
-
 /* Collector work per step, 4096. The floor is the step's own cost (a stats read and the quantum's two questions),
    which a few thousand loads amortize. The ceiling is bound (2): at the collector's rate
    (THREAD_WORK_UNITS_PER_KI_GC) a step is about 950 units of engine work, under 2% of the quantum.
@@ -113,7 +108,6 @@ size_t rest_unit_items(RestUnitKind kind)
     switch (kind) {
     case REST_UNIT_INPUT_BYTES:      n = REST_UNIT_INPUT_BYTES_N;      break;
     case REST_UNIT_XML_CONSTRUCTS:   n = REST_UNIT_XML_CONSTRUCTS_N;   break;
-    case REST_UNIT_LAYOUT_DESCENDANTS: n = REST_UNIT_LAYOUT_DESCENDANTS_N; break;
     case REST_UNIT_CASCADE_RULES: n = REST_UNIT_CASCADE_RULES_N; break;
     case REST_UNIT_CASCADE_EMITS: n = REST_UNIT_CASCADE_EMITS_N; break;
     case REST_UNIT_CSS_PARSE_BYTES: n = REST_UNIT_CSS_PARSE_BYTES_N; break;

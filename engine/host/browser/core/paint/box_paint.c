@@ -2373,7 +2373,7 @@ bool box_paint_ready(BoxPaintWalk *w)
            "CSS 2.1 §E.2's next offer was asked with no cascade record held — its caller asks inside the layout "
            "job the walk paints on");
     if (!bp_hold_next(w)) return bp_decode_pending(w);
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
     ready = layout_job_drive_begin_resting(&d) &&
             ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||

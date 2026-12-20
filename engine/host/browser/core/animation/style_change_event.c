@@ -72,7 +72,7 @@ int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     rc = layout_job_fork(ctx, hdr, w->job);
     if (rc) return rc;
     if (w->cursor == NULL) return 0;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(w->job);
     ready = layout_job_drive_begin_resting(&d);
     while (ready && w->cursor != NULL) {

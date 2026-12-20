@@ -1765,7 +1765,7 @@ static bool is_block_context_ask(lxb_dom_element_t *el)
    caption list are held from the first ask until every member is answered.
    NAMED RESIDUAL, the grid's own walk. Not covered: `table_grid_build` and `table_box_captions` run in the one
    step that begins the ask, over every row of the table. Next: §17.5's grid built as a held walk over
-   core/layout/table_box.h's rows. How its absence shows: a REST_UNIT_LAYOUT_DESCENDANTS overrun whose samples
+   core/layout/table_box.h's rows. How its absence shows: a REST_UNIT_LAYOUT_WORK overrun whose samples
    sit under `table_grid_build` reached from `is_table_ask`. */
 static bool is_table_steps(TableRef table, IsHeld *h)
 {

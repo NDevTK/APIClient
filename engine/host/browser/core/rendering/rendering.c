@@ -323,7 +323,7 @@ static int ur_paint_root_style_ask(JSContext *ctx, JSUpdateRendering *s, JSConte
     rc = layout_job_fork(ctx, &s->hdr, u->job);
     if (rc) return rc;
     if (root == NULL) return 0;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(u->job);
     done = layout_job_drive_begin_resting(&d) && cssom_style_ask(lxb_dom_interface_element(root));
     layout_job_drive_end(&d);

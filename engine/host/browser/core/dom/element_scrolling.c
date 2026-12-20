@@ -396,22 +396,21 @@ void element_scrolling_measure_viewport(ElementScrollingMeasure *m, JSContext *d
     es_area_begin(m);
 }
 
-/* The boxes the walk folds are the rest unit's items (REST_UNIT_LAYOUT_DESCENDANTS), and the bracket measures
-   them against the slice; the unit also ends when the drive spends its work (REST_UNIT_LAYOUT_WORK). */
+/* The walk folds boxes until the drive spends its work (REST_UNIT_LAYOUT_WORK), each fold charging its node, and
+   the bracket measures the unit against the slice. */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m)
 {
     DCHECK(m->axis <= ES_Y, "a scrolling box's measurement was continued after both axes were measured");
     if (!scrolling_area_walk_done(&m->area)) {
-        size_t k = 0, n = rest_unit_items(REST_UNIT_LAYOUT_DESCENDANTS);
         LayoutJobDrive d;
 
         /* The step is the walk's drive: a node whose origin answers "not yet" leaves its questions suspended,
-           and each activation computes them first, up to the drive's boxes, then retries the node. */
-        rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+           and each activation computes them first, up to the drive's work, then retries the node. */
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         (void)layout_job_drive_begin_resting(&d);
-        while (k < n && !scrolling_area_walk_done(&m->area) && block_flow_drive_deferred(&d)) {
-            if (scrolling_area_walk_step(&m->area)) k++;
-            else if (layout_job_drive_spent(&d)) break;
+        while (!scrolling_area_walk_done(&m->area) && block_flow_drive_deferred(&d)) {
+            (void)scrolling_area_walk_step(&m->area);
+            if (layout_job_drive_spent(&d)) break;
         }
         layout_job_drive_end(&d);
         rest_unit_end();
@@ -439,7 +438,7 @@ double element_scrolling_measured_clamp(const ElementScrollingMeasure *m, bool v
 }
 
 /* A scrolling box's own layout, and below the target's client rectangles, each asked under a resting drive this
-   opens on the entered job, inside one REST_UNIT_LAYOUT_DESCENDANTS bracket. */
+   opens on the entered job, inside one REST_UNIT_LAYOUT_WORK bracket. */
 static bool es_box_layout_ask(lxb_dom_element_t *el)
 {
     LayoutJobDrive d;
@@ -447,7 +446,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
     CssPx px;
     bool ready = false;
 
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     (void)layout_job_drive_begin_resting(&d);
     /* Each pass computes the questions the last one suspended, up to the drive's allowances, then asks again. */
     while (!ready && block_flow_drive_deferred(&d)) {
@@ -467,7 +466,7 @@ static bool es_target_rects_ask(lxb_dom_element_t *target)
     LayoutJobDrive d;
     bool ready = false;
 
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     (void)layout_job_drive_begin_resting(&d);
     while (!ready && block_flow_drive_deferred(&d)) {
         ready = element_view_client_rects_ask(target, &d);

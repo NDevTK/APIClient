@@ -199,7 +199,7 @@ static int click_hit(JSContext *ctx, ClickState *s, bool *none)
     }
     rc = layout_job_fork(ctx, &s->hdr, s->job);
     if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     done = layout_job_drive_begin_resting(&d) && hit_test_ask(&s->hit, &d);
     layout_job_drive_end(&d);

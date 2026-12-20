@@ -26,6 +26,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/used_value.h"
+#include "core/timing/thread_work.h"
 
 /* THE SUBJECT OF EVERY CRASH IN THIS FILE, AND IT IS NOT ALWAYS `el`.
    §AN-ASSERT-THAT-NAMES-A-REMEDY's test is to count the call sites that can reach an abort. Measured by reverse
@@ -818,8 +819,12 @@ bool scrolling_area_walk_done(const ScrollingAreaWalk *w)
     return w->n == NULL;
 }
 
+/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) whether or not its origin
+   answers yet, since a retry visits it again: the walk's own work, beside the layout its asks charge, is what a
+   resting drive's allowance counts. */
 bool scrolling_area_walk_step(ScrollingAreaWalk *w)
 {
+    thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     return sa_walk_fold(w);
 }
 
