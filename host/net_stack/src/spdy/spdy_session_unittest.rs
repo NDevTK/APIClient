@@ -5545,8 +5545,24 @@ fn settings_deprecate_http2_priorities_value_must_not_change() {
     assert!(env.all_read_data_consumed());
 }
 
-// Not ported yet: AlpsEmpty, which reads GetAcceptChViaAlps and histograms; its ACCEPT_CH part is the named
-// residual at on_alt_svc.
+/// Empty ALPS data gives no ACCEPT_CH value. The histograms the case also reads are not ported.
+#[test]
+fn alps_empty() {
+    let env = SessionEnv::new_with_alps(&[], &[], &SpdySessionDependencies::default(), b"");
+    let session = env.session();
+    assert_eq!(
+        b"",
+        session
+            .get()
+            .unwrap()
+            .get_accept_ch_via_alps(&scheme_host_port("https://www.example.org"))
+            .as_slice()
+    );
+}
+
+fn scheme_host_port(url: &str) -> crate::url::scheme_host_port::SchemeHostPort {
+    crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(url))
+}
 
 /// A SETTINGS frame in the ALPS data applies as the peer's SETTINGS would. The histograms it also reads are not
 /// ported.
@@ -5571,7 +5587,67 @@ fn alps_settings() {
     );
 }
 
-// Not ported yet: AlpsAcceptCh and AlpsAcceptChInvalidOrigin, which read the ALPS data's ACCEPT_CH entries
-// (GetAcceptChViaAlps and their histograms), the named residual at on_alt_svc. ConfirmHandshakeAfterClose, whose
-// socket's ConfirmHandshake completes later: StreamSocket's ConfirmHandshake completes at once, and the session
-// asserts so where it calls it.
+/// An ACCEPT_CH frame in the ALPS data gives its origin's value, and no other origin's. The histograms the case
+/// also reads are not ported.
+#[test]
+fn alps_accept_ch() {
+    let alps_data = crate::test::ct_test_util::hex_decode(concat!(
+        "00001e",                   // length
+        "89",                       // type ACCEPT_CH
+        "00",                       // flags
+        "00000000",                 // stream ID
+        "0017",                     // origin length
+        "68747470733a2f2f7777772e", //
+        "6578616d706c652e636f6d",   // origin "https://www.example.com"
+        "0003",                     // value length
+        "666f6f",                   // value "foo"
+    ));
+    let env = SessionEnv::new_with_alps(&[], &[], &SpdySessionDependencies::default(), &alps_data);
+    let session = env.session();
+    let session = session.get().unwrap();
+
+    assert_eq!(
+        b"foo",
+        session
+            .get_accept_ch_via_alps(&scheme_host_port("https://www.example.com"))
+            .as_slice()
+    );
+    assert_eq!(
+        b"",
+        session
+            .get_accept_ch_via_alps(&scheme_host_port("https://www.example.org"))
+            .as_slice()
+    );
+}
+
+/// An ACCEPT_CH entry whose origin is not a SchemeHostPort's serialization is skipped, and the session stays
+/// available. The histograms the case also reads are not ported; this port reads that no origin got the value.
+#[test]
+fn alps_accept_ch_invalid_origin() {
+    // "www.example.com" has no scheme, so it is not an origin.
+    let alps_data = crate::test::ct_test_util::hex_decode(concat!(
+        "000017",                           // length
+        "89",                               // type ACCEPT_CH
+        "00",                               // flags
+        "00000000",                         // stream ID
+        "0010",                             // origin length
+        "2f7777772e6578616d706c652e636f6d", // origin "www.example.com"
+        "0003",                             // value length
+        "666f6f",                           // value "foo"
+    ));
+    let env = SessionEnv::new_with_alps(&[], &[], &SpdySessionDependencies::default(), &alps_data);
+    let session = env.session();
+    let session = session.get().unwrap();
+
+    // The invalid origin does not fail the connection.
+    assert!(session.is_available());
+    assert_eq!(
+        b"",
+        session
+            .get_accept_ch_via_alps(&scheme_host_port("https://www.example.com"))
+            .as_slice()
+    );
+}
+
+// Not ported yet: ConfirmHandshakeAfterClose, whose socket's ConfirmHandshake completes later: StreamSocket's
+// ConfirmHandshake completes at once, and the session asserts so where it calls it.

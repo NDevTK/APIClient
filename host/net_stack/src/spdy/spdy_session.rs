@@ -396,6 +396,9 @@ enum WriteState {
 pub struct SpdySession {
     weak_factory: WeakPtrFactory<SpdySession>,
     spdy_session_key: SpdySessionKey,
+    /// accept_ch_entries_received_via_alps_: each origin's ACCEPT_CH value from the ALPS data, the first for an
+    /// origin kept.
+    accept_ch_entries_received_via_alps: RefCell<BTreeMap<SchemeHostPort, Vec<u8>>>,
     http_server_properties: Rc<dyn HttpServerPropertiesWriter>,
     quic_supported_versions: ParsedQuicVersionVector,
     is_http2_enabled: bool,
@@ -500,6 +503,7 @@ impl SpdySession {
         Rc::new_cyclic(|weak| Self {
             weak_factory: WeakPtrFactory::new(weak.clone()),
             spdy_session_key,
+            accept_ch_entries_received_via_alps: RefCell::new(BTreeMap::new()),
             http_server_properties: params.http_server_properties,
             quic_supported_versions: params.quic_supported_versions,
             is_http2_enabled: params.is_http2_enabled,
@@ -642,7 +646,29 @@ impl SpdySession {
         for (&identifier, &value) in alps_decoder.get_settings() {
             self.handle_setting(u32::from(identifier), value);
         }
+        // An entry's origin must be a SchemeHostPort's serialization; an entry that is not one is skipped, and
+        // does not fail the session.
+        let mut entries = self.accept_ch_entries_received_via_alps.borrow_mut();
+        for entry in alps_decoder.get_accept_ch() {
+            let scheme_host_port = SchemeHostPort::from_url(&Gurl::from_bytes(&entry.origin));
+            let serialized = scheme_host_port.serialize();
+            if serialized.is_empty() || entry.origin != serialized.as_bytes() {
+                continue;
+            }
+            entries
+                .entry(scheme_host_port)
+                .or_insert_with(|| entry.value.clone());
+        }
         OK
+    }
+
+    /// GetAcceptChViaAlps: the ACCEPT_CH value the ALPS data gave for the origin, empty for none.
+    pub fn get_accept_ch_via_alps(&self, scheme_host_port: &SchemeHostPort) -> Vec<u8> {
+        self.accept_ch_entries_received_via_alps
+            .borrow()
+            .get(scheme_host_port)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// EnqueueStreamWrite: a HEADERS or DATA frame of `stream`, at its priority.
@@ -2186,7 +2212,7 @@ impl SpdySession {
     ///
     /// Named residual. Not covered: CanPool, VerifyDomainAuthentication and HasAcceptableTransportSecurity
     /// (TransportSecurityState, the certificate's status, client certificates), so a stream-0 frame with a valid
-    /// https origin is not read; ParseAlps' ACCEPT_CH entries; pooled aliases and CloseOneIdleConnection. Next
+    /// https origin is not read; pooled aliases and CloseOneIdleConnection. Next
     /// diff: CanPool with TransportSecurityState. Its absence shows as an origin's stream-0 ALTSVC frame never
     /// moving its next request to HTTP/3, where Chrome's does.
     fn on_alt_svc(
@@ -2661,6 +2687,10 @@ impl MultiplexedSession for SpdySession {
     /// disabled by default, a disconnected socket also drains the session; that arm is not ported.
     fn get_remote_endpoint(&self) -> Result<IpEndPoint, NetError> {
         self.get_peer_address()
+    }
+
+    fn get_accept_ch_via_alps(&self, scheme_host_port: &SchemeHostPort) -> Vec<u8> {
+        SpdySession::get_accept_ch_via_alps(self, scheme_host_port)
     }
 }
 
