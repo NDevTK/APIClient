@@ -21375,7 +21375,7 @@ int main(int argc, char **argv) {
                "\"standingsDiffer\":%ld,\"standingsUnread\":%ld,\"scalars\":%ld,\"scalarsIdentical\":%ld,"
                "\"scalarsDiffer\":%ld,\"assumed\":%ld,\"assumedIdentical\":%ld,\"assumedDiffer\":%ld,"
                "\"programBodies\":%ld,\"cuts\":%ld,\"cutsIdentical\":%ld,\"cutsDiffer\":%ld,\"programRows\":%ld,"
-               "\"rowsIdentical\":%ld,\"rowsDiffer\":%ld,\"sources\":%ld,\"sourcesIdentical\":%ld,"
+               "\"rowsIdentical\":%ld,\"rowsDiffer\":%ld,\"rowsSkipped\":%ld,\"sources\":%ld,\"sourcesIdentical\":%ld,"
                "\"sourcesDiffer\":%ld,\"gapsets\":%ld,\"gapsetsIdentical\":%ld,\"gapsetsDiffer\":%ld,"
                "\"membersUnstarted\":%ld,\"membersGapped\":%ld,\"restoresOwed\":%ld,\"decisions\":%ld,"
                "\"decisionsIdentical\":%ld,\"decisionsDiffer\":%ld,\"paid\":%ld,\"paidIdentical\":%ld,"
@@ -21390,7 +21390,7 @@ int main(int argc, char **argv) {
                unread_kinds, g_cr.standings_same, g_cr.standings_differ, g_cr.standings_unread, g_cr.scalars,
                g_cr.scalars_identical, g_cr.scalars_differ, g_cr.assumed, g_cr.assumed_identical,
                g_cr.assumed_differ, g_cr.program_bodies, g_cr.cuts, g_cr.cuts_identical, g_cr.cuts_differ,
-               g_cr.program_rows, g_cr.rows_identical, g_cr.rows_differ, g_cr.sources, g_cr.sources_identical,
+               g_cr.program_rows, g_cr.rows_identical, g_cr.rows_differ, g_cr.rows_skipped, g_cr.sources, g_cr.sources_identical,
                g_cr.sources_differ, g_cr.gapsets, g_cr.gapsets_identical, g_cr.gapsets_differ,
                g_cr.members_unstarted, g_cr.members_gapped, g_cr.restores_owed, g_cr.decisions,
                g_cr.decisions_identical, g_cr.decisions_differ, g_cr.paid, g_cr.paid_identical, g_cr.paid_differ,

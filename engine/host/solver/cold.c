@@ -5537,6 +5537,7 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
         row->url = names[2 * i + 1];
         CHECK(!row->url || *row->url, "cold: an 'l' record's address is empty");
         m->row_body[i] = in->b[row->body - 1];
+        if (!c->same_build) continue;
         if (realm) {
             JSContext *rc = JS_BaselineRealm(JS_GetRuntime(ctx), realm);
 
@@ -5554,6 +5555,18 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
         }
     }
     CHECK(q == end, "cold: an 'l' record holds more than its count states");
+    if (!c->same_build) {
+        /* Another build's realm and element names are its seal's, which this instance's seal does not share
+           (dom_seal.h), and its members replay, which re-derives their rows: the record is read for its shape. */
+        for (int i = 0; i < r.n; i++) { free(names[2 * i]); free(names[2 * i + 1]); }
+        free(names);
+        free(r.row);
+        free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el); free(m->row_url);
+        m->row_body = NULL; m->row_doc = NULL; m->row_realm = NULL; m->row_el = NULL; m->row_url = NULL;
+        c->program_rows++;
+        c->rows_skipped++;
+        return;
+    }
     park_rows_render(park_put_buf, &w, &r);
     park_render_compare(&w, p, end, &same, &differ);
     c->rows_identical += same;
@@ -7420,7 +7433,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
            "writes one right before every member's flow record");
     DCHECK(c->assumed == c->assumed_identical + c->assumed_differ, "an 'a' record was counted with no outcome");
-    DCHECK(c->cuts == c->cuts_identical + c->cuts_differ && c->program_rows == c->rows_identical + c->rows_differ &&
+    DCHECK(c->cuts == c->cuts_identical + c->cuts_differ &&
+               c->program_rows == c->rows_identical + c->rows_differ + c->rows_skipped &&
                c->sources == c->sources_identical + c->sources_differ,
            "a 'z', 'l' or 't' record was counted with no outcome");
     DCHECK(c->counters == flows,

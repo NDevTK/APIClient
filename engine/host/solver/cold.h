@@ -1083,11 +1083,11 @@ typedef struct {
     /* The 'y' bodies read (each its digest's bytes, CHECKed), the 'Y' ones (driven to their decode record) and the
        'K' ones (stored again under their key with their compile record), and the 'z', 'l', 'H' and 't' records: read
        with CHECK, the names resolved in this instance (document, realm, element, body, cut), rendered again
-       identical or not ('H' among the rows). */
+       identical or not ('H' among the rows); an 'l' under another build is read for its shape and skipped. */
     long program_bodies;
     long blobs;   /* 'B': the byte blobs the document's records name (cold.c's park_blob_read) */
     long cuts, cuts_identical, cuts_differ;
-    long program_rows, rows_identical, rows_differ;
+    long program_rows, rows_identical, rows_differ, rows_skipped;
     long sources, sources_identical, sources_differ;
     /* The 'i' records, one per member, rendered again identical or not; the members that never ran, the members
        with a gap, and those park_member_restores decides to restore (the same build, no gap). */
