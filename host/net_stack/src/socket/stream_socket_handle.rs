@@ -1,6 +1,7 @@
-//! Chromium net/socket/stream_socket_handle.h at 155.0.8059.84: a connected socket handed to a stream, whether it
-//! carried an earlier request, and when it connected. The zone keeps the pool, so the handle holds the socket the
-//! Send named.
+//! Chromium net/socket/stream_socket_handle.h at 155.0.8059.84 with ClientSocketHandle's pool link: a connected
+//! socket handed to a stream, whether it carried an earlier request, and when it connected. A handle a pool gave
+//! out returns its socket to that pool when reset or dropped (ClientSocketHandle::ResetInternal's ReleaseSocket),
+//! and the pool decides whether it stays idle.
 
 use super::stream_socket::StreamSocket;
 use crate::base::load_timing_info::{ConnectTiming, LoadTimingInfo};
@@ -17,8 +18,13 @@ pub enum SocketReuseType {
     ReusedIdle,
 }
 
+/// ClientSocketPool::ReleaseSocket, bound to the pool and group the socket came from.
+pub type ReleaseSocket<S> = Box<dyn FnOnce(S)>;
+
 pub struct StreamSocketHandle<S: StreamSocket> {
     socket: Option<S>,
+    /// The pool the socket returns to; None for a socket no pool gave out.
+    release: Option<ReleaseSocket<S>>,
     reuse_type: SocketReuseType,
     /// The times of the connect that made the socket.
     connect_timing: ConnectTiming,
@@ -29,9 +35,17 @@ impl<S: StreamSocket> StreamSocketHandle<S> {
     pub fn new(socket: S, reuse_type: SocketReuseType) -> Self {
         Self {
             socket: Some(socket),
+            release: None,
             reuse_type,
             connect_timing: ConnectTiming::default(),
         }
+    }
+
+    /// A handle holding `socket`, which `release` takes back on Reset.
+    pub fn from_pool(socket: S, reuse_type: SocketReuseType, release: ReleaseSocket<S>) -> Self {
+        let mut handle = Self::new(socket, reuse_type);
+        handle.release = Some(release);
+        handle
     }
 
     pub fn socket(&self) -> Option<&S> {
@@ -42,8 +56,9 @@ impl<S: StreamSocket> StreamSocketHandle<S> {
         self.socket.as_mut()
     }
 
-    /// PassSocket.
+    /// PassSocket: the socket leaves the handle and its pool.
     pub fn pass_socket(&mut self) -> Option<S> {
+        self.release = None;
         self.socket.take()
     }
 
@@ -80,10 +95,20 @@ impl<S: StreamSocket> StreamSocketHandle<S> {
         true
     }
 
-    /// Reset: the handle lets go of its socket.
+    /// Reset: the handle lets go of its socket, back to its pool when a pool gave it out.
     pub fn reset(&mut self) {
-        self.socket = None;
+        if let (Some(socket), Some(release)) = (self.socket.take(), self.release.take()) {
+            release(socket);
+        }
+        self.release = None;
         self.reuse_type = SocketReuseType::Unused;
         self.connect_timing = ConnectTiming::default();
+    }
+}
+
+/// ~ClientSocketHandle: Reset.
+impl<S: StreamSocket> Drop for StreamSocketHandle<S> {
+    fn drop(&mut self) {
+        self.reset();
     }
 }

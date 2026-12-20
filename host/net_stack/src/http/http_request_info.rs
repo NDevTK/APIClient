@@ -1,13 +1,14 @@
 //! Chromium net/http/http_request_info.h at 155.0.8059.84: what a stream is asked to send, as the zone computed
 //! it.
 //!
-//! Named residual. Not covered: load_flags, privacy_mode, the network anonymization key, the socket tag, the
+//! Named residual. Not covered: load_flags (the zone composes the cache fields they set), privacy_mode, the network anonymization key, the socket tag, the
 //! idempotency, the reporting upload depth and the traffic annotation. Next diff: each with the network
 //! process's Send field that carries it. Absence shows as a Send whose field the network process ignores.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::http_request_headers::HttpRequestHeaders;
 use crate::base::request_priority::DEFAULT_PRIORITY_INCREMENTAL;
 use crate::base::upload_data_stream::UploadDataStream;
 use crate::url::gurl::Gurl;
@@ -16,6 +17,9 @@ use crate::url::gurl::Gurl;
 pub struct HttpRequestInfo {
     pub url: Gurl,
     pub method: Vec<u8>,
+    /// The fields the zone computed, in their order; HttpNetworkTransaction's BuildRequestHeaders merges them
+    /// after its own.
+    pub extra_headers: HttpRequestHeaders,
     /// The request body, initialized before the stream sends it. HttpStreamParser reads it over HTTP/1.1, and
     /// SpdyHttpStream into DATA frames over HTTP/2.
     pub upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
@@ -25,12 +29,13 @@ pub struct HttpRequestInfo {
     pub priority_incremental: bool,
 }
 
-/// HttpRequestInfo(): an empty URL and method, no body, and the default incremental flag.
+/// HttpRequestInfo(): an empty URL and method, no fields, no body, and the default incremental flag.
 impl Default for HttpRequestInfo {
     fn default() -> Self {
         Self {
             url: Gurl::default(),
             method: Vec::new(),
+            extra_headers: HttpRequestHeaders::new(),
             upload_data_stream: None,
             priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
         }

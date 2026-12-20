@@ -43,8 +43,8 @@ fn request(method: &str, priority_incremental: bool) -> (HttpRequestInfo, HttpRe
     let info = HttpRequestInfo {
         url: Gurl::new("https://www.google.com/index.html"),
         method: method.as_bytes().to_vec(),
-        upload_data_stream: None,
         priority_incremental,
+        ..HttpRequestInfo::default()
     };
     let mut extra_headers = HttpRequestHeaders::new();
     extra_headers.set_header(b"User-Agent", b"Chrome/1.1");

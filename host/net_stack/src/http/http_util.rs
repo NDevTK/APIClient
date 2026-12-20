@@ -1,12 +1,14 @@
 //! Chromium net/http/http_util.cc at 155.0.8059.84, the part HTTP/1.1 response parsing and request headers use:
 //! LWS and token classes, the header-block locators, AssembleRawHeaders, the header, value and name-value pair
-//! iterators with Unquote, and the request line.
+//! iterators with Unquote, the request line, and the Accept-Encoding and Content-Encoding parsers
+//! HttpNetworkTransaction's ContentEncodingsValid reads.
 //! Header bytes are bytes, not text: a server may send any octet but CR, LF and NUL in a value.
 //!
-//! Named residual. Not covered: HttpUtil's other parsers (content type, ranges, Retry-After, Accept-Encoding,
-//! validators) and the request-side helpers (IsSafeHeader, the forbidden header lists,
+//! Named residual. Not covered: HttpUtil's other parsers (content type, ranges, Retry-After, validators) and the request-side helpers (IsSafeHeader, the forbidden header lists,
 //! Accept-Language). Next diff: each with the consumer that calls it, beginning with the response headers'
 //! content type for the network process's replies. Absence shows as a reply field the zone has to parse itself.
+
+use std::collections::BTreeSet;
 
 use crate::base::string_tokenizer::StringTokenizer;
 use crate::base::url_util::simplify_url_for_request;
@@ -558,6 +560,93 @@ pub fn headers_contain_multiple_copies_of_field(
 }
 
 /// net/http/http_util_unittest.cc at 155.0.8059.84: the cases for what this file ports, case for case.
+/// ParseAcceptEncoding: the codings an Accept-Encoding value allows, lower-cased, with `identity`, and `gzip` and
+/// `compress` mirrored to their `x-` spellings; `*` alone for an empty value. None for a value with a quote, a
+/// parameter other than `q`, or a qvalue outside RFC 9110 §12.4.2's grammar. A coding with q=0 is left out.
+pub fn parse_accept_encoding(accept_encoding: &[u8]) -> Option<BTreeSet<Vec<u8>>> {
+    if accept_encoding.contains(&b'"') {
+        return None;
+    }
+    let mut allowed_encodings = BTreeSet::new();
+    let mut tokenizer = StringTokenizer::new(accept_encoding, b",");
+    while let Some(entry) = tokenizer.get_next_token_view() {
+        let entry = trim_lws(entry);
+        let Some(semicolon_pos) = entry.iter().position(|&c| c == b';') else {
+            if entry.iter().any(|&c| is_lws(c)) {
+                return None;
+            }
+            allowed_encodings.insert(entry.to_ascii_lowercase());
+            continue;
+        };
+        let encoding = trim_lws(&entry[..semicolon_pos]);
+        if encoding.iter().any(|&c| is_lws(c)) {
+            return None;
+        }
+        let params = trim_lws(&entry[semicolon_pos + 1..]);
+        let equals_pos = params.iter().position(|&c| c == b'=')?;
+        if !trim_lws(&params[..equals_pos]).eq_ignore_ascii_case(b"q") {
+            return None;
+        }
+        let qvalue = trim_lws(&params[equals_pos + 1..]);
+        match qvalue.first() {
+            None => return None,
+            Some(b'1') => {
+                if !b"1.000".starts_with(qvalue) {
+                    return None;
+                }
+                allowed_encodings.insert(encoding.to_ascii_lowercase());
+                continue;
+            }
+            Some(b'0') => {}
+            Some(_) => return None,
+        }
+        if qvalue.len() == 1 {
+            continue;
+        }
+        if qvalue.len() <= 2 || qvalue.len() > 5 || qvalue[1] != b'.' {
+            return None;
+        }
+        let digits = &qvalue[2..];
+        if !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        if digits.iter().any(|&c| c != b'0') {
+            allowed_encodings.insert(encoding.to_ascii_lowercase());
+        }
+    }
+    // RFC 9110 §12.5.3: a request without Accept-Encoding has no preference.
+    if allowed_encodings.is_empty() {
+        allowed_encodings.insert(b"*".to_vec());
+        return Some(allowed_encodings);
+    }
+    allowed_encodings.insert(b"identity".to_vec());
+    for (a, b) in [(&b"gzip"[..], &b"x-gzip"[..]), (b"compress", b"x-compress")] {
+        if allowed_encodings.contains(a) || allowed_encodings.contains(b) {
+            allowed_encodings.insert(a.to_vec());
+            allowed_encodings.insert(b.to_vec());
+        }
+    }
+    Some(allowed_encodings)
+}
+
+/// ParseContentEncoding: the codings a Content-Encoding value names, lower-cased; None for a value with a quote,
+/// `=`, `;`, `*` or a coding holding LWS.
+pub fn parse_content_encoding(content_encoding: &[u8]) -> Option<BTreeSet<Vec<u8>>> {
+    if content_encoding.iter().any(|c| b"\"=;*".contains(c)) {
+        return None;
+    }
+    let mut used_encodings = BTreeSet::new();
+    let mut tokenizer = StringTokenizer::new(content_encoding, b",");
+    while let Some(encoding) = tokenizer.get_next_token_view() {
+        let encoding = trim_lws(encoding);
+        if encoding.iter().any(|&c| is_lws(c)) {
+            return None;
+        }
+        used_encodings.insert(encoding.to_ascii_lowercase());
+    }
+    Some(used_encodings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1232,5 +1321,78 @@ mod tests {
         check_next(&mut parser, true, true, "foo", "bar");
         check_next(&mut parser, true, true, "name", "'value");
         check_next(&mut parser, true, true, "ok", "it'");
+    }
+
+    /// The set as http_util_unittest.cc reformats it: its members joined by `|`, or INVALID.
+    fn reformat(set: Option<BTreeSet<Vec<u8>>>) -> String {
+        set.map_or_else(
+            || "INVALID".to_owned(),
+            |set| {
+                set.iter()
+                    .map(|e| String::from_utf8_lossy(e).into_owned())
+                    .collect::<Vec<_>>()
+                    .join("|")
+            },
+        )
+    }
+
+    /// ParseAcceptEncoding.
+    #[test]
+    fn parse_accept_encoding_cases() {
+        let tests = [
+            ("", "*"),
+            ("identity;q=1, *;q=0", "identity"),
+            ("identity", "identity"),
+            ("FOO, Bar", "bar|foo|identity"),
+            ("foo; q=1", "foo|identity"),
+            ("abc, foo; Q=1.0", "abc|foo|identity"),
+            ("abc, foo;q= 1.00 , bar", "abc|bar|foo|identity"),
+            ("abc, foo; q=1.000, bar", "abc|bar|foo|identity"),
+            ("abc, foo ; q = 0 , bar", "abc|bar|identity"),
+            ("abc, foo; q=0.0, bar", "abc|bar|identity"),
+            ("abc, foo; q=0.00, bar", "abc|bar|identity"),
+            ("abc, foo; q=0.000, bar", "abc|bar|identity"),
+            ("abc, foo; q=0.001, bar", "abc|bar|foo|identity"),
+            ("gzip", "gzip|identity|x-gzip"),
+            ("x-gzip", "gzip|identity|x-gzip"),
+            ("compress", "compress|identity|x-compress"),
+            ("x-compress", "compress|identity|x-compress"),
+            ("x-compress", "compress|identity|x-compress"),
+            ("foo bar", "INVALID"),
+            ("foo;", "INVALID"),
+            ("foo;w=1", "INVALID"),
+            ("foo;q+1", "INVALID"),
+            ("foo;q=2", "INVALID"),
+            ("foo;q=1.001", "INVALID"),
+            ("foo;q=0.", "INVALID"),
+            ("foo,\"bar\"", "INVALID"),
+        ];
+        for (value, expected) in tests {
+            assert_eq!(
+                reformat(parse_accept_encoding(value.as_bytes())),
+                expected,
+                "value={value:?}"
+            );
+        }
+    }
+
+    /// ParseContentEncoding.
+    #[test]
+    fn parse_content_encoding_cases() {
+        let tests = [
+            ("", ""),
+            ("identity;q=1, *;q=0", "INVALID"),
+            ("identity", "identity"),
+            ("FOO, zergli , Bar", "bar|foo|zergli"),
+            ("foo, *", "INVALID"),
+            ("foo,\"bar\"", "INVALID"),
+        ];
+        for (value, expected) in tests {
+            assert_eq!(
+                reformat(parse_content_encoding(value.as_bytes())),
+                expected,
+                "value={value:?}"
+            );
+        }
     }
 }

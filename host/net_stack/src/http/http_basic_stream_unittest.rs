@@ -16,7 +16,7 @@ use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::load_timing_info::{ConnectTiming, LoadTimingInfo};
 use crate::base::net_errors::*;
-use crate::base::request_priority::{DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL};
+use crate::base::request_priority::DEFAULT_PRIORITY;
 use crate::base::time::{Clock, Time, TimeTicks};
 use crate::socket::socket_test_util::*;
 use crate::socket::stream_socket::StreamSocket;
@@ -40,8 +40,7 @@ fn request(spec: &str, method: &str) -> Rc<HttpRequestInfo> {
     Rc::new(HttpRequestInfo {
         url: Gurl::new(spec),
         method: method.as_bytes().to_vec(),
-        upload_data_stream: None,
-        priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
+        ..HttpRequestInfo::default()
     })
 }
 

@@ -4,7 +4,7 @@
 //! The chain holds no IP Protection chain ID: only IP Protection sets one, and it is disabled by default, so
 //! every chain the followed Chrome keys by has kNotIpProtectionChainId.
 
-use super::proxy_server::ProxyServer;
+use super::proxy_server::{ProxyServer, Scheme};
 
 /// ProxyChain, always valid (the C++ class's invalid chain, a missing list, is never a key).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,5 +38,14 @@ impl ProxyChain {
 
     pub fn is_direct(&self) -> bool {
         self.proxy_server_list.is_empty()
+    }
+
+    /// is_get_to_proxy_allowed: one HTTP or HTTPS proxy, which an `http:` request is sent to in absolute form
+    /// rather than through a tunnel.
+    pub fn is_get_to_proxy_allowed(&self) -> bool {
+        matches!(
+            self.proxy_server_list.as_slice(),
+            [p] if matches!(p.scheme(), Scheme::Http | Scheme::Https)
+        )
     }
 }

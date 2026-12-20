@@ -26,7 +26,7 @@ use apiclient_net_stack::base::io_buffer::IoBuffer;
 use apiclient_net_stack::base::ip_address::IpAddress;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::request_priority::{DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL};
+use apiclient_net_stack::base::request_priority::DEFAULT_PRIORITY;
 use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
@@ -404,8 +404,7 @@ fn connect(
         stream.register_request(Rc::new(HttpRequestInfo {
             url,
             method: b"GET".to_vec(),
-            upload_data_stream: None,
-            priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
+            ..HttpRequestInfo::default()
         }));
         assert_eq!(
             stream.initialize_stream(false, DEFAULT_PRIORITY, result.callback()),

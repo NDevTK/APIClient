@@ -17,9 +17,7 @@ use crate::base::io_buffer::IoBuffer;
 use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::load_timing_info_test_util::*;
 use crate::base::net_errors::*;
-use crate::base::request_priority::{
-    DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL, RequestPriority,
-};
+use crate::base::request_priority::{DEFAULT_PRIORITY, RequestPriority};
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::upload_data_stream::{UploadDataStream, UploadDataStreamState};
 use crate::from_here;
@@ -196,7 +194,7 @@ fn request(
         url: Gurl::new(url),
         method: method.as_bytes().to_vec(),
         upload_data_stream,
-        priority_incremental: DEFAULT_PRIORITY_INCREMENTAL,
+        ..HttpRequestInfo::default()
     })
 }
 

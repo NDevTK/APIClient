@@ -5,3 +5,5 @@ pub const HTTP_EARLY_HINTS: i32 = 103;
 pub const HTTP_NO_CONTENT: i32 = 204;
 pub const HTTP_RESET_CONTENT: i32 = 205;
 pub const HTTP_NOT_MODIFIED: i32 = 304;
+pub const HTTP_REQUEST_TIMEOUT: i32 = 408;
+pub const HTTP_MISDIRECTED_REQUEST: i32 = 421;

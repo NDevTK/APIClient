@@ -15,6 +15,7 @@ pub mod http_basic_state;
 pub mod http_basic_stream;
 pub mod http_chunked_decoder;
 pub mod http_connection_info;
+pub mod http_network_transaction;
 pub mod http_proxy_client_socket;
 pub mod http_request_headers;
 pub mod http_request_info;
@@ -44,6 +45,8 @@ pub(crate) mod http_auth_handler_mock;
 mod http_auth_unittest;
 #[cfg(test)]
 mod http_basic_stream_unittest;
+#[cfg(test)]
+mod http_network_transaction_unittest;
 #[cfg(test)]
 mod http_proxy_client_socket_unittest;
 #[cfg(test)]
