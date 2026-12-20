@@ -13,7 +13,7 @@ behaves as Chrome 155.0.8059.84 does. The test data those projects publish is ca
 
 | Work | Revision | Used in | License |
 |---|---|---|---|
-| Chromium | 155.0.8059.84 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/browser/core/animation/css_transitions.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5` | BSD-3-Clause |
+| Chromium | 155.0.8059.84 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/browser/core/animation/css_transitions.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5`; `host/browser/core/css/css_shipped_property.c`'s property name list, from that file and `third_party/blink/renderer/platform/runtime_enabled_features.json5` | BSD-3-Clause |
 | Chromium `url/third_party/mozilla` | 155.0.8059.84 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
 | web-platform-tests, as Chromium vendors it | 155.0.8059.84 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
 | quiche | 0b2bc13f4fdad122a0ffc163b182a9b0f9cfdfbd | `host/net_stack/src/quiche` | BSD-3-Clause |
