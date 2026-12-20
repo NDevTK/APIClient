@@ -97,7 +97,7 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
     rq_marks(js, "/api/rq-forge", &seen, &marked, &plain);
     fold_row(&fg_tt, &fg_why, seen > 0, "NOT REACHED: there is no /api/rq-forge record");
     fold_row(&fg_tt, &fg_why,
-             rq_mark_has(js, "/api/rq-forge", "\"headers\":{\"x-tenant\":\"{" LOCATION_SEARCH_SRC "}[t]\"}"),
+             rq_mark_has(js, "/api/rq-forge", "\"headers\":{\"X-Tenant\":\"{" LOCATION_SEARCH_SRC "}[t]\"}"),
              "the POST's mark does not name the query value its X-Tenant header carries");
     fold_row(&fg_tt, &fg_why, rq_mark_has(js, "/api/rq-forge", "\"body\":[\"{" LOCATION_SEARCH_SRC "}[b]\"]"),
              "the POST's mark does not name the query value its body carries");
