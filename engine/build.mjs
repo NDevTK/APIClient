@@ -318,7 +318,13 @@ const SOLVER = (f) => join(HOST, "solver", f);     // the Time-Travel Solver (th
 const ENTRY_SMOKE = join(HOST, "test_forced.c");
 /* The smoke entry's own units: the rows' shared half and each document's rows (fixture/<doc>.c), which register
    themselves with test_forced.c's table, so they link into the smoke program and never into the ABI program. */
-const SMOKE_UNITS = [join(HOST, "test_forced_rows.c"), ...walkC(join(HOST, "fixture"))];
+/* A component's unit test is `<component>_unittest.c` beside the component (Chromium's foo_unittest.cc beside
+   foo.cc), under solver/, browser/ or engine/qjs's own top level: the smoke program's main runs it, so it is one of
+   these units and the shared sources below leave it out of the ABI program. */
+const isUnittest = (p) => p.endsWith("_unittest.c");
+const UNITTESTS = [...walkC(join(HOST, "solver")), ...walkC(join(HOST, "browser")),
+                   ...readdirSync(QJS).filter(isUnittest).sort().map((f) => join(QJS, f))].filter(isUnittest);
+const SMOKE_UNITS = [join(HOST, "test_forced_rows.c"), ...walkC(join(HOST, "fixture")), ...UNITTESTS];
 const ENTRY_ABI   = join(HOST, "main.c");
 /* The native program's engine process for the native host (`--type=engine`); it compiles to nothing in WASM. */
 const ENTRY_ENGINE_PROCESS = join(HOST, "engine_process.c");
@@ -341,8 +347,8 @@ const SHARED_SOURCES = ["quickjs.c", "libregexp.c", "libunicode.c", "dtoa.c"]
        The failure was a link error here, which is the lucky version; the unlucky version is a component whose
        symbols happen to be unreferenced and which silently ships absent.
        ORDER IS STABLE (sorted), so a build is reproducible and a diff of this list is a diff of the tree. */
-    ...walkC(join(HOST, "solver")),
-    ...walkC(join(HOST, "browser")),
+    ...walkC(join(HOST, "solver")).filter((p) => !isUnittest(p)),
+    ...walkC(join(HOST, "browser")).filter((p) => !isUnittest(p)),
     ...walkC(join(LEXBOR_SRC, "lexbor")),
   ]);
 /* THE PATHS EVERY PROGRAM THIS FILE BUILDS IS COMPILED FROM, DECLARED ONCE, because it is what BOTH build
