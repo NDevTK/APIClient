@@ -2138,16 +2138,24 @@ static int host_send_named_elsewhere(const Flow *f, JSValueConst e) {
     }
 }
 
+/* Whether the zone can still be asked for rendezvous `e`, the one predicate of engine_host_requests' join and of
+   host_send_hand: unanswered and unrefused (pending_entry_host_owed), not a standby, whose family's ask the zone
+   holds in flight, and not one its path's trail answers (host_trail_recorded), whose record lands from the trail
+   (engine_trail_land), since a re-execution never sends a request again. */
+static int host_entry_askable(JSValueConst e) {
+    return pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pending_entry_host_owed(e) &&
+           !pending_get_int(e, PEND_ANSWER_STANDBY) && !trail_owed(e);
+}
+
 /* `f`'s register lets go of rendezvous entry `e` before taking its answer. A send the zone can still be asked
-   (the join's own predicate) is kept as handed once no other register names it; one whose address holds no bytes
+   (host_entry_askable) is kept as handed once no other register names it; one whose address holds no bytes
    is the step's own unaddressed rendezvous, which never leaves the engine and is taken off the count
    host_requests_decline_unaddressed refuses. Any other rendezvous has nothing outstanding at the zone. */
 static void host_send_hand(JSContext *ctx, const Flow *f, JSValueConst e) {
     JSValue ov;
     const char *op;
 
-    if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || !pending_entry_host_owed(e) ||
-        pending_get_int(e, PEND_ANSWER_STANDBY)) return;
+    if (!host_entry_askable(e)) return;
     /* An arm still waiting on the shared send keeps it listed through its own register. */
     if (host_entry_is_send(ctx, e) && host_send_named_elsewhere(f, e)) return;
     if (pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN) {
@@ -2836,14 +2844,10 @@ const char *engine_host_requests(void) {
             size_t ol = 0, al;
             char idbuf[24];
             int idlen;
-            /* "Can the host still be asked", not "is this flow still waiting", via the one exported predicate.
-               `PEND_HAVE_VALUE` alone is also true of an entry the trusted zone refused (a refusal answers "will
-               you make this request"), so a declined rendezvous would be re-joined, declined again, and abort
-               at engine_host_decline's `!pending_entry_declined`. The address-keyed join applies the same filter,
-               which keeps a decline a fork rather than a spin. */
-            if (pending_get_int(p, PEND_KIND) != FLOW_PENDING_HOSTREQ ||
-                !pending_entry_host_owed(p) || pending_get_int(p, PEND_ANSWER_STANDBY)) {
-                /* A standby's rendezvous is the one its family already asked; the zone holds it in flight. */
+            /* "Can the host still be asked" (host_entry_askable), not "is this flow still waiting": a refused
+               rendezvous is also unanswered, and re-joined it would be declined again and abort at
+               engine_host_decline's `!pending_entry_declined`; one its trail answers would be sent again. */
+            if (!host_entry_askable(p)) {
                 JS_FreeValue(pending_ctx(), p);
                 continue;
             }
