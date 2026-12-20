@@ -22,15 +22,15 @@ const ADVANCE: u32 = 11 * 1233;
 
 /// How many columns a label holds, the label column's CSS width (the first whole pixel past them), and the gap
 /// of about one column between a label and its value.
-pub const LABEL_COLUMNS: usize = 14;
+pub const LABEL_COLUMNS: usize = 16;
 pub const LABEL_WIDTH: u32 = (LABEL_COLUMNS as u32 * ADVANCE).div_ceil(2048);
-pub const LABEL_GAP: u32 = 7;
+pub const LABEL_GAP: u32 = 6;
 
 /// How many columns a value holds: the value column is the panel's width less its 1px left border, a line's two
-/// 8px paddings, the label column and its gap, 323 CSS pixels, which fit 48 columns; 46 leave the line's end clear.
-pub const COLUMNS: usize = 46;
+/// 8px paddings, the label column and its gap, 311 CSS pixels, which fit 46 columns; 45 leave the line's end clear.
+pub const COLUMNS: usize = 45;
 const _: () = assert!(
-    (COLUMNS as u32 + 2) * ADVANCE
+    (COLUMNS as u32 + 1) * ADVANCE
         <= (panel_document::WIDTH - 1 - 2 * 8 - LABEL_WIDTH - LABEL_GAP) * 2048
 );
 
@@ -798,9 +798,8 @@ mod tests {
         assert_eq!(
             v,
             [
-                ("message.data:0", "string"),
-                ("09e6c283bed1f4", ""),
-                ("4", ""),
+                ("message.data:009", "string"),
+                ("e6c283bed1f44", ""),
                 ("origin ", a.as_str()),
                 ("candidates", "b"),
             ]
