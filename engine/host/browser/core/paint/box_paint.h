@@ -189,6 +189,7 @@ typedef enum {
     BOX_PAINT_DECLINE_UNBUILT_REPLACED,     /* a replaced element whose content this agent cannot composite —
                                                see this header's residual for which sentence empties each */
     BOX_PAINT_DECLINE_UNBUILT_STEP,         /* a CSS 2.1 §E.2 step this painter lays no ink for at all */
+    BOX_PAINT_DECLINE_NO_OUTLINE,           /* an `outline-style: none`, or a non-`auto` outline of width 0 */
     BOX_PAINT_DECLINES
 } BoxPaintDecline;
 

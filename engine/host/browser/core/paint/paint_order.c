@@ -185,7 +185,8 @@ typedef enum {
     PO_SET_IN_FLOW_BLOCK,  /* CSS 2.1 §E.2 step 4: "all its in-flow, non-positioned, block-level descendants" */
     PO_SET_IN_FLOW_CONTENT, /* step 7: the same descendants' content, which `po_offers_content` picks */
     PO_SET_FLOAT,          /* CSS 2.1 §E.2 step 5: "All non-positioned floating descendants, in tree order" */
-    PO_SET_POSITIONED      /* CSS 2.1 §E.2 steps 3, 8 and 9: every positioned descendant, for the caller to split */
+    PO_SET_POSITIONED,     /* CSS 2.1 §E.2 steps 3, 8 and 9: every positioned descendant, for the caller to split */
+    PO_SET_OUTLINE         /* the outlines a painting layer draws itself: see `po_paints_outlines` */
 } PoSet;
 
 /* Whether CSS 2.1 §E.2's step 7 offers `el`'s content: a block-level replaced element's, or the line boxes of a
@@ -273,6 +274,13 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             else if (layer == STACKING_LAYER_FLOAT) { report = true; skip = true; }
             else if (layer == STACKING_LAYER_INLINE) skip = paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC;
             break;
+        case PO_SET_OUTLINE:
+            /* Every box but a positioned one or a stacking context, each of which draws its own; floats and
+               atomic inlines are walked through. A replaced element's interior is its content, not boxes. */
+            skip = forms || positioned;
+            report = !skip;
+            if (report && replaced_element_of(el).replaced) skip = true;
+            break;
         }
         if (report) po_push(out, el);
         n = po_next(n, root, skip);
@@ -349,6 +357,7 @@ typedef enum {
     PO_CTX_BLOCKS,     /* step 4 */
     PO_CTX_FLOATS,     /* step 5 */
     PO_CTX_CONTENT,    /* steps 6 and 7 */
+    PO_CTX_OUTLINES,   /* step 10, where Chrome 155 paints it: see paint_order.h */
     PO_CTX_ZERO,       /* step 8 */
     PO_CTX_POSITIVE,   /* step 9 */
     PO_CTX_DONE
@@ -397,6 +406,13 @@ struct PaintOrderCursor {
     PoFrame   *stack;
     size_t     n, cap;
 };
+
+/* Whether context frame `f` draws outlines: a stacking context or a positioned box, the boxes Chrome 155 paints as
+   layers. A float's or an atomic inline's pseudo-context leaves its outlines to the layer around it. */
+static bool po_paints_outlines(const PoFrame *f)
+{
+    return !f->pseudo || po_layer_is_positioned(stacking_layer_of(f->el));
+}
 
 static void po_push_frame(PaintOrderCursor *c, const PoFrame *f)
 {
@@ -733,7 +749,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                element. */
             if (paint_order_inline_kind(ce) == PAINT_INLINE_NON_ATOMIC) {
                 po_list_free(&f->blocks);
-                f->phase = PO_CTX_ZERO;
+                f->phase = PO_CTX_OUTLINES;
                 *step = PAINT_STEP_INLINE_LINE_BOXES;
                 *el = ce;
                 return true;
@@ -759,10 +775,28 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             }
             po_list_free(&f->blocks);
             f->built = false;
-            f->phase = PO_CTX_ZERO;
+            f->phase = PO_CTX_OUTLINES;
             break;
+        case PO_CTX_OUTLINES:
+            /* The descendants' outlines in tree order, then the context element's own (Chrome 155 paints a
+               parent's outline over a child's where the two overlap). */
+            if (!po_paints_outlines(f)) { f->phase = PO_CTX_ZERO; break; }
+            if (!f->built) {
+                po_collect(ce, PO_SET_OUTLINE, &f->members);
+                f->built = true;
+                f->i = 0;
+            }
+            *step = PAINT_STEP_OUTLINES;
+            if (f->i < f->members.n) {
+                *el = f->members.v[f->i++];
+                return true;
+            }
+            po_list_free(&f->members);
+            f->built = false;
+            f->phase = PO_CTX_ZERO;
+            *el = ce;
+            return true;
         case PO_CTX_DONE:
-            /* Step 10 is not offered: see paint_order.h's second residual. */
             if (f->group) {
                 f->group = false;
                 *step = PAINT_STEP_GROUP_END;

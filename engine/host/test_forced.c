@@ -15058,17 +15058,18 @@ TF_UNIT void box_paint_text_selftest(JSContext *ctx, lxb_html_document_t *dom)
            "road to one has its own crash in front of it — core/css/css_computed_value.h's `css_used_color` "
            "owns the two a colour can produce and this paragraph declares a `#RRGGBB` — so this is reachable "
            "in a release build and unreachable here");
-    /* ONE IN-FLOW BLOCK-LEVEL BOX MORE IS EXACTLY TWO OFFERS MORE, which is core/paint/paint_order.c read
+    /* One in-flow block-level box more is exactly three offers more, which is core/paint/paint_order.c read
        forward: CSS 2.1 §E.2's step 4 offers one background arm per in-flow non-positioned block-level
-       descendant and its step 7 offers one content arm for the same set, collected once and read twice. A
+       descendant and its step 7 offers one content arm for the same set, collected once and read twice, and
+       the outline step offers every box of the root's layer once. A
        different number is this paragraph having generated no box at all (zero) or the walk having descended
        into it as something other than one box. */
-    CHECKF(oa == obase + 2u && ob == obase + 2u && oc == obase + 2u && od == obase + 2u,
+    CHECKF(oa == obase + 3u && ob == obase + 3u && oc == obase + 3u && od == obase + 3u,
            "appending ONE `p` to the body moved CSS 2.1 §E.2 \"Painting order\"'s offer count from %u to %u, "
            "%u, %u and %u where each should be %u. core/paint/paint_order.c offers step 4 for each in-flow, "
-           "non-positioned, block-level descendant and step 7's content for that same set — one each — and "
-           "HTML §15.3.3 \"Flow content\" makes a `p` block-level, so two is a derivation and not a floor",
-           obase, oa, ob, oc, od, obase + 2u);
+           "non-positioned, block-level descendant, step 7's content and the outline step for that same box — "
+           "one each — and HTML §15.3.3 \"Flow content\" makes a `p` block-level, so three is a derivation",
+           obase, oa, ob, oc, od, obase + 3u);
 
     ka = tf_pt_locate(&dlbase, &dla, 7, "A");
     kb = tf_pt_locate(&dlbase, &dlb, 7, "B");
@@ -16352,10 +16353,11 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
           "core/paint/box_paint.h's entry left its `offers` out-parameter unwritten over a document this file "
           "wrote. The sentinel is a value its own counter cannot reach, so a survivor is the write not having "
           "happened and not a walk that offered nothing");
-    CHECK(offers == 7u,
-          "CSS 2.1 §E.2 \"Painting order\"'s walk offered other than SEVEN steps for a document whose element "
+    CHECK(offers == 10u,
+          "CSS 2.1 §E.2 \"Painting order\"'s walk offered other than TEN steps for a document whose element "
           "set this file writes. core/paint/paint_order.c offers step 1 for the root, step 2 for it (it is "
-          "block-level), step 4 for `body` and `div`, and step 7's content for those three — 1 + 1 + 2 + 3 — "
+          "block-level), step 4 for `body` and `div`, step 7's content for those three, and the outline step "
+          "for `body`, the `div` and then the root — 1 + 1 + 2 + 3 + 3 — "
           "with `head` skipped WITH its subtree because HTML §15.3.1 \"Hidden elements\" computes its "
           "`display` to `none`, and steps 3, 5, 8 and 9 collecting nothing because this markup declares "
           "neither `position` nor `float`. This is a DERIVATION over four elements and not a floor: a "
@@ -16408,11 +16410,11 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
        two readings of one mark — the list's own length and the offer census — so they are the pair
        core/paint/box_paint.c asserts from the inside, checked here from the outside over a document whose
        every box is named. */
-    CHECKF(census.outcome[BOX_PAINT_INKED] == 1u && census.outcome[BOX_PAINT_SILENT] == 6u &&
+    CHECKF(census.outcome[BOX_PAINT_INKED] == 1u && census.outcome[BOX_PAINT_SILENT] == 9u &&
            census.outcome[BOX_PAINT_UNBUILT] == 0u && census.outcome[BOX_PAINT_STOPPED] == 0u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk over a four-element document reported %u inked, %u "
-           "silent, %u unbuilt and %u stopped offer(s) where the derivation above gives 1, 6, 0 and 0. The "
-           "four PARTITION the seven offers, so a disagreement is an offer whose outcome is not the one its "
+           "silent, %u unbuilt and %u stopped offer(s) where the derivation above gives 1, 9, 0 and 0. The "
+           "four PARTITION the ten offers, so a disagreement is an offer whose outcome is not the one its "
            "step's arm produces — and UNBUILT above zero is a step this document does not contain having "
            "been offered at all",
            census.outcome[BOX_PAINT_INKED], census.outcome[BOX_PAINT_SILENT],
@@ -16425,11 +16427,12 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS] == 0u &&
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT] == 0u &&
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED] == 0u &&
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP] == 0u,
+           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP] == 0u &&
+           census.decline[BOX_PAINT_DECLINE_NO_OUTLINE] == 3u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk over a four-element document recorded %u transparent, %u "
            "root-background, %u no-border-area, %u no-inline-context, %u no-characters, %u "
-           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced and %u unbuilt-step against "
-           "its seven offers, where the derivation above gives 2, 1, 3, 3 and six zeros. These do NOT sum to "
+           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced, %u unbuilt-step and %u "
+           "no-outline against its ten offers, where the derivation above gives 2, 1, 3, 3, five zeros and 3. These do NOT sum to "
            "the offers and are not meant to — one offer is one §E.2 STEP and a step's sub-list can decline "
            "twice, which offer 2 and offer 4 above each do",
            census.decline[BOX_PAINT_DECLINE_TRANSPARENT],
@@ -16440,7 +16443,8 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS],
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT],
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED],
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP]);
+           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP],
+           census.decline[BOX_PAINT_DECLINE_NO_OUTLINE]);
     printf("@PAINT scratch-ink ok=%d offers=%u marks=%zu inked=%u silent=%u unbuilt=%u stopped=%u\n",
            ok ? 1 : 0, offers, dl.n, census.outcome[BOX_PAINT_INKED], census.outcome[BOX_PAINT_SILENT],
            census.outcome[BOX_PAINT_UNBUILT], census.outcome[BOX_PAINT_STOPPED]);
@@ -16951,7 +16955,7 @@ TF_UNIT void box_paint_inline_box_selftest(JSContext *ctx, lxb_html_document_t *
         if (plain.v[i].kind == DISPLAY_MARK_FILL_RECT) plain_fills++;
     }
 
-    /* 1. THE OFFER COUNT MOVED BY EXACTLY TWO, which is the assertion that the enumeration landed in the
+    /* 1. The offer count moved by two step offers and one outline offer per element, which is the assertion that the enumeration landed in the
        PAINTER and not in the walk. core/paint/paint_order.c offers step 4 for each in-flow, non-positioned,
        block-level descendant and step 7's content for that same set — one each — and HTML §15.3.3 "Flow
        content" makes a `p` block-level, so TWO is the derivation `box_paint_text_selftest` above states for
@@ -16959,13 +16963,14 @@ TF_UNIT void box_paint_inline_box_selftest(JSContext *ctx, lxb_html_document_t *
        are stated over block-level descendants and an inline box is not one; a THREE here is step 7.2.1's
        enumeration having been built as offers, which core/paint/paint_order.h's own retired residual records
        as the design that cannot name an anonymous inline box or a run of text. */
-    CHECKF(styled_offers == obase + 2u && plain_offers == obase + 2u && nested_offers == obase + 2u,
+    CHECKF(styled_offers == obase + 4u && plain_offers == obase + 4u && nested_offers == obase + 5u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk offered %u, %u and %u steps for three paragraphs this file "
-           "appended to a document it offers %u steps for, where each derives to %u. A `p` is ONE in-flow "
+           "appended to a document it offers %u steps for, where they derive to %u, %u and %u: the outline step "
+           "offers each appended element once (the `p` and its `span`, and the nested `em`). A `p` is ONE in-flow "
            "non-positioned block-level box, which §E.2's step 4 and step 7 member lists each hold once; its "
            "`span` is inline-level, so neither list holds it or anything inside it, and a HIGHER number is "
            "the boxes in a line box having become offers of the walk",
-           styled_offers, plain_offers, nested_offers, obase, obase + 2u);
+           styled_offers, plain_offers, nested_offers, obase, obase + 4u, obase + 4u, obase + 5u);
 
     /* 2. THE TEXT IS UNTOUCHED AND THE BACKGROUND ARRIVED — the two-sided half, over two paragraphs one
        declaration apart. Six characters in three text nodes, none of them collapsible, so the count is the
@@ -17591,22 +17596,23 @@ TF_UNIT void box_paint_inline_break_selftest(JSContext *ctx, lxb_html_document_t
            "standing in the tree",
            text.n, box.n, nbase);
 
-    /* 5. AND THE OFFER COUNT MOVED BY FOUR, which is the statement that §9.2.1.1's break did not turn the
+    /* 5. And the offer count moved by four step offers and one outline offer per element, which is the statement that §9.2.1.1's break did not turn the
        runs into offers of the WALK. CSS 2.1 §E.2's step 4 is stated "for all its in-flow, non-positioned,
        block-level descendants in tree order" and its step 7 over that same set, one each — and this markup
        adds TWO such boxes, the `p` and the `em`. The `span`s are inline-level and are in neither list;
        §9.2.1.1's two anonymous boxes are not elements at all and core/paint/paint_order.h's own retired
        residual records why they cannot be offers. A SIX is those boxes having become members of the walk. */
-    CHECKF(text_offers == obase + 4u && box_offers == obase + 4u,
+    CHECKF(text_offers == obase + 7u && box_offers == obase + 8u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk offered %u and %u steps for two paragraphs this file "
-           "appended to a document it offers %u steps for, where each derives to %u. Each markup adds TWO "
+           "appended to a document it offers %u steps for, where they derive to %u and %u: the outline step "
+           "offers each appended element once (three, and the box markup's tail `span` a fourth). Each markup adds TWO "
            "in-flow non-positioned block-level boxes — the `p` and the `em` css-display-3's initial value "
            "would otherwise have made inline — and §E.2's step 4 and step 7 member lists each hold both once. "
            "A HIGHER number is CSS 2.2 §9.2.1.1's anonymous block boxes having become offers of the walk, "
            "which cannot name them: CSS 2.1 §E.1 \"Definitions\" says \"element\" there \"refers to actual "
            "elements, pseudo-elements, and anonymous boxes\", and only the first of those three can be "
            "an offer of `paint_order_next`",
-           text_offers, box_offers, obase, obase + 4u);
+           text_offers, box_offers, obase, obase + 7u, obase + 8u);
 
     /* AND THE WALK COMPLETED FOR ALL THREE PAINTS. A false answer is the painter meeting an operand it could
        not compute; every road to one over a document declaring `#RRGGBB` colours has its own crash in front
@@ -19473,7 +19479,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
         static const char *const DECLINE_LABEL[] = {
             "transparent", "propagated-to-canvas", "root-background", "no-border-area",
             "no-inline-context", "no-characters", "no-replaced-content", "unbuilt-replaced",
-            "unbuilt-step",
+            "unbuilt-step", "no-outline",
         };
         int put_n;
 

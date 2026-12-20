@@ -49,13 +49,13 @@
  * and items 2 through 7 are byte-identical, which is why one `PaintStep` serves both arms for every item but
  * the first and two serve the first.
  *
- * WHY STEP 10 IS A RESIDUAL AND A TABLE IS NOT, WHICH IS THE ONE PLACE THIS FILE MAKES A JUDGEMENT. CLAUDE.md's
- * test is whether the code is WRONG or merely NARROWER. Omitting CSS 2.1 §E.2's step 10 leaves a prefix that IS CSS 2.1 §E.2's
- * first nine steps — every offer this component made was made at the position CSS 2.1 §E.2 puts it, and the outlines
- * are simply not drawn — so it is narrower and it is named. Omitting a TABLE in the middle of step 4 would
- * leave a sequence that CLAIMS to be steps 1 through 9 and is not one: the consumer would paint every other
- * box and never learn that a box was passed over. That is wrong rather than narrow, so a table arm is offered
- * as CSS 2.1 §E.2's own seven items and never as a silent skip; what is left inside item 7 is named below.
+ * Step 10 is where Chrome 155 paints it, not where CSS 2.1 §E.2 puts it. css-ui-4 §3 "Outline properties": "The
+ * stacking of the rendering of these outlines is explicitly left up to implementations ... This supersedes the
+ * stacking of outlines as defined in Appendix E of CSS 2.1". Chrome paints a layer's outlines after its step 7
+ * and before its step 8, descendants' in tree order and then the layer's own, and a positioned box or a stacking
+ * context is a layer of its own (measured: a `position: relative` child covers its parent's outline, a float
+ * and an in-flow child's background do not, and a parent's outline covers its child's;
+ * css23-chrome/ord2-chrome155.png, lane scratchpad).
  *
  * THE WALK IS OVER ONE DOCUMENT'S TREE AND CANNOT LEAVE IT, WHICH IS A SECURITY INVARIANT AND NOT A SCOPE. A
  * display list carries text runs and URLs read out of a document's DOM, so a CROSS-ORIGIN child's display list
@@ -158,7 +158,7 @@ typedef enum {
     PAINT_STEP_INLINE_LINE_BOXES, /* CSS 2.1 §E.2 step 6   — the line boxes an inline stacking context is in */
     PAINT_STEP_REPLACED_CONTENT,  /* CSS 2.1 §E.2 step 7.1 — a block-level replaced element's content, atomically */
     PAINT_STEP_LINE_BOXES,        /* CSS 2.1 §E.2 step 7.2 — the line boxes of a block-level box */
-    PAINT_STEP_OUTLINES,          /* CSS 2.1 §E.2 step 10  — see the residual: NOT offered at this revision */
+    PAINT_STEP_OUTLINES,          /* CSS 2.1 §E.2 step 10 — one box's outline, at Chrome's position (above) */
     /* A stacking context whose element has an opacity below 1 is offered between these two around its whole
        sequence: css-color-4 §3.3 "Transparency: the opacity property" renders "the element (including its
        descendants) ... into an RGBA offscreen image" and blends that into the composite. */
@@ -312,26 +312,6 @@ PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el);
    HOW ITS ABSENCE WOULD BE OBSERVED: a `<div style="display: table-cell; background: red">` with no table
    ancestor renders with no background at all, while the byte-identical markup inside a `<table>` renders it —
    so the same declaration paints or does not paint depending on an ancestor that declares nothing.
-   RETIREMENT: this record goes when the table arm is reachable for a table box no element generates.
-
-   NAMED RESIDUAL — CSS 2.1 §E.2 STEP 10's OUTLINES, WHICH ARE BLOCKED ON A PROPERTY AND NOT ON AN ORDER.
-   WHAT IS NOT COVERED: `PAINT_STEP_OUTLINES` is declared and never offered, so nothing this component
-   sequences draws an outline. CSS 2.1 §E.2 step 10 is "Finally, implementations that do not draw outlines in steps
-   above must draw outlines from this stacking context at this stage. (It is recommended to draw outlines in
-   this step and not in the steps above.)", and offering it would be offering a step whose ink cannot be
-   computed: `outline-color`, `outline-style` and `outline-width` are in NO registry this engine reads —
-   lexbor's carries none of them and core/css/css_style_declaration.c's CSSD_INITIAL_UNREGISTERED has no row
-   for them — so the cascade answers nothing for every element on every page, and an engine that offered the
-   step would be unable to tell a page that declared no outline from one whose outline it cannot read.
-   WHAT THE NEXT DIFF BUILDS: the three longhands, by the route core/css/css_computed_value.c's own DCHECK
-   names for exactly this pair of properties — the `outline` shorthand's row in css_shorthand.c's table, the
-   longhands in `css_shorthand_complete_for`, and an initial value each in css_style_declaration.c's
-   CSSD_INITIAL_UNREGISTERED, which is the three steps the four `border-*-width` longhands already went
-   through. css-ui-4 §3.1 "Outlines Shorthand: the outline property" is the shorthand and its `invert` keyword
-   is the one value with no colour behind it.
-   HOW ITS ABSENCE WOULD SHOW: a document renders with no outline anywhere — no focus ring on a focused
-   control, and no ink at all from a rule that declares one — while every other mark of that box is present,
-   so the box is drawn and only its outermost ring is missing.
-   RETIREMENT: this record goes when `paint_order_next` offers `PAINT_STEP_OUTLINES`. */
+   RETIREMENT: this record goes when the table arm is reachable for a table box no element generates. */
 
 #endif

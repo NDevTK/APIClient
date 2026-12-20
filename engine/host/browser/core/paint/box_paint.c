@@ -693,6 +693,25 @@ static DisplayBorderStyle bp_border_style(lxb_dom_element_t *el, int side)
     }
 }
 
+/* css-ui-4 §3.3's computed `outline-style` as the ink vocabulary's enumerator; `auto`'s ring is solid. */
+static DisplayBorderStyle bp_outline_style(CssKeyword k)
+{
+    switch (k) {
+    case CSS_KEYWORD_AUTO:
+    case CSS_KEYWORD_SOLID:  return DISPLAY_BORDER_STYLE_SOLID;
+    case CSS_KEYWORD_DOTTED: return DISPLAY_BORDER_STYLE_DOTTED;
+    case CSS_KEYWORD_DASHED: return DISPLAY_BORDER_STYLE_DASHED;
+    case CSS_KEYWORD_DOUBLE: return DISPLAY_BORDER_STYLE_DOUBLE;
+    case CSS_KEYWORD_GROOVE: return DISPLAY_BORDER_STYLE_GROOVE;
+    case CSS_KEYWORD_RIDGE:  return DISPLAY_BORDER_STYLE_RIDGE;
+    case CSS_KEYWORD_INSET:  return DISPLAY_BORDER_STYLE_INSET;
+    case CSS_KEYWORD_OUTSET: return DISPLAY_BORDER_STYLE_OUTSET;
+    default:
+        DFAILF("`outline-style` computed to keyword %u, outside the row's set less `none`", (unsigned)k);
+        return DISPLAY_BORDER_STYLE_NONE;
+    }
+}
+
 /* CSS 2.1 §E.2's "border of element" — the THIRD item of its step 2 and step 4 block arms, and ONE mark for
  * the whole box. core/paint/display_list.h holds the argument for why it is one and not four.
  * THE RECTANGLE IS THE BORDER BOX, the same four numbers the background mark above takes, because
@@ -740,6 +759,66 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
     mark.kind = DISPLAY_MARK_BORDER;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     bp_radii(el, rect, &mark);
+    display_list_append(st->out, &mark);
+    return true;
+}
+
+/* css-ui-4 §3 "Outline properties"' outline of `el` as Chrome 155 draws it, one BORDER mark (measured,
+   css23-chrome/ord-chrome155.png and ord2-chrome155.png, lane scratchpad). A styled outline is the ring outside
+   the border box at the used `outline-offset`, `outline-width` thick, its outer radii the border radii grown by
+   the offset and the width (a zero radius stays square). `auto` is Chrome's focus ring: a 2px stroke centred on
+   the border box grown by the offset, whose radii are the border radii grown by the offset with a 2px floor;
+   §3.3: "The outline-width property is ignored when outline-style is auto". §3.5's floor keeps each outer
+   dimension at least twice the width.
+   Named residual: an inline box broken across lines is outlined as one rectangle round its fragments; Chrome
+   draws one connected outline along them. The next diff takes the fragments' rectangles from
+   core/layout/line_box.h. Absence shows as a multi-line inline outline drawn as one rectangle. */
+static bool bp_outline(BpState *st, lxb_dom_element_t *el)
+{
+    CssKeyword style = css_computed_keyword(el, "outline-style");
+    bool ring = style == CSS_KEYWORD_AUTO;
+    CssLength width, offset;
+    CssPx rect[4], radii[4][2], w, grow, g[2];
+    DisplayMark mark;
+    int i, c;
+
+    /* Asked first: the widths are snapped to device pixels, a question for presented documents only. */
+    if (style == CSS_KEYWORD_NONE) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
+    width = css_computed_length(el, "outline-width");
+    offset = css_computed_length(el, "outline-offset");
+    DCHECKF(width.kind == CSS_LENGTH_ABSOLUTE && offset.kind == CSS_LENGTH_ABSOLUTE, "an outline's width (kind %u) "
+            "or offset (kind %u) computed to other than an absolute length", (unsigned)width.kind,
+            (unsigned)offset.kind);
+    w = ring ? css_px(2.0) : width.px;
+    if (w.px == 0.0) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    used_value_border_radii_px(el, rect[2], rect[3], radii);
+    grow = ring ? css_px_add(offset.px, css_px(1.0)) : css_px_add(offset.px, w);
+    /* §3.5: the outer width and height are each at least twice the width, so each axis grows by at least
+       `w - size / 2`. */
+    for (i = 0; i < 2; i++) g[i] = css_px_max(grow, css_px_sub(w, css_px_scale(rect[2 + i], 0.5)));
+    for (c = 0; c < 4; c++)
+        for (i = 0; i < 2; i++) {
+            CssPx r = radii[c][i];
+
+            /* Chrome's ring takes the border radius grown by the offset, floored at 2px, out by half the stroke;
+               a styled outline's non-zero radius grows by the whole outset. A zero radius stays square. */
+            if (ring) r = css_px_add(css_px_max(r.px > 0.0 ? css_px_max(css_px_add(r, offset.px), css_px(0.0))
+                                                           : css_px(0.0), css_px(2.0)), css_px(1.0));
+            else if (r.px > 0.0) r = css_px_max(css_px_add(r, g[i]), css_px(0.0));
+            mark.radii[c][i] = display_px(r);
+        }
+    mark.kind = DISPLAY_MARK_BORDER;
+    for (i = 0; i < 2; i++) {
+        mark.rect[i] = display_px(css_px_sub(rect[i], g[i]));
+        mark.rect[2 + i] = display_px(css_px_add(rect[2 + i], css_px_add(g[i], g[i])));
+    }
+    for (i = 0; i < 4; i++) {
+        mark.side[i].width = display_px(w);
+        mark.side[i].style = bp_outline_style(style);
+        if (!css_used_color(el, "outline-color", &mark.side[i].color)) return false;
+    }
     display_list_append(st->out, &mark);
     return true;
 }
@@ -2098,20 +2177,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         return bp_offer_done(st, step, before, true);
     }
     case PAINT_STEP_OUTLINES:
-        /* A GUARD AND NOT A GAP. `PaintStep` is a closed enum THIS engine writes and paint_order.h states in
-           its own outline residual that `PAINT_STEP_OUTLINES` is declared and never offered — so this arm is
-           unreachable by construction, and what would make it reachable is that component gaining step 10, at
-           which point the remedy is a mark here and not a repair to this crash. */
-        DFAIL("CSS 2.1 §E.2 \"Painting order\"'s step 10 was offered to a painter that has no outline mark. "
-              "core/paint/paint_order.h's own residual says the step is declared and never offered at this "
-              "revision, and it retires when `paint_order_next` offers it — so reaching this arm means that "
-              "diff landed and this one did not. BUILD the outline mark in core/paint/display_list.h beside "
-              "the fill, over the three longhands css-ui-4 §3.1 \"Outlines Shorthand: the outline property\" "
-              "defines");
-        /* THE RELEASE ARM STOPS THE WALK, which is what it did before this census existed and is the one
-           answer that does not invent ink. It reaches the tail like every other arm so the offer it served
-           lands in `BOX_PAINT_STOPPED` rather than leaving `offers` risen with no outcome behind it. */
-        return bp_offer_done(st, step, before, false);
+        return bp_offer_done(st, step, before, bp_outline(st, el));
     }
     /* THE COMPILER IS THE REAL GUARD AND THIS IS ITS BACKSTOP. The switch above carries no `default:` label, so
        `-Wswitch` names THIS FILE at the moment core/paint/paint_order.h grows a step — which is how the eight
