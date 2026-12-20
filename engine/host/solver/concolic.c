@@ -5666,7 +5666,9 @@ int concolic_propose_present(JSValueConst v)
     DCHECK(c != NULL && c->src_self && CSRC(c) && c->ident,
            "a present arm's proposal was asked of a value that is not a source's own read — only a read names the "
            "source whose example a proposal replaces");
-    if (!c || !c->src_self || !CSRC(c) || !c->ident || !f || f->cand_src) return 0;
+    /* A source the world delivers answers its delivery; every other read of a candidate's world takes the
+       proposal its exploring flow took, since the candidate replays that flow's path. */
+    if (!c || !c->src_self || !CSRC(c) || !c->ident || !f || concolic_src_delivering(CSRC(c))) return 0;
     st = concolic_example_state(v);
     if ((st != CONCOLIC_EX_NONE && st != CONCOLIC_EX_CONTRADICTED) || !(concolic_operand_types(v) & CONCOLIC_TYF_STRING))
         return 0;

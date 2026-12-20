@@ -5285,6 +5285,7 @@ typedef struct {
     JSValue result;   /* the chosen navigable's proxy (owned) */
     uint8_t noopener; /* §7.2.2.1 step 18 needs it after the navigable is made */
     uint8_t ua_phase; /* user_activation_transient_run's sub-sequence */
+    uint8_t proposed; /* step 3's url had its domain's proposal asked (document_address_propose), once per call */
     NavigableNavigateWork nav;   /* step 16.1's navigate, held across the page's `navigate` listeners */
 } OpenState;
 
@@ -5308,13 +5309,6 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* Whether the traversable the rules created was created at its destination (a noopener one), so step 15's
        navigate is not owed. */
     bool at_destination = false;
-    /* AND THE THIRD STATE OF THAT SAME RECORD, WHICH IS NOT EITHER OF ITS TWO — see the announcement below.
-       `url_is_null` is step 3's fact and answers step 16.1's own condition; this one says the record was never
-       COMPUTED. Two variables and not one, because steps 15.3 and 15.4 read them in OPPOSITE directions: "if
-       urlRecord is null, then set urlRecord to a URL record representing about:blank" is TRUE of the empty
-       string and FALSE of an address the run does not know, and a single flag would answer whichever of those
-       two questions the next reader happened to ask. */
-    bool url_is_unknown;
     /* §7.3.1.7 step 8's third option is taken: consume user activation and create a new top-level traversable. */
     bool create = false;
 
@@ -5329,6 +5323,12 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     if (hdr->stage == OPEN_CHOOSE) {
         s->result = JS_UNDEFINED;
         navigable_navigate_start(&s->nav);
+    }
+    /* Step 3's url, a source's own read holding no example, takes its domain's proposal before any step runs, as
+       §7.2.4's members' value does: the flow composes it as its next work and this stage re-enters reading it. */
+    if (hdr->stage == OPEN_CHOOSE && argc > 0 && !s->proposed && document_address_propose(argv[0])) {
+        s->proposed = 1;
+        return JS_STEP_YIELD;
     }
     /* §7.2.2.1 STEP 4's ENCODING-PARSE IS WHERE THE PAGE'S VALUE BECOMES A DESTINATION, so the question asked
        here is the one §7.2.4's `href` setter asks at its own step 2, and it is asked with the same two calls
@@ -5346,19 +5346,13 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        IT IS GATED ON STEP 4's OWN CONDITION AND ON NOTHING ELSE. "If url is not the empty string" is what makes
        the encoding-parse happen, so `window.open()` and `window.open("")` reach no destination and are not
        arrivals — counting them would raise solver/solve.h's `reached` for a step that does not run, which is
-       the rung whose absence and whose zero read alike. An UNKNOWN url cannot answer that condition either way,
-       and §Solver-half keeps the arm uncertainty leaves open, so it announces.
+       the rung whose absence and whose zero read alike.
        THE ANNOUNCEMENT IS UNCONDITIONAL ON TAINT for the same reason §7.2.4's is: solver/solve.c's URL detector
        is BOTH the exploration-time recorder and the verification-time fire oracle, and a candidate run's value
-       is a plain String by construction — declining to announce it would leave the oracle nothing to observe.
-       Placed BEFORE the conversion below so the unknown is never asked for bytes it does not have. */
-    url_is_unknown = argc > 0 && concolic_is(argv[0]) != 0;
-    /* ASKING A CONCOLIC FOR A C STRING IS THE ToString THIS ENGINE HAS NO CONCOLIC SEMANTICS FOR — it hands
-       back a plausible concrete address with the source identity and the domain taken off the triple, which is
-       §Attacker-sources' "a source without its constraints yields PoCs that don't reproduce" performed on the
-       destination itself. The unknown is carried as a FACT instead, and every step that reads it below states
-       which of the two records it is asking about. */
-    url    = (argc > 0 && !url_is_unknown) ? JS_ToCString(ctx, argv[0]) : NULL;
+       is a plain String by construction — declining to announce it would leave the oracle nothing to observe. */
+    /* Unknown input's bytes are its example or the proposal above: document_address_example is the one place an
+       address value is spent for its bytes, and it names the unknown-address capability for a value holding none. */
+    url    = argc > 0 ? document_address_example(ctx, argv[0]) : NULL;
     /* §7.3.1.7's TARGET IS A NAVIGABLE NAME AND NOT A SINK, and it is exactly that difference that makes an
        unknown one a crash here rather than an announcement: there is no class for it to arrive at, and the
        rules for choosing a navigable compare the name for EQUALITY against every navigable in the group, which
@@ -5384,7 +5378,6 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        corpus spells "no features", and stringifying it produced the literal "undefined" — one token,
        a non-empty map, and therefore a popup where the spec has a tab. */
     features = (argc > 2 && !JS_IsUndefined(argv[2])) ? JS_ToCString(ctx, argv[2]) : NULL;
-    if (argc > 0 && !url_is_unknown && !url) return JS_STEP_ABRUPT;
     /* §7.2.2.1's THIRD ARGUMENT decides whether the new navigable is a POPUP — what §7.2.2.5's six BarProps
        answer from — and whether it gets an OPENER at all. */
     feat = window_features_parse(features);
@@ -5404,7 +5397,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        16.1 navigates an existing navigable only "if urlRecord is not null", so `open("", "_self")` chooses this
        navigable and does NOTHING to it. The IDL default for an omitted `url` IS the empty string, so an absent
        argument takes the same branch. */
-    url_is_null = !url_is_unknown && (url == NULL || *url == '\0');
+    url_is_null = url == NULL || *url == '\0';
     /* AND THE ARRIVAL ITSELF, at step 4's condition — see the block above the conversion. */
     if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
         if (url) JS_FreeCString(ctx, url);
@@ -5412,17 +5405,9 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         if (features) JS_FreeCString(ctx, features);
         return JS_STEP_YIELD;
     }
-    /* THE ONE THING THIS MEMBER MUST NOT HAND ON, asserted where it is handed on. §7.3.1.7's rules for choosing
-       a navigable do not read the url at all, so an unknown destination changes nothing about WHICH navigable
-       this call answers with — what it changes is that there is no address to navigate that navigable TO, and
-       the create below must therefore be given none rather than bytes a ToString invented. */
-    DCHECK(!url_is_unknown || url == NULL,
-           "an unknown destination was converted to bytes on its way into §7.2.2.1 step 13's choose — the "
-           "address the created navigable would then carry is a fabricated string with no source identity and "
-           "no domain left on it");
     /* §7.2.2.1 step 4: "If urlRecord is failure, then throw a \"SyntaxError\" DOMException", asked before
        step 12 chooses or creates anything, so a bad URL opens no window. */
-    if (!url_is_null && !url_is_unknown) {
+    if (!url_is_null) {
         char *parsed = NULL;
         const Origin *parsed_origin = NULL;
         bool parsed_js = false;
@@ -5525,7 +5510,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        Named residual: the URL and history update steps for `about:blank?query` are not covered. The next diff
        runs §7.4.4's steps on the created document's URL. Its absence shows as the popup's `location.href`
        reading `about:blank` after `open("about:blank?x")`. */
-    if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null && !url_is_unknown &&
+    if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null &&
         !url_matches_about_blank(ctx, url)) {
         JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
                                        feat.noreferrer ? "no-referrer" : "", /*initialInsertion*/ false);
@@ -5536,22 +5521,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        two steps step 15 has no counterpart for. */
     if (window_type == WINDOW_TYPE_EXISTING_OR_NONE) {
         /* STEP 16.1: "If urlRecord is not null, then navigate targetNavigable to urlRecord using
-           sourceDocument…". The condition is step 3's, read off `url_is_null` above.
-           AND THE SECOND CONDITION IS NOT STEP 16.1's — it is the difference between a step whose CONDITION is
-           false and a step whose condition is TRUE and which this engine cannot perform, and writing them as
-           one `if` is what would hide that. An unknown destination IS "not null", so the standard asks for a
-           navigate here; what it cannot be given is an address, and navigating on a guess is worse than not
-           navigating — it replaces the document this flow is exploring for a destination the run never
-           computed, which is the same answer core/frame/location.c gives §7.2.4's three whole-URL algorithms.
-           RESIDUAL — the code is right and NARROWER. NOT COVERED: the exploring flow never loads the document
-           at an unknown address, so the chosen navigable keeps showing what it was showing and the same is
-           true of the create arm above, which is handed no url and stays at §7.3.2.1's initial about:blank.
-           THE NEXT DIFF BUILDS a navigation whose DESTINATION is concolic — the whole-URL half of the same
-           capability core/frame/location.c's component-setter assert names by URL §4.4's url_parse_override —
-           so §7.4 step 14's load job forks over the domain instead of being skipped. HOW ITS ABSENCE SHOWS:
-           `var w = window.open(location.hash.slice(1))` leaves `w` at about:blank for ever, so a document
-           reachable ONLY through `window.open(tainted)` contributes no @H endpoints from exploration and is
-           seen only when an @S candidate run substitutes real bytes at the source. */
+           sourceDocument…". The condition is step 3's, read off `url_is_null` above. */
         /* Its navigate fires §7.4.2.2's navigate event when the navigable is this realm's own (`_self`, or
            `_top`/`_parent` naming it), so it is driven across the page's listeners: Chrome 155 fires it inside
            open(), with sourceElement null and userInitiated false, and open() returns the WindowProxy whether a
@@ -5562,7 +5532,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            `open(u, "sib")` from `<iframe sandbox="allow-scripts allow-same-origin">`), so this navigates with
            exceptionsEnabled false and a refusal's null becomes open()'s answer. A name step 7 found is already
            one §7.4.2.4 allows (OPEN_FIND_ACTIVATION), so only a keyword's navigable is refused here. */
-        if (!url_is_null && !url_is_unknown) {
+        if (!url_is_null) {
             JSValue r = JS_UNDEFINED;
 
             if (hdr->stage != OPEN_NAVIGATE &&

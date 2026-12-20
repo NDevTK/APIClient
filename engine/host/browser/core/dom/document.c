@@ -2366,11 +2366,11 @@ void document_set_encoding(JSContext *ctx, int encoding)
 }
 
 /* The bytes an address value stands for (see core/dom/document.h). One function, not an `if` at each arrival
- * (§7.2.5's `pushState`, §7.2.4's component setters), since a dispatch that decides what bytes are is one component
- * every entry calls; a concolic's own ToString would name the JavaScript coercion boundary for a value that is a
- * good address with a domain. A source's own read holding no example was given its domain's proposal by
- * document_address_propose before the arrival asked, so it answers that; a concolic still holding none crashes
- * here once, since its display shape (`…/admin/%7Bstate%7D.id`) is an address no server has. */
+ * (§7.2.5's `pushState`, §7.2.4's members, §7.2.2.1's window open steps), since a dispatch that decides what bytes
+ * are is one component every entry calls; a concolic's own ToString would name the JavaScript coercion boundary
+ * for a value that is a good address with a domain. A source's own read holding no example was given its domain's
+ * proposal by document_address_propose before the arrival asked, so it answers that; a concolic still holding none
+ * crashes here once, since its display shape (`…/admin/%7Bstate%7D.id`) is an address no server has. */
 const char *document_address_example(JSContext *ctx, JSValueConst address)
 {
     const char *bytes;
@@ -2428,7 +2428,12 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
 }
 
 /* See document.h. The proposal is made at the source the address is read from, so every later read of it on this
-   path answers the same bytes and the page's own operations decide each arm over them. */
+   path answers the same bytes and the page's own operations decide each arm over them.
+   Named residual. Not covered: an arrival's own questions over the address (§7.2.2.1 step 3's empty string, a
+   parse's failure, `pushState`'s can-have-its-URL-rewritten test) are answered by the one proposal the read's
+   domain makes, never forked. Next diff builds: each question asked as a decision over the value before the
+   proposal, so the proposal is made per arm. Absence shows as: a window.open over a read whose domain admits ""
+   never navigating, and no arrival over a proposed address reaching its SyntaxError or SecurityError arm. */
 bool document_address_propose(JSValueConst address)
 {
     if (!concolic_is(address) || concolic_example_present(address) || !concolic_reads_source(address))

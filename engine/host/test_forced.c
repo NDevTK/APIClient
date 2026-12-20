@@ -1367,6 +1367,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/unkaddrrec", "application/json", "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\"}" },
     /* HTML_UNKOPEN's record: the member the document gates and then opens. */
     { "https://x.test/api/unkopenrec", "application/json", "{\"o\":\"/a\"}" },
+    /* HTML_UNKNAV's record: the members the document gates and then navigates to, and the one it navigates to as
+       observed. */
+    { "https://x.test/api/unknavrec", "application/json",
+      "{\"o\":\"/a\",\"h\":\"/a\",\"a\":\"/a\",\"g\":\"/unknav/obs\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -2521,6 +2525,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navdest.h"
 #include "fixture/unkaddr.h"
 #include "fixture/unkopen.h"
+#include "fixture/unknav.h"
 #include "fixture/formsink.h"
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
@@ -3213,6 +3218,7 @@ TF_DOCS[] = {
     { "navdest", HTML_NAVDEST },
     { "unkaddr", HTML_UNKADDR },
     { "unkopen", HTML_UNKOPEN },
+    { "unknav", HTML_UNKNAV },
     { "formsink", HTML_FORMSINK },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
@@ -7877,6 +7883,18 @@ static int hostreq_answer_all(JSContext *ctx)
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
                     !memcmp(asked, FIXTURE_CROSS_SITE, sizeof FIXTURE_CROSS_SITE - 1))
                     g_docfetch_cross_site++;
+                /* The load's address with its provenance and two marks, as a pending line's are noted, so a row
+                   reads whether a navigation was shown to the zone as the page's unforced act. */
+                {
+                    char *addr = strndup(asked, (size_t)(end - asked));
+                    char *prov = strndup(doc_end + 1, (size_t)(prov_end - (doc_end + 1)));
+                    char *drv = strndup(prov_end + 1, (size_t)(drv_end - (prov_end + 1)));
+                    char *pin = strndup(drv_end + 1, (size_t)(pin_end - (drv_end + 1)));
+
+                    CHECK(addr && prov && drv && pin, "the fixture could not copy a document load's marks");
+                    tf_seen_note(addr, pin, prov, drv, "document");
+                    free(addr); free(prov); free(drv); free(pin);
+                }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 bool fpaint_a = false, fpaint_b = false;
                 size_t ask_len = (size_t)(end - asked), ak;

@@ -157,6 +157,8 @@ static const char *const LOC_SETTER_OP[] = { LOC_MEMBERS(LOC_SETTER_OP_ONE) };
    attribute — it has an argument list and no getter — and giving the table a row that means neither is how a
    list stops being readable. */
 enum { LOC_ASSIGN, LOC_REPLACE };
+/* Their derivation, named by the algorithm (loc_whole_destination), indexed by that enum. */
+static const char *const LOC_ASSIGN_OP[] = { "Location.assign()", "Location.replace()" };
 
 /* §7.2.1.3.1's CrossOriginProperties(Location) IS core/frame/remote_location.h's LOCATION_CROSS_ORIGIN, and it
    is read from there rather than written out again here. THAT FILE IS THE OBJECT THE LIST DESCRIBES — a
@@ -824,8 +826,8 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
  * LOC_ARM_FRAGMENT for §7.4.2.3.3, LOC_ARM_DOCUMENT for a cross-document destination whose navigate event is
  * owed. Both run the page's listeners, so the caller's next stage drives the record. LOC_ARM_FRAGMENT_SANDBOX is
  * §7.4.2.3.3 begun and waiting on §7.4.2.4's question of the incumbent's transient activation (step 6), which
- * the caller's next stage asks. LOC_ARM_NONE means the navigation was performed (or, for an unknown destination,
- * not) and the member is finished; LOC_ARM_THREW, that step 6 threw.
+ * the caller's next stage asks. LOC_ARM_NONE means the navigation was performed and the member is finished;
+ * LOC_ARM_THREW, that step 6 threw.
  *
  * §7.4.2.2's FIRST TWO CONJUNCTS ARE STRUCTURAL AT THIS CALL AND SAY SO: `documentResource` is a POST resource
  * that only §4.10.22's form submission produces, and `response` is what §7.4.2.3.1's cross-document case
@@ -842,6 +844,9 @@ typedef struct {
        either arm needs it). */
     JSValue source;
     uint8_t ua_phase;   /* user_activation_transient_run's sub-sequence, for step 6 before a fragment */
+    /* The given value had its string domain's proposal asked (document_address_propose), once per call: zero
+       when the machine is made, and loc_navigate_start leaves it, since the re-entered stage reads the proposal. */
+    uint8_t proposed;
 } LocNavigate;
 
 static void loc_navigate_start(LocNavigate *w)
@@ -934,15 +939,6 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
         w->source = JS_DupValue(ctx, document_window_proxy(src));
         return LOC_ARM_FRAGMENT_SANDBOX;
     }
-    /* Named residual. Not covered: §7.4.2.2's cross-document arm to a destination the run computed from unknown
-       input (`location.search = x`); the exploring flow keeps its document, as §7.2.2.1's window open steps keep
-       theirs for an unknown url. Next diff builds: the navigation to an address value, its load forking over the
-       value's domain. Absence shows as: a document reachable only through a component setter over an unknown
-       contributing no records from exploration. */
-    if (concolic_is(dest)) {
-        free(addr);
-        return LOC_ARM_NONE;
-    }
     /* §7.4.2.2's other arm, run as §7.2.4 step 2's sourceDocument, the incumbent's, so step 6's §7.4.2.4 asks
        whether that document's navigable may navigate this one. navigable_navigate answers JS_UNDEFINED only for
        an address that does not parse, and this one is a SERIALIZATION of a record the parser produced, so a
@@ -1003,14 +999,9 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
  * vector its own comment names. It is placed after §7.2.4 step 1's null relevant Document and step 2's
  * security check, because a Location those return from navigates nothing and is therefore no sink.
  *
- * ANSWERS TRUE WHEN §7.2.4's ALGORITHM ENDS HERE — an unknown destination has no address to navigate to, and
- * §Solver-half's rule is that the browser RUNS the real operation on the concrete: there is no concrete. It is
- * the same answer core/dom/element.c gives a concolic reaching the markup sink ("nothing concrete to parse;
- * the sink is what this write means"), and it is not a swallowed navigation — the navigation happens, in the
- * candidate flow, against the real §7.4.2.2 "Beginning navigation" with the attacker's real bytes, which is
- * §Re-execution discharging the constraint rather than a model of it. Navigating the exploring flow on a
- * guess would be worse than not navigating: it tears down the Document that flow is exploring for an address
- * the run never computed.
+ * It answers true where a candidate's measurement ends the member (solve_url_sink): that flow retires at its
+ * measurement. Unknown input goes on, as any value does: its bytes are its example, or its string domain's
+ * proposal (document_address_propose, asked before the announcement), and §7.4.2.2 runs on them.
  *
  * IT TAKES THE ANSWER AND NOT THE MAGIC, and that is not a style choice — the two bodies that call it count in
  * TWO DIFFERENT NAMESPACES. `LOC_HREF` is the member table's first index and `LOC_ASSIGN` is the operations
@@ -1020,27 +1011,27 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
  * knows which of ITS OWN members hands over a whole URL and says so at the call. */
 static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_is_whole_url)
 {
-    if (!value_is_whole_url) return false;
-    return solve_url_sink(ctx, val) || concolic_is(val) != 0;
+    return value_is_whole_url && solve_url_sink(ctx, val);
 }
 
-/* THE ASSIGNED VALUE, AS BYTES — which by this line is the SEVEN COMPONENT SETTERS' value and nothing else,
-   because the three whole-URL algorithms have already ended above on a concolic. Unknown external input
-   answers its example (concolic_example_string): the setter's steps run on it, as §7.2.5 step 5 runs on
-   pushState's argument's, and the destination is derived from the value (loc_destination). An unknown carrying
-   no example leaves no bytes for those steps. The hash setter writes the fragment alone, so its steps run on the
-   empty string, which stands for the units the value holds and gives step 6's non-null fragment, and its
-   destination is an address unknown in its fragment alone. Any other member's destination is an address this
-   run does not know, which core/dom/document.c's document_address_example names for every arrival. `magic` is
-   the member index. Returns NULL with an exception pending. */
-static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, size_t *len)
+/* The given value as bytes, for every member that takes one. Unknown input answers its example
+   (concolic_example_string), which is its string domain's proposal where the member asked one: the member's steps
+   run on it, as §7.2.5 step 5 runs on pushState's argument's, and the destination is derived from the value
+   (loc_destination). `fragment_alone` is the hash setter's: it writes the fragment alone, so a value holding no
+   example runs its steps on the empty string, which stands for the units the value holds and gives step 6's
+   non-null fragment, and its destination is an address unknown in its fragment alone. Any other value holding none
+   leaves a destination this run does not know, named `op` (the derivation the member is), which
+   core/dom/document.c's document_address_example names for every arrival. Returns NULL with an exception
+   pending. */
+static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, const char *op, bool fragment_alone,
+                                   size_t *len)
 {
     JSValue ex;
     const char *b;
 
     if (!concolic_is(val)) return JS_ToCStringLen(ctx, len, val);
     ex = concolic_example_string(ctx, val);
-    if (JS_IsUndefined(ex) && magic == LOC_HASH) {
+    if (JS_IsUndefined(ex) && fragment_alone) {
         JSValue empty = JS_NewString(ctx, "");
 
         b = JS_ToCStringLen(ctx, len, empty);
@@ -1049,7 +1040,7 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, 
         return b;
     }
     if (JS_IsUndefined(ex)) {
-        JSValue dest = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], JS_UNDEFINED);
+        JSValue dest = concolic_builtin_hook(ctx, val, op, JS_UNDEFINED);
 
         b = document_address_example(ctx, dest);   /* the unknown-address capability's one crash site */
         CHECK_FAIL("document_address_example answered bytes for a destination carrying no example");
@@ -1063,22 +1054,30 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, 
     return b;
 }
 
+/* The destination of `href`, `assign` and `replace`, which parse the whole value, as an address value, owned: the
+   serialization of `dest`, derived from `val` alone through `op` where it is unknown. */
+static JSValue loc_whole_destination(JSContext *ctx, JSValueConst val, const char *op, const UrlRecord *dest)
+{
+    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
+
+    if (!concolic_is(val)) return v;
+    v = concolic_builtin_hook(ctx, val, op, v);   /* consumes the serialization */
+    DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
+                           "derivation — the value is unknown, so the address its member computes is");
+    return v;
+}
+
 /* §7.2.4's destination as an address value (core/dom/document.h's document_url_value), owned: the serialization of
-   `dest`, the record the setter's steps computed. `href` parses the whole value, so its destination is derived
-   from `val` alone; a component setter writes into a copy of this Document's address, so its destination is
-   url.c's record derived from both (url_location_set_unknown), where either is unknown. */
+   `dest`, the record the setter's steps computed. `href` parses the whole value (loc_whole_destination); a
+   component setter writes into a copy of this Document's address, so its destination is url.c's record derived
+   from both (url_location_set_unknown), where either is unknown. */
 static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, const UrlRecord *dest)
 {
-    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)), here, d, ex;
+    JSValue v, here, d, ex;
     bool has_example = true;
 
-    if (magic == LOC_HREF) {
-        if (!concolic_is(val)) return v;
-        v = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], v);   /* consumes the serialization */
-        DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
-                               "derivation — the value is unknown, so the address its setter computes is");
-        return v;
-    }
+    if (magic == LOC_HREF) return loc_whole_destination(ctx, val, LOC_SETTER_OP[magic], dest);
+    v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
     /* A value carrying no example ran the steps on a stand-in (loc_value_bytes), so `dest` is no example. */
     if (concolic_is(val)) {
         ex = concolic_example_string(ctx, val);
@@ -1201,7 +1200,6 @@ static void loc_nav_visit(JSContext *ctx, void *st, JSStepVisit *v)
 typedef struct {
     LocNavigate nav;
     uint8_t started;
-    uint8_t proposed;   /* a component setter's value had its domain's proposal asked (document_address_propose) */
     JSValue bailout;
 } LocSetState;
 
@@ -1287,16 +1285,16 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* STEP 2 for every member but `href`, whose note says it intentionally has none. */
     if (magic != LOC_HREF) loc_assert_same_origin_domain(ctx);
 
+    /* A value that is a source's own read holding no example takes its domain's proposal, and this stage
+       re-enters reading it; the hash setter's steps run on the empty stand-in (loc_value_bytes). */
+    if (magic != LOC_HASH && !w->proposed && document_address_propose(val)) {
+        w->proposed = 1;
+        return JS_STEP_YIELD;
+    }
     /* §7.2.4's href setter step 2 DESTINATION, announced to the @S URL-context detector — see the partition
        above for why `href` is the only one of the nine members this body serves that reaches it. */
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
-    /* A component setter's value that is a source's own read holding no example takes its domain's proposal, and
-       this stage re-enters reading it; the hash setter's steps run on the empty stand-in (loc_value_bytes). */
-    if (magic != LOC_HASH && !s->proposed && document_address_propose(val)) {
-        s->proposed = 1;
-        return JS_STEP_YIELD;
-    }
-    v = loc_value_bytes(ctx, val, magic, &vlen);
+    v = loc_value_bytes(ctx, val, LOC_SETTER_OP[magic], magic == LOC_HASH, &vlen);
     if (!v) return JS_STEP_ABRUPT;
 
     /* §7.2.4's href setter has no copyURL at all: it ENCODING-PARSES the whole value against the entry
@@ -1569,11 +1567,16 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     if (loc_document_is_null(ctx)) return JS_STEP_DONE;             /* step 1, both */
     if (magic == LOC_ASSIGN) loc_assert_same_origin_domain(ctx);    /* step 2, assign only */
 
+    /* The url, a source's own read holding no example, takes its domain's proposal, as the setters' value does. */
+    if (!w->proposed && document_address_propose(argv[0])) {
+        w->proposed = 1;
+        return JS_STEP_YIELD;
+    }
     /* §7.2.4's `USVString url` ARGUMENT IS THE WHOLE DESTINATION for both of these — the assert above has just
        established that this body's magic is one of its own two — so both are the @S URL sink unconditionally.
        See the partition above the byte conversion. */
     if (loc_announce_url_sink(ctx, argv[0], true)) return JS_STEP_DONE;
-    v = JS_ToCStringLen(ctx, &vlen, argv[0]);   /* not unknown: loc_announce_url_sink ended on one */
+    v = loc_value_bytes(ctx, argv[0], LOC_ASSIGN_OP[magic], /*fragment_alone*/ false, &vlen);
     if (!v) return JS_STEP_ABRUPT;
     url_record_init(&target);
     if (!loc_encoding_parse(ctx, v, vlen, &target, &nav)) {
@@ -1584,7 +1587,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         return JS_STEP_ABRUPT;
     }
     JS_FreeCString(ctx, v);
-    dest = loc_string(ctx, url_serialize(&target, /*exclude_fragment*/ false));
+    dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], &target);
     arm = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN ? "auto" : "replace");
     JS_FreeValue(ctx, dest);
     url_record_free(&target);

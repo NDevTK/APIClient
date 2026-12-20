@@ -1866,9 +1866,9 @@ static JSValue io_ctor_margin(JSContext *ctx, JSValueConst options, const char *
             DFAILF("INTERSECTION OBSERVER §3.2.1 initialize a new IntersectionObserver step 3 or 4 was asked to "
                    "parse the `%s` member, and it is unknown external input with no example (`%s`): no bytes to "
                    "parse and no completion to decide. A present member's read is proposed bytes by its string "
-                   "domain (concolic_propose_present) unless the world is a candidate's, the type facet excludes "
-                   "String, or the domain cannot read a program filed on it; build the proposal for the case this "
-                   "is, never a coercion here",
+                   "domain (concolic_propose_present) unless the world delivers the source, the type facet "
+                   "excludes String, or the domain cannot read a program filed on it; build the proposal for the "
+                   "case this is, never a coercion here",
                    name, shape ? shape : "{}");
             /* The release arm takes the step's own SyntaxError, a defined completion of the parse, rather than
                a margin it never built. */

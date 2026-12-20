@@ -1700,7 +1700,8 @@ void        concolic_propose(const char *read, int nonempty);
 /* This flow took the arm where the source read `v` is present against an example of `undefined` (Web IDL §3.2.17
    step 4.1.4's present arm over an absent member), so it holds no bytes: where its type facet admits a String,
    the string domain of the read proposes its example, pending as concolic_propose's is. 1 when a proposal is
-   pending; 0 where none is made (a candidate's world, an example still held, or no String in the facet). */
+   pending; 0 where none is made (a source the world delivers, an example still held, or no String in the
+   facet). */
 int         concolic_propose_present(JSValueConst v);
 /* 1 when `v` is a source's own read with an identity, the value concolic_propose_present proposes for. */
 int         concolic_reads_source(JSValueConst v);
