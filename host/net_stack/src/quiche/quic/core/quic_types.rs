@@ -277,6 +277,91 @@ impl fmt::Display for EncryptionLevel {
     }
 }
 
+/// Why a packet is sent: first, or as a retransmission of what kind.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[repr(i8)]
+#[allow(non_camel_case_types)]
+pub enum TransmissionType {
+    NOT_RETRANSMISSION,
+    /// Retransmits due to handshake timeouts.
+    HANDSHAKE_RETRANSMISSION,
+    /// Retransmits all packets encrypted with the 0-RTT key.
+    ALL_ZERO_RTT_RETRANSMISSION,
+    /// Retransmits due to loss detection.
+    LOSS_RETRANSMISSION,
+    /// Retransmits due to a probe timeout.
+    PTO_RETRANSMISSION,
+    /// Retransmits proactively because the underlying network changed.
+    PATH_RETRANSMISSION,
+    /// Retransmits all packets encrypted with the Initial key.
+    ALL_INITIAL_RETRANSMISSION,
+}
+
+impl TransmissionType {
+    pub const FIRST_TRANSMISSION_TYPE: Self = Self::NOT_RETRANSMISSION;
+    pub const LAST_TRANSMISSION_TYPE: Self = Self::ALL_INITIAL_RETRANSMISSION;
+}
+
+/// TransmissionTypeToString.
+pub fn transmission_type_to_string(transmission_type: TransmissionType) -> &'static str {
+    use TransmissionType::*;
+    match transmission_type {
+        NOT_RETRANSMISSION => "NOT_RETRANSMISSION",
+        HANDSHAKE_RETRANSMISSION => "HANDSHAKE_RETRANSMISSION",
+        ALL_ZERO_RTT_RETRANSMISSION => "ALL_ZERO_RTT_RETRANSMISSION",
+        LOSS_RETRANSMISSION => "LOSS_RETRANSMISSION",
+        PTO_RETRANSMISSION => "PTO_RETRANSMISSION",
+        PATH_RETRANSMISSION => "PATH_RETRANSMISSION",
+        ALL_INITIAL_RETRANSMISSION => "ALL_INITIAL_RETRANSMISSION",
+    }
+}
+
+impl fmt::Display for TransmissionType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(transmission_type_to_string(*self))
+    }
+}
+
+/// Whether a packet carries handshake data.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum IsHandshake {
+    NOT_HANDSHAKE,
+    IS_HANDSHAKE,
+}
+
+/// Which end of the connection this endpoint is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum Perspective {
+    IS_SERVER,
+    IS_CLIENT,
+}
+
+/// FlipPerspective: the other end.
+pub const fn flip_perspective(perspective: Perspective) -> Perspective {
+    match perspective {
+        Perspective::IS_CLIENT => Perspective::IS_SERVER,
+        Perspective::IS_SERVER => Perspective::IS_CLIENT,
+    }
+}
+
+/// PerspectiveToString.
+pub fn perspective_to_string(perspective: Perspective) -> &'static str {
+    match perspective {
+        Perspective::IS_SERVER => "IS_SERVER",
+        Perspective::IS_CLIENT => "IS_CLIENT",
+    }
+}
+
+impl fmt::Display for Perspective {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(perspective_to_string(*self))
+    }
+}
+
 /// The form a packet's header takes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
@@ -299,6 +384,70 @@ pub fn packet_header_format_to_string(format: PacketHeaderFormat) -> &'static st
 impl fmt::Display for PacketHeaderFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(packet_header_format_to_string(*self))
+    }
+}
+
+/// The type of a long header packet (RFC 9000 §17.2 Long Header Packets), and INVALID_PACKET_TYPE for none. The
+/// values are not the wire's two bits, which differ between QUIC versions.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum QuicLongHeaderType {
+    VERSION_NEGOTIATION,
+    INITIAL,
+    ZERO_RTT_PROTECTED,
+    HANDSHAKE,
+    RETRY,
+    INVALID_PACKET_TYPE,
+}
+
+/// QuicLongHeaderTypeToString.
+pub fn quic_long_header_type_to_string(r#type: QuicLongHeaderType) -> &'static str {
+    use QuicLongHeaderType::*;
+    match r#type {
+        VERSION_NEGOTIATION => "VERSION_NEGOTIATION",
+        INITIAL => "INITIAL",
+        ZERO_RTT_PROTECTED => "ZERO_RTT_PROTECTED",
+        HANDSHAKE => "HANDSHAKE",
+        RETRY => "RETRY",
+        INVALID_PACKET_TYPE => "INVALID_PACKET_TYPE",
+    }
+}
+
+impl fmt::Display for QuicLongHeaderType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(quic_long_header_type_to_string(*self))
+    }
+}
+
+/// What WritePacket does with a serialized packet.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum SerializedPacketFate {
+    /// Discard the packet.
+    DISCARD,
+    /// Try to coalesce the packet.
+    COALESCE,
+    /// Buffer the packet in buffered_packets_.
+    BUFFER,
+    /// Send the packet to the writer.
+    SEND_TO_WRITER,
+}
+
+/// SerializedPacketFateToString.
+pub fn serialized_packet_fate_to_string(fate: SerializedPacketFate) -> &'static str {
+    match fate {
+        SerializedPacketFate::DISCARD => "DISCARD",
+        SerializedPacketFate::COALESCE => "COALESCE",
+        SerializedPacketFate::BUFFER => "BUFFER",
+        SerializedPacketFate::SEND_TO_WRITER => "SEND_TO_WRITER",
+    }
+}
+
+impl fmt::Display for SerializedPacketFate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(serialized_packet_fate_to_string(*self))
     }
 }
 
@@ -329,6 +478,32 @@ pub fn quic_connection_close_type_string(r#type: QuicConnectionCloseType) -> &'s
 impl fmt::Display for QuicConnectionCloseType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(quic_connection_close_type_string(*self))
+    }
+}
+
+/// The two Explicit Congestion Notification bits of an IP header (RFC 3168 §5 Explicit Congestion Notification in
+/// IP).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum QuicEcnCodepoint {
+    /// Not-ECT: the sender does not use ECN, or the network disabled it.
+    ECN_NOT_ECT = 0,
+    /// ECT(1): the sender uses L4S ECN (RFC 9330).
+    ECN_ECT1 = 1,
+    /// ECT(0): the sender uses classic ECN (RFC 3168).
+    ECN_ECT0 = 2,
+    /// CE: a router on the path is experiencing congestion.
+    ECN_CE = 3,
+}
+
+/// EcnCodepointToString.
+pub fn ecn_codepoint_to_string(ecn: QuicEcnCodepoint) -> &'static str {
+    match ecn {
+        QuicEcnCodepoint::ECN_NOT_ECT => "Not-ECT",
+        QuicEcnCodepoint::ECN_ECT0 => "ECT(0)",
+        QuicEcnCodepoint::ECN_ECT1 => "ECT(1)",
+        QuicEcnCodepoint::ECN_CE => "CE",
     }
 }
 

@@ -1,5 +1,6 @@
-//! quiche/quic/core/quic_constants.cc at 0b2bc13f: the constant values the QUIC code shares. The UFloat16
-//! constants are not ported: only gQUIC's ack delay is a UFloat16, and Chrome's client runs RFCv1 alone.
+//! quiche/quic/core/quic_constants.cc at 0b2bc13f: the constant values the QUIC code shares. The UFloat16 and
+//! diversification nonce constants are not ported: only gQUIC's ack delay is a UFloat16, only a gQUIC header
+//! carries the nonce, and Chrome's client runs RFCv1 alone.
 
 use super::quic_packet_number::QuicPacketNumber;
 use super::quic_time::QuicTimeDelta;
@@ -77,9 +78,8 @@ pub const MIN_NUM_OF_ACTIVE_CONNECTION_IDS: u32 = 2;
 pub const RETRY_INTEGRITY_TAG_LENGTH: usize = 16;
 /// The buffer QuicUnackedPacketMap allocates after its first packet.
 pub const DEFAULT_UNACKED_PACKETS_INITIAL_CAPACITY: i32 = 64;
-/// The packet contains the protocol version, and a diversification nonce.
+/// The packet contains the protocol version.
 pub const INCLUDE_VERSION: bool = true;
-pub const INCLUDE_DIVERSIFICATION_NONCE: bool = true;
 /// The header key naming a data stream's final offset when HTTP/2 trailers go over QUIC.
 pub const FINAL_OFFSET_HEADER_KEY: &str = ":final-offset";
 
@@ -128,8 +128,6 @@ pub const PTO_RTTVAR_MULTIPLIER: i32 = 2;
 /// The shortest retransmission timeout: Linux's 200 ms rather than TCP's 1 second.
 pub const MIN_RETRANSMISSION_TIME_MS: i64 = 200;
 
-/// The nonce a server may set in the packet header so its INITIAL keys are not duplicated, in bytes.
-pub const DIVERSIFICATION_NONCE_SIZE: usize = 32;
 /// The largest gap in packets accepted without closing the connection.
 pub const MAX_PACKET_GAP: QuicPacketCount = 5000;
 /// The sequence number intervals QuicPeerIssuedConnectionIdManager can keep.

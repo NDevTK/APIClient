@@ -6,6 +6,15 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::OnceLock;
 
+/// Whether a header carries a connection ID.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum QuicConnectionIdIncluded {
+    CONNECTION_ID_PRESENT = 1,
+    CONNECTION_ID_ABSENT = 2,
+}
+
 /// The longest connection ID a length-prefixed field may carry (RFC 9000 §17.2 Long Header Packets).
 pub const QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH: u8 = 20;
 /// The longest connection ID gQUIC's 4-bit length encoding carries.
