@@ -70,6 +70,13 @@ JSContext *pending_ctx(void)
 }
 #define pend_ctx() pending_ctx()
 
+/* The register's arrival bound (pending_arrival_by): [entry ordinal, due point], or absent. It is
+   the register's and not the record's because an owed record is one object every arm holding it names (the host
+   fills it), while the bound is one arm's premise. */
+static JSAtom g_arrival_by_atom;
+static uint32_t pend_bound(JSValueConst reg, int64_t *due);
+static int64_t pend_due_with(JSValueConst reg, int i, uint32_t bound, int64_t bound_due);
+
 static void pend_atoms(void)
 {
     static const char *const NAMES[PEND_FIELD_COUNT] = {
@@ -83,6 +90,7 @@ static void pend_atoms(void)
     g_len_atom = JS_NewAtom(pend_ctx(), "length");
     g_rv_owed_atom[PEND_RV_SYNC] = JS_NewAtom(pend_ctx(), "syncOwed");
     g_rv_owed_atom[PEND_RV_ASYNC] = JS_NewAtom(pend_ctx(), "asyncOwed");
+    g_arrival_by_atom = JS_NewAtom(pend_ctx(), "arrivalBy");
     g_atoms_ready = 1;
 }
 
@@ -112,6 +120,7 @@ void pending_free_ctx(JSContext *ctx)
         JS_FreeAtom(ctx, g_len_atom);
         JS_FreeAtom(ctx, g_rv_owed_atom[PEND_RV_SYNC]);
         JS_FreeAtom(ctx, g_rv_owed_atom[PEND_RV_ASYNC]);
+        JS_FreeAtom(ctx, g_arrival_by_atom);
         g_atoms_ready = 0;
     }
     g_ctx = NULL;
@@ -572,15 +581,16 @@ void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
        stamp, since its arms are forked (flow_decline_fork) rather than delivered. */
     for (;;) {
         int n = pend_len(reg), i, at = -1, answered = 0, have_at = 0;
-        int64_t best = 0;
+        int64_t best = 0, bound_due;
+        uint32_t bound = pend_bound(reg, &bound_due);
         JSValue e;
 
         for (i = 0; i < n; i++) {
             int64_t due;
             int have, refused;
 
+            due = pend_due_with(reg, i, bound, bound_due);
             e = pending_entry(reg, i);
-            due = pending_get_int(e, PEND_DUE);
             have = (int)pending_get_int(e, PEND_HAVE_VALUE);
             refused = pend_decline_untaken(e);
             if (due > 0 && due <= now && (have || refused || pending_entry_host_owed(e)) && (at < 0 || due < best)) {
@@ -592,6 +602,13 @@ void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
             JS_FreeValue(pend_ctx(), e);
         }
         if (at < 0 || !answered) return;
+        if (bound != 0 && pending_entry_ordinal(reg, at) == bound) {
+            /* The bound's entry lands, and the bound with it. */
+            cow_engine_write_begin();
+            CHECK(JS_DeleteProperty(pend_ctx(), reg, g_arrival_by_atom, 0) >= 0,
+                  "engine: a register's arrival bound could not be deleted");
+            cow_engine_write_end();
+        }
         e = pending_unshare(reg, at);
         pending_set_int(e, PEND_DUE, 0);
         if (have_at) pending_set_int(e, PEND_WORK_SEQ, (int64_t)next());
@@ -615,11 +632,12 @@ int pending_answer_ahead(JSValueConst reg)
 static int pend_next_due_at(JSValueConst reg, int64_t *due)
 {
     int n = pend_len(reg), i, at = -1;
-    int64_t best = 0;
+    int64_t best = 0, bound_due;
+    uint32_t bound = pend_bound(reg, &bound_due);
 
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
-        int64_t d = pending_get_int(e, PEND_DUE);
+        int64_t d = pend_due_with(reg, i, bound, bound_due);
 
         if (d > 0 && (pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_host_owed(e) ||
                       pend_decline_untaken(e)) && (best == 0 || d < best)) {
@@ -666,6 +684,81 @@ uint32_t pending_entry_ordinal(JSValueConst reg, int i)
     return (uint32_t)k;
 }
 
+static void pend_list_put(JSValueConst list, uint32_t i, JSValue v);
+
+/* The register's arrival bound: its entry ordinal (0 for none) and its due point at `*due`. */
+static uint32_t pend_bound(JSValueConst reg, int64_t *due)
+{
+    JSValue b, v;
+    int64_t entry = 0;
+
+    *due = 0;
+    if (!JS_IsObject(reg)) return 0;   /* a flow that never parked holds no register */
+    pend_atoms();
+    b = JS_GetProperty(pend_ctx(), reg, g_arrival_by_atom);
+    if (JS_IsArray(b)) {
+        v = JS_GetPropertyUint32(pend_ctx(), b, 0);
+        CHECK(JS_ToInt64(pend_ctx(), &entry, v) == 0, "engine: a register's arrival bound names no entry");
+        JS_FreeValue(pend_ctx(), v);
+        v = JS_GetPropertyUint32(pend_ctx(), b, 1);
+        CHECK(JS_ToInt64(pend_ctx(), due, v) == 0, "engine: a register's arrival bound holds no due point");
+        JS_FreeValue(pend_ctx(), v);
+        DCHECKF(entry > 0 && *due > 0, "a register's arrival bound names entry %lld by %lld", (long long)entry,
+                (long long)*due);
+    }
+    JS_FreeValue(pend_ctx(), b);
+    return (uint32_t)entry;
+}
+
+/* Entry `i`'s due point on this register's timeline: the record's, or the arrival bound's where that names the
+   entry and is sooner. 0 for an entry landed or never given one. */
+static int64_t pend_due_with(JSValueConst reg, int i, uint32_t bound, int64_t bound_due)
+{
+    JSValue e = pending_entry(reg, i);
+    int64_t d = pending_get_int(e, PEND_DUE);
+
+    JS_FreeValue(pend_ctx(), e);
+    if (d > 0 && bound != 0 && bound_due < d && pending_entry_ordinal(reg, i) == bound) d = bound_due;
+    return d;
+}
+
+int64_t pending_entry_due(JSValueConst reg, int i)
+{
+    int64_t bd;
+    uint32_t b = pend_bound(reg, &bd);
+
+    return pend_due_with(reg, i, b, bd);
+}
+
+void pending_arrival_by(JSValueConst reg, uint32_t entry, int64_t due)
+{
+    int n = pend_len(reg), i;
+    int64_t held_due;
+    uint32_t held = pend_bound(reg, &held_due);
+
+    for (i = 0; i < n && pending_entry_ordinal(reg, i) != entry; i++) {}
+    if (i == n) {
+        DFAILF("the arrival of entry %u was placed on a register that does not hold the entry — the race names an "
+               "entry the register's own selectors chose", (unsigned)entry);
+        return;
+    }
+    DCHECKF(held == 0 || held == entry || pend_due_with(reg, i, 0, 0) <= held_due,
+            "entry %u's arrival was placed by %lld while entry %u's bound by %lld stands unlanded — the race asks "
+            "about the earliest arrival, and a bound is the next reply-clock unit, which nothing precedes",
+            (unsigned)entry, (long long)due, (unsigned)held, (long long)held_due);
+    if (pend_due_with(reg, i, held, held_due) > due) {
+        JSValue b = JS_NewArray(pend_ctx());
+
+        CHECK(!JS_IsException(b), "engine: OOM placing an arrival on a register");
+        cow_engine_write_begin();
+        pend_list_put(b, 0, JS_NewInt64(pend_ctx(), entry));
+        pend_list_put(b, 1, JS_NewInt64(pend_ctx(), due));
+        CHECK(JS_DefinePropertyValue(pend_ctx(), reg, g_arrival_by_atom, b, JS_PROP_C_W_E) >= 0,
+              "engine: a register's arrival bound could not be defined");
+        cow_engine_write_end();
+    }
+}
+
 JSValue pending_arrival_example(JSValueConst reg, uint32_t entry, JSValue example)
 {
     int n = pend_len(reg);
@@ -710,10 +803,12 @@ uint32_t pending_next_arrival(JSValueConst reg, int64_t *due)
 int pending_due_owed(JSValueConst reg, int64_t now)
 {
     int n = pend_len(reg), i, hit = 0;
+    int64_t bound_due;
+    uint32_t bound = pend_bound(reg, &bound_due);
 
     for (i = 0; i < n && !hit; i++) {
         JSValue e = pending_entry(reg, i);
-        int64_t due = pending_get_int(e, PEND_DUE);
+        int64_t due = pend_due_with(reg, i, bound, bound_due);
 
         hit = due > 0 && due <= now && pending_entry_host_owed(e);
         JS_FreeValue(pend_ctx(), e);
@@ -1807,6 +1902,16 @@ JSValue pending_fork(JSValueConst reg)
            naming, and the record leaves the set only when the last of them is given back. */
         pending_index_ref(e);
         pend_list_put(out, (uint32_t)i, e);
+    }
+    {
+        /* The arm's arrival bound is a premise of the path the sibling stands on too. */
+        JSValue b = JS_GetProperty(pend_ctx(), reg, g_arrival_by_atom);
+
+        if (JS_IsArray(b))
+            CHECK(JS_DefinePropertyValue(pend_ctx(), out, g_arrival_by_atom, b, JS_PROP_C_W_E) >= 0,
+                  "engine: a forked register's arrival bound could not be defined");
+        else
+            JS_FreeValue(pend_ctx(), b);
     }
     cow_engine_write_end();
     return out;

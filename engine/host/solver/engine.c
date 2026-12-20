@@ -6570,7 +6570,7 @@ static int flow_frame_parser_script_waits(JSContext *ctx, const Flow *f, int64_t
     if (i < 0) return 0;
     e = pending_entry(f->pending, i);
     hit = !pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0;
-    if (hit) *due = pending_get_int(e, PEND_DUE);
+    if (hit) *due = pending_entry_due(f->pending, i);
     JS_FreeValue(pending_ctx(), e);
     return hit;
 }

@@ -600,9 +600,10 @@ static uint32_t el_delivered_entry(void)
 }
 
 /* The arrival the idle half races a deadline against, the earlier of the two kinds (a register entry already landed,
-   `due` 0, is the earliest), named into `what`, and its example, owned. Asked only where the clock may not advance,
-   so one is outstanding. */
-static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap)
+   `due` 0, is the earliest), named into `what`, and its example, owned. `*ahead` (when given) is the register
+   entry's ordinal when the arrival is one still to land, else 0. Asked only where the clock may not advance, so one is
+   outstanding. */
+static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap, uint32_t *ahead)
 {
     int64_t due = 0, peer_due = 0;
     uint32_t entry;
@@ -616,8 +617,11 @@ static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap)
                                    "pending_arrival_outstanding and pending_next_arrival read different entries");
     DCHECK(replies || peer, "the clock may not advance (event_loop_may_advance) and no arrival is outstanding — "
                             "el_arrival_outstanding and this ask read different sources");
-    if (entry != 0 && (!peer || due <= peer_due))
+    if (ahead != NULL) *ahead = 0;
+    if (entry != 0 && (!peer || due <= peer_due)) {
+        if (due > 0 && ahead != NULL) *ahead = entry;
         return el_entry_arrival(entry, el_owed_arrival_example(ctx, due), what, cap);
+    }
     /* A peer arrival is a source, minted once with its first ask's example and read from the record after: on
        an unknown clock the example is the clock's plus the units ahead, which a later ask sums another way. */
     {
@@ -634,17 +638,34 @@ static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap)
     return example;
 }
 
+/* The arrival-first arm of the race between a deadline and the register entry `entry`'s arrival still to land: its
+   premise is an arrival no later than the deadline, so the arrival is not left at its modelled due point, which can
+   lie past the deadline, and a clock moving there would contradict the arm (the deadline's task would then run
+   late, before every arrival the move passed). The arrival takes the earliest moment the premise admits, the next
+   reply-clock unit: every later moment before the deadline is reached by the races the deadline and the other
+   arrivals ask from there, which a later example would close.
+   Named residual. Not covered: a peer's record or operation on that arm keeps its due point, which can lie past
+   the deadline. Next diff builds: the same placement for a peer arrival, at its sender's clock where that is
+   later. Absence shows as: a frame or timer raced against a peer arrival running after it on the arm that put
+   the arrival first. */
+static void el_arrival_first(uint32_t entry)
+{
+    pending_arrival_by(flow_running()->pending, entry, engine_loop_clock() + 1);
+}
+
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
 {
     char what[EL_ARRIVAL_WHAT_MAX];
+    uint32_t ahead;
     JSValue example;
     int first;
 
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    example = el_next_arrival_example(ctx, what, sizeof what);
+    example = el_next_arrival_example(ctx, what, sizeof what, &ahead);
     first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     if (first) el_num_set(ctx, g_atom_licence, 1);
+    else if (ahead != 0) el_arrival_first(ahead);
     return first;
 }
 
@@ -656,7 +677,7 @@ int event_loop_deadline_first_commuting(JSContext *ctx, JSValueConst when, const
 
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    example = el_next_arrival_example(ctx, what, sizeof what);
+    example = el_next_arrival_example(ctx, what, sizeof what, NULL);
     /* A race this path already decided over the pair (the delivery arm's, event_loop_race_arrival, whose deadline-
        first arm runs this source's step) is answered by that decision, so the step runs what the race put first. */
     first = el_deadline_before_arrival_ask(ctx, when, name, what, JS_DupValue(ctx, example), 0);

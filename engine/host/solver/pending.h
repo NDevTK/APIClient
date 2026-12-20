@@ -858,6 +858,13 @@ uint32_t pending_entry_ordinal(JSValueConst reg, int i);
    path first gave it (PEND_ARRIVAL_EXAMPLE), else `example`, which the entry then holds. The arrival is one moment,
    so every race asked about it on the path reads one example. `example` is consumed; the result is owned. */
 JSValue pending_arrival_example(JSValueConst reg, uint32_t entry, JSValue example);
+/* The arrival of the answer to the entry named `entry`, which the register holds and has not landed, comes no later
+   than reply clock `due` on this register's timeline (a deadline race's arrival-first arm): an entry due later is
+   due at `due` until it lands. The bound is the register's, since an owed record is shared by every arm holding it.
+   The arrival's example is untouched: the source is one value per path, and the arm stands against it. */
+void pending_arrival_by(JSValueConst reg, uint32_t entry, int64_t due);
+/* Entry `i`'s due point on this register's timeline: its record's, or the arrival bound's where sooner. */
+int64_t pending_entry_due(JSValueConst reg, int i);
 
 /* Set a field. `v` is consumed. `pending_set_int` is the same for the numeric ones.
    IT REFUSES ONE WRITE: `PEND_HAVE_VALUE` on a SYNCHRONOUS request. See `pending_answer_rendezvous` below — this
