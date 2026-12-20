@@ -7,9 +7,9 @@
    animation, box-shadow, filter and background-origin properties three ways; the next constructs TransitionEvents.
    The store paragraph writes `transition: 0s 1s` and a width finer than CSSOM's six digits through `el.style` and
    a rule's `style`, and reads the projection beside what the element computes and lays out, then rewrites the
-   attribute with the same bytes and with one more; its fork paragraph has each world write and read back its own
-   zero-duration transition. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
-   TF_CANVAS_INK, which test_forced.c defines before including it. */
+   attribute with the same bytes and with one more; its fork paragraph, on the fork paragraph's pin, has each world
+   write and read back its own zero-duration transition. One of test_forced.c's exploring documents (its TF_DOCS
+   table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #define ENGINE_HOST_FIXTURE_CSSTRANSITION_H
 #ifndef TF_CANVAS_INK
@@ -138,11 +138,10 @@ static const char HTML_CSSTRANSITION[] =
     "on + ' ' + getComputedStyle(sx).transitionDelay); var sv = so.join('~'); fetch('/api/cssstore?v=' + (sv ==="
     " 'height: 1px; transition: 1s; width: 10.0156px;|0s 1s|10.015625~color: red; transition: 2s, 3s; width: 20."
     "0156px;|0s, 3s 2s, 0s|20.015625~0s 1s~1s 0s' ? 'CSSSTOREOK' : 'CSSSTOREBAD:' + encodeURIComponent(sv)));</s"
-    "cript><script>var sf = document.createElement('div'); document.body.appendChild(sf); var sfv = localStorage"
-    ".getItem('store'); sf.style.transition = sfv === 'r' ? '0s 1s' : '0s 2s'; var sfr = sf.getAttribute('style'"
-    ") + '|' + getComputedStyle(sf).transitionDuration + ' ' + getComputedStyle(sf).transitionDelay; fetch('/api"
-    "/cssstorefork?r=' + (sfr === 'transition: 1s;|0s 1s' ? 'R' : sfr === 'transition: 2s;|0s 2s' ? 'X' : 'BAD')"
-    ");</script>"
+    "cript><script>var sf = document.createElement('div'); document.body.appendChild(sf); var sfv = tfv; sf.styl"
+    "e.transition = sfv === 'r' ? '0s 1s' : '0s 2s'; var sfr = sf.getAttribute('style') + '|' + getComputedStyle"
+    "(sf).transitionDuration + ' ' + getComputedStyle(sf).transitionDelay; fetch('/api/cssstorefork?r=' + (sfr ="
+    "== 'transition: 1s;|0s 1s' ? 'R' : sfr === 'transition: 2s;|0s 2s' ? 'X' : 'BAD'));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
