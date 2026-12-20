@@ -1,0 +1,7 @@
+# The Rust toolchain every cargo invocation in this repository uses. It is pinned so a build's and a lint's verdict
+# is a function of the revision alone, never of the host's installed stable (Chromium pins its own the same way,
+# in tools/rust). Moving the pin is its own commit, with the new lints fixed in it.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
