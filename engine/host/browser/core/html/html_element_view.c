@@ -11,7 +11,6 @@
 #include "quickjs.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
-#include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/element_view.h"
@@ -115,53 +114,6 @@ static bool hev_html_local_name_is(const lxb_dom_node_t *n, const char *name)
     return ln != NULL && strlen(name) == len && memcmp(ln, name, len) == 0;
 }
 
-/* ---- the inputs §7 branches on and this engine cannot read ---------------------------------------------- */
-
-/* An operand of every member §7 states, including the two that read no ancestor. `zoom` is CSS Viewport §4
-   "The zoom property": every number §7 reports is an UNSCALED one, and "the unscaled value of a CSS length
-   relative to an element is the scaled value divided by the element's effective zoom", whose product runs over
-   the whole flat-tree chain. */
-static const char *const HEV_UNREADABLE_ALWAYS[] = { "zoom" };
-
-/* DOES THIS ELEMENT DECLARE THE PROPERTY? The CASCADED value, which is a DETECTOR for an input this component
-   cannot read and never a value it uses — its only outcome is the crash. */
-static bool hev_declares(lxb_dom_element_t *el, const char *name)
-{
-    char *decl = cssom_cascaded_value(el, name);
-    bool declared = decl != NULL;
-
-    free(decl);
-    return declared;
-}
-
-/* The flat-tree chain (css-shadow-1 §4.1), checked once before any of §7's facts is read for the input the walk
-   below cannot see: a `zoom` declaration, since CSS Viewport §4's effective zoom is a product over "all flat tree
-   ancestors". */
-static void hev_require_readable_chain(lxb_dom_node_t *n)
-{
-    lxb_dom_node_t *a;
-    size_t i;
-
-    for (a = n; a != NULL && a->type == LXB_DOM_NODE_TYPE_ELEMENT; a = flat_tree_parent(a)) {
-        lxb_dom_element_t *el = lxb_dom_interface_element(a);
-
-        for (i = 0; i < sizeof HEV_UNREADABLE_ALWAYS / sizeof HEV_UNREADABLE_ALWAYS[0]; i++)
-            if (hev_declares(el, HEV_UNREADABLE_ALWAYS[i]))
-                DFAILF("an element on this CSSOM VIEW §7 chain DECLARES `%s`, whose computed value "
-                       "core/css/css_computed_value.h does not derive, and EVERY member of §7 is a function of "
-                       "it — the two that walk no ancestor included, which is why this one is asked whatever "
-                       "the caller is asking. `zoom`: CSS Viewport §4 \"The zoom "
-                       "property\" states \"the effective zoom of an element is the product of its computed "
-                       "value of zoom and all flat tree ancestors' computed values of zoom\" and \"the unscaled "
-                       "value of a CSS length relative to an element is the scaled value divided by the "
-                       "element's effective zoom\", and every extent and coordinate §7 reports is an UNSCALED "
-                       "one, so all five are off by that product and offsetParent's own "
-                       "different-effective-zoom bullet can fire. BUILD this property's `Computed value:` line "
-                       "in css_computed_value.c and record its shorthands in css_shorthand.c",
-                       HEV_UNREADABLE_ALWAYS[i]);
-    }
-}
-
 /* ---- §7's `offsetParent` --------------------------------------------------------------------------------- */
 
 /* CSSOM VIEW §7's "ancestor is a containing block of absolutely-positioned descendants (regardless of whether
@@ -220,8 +172,8 @@ static bool hev_null_offset_parent(const HevTarget *t)
    as hev_hidden_from's: for a fixed element whose fixed containing block is in a shadow tree it is slotted into,
    the three engines answer the nearest absolute containing block the element can see (that file's "fixed
    element assigned to a slot within a fixed containing block" subtests), where §7's fixed bullet finds none.
-   The different-effective-zoom bullet is unreachable: every effective zoom here is 1, which
-   hev_require_readable_chain asserts. Running out of element parents is "no more parent of ancestor in the flat
+   The different-effective-zoom bullet is unreachable: `zoom` is outside this engine's supported property set,
+   so every effective zoom is 1. Running out of element parents is "no more parent of ancestor in the flat
    tree", since the flat tree holds the root element and no Document. */
 static lxb_dom_element_t *hev_offset_parent(const HevTarget *t)
 {
@@ -292,7 +244,7 @@ static CssPx hev_padding_edge_origin(lxb_dom_element_t *el, bool vertical)
 
 /* §7's `offsetTop`/`offsetLeft`, in the spec's own three steps. Every number below is UNSCALED by construction
    rather than by undoing anything: CSS Viewport §4 makes the unscaled value "the scaled value divided by the
-   element's effective zoom", every effective zoom in this model is 1, and a used value is already in CSS
+   element's effective zoom", every effective zoom here is 1, and a used value is already in CSS
    pixels. "Ignoring any transforms that apply to the element and its ancestors" is satisfied for the same kind
    of reason and is the ONE place §7 is easier than §6: §6's `getClientRects()` step 3 must APPLY the transforms
    and therefore crashes for want of a computed `transform`, while §7 must IGNORE them and a flow-laid-out
@@ -511,9 +463,6 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
     if (matched) {
         hev_target(hdr->this_val, &t);
-        /* The chain check runs for every member: `offsetWidth` reads no ancestor, yet CSS Viewport §4 makes its
-           unscaled value a function of every flat-tree ancestor's `zoom`. */
-        hev_require_readable_chain(t.node);
         /* HTML §15.4.2's rule 5 label is measured ahead of the member's read, which takes it from the
            job's record. */
         if (replaced_element_label_ask(el) && hev_member_ask(&t, member))

@@ -44,39 +44,12 @@
  * place in this file a zero appears is where §7 puts one. Everything past step 1 either computes a number or
  * CRASHES naming the section it is waiting on.
  *
- * WHAT THIS ENGINE CANNOT READ, AND HOW EVERY MEMBER HERE FINDS OUT. §7's walk branches on facts that come from
- * properties core/css/css_computed_value.h does not model, and there are exactly two SOURCES of them:
- *   - css-position-3 §2.1 "Containing Blocks of Positioned Boxes" names what makes a box establish an absolute
- *     or a fixed positioning containing block, and its own Note is an OPEN LIST: "Properties that can cause a
- *     box to establish an absolute positioning containing block include position, transform, will-change,
- *     contain …". `position` is modelled here; the rest are not.
- *   - CSS Viewport §4 "The zoom property": "the effective zoom of an element is the product of its computed
- *     value of zoom and all flat tree ancestors' computed values of zoom", and "the unscaled value of a CSS
- *     length relative to an element is the scaled value divided by the element's effective zoom". Every extent
- *     and every coordinate §7 reports is an UNSCALED one, and `zoom` is not modelled either.
- *   So the ancestor chain is checked for a DECLARATION of one of those properties before any of them is read,
- *   and a declaration CRASHES naming the computed-value rule to build. With none declared the derivations are
- *   exact rather than approximate: no element establishes a fixed positioning containing block, an element
- *   establishes an absolute one exactly when its computed `position` is not `static`, and every effective zoom
- *   is 1 so every used value in CSS pixels is already the unscaled value. Reading the CASCADED value to decide
- *   whether to crash is not the specified-value-under-the-word-computed that css_computed_value.h forbids: it
- *   is a DETECTOR for an input this component cannot read, and its only outcome is the crash.
- *
- * BUT WHICH MEMBER EACH OF THOSE PROPERTIES IS AN OPERAND OF IS TWO QUESTIONS, AND ASKING THEM AS ONE COST THE
- * EXTENTS. A single list of the four gated all five members alike, so an ancestor declaring `transform` aborted
- * `offsetHeight` — CLAUDE.md's two-question predicate, where the STRICTER question decides and the LOOSER one
- * pays a cost that reads as correctness. §2.1's own opening sentence is what separates them, and it is a SCOPE
- * statement: "The containing block of a static, relative, or sticky box is as defined by its formatting
- * context. For fixed and absolute boxes, it is defined as follows". So `transform` and `will-change` — whose
- * only other effects are a stacking context and the same containing blocks, per css-transforms-1 §2 "The
- * Transform Rendering Model" and css-will-change-1 §2 "Hinting at Future Behavior: the will-change property" —
- * reach a used value ONLY where some box on the chain is `absolute` or `fixed`. `contain` and `zoom` do not
- * split that way and stay unconditional: css-contain-2 §3.1 "Size Containment" makes `contain` a fact about a
- * box's own intrinsic sizes rather than about anyone's containing block, and every number §7 reports is
- * unscaled. §7's own text is the third witness for the members that matter: an extent is returned "ignoring any
- * transforms that apply to the element and its ancestors". The consequence is the ordinary infinite-scroll
- * read: `el.offsetHeight` under a transformed or will-changed ancestor now answers instead of aborting the
- * document, wherever nothing on the chain is absolutely or fixed positioned.
+ * EFFECTIVE ZOOM. Every extent and coordinate §7 reports is an unscaled one: CSS Viewport §4 "The zoom
+ * property" makes the unscaled value of a length "the scaled value divided by the element's effective zoom".
+ * `zoom` is outside this engine's supported CSS properties (CSSOM §2 "Terminology"), so core/css drops a
+ * declaration of it and every effective zoom is 1: a used value in CSS pixels is the unscaled value, and
+ * offsetParent's different-effective-zoom bullet cannot fire. Building `zoom` makes the effective zoom an
+ * operand here.
  *
  * The walk is over the flat tree (core/dom/flat_tree.h), and an ancestor in a shadow tree the element is only
  * slotted into is skipped (html_element_view.c's hev_hidden_from states which, and the measurement it follows).
