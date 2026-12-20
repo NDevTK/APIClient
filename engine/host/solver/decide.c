@@ -1978,6 +1978,50 @@ static int dec_answer_here(const char *key, JSValueConst subject, uint32_t asked
     return nonforking;
 }
 
+/* A decision over a value whose identity is absent: one DFAIL per reason the value records, so a release result
+   states which name source each crossing lacks. */
+static void dec_keyless_gap(JSContext *ctx, JSValueConst subject) {
+    const char *tag;
+    const char *shape = concolic_shape_c(subject);
+    char cls[96];
+
+    switch (concolic_nameless(subject, &tag)) {
+    case CONCOLIC_NAMELESS_SYMBOL:
+        DFAILF("a decision was reached over a value composed from a Symbol no name source names, so its question "
+               "has no key and can be neither recorded nor forked (the predicate `%s`; %s). Build: a creation "
+               "name for a page's `Symbol(\"x\")`", shape, concolic_nameless_class(ctx, subject, cls, sizeof cls));
+        break;
+    case CONCOLIC_NAMELESS_NO_COMPOSER:
+        DFAILF("a decision was reached over a value composed from an object of a class JS_CreationName composes "
+               "no site for, so its question has no key (the predicate `%s`; %s). Build: that class's site "
+               "composer", shape, concolic_nameless_class(ctx, subject, cls, sizeof cls));
+        break;
+    case CONCOLIC_NAMELESS_UNBUILT:
+        DFAILF("a decision was reached over a value composed from a RegExp its constructor had not attached to "
+               "its pattern, so its question has no key (the predicate `%s`; %s). Build: the name at the attach",
+               shape, concolic_nameless_class(ctx, subject, cls, sizeof cls));
+        break;
+    case CONCOLIC_NAMELESS_NO_ORDINAL:
+        DFAILF("a decision was reached over a value composed from an object made where no creation ordinal is "
+               "minted (a compile stint, a realization, a fork's assembly or host time), so its question has no "
+               "key (the predicate `%s`; %s, tag %s). Build: a name for what that creation is", shape,
+               concolic_nameless_class(ctx, subject, cls, sizeof cls), tag ? tag : "none");
+        break;
+    case CONCOLIC_NAMELESS_UNSPELLED:
+        DFAILF("a decision was reached over a value composed from a primitive §7.1.19 ToString did not spell, so "
+               "its question has no key (the predicate `%s`; %s). Build: its spelling", shape,
+               concolic_nameless_class(ctx, subject, cls, sizeof cls));
+        break;
+    case CONCOLIC_NAMELESS_UNNOTED:
+        DFAILF("a decision was reached over a value a mint handed no identity that no operand explains, so its "
+               "question has no key (the predicate `%s`). Build: that mint's identity", shape);
+        break;
+    case CONCOLIC_NAMED:
+        DFAIL("a keyless decision's subject states it has a name");
+        break;
+    }
+}
+
 /* The decision itself, over a predicate identified by `key` (NULL when the tested value has no identity this
    engine can spell). Its two callers are the two places control flow turns on
    unknown input: a bytecode branch and a native operation whose completion depends on it. They share the same
@@ -2032,11 +2076,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         /* A question no key names can be neither recorded nor refined, and a slot keyed by anything else (a code
            site, a display shape) would let two operands answer one question. The release arm takes the example's
            arm with no fork and no slot, which a replay reproduces because it reads the same example. */
-        DFAILF("a decision was reached over a value this engine cannot name, so its question has no key and can "
-               "be neither recorded nor forked (the predicate `%s`; the last operand no source named: %s). Build: "
-               "a name for the operand's class (concolic.c's literal_ident: JS_IntrinsicName, JS_CreationName or "
-               "platform_object_name)",
-               concolic_shape_c(subject) ? concolic_shape_c(subject) : "(not unknown)", concolic_nameless_operand());
+        dec_keyless_gap(ctx, subject);
         arm = real_arm < 0 ? 1 : real_arm;
     } else if (g_c < dec_total() && (arm = dec_replay(asked, concolic_root_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */

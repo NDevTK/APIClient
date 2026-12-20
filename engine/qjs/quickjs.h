@@ -4140,6 +4140,18 @@ JS_EXTERN JSValue  JS_SymbolRegistryKey(JSContext *ctx, JSValueConst v);
  * identity separates. `buf`/`buf_size` are the caller's and the return is snprintf's — the length that WOULD
  * have been written, so a caller checks it against its own buffer rather than trusting a silent truncation. */
 JS_EXTERN int      JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size);
+/* Why JS_CreationName answers absent for `v`, from the same class question: not an object, a class with no site
+   composer, a RegExp not yet attached to its pattern, or a composer whose ordinal is 0 (a value made in a compile
+   stint, a realization, a fork's assembly or at host time; js_mint_creation_ord). `*tag` is the composer's class
+   tag where there is one (borrowed, static), else NULL. JS_CREATION_NAMED where it has a name. */
+typedef enum JSCreationAbsence {
+    JS_CREATION_NAMED,
+    JS_CREATION_ABSENT_NOT_OBJECT,
+    JS_CREATION_ABSENT_NO_COMPOSER,
+    JS_CREATION_ABSENT_UNBUILT,
+    JS_CREATION_ABSENT_NO_ORDINAL,
+} JSCreationAbsence;
+JS_EXTERN JSCreationAbsence JS_CreationNameAbsence(JSContext *ctx, JSValueConst v, const char **tag);
 /* A 3-character class tag (`fn@`, `re@`) + 16 hex digits of site + `#` + a 32-bit decimal ordinal + NUL = 31;
    rounded up, and asserted at the one join every composition passes through, so a caller sized by it cannot
    truncate and a class added with a longer tag fires rather than sharing a prefix with its neighbour. A

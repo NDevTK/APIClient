@@ -94153,103 +94153,95 @@ static uint64_t regexp_site_hash(JSRegExp *re)
  *
  * ALLOCATION-FREE and side-effect-free, like the three above: no property is read, so no accessor and no Proxy
  * trap runs, which is what lets a caller with no flow base under it ask the question at all. */
+/* The creation name's parts for the class of `p`: its tag, its site and its ordinal (0 for none), answering 1;
+   0 where the class has no site composer, and -1 for a RegExp whose pattern and bytecode are not attached yet.
+   The one class question, asked by JS_CreationName and JS_CreationNameAbsence alike, so the two cannot list the
+   classes differently. Allocation-free and side-effect-free: no property is read. */
+static int js_creation_parts(JSRuntime *rt, JSObject *p, const char **tag, uint64_t *site, uint32_t *ord)
+{
+    /* An ordinary object, whose site is where the page was standing (JS_NewObjectFromShape's own arm). An
+       object made outside page code (during setup, the initial parse, any host edge) has ordinal 0. */
+    if (p->class_id == JS_CLASS_OBJECT) {
+        *tag = "ob"; *site = p->u.object.site; *ord = p->u.object.creation_ord;
+        return 1;
+    }
+    /* A class whose name is in the tail (js_class_named_tail): a platform object the host's class wears, or an
+       engine object of a class whose own member is narrow. */
+    if (js_class_named_tail(p->class_id)) {
+        *tag = p->class_id >= JS_CLASS_INIT_COUNT ? "pl" : "xo";
+        *site = p->u.tail.site; *ord = p->u.tail.creation_ord;
+        return 1;
+    }
+    /* A C function host code made while page code stood (JS_NewCFunction3); a builtin a function list defined is
+       JS_IntrinsicName's. Its site is folded to 32 bits, see u.cfunc. */
+    if (p->class_id == JS_CLASS_C_FUNCTION) {
+        *tag = "cf"; *site = p->u.cfunc.named.site; *ord = p->u.cfunc.creation_ord;
+        return 1;
+    }
+    /* An Array, whose site is where the page was standing, and the other classes that carry the array member's
+       two halves, each under its own tag. */
+    if (p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS ||
+        p->class_id == JS_CLASS_MAPPED_ARGUMENTS || p->class_id == JS_CLASS_DATAVIEW ||
+        is_typed_array(p->class_id)) {
+        *tag = p->class_id == JS_CLASS_ARRAY ? "ar" : p->class_id == JS_CLASS_DATAVIEW ? "dv" :
+               p->class_id == JS_CLASS_ARGUMENTS || p->class_id == JS_CLASS_MAPPED_ARGUMENTS ? "ag" : "ta";
+        *site = p->u.array.site; *ord = p->u.array.creation_ord;
+        return 1;
+    }
+    /* A RegExp, whose site is the text the page wrote. js_regexp_constructor_internal attaches the pattern and
+       the bytecode a few lines after the allocation that minted the ordinal, and every operand of every
+       comparison reaches here, so a half-built one answers rather than asserts; js_get_regexp's DCHECK is the
+       other question ("this must not escape its constructor"). */
+    if (p->class_id == JS_CLASS_REGEXP) {
+        if (!p->u.regexp.pattern || !p->u.regexp.bytecode) return -1;
+        *tag = "re"; *site = regexp_site_hash(&p->u.regexp); *ord = p->u.regexp.creation_ord;
+        return 1;
+    }
+    /* A closure, named by its body locator. A class with no `u.func` (a bound function, a Proxy, each named by
+       its creation above) has no body to name. The ordinal is 0 for a function this engine built rather than
+       the page (a module's own function object): the locator alone would name every closure a factory makes
+       alike, and one constraint would refine the others' branches. */
+    if (!js_class_has_bytecode(p->class_id) || !p->u.func.function_bytecode) return 0;
+    *tag = "fn"; *site = orphan_hash_body(rt, p->u.func.function_bytecode); *ord = p->u.func.creation_ord;
+    return 1;
+}
+
 int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
 {
-    JSObject *p;
+    const char *tag;
+    uint64_t site;
+    uint32_t ord;
     int n;
 
     DCHECK(buf != NULL && buf_size > 0,
            "a creation name was asked for with nowhere to write it — the answer is the NAME and not a "
            "boolean, so a caller with no buffer is asking a question it cannot receive the answer to");
     if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return -1;
-    p = JS_VALUE_GET_OBJ(v);
-    /* AN ORDINARY OBJECT, WHOSE SITE IS WHERE THE PAGE WAS STANDING — asked FIRST because it is the class a
-       real bundle makes most of and because the three class questions are disjoint, so the order decides
-       nothing. Both halves were written at the allocation (JS_NewObjectFromShape's own arm), so this reads two
-       fields and walks nothing; the stack is not consulted here and could not be, being somewhere else by now.
-       AN OBJECT MADE OUTSIDE PAGE CODE ANSWERS ABSENT and is not asserted on. A plain object the HOST built —
-       during setup, during the initial parse, inside any host edge — has no page site, so its ordinal is 0 and
-       the answer is the same "no name" every class with no site composer gives. That is the whole of the gate,
-       and it is why this needs no class-by-class list of which allocations are the page's. */
-    if (p->class_id == JS_CLASS_OBJECT) {
-        if (p->u.object.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "ob@%016llx#%u",
-                     (unsigned long long)p->u.object.site,
-                     (unsigned)p->u.object.creation_ord);
-        goto sized;
-    }
-    /* A class whose name is in the tail (js_class_named_tail): a platform object the host's class wears, or an
-       engine object of a class whose own member is narrow. */
-    if (js_class_named_tail(p->class_id)) {
-        if (p->u.tail.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "%s@%016llx#%u", p->class_id >= JS_CLASS_INIT_COUNT ? "pl" : "xo",
-                     (unsigned long long)p->u.tail.site, (unsigned)p->u.tail.creation_ord);
-        goto sized;
-    }
-    /* A C function host code made while page code stood (JS_NewCFunction3); a builtin a function list defined is
-       JS_IntrinsicName's. Its site is folded to 32 bits, see u.cfunc. */
-    if (p->class_id == JS_CLASS_C_FUNCTION) {
-        if (p->u.cfunc.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "cf@%08x#%u", (unsigned)p->u.cfunc.named.site,
-                     (unsigned)p->u.cfunc.creation_ord);
-        goto sized;
-    }
-    /* An Array, whose site is where the page was standing, as a plain object's is; and the other classes that
-       carry the array member's two halves, each under its own tag. */
-    if (p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS ||
-        p->class_id == JS_CLASS_MAPPED_ARGUMENTS || p->class_id == JS_CLASS_DATAVIEW ||
-        is_typed_array(p->class_id)) {
-        const char *tag = p->class_id == JS_CLASS_ARRAY ? "ar" : p->class_id == JS_CLASS_DATAVIEW ? "dv" :
-                          p->class_id == JS_CLASS_ARGUMENTS || p->class_id == JS_CLASS_MAPPED_ARGUMENTS ? "ag" : "ta";
-        if (p->u.array.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "%s@%016llx#%u", tag,
-                     (unsigned long long)p->u.array.site,
-                     (unsigned)p->u.array.creation_ord);
-        goto sized;
-    }
-    /* A REGEXP, WHOSE SITE IS THE TEXT THE PAGE WROTE — asked SECOND, and this read "asked FIRST because the
-       two class questions are disjoint" until a third class landed above it. The correction is kept rather than
-       dropped because the CLAIM is what matters and it is unchanged: the class questions are disjoint, so the
-       ORDER here decides nothing and no arm can shadow another. What a positional word could not survive is an
-       arm being inserted, which is exactly what happened, so the reason is stated over the class and not over
-       the position (§AND-THE-FORM-THAT-SURVIVES-EVERY-SWEEP: a sentence about this codebase whose subject is a
-       POSITION rather than a NAME resolves for every reader and is right for none).
-       A HALF-BUILT REGEXP ANSWERS ABSENT AND IS NOT ASSERTED ON. js_regexp_constructor_internal attaches the
-       pattern and the bytecode a few lines after the allocation that minted the ordinal, and this function is
-       handed every operand of every comparison a page makes — the same reason the whole of it answers rather
-       than asserts. js_get_regexp's DCHECK is the OTHER question ("this must not ESCAPE its constructor") and
-       is owed by the consumers that read the compiled bytecode, which this is not. */
-    if (p->class_id == JS_CLASS_REGEXP) {
-        if (!p->u.regexp.pattern || !p->u.regexp.bytecode) return -1;
-        if (p->u.regexp.creation_ord == 0) return -1;
-        n = snprintf(buf, buf_size, "re@%016llx#%u",
-                     (unsigned long long)regexp_site_hash(&p->u.regexp),
-                     (unsigned)p->u.regexp.creation_ord);
-        goto sized;
-    }
-    /* The bytecode-body question, answered and not asserted: a class with no `u.func` (a C function, a bound
-       function, a Proxy, each named by its creation above) has no body to name. */
-    if (!js_class_has_bytecode(p->class_id) || !p->u.func.function_bytecode) return -1;
-    /* AND NO ORDINAL IS NO NAME. It is 0 for a function this engine built rather than the page (a module's own
-       function object), and for every function in a build whose host installed no mint hook. Composing a name
-       from the locator alone there would be the 1:N failure the ordinal exists for: a factory called three
-       times is one locator and three closures, and one constraint would refine the other two's branches. */
-    if (p->u.func.creation_ord == 0) return -1;
-    n = snprintf(buf, buf_size, "fn@%016llx#%u",
-                 (unsigned long long)orphan_hash_body(ctx->rt, p->u.func.function_bytecode),
-                 (unsigned)p->u.func.creation_ord);
-sized:
-    /* THE BOUND IS ASSERTED AT THE ONE JOIN OF EVERY COMPOSITION RATHER THAN ARGUED IN THE HEADER, because a
-       TRUNCATED name is two values under one constraint key — the exact collision this function exists to
-       prevent — and a caller that sized its buffer by JS_CREATION_NAME_MAX would have no way to see it. Every
-       spelling is the same width by construction: a 3-character class tag, 16 hex digits of site, `#`, and a
-       32-bit decimal of at most 10, so 31 including the NUL. A class added above with a LONGER tag fires this
-       rather than silently sharing a prefix with its neighbour. */
+    if (js_creation_parts(ctx->rt, JS_VALUE_GET_OBJ(v), &tag, &site, &ord) <= 0 || ord == 0) return -1;
+    /* A C function's site is 32 bits wide (u.cfunc), every other class's 64. */
+    n = !strcmp(tag, "cf") ? snprintf(buf, buf_size, "cf@%08x#%u", (unsigned)site, (unsigned)ord)
+                           : snprintf(buf, buf_size, "%s@%016llx#%u", tag, (unsigned long long)site, (unsigned)ord);
+    /* Asserted at the one join of every composition: a 3-character tag, 16 hex digits of site, `#` and a 32-bit
+       decimal fit the bound, and a truncated name would put two values under one constraint key. */
     DCHECK(n > 0 && n < JS_CREATION_NAME_MAX,
            "a creation name did not fit the bound quickjs.h publishes for it — the two are one composition "
            "and one constant, so this fires only if a spelling above was widened without the bound, and a "
            "caller sized by that bound would truncate two values onto one name");
     return n;
+}
+
+JSCreationAbsence JS_CreationNameAbsence(JSContext *ctx, JSValueConst v, const char **tag)
+{
+    uint64_t site;
+    uint32_t ord;
+    int r;
+
+    *tag = NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return JS_CREATION_ABSENT_NOT_OBJECT;
+    r = js_creation_parts(ctx->rt, JS_VALUE_GET_OBJ(v), tag, &site, &ord);
+    if (r == 0) return JS_CREATION_ABSENT_NO_COMPOSER;
+    if (r < 0) return JS_CREATION_ABSENT_UNBUILT;
+    return ord == 0 ? JS_CREATION_ABSENT_NO_ORDINAL : JS_CREATION_NAMED;
 }
 
 /* ── A REGISTERED SYMBOL'S KEY ────────────────────────────────────────────────────────────────────────────────

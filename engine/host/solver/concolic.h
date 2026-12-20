@@ -152,8 +152,22 @@ void concolic_mark_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
-/* The class of the last object operand no name source named ("class N (Name)"), for a keyless decision's report. */
-const char *concolic_nameless_operand(void);
+/* Why a value's identity is absent: the kind of the operand no name source named, recorded on the value at its
+   mint and carried to every value composed from it. */
+typedef enum ConcolicNameless {
+    CONCOLIC_NAMED,
+    CONCOLIC_NAMELESS_SYMBOL,        /* a Symbol neither well-known nor registered: a page's `Symbol("x")` */
+    CONCOLIC_NAMELESS_NO_COMPOSER,   /* an object of a class JS_CreationName composes no site for */
+    CONCOLIC_NAMELESS_UNBUILT,       /* a RegExp its constructor has not yet attached to its pattern */
+    CONCOLIC_NAMELESS_NO_ORDINAL,    /* an object made where no creation ordinal is minted */
+    CONCOLIC_NAMELESS_UNSPELLED,     /* a primitive §7.1.19 ToString did not spell */
+    CONCOLIC_NAMELESS_UNNOTED,       /* a mint handed no identity that no operand explains */
+} ConcolicNameless;
+/* `v`'s reason, and the creation-name class tag of the operand where one composes (static, else NULL). `v` is a
+   concolic whose identity is absent. */
+ConcolicNameless concolic_nameless(JSValueConst v, const char **tag);
+/* That operand's class, "class N (Name)" or "a primitive", written into `buf` and returned, for a DFAIL's text. */
+const char *concolic_nameless_class(JSContext *ctx, JSValueConst v, char *buf, size_t size);
 /* `v`'s whole spelling, malloc'd: a §13.15.3 concatenation's is its operands' spellings in order, of which its
    display shape is a bounded name; every other value's is its display shape. `*mask` receives a malloc'd mask of
    as many bytes, 1 inside a hole and 0 for a byte the page's own string contributed; every non-concatenation's

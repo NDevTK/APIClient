@@ -102,6 +102,11 @@ typedef struct {
        is no root" are different answers. */
     unsigned root_whose;
     char *ident;        /* identity: this exact value, composed below. NULL = this engine cannot spell it */
+    /* Where `ident` is NULL, why (ConcolicNameless) and the creation-name tag of the operand no source named
+       (an index into NAMELESS_TAGS); both 0 where `ident` is present. Written at the mint and never after. */
+    uint8_t nameless, nameless_tag;
+    /* …and that operand's class (0 for a primitive), for the DFAIL's text only: a host class's id is this build's. */
+    uint16_t nameless_class;
     /* Which predicate a branch over this value asks about, and with what polarity. `ident` names this value
        and is what a derivation composes from (`"" + !p` and `"" + p` must not collide); `br_key` names the
        value whose truth this one's truth is a function of, and keys the path constraint. For a negation that
@@ -861,30 +866,79 @@ static char *creation_name(JSContext *ctx, JSValueConst v)
    predicates whose operands print alike. An Object or a Symbol has no identity in that sense (its address does
    not survive a park, and coercing it would run page code from C) unless a name source below can name it;
    otherwise its identity is absent and both arms of a branch over it stay. */
-/* The class of the last operand literal_ident could not name, for the keyless decision's DFAIL (decide.c), which
-   holds the predicate and not its operands. */
-static char g_nameless_operand[96];
+/* Why the last operand an identity was composed from had none, its creation-name tag and its class, for the next
+   mint (concolic_alloc_shaped), which records them on a value whose identity is absent and clears them. Diagnostic
+   state of the instance: what a decision reads is the value's own record. */
+static uint8_t g_nameless_note, g_nameless_note_tag;
+static uint16_t g_nameless_note_class;
 
-static void concolic_nameless_note(JSContext *ctx, JSValueConst v)
+/* The creation-name class tags JS_CreationNameAbsence answers, indexed by a value's `nameless_tag` (0 is none). An
+   index rather than the tag's address, so a record parked by one build reads the same in another. */
+static const char *const NAMELESS_TAGS[] = { NULL, "ob", "xo", "pl", "cf", "ar", "ag", "ta", "dv", "re", "fn" };
+
+static uint8_t nameless_tag_index(const char *tag)
 {
+    uint8_t i;
+
+    if (!tag) return 0;
+    for (i = 1; i < sizeof NAMELESS_TAGS / sizeof NAMELESS_TAGS[0]; i++)
+        if (!strcmp(NAMELESS_TAGS[i], tag)) return i;
+    DFAILF("a creation-name tag `%s` is not in NAMELESS_TAGS — JS_CreationName gained a class this list does not "
+           "name; add it", tag);
+    return 0;
+}
+
+static void concolic_nameless_note(JSContext *ctx, JSValueConst v, ConcolicNameless why)
+{
+    const char *tag = NULL;
+
+    g_nameless_note = (uint8_t)why;
+    g_nameless_note_tag = 0;
+    g_nameless_note_class = 0;
+    if (!JS_IsObject(v)) return;
+    switch (JS_CreationNameAbsence(ctx, v, &tag)) {
+    case JS_CREATION_ABSENT_NO_COMPOSER: g_nameless_note = CONCOLIC_NAMELESS_NO_COMPOSER; break;
+    case JS_CREATION_ABSENT_UNBUILT:     g_nameless_note = CONCOLIC_NAMELESS_UNBUILT; break;
+    case JS_CREATION_ABSENT_NO_ORDINAL:  g_nameless_note = CONCOLIC_NAMELESS_NO_ORDINAL; break;
+    case JS_CREATION_ABSENT_NOT_OBJECT:
+    case JS_CREATION_NAMED:
+        DFAIL("an object operand no name source named has a creation name, or is no object, by "
+              "JS_CreationNameAbsence — creation_name and it ask one class question, so they disagree only if "
+              "one of them stopped asking it");
+        break;
+    }
+    g_nameless_note_tag = nameless_tag_index(tag);
+    g_nameless_note_class = (uint16_t)JS_GetClassID(v);
+}
+
+ConcolicNameless concolic_nameless(JSValueConst v, const char **tag)
+{
+    Concolic *c = JS_GetConcolicRecord(v);
+
+    DCHECK(c != NULL && c->ident == NULL, "a value's nameless class was asked of a value with an identity");
+    DCHECK(c->nameless != CONCOLIC_NAMED, "a value with no identity records no reason for it — every mint passes "
+                                          "concolic_alloc_shaped, which writes one wherever `ident` is NULL");
+    *tag = NAMELESS_TAGS[c->nameless_tag];
+    return (ConcolicNameless)c->nameless;
+}
+
+const char *concolic_nameless_class(JSContext *ctx, JSValueConst v, char *buf, size_t size)
+{
+    Concolic *c = JS_GetConcolicRecord(v);
     JSAtom a;
     const char *s;
 
-    if (!JS_IsObject(v)) {
-        snprintf(g_nameless_operand, sizeof g_nameless_operand, "a value of tag %d", JS_VALUE_GET_TAG(v));
-        return;
+    DCHECK(c != NULL && c->ident == NULL, "a value's nameless class was asked of a value with an identity");
+    if (c->nameless_class == 0) {
+        snprintf(buf, size, "a primitive");
+        return buf;
     }
-    a = JS_GetClassName(JS_GetRuntime(ctx), JS_GetClassID(v));   /* owned */
+    a = JS_GetClassName(JS_GetRuntime(ctx), c->nameless_class);   /* owned */
     s = a != JS_ATOM_NULL ? JS_AtomToCString(ctx, a) : NULL;
-    snprintf(g_nameless_operand, sizeof g_nameless_operand, "class %u (%s)", (unsigned)JS_GetClassID(v),
-             s ? s : "unregistered");
+    snprintf(buf, size, "class %u (%s)", (unsigned)c->nameless_class, s ? s : "unregistered");
     if (s) JS_FreeCString(ctx, s);
     JS_FreeAtom(ctx, a);
-}
-
-const char *concolic_nameless_operand(void)
-{
-    return g_nameless_operand[0] ? g_nameless_operand : "none noted";
+    return buf;
 }
 
 static char *literal_ident(JSContext *ctx, JSValueConst v)
@@ -937,7 +991,8 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
            parked arm over a page-created value. */
         nm = creation_name(ctx, v);
         if (!nm) {
-            concolic_nameless_note(ctx, v);
+            concolic_nameless_note(ctx, v, JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL ? CONCOLIC_NAMELESS_SYMBOL
+                                                                                 : CONCOLIC_NAMELESS_NO_COMPOSER);
             return NULL;
         }
         nf[0] = nm;
@@ -946,7 +1001,10 @@ static char *literal_ident(JSContext *ctx, JSValueConst v)
         return r;
     }
     tok = literal_tok(ctx, v, NULL);   /* the kind is this function's own, read and gated on above */
-    if (!tok) return NULL;
+    if (!tok) {
+        concolic_nameless_note(ctx, v, CONCOLIC_NAMELESS_UNSPELLED);
+        return NULL;
+    }
     f[0] = lit_tag(kind); f[1] = tok;
     r = concolic_ident_compose("k", f, 2);
     free(tok);
@@ -959,7 +1017,14 @@ static char *ident_of_operand(JSContext *ctx, JSValueConst v)
     if (concolic_is(v)) {
         const char *id = concolic_ident_c(v);
         char *r;
-        if (!id) return NULL;
+        if (!id) {
+            /* The operand's own reason travels to the value composed from it. */
+            const Concolic *c = JS_GetConcolicRecord(v);
+            g_nameless_note = c->nameless;
+            g_nameless_note_tag = c->nameless_tag;
+            g_nameless_note_class = c->nameless_class;
+            return NULL;
+        }
         r = reclaim_strdup(id);   /* a running flow's allocation: it sells the frontier's tail before it fails */
         CHECK(r, "concolic: OOM copying an operand's identity");
         return r;
@@ -12409,6 +12474,14 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     CHECK(!root || c->root, "concolic: OOM copying a value's delivery root");
     c->root_whose = root_whose;   /* one fact with the root above — see the field and the assert */
     c->ident = ident;       /* consume — NULL means this engine cannot spell the value; see the struct */
+    /* Why, where it cannot: the note the operand that had no name left, else a mint handed no identity that no
+       operand explains. The note is consumed here either way, so a later mint never reads an earlier one's. */
+    c->nameless = ident ? CONCOLIC_NAMED : g_nameless_note ? g_nameless_note : CONCOLIC_NAMELESS_UNNOTED;
+    c->nameless_tag = ident ? 0 : g_nameless_note_tag;
+    c->nameless_class = ident ? 0 : g_nameless_note_class;
+    g_nameless_note = 0;
+    g_nameless_note_tag = 0;
+    g_nameless_note_class = 0;
     c->example = example;   /* consume */
     c->ex_has = !JS_IsUndefined(example);
     c->ex_tyf = (uint16_t)tyf_of_example(ctx, example);
