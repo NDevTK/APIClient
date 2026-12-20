@@ -707,9 +707,9 @@ int engine_peer_arrival_ahead(const struct Flow *f, int64_t *due, char *name, si
    one write, of an arrival not yet held. */
 bool engine_peer_arrival_held(const struct Flow *f, const char *name, double *at);
 /* Whether an arrival still to come to the running flow (a register entry not yet delivered, or a peer's record or
-   operation ahead) can run the page's code when it is delivered: a program's bytes, a peer's task, a reply whose
-   object has a listener or whose promise holds a reaction, or one whose listeners are not inspected. False means
-   each delivery settles only what no page code holds. */
+   operation ahead) can run the page's code when it is delivered: a program's bytes, a peer's task, a fetch() reply
+   whose settle runs it (fetch_delivery_runs_page_code), or a reply whose listeners are not inspected. False means
+   no delivery runs page code; one may still settle a promise the page holds, which page code can then observe. */
 bool engine_arrivals_run_page_code(JSContext *ctx);
 /* The running flow's framed coordinate now (flow.h's `framed_work`, with what its open step has run under a page
    frame): it moves exactly when the page's code runs. */

@@ -8753,7 +8753,8 @@ static long g_gate_asks, g_gate_arm[GATE_ARMS];
 /* Can outstanding work other than the clock still run this flow's page code? A drive claims that nothing called its
  * body, and a call built while something can still call it puts the drive's questions and that work's in an order
  * a replay need not reproduce. Asked at the moment of the ask, in one place, for both orphan rungs. A program row or
- * a program reply always can; a fetch() reply can exactly when its promise holds a reaction, since without one
+ * a program reply always can; a fetch() reply can exactly when its settle does (fetch_delivery_runs_page_code: a
+ * reaction, a page-owned `then`, or an `unhandledrejection` listener for a reply that can fail), since otherwise
  * nothing holds the Response or can read its body. `seq_awaits` is the ladder's own row fact.
  * Named residual. Not covered: a reply that has a reaction and never settles (a long poll) blocks drives for as
  * long as it is owed. Next diff builds: the drive and the reply's arrival as two orders, as security-cors's
@@ -8785,8 +8786,18 @@ static int engine_register_runs_page_code(JSContext *ctx, Flow *f) {
             } else if (kind == FLOW_PENDING_RESOLVE) {
                 JSValue d = pending_get(e, PEND_RESOLVE);
 
-                if (!fetch_is_delivery(ctx, d)) arm = GATE_UNINSPECTED;
-                else if (fetch_delivery_has_reaction(ctx, d)) arm = GATE_REACTION;
+                if (!fetch_is_delivery(ctx, d)) {
+                    arm = GATE_UNINSPECTED;
+                } else {
+                    /* An answer the register holds is a response or, as JS_NULL, a network error; an owed one
+                       can be either. */
+                    JSValue v = pending_get(e, PEND_VALUE);
+                    bool have = pending_get_int(e, PEND_HAVE_VALUE) != 0;
+
+                    if (fetch_delivery_runs_page_code(ctx, d, !have || !JS_IsNull(v), !have || JS_IsNull(v)))
+                        arm = GATE_REACTION;
+                    JS_FreeValue(ctx, v);
+                }
                 JS_FreeValue(ctx, d);
             } else {
                 arm = GATE_UNINSPECTED;

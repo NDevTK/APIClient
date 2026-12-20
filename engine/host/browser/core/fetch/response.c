@@ -922,6 +922,47 @@ void response_init(JSContext *ctx)
    `Response`. §5.5's TWO STATICS COME WITH IT: `json` and `redirect` are members of the INTERFACE OBJECT
    rather than of the prototype, so an interface object minted without them is a `Response` a page can
    feature-detect and not call — which is why they moved in the same edit rather than being left behind. */
+/* See response.h. A fresh Response holds no own `then`, so the walk starts at its prototype. */
+bool response_then_runs_page_code(JSContext *ctx)
+{
+    JSAtom then = JS_NewAtom(ctx, "then");
+    JSValue o = JS_GetClassProto(ctx, g_response_class), next;
+    bool runs = false, found = false;
+
+    DCHECK(JS_IsObject(o), "a Response's `then` was asked of a realm with no Response.prototype — "
+                           "response_install_proto runs at every realm's creation");
+    while (JS_IsObject(o) && !found && !runs) {
+        JSPropertyDescriptor pd;
+        int has;
+
+        if (JS_IsProxy(o) || JS_ClassComposesOwnProperty(ctx, o)) {
+            runs = true;
+            break;
+        }
+        has = JS_GetOwnSlotDesc(ctx, &pd, o, then);
+        CHECK(has >= 0, "a slot read on Response.prototype's chain threw — it runs no page code");
+        if (has > 0) {
+            found = true;
+            if (pd.flags & JS_PROP_GETSET) {
+                runs = JS_IsFunction(ctx, pd.getter);
+                JS_FreeValue(ctx, pd.getter);
+                JS_FreeValue(ctx, pd.setter);
+            } else {
+                runs = JS_IsFunction(ctx, pd.value);
+                JS_FreeValue(ctx, pd.value);
+            }
+            break;
+        }
+        next = JS_GetPrototype(ctx, o);
+        CHECK(!JS_IsException(next), "an ordinary object's [[GetPrototypeOf]] threw");
+        JS_FreeValue(ctx, o);
+        o = next;
+    }
+    JS_FreeValue(ctx, o);
+    JS_FreeAtom(ctx, then);
+    return runs;
+}
+
 void response_install_proto(JSContext *ctx)
 {
     JSValue proto, prev, ctor;

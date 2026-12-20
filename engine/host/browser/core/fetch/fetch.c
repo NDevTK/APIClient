@@ -42,6 +42,7 @@
 #include "core/fetch/body.h"
 #include "core/byte_reader.h"   /* Infra's parse JSON from bytes, shared with `Response.json()` */
 #include "core/fetch/response.h"
+#include "core/events/event_target.h"   /* §8.1.4.7's listener at the global, read by the race */
 #include "core/fetch/reply_source.h"   /* the one spelling of a reply's source identity */
 #include "core/url/origin.h"           /* §4.1's response tainting against this agent's origin */
 #include "core/streams/readable_stream.h"
@@ -881,12 +882,30 @@ bool fetch_is_delivery(JSContext *ctx, JSValueConst deliver)
     return JS_IsStepClosureOf(ctx, deliver, g_deliver_stepid);
 }
 
-/* Either resolving function names the same promise, so asking the resolve half answers for both. */
-bool fetch_delivery_has_reaction(JSContext *ctx, JSValueConst deliver)
+/* See fetch.h. Either resolving function names the same promise, so asking the resolve half answers for both.
+   The Response and the TypeError are made in the closure's realm, whose global §8.1.4.7 notifies. */
+bool fetch_delivery_runs_page_code(JSContext *ctx, JSValueConst deliver, bool can_fulfil, bool can_reject)
 {
+    JSContext *realm;
+    JSValue global;
+    bool runs;
+
     DCHECK(fetch_is_delivery(ctx, deliver), "fetch()'s promise was asked of a delivery that is not fetch()'s");
-    return JS_ResolvingFunctionHasReaction(ctx, JS_StepClosureDataOf(ctx, deliver, g_deliver_stepid,
-                                                                     FETCH_DELIVER_RESOLVE));
+    DCHECK(can_fulfil || can_reject, "a fetch() delivery was asked about with neither settle possible — the "
+                                     "register's answer is a response, a network error, or still owed");
+    if (fetch_call_aborted(ctx, JS_StepClosureDataOf(ctx, deliver, g_deliver_stepid, FETCH_DELIVER_RECORD)))
+        return false;
+    if (JS_ResolvingFunctionHasReaction(ctx, JS_StepClosureDataOf(ctx, deliver, g_deliver_stepid,
+                                                                  FETCH_DELIVER_RESOLVE)))
+        return true;
+    realm = JS_GetFunctionRealm(ctx, deliver);
+    CHECK(realm != NULL, "a fetch() delivery closure has no realm");
+    if (can_fulfil && response_then_runs_page_code(realm)) return true;
+    if (!can_reject) return false;
+    global = JS_GetGlobalObject(realm);
+    runs = event_target_has_listener_for(realm, global, "unhandledrejection", /*capture_only*/ false);
+    JS_FreeValue(realm, global);
+    return runs;
 }
 
 /* ONE PIECE OF A STREAMED RESPONSE BODY INTO ITS STREAM — Fetch §4.7 "HTTP-network fetch"'s fetch task: each

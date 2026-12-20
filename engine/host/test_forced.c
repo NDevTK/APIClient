@@ -2105,6 +2105,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/standslice.h"
 #include "fixture/waitclock.h"
 #include "fixture/framepair.h"
+#include "fixture/thenrace.h"
 #include "fixture/shuffle.h"
 #include "fixture/storearm.h"
 #include "fixture/declwake.h"
@@ -2730,6 +2731,7 @@ TF_DOCS[] = {
     { "standslice", HTML_STANDSLICE },
     { "waitclock", HTML_WAITCLOCK },
     { "framepair", HTML_FRAMEPAIR },
+    { "thenrace", HTML_THENRACE },
     { "shuffle", HTML_SHUFFLE },
     { "storearm", HTML_STOREARM },
     { "declwake", HTML_DECLWAKE },

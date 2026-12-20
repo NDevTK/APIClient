@@ -501,11 +501,15 @@ void fetch_set_provider(const FetchProvider *p);
 void fetch_owe(JSContext *ctx, JSValueConst deliver, const FetchRequest *req);
 /* Abort the park fetch_owe made with `deliver`, through the provider's `cancel`. */
 void fetch_cancel(JSContext *ctx, JSValueConst deliver);
-/* Whether a parked delivery is §5.6 fetch()'s, and whether settling it runs page code: true when the fetch()
-   promise holds a reaction (a `then`, an `await`). Without one nothing holds the Response the reply becomes, so
-   nothing can read its body either. fetch_delivery_has_reaction requires fetch_is_delivery. */
+/* Whether a parked delivery is §5.6 fetch()'s, and whether running it runs page code, given whether the reply
+   can be a response (`can_fulfil`) and a network error (`can_reject`). A call §5.6's abort steps already settled
+   runs nothing (processResponse step 1). Otherwise the settle runs page code where the promise holds a reaction
+   (a `then`, an `await`), where fulfilling reads a page-owned `then` (response_then_runs_page_code), or where a
+   rejection with no handler is HTML §8.1.4.7 Unhandled promise rejections' `unhandledrejection` fire at a
+   global holding a listener for it. Without these nothing holds the Response, so nothing can read its body.
+   fetch_delivery_runs_page_code requires fetch_is_delivery. */
 bool fetch_is_delivery(JSContext *ctx, JSValueConst deliver);
-bool fetch_delivery_has_reaction(JSContext *ctx, JSValueConst deliver);
+bool fetch_delivery_runs_page_code(JSContext *ctx, JSValueConst deliver, bool can_fulfil, bool can_reject);
 /* A streamed body's delivery closure (Fetch §4.7's fetch task over one Response's stream), which
    solver/reply_body.h's parks carry: whether `deliver` is one, and whether its stream still takes pieces. */
 bool fetch_is_body_delivery(JSContext *ctx, JSValueConst deliver);

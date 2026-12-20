@@ -15,6 +15,12 @@ void    response_install_proto(JSContext *ctx);
 /* THE AGENT'S half of §5.5, run from core/platform.c's RELEASE COLUMN — it takes no JSContext because it
    reads none: the prototypes and each realm's %JSON.stringify% are the REALMS' and go with their contexts. */
 void    response_free(void);
+/* Whether resolving a promise with a Response this realm makes runs the page's code: ECMAScript §27.5.1.3
+   CreateResolvingFunctions ( toResolve )'s resolveSteps step 2.f reads Get(resolution, "then") and step 2.k
+   queues a job calling a callable answer. True when Response.prototype's chain holds a `then` accessor with a
+   getter or a callable `then`, or holds a Proxy or a class composing its own properties, whose answer this read
+   does not compute. Reads slots and runs no page code. */
+bool    response_then_runs_page_code(JSContext *ctx);
 /* §2.2.6's URL LIST, from the SERIALIZED URLs a host observed — "a list of zero or more URLs", of which only
    the FIRST and the LAST are ever exposed to script (the spec says so, and it is why atomic HTTP redirect
    handling holds). `n == 0` is « ». Every item must be an ABSOLUTE URL: `url` runs the URL parser back over
