@@ -12,6 +12,7 @@ pub mod quic_framer;
 pub mod quic_interval;
 pub mod quic_interval_set;
 pub mod quic_packet_number;
+pub mod quic_stream_frame_data_producer;
 pub mod quic_stream_priority;
 pub mod quic_tag;
 pub mod quic_time;

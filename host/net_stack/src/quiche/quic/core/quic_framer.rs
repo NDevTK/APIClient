@@ -1,15 +1,18 @@
 //! quiche/quic/core/quic_framer.cc at 0b2bc13f: the packet number encoding (RFC 9000 §17.1 Packet Number Encoding
-//! and Decoding) and the frame readers. quiche's static members are this module's functions. GetPacketNumberFlags
-//! and ReadAckPacketNumberLength are not ported: only gQUIC's public header and ACK frame use those flags. Nor are
-//! the ACK receive timestamps: no caller in Chrome sets a maximum per ACK, so none are read or written.
-//! Not yet covered: the frame writers and frame sizes, which the next diff builds; until then no frame is
-//! serialized, which shows as quic_framer_test's Build* cases absent.
+//! and Decoding), the frame readers, the frame writers and the frame sizes. quiche's static members are this
+//! module's functions. Chrome's client runs RFCv1 alone, so only the IETF arms are ported: gQUIC's flags, stream
+//! ID, offset and ACK block encodings (GetPacketNumberFlags, ReadAckPacketNumberLength, GetStreamIdSize,
+//! GetStreamOffsetSize, GetAckFrameInfo, the STOP_WAITING and GOAWAY sizes and the gQUIC Append* writers) have no
+//! counterpart, and AppendTypeByte and AppendStreamFrame are AppendIetfFrameType and AppendIetfStreamFrame. Nor
+//! are the ACK receive timestamps: no caller in Chrome sets a maximum per ACK, so none are read or written.
 
+use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
 use super::frames::quic_blocked_frame::QuicBlockedFrame;
 use super::frames::quic_connection_close_frame::QuicConnectionCloseFrame;
 use super::frames::quic_crypto_frame::QuicCryptoFrame;
 use super::frames::quic_datagram_frame::QuicDatagramFrame;
+use super::frames::quic_frame::QuicFrame;
 use super::frames::quic_handshake_done_frame::QuicHandshakeDoneFrame;
 use super::frames::quic_immediate_ack_frame::QuicImmediateAckFrame;
 use super::frames::quic_max_streams_frame::QuicMaxStreamsFrame;
@@ -28,8 +31,9 @@ use super::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
 use super::quic_connection_id::QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH;
 use super::quic_constants::{
-    DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID, MAX_NEW_TOKEN_TOKEN_LENGTH,
-    MAX_QUIC_STREAM_COUNT, MAX_QUIC_STREAM_ID, first_sending_packet_number,
+    CONNECTION_ID_LENGTH_SIZE, DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID,
+    MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT, MAX_QUIC_STREAM_ID,
+    first_sending_packet_number,
 };
 use super::quic_data_reader::QuicDataReader;
 use super::quic_data_writer::QuicDataWriter;
@@ -38,12 +42,15 @@ use super::quic_error_codes::{
     ietf_reset_stream_error_code_to_rst_stream_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
+use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::QuicTimeDelta;
 use super::quic_types::{
     EncryptionLevel, IETF_STREAM_FRAME_FIN_BIT, IETF_STREAM_FRAME_LEN_BIT,
-    IETF_STREAM_FRAME_OFF_BIT, QuicConnectionCloseType, QuicEcnCounts, QuicIetfFrameType,
-    QuicPacketLength, QuicPacketNumberLength, QuicStreamId, encryption_level_to_string,
-    is_ietf_ack_frame, is_ietf_stream_frame, quic_ietf_frame_type_string,
+    IETF_STREAM_FRAME_OFF_BIT, QUIC_PATH_FRAME_BUFFER_SIZE, QuicByteCount, QuicConnectionCloseType,
+    QuicEcnCounts, QuicIetfFrameType, QuicPacketLength, QuicPacketNumberLength, QuicStreamId,
+    QuicStreamOffset, STATELESS_RESET_TOKEN_LENGTH, WriteStreamDataResult,
+    encryption_level_to_string, is_ietf_ack_frame, is_ietf_stream_frame,
+    quic_ietf_frame_type_string,
 };
 use crate::quiche::common::quiche_data_writer::{QuicheDataWriter, VAR_INT62_MAX_VALUE};
 
@@ -151,6 +158,272 @@ const INVALID_STREAM_ID: QuicStreamId = u32::MAX;
 /// The quic_reject_empty_cid_in_ncid reloadable flag at its external value.
 const QUIC_REJECT_EMPTY_CID_IN_NCID: bool = true;
 
+/// kQuicFrameTypeSize: the bytes a frame's type takes ahead of its fields, for a type below 0x40.
+pub const QUIC_FRAME_TYPE_SIZE: usize = 1;
+
+/// kMaxErrorStringLength: the longest reason phrase a CONNECTION_CLOSE is written with.
+const MAX_ERROR_STRING_LENGTH: usize = 256;
+
+/// The bytes `value` takes as a variable-length integer (RFC 9000 §16 Variable-Length Integer Encoding).
+fn var_int62_len(value: u64) -> usize {
+    usize::from(QuicheDataWriter::get_var_int62_len(value).0)
+}
+
+/// TruncateErrorString: the first MAX_ERROR_STRING_LENGTH bytes of `error`.
+fn truncate_error_string(error: &[u8]) -> &[u8] {
+    &error[..error.len().min(MAX_ERROR_STRING_LENGTH)]
+}
+
+/// GenerateErrorString: the reason phrase a CONNECTION_CLOSE is written with, `quic_error_code` in decimal and a
+/// colon ahead of `initial_error_string` unless it is QUIC_IETF_GQUIC_ERROR_MISSING, which marks a code not to
+/// send. maybe_extract_quic_error_code reads it back.
+fn generate_error_string(initial_error_string: &[u8], quic_error_code: QuicErrorCode) -> Vec<u8> {
+    if quic_error_code == QuicErrorCode::QUIC_IETF_GQUIC_ERROR_MISSING {
+        return initial_error_string.to_vec();
+    }
+    let mut error_string = format!("{}:", quic_error_code.0).into_bytes();
+    error_string.extend_from_slice(initial_error_string);
+    error_string
+}
+
+/// AckEcnCountSize: the bytes of an ACK frame's ECN counts; 0 without them.
+fn ack_ecn_count_size(ack_frame: &QuicAckFrame) -> usize {
+    ack_frame.ecn_counters.map_or(0, |ecn| {
+        var_int62_len(ecn.ect0) + var_int62_len(ecn.ect1) + var_int62_len(ecn.ce)
+    })
+}
+
+/// SelectAckFrameType: ACK_ECN when the frame carries ECN counts, else ACK.
+fn select_ack_frame_type(has_ecn: bool) -> QuicIetfFrameType {
+    if has_ecn {
+        QuicIetfFrameType::IETF_ACK_ECN
+    } else {
+        QuicIetfFrameType::IETF_ACK
+    }
+}
+
+/// GetMinStreamFrameSize: a STREAM frame's bytes before its data; the last frame in a packet has no length field
+/// and a frame at offset 0 no offset field (RFC 9000 §19.8 STREAM Frames).
+pub fn get_min_stream_frame_size(
+    stream_id: QuicStreamId,
+    offset: QuicStreamOffset,
+    last_frame_in_packet: bool,
+    data_length: usize,
+) -> usize {
+    QUIC_FRAME_TYPE_SIZE
+        + var_int62_len(u64::from(stream_id))
+        + if last_frame_in_packet {
+            0
+        } else {
+            var_int62_len(data_length as u64)
+        }
+        + if offset != 0 {
+            var_int62_len(offset)
+        } else {
+            0
+        }
+}
+
+/// GetMinCryptoFrameSize: a CRYPTO frame's bytes before its data (RFC 9000 §19.6 CRYPTO Frames).
+pub fn get_min_crypto_frame_size(offset: QuicStreamOffset, data_length: QuicPacketLength) -> usize {
+    QUIC_FRAME_TYPE_SIZE + var_int62_len(offset) + var_int62_len(u64::from(data_length))
+}
+
+/// GetDatagramFrameSize: a DATAGRAM frame's bytes, its data included; the last frame in a packet has no length
+/// field (RFC 9221 §4 Datagram Frame Types).
+pub fn get_datagram_frame_size(last_frame_in_packet: bool, length: QuicByteCount) -> usize {
+    QUIC_FRAME_TYPE_SIZE
+        + if last_frame_in_packet {
+            0
+        } else {
+            var_int62_len(length)
+        }
+        + length as usize
+}
+
+/// GetMinAckFrameSize: the bytes of `ack_frame` cut to its first ACK range, the smallest it can be truncated to.
+pub fn get_min_ack_frame_size(ack_frame: &QuicAckFrame, local_ack_delay_exponent: u32) -> usize {
+    var_int62_len(select_ack_frame_type(ack_frame.ecn_counters.is_some()).0)
+        + var_int62_len(largest_acked(ack_frame).to_uint64())
+        + var_int62_len(
+            (ack_frame.ack_delay_time.to_microseconds() >> local_ack_delay_exponent) as u64,
+        )
+        // An ACK range count of 0.
+        + var_int62_len(0)
+        + var_int62_len(if ack_frame.packets.empty() {
+            0
+        } else {
+            ack_frame.packets.last_interval_length() - 1
+        })
+        + ack_ecn_count_size(ack_frame)
+}
+
+/// GetRstStreamFrameSize (RFC 9000 §19.4 RESET_STREAM Frames).
+pub fn get_rst_stream_frame_size(frame: &QuicRstStreamFrame) -> usize {
+    var_int62_len(u64::from(frame.stream_id))
+        + var_int62_len(frame.byte_offset)
+        + QUIC_FRAME_TYPE_SIZE
+        + var_int62_len(frame.ietf_error_code)
+}
+
+/// GetConnectionCloseFrameSize (RFC 9000 §19.19 CONNECTION_CLOSE Frames): with the reason phrase as written, its
+/// error code prefixed and the whole truncated; only a transport close carries a frame type.
+pub fn get_connection_close_frame_size(frame: &QuicConnectionCloseFrame) -> usize {
+    let truncated_error_string_size = truncate_error_string(&generate_error_string(
+        &frame.error_details,
+        frame.quic_error_code,
+    ))
+    .len();
+    let frame_size = truncated_error_string_size
+        + var_int62_len(truncated_error_string_size as u64)
+        + QUIC_FRAME_TYPE_SIZE
+        + var_int62_len(frame.wire_error_code);
+    if frame.close_type == QuicConnectionCloseType::IETF_QUIC_APPLICATION_CONNECTION_CLOSE {
+        return frame_size;
+    }
+    frame_size + var_int62_len(frame.transport_close_frame_type)
+}
+
+/// GetWindowUpdateFrameSize: a MAX_DATA frame's bytes for a connection-level update, else a MAX_STREAM_DATA
+/// frame's (RFC 9000 §19.9 MAX_DATA Frames, §19.10 MAX_STREAM_DATA Frames).
+pub fn get_window_update_frame_size(frame: &QuicWindowUpdateFrame) -> usize {
+    let max_data_size = QUIC_FRAME_TYPE_SIZE + var_int62_len(frame.max_data);
+    if frame.stream_id == INVALID_STREAM_ID {
+        return max_data_size;
+    }
+    max_data_size + var_int62_len(u64::from(frame.stream_id))
+}
+
+/// GetMaxStreamsFrameSize (RFC 9000 §19.11 MAX_STREAMS Frames).
+pub fn get_max_streams_frame_size(frame: &QuicMaxStreamsFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + var_int62_len(u64::from(frame.stream_count))
+}
+
+/// GetStreamsBlockedFrameSize (RFC 9000 §19.14 STREAMS_BLOCKED Frames).
+pub fn get_streams_blocked_frame_size(frame: &QuicStreamsBlockedFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + var_int62_len(u64::from(frame.stream_count))
+}
+
+/// GetBlockedFrameSize: a DATA_BLOCKED frame's bytes for a connection-level frame, else a STREAM_DATA_BLOCKED
+/// frame's (RFC 9000 §19.12 DATA_BLOCKED Frames, §19.13 STREAM_DATA_BLOCKED Frames).
+pub fn get_blocked_frame_size(frame: &QuicBlockedFrame) -> usize {
+    let data_blocked_size = QUIC_FRAME_TYPE_SIZE + var_int62_len(frame.offset);
+    if frame.stream_id == INVALID_STREAM_ID {
+        return data_blocked_size;
+    }
+    data_blocked_size + var_int62_len(u64::from(frame.stream_id))
+}
+
+/// GetStopSendingFrameSize (RFC 9000 §19.5 STOP_SENDING Frames).
+pub fn get_stop_sending_frame_size(frame: &QuicStopSendingFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE
+        + var_int62_len(u64::from(frame.stream_id))
+        + var_int62_len(frame.ietf_error_code)
+}
+
+/// GetAckFrequencyFrameSize (draft-ietf-quic-ack-frequency), whose type takes two bytes.
+pub fn get_ack_frequency_frame_size(frame: &QuicAckFrequencyFrame) -> usize {
+    var_int62_len(QuicIetfFrameType::IETF_ACK_FREQUENCY.0)
+        + var_int62_len(frame.sequence_number)
+        + var_int62_len(frame.ack_eliciting_threshold)
+        + var_int62_len(frame.requested_max_ack_delay.to_microseconds() as u64)
+        + var_int62_len(frame.reordering_threshold)
+}
+
+/// GetResetStreamAtFrameSize (draft-ietf-quic-reliable-stream-reset).
+pub fn get_reset_stream_at_frame_size(frame: &QuicResetStreamAtFrame) -> usize {
+    var_int62_len(QuicIetfFrameType::IETF_RESET_STREAM_AT.0)
+        + var_int62_len(u64::from(frame.stream_id))
+        + var_int62_len(frame.error)
+        + var_int62_len(frame.final_offset)
+        + var_int62_len(frame.reliable_offset)
+}
+
+/// GetPathChallengeFrameSize (RFC 9000 §19.17 PATH_CHALLENGE Frames).
+pub fn get_path_challenge_frame_size(_frame: &QuicPathChallengeFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + QUIC_PATH_FRAME_BUFFER_SIZE
+}
+
+/// GetPathResponseFrameSize (RFC 9000 §19.18 PATH_RESPONSE Frames).
+pub fn get_path_response_frame_size(_frame: &QuicPathResponseFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + QUIC_PATH_FRAME_BUFFER_SIZE
+}
+
+/// GetNewConnectionIdFrameSize (RFC 9000 §19.15 NEW_CONNECTION_ID Frames).
+pub fn get_new_connection_id_frame_size(frame: &QuicNewConnectionIdFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE
+        + var_int62_len(frame.sequence_number)
+        + var_int62_len(frame.retire_prior_to)
+        + CONNECTION_ID_LENGTH_SIZE
+        + usize::from(frame.connection_id.length())
+        + STATELESS_RESET_TOKEN_LENGTH
+}
+
+/// GetRetireConnectionIdFrameSize (RFC 9000 §19.16 RETIRE_CONNECTION_ID Frames).
+pub fn get_retire_connection_id_frame_size(frame: &QuicRetireConnectionIdFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + var_int62_len(frame.sequence_number)
+}
+
+/// GetNewTokenFrameSize (RFC 9000 §19.7 NEW_TOKEN Frames).
+pub fn get_new_token_frame_size(frame: &QuicNewTokenFrame) -> usize {
+    QUIC_FRAME_TYPE_SIZE + var_int62_len(frame.token.len() as u64) + frame.token.len()
+}
+
+/// GetRetransmittableControlFrameSize: the bytes of `frame`, which is a retransmittable control frame.
+pub fn get_retransmittable_control_frame_size(frame: &QuicFrame<'_>) -> usize {
+    match frame {
+        // PING and HANDSHAKE_DONE have no payload.
+        QuicFrame::Ping(_) | QuicFrame::HandshakeDone(_) => QUIC_FRAME_TYPE_SIZE,
+        QuicFrame::RstStream(f) => get_rst_stream_frame_size(f),
+        QuicFrame::ConnectionClose(f) => get_connection_close_frame_size(f),
+        QuicFrame::WindowUpdate(f) => get_window_update_frame_size(f),
+        QuicFrame::Blocked(f) => get_blocked_frame_size(f),
+        QuicFrame::NewConnectionId(f) => get_new_connection_id_frame_size(f),
+        QuicFrame::RetireConnectionId(f) => get_retire_connection_id_frame_size(f),
+        QuicFrame::NewToken(f) => get_new_token_frame_size(f),
+        QuicFrame::MaxStreams(f) => get_max_streams_frame_size(f),
+        QuicFrame::StreamsBlocked(f) => get_streams_blocked_frame_size(f),
+        QuicFrame::PathResponse(f) => get_path_response_frame_size(f),
+        QuicFrame::PathChallenge(f) => get_path_challenge_frame_size(f),
+        QuicFrame::StopSending(f) => get_stop_sending_frame_size(f),
+        QuicFrame::AckFrequency(f) => get_ack_frequency_frame_size(f),
+        // IMMEDIATE_ACK has no payload.
+        QuicFrame::ImmediateAck(_) => var_int62_len(QuicIetfFrameType::IETF_IMMEDIATE_ACK.0),
+        QuicFrame::ResetStreamAt(f) => get_reset_stream_at_frame_size(f),
+        QuicFrame::Stream(_)
+        | QuicFrame::Ack(_)
+        | QuicFrame::MtuDiscovery(_)
+        | QuicFrame::Padding(_)
+        | QuicFrame::Datagram(_)
+        | QuicFrame::Crypto(_) => {
+            apiclient_check::dfail!(&format!(
+                "{} is not a retransmittable control frame",
+                frame.frame_type()
+            ));
+            0
+        }
+    }
+}
+
+/// GetIetfStreamFrameTypeByte: STREAM's type with its flags (RFC 9000 §19.8 STREAM Frames); the last frame in a
+/// packet runs to its end, without a length.
+pub fn get_ietf_stream_frame_type_byte(
+    frame: &QuicStreamFrame<'_>,
+    last_frame_in_packet: bool,
+) -> u8 {
+    let mut type_byte = QuicIetfFrameType::IETF_STREAM.0 as u8;
+    if !last_frame_in_packet {
+        type_byte |= IETF_STREAM_FRAME_LEN_BIT;
+    }
+    if frame.offset != 0 {
+        type_byte |= IETF_STREAM_FRAME_OFF_BIT;
+    }
+    if frame.fin {
+        type_byte |= IETF_STREAM_FRAME_FIN_BIT;
+    }
+    type_byte
+}
+
 /// The frame callbacks of quiche's QuicFramerVisitorInterface, in its order. A callback returning false stops
 /// the packet's processing without an error. The packet callbacks land with the packet half.
 pub trait QuicFramerVisitorInterface {
@@ -203,8 +476,9 @@ pub struct QuicFramer {
     previously_received_frame_type: u64,
     /// The first packet number this endpoint sends: an ACK of anything below it acks an unsent packet.
     first_sending_packet_number: QuicPacketNumber,
-    /// The exponent the peer scales its ACK delays by.
+    /// The exponent the peer scales its ACK delays by, and the one this endpoint scales its own by.
     peer_ack_delay_exponent: u32,
+    local_ack_delay_exponent: u32,
     /// Whether RESET_STREAM_AT is read, which QuicConfig's reliable stream reset negotiation decides.
     process_reset_stream_at: bool,
 }
@@ -224,6 +498,7 @@ impl QuicFramer {
             previously_received_frame_type: 0,
             first_sending_packet_number: first_sending_packet_number(),
             peer_ack_delay_exponent: DEFAULT_ACK_DELAY_EXPONENT,
+            local_ack_delay_exponent: DEFAULT_ACK_DELAY_EXPONENT,
             process_reset_stream_at: false,
         }
     }
@@ -250,6 +525,10 @@ impl QuicFramer {
 
     pub fn set_peer_ack_delay_exponent(&mut self, exponent: u32) {
         self.peer_ack_delay_exponent = exponent;
+    }
+
+    pub fn set_local_ack_delay_exponent(&mut self, exponent: u32) {
+        self.local_ack_delay_exponent = exponent;
     }
 
     pub fn set_process_reset_stream_at(&mut self, process_reset_stream_at: bool) {
@@ -1097,6 +1376,794 @@ impl QuicFramer {
             INVALID_CONTROL_FRAME_ID,
             sequence_number,
         ))
+    }
+}
+
+/// `data_producer` for one frame's write.
+fn reborrow<'b>(
+    data_producer: &'b mut Option<&mut dyn QuicStreamFrameDataProducer>,
+) -> Option<&'b mut dyn QuicStreamFrameDataProducer> {
+    match data_producer {
+        Some(data_producer) => Some(&mut **data_producer),
+        None => None,
+    }
+}
+
+/// The frame writers and the sizes that depend on the framer's state.
+impl QuicFramer {
+    /// RaiseError on the write path: records `error` and fails. A frame that cannot be written is this endpoint's
+    /// own bug, which the writers report as a DFAIL; the caller, seeing the write fail, closes the connection, so
+    /// no visitor is told here.
+    fn raise_write_error(&mut self, error: QuicErrorCode) -> bool {
+        self.error = error;
+        false
+    }
+
+    /// GetSerializedFrameLength: how many of `free_bytes` `frame` takes when written; 0 when it does not fit and
+    /// cannot be truncated, which only the first frame of a packet may be, and only an ACK frame, down to its
+    /// minimum. A PADDING frame takes what it asks for, or all of `free_bytes`. quiche's packet number length
+    /// parameter is not taken: only gQUIC's STOP_WAITING size reads it.
+    pub fn get_serialized_frame_length(
+        &self,
+        frame: &QuicFrame<'_>,
+        free_bytes: usize,
+        first_frame: bool,
+        last_frame: bool,
+    ) -> usize {
+        if let QuicFrame::Padding(padding) = frame {
+            // -1, and any other negative count, pads to the end of the packet.
+            return usize::try_from(padding.num_padding_bytes)
+                .map_or(free_bytes, |n| n.min(free_bytes));
+        }
+        let frame_len = self.compute_frame_length(frame, last_frame);
+        if frame_len <= free_bytes {
+            // The frame fits; an ACK frame is not truncated.
+            return frame_len;
+        }
+        if !first_frame {
+            return 0;
+        }
+        let can_truncate = matches!(frame, QuicFrame::Ack(ack)
+            if free_bytes >= get_min_ack_frame_size(ack, self.local_ack_delay_exponent));
+        if can_truncate { free_bytes } else { 0 }
+    }
+
+    /// ComputeFrameLength: the bytes `frame` takes written whole; a PADDING frame's are its caller's to decide.
+    fn compute_frame_length(&self, frame: &QuicFrame<'_>, last_frame_in_packet: bool) -> usize {
+        match frame {
+            QuicFrame::Stream(f) => {
+                get_min_stream_frame_size(
+                    f.stream_id,
+                    f.offset,
+                    last_frame_in_packet,
+                    usize::from(f.data_length),
+                ) + usize::from(f.data_length)
+            }
+            QuicFrame::Crypto(f) => {
+                get_min_crypto_frame_size(f.offset, f.data_length) + usize::from(f.data_length)
+            }
+            QuicFrame::Ack(f) => self.get_ack_frame_size(f),
+            // An MTU discovery frame is written as a PING.
+            QuicFrame::MtuDiscovery(_) => QUIC_FRAME_TYPE_SIZE,
+            QuicFrame::Datagram(f) => {
+                get_datagram_frame_size(last_frame_in_packet, u64::from(f.datagram_length))
+            }
+            QuicFrame::Padding(_) => {
+                apiclient_check::dfail!("a PADDING frame's length is its caller's to compute");
+                0
+            }
+            _ => get_retransmittable_control_frame_size(frame),
+        }
+    }
+
+    /// GetAckFrameSize, whose IETF arm is GetIetfAckFrameSize: the bytes of `frame` with every ACK range, which
+    /// AppendIetfAckFrameAndTypeByte writes when they fit.
+    fn get_ack_frame_size(&self, frame: &QuicAckFrame) -> usize {
+        debug_assert!(
+            !frame.packets.empty(),
+            "the size of an ACK frame with no packets"
+        );
+        let largest_acked = largest_acked(frame);
+        let mut ack_frame_size =
+            var_int62_len(select_ack_frame_type(frame.ecn_counters.is_some()).0)
+                + var_int62_len(largest_acked.to_uint64())
+                + var_int62_len(
+                    (frame.ack_delay_time.to_microseconds() as u64)
+                        >> self.local_ack_delay_exponent,
+                );
+        if frame.packets.empty() || frame.packets.max() != largest_acked {
+            // Writing the frame fails, and the connection closes.
+            apiclient_check::dfail!("Malformed ack frame");
+            return ack_frame_size;
+        }
+        ack_frame_size += var_int62_len(frame.packets.num_intervals() as u64 - 1);
+        let mut iter = frame.packets.iter().rev();
+        let first = iter.next().expect("the packets are not empty");
+        let first_length: u64 = first.length();
+        ack_frame_size += var_int62_len(first_length - 1);
+        let mut previous_smallest = *first.min();
+        for interval in iter {
+            let gap = previous_smallest - *interval.max() - 1;
+            let ack_range: u64 = interval.length();
+            ack_frame_size += var_int62_len(gap) + var_int62_len(ack_range - 1);
+            previous_smallest = *interval.min();
+        }
+        ack_frame_size + ack_ecn_count_size(frame)
+    }
+
+    /// AppendIetfFrames: writes `frames` in order, the last one without a length field where its type allows;
+    /// the bytes written, or 0 when a frame does not fit or cannot be written. A STREAM or CRYPTO frame without
+    /// data of its own takes it from `data_producer`.
+    pub fn append_ietf_frames(
+        &mut self,
+        frames: &[QuicFrame<'_>],
+        writer: &mut QuicDataWriter<'_>,
+        mut data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
+    ) -> usize {
+        for (i, frame) in frames.iter().enumerate() {
+            let last_frame_in_packet = i == frames.len() - 1;
+            if !self.append_ietf_frame_type(frame, last_frame_in_packet, writer) {
+                apiclient_check::dfail!(&format!(
+                    "AppendIetfFrameType failed: {}",
+                    self.detailed_error
+                ));
+                return 0;
+            }
+            let appended = match frame {
+                QuicFrame::Padding(f) => self.append_padding_frame(f, writer),
+                QuicFrame::Stream(f) => self.append_ietf_stream_frame(
+                    f,
+                    last_frame_in_packet,
+                    writer,
+                    reborrow(&mut data_producer),
+                ),
+                QuicFrame::Ack(f) => self.append_ietf_ack_frame_and_type_byte(f, writer),
+                // An MTU discovery frame is written as a PING, which has no payload.
+                QuicFrame::MtuDiscovery(_) | QuicFrame::Ping(_) => true,
+                QuicFrame::RstStream(f) => self.append_ietf_reset_stream_frame(f, writer),
+                QuicFrame::ConnectionClose(f) => self.append_ietf_connection_close_frame(f, writer),
+                // A connection-level update is MAX_DATA, a stream's MAX_STREAM_DATA.
+                QuicFrame::WindowUpdate(f) if f.stream_id == INVALID_STREAM_ID => {
+                    self.append_max_data_frame(f, writer)
+                }
+                QuicFrame::WindowUpdate(f) => self.append_max_stream_data_frame(f, writer),
+                QuicFrame::Blocked(f) => self.append_blocked_frame(f, writer),
+                QuicFrame::MaxStreams(f) => self.append_max_streams_frame(f, writer),
+                QuicFrame::StreamsBlocked(f) => self.append_streams_blocked_frame(f, writer),
+                QuicFrame::NewConnectionId(f) => self.append_new_connection_id_frame(f, writer),
+                QuicFrame::RetireConnectionId(f) => {
+                    self.append_retire_connection_id_frame(f, writer)
+                }
+                QuicFrame::NewToken(f) => self.append_new_token_frame(f, writer),
+                QuicFrame::StopSending(f) => self.append_stop_sending_frame(f, writer),
+                QuicFrame::PathChallenge(f) => self.append_path_challenge_frame(f, writer),
+                QuicFrame::PathResponse(f) => self.append_path_response_frame(f, writer),
+                QuicFrame::Datagram(f) => {
+                    Self::append_datagram_frame_and_type_byte(f, last_frame_in_packet, writer)
+                }
+                QuicFrame::Crypto(f) => {
+                    self.append_crypto_frame(f, writer, reborrow(&mut data_producer))
+                }
+                // HANDSHAKE_DONE and IMMEDIATE_ACK have no payload.
+                QuicFrame::HandshakeDone(_) | QuicFrame::ImmediateAck(_) => true,
+                QuicFrame::AckFrequency(f) => self.append_ack_frequency_frame(f, writer),
+                QuicFrame::ResetStreamAt(f) => {
+                    if !self.process_reset_stream_at {
+                        apiclient_check::dfail!(
+                            "Requested serialization of RESET_STREAM_AT_FRAME while it is not explicitly \
+                             enabled in the framer"
+                        );
+                    }
+                    self.append_reset_stream_at_frame(f, writer)
+                }
+            };
+            if !appended {
+                apiclient_check::dfail!(&format!(
+                    "Appending {} failed: {}",
+                    frame.frame_type(),
+                    self.detailed_error
+                ));
+                return 0;
+            }
+        }
+        writer.length()
+    }
+
+    /// AppendIetfFrameType, which is AppendTypeByte under RFCv1: `frame`'s type as a variable-length integer.
+    /// An ACK or DATAGRAM frame's writer writes its own type, which its fields decide.
+    pub fn append_ietf_frame_type(
+        &mut self,
+        frame: &QuicFrame<'_>,
+        last_frame_in_packet: bool,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        type T = QuicIetfFrameType;
+        let type_byte = match frame {
+            QuicFrame::Padding(_) => T::IETF_PADDING,
+            QuicFrame::RstStream(_) => T::IETF_RST_STREAM,
+            QuicFrame::ConnectionClose(f) => match f.close_type {
+                QuicConnectionCloseType::IETF_QUIC_APPLICATION_CONNECTION_CLOSE => {
+                    T::IETF_APPLICATION_CLOSE
+                }
+                QuicConnectionCloseType::IETF_QUIC_TRANSPORT_CONNECTION_CLOSE => {
+                    T::IETF_CONNECTION_CLOSE
+                }
+                QuicConnectionCloseType::GOOGLE_QUIC_CONNECTION_CLOSE => {
+                    self.set_detailed_error(format!(
+                        "Invalid QuicConnectionCloseFrame type: {}",
+                        f.close_type as u8
+                    ));
+                    return self.raise_write_error(QuicErrorCode::QUIC_INTERNAL_ERROR);
+                }
+            },
+            QuicFrame::WindowUpdate(f) if f.stream_id == INVALID_STREAM_ID => T::IETF_MAX_DATA,
+            QuicFrame::WindowUpdate(_) => T::IETF_MAX_STREAM_DATA,
+            QuicFrame::Blocked(f) if f.stream_id == INVALID_STREAM_ID => T::IETF_DATA_BLOCKED,
+            QuicFrame::Blocked(_) => T::IETF_STREAM_DATA_BLOCKED,
+            // An MTU discovery frame is a PING on the wire.
+            QuicFrame::Ping(_) | QuicFrame::MtuDiscovery(_) => T::IETF_PING,
+            QuicFrame::Stream(f) => QuicIetfFrameType(u64::from(get_ietf_stream_frame_type_byte(
+                f,
+                last_frame_in_packet,
+            ))),
+            QuicFrame::Ack(_) | QuicFrame::Datagram(_) => return true,
+            QuicFrame::NewConnectionId(_) => T::IETF_NEW_CONNECTION_ID,
+            QuicFrame::RetireConnectionId(_) => T::IETF_RETIRE_CONNECTION_ID,
+            QuicFrame::NewToken(_) => T::IETF_NEW_TOKEN,
+            QuicFrame::MaxStreams(f) if f.unidirectional => T::IETF_MAX_STREAMS_UNIDIRECTIONAL,
+            QuicFrame::MaxStreams(_) => T::IETF_MAX_STREAMS_BIDIRECTIONAL,
+            QuicFrame::StreamsBlocked(f) if f.unidirectional => {
+                T::IETF_STREAMS_BLOCKED_UNIDIRECTIONAL
+            }
+            QuicFrame::StreamsBlocked(_) => T::IETF_STREAMS_BLOCKED_BIDIRECTIONAL,
+            QuicFrame::PathResponse(_) => T::IETF_PATH_RESPONSE,
+            QuicFrame::PathChallenge(_) => T::IETF_PATH_CHALLENGE,
+            QuicFrame::StopSending(_) => T::IETF_STOP_SENDING,
+            QuicFrame::Crypto(_) => T::IETF_CRYPTO,
+            QuicFrame::HandshakeDone(_) => T::IETF_HANDSHAKE_DONE,
+            QuicFrame::AckFrequency(_) => T::IETF_ACK_FREQUENCY,
+            QuicFrame::ImmediateAck(_) => T::IETF_IMMEDIATE_ACK,
+            QuicFrame::ResetStreamAt(_) => T::IETF_RESET_STREAM_AT,
+        };
+        writer.write_var_int62(type_byte.0)
+    }
+
+    /// AppendIetfStreamFrame, which is AppendStreamFrame under RFCv1 (RFC 9000 §19.8 STREAM Frames): the fields
+    /// after the type, then the data, the frame's own or `data_producer`'s.
+    pub fn append_ietf_stream_frame(
+        &mut self,
+        frame: &QuicStreamFrame<'_>,
+        last_frame_in_packet: bool,
+        writer: &mut QuicDataWriter<'_>,
+        data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
+    ) -> bool {
+        if !writer.write_var_int62(u64::from(frame.stream_id)) {
+            self.set_detailed_error("Writing stream id failed.");
+            return false;
+        }
+        if frame.offset != 0 && !writer.write_var_int62(frame.offset) {
+            self.set_detailed_error("Writing data offset failed.");
+            return false;
+        }
+        if !last_frame_in_packet && !writer.write_var_int62(u64::from(frame.data_length)) {
+            self.set_detailed_error("Writing data length failed.");
+            return false;
+        }
+        if frame.data_length == 0 {
+            return true;
+        }
+        let data_length = usize::from(frame.data_length);
+        let Some(data_producer) = data_producer else {
+            debug_assert!(
+                frame
+                    .data_buffer
+                    .is_none_or(|data| data.len() == data_length),
+                "a STREAM frame's data is data_length bytes long"
+            );
+            let data = frame.data_buffer.and_then(|data| data.get(..data_length));
+            if !data.is_some_and(|data| writer.write_bytes(data)) {
+                self.set_detailed_error("Writing frame data failed.");
+                return false;
+            }
+            return true;
+        };
+        debug_assert!(
+            frame.data_buffer.is_none(),
+            "a STREAM frame's data comes from the frame or the producer, not both"
+        );
+        if data_producer.write_stream_data(
+            frame.stream_id,
+            frame.offset,
+            u64::from(frame.data_length),
+            writer,
+        ) != WriteStreamDataResult::WRITE_SUCCESS
+        {
+            self.set_detailed_error("Writing frame data from producer failed.");
+            return false;
+        }
+        true
+    }
+
+    /// AppendCryptoFrame (RFC 9000 §19.6 CRYPTO Frames): the offset and length, then the data, the frame's own or
+    /// `data_producer`'s.
+    fn append_crypto_frame(
+        &mut self,
+        frame: &QuicCryptoFrame<'_>,
+        writer: &mut QuicDataWriter<'_>,
+        data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
+    ) -> bool {
+        if !writer.write_var_int62(frame.offset) {
+            self.set_detailed_error("Writing data offset failed.");
+            return false;
+        }
+        if !writer.write_var_int62(u64::from(frame.data_length)) {
+            self.set_detailed_error("Writing data length failed.");
+            return false;
+        }
+        let Some(data_producer) = data_producer else {
+            let data_length = usize::from(frame.data_length);
+            let data = frame.data_buffer.and_then(|data| data.get(..data_length));
+            if !data.is_some_and(|data| writer.write_bytes(data)) {
+                self.set_detailed_error("Writing frame data failed.");
+                return false;
+            }
+            return true;
+        };
+        debug_assert!(
+            frame.data_buffer.is_none(),
+            "a CRYPTO frame's data comes from the frame or the producer, not both"
+        );
+        if !data_producer.write_crypto_data(
+            frame.level,
+            frame.offset,
+            u64::from(frame.data_length),
+            writer,
+        ) {
+            self.set_detailed_error("Writing frame data from producer failed.");
+            return false;
+        }
+        true
+    }
+
+    /// AppendAckFrequencyFrame (draft-ietf-quic-ack-frequency).
+    fn append_ack_frequency_frame(
+        &mut self,
+        frame: &QuicAckFrequencyFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        for (value, error) in [
+            (frame.sequence_number, "Writing sequence number failed."),
+            (
+                frame.ack_eliciting_threshold,
+                "Writing packet tolerance failed.",
+            ),
+            (
+                frame.requested_max_ack_delay.to_microseconds() as u64,
+                "Writing max_ack_delay_us failed.",
+            ),
+            (
+                frame.reordering_threshold,
+                "Writing reordering_threshold failed.",
+            ),
+        ] {
+            if !writer.write_var_int62(value) {
+                self.set_detailed_error(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// AppendResetFrameAtFrame (draft-ietf-quic-reliable-stream-reset): a reliable offset past the final offset
+    /// is this endpoint's bug. A field that does not fit is named by its index, as quiche's SerializeIntoWriter
+    /// names it.
+    fn append_reset_stream_at_frame(
+        &mut self,
+        frame: &QuicResetStreamAtFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if frame.reliable_offset > frame.final_offset {
+            apiclient_check::dfail!("reliable_offset > final_offset");
+            self.set_detailed_error("reliable_offset > final_offset");
+            return false;
+        }
+        let fields = [
+            u64::from(frame.stream_id),
+            frame.error,
+            frame.final_offset,
+            frame.reliable_offset,
+        ];
+        for (argno, value) in fields.into_iter().enumerate() {
+            if !writer.write_var_int62(value) {
+                self.set_detailed_error(format!("Failed to serialize field #{argno}"));
+                return false;
+            }
+        }
+        true
+    }
+
+    /// AppendIetfAckFrameAndTypeByte (RFC 9000 §19.3 ACK Frames): the type, the largest acked, the delay scaled
+    /// down by this endpoint's exponent, and the ranges from the largest down. Ranges that do not fit before the
+    /// ECN counts are left out, and the range count is rewritten in place to match.
+    fn append_ietf_ack_frame_and_type_byte(
+        &mut self,
+        frame: &QuicAckFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        let r#type = select_ack_frame_type(frame.ecn_counters.is_some());
+        if !writer.write_var_int62(r#type.0) {
+            self.set_detailed_error("No room for frame-type");
+            return false;
+        }
+        let largest_acked = largest_acked(frame);
+        if !writer.write_var_int62(largest_acked.to_uint64()) {
+            self.set_detailed_error("No room for largest-acked in ack frame");
+            return false;
+        }
+        let mut ack_delay_time_us = VAR_INT62_MAX_VALUE;
+        if !frame.ack_delay_time.is_infinite() {
+            debug_assert!(frame.ack_delay_time.to_microseconds() >= 0);
+            ack_delay_time_us =
+                (frame.ack_delay_time.to_microseconds() as u64) >> self.local_ack_delay_exponent;
+        }
+        if !writer.write_var_int62(ack_delay_time_us) {
+            self.set_detailed_error("No room for ack-delay in ack frame");
+            return false;
+        }
+        if frame.packets.empty() || frame.packets.max() != largest_acked {
+            apiclient_check::dfail!(&format!("Malformed ack frame: {frame}"));
+            self.set_detailed_error("Malformed ack frame");
+            return false;
+        }
+
+        // The count, kept for rewriting should ranges be left out.
+        let ack_block_count = frame.packets.num_intervals() as u64 - 1;
+        let count_offset = writer.length();
+        let count_length = var_int62_len(ack_block_count);
+        if !writer.write_var_int62(ack_block_count) {
+            self.set_detailed_error("No room for ack block count in ack frame");
+            return false;
+        }
+        let mut iter = frame.packets.iter().rev();
+        let first = iter.next().expect("the packets are not empty");
+        let first_length: u64 = first.length();
+        if !writer.write_var_int62(first_length - 1) {
+            self.set_detailed_error("No room for first ack block in ack frame");
+            return false;
+        }
+        let mut previous_smallest = *first.min();
+        let mut appended_ack_blocks = 0u64;
+        let min_tail_size = ack_ecn_count_size(frame);
+        for interval in iter {
+            let gap = previous_smallest - *interval.max() - 1;
+            let ack_range: u64 = interval.length();
+            let ack_range = ack_range - 1;
+            let block_size = var_int62_len(gap) + var_int62_len(ack_range);
+            if writer.remaining() < block_size + min_tail_size {
+                // The range does not fit: the frame is truncated here.
+                break;
+            }
+            let success = writer.write_var_int62(gap) && writer.write_var_int62(ack_range);
+            debug_assert!(success, "a range that fits is written");
+            previous_smallest = *interval.min();
+            appended_ack_blocks += 1;
+        }
+        if appended_ack_blocks < ack_block_count {
+            // A count the ranges written need fewer bytes for cannot be rewritten in place.
+            let rewritten = var_int62_len(appended_ack_blocks) == count_length
+                && QuicDataWriter::new(
+                    &mut writer.written_mut()[count_offset..count_offset + count_length],
+                )
+                .write_var_int62(appended_ack_blocks);
+            if !rewritten {
+                apiclient_check::dfail!(&format!(
+                    "Ack frame truncation fails. ack_block_count: {ack_block_count}, appended count: \
+                     {appended_ack_blocks}"
+                ));
+                self.set_detailed_error("ACK frame truncation fails");
+                return false;
+            }
+        }
+
+        if let Some(ecn) = frame.ecn_counters {
+            for (count, error) in [
+                (ecn.ect0, "No room for ect_0_count in ack frame"),
+                (ecn.ect1, "No room for ect_1_count in ack frame"),
+                (ecn.ce, "No room for ecn_ce_count in ack frame"),
+            ] {
+                if !writer.write_var_int62(count) {
+                    self.set_detailed_error(error);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// AppendIetfResetStreamFrame, which is AppendRstStreamFrame under RFCv1 (RFC 9000 §19.4 RESET_STREAM
+    /// Frames).
+    fn append_ietf_reset_stream_frame(
+        &mut self,
+        frame: &QuicRstStreamFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        for (value, error) in [
+            (
+                u64::from(frame.stream_id),
+                "Writing reset-stream stream id failed.",
+            ),
+            (
+                frame.ietf_error_code,
+                "Writing reset-stream error code failed.",
+            ),
+            (
+                frame.byte_offset,
+                "Writing reset-stream final-offset failed.",
+            ),
+        ] {
+            if !writer.write_var_int62(value) {
+                self.set_detailed_error(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// AppendIetfConnectionCloseFrame, which is AppendConnectionCloseFrame under RFCv1 (RFC 9000 §19.19
+    /// CONNECTION_CLOSE Frames): a transport close carries the type of the frame that closed the connection, and
+    /// the reason phrase carries quic_error_code ahead of the details, truncated.
+    fn append_ietf_connection_close_frame(
+        &mut self,
+        frame: &QuicConnectionCloseFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if frame.close_type == QuicConnectionCloseType::GOOGLE_QUIC_CONNECTION_CLOSE {
+            apiclient_check::dfail!("Invalid close_type for writing IETF CONNECTION CLOSE.");
+            self.set_detailed_error("Invalid close_type for writing IETF CONNECTION CLOSE.");
+            return false;
+        }
+        if !writer.write_var_int62(frame.wire_error_code) {
+            self.set_detailed_error("Can not write connection close frame error code");
+            return false;
+        }
+        if frame.close_type == QuicConnectionCloseType::IETF_QUIC_TRANSPORT_CONNECTION_CLOSE
+            && !writer.write_var_int62(frame.transport_close_frame_type)
+        {
+            self.set_detailed_error("Writing frame type failed.");
+            return false;
+        }
+        let final_error_string = generate_error_string(&frame.error_details, frame.quic_error_code);
+        if !writer.write_string_piece_var_int62(truncate_error_string(&final_error_string)) {
+            self.set_detailed_error("Can not write connection close phrase");
+            return false;
+        }
+        true
+    }
+
+    /// AppendPaddingFrame (RFC 9000 §19.1 PADDING Frames): `num_padding_bytes` counts the type byte, already
+    /// written; -1 pads to the end of the packet, and 0 is no frame at all.
+    fn append_padding_frame(
+        &mut self,
+        frame: &QuicPaddingFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        match usize::try_from(frame.num_padding_bytes) {
+            Ok(0) => false,
+            Ok(num_padding_bytes) => writer.write_padding_bytes(num_padding_bytes - 1),
+            Err(_) => {
+                if frame.num_padding_bytes != -1 {
+                    apiclient_check::dfail!(&format!(
+                        "a PADDING frame of {} bytes",
+                        frame.num_padding_bytes
+                    ));
+                }
+                writer.write_padding();
+                true
+            }
+        }
+    }
+
+    /// AppendDatagramFrameAndTypeByte (RFC 9221 §4 Datagram Frame Types): the last frame in a packet runs to its
+    /// end, without a length. The data is the write path's slices.
+    fn append_datagram_frame_and_type_byte(
+        frame: &QuicDatagramFrame<'_>,
+        last_frame_in_packet: bool,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        let type_byte = if last_frame_in_packet {
+            QuicIetfFrameType::IETF_EXTENSION_DATAGRAM_NO_LENGTH_V99
+        } else {
+            QuicIetfFrameType::IETF_EXTENSION_DATAGRAM_V99
+        };
+        if !writer.write_uint8(type_byte.0 as u8) {
+            return false;
+        }
+        if !last_frame_in_packet && !writer.write_var_int62(u64::from(frame.datagram_length)) {
+            return false;
+        }
+        frame
+            .datagram_data
+            .iter()
+            .all(|slice| writer.write_bytes(slice))
+    }
+
+    /// AppendPathChallengeFrame (RFC 9000 §19.17 PATH_CHALLENGE Frames).
+    fn append_path_challenge_frame(
+        &mut self,
+        frame: &QuicPathChallengeFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_bytes(&frame.data_buffer) {
+            self.set_detailed_error("Writing Path Challenge data failed.");
+            return false;
+        }
+        true
+    }
+
+    /// AppendPathResponseFrame (RFC 9000 §19.18 PATH_RESPONSE Frames).
+    fn append_path_response_frame(
+        &mut self,
+        frame: &QuicPathResponseFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_bytes(&frame.data_buffer) {
+            self.set_detailed_error("Writing Path Response data failed.");
+            return false;
+        }
+        true
+    }
+
+    /// AppendStopSendingFrame (RFC 9000 §19.5 STOP_SENDING Frames).
+    fn append_stop_sending_frame(
+        &mut self,
+        frame: &QuicStopSendingFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(u64::from(frame.stream_id)) {
+            self.set_detailed_error("Can not write stop sending stream id");
+            return false;
+        }
+        if !writer.write_var_int62(frame.ietf_error_code) {
+            self.set_detailed_error("Can not write application error code");
+            return false;
+        }
+        true
+    }
+
+    /// AppendMaxDataFrame (RFC 9000 §19.9 MAX_DATA Frames).
+    fn append_max_data_frame(
+        &mut self,
+        frame: &QuicWindowUpdateFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(frame.max_data) {
+            self.set_detailed_error("Can not write MAX_DATA byte-offset");
+            return false;
+        }
+        true
+    }
+
+    /// AppendMaxStreamDataFrame (RFC 9000 §19.10 MAX_STREAM_DATA Frames).
+    fn append_max_stream_data_frame(
+        &mut self,
+        frame: &QuicWindowUpdateFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(u64::from(frame.stream_id)) {
+            self.set_detailed_error("Can not write MAX_STREAM_DATA stream id");
+            return false;
+        }
+        if !writer.write_var_int62(frame.max_data) {
+            self.set_detailed_error("Can not write MAX_STREAM_DATA byte-offset");
+            return false;
+        }
+        true
+    }
+
+    /// AppendMaxStreamsFrame (RFC 9000 §19.11 MAX_STREAMS Frames).
+    fn append_max_streams_frame(
+        &mut self,
+        frame: &QuicMaxStreamsFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(u64::from(frame.stream_count)) {
+            self.set_detailed_error("Can not write MAX_STREAMS stream count");
+            return false;
+        }
+        true
+    }
+
+    /// AppendBlockedFrame: DATA_BLOCKED for a connection-level frame, else STREAM_DATA_BLOCKED (RFC 9000 §19.12
+    /// DATA_BLOCKED Frames, §19.13 STREAM_DATA_BLOCKED Frames).
+    fn append_blocked_frame(
+        &mut self,
+        frame: &QuicBlockedFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if frame.stream_id == INVALID_STREAM_ID {
+            if !writer.write_var_int62(frame.offset) {
+                self.set_detailed_error("Can not write blocked offset.");
+                return false;
+            }
+            return true;
+        }
+        if !writer.write_var_int62(u64::from(frame.stream_id)) {
+            self.set_detailed_error("Can not write stream blocked stream id.");
+            return false;
+        }
+        if !writer.write_var_int62(frame.offset) {
+            self.set_detailed_error("Can not write stream blocked offset.");
+            return false;
+        }
+        true
+    }
+
+    /// AppendStreamsBlockedFrame (RFC 9000 §19.14 STREAMS_BLOCKED Frames).
+    fn append_streams_blocked_frame(
+        &mut self,
+        frame: &QuicStreamsBlockedFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(u64::from(frame.stream_count)) {
+            self.set_detailed_error("Can not write STREAMS_BLOCKED stream count");
+            return false;
+        }
+        true
+    }
+
+    /// AppendNewConnectionIdFrame (RFC 9000 §19.15 NEW_CONNECTION_ID Frames).
+    fn append_new_connection_id_frame(
+        &mut self,
+        frame: &QuicNewConnectionIdFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(frame.sequence_number) {
+            self.set_detailed_error("Can not write New Connection ID sequence number");
+            return false;
+        }
+        if !writer.write_var_int62(frame.retire_prior_to) {
+            self.set_detailed_error("Can not write New Connection ID retire_prior_to");
+            return false;
+        }
+        if !writer.write_length_prefixed_connection_id(&frame.connection_id) {
+            self.set_detailed_error("Can not write New Connection ID frame connection ID");
+            return false;
+        }
+        if !writer.write_bytes(&frame.stateless_reset_token) {
+            self.set_detailed_error("Can not write New Connection ID Reset Token");
+            return false;
+        }
+        true
+    }
+
+    /// AppendRetireConnectionIdFrame (RFC 9000 §19.16 RETIRE_CONNECTION_ID Frames).
+    fn append_retire_connection_id_frame(
+        &mut self,
+        frame: &QuicRetireConnectionIdFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(frame.sequence_number) {
+            self.set_detailed_error("Can not write Retire Connection ID sequence number");
+            return false;
+        }
+        true
+    }
+
+    /// AppendNewTokenFrame (RFC 9000 §19.7 NEW_TOKEN Frames).
+    fn append_new_token_frame(
+        &mut self,
+        frame: &QuicNewTokenFrame,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        if !writer.write_var_int62(frame.token.len() as u64) {
+            self.set_detailed_error("Writing token length failed.");
+            return false;
+        }
+        if !writer.write_bytes(&frame.token) {
+            self.set_detailed_error("Writing token buffer failed.");
+            return false;
+        }
+        true
     }
 }
 

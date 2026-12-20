@@ -356,3 +356,14 @@ impl fmt::Display for QuicEcnCounts {
         )
     }
 }
+
+/// What became of a request to write a stream's data into a packet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(non_camel_case_types)]
+pub enum WriteStreamDataResult {
+    WRITE_SUCCESS,
+    /// The stream does not exist, being closed for one.
+    STREAM_MISSING,
+    /// The stream does not hold the data asked for.
+    WRITE_FAILED,
+}

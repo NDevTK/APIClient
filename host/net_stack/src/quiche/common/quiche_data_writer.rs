@@ -45,6 +45,11 @@ impl<'a> QuicheDataWriter<'a> {
         self.buffer
     }
 
+    /// The bytes written so far, for rewriting a field written earlier, which quiche does through data().
+    pub fn written_mut(&mut self) -> &mut [u8] {
+        &mut self.buffer[..self.length]
+    }
+
     pub fn write_uint8(&mut self, value: u8) -> bool {
         self.write_bytes(&[value])
     }
