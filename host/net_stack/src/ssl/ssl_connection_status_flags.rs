@@ -6,7 +6,7 @@ pub const SSL_CONNECTION_VERSION_SHIFT: i32 = 20;
 pub const SSL_CONNECTION_VERSION_MASK: i32 = 7;
 
 /// SSLVersion: the protocol version as connection_status records it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(i32)]
 pub enum SslVersion {
     Unknown = 0,

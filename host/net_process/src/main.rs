@@ -25,6 +25,7 @@ compile_error!(
      (MessagePumpKqueue on macOS, MessagePumpForIO on Windows) ported beside it"
 );
 mod request_check;
+mod spdy_session_pool;
 mod stack;
 mod tcp_client_socket;
 mod transport_client_socket_pool;

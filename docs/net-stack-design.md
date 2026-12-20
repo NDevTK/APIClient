@@ -227,8 +227,8 @@ Each step is its own commits, each with its readings.
      6. spdy_protocol, SpdyFrameBuilder, SpdyFramer, Http2DecoderAdapter and the ALTSVC wire format.
      7. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
         Http2PriorityDependencies and spdy_http_utils.
-     8. SpdySession, SpdyStream and SpdyHttpStream. The session pool's key → connection index stays in the
-        zone (§3).
+     8. SpdySession, SpdyStream and SpdyHttpStream. The session pool lives in the network process beside the
+        sockets (§3; net_process/src/spdy_session_pool.rs).
         - The object graph is Chrome's. Each session, stream, stream delegate and HTTP stream lives in an Rc,
           and methods take &self over Cell and RefCell fields, because calls re-enter the object that made them:
           a delegate's OnClose closes its own stream, and a buffer's Discard callback resumes stalled sends. No
@@ -493,8 +493,8 @@ Each step is its own commits, each with its readings.
         QuicSpdyStream, the control streams, SpdyUtils and QuicSpdyClientSessionBase, which
         QuicChromiumClientSession derives from) and quic/core/qpack, over step 6's HPACK Huffman and varint code and HttpHeaderBlock. With fuzz targets over
         HTTP/3 frames and QPACK (gate G4).
-     9. net/quic: QuicChromiumClientSession, QuicChromiumClientStream, QuicHttpStream, QuicSessionPool (its
-        key → session index stays in the zone, §3), the packet reader and writer, the connection helper, alarm
+     9. net/quic: QuicChromiumClientSession, QuicChromiumClientStream, QuicHttpStream, QuicSessionPool (in the network
+        process beside the sockets, §3), the packet reader and writer, the connection helper, alarm
         factory and clock over the network process's loop, ProofVerifierChromium over net_stack's verifier,
         QuicSessionKey, and Alt-Svc through step 6's SpdyAltSvcWireFormat into HttpServerProperties in the zone.
         wire_capture's comparison gains the QUIC rows below, and wire_native reads 0 differences over QUIC.

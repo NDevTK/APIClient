@@ -12,6 +12,7 @@ pub mod s3_both;
 pub mod s3_pkt;
 pub mod ssl_aead_ctx;
 pub mod ssl_cert;
+pub mod ssl_cipher_suite_names;
 pub mod ssl_client_session_cache;
 pub mod ssl_config;
 pub mod ssl_connection_status_flags;

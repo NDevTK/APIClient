@@ -196,7 +196,10 @@ impl UrlRequestHttpJob {
             HttpConnectionInfo::Http0_9 => Protocol::Http09,
             HttpConnectionInfo::Http1_0 => Protocol::Http10,
             HttpConnectionInfo::Http1_1 => Protocol::Http11,
-            c => panic!("an HTTP/1.x stream answered over {c:?}"),
+            HttpConnectionInfo::Http2 => Protocol::H2,
+            HttpConnectionInfo::Unknown => {
+                panic!("a stream that read a final head states its protocol")
+            }
         };
         let mut fields = Vec::new();
         let mut iter = 0;

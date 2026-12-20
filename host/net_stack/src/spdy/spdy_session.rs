@@ -58,7 +58,11 @@ use crate::quiche::http2::core::spdy_protocol::{
 use crate::quiche::quic::core::quic_versions::ParsedQuicVersionVector;
 use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
+use crate::ssl::ssl_cipher_suite_names::is_tls_cipher_suite_allowed_by_http2;
 use crate::ssl::ssl_config::NextProto;
+use crate::ssl::ssl_connection_status_flags::{
+    SslVersion, ssl_connection_status_to_cipher_suite, ssl_connection_status_to_version,
+};
 use crate::ssl::ssl_info::SslInfo;
 use crate::url::gurl::Gurl;
 use crate::url::scheme_host_port::SchemeHostPort;
@@ -626,6 +630,18 @@ impl SpdySession {
                 .and_then(StreamSocketHandle::socket_mut)
                 .expect("an initialized session has a socket")
         })
+    }
+
+    /// HasAcceptableTransportSecurity: TLS 1.2 or later over a suite HTTP/2 allows.
+    pub fn has_acceptable_transport_security(&self) -> bool {
+        let ssl_info = self
+            .socket()
+            .get_ssl_info()
+            .expect("an HTTP/2 session's socket is TLS");
+        ssl_connection_status_to_version(ssl_info.connection_status) >= SslVersion::Tls1_2
+            && is_tls_cipher_suite_allowed_by_http2(ssl_connection_status_to_cipher_suite(
+                ssl_info.connection_status,
+            ))
     }
 
     /// ParseAlps: applies the SETTINGS in the socket's ALPS data; OK, or ERR_HTTP2_PROTOCOL_ERROR, draining.

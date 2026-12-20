@@ -52,6 +52,12 @@ pub trait StreamSocket {
     fn get_negotiated_protocol(&self) -> Option<NextProto> {
         None
     }
+
+    /// GetPeerApplicationSettings: the server's ALPS data for the negotiated protocol; None for a stream that is
+    /// not TLS or a connection that negotiated no ALPS.
+    fn get_peer_application_settings(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// A boxed socket is the socket it holds, so a StreamSocketHandle can hold a socket of any type.
@@ -94,5 +100,9 @@ impl<S: StreamSocket + ?Sized> StreamSocket for Box<S> {
 
     fn get_negotiated_protocol(&self) -> Option<NextProto> {
         (**self).get_negotiated_protocol()
+    }
+
+    fn get_peer_application_settings(&self) -> Option<Vec<u8>> {
+        (**self).get_peer_application_settings()
     }
 }

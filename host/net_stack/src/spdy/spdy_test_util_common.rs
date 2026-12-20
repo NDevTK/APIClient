@@ -41,6 +41,7 @@ use crate::base::time::Clock;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::weak_ptr::WeakPtr;
 use crate::dns::public::secure_dns_policy::SecureDnsPolicy;
+use crate::http::http_network_session::add_default_http2_settings;
 use crate::http::http_server_properties::HttpServerProperties;
 use crate::quic::quic_context::default_supported_quic_versions;
 use crate::quic::quic_http_utils::convert_request_priority_to_quic_priority;
@@ -48,8 +49,7 @@ use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::spdy_framer::{CompressionOption, SpdyFramer};
 use crate::quiche::http2::core::spdy_protocol::{
     HTTP2_AUTHORITY_HEADER, HTTP2_METHOD_HEADER, HTTP2_PATH_HEADER, HTTP2_SCHEME_HEADER,
-    SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE, SETTINGS_INITIAL_WINDOW_SIZE,
-    SETTINGS_MAX_HEADER_LIST_SIZE, SettingsMap, SpdyDataIR, SpdyErrorCode, SpdyGoAwayIR,
+    SETTINGS_INITIAL_WINDOW_SIZE, SettingsMap, SpdyDataIR, SpdyErrorCode, SpdyGoAwayIR,
     SpdyHeadersIR, SpdyPingIR, SpdyPushPromiseIR, SpdyRstStreamIR, SpdySerializedFrame,
     SpdySettingsIR, SpdyStreamId, SpdyWindowUpdateIR, spdy3_priority_to_http2_weight,
 };
@@ -79,11 +79,9 @@ pub const MOCK_TIME_START: TimeTicks = TimeTicks::from_microseconds(1_000_000);
 pub const UPLOAD_DATA: &str = "hello!";
 pub const UPLOAD_DATA_SIZE: usize = UPLOAD_DATA.len();
 
-/// http_network_session.h's kSpdyMaxHeaderTableSize and kSpdyMaxHeaderListSize, and
-/// http_network_session.cc's kSpdyDisablePush.
-pub const SPDY_MAX_HEADER_TABLE_SIZE: u32 = 64 * 1024;
-pub const SPDY_MAX_HEADER_LIST_SIZE: u32 = 256 * 1024;
-const SPDY_DISABLE_PUSH: u32 = 0;
+pub use crate::http::http_network_session::{
+    SPDY_MAX_HEADER_LIST_SIZE, SPDY_MAX_HEADER_TABLE_SIZE,
+};
 
 /// CreateMockRead(frame, seq): an ASYNC read of `frame`.
 pub fn create_mock_read(frame: &SpdySerializedFrame, seq: usize) -> MockRead {
@@ -543,15 +541,7 @@ impl SpdySessionDependencies {
 
     /// AddDefaultHttp2Settings.
     fn initial_settings(&self) -> SettingsMap {
-        let mut settings = self.http2_settings.clone();
-        settings.insert(SETTINGS_ENABLE_PUSH, SPDY_DISABLE_PUSH);
-        settings
-            .entry(SETTINGS_HEADER_TABLE_SIZE)
-            .or_insert(SPDY_MAX_HEADER_TABLE_SIZE);
-        settings
-            .entry(SETTINGS_MAX_HEADER_LIST_SIZE)
-            .or_insert(SPDY_MAX_HEADER_LIST_SIZE);
-        settings
+        add_default_http2_settings(self.http2_settings.clone())
     }
 }
 

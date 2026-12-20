@@ -1,12 +1,11 @@
 //! Chromium net/socket/transport_client_socket_pool.cc at 155.0.8059.84 for the network process: each group's
 //! idle connections, its six-socket limit (client_socket_pool_manager.cc's g_max_sockets_per_group), and the
-//! requests waiting for one, which make HTTP/1.x streams (HttpBasicStream) for HttpNetworkTransaction. A group is
-//! ClientSocketPool::GroupId's destination and privacy mode, the Send's partition as its network anonymization
-//! key, and its proxy chain. A new connection is the zone's: the pool asks it a Connect for the send, one at a
-//! time (broker.rs), and runs the connect job's handshakes over it, a SOCKS5 proxy's and an https group's TLS.
-//!
-//! The pool keeps the connections a stream or a handshake waits on: each one's pump watcher (tcp_client_socket.rs)
-//! reports its readiness here, and it reaches its user, through the TLS layer where there is one.
+//! requests waiting for one. A group is ClientSocketPool::GroupId's destination and privacy mode, the Send's
+//! partition as its network anonymization key, and its proxy chain. A new connection is the zone's (broker.rs,
+//! one Connect at a time), over which the connect job runs a SOCKS5 proxy's and an https group's handshakes. A
+//! stream is HttpBasicStream, or SpdyHttpStream on the HTTP/2 session of a connection that negotiated h2
+//! (spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher
+//! (tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS layer if any.
 //!
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
@@ -23,24 +22,34 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
 use apiclient_net_stack::base::net_errors::*;
+use apiclient_net_stack::base::network_anonymization_key::NetworkAnonymizationKey;
+use apiclient_net_stack::base::network_handle::INVALID_NETWORK_HANDLE;
 use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
 use apiclient_net_stack::base::request_priority::RequestPriority;
+use apiclient_net_stack::base::session_usage::SessionUsage;
 use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
 use apiclient_net_stack::base::time::{Clock, Time, TimeDelta, TimeTicks};
 use apiclient_net_stack::base::timer::OneShotTimer;
+use apiclient_net_stack::base::weak_ptr::WeakPtr;
+use apiclient_net_stack::dns::public::secure_dns_policy::SecureDnsPolicy;
 use apiclient_net_stack::from_here;
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
 use apiclient_net_stack::http::http_network_transaction::{
     HttpNetworkTransaction, HttpStreamFactory, HttpStreamRequest,
 };
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
+use apiclient_net_stack::http::http_stream::HttpStream;
+use apiclient_net_stack::socket::socket_tag::SocketTag;
 use apiclient_net_stack::socket::socks5_client_socket::Socks5ClientSocket;
 use apiclient_net_stack::socket::ssl_client_socket_impl::{
     Completions, ConnectionInputs, SslClientContext, SslClientSocketImpl,
 };
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
+use apiclient_net_stack::spdy::spdy_http_stream::SpdyHttpStream;
+use apiclient_net_stack::spdy::spdy_session::SpdySession;
+use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
 use apiclient_net_stack::ssl::ssl_config::{NextProto, SslConfig};
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 
@@ -49,6 +58,7 @@ use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
 use crate::message_pump_epoll::MessagePumpEpoll;
+use crate::spdy_session_pool::SpdySessionPool;
 use crate::tcp_client_socket::{TcpClientSocket, Transport};
 
 pub type Socket = Box<dyn StreamSocket>;
@@ -141,6 +151,10 @@ impl StreamSocket for SslSocket {
     fn get_negotiated_protocol(&self) -> Option<NextProto> {
         self.0.borrow().negotiated_protocol()
     }
+
+    fn get_peer_application_settings(&self) -> Option<Vec<u8>> {
+        self.0.borrow().get_peer_application_settings()
+    }
 }
 
 /// A connection the loop waits on: the zone's socket, and the TLS layer over it for an https group.
@@ -227,6 +241,11 @@ struct Request {
     /// SSLConnectJob's disable_legacy_crypto_with_fallback_: a TLS handshake that fails as a legacy server would
     /// is retried once, on a new connection.
     tls_fallback: Cell<bool>,
+    /// The request took an HTTP/2 session while the zone was making its connection, which is closed on arrival
+    /// (Job::OnSpdySessionAvailable's ResetAndCloseSocket).
+    connect_cancelled: Cell<bool>,
+    /// The Job's negotiated_protocol_, which its HttpStreamRequest states.
+    negotiated_protocol: Rc<Cell<Option<NextProto>>>,
 }
 
 #[derive(Default)]
@@ -249,6 +268,8 @@ impl Group {
 #[derive(Clone)]
 enum Owner {
     Stream(Weak<Stream>),
+    /// The HTTP/2 session over the connection's TLS socket.
+    Session(WeakPtr<SpdySession>),
     Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
     /// The connection's TLS handshake, for this request, and ConnectJob's timer over it, which the entry's drop
     /// stops.
@@ -262,7 +283,7 @@ struct Live {
 
 /// What the pool hands a transaction, once no borrow of the pool is held.
 enum Outcome {
-    Ready(Rc<Request>, Rc<Stream>),
+    Ready(Rc<Request>, Rc<dyn HttpStream>),
     Failed(Rc<Request>, NetError),
 }
 
@@ -282,6 +303,8 @@ pub struct Pool {
     pump: Rc<MessagePumpEpoll>,
     /// The loop's task runner, which runs the connect jobs' timers.
     task_runner: Rc<SingleThreadTaskRunner>,
+    /// The HTTP/2 sessions over this pool's connections.
+    spdy_session_pool: SpdySessionPool,
     ssl_client_context: Rc<SslClientContext>,
     /// What each TLS connection reads from its environment.
     connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
@@ -290,17 +313,20 @@ pub struct Pool {
 }
 
 /// HttpStreamRequest: cancelled when the transaction drops it.
-struct PoolRequest(Rc<Cell<bool>>);
+struct PoolRequest {
+    cancelled: Rc<Cell<bool>>,
+    negotiated_protocol: Rc<Cell<Option<NextProto>>>,
+}
 
 impl HttpStreamRequest for PoolRequest {
     fn negotiated_protocol(&self) -> Option<NextProto> {
-        None
+        self.negotiated_protocol.get()
     }
 }
 
 impl Drop for PoolRequest {
     fn drop(&mut self) {
-        self.0.set(true);
+        self.cancelled.set(true);
     }
 }
 
@@ -321,6 +347,7 @@ impl HttpStreamFactory for SendStreamFactory {
         _enable_alternative_services: bool,
     ) -> Box<dyn HttpStreamRequest> {
         let cancelled = Rc::new(Cell::new(false));
+        let negotiated_protocol = Rc::new(Cell::new(None));
         self.pool.request_socket(Rc::new(Request {
             send: self.send,
             group: self.group.clone(),
@@ -329,8 +356,13 @@ impl HttpStreamFactory for SendStreamFactory {
             cancelled: cancelled.clone(),
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
+            connect_cancelled: Cell::new(false),
+            negotiated_protocol: negotiated_protocol.clone(),
         }));
-        Box::new(PoolRequest(cancelled))
+        Box::new(PoolRequest {
+            cancelled,
+            negotiated_protocol,
+        })
     }
 }
 
@@ -353,6 +385,7 @@ impl Pool {
             refusals: RefCell::default(),
             clock_start: Instant::now(),
             pump,
+            spdy_session_pool: SpdySessionPool::new(task_runner.clone()),
             task_runner,
             ssl_client_context,
             connection_inputs,
@@ -427,6 +460,16 @@ impl Pool {
             "the zone answered a connection for send {send} where send {} asked one",
             request.send
         );
+        if request.connect_cancelled.get() {
+            // The request took an HTTP/2 session meanwhile: the connection closes as it arrives, and a TLS one's
+            // record states its end to the zone.
+            if let Ok((_, Tls::Offer { connection, .. })) = socket {
+                self.to_zone
+                    .borrow_mut()
+                    .push_back(FromProcess::Released { connection });
+            }
+            return;
+        }
         let pool = self.this.clone();
         let on_ready = Box::new(move |t: &Rc<Transport>, write, read| {
             if let Some(pool) = pool.upgrade() {
@@ -529,9 +572,9 @@ impl Pool {
     /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
     /// (ssl_connect_job.cc's DoSSLConnect), under kSSLHandshakeTimeout; any other's is done.
     ///
-    /// Named residual. Not covered: SSLConnectJob's CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob),
-    /// and an h2 connection's SpdySession. Next diff: the SpdySession over the TLS socket. Absence shows as a
-    /// panic, unreachable while the zone sends TLS to curl.
+    /// Named residual. Not covered: SSLConnectJob's CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob).
+    /// Next diff: HttpProxyClientSocket's tunnel under the TLS socket. Absence shows as a panic, unreachable while
+    /// the zone sends TLS to curl.
     fn on_nested_connected(
         &self,
         request: Rc<Request>,
@@ -651,12 +694,6 @@ impl Pool {
             self.connect_job_failed(request, rv);
             return;
         }
-        let protocol = tls.borrow().negotiated_protocol();
-        assert_ne!(
-            protocol,
-            Some(NextProto::Http2),
-            "the server negotiated h2, whose SpdySession over this socket is unbuilt"
-        );
         self.connect_job_done(request, Box::new(SslSocket(tls)), connection);
     }
 
@@ -686,10 +723,12 @@ impl Pool {
         }
         group.active += 1;
         drop(groups);
-        let stream = self.hand_out(&request, socket, connection, SocketReuseType::Unused);
-        self.outcomes
-            .borrow_mut()
-            .push_back(Outcome::Ready(request, stream));
+        let outcome =
+            match self.create_stream(&request, socket, connection, SocketReuseType::Unused) {
+                Ok(stream) => Outcome::Ready(request, stream),
+                Err(error) => Outcome::Failed(request, error),
+            };
+        self.outcomes.borrow_mut().push_back(outcome);
     }
 
     fn group_mut(&self, group: &GroupId, f: impl FnOnce(&mut Group)) {
@@ -700,18 +739,23 @@ impl Pool {
             .expect("the group stands while it has a socket or a request"));
     }
 
-    /// HandOutSocket: a stream over `socket`, whose handle returns it here (ReleaseSocket).
-    fn hand_out(
+    /// HandOutSocket, then Job::DoCreateStream: a stream for `request` over `socket`, whose handle returns it here
+    /// (ReleaseSocket). A socket that negotiated h2 carries a new HTTP/2 session, the group's idle sockets closing
+    /// for it, unless its key has an available session already, which the stream takes as the socket closes; the
+    /// new session's post-insertion checks can fail the request.
+    fn create_stream(
         &self,
         request: &Request,
         socket: Socket,
         connection: Connection,
         reuse_type: SocketReuseType,
-    ) -> Rc<Stream> {
+    ) -> Result<Rc<dyn HttpStream>, NetError> {
+        let protocol = socket.get_negotiated_protocol();
+        request.negotiated_protocol.set(protocol);
         let pool = self.this.clone();
         let group = request.group.clone();
         let released = connection.clone();
-        let handle = StreamSocketHandle::from_pool(
+        let mut handle = StreamSocketHandle::from_pool(
             socket,
             reuse_type,
             Box::new(move |socket| {
@@ -720,6 +764,27 @@ impl Pool {
                 }
             }),
         );
+        if protocol == Some(NextProto::Http2) {
+            let key = spdy_session_key(&request.group);
+            if let Some(session) = self.spdy_session_pool.find_available_session(&key) {
+                handle
+                    .socket_mut()
+                    .expect("a handed-out handle holds its socket")
+                    .disconnect();
+                drop(handle);
+                return Ok(SpdyHttpStream::new(&session));
+            }
+            self.close_idle_sockets_in_group(&request.group);
+            let session = self.spdy_session_pool.create_session(&key);
+            self.live.borrow_mut().push(Live {
+                connection,
+                owner: Owner::Session(session.get_weak_ptr()),
+            });
+            let session = self
+                .spdy_session_pool
+                .create_available_session_from_socket_handle(session, handle)?;
+            return Ok(SpdyHttpStream::new(&session));
+        }
         let is_for_get_to_http_proxy = request.group.proxy_chain.is_get_to_proxy_allowed()
             && request.request_info.url.scheme_is("http");
         let stream = HttpBasicStream::new(
@@ -733,7 +798,92 @@ impl Pool {
             connection,
             owner: Owner::Stream(Rc::downgrade(&stream)),
         });
-        stream
+        Ok(stream)
+    }
+
+    /// CloseIdleSocketsInGroup: every idle socket of `group` closes.
+    fn close_idle_sockets_in_group(&self, group: &GroupId) {
+        let idle = self
+            .groups
+            .borrow_mut()
+            .get_mut(group)
+            .map(|g| std::mem::take(&mut g.idle))
+            .unwrap_or_default();
+        for mut idle in idle {
+            idle.socket.disconnect();
+        }
+    }
+
+    /// SpdySessionPool::UpdatePendingRequests: each request waiting in a group whose key has an available
+    /// session takes a stream on it, and the connect job it started is cancelled (Job::OnSpdySessionAvailable's
+    /// ResetAndCloseSocket): a Connect still queued is dropped, one the zone is making is closed on arrival, and
+    /// a handshake in progress closes.
+    fn serve_from_available_sessions(&self) {
+        let mut served = Vec::new();
+        for (id, group) in self.groups.borrow_mut().iter_mut() {
+            if id.destination.0 != "https" || group.pending.is_empty() {
+                continue;
+            }
+            let Some(session) = self
+                .spdy_session_pool
+                .find_available_session(&spdy_session_key(id))
+            else {
+                continue;
+            };
+            // A cancelled request has no SpdySessionRequest: its connect job runs on, its socket to go idle.
+            let (cancelled, waiting) = group.pending.drain(..).partition(|r| r.cancelled.get());
+            group.pending = cancelled;
+            for request in waiting {
+                if request.connecting.get() {
+                    group.connecting -= 1;
+                }
+                served.push((request, session.clone()));
+            }
+        }
+        for (request, session) in served {
+            if request.connecting.replace(false) {
+                self.cancel_connect_job(&request);
+            }
+            request.negotiated_protocol.set(Some(NextProto::Http2));
+            let stream: Rc<dyn HttpStream> = SpdyHttpStream::new(&session);
+            self.outcomes
+                .borrow_mut()
+                .push_back(Outcome::Ready(request, stream));
+        }
+    }
+
+    /// The connect job `request` started, wherever it is: queued for the zone, out to the zone, or in its SOCKS5
+    /// or TLS handshake.
+    fn cancel_connect_job(&self, request: &Rc<Request>) {
+        let mut queue = self.connect_queue.borrow_mut();
+        if let Some(index) = queue.iter().position(|r| Rc::ptr_eq(r, request)) {
+            queue.remove(index);
+            return;
+        }
+        drop(queue);
+        if self
+            .asked
+            .borrow()
+            .as_ref()
+            .is_some_and(|r| Rc::ptr_eq(r, request))
+        {
+            request.connect_cancelled.set(true);
+            return;
+        }
+        let entry = {
+            let mut live = self.live.borrow_mut();
+            let index = live
+                .iter()
+                .position(|l| match &l.owner {
+                    Owner::Socks(r, _) | Owner::Ssl(r, _) => Rc::ptr_eq(r, request),
+                    Owner::Stream(_) | Owner::Session(_) => false,
+                })
+                .expect("a connecting request's job is queued, out to the zone or in a handshake");
+            live.remove(index)
+        };
+        if let Some(tls) = &entry.connection.tls {
+            tls.borrow_mut().disconnect();
+        }
     }
 
     /// ReleaseSocket: a socket connected with nothing unread goes idle; any other closes.
@@ -785,6 +935,7 @@ impl Pool {
     /// connection within the group's limit, and every stream or failure is handed to its transaction. Whether
     /// anything was handed over, after which the caller runs this again.
     pub fn run(&self) -> bool {
+        self.serve_from_available_sessions();
         let mut assigned = Vec::new();
         for group in self.groups.borrow_mut().values_mut() {
             group
@@ -811,10 +962,12 @@ impl Pool {
             }
         }
         for (request, idle, reuse_type) in assigned {
-            let stream = self.hand_out(&request, idle.socket, idle.connection, reuse_type);
-            self.outcomes
-                .borrow_mut()
-                .push_back(Outcome::Ready(request, stream));
+            let outcome =
+                match self.create_stream(&request, idle.socket, idle.connection, reuse_type) {
+                    Ok(stream) => Outcome::Ready(request, stream),
+                    Err(error) => Outcome::Failed(request, error),
+                };
+            self.outcomes.borrow_mut().push_back(outcome);
         }
         let mut progressed = self.run_posted_tasks();
         self.flush_records();
@@ -952,6 +1105,7 @@ impl Pool {
                     stream.on_read_ready(OK);
                 }
             }
+            Owner::Session(_) => unreachable!("an HTTP/2 session runs over a TLS layer"),
             Owner::Socks(request, socks) => {
                 let mut done = None;
                 if let Some(rv) = write {
@@ -1002,9 +1156,41 @@ impl Pool {
                     stream.on_io_complete(rv);
                 }
             }
+            Owner::Session(session) => {
+                assert!(
+                    completions.connect.is_none(),
+                    "a session's socket finished its handshake before the session took it"
+                );
+                // A destroyed session's socket is disconnected; its readiness reaches nothing.
+                let Some(session) = session.get() else {
+                    return;
+                };
+                if let Some(rv) = completions.read {
+                    session.on_read_ready(rv);
+                }
+                if let Some(rv) = completions.write {
+                    session.on_write_complete(rv);
+                }
+            }
             Owner::Socks(..) => unreachable!("a SOCKS5 handshake runs below the TLS layer"),
         }
     }
+}
+
+/// The SpdySessionKey of an https group's requests (Job's spdy_session_key_): its destination, privacy mode and
+/// proxy chain, with the Send's partition as the network anonymization key.
+fn spdy_session_key(group: &GroupId) -> SpdySessionKey {
+    SpdySessionKey::new(
+        HostPortPair::new(destination_host(group), group.destination.2),
+        group.privacy_mode,
+        group.proxy_chain.clone(),
+        SessionUsage::Destination,
+        SocketTag,
+        &NetworkAnonymizationKey::create_same_site(&group.partition),
+        SecureDnsPolicy::Allow,
+        false,
+        INVALID_NETWORK_HANDLE,
+    )
 }
 
 /// The destination's host as a connect job names it: an IPv6 literal without its brackets.
@@ -1022,6 +1208,8 @@ mod tests {
     use apiclient_net::tls_sessions::TlsSessions;
     use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
     use apiclient_net_stack::cert::x509_util::parse_all_valid_certs;
+    use apiclient_net_stack::quiche::http2::core::recording_headers_handler::RecordingHeadersHandler;
+    use apiclient_net_stack::quiche::http2::hpack::hpack_decoder_adapter::HpackDecoderAdapter;
     use apiclient_net_stack::ssl::ssl_config::TLS1_2_VERSION;
     use apiclient_net_stack::test::cert_builder::CertBuilder;
     use apiclient_net_stack::test::tls12_server::{
@@ -1066,6 +1254,8 @@ mod tests {
             cancelled: Rc::new(Cell::new(false)),
             connecting: Cell::new(false),
             tls_fallback: Cell::new(true),
+            connect_cancelled: Cell::new(false),
+            negotiated_protocol: Rc::default(),
         })
     }
 
@@ -1078,7 +1268,12 @@ mod tests {
         client.set_nonblocking(true).expect("non-blocking");
         assert_eq!(pool.next_connect(), Some(send));
         pool.on_connected(send, Ok((client, tls)));
-        listener.accept().expect("the client connected").0
+        let server = listener.accept().expect("the client connected").0;
+        // A client that never writes what a row waits for fails the row rather than hanging it.
+        server
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("a read timeout");
+        server
     }
 
     /// connect_with for an https send's connection the zone offers no session, numbered as its send.
@@ -1224,9 +1419,10 @@ mod tests {
     /// The ServerHello extensions of the test server: ALPN http/1.1 and extended_master_secret.
     const ALPN_HTTP11: &[u8] = b"\x00\x09\x08http/1.1";
 
-    /// The test server reads the ClientHello and answers with ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, ALPN
-    /// http/1.1 and extended_master_secret, and session_ticket when it is to issue a `ticket`, over `leaf` and
-    /// `intermediate`; the loop forwards the readiness.
+    /// The ServerHello's ALPN extension for h2.
+    const ALPN_H2: &[u8] = b"\x00\x03\x02h2";
+
+    /// serve_first_flight with ALPN http/1.1.
     fn serve_first_flight(
         pool: &Pool,
         server: &mut std::net::TcpStream,
@@ -1234,9 +1430,23 @@ mod tests {
         intermediate: &[u8],
         ticket: bool,
     ) -> Tls12Server {
+        serve_first_flight_with(pool, server, leaf, intermediate, ticket, ALPN_HTTP11)
+    }
+
+    /// The test server reads the ClientHello and answers with ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, the ALPN
+    /// extension `alpn` and extended_master_secret, and session_ticket when it is to issue a `ticket`, over `leaf`
+    /// and `intermediate`; the loop forwards the readiness.
+    fn serve_first_flight_with(
+        pool: &Pool,
+        server: &mut std::net::TcpStream,
+        leaf: &[u8],
+        intermediate: &[u8],
+        ticket: bool,
+        alpn: &[u8],
+    ) -> Tls12Server {
         let mut tls = Tls12Server::new();
         tls.adopt_hello(&read_record(server));
-        let mut extensions: Vec<(u16, &[u8])> = vec![(16, ALPN_HTTP11), (23, &[])];
+        let mut extensions: Vec<(u16, &[u8])> = vec![(16, alpn), (23, &[])];
         if ticket {
             extensions.push((35, &[]));
         }
@@ -1437,6 +1647,208 @@ mod tests {
                 .expect("the reply");
             forward_readable(&pool);
         }
+    }
+
+    /// The loop's turns with no wait: the runner's due tasks (the sessions' read and write loops), then what the
+    /// pool can serve, until neither does anything.
+    fn settle(pool: &Pool) {
+        loop {
+            pool.task_runner.run_until_idle();
+            if !pool.run() && !pool.task_runner.has_pending_task() {
+                return;
+            }
+        }
+    }
+
+    /// An HTTP/2 frame: its 9-byte header and `payload` (RFC 9113 §4.1 Frame Format).
+    fn h2_frame(frame_type: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(payload.len()).expect("a test frame is short");
+        [
+            &length.to_be_bytes()[1..],
+            &[frame_type, flags],
+            &stream_id.to_be_bytes(),
+            payload,
+        ]
+        .concat()
+    }
+
+    /// The client's HTTP/2 bytes, read from its TLS records as frames.
+    struct H2Reader {
+        opener: apiclient_net_stack::ssl::ssl_aead_ctx::SslAeadContext,
+        bytes: Vec<u8>,
+    }
+
+    impl H2Reader {
+        fn fill(&mut self, server: &mut std::net::TcpStream, n: usize) {
+            while self.bytes.len() < n {
+                let plain = self
+                    .opener
+                    .open_tls12(23, TLS1_2_VERSION, &read_record(server)[5..])
+                    .expect("the client's record opens");
+                self.bytes.extend_from_slice(&plain);
+            }
+        }
+
+        fn take(&mut self, server: &mut std::net::TcpStream, n: usize) -> Vec<u8> {
+            self.fill(server, n);
+            self.bytes.drain(..n).collect()
+        }
+
+        /// The next frame: its type, flags, stream and payload.
+        fn frame(&mut self, server: &mut std::net::TcpStream) -> (u8, u8, u32, Vec<u8>) {
+            let head = self.take(server, 9);
+            let length =
+                usize::from(head[0]) << 16 | usize::from(head[1]) << 8 | usize::from(head[2]);
+            let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]) & 0x7fff_ffff;
+            (head[3], head[4], stream, self.take(server, length))
+        }
+
+        /// The next HEADERS frame, frames before it skipped, and its field block decoded.
+        fn headers(
+            &mut self,
+            server: &mut std::net::TcpStream,
+            decoder: &mut HpackDecoderAdapter,
+        ) -> (u8, u32, Vec<(String, String)>) {
+            loop {
+                let (frame_type, flags, stream, payload) = self.frame(server);
+                if frame_type != 1 {
+                    continue;
+                }
+                assert_eq!(flags & 0x20, 0x20, "Chrome's HEADERS carry PRIORITY");
+                let mut handler = RecordingHeadersHandler::default();
+                assert!(decoder.handle_control_frame_headers_data(&payload[5..], &mut handler));
+                assert!(decoder.handle_control_frame_headers_complete(&mut handler));
+                let fields = handler
+                    .decoded_block()
+                    .iter()
+                    .map(|(n, v)| {
+                        (
+                            String::from_utf8_lossy(n).into_owned(),
+                            String::from_utf8_lossy(v).into_owned(),
+                        )
+                    })
+                    .collect();
+                return (flags, stream, fields);
+            }
+        }
+    }
+
+    /// An h2 connection through SSLConnectJob: the server negotiates h2 by ALPN, the client False Starts, and its
+    /// SpdySession sends Chrome's preface, SETTINGS and connection WINDOW_UPDATE (docs/net-stack-design.md §4 step
+    /// 6's capture), then the request's HEADERS with Chrome's pseudo-header order. A second send, whose Connect
+    /// was queued behind the first's, takes a stream on the new session and its Connect is dropped
+    /// (UpdatePendingRequests). The replies arrive over HTTP/2, and a later send takes a stream on the same session
+    /// without a new connection.
+    #[test]
+    fn tls_handshake_then_http2_exchanges() {
+        let [leaf, intermediate, root] = example_test_chain();
+        let pool = tls_pool(Some(root));
+        let job = start_get(&pool, 3);
+        let queued = start_get(&pool, 4);
+        assert!(!pool.run(), "nothing is handed over before a connection");
+        let mut server = connect(&pool, 3);
+        let mut tls =
+            serve_first_flight_with(&pool, &mut server, &leaf, &intermediate, false, ALPN_H2);
+        settle(&pool);
+        let second_flight = [
+            read_record(&mut server),
+            read_record(&mut server),
+            read_record(&mut server),
+        ]
+        .concat();
+        let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        let mut client = H2Reader {
+            opener: tls.client_opener.take().expect("the client's keys"),
+            bytes: Vec::new(),
+        };
+        assert_eq!(
+            client.take(&mut server, 24),
+            b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+            "the connection preface"
+        );
+        let (frame_type, _, stream, settings) = client.frame(&mut server);
+        assert_eq!((frame_type, stream), (4, 0), "SETTINGS first");
+        assert_eq!(
+            settings,
+            [
+                [0, 1, 0, 1, 0, 0],
+                [0, 2, 0, 0, 0, 0],
+                [0, 4, 0, 0x60, 0, 0],
+                [0, 6, 0, 4, 0, 0]
+            ]
+            .concat(),
+            "SETTINGS 1:65536 2:0 4:6291456 6:262144"
+        );
+        let (frame_type, _, stream, increment) = client.frame(&mut server);
+        assert_eq!(
+            (frame_type, stream),
+            (8, 0),
+            "the connection's WINDOW_UPDATE"
+        );
+        assert_eq!(u32::from_be_bytes(increment.try_into().unwrap()), 15663105);
+        let mut decoder = HpackDecoderAdapter::new();
+        let (flags, stream, fields) = client.headers(&mut server, &mut decoder);
+        assert_eq!(
+            (flags, stream),
+            (0x25, 1),
+            "END_STREAM, END_HEADERS and PRIORITY on stream 1"
+        );
+        assert_eq!(
+            fields,
+            [
+                (":method", "GET"),
+                (":authority", "example.test"),
+                (":scheme", "https"),
+                (":path", "/a"),
+                ("user-agent", "t"),
+                ("priority", "u=1"),
+            ]
+            .map(|(n, v)| (n.to_owned(), v.to_owned()))
+        );
+        let (flags, stream, _) = client.headers(&mut server, &mut decoder);
+        assert_eq!((flags, stream), (0x25, 3), "the queued send's stream");
+        assert_eq!(
+            pool.next_connect(),
+            None,
+            "the queued send's Connect was dropped"
+        );
+
+        let server_frames = [
+            h2_frame(4, 0, 0, &[]),
+            h2_frame(4, 1, 0, &[]),
+            h2_frame(1, 4, 1, &[0x88]),
+            h2_frame(0, 1, 1, b"ok"),
+            h2_frame(1, 5, 3, &[0x89]),
+        ]
+        .concat();
+        server
+            .write_all(&[finished, sealed(&mut sealer, &record(23, &server_frames))].concat())
+            .expect("the server's Finished and reply");
+        let answered = |job: &UrlRequestHttpJob| loop {
+            settle(&pool);
+            if let Some(answer) = job.take_answer(|| None) {
+                break answer.expect("the send is answered");
+            }
+            dispatch(&pool);
+        };
+        let first = answered(&job);
+        assert_eq!(
+            (first.status, first.protocol, first.body.as_slice()),
+            (200, apiclient_net::Protocol::H2, &b"ok"[..])
+        );
+        assert_eq!(answered(&queued).status, 204);
+
+        let job = start_get(&pool, 5);
+        settle(&pool);
+        assert_eq!(pool.next_connect(), None, "the session serves the send");
+        let (flags, stream, _) = client.headers(&mut server, &mut decoder);
+        assert_eq!((flags, stream), (0x25, 5));
+        let reply = h2_frame(1, 5, 5, &[0x89]);
+        server
+            .write_all(&sealed(&mut sealer, &record(23, &reply)))
+            .expect("the second reply");
+        assert_eq!(answered(&job).status, 204);
+        assert_eq!(pool.spdy_session_pool.session_count(), 1);
     }
 
     /// The same server, its root not trusted: verification fails the handshake with a certificate_unknown

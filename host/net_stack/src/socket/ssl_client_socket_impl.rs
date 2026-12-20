@@ -268,6 +268,15 @@ impl SslClientSocketImpl {
         self.negotiated_protocol
     }
 
+    /// GetPeerApplicationSettings: the server's ALPS data, where the session negotiated ALPS
+    /// (SSL_has_application_settings, then SSL_get0_peer_application_settings).
+    pub fn get_peer_application_settings(&self) -> Option<Vec<u8>> {
+        let session = self.ssl.as_ref()?.session()?;
+        session
+            .has_application_settings
+            .then(|| session.peer_application_settings.clone())
+    }
+
     /// The verifier's result for the server's chain, once asked.
     pub fn server_cert_verify_result(&self) -> &CertVerifyResult {
         &self.server_cert_verify_result
