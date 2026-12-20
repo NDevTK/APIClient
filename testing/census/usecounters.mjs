@@ -142,7 +142,7 @@ const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* CSSOM §2's supported CSS properties as css_style_declaration.c's property id space builds them: lexbor's
    registry (idl_installed.mjs reads the same rows the C indexes) followed by the engine's own, which
-   cssd_own_init collects from five tables. Each table is read out of the source that declares it, so a row
+   cssd_own_init collects from five tables, and the legacy name aliases installed beside them. Each table is read out of the source that declares it, so a row
    added there is seen here; a table this reader cannot find stops the run. */
 const OWN_CSS_TABLES = [
   { file: 'css/css_style_declaration.c', decl: 'CSSD_INITIAL_UNREGISTERED[]', rows: 'first' },
@@ -164,6 +164,18 @@ function engineCssProperties(host) {
     const re = t.rows === 'all' ? /"([a-z-]+)"/g : /\{\s*"([a-z-]+)"/g;
     for (const m of body.matchAll(re)) names.add(m[1]);
   }
+  /* The legacy name aliases a page can declare (css-cascade-5 §3.1), which CSSOM §2 counts as supported: lexbor's
+     own alias rows (res.h's lxb_css_property_aliases), and Compat §3.4.1's rows css_style_declaration.c's
+     cssd_host_alias_target honours, those whose unprefixed property is supported and not a registry row. */
+  const lexborRes = readFileSync(join(host, '..', 'lexbor', 'source', 'lexbor', 'css', 'property', 'res.h'), 'utf8');
+  const aliasAt = lexborRes.indexOf('lxb_css_property_aliases[');
+  if (aliasAt < 0) die("lexbor's res.h no longer declares lxb_css_property_aliases, the alias rows CSSOM installs");
+  const aliasBody = lexborRes.slice(aliasAt, lexborRes.indexOf('\n};', aliasAt));
+  for (const m of aliasBody.matchAll(/\{\s*\(lxb_char_t\s*\*\)\s*"([a-z-]+)"/g)) names.add(m[1]);
+  const registry = new Set(reg.rows.map((r) => r.name));
+  const compat = readFileSync(join(host, 'browser', 'core', 'css', 'css_legacy_name_alias.c'), 'utf8');
+  for (const m of compat.matchAll(/\{ "(-webkit-[a-z-]+)", "([a-z-]+)" \}/g))
+    if (names.has(m[2]) && !registry.has(m[2])) names.add(m[1]);
   return names;
 }
 
