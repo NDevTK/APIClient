@@ -249,7 +249,7 @@ fn header_list_too_large() {
     let long_header_value = vec![b'x'; 256 * 1024];
     headers.insert((b"foo".as_slice(), long_header_value.as_slice()));
     let headers_ir = SpdyHeadersIR::with_header_block(1, headers);
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let control_frame = framer.serialize_frame(&headers_ir);
 
     let mut visitor = TestBufferedSpdyVisitor::new();
@@ -287,7 +287,7 @@ fn read_headers_header_block() {
     headers.insert((b"alpha".as_slice(), b"beta".as_slice()));
     headers.insert((b"gamma".as_slice(), b"delta".as_slice()));
     let headers_ir = SpdyHeadersIR::with_header_block(1, headers.clone());
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let control_frame = framer.serialize_frame(&headers_ir);
 
     let mut visitor = TestBufferedSpdyVisitor::new();
@@ -303,7 +303,7 @@ fn read_push_promise_header_block() {
     let mut headers = HttpHeaderBlock::new();
     headers.insert((b"alpha".as_slice(), b"beta".as_slice()));
     headers.insert((b"gamma".as_slice(), b"delta".as_slice()));
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let push_promise_ir = SpdyPushPromiseIR::with_header_block(1, 2, headers.clone());
     let control_frame = framer.serialize_frame(&push_promise_ir);
 
@@ -320,7 +320,7 @@ fn read_push_promise_header_block() {
 #[test]
 fn go_away_debug_data() {
     let go_ir = SpdyGoAwayIR::new(2, SpdyErrorCode::ERROR_CODE_FRAME_SIZE_ERROR, "foo");
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let goaway_frame = framer.serialize_frame(&go_ir);
 
     let mut visitor = TestBufferedSpdyVisitor::new();
@@ -347,7 +347,7 @@ fn on_alt_svc_on_stream_zero() {
     altsvc_ir.add_altsvc(alternative_service());
     let altsvc_origin = b"https://www.example.org";
     altsvc_ir.set_origin(altsvc_origin.as_slice());
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let altsvc_frame = framer.serialize_frame(&altsvc_ir);
 
     let mut visitor = TestBufferedSpdyVisitor::new();
@@ -366,7 +366,7 @@ fn on_alt_svc_on_nonzero_stream() {
     const ALTSVC_STREAM_ID: SpdyStreamId = 1;
     let mut altsvc_ir = SpdyAltSvcIR::new(ALTSVC_STREAM_ID);
     altsvc_ir.add_altsvc(alternative_service());
-    let mut framer = buffered_spdy_framer();
+    let framer = buffered_spdy_framer();
     let altsvc_frame = framer.serialize_frame(&altsvc_ir);
 
     let mut visitor = TestBufferedSpdyVisitor::new();

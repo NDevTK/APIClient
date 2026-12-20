@@ -3,10 +3,15 @@
 //! GOAWAY frame's until its debug data ends, and hands each to its visitor whole; the block goes through a
 //! HeaderCoalescer bound by the SETTINGS_MAX_HEADER_LIST_SIZE this end advertised.
 //!
-//! The visitor is borrowed by each process_input call, as the adapter borrows its own. Not ported:
+//! Its deframer (the adapter and the fields it holds) and its serializer (SpdyFramer with the HPACK encoder) are
+//! separate cells, and its methods take &self, so a visitor callback may serialize, as SpdySession's do while
+//! process_input runs; re-entering the deframer from its own callback fails at its borrow. The visitor is
+//! borrowed by each process_input call, as the adapter borrows its own. Not ported:
 //! MessageFullyRead, state and HasError, which no caller reads (MessageFullyRead compares against
 //! SPDY_FRAME_COMPLETE, a state the adapter never enters), header_encoder_table_size, and the NetLog the
 //! coalescer would write to.
+
+use std::cell::{Cell, RefCell};
 
 use crate::base::time::{Clock, TimeTicks};
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
@@ -135,9 +140,8 @@ struct GoAwayFields {
     debug_data: Vec<u8>,
 }
 
-/// What the deframer's visitor reads and writes: all of BufferedSpdyFramer but the framer and the deframer.
+/// What the deframer's visitor reads and writes, apart from the frame count.
 struct Buffered {
-    frames_received: i32,
     control_frame_fields: Option<ControlFrameFields>,
     goaway_fields: Option<GoAwayFields>,
     /// The current header block's coalescer, from on_header_frame_start to on_header_frame_end.
@@ -150,6 +154,7 @@ struct Buffered {
 /// The deframer's visitor for one process_input call: BufferedSpdyFramer's SpdyFramerVisitorInterface methods.
 struct DeframerVisitor<'a> {
     b: &'a mut Buffered,
+    frames_received: &'a Cell<i32>,
     visitor: &'a mut dyn BufferedSpdyFramerVisitorInterface,
 }
 
@@ -169,7 +174,7 @@ impl SpdyFramerVisitorInterface for DeframerVisitor<'_> {
         fin: bool,
         _end: bool,
     ) {
-        self.b.frames_received += 1;
+        self.frames_received.set(self.frames_received.get() + 1);
         debug_assert!(
             self.b.control_frame_fields.is_none(),
             "a header block begins while another is held"
@@ -193,7 +198,7 @@ impl SpdyFramerVisitorInterface for DeframerVisitor<'_> {
     }
 
     fn on_data_frame_header(&mut self, stream_id: SpdyStreamId, length: usize, fin: bool) {
-        self.b.frames_received += 1;
+        self.frames_received.set(self.frames_received.get() + 1);
         self.visitor.on_data_frame_header(stream_id, length, fin);
     }
 
@@ -338,7 +343,7 @@ impl SpdyFramerVisitorInterface for DeframerVisitor<'_> {
         promised_stream_id: SpdyStreamId,
         _end: bool,
     ) {
-        self.b.frames_received += 1;
+        self.frames_received.set(self.frames_received.get() + 1);
         debug_assert!(
             self.b.control_frame_fields.is_none(),
             "a header block begins while another is held"
@@ -396,32 +401,42 @@ impl SpdyFramerVisitorInterface for DeframerVisitor<'_> {
     }
 }
 
-pub struct BufferedSpdyFramer {
-    spdy_framer: SpdyFramer,
-    deframer: Http2DecoderAdapter,
+/// The deframer's cell: the adapter and the frame fields it holds, which process_input borrows whole.
+struct Deframer {
+    adapter: Http2DecoderAdapter,
     b: Buffered,
+}
+
+pub struct BufferedSpdyFramer {
+    /// The serializer, borrowed for each frame it writes.
+    spdy_framer: RefCell<SpdyFramer>,
+    deframer: RefCell<Deframer>,
+    /// The HEADERS, PUSH_PROMISE and DATA frames received.
+    frames_received: Cell<i32>,
 }
 
 impl BufferedSpdyFramer {
     /// `max_header_list_size` is the SETTINGS_MAX_HEADER_LIST_SIZE this end advertises; `clock` stamps each
     /// HEADERS frame's arrival.
     pub fn new(max_header_list_size: u32, clock: Box<dyn Clock>) -> Self {
-        let mut deframer = Http2DecoderAdapter::new();
+        let mut adapter = Http2DecoderAdapter::new();
         // A string past the limit is not worth decoding.
-        deframer
+        adapter
             .get_hpack_decoder()
             .set_max_decode_buffer_size_bytes(max_header_list_size as usize);
         Self {
-            spdy_framer: SpdyFramer::new(CompressionOption::EnableCompression),
-            deframer,
-            b: Buffered {
-                frames_received: 0,
-                control_frame_fields: None,
-                goaway_fields: None,
-                coalescer: None,
-                max_header_list_size,
-                clock,
-            },
+            spdy_framer: RefCell::new(SpdyFramer::new(CompressionOption::EnableCompression)),
+            deframer: RefCell::new(Deframer {
+                adapter,
+                b: Buffered {
+                    control_frame_fields: None,
+                    goaway_fields: None,
+                    coalescer: None,
+                    max_header_list_size,
+                    clock,
+                },
+            }),
+            frames_received: Cell::new(0),
         }
     }
 
@@ -430,34 +445,47 @@ impl BufferedSpdyFramer {
     /// half is the visitor's debug_visitor, lent with it. SpdySession, Chromium's debug visitor for both, records
     /// a compression histogram on this side and the received block's compressed length on the other.
     pub fn set_debug_visitor(
-        &mut self,
+        &self,
         debug_visitor: Option<Box<dyn SpdyFramerDebugVisitorInterface>>,
     ) {
-        self.spdy_framer.set_debug_visitor(debug_visitor);
+        self.spdy_framer
+            .borrow_mut()
+            .set_debug_visitor(debug_visitor);
     }
 
     /// Decodes as much of `data` as it can, reporting to `visitor`; the bytes consumed.
     pub fn process_input(
-        &mut self,
+        &self,
         data: &[u8],
         visitor: &mut dyn BufferedSpdyFramerVisitorInterface,
     ) -> usize {
+        let mut deframer = self.deframer();
+        let Deframer { adapter, b } = &mut *deframer;
         let mut deframer_visitor = DeframerVisitor {
-            b: &mut self.b,
+            b,
+            frames_received: &self.frames_received,
             visitor,
         };
-        self.deframer.process_input(data, &mut deframer_visitor)
+        adapter.process_input(data, &mut deframer_visitor)
     }
 
     /// Notes the acknowledgement of the SETTINGS_HEADER_TABLE_SIZE this end sent.
-    pub fn update_header_decoder_table_size(&mut self, value: u32) {
-        self.deframer
+    pub fn update_header_decoder_table_size(&self, value: u32) {
+        self.deframer()
+            .adapter
             .get_hpack_decoder()
             .apply_header_table_size_setting(value);
     }
 
     pub fn spdy_framer_error(&self) -> SpdyFramerError {
-        self.deframer.spdy_framer_error()
+        self.deframer().adapter.spdy_framer_error()
+    }
+
+    /// The deframer, which no callback of its own reaches.
+    fn deframer(&self) -> std::cell::RefMut<'_, Deframer> {
+        self.deframer
+            .try_borrow_mut()
+            .expect("a deframer callback does not re-enter the deframer")
     }
 
     pub fn create_rst_stream(
@@ -466,6 +494,7 @@ impl BufferedSpdyFramer {
         error_code: SpdyErrorCode,
     ) -> SpdySerializedFrame {
         self.spdy_framer
+            .borrow()
             .serialize_rst_stream(&SpdyRstStreamIR::new(stream_id, error_code))
     }
 
@@ -474,13 +503,13 @@ impl BufferedSpdyFramer {
         for (&id, &value) in values {
             settings_ir.add_setting(id, value);
         }
-        self.spdy_framer.serialize_settings(&settings_ir)
+        self.spdy_framer.borrow().serialize_settings(&settings_ir)
     }
 
     pub fn create_ping_frame(&self, unique_id: SpdyPingId, is_ack: bool) -> SpdySerializedFrame {
         let mut ping_ir = SpdyPingIR::new(unique_id);
         ping_ir.set_is_ack(is_ack);
-        self.spdy_framer.serialize_ping(&ping_ir)
+        self.spdy_framer.borrow().serialize_ping(&ping_ir)
     }
 
     /// `delta_window_size` is at most the largest window (RFC 9113 §6.9.1 The Flow-Control Window).
@@ -513,25 +542,29 @@ impl BufferedSpdyFramer {
         weight: i32,
         exclusive: bool,
     ) -> SpdySerializedFrame {
-        self.spdy_framer.serialize_priority(&SpdyPriorityIR::new(
-            stream_id,
-            dependency_id,
-            weight,
-            exclusive,
-        ))
+        self.spdy_framer
+            .borrow()
+            .serialize_priority(&SpdyPriorityIR::new(
+                stream_id,
+                dependency_id,
+                weight,
+                exclusive,
+            ))
     }
 
-    pub fn serialize_frame(&mut self, frame: &dyn SpdyFrameIR) -> SpdySerializedFrame {
-        self.spdy_framer.serialize_frame(frame)
+    pub fn serialize_frame(&self, frame: &dyn SpdyFrameIR) -> SpdySerializedFrame {
+        self.spdy_framer.borrow_mut().serialize_frame(frame)
     }
 
     /// The HEADERS, PUSH_PROMISE and DATA frames received.
     pub fn frames_received(&self) -> i32 {
-        self.b.frames_received
+        self.frames_received.get()
     }
 
     /// Applies the peer's SETTINGS_HEADER_TABLE_SIZE to the encoder.
-    pub fn update_header_encoder_table_size(&mut self, value: u32) {
-        self.spdy_framer.update_header_encoder_table_size(value);
+    pub fn update_header_encoder_table_size(&self, value: u32) {
+        self.spdy_framer
+            .borrow_mut()
+            .update_header_encoder_table_size(value);
     }
 }
