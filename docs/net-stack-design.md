@@ -15,17 +15,24 @@ How each claim was obtained:
 
 ## 1. Where the code lives
 
-`host/net_stack` (apiclient-net-stack) is pure Rust, with no FFI and no I/O of its own:
-- Every component is a state machine over byte buffers. The network process drives them over the
+`host/net_stack` (apiclient-net-stack) is pure Rust, and holds what Chromium keeps in //net and //base:
+- Every protocol component is a state machine over byte buffers. The network process drives them over the
   connection the zone hands it.
+- Its only OS calls are base/message_loop's IO pump, one per OS as Chrome's (MessagePumpEpoll on Linux), and
+  socket/'s TCP client socket over a connection the zone connected and handed over. It opens no socket and
+  resolves no name.
 - Modules follow //net's directories, one file per Chromium or BoringSSL component, named as there.
+- host/net_process is the process around it: its main, the broker that asks the zone for connections, and the
+  request checks, as Chrome's network service is the process around //net. Its transport pool and
+  URLRequestHttpJob read the zone's protocol types, which apiclient-net defines over this crate; they move here
+  once that translation is cut out into the process's loader, as services/network's URLLoader is.
 
 | module | counterpart | job |
 |---|---|---|
 | ssl/ | BoringSSL ssl/ (handshake_client, tls13_client, tls_record, extensions, ...), net/ssl | the TLS client: ClientHello, TLS 1.2 and 1.3, record layer, key schedule, error mapping (openssl_ssl_util) |
-| socket/ | net/socket (SSLClientSocketImpl, SocketBIOAdapter, StreamSocket) | the TLS socket over a transport, and its verify callback |
+| socket/ | net/socket (TCPClientSocket, SSLClientSocketImpl, SocketBIOAdapter, StreamSocket) | the TCP socket over a handed connection, the TLS socket over a transport, and its verify callback |
 | pki/, cert/ | BoringSSL pki/, net/cert | verification (docs/net-stack-verify-design.md) |
-| base/, url/ | net/base, url/ | net errors, IP addresses, host canonicalization, registry-controlled domains |
+| base/, url/ | net/base, base/ (message_loop, task runner, time, weak_ptr), url/ | net errors and MapSystemError, IP addresses, host canonicalization, registry-controlled domains, the IO pump |
 | http/ | net/http/http_stream_parser.cc | HTTP/1.1 over a stream |
 | quiche/http2/ | quiche/http2 core, decoder and hpack at the DEPS revision | HTTP/2 framing and HPACK, the tree mirroring quiche's |
 | spdy/ | net/spdy (BufferedSpdyFramer, SpdySession, SpdyStream, SpdyHttpStream) | HTTP/2 sessions and streams |
@@ -228,7 +235,7 @@ Each step is its own commits, each with its readings.
      7. net/spdy: BufferedSpdyFramer, HeaderCoalescer, SpdyBuffer, SpdyWriteQueue, SpdyReadQueue,
         Http2PriorityDependencies and spdy_http_utils.
      8. SpdySession, SpdyStream and SpdyHttpStream. The session pool lives in the network process beside the
-        sockets (§3; net_process/src/spdy_session_pool.rs).
+        sockets (§3; net_stack/src/spdy/spdy_session_pool.rs).
         - The object graph is Chrome's. Each session, stream, stream delegate and HTTP stream lives in an Rc,
           and methods take &self over Cell and RefCell fields, because calls re-enter the object that made them:
           a delegate's OnClose closes its own stream, and a buffer's Discard callback resumes stalled sends. No
@@ -419,7 +426,7 @@ Each step is its own commits, each with its readings.
        zone applies it to the sending world's HttpServerProperties: ZoneFetch's copy for the observed world, a
        `fork` per forced world.
      - The loop. One thread reads the channel as now; the stack's thread runs the pump Chrome runs on the OS
-       (base's MessagePumpEpoll on Linux, net_process/src/message_pump_epoll.rs; MessagePumpKqueue on macOS and
+       (base's MessagePumpEpoll on Linux, net_stack/src/base/message_loop/message_pump_epoll.rs; MessagePumpKqueue on macOS and
        MessagePumpForIO on Windows are unbuilt), whose waits take the handed sockets' watches, the wake event and
        the task runner's next due time, since the sealed policy allows no new thread. The runner's clock is the
        process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network behaviour

@@ -457,8 +457,8 @@ impl MessagePumpEpoll {
     }
 
     /// WaitForEpollEvents: waits up to `timeout` (None: no limit, rounded up to whole milliseconds) and dispatches
-    /// what is ready. Whether anything was. Run's own step; the crate's tests call it to take one wait.
-    pub(crate) fn wait_for_epoll_events(&self, timeout: Option<Duration>) -> bool {
+    /// what is ready. Whether anything was. Run's own step; the transport pool's tests call it to take one wait.
+    pub fn wait_for_epoll_events(&self, timeout: Option<Duration>) -> bool {
         let epoll_timeout = timeout.map_or(-1, |t| {
             i32::try_from(t.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
         });

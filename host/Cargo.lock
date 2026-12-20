@@ -158,7 +158,6 @@ dependencies = [
  "apiclient-net-stack",
  "apiclient-sandbox",
  "getrandom",
- "libc",
  "rand_core",
 ]
 
@@ -177,6 +176,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "idna",
+ "libc",
  "p256",
  "p384",
  "p521",

@@ -13,6 +13,7 @@ pub mod spdy_http_utils;
 pub mod spdy_read_queue;
 pub mod spdy_session;
 pub mod spdy_session_key;
+pub mod spdy_session_pool;
 pub mod spdy_stream;
 pub mod spdy_write_queue;
 

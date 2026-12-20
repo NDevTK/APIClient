@@ -66,6 +66,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "idna",
+ "libc",
  "p256",
  "p384",
  "p521",

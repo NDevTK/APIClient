@@ -2,7 +2,7 @@
 //! over it: the net error an OS call's errno is reported as. The zone maps its connect's errors and the network
 //! process its sockets' reads and writes, so both report what Chrome's would.
 
-use apiclient_net_stack::base::net_errors::*;
+use crate::base::net_errors::*;
 
 /// MapSystemError: `os_error`, an errno, as a net error; an errno the table does not list is ERR_FAILED.
 pub fn map_system_error(os_error: i32) -> NetError {

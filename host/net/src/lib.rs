@@ -5,7 +5,6 @@
 
 mod broker;
 pub mod host_resolver_system_task;
-pub mod net_errors_posix;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
@@ -22,6 +21,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::ip_address::IpAddress;
+use apiclient_net_stack::base::net_errors_posix::map_io_error;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
 use protocol::{FromProcess, ToProcess};
 pub use proxy_auth::CredentialState;
@@ -600,7 +600,7 @@ impl NetProcess {
         );
         let socket = made.and_then(|m| -> Result<_, protocol::NoConnection> {
             let at = m.stream.peer_addr().map_err(|e| protocol::NoConnection {
-                error: net_errors_posix::map_io_error(&e),
+                error: map_io_error(&e),
                 why: format!("the connection closed: {e}"),
             })?;
             assert!(
@@ -659,7 +659,7 @@ impl NetProcess {
             let h = peer
                 .hand_off(m.stream)
                 .map_err(|e| protocol::NoConnection {
-                    error: net_errors_posix::map_io_error(&e),
+                    error: map_io_error(&e),
                     why: format!("the socket could not be handed to the network process: {e}"),
                 })?;
             Ok((h, tls, proxy_authorization))

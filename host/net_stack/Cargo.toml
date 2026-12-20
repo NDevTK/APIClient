@@ -1,6 +1,7 @@
 # The network process's own stack: TLS, HTTP/1.1, HTTP/2, QUIC and HTTP/3 as state machines over bytes, each
-# component a port of the Chromium //net or BoringSSL component it is named after. Pure Rust, crypto included;
-# it opens no socket and resolves no name, and keeps no state across connections.
+# component a port of the Chromium //net, //base or BoringSSL component it is named after. Pure Rust, crypto
+# included; it opens no socket and resolves no name, and keeps no state across connections. Its OS calls are
+# base/message_loop's pump and socket/'s TCP client socket over a connection the zone handed over.
 [package]
 name = "apiclient-net-stack"
 version.workspace = true
@@ -48,6 +49,9 @@ idna = "=1.1.0"
 # with icu_normalizer's UTS 46 mapper to apply ICU's Punycode length limits.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "=2.3.0", default-features = false }
+# The errno names MapSystemError's table reads (base/net_errors_posix.rs), and on Linux MessagePumpEpoll's
+# epoll(7) and eventfd(2) calls (base/message_loop/message_pump_epoll.rs): the OS's own interface.
+libc.workspace = true
 # The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
 base64.workspace = true
 

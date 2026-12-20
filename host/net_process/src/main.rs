@@ -3,7 +3,7 @@
 //! on the process's own stack: url_request_http_job.rs over transport_client_socket_pool.rs, HTTP/1.1 or, where
 //! TLS negotiates h2, HTTP/2. Each new connection is a socket the zone connected and handed over (broker.rs). One
 //! thread reads the channel and hands each message to the stack's thread, waking its wait; the stack's thread runs
-//! a MessagePumpEpoll (message_pump_epoll.rs), whose waits take the pool's connections' watches and the stack's
+//! a MessagePumpEpoll (net_stack's base/message_loop/message_pump_epoll.rs), whose waits take the pool's connections' watches and the stack's
 //! task runner's next due time.
 //!
 //!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name>]
@@ -14,16 +14,12 @@
 //! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod broker;
-#[cfg(target_os = "linux")]
-mod message_pump_epoll;
 #[cfg(not(target_os = "linux"))]
 compile_error!(
     "the network process's loop runs on MessagePumpEpoll, Chrome's Linux pump; this OS needs Chrome's own \
      (MessagePumpKqueue on macOS, MessagePumpForIO on Windows) ported beside it"
 );
 mod request_check;
-mod spdy_session_pool;
-mod tcp_client_socket;
 mod transport_client_socket_pool;
 mod url_request_http_job;
 
@@ -36,6 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_net::{PrivacyMode, Request, SendError};
+use apiclient_net_stack::base::message_loop::message_pump_epoll;
 use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
 use apiclient_net_stack::base::time::{Time, TimeDelta, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;

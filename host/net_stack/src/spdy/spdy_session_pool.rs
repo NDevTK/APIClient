@@ -13,18 +13,18 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
-use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::base::network_anonymization_key::NetworkAnonymizationKey;
-use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
-use apiclient_net_stack::base::weak_ptr::WeakPtr;
-use apiclient_net_stack::http::alternative_service::AlternativeServiceInfoVector;
-use apiclient_net_stack::http::http_network_session::default_spdy_session_params;
-use apiclient_net_stack::http::http_server_properties::HttpServerPropertiesWriter;
-use apiclient_net_stack::socket::stream_socket::StreamSocket;
-use apiclient_net_stack::socket::stream_socket_handle::StreamSocketHandle;
-use apiclient_net_stack::spdy::spdy_session::{self, SpdySession};
-use apiclient_net_stack::spdy::spdy_session_key::SpdySessionKey;
-use apiclient_net_stack::url::scheme_host_port::SchemeHostPort;
+use crate::base::net_errors::*;
+use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
+use crate::base::weak_ptr::WeakPtr;
+use crate::http::alternative_service::AlternativeServiceInfoVector;
+use crate::http::http_network_session::default_spdy_session_params;
+use crate::http::http_server_properties::HttpServerPropertiesWriter;
+use crate::socket::stream_socket::StreamSocket;
+use crate::socket::stream_socket_handle::StreamSocketHandle;
+use crate::spdy::spdy_session::{self, SpdySession};
+use crate::spdy::spdy_session_key::SpdySessionKey;
+use crate::url::scheme_host_port::SchemeHostPort;
 
 /// What the process's sessions learn of servers. Each write is to return in the Reply of the send that learnt
 /// it, for the zone's HttpServerProperties of the sending world (docs/net-stack-design.md §4 step 9, What a send
@@ -103,7 +103,7 @@ impl SpdySessionPool {
     }
 
     /// The number of sessions not yet removed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn session_count(&self) -> usize {
         self.sessions.sessions.borrow().len()
     }

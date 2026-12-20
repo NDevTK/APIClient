@@ -1,8 +1,8 @@
 //! Chromium net/socket/tcp_client_socket.cc over tcp_socket_posix.cc at 155.0.8059.84, for a socket the zone
-//! connected and handed over (broker.rs): a non-blocking stream whose ReadIfReady and Write answer ERR_IO_PENDING
-//! where the kernel would block. The connection's state is a Transport: a read or write that would block watches
-//! the descriptor on the loop's MessagePumpEpoll, as SocketPosix's watchers do, and the readiness finishes a write
-//! the socket kept and tells the connection's owner (stream_socket.rs's contract).
+//! connected and handed over (net_process/src/broker.rs): a non-blocking stream whose ReadIfReady and Write
+//! answer ERR_IO_PENDING where the kernel would block. The connection's state is a Transport: a read or write
+//! that would block watches the descriptor on the loop's MessagePumpEpoll, as SocketPosix's watchers do, and the
+//! readiness finishes a write the socket kept and tells the connection's owner (stream_socket.rs's contract).
 
 use std::cell::{Cell, RefCell};
 use std::io::{ErrorKind, Read, Write};
@@ -10,14 +10,14 @@ use std::net::{IpAddr, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 
-use apiclient_net::net_errors_posix::map_io_error;
-use apiclient_net_stack::base::ip_address::IpAddress;
-use apiclient_net_stack::base::ip_endpoint::IpEndPoint;
-use apiclient_net_stack::base::net_errors::*;
-use apiclient_net_stack::socket::stream_socket::StreamSocket;
-use apiclient_net_stack::ssl::ssl_info::SslInfo;
+use crate::base::ip_address::IpAddress;
+use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::net_errors::*;
+use crate::base::net_errors_posix::map_io_error;
+use crate::socket::stream_socket::StreamSocket;
+use crate::ssl::ssl_info::SslInfo;
 
-use crate::message_pump_epoll::{
+use crate::base::message_loop::message_pump_epoll::{
     FdWatchController, FdWatcher, MessagePumpEpoll, WATCH_READ, WATCH_WRITE,
 };
 

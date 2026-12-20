@@ -4,8 +4,9 @@
 //! partition as its network anonymization key, and its proxy chain. A new connection is the zone's (broker.rs,
 //! one Connect at a time), over which the connect job runs a SOCKS5 proxy's and an https group's handshakes. A
 //! stream is HttpBasicStream, or SpdyHttpStream on the HTTP/2 session of a connection that negotiated h2
-//! (spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher
-//! (tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS layer if any.
+//! (net_stack's spdy/spdy_session_pool.rs), as HttpStreamFactory::Job chooses. Each connection's pump watcher
+//! (net_stack's socket/tcp_client_socket.rs) reports its readiness here, which reaches its user through the TLS
+//! layer if any.
 //!
 //! Named residual. Not covered: late binding (a connection the zone made for one request serves that request,
 //! where Chrome's goes to the group's first), request priority (pending requests are served in arrival order),
@@ -59,9 +60,9 @@ use apiclient_net::protocol::{ConnectCause, FromProcess, Handed, NoConnection, T
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::ssl_session_asn1::{ssl_session_from_bytes, ssl_session_to_bytes};
 
-use crate::message_pump_epoll::MessagePumpEpoll;
-use crate::spdy_session_pool::SpdySessionPool;
-use crate::tcp_client_socket::{TcpClientSocket, Transport};
+use apiclient_net_stack::base::message_loop::message_pump_epoll::MessagePumpEpoll;
+use apiclient_net_stack::socket::tcp_client_socket::{TcpClientSocket, Transport};
+use apiclient_net_stack::spdy::spdy_session_pool::SpdySessionPool;
 
 pub type Socket = Box<dyn StreamSocket>;
 pub type Stream = HttpBasicStream<Socket>;
