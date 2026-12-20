@@ -71,15 +71,11 @@
  * decisions, each owned by the component that would build it.
  *
  *   PERFORMANCE TIMELINE §2.1.1 getEntries(), §2.1.2 getEntriesByType() and §2.1.3 getEntriesByName() — the
- *   three §2.1 readers the retired reason was written for. Still absent, and NOT for want of a timeline: what
- *   is missing is the per-global performance entry buffer map that §5.1 steps 9-12 append into, and the
- *   argument for leaving it missing is core/timing/performance_entry.h's, which is STRONGER than the one
- *   retired here. This build mints exactly one entry type, so these three would hand a page a timeline holding
- *   marks and NOTHING ELSE, which a page cannot tell from a page on which nothing else was ever timed.
- *
- *   USER TIMING §2.1.2 clearMarks(), §2.1.3 measure() and §2.1.4 clearMeasures() — the same buffer, and
- *   core/timing/user_timing.h is where that is stated. `measure()` additionally wants §2.3's PerformanceMeasure
- *   and §3.1 Convert a mark to a timestamp, which resolves a mark NAME out of that same buffer.
+ *   three readers of §2's performance entry buffer map, which core/timing/performance_observer.c holds. They
+ *   are absent because this build mints only `mark` and `measure`, so a reader would hand a page a timeline
+ *   holding what the page itself timed and nothing else, which it cannot tell from a page on which nothing
+ *   else was timed; they land with Navigation Timing's entry, in the order the paragraph below states.
+ *   (User Timing's clearMarks(), measure() and clearMeasures() are built: core/timing/user_timing.h.)
  *
  *   NAVIGATION TIMING §8.3's `timing` and `navigation` — THE RETIRED REASON NEVER REACHED THESE TWO, which was
  *   wrong when it was written rather than stale. §8 is that standard's "Obsolete" chapter: §8.1 "The

@@ -977,9 +977,14 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
         fold_row(&pmr, &pmrwhy, param_value_is(js, "/api/sl-mark-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-mark-busy", "m", "slpm")
                                     && param_value_is(js, "/api/sl-mark-busy", "d", "3")
-                                    && param_value_is(js, "/api/sl-mark-busy", "k", "1"),
-                 "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1 record, so the member holding its own "
-                 "PerformanceMark did not return within the session reading its name, detail and brand");
+                                    && param_value_is(js, "/api/sl-mark-busy", "k", "1")
+                                    && param_value_is(js, "/api/sl-mark-busy", "i", "1")
+                                    && param_value_is(js, "/api/sl-mark-busy", "j",
+                                                      "name.entryType.startTime.duration.navigationId"),
+                 "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1&i=1"
+                 "&j=name.entryType.startTime.duration.navigationId record, so the member holding its own "
+                 "PerformanceMark did not return within the session reading its name, detail, brand, navigation "
+                 "id and toJSON keys");
         fold_row(&wpw, &wpwwhy, armed, unarmed);
         fold_row(&wpw, &wpwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class WindowProxy #"),
                  "a sale waited on a navigable's proxy (`class WindowProxy`), or the result carries no "

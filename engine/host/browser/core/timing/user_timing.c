@@ -532,7 +532,7 @@ static const PerfEntry *ut_buffer_entry(JSContext *ctx, JSValueConst buffer, uin
     const PerfEntry *e = performance_entry_of(held);
 
     DCHECK(e != NULL,
-           "§2's performance entry buffer holds something that is not a PerformanceEntry — §5.1 step 12 is its "
+           "§2's performance entry buffer holds something that is not a PerformanceEntry — §5.1 step 8.2 is its "
            "only writer and it appends the entry a producer had just minted");
     *pheld = held;
     return e;
@@ -1006,7 +1006,7 @@ static int js_perf_measure_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         JS_FreeValue(ctx, proto);
         if (JS_IsException(obj)) { JS_FreeValue(ctx, m->detail); free(m); return -1; }
         /* STEP 10: "Queue a PerformanceEntry entry" — PERFORMANCE TIMELINE §5.1. STEP 11, "Add entry to the
-           performance entry buffer", is INSIDE that: §5.1 steps 9-12 are the buffer, so a second append here
+           performance entry buffer", is INSIDE that: §5.1 steps 6-8 are the buffer, so a second append here
            would put the measure on the timeline twice. The same reading core/timing/user_timing.h states for
            §2.1.1's step 3. */
         performance_observer_queue_entry(ctx, obj);
@@ -1095,7 +1095,7 @@ static void js_clear_visit(JSContext *ctx, void *st, JSStepVisit *v)
 /* THE REMOVAL, over a buffer nothing can park inside any more. `keep` is NULL for the OMITTED arm — "remove
    all PerformanceMark objects" — and otherwise the name the arm above settled on.
    IT REWRITES THE ARRAY IN PLACE rather than replacing the tuple's slot, which keeps the buffer's IDENTITY:
-   §4.2 step 7.5 and §5.1 step 12 both reach it through the tuple, and a caller holding the old Array across a
+   §4.2 step 7.5 and §5.1 step 8.2 both reach it through the tuple, and a caller holding the old Array across a
    swap would append into an array the map no longer names. Every write here is a property write, which is
    what the per-flow COW delta captures — see core/timing/performance_observer.c on why the buffer is a JS
    value at all. */
@@ -1112,12 +1112,12 @@ static void ut_clear_remove(JSContext *ctx, JSValueConst buffer, const PerfEntry
         bool remove;
 
         DCHECK(e != NULL, "§2's performance entry buffer holds something that is not a PerformanceEntry");
-        /* THE BUFFER FOR AN ENTRY TYPE HOLDS ONLY THAT TYPE'S ENTRIES — §5.1 step 9 keys the tuple by the
+        /* THE BUFFER FOR AN ENTRY TYPE HOLDS ONLY THAT TYPE'S ENTRIES — §5.1 step 6 keys the tuple by the
            entry's own entryType — so this test is an ASSERTION of that keying rather than a filter that does
            work. Both sections say "remove all PerformanceMark objects", and in a per-type map that is the
            whole of the mark tuple. */
         DCHECK(e->cls == cls,
-               "a performance entry tuple holds an entry of another interface — §5.1 step 9 keys the tuple by "
+               "a performance entry tuple holds an entry of another interface — §5.1 step 6 keys the tuple by "
                "the entry's own entryType, so the two populations cannot differ unless a producer minted an "
                "entry whose entryType is not its interface's");
         remove = JS_IsUndefined(keep) ? true : JS_IsStrictEqual(ctx, e->name, keep);
@@ -1443,13 +1443,13 @@ void user_timing_init(JSContext *ctx)
        why the membership is stated here and not listed there. This build's mint for the type is §2.2.1's
        constructor, reached through both of this component's doors; the TIMING ENTRY TYPES REGISTRY's row for
        "mark" reads PerformanceMark, availableFromTimeline True, maxBufferSize Infinite and should add entry
-       "Return true", which is what §5.1 step 7.1.1 answers with. The literal is a static, which is what lets
+       "Return true", which is what §5.1 step 4.1.1 answers with. The literal is a static, which is what lets
        §4.5's array keep the pointer rather than a copy. */
     performance_observer_declare_entry_type("mark", INFINITY);
     /* §2.3's type, declared beside §2.2's and by the same producer. The TIMING ENTRY TYPES REGISTRY's row for
        "measure" reads PerformanceMeasure, availableFromTimeline True, maxBufferSize Infinite and should add
        entry "Return true" — the same three columns as "mark", which is why §5.6 answers false for both and
-       §5.1 step 12 always appends. */
+       §5.1 step 8.2 always appends. */
     performance_observer_declare_entry_type("measure", INFINITY);
     agent_state_id("user_timing", &g_id_mark, "§2.1.1's mark() machine");
     agent_state_id("user_timing", &g_id_measure, "§2.1.3's measure() machine");

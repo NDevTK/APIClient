@@ -14,34 +14,18 @@
  * second copy of "which standards in this build queue entries", and the copy that drifts is the one nobody
  * runs against reality.
  *
- * ---- WHAT IS BUILT AND WHAT IS NOT ------------------------------------------------------------------------
+ * ---- WHAT IS BUILT ------------------------------------------------------------------------------------------
  *
- * BUILT: §4's interface, class, per-realm prototype and interface object; the constructor; §4.2 observe() in
- * both of its arms; §4.3 takeRecords(); §4.4 disconnect(); §4.5 supportedEntryTypes; §4.1's
- * PerformanceObserverCallbackOptions; §5.1's observer half (steps 2, 3, 4, 7, 8 and 13); §5.3 whole. §4.2.2
- * and §5.5 are core/timing/performance_observer_entry_list.h.
- *
- * BUILT SINCE — §5.1 STEPS 9-12, §5.6 AND §2'S PERFORMANCE ENTRY BUFFER MAP. The map is per-global, keyed by
- * entry type, built EAGERLY with the realm, and holds §2's three-field tuple per DECLARED type with the
- * registry's maxBufferSize as its producer stated it. §5.6 is performed rather than short-circuited even
- * though both declared rows read `Infinite`, so a later producer's real maxBufferSize needs no edit here. The
- * paragraph below is what is LEFT of the residual that named them, and its two halves are now unblocked
- * rather than blocked — which is the only thing that changed about them.
- *
- * BUILT SINCE — §4.2 STEP 7.5 AND §5.3 STEP 3.3.7, THE TWO OBSERVER-SIDE READERS OF THAT MAP. `buffered: true`
- * now replays a type's tuple into the newly-registered observer's buffer and queues the task, and §4.1's
- * `droppedEntriesCount` is a SUM over the registered observer's own options list rather than an absent member.
- *   THE 0 IT WRITES IS A MEASUREMENT AND NOT AN INVENTION, which is the whole of what changed. The residual
- *     that stood here refused to write one because "inventing a 0 there would be a datum a page could not
- *     tell from a measurement", and that was right while there was no map: the number is now read off the §2
- *     tuples that §5.6 raises, and it is 0 for every declared type only because the TIMING ENTRY TYPES
- *     REGISTRY gives both of them maxBufferSize Infinite. That is a fact about those rows, which a page may
- *     read; the absent member was a fact about the engine, which it may not.
- *   §4.2 STEP 7.5 IS ONLY EVER REACHED ON THE `type` ARM and that is the standard's placement rather than a
- *     narrowing — step 3 refuses `entryTypes` beside any other member, so an `entryTypes` observer cannot
- *     carry `buffered` and there is no `options's type` for step 7.5.1 to key on.
- *   §2.1.1-§2.1.3 remain a SEPARATE decision that stays with performance_entry.h's argument, which neither
- *     the buffer's arrival nor these two readers touched.
+ * §4's interface, class, per-realm prototype and interface object; the constructor; §4.2 observe() in both of
+ * its arms; §4.3 takeRecords(); §4.4 disconnect(); §4.5 supportedEntryTypes; §4.1's
+ * PerformanceObserverCallbackOptions; §5.1 whole; §5.3 whole; §5.6. §4.2.2 and §5.5 are
+ * core/timing/performance_observer_entry_list.h.
+ * §2's performance entry buffer map is per-global, keyed by entry type, built eagerly with the realm, and holds
+ * §2's tuple per declared type with the maxBufferSize its producer stated. Its readers here are §4.2 step 7.5
+ * (`buffered: true`, reached only on the `type` arm, since step 3 refuses `entryTypes` beside any other member)
+ * and §5.3 step 3.3.7's `droppedEntriesCount`, a sum over the observer's options list that reads 0 because every
+ * declared type's maxBufferSize is `Infinite`. PERFORMANCE TIMELINE §2.1's readers are absent for
+ * core/timing/performance.h's reason.
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_TIMING_PERFORMANCE_OBSERVER_H
 #define ENGINE_HOST_BROWSER_CORE_TIMING_PERFORMANCE_OBSERVER_H
@@ -80,7 +64,7 @@ void performance_observer_free(JSRuntime *rt);
    and the copy that drifts is the one nobody runs against reality. */
 void performance_observer_declare_entry_type(const char *name, double max_buffer_size);
 
-/* THIS REALM'S §2 PERFORMANCE ENTRY BUFFER for one entry type — the Array §5.1 step 12 appends into. OWNED.
+/* THIS REALM'S §2 PERFORMANCE ENTRY BUFFER for one entry type — the Array §5.1 step 8.2 appends into. OWNED.
    Its READER today is USER TIMING §3.1 "Convert a mark to a timestamp"; see core/timing/performance_entry.h
    for why that reader, and not PERFORMANCE TIMELINE §2.1.1-§2.1.3, is the one this build may install. The
    entry type must be one a producer DECLARED: an undeclared one is a caller reading an absence as an empty
@@ -89,7 +73,7 @@ JSValue performance_observer_buffer(JSContext *ctx, const char *entry_type);
 
 /* §5.1 Queue a PerformanceEntry — the door every timing standard's mint calls. `entry` is BORROWED and `ctx`
    is the entry's relevant global object's realm, which for every producer in this build is the realm its own
-   member ran in. See the header comment for which of §5.1's thirteen steps this build performs. */
+   member ran in. It performs all nine of §5.1's steps. */
 void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry);
 
 #endif

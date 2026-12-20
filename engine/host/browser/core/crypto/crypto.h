@@ -90,6 +90,8 @@ typedef enum {
     CRYPTO_DRAW_RANDOM_UUID,     /* §10.1.2 randomUUID */
     CRYPTO_DRAW_AES_KEY,         /* §29.4.3 Generate Key, step 3's key material */
     CRYPTO_DRAW_CLIENT_ID,       /* HTML's environment id, drawn at a realm's install (core/locks) */
+    CRYPTO_DRAW_NAVIGATION_ID,   /* PERFORMANCE TIMELINE §2's current navigation id, drawn at a Window
+                                    realm's install (core/timing/performance_entry.c) */
     CRYPTO_DRAW_N
 } CryptoDraw;
 

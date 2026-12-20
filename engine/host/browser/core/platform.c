@@ -781,6 +781,17 @@ static const PlatformComponent PLATFORM[] = {
        Window realm, where §3.3.7 [Exposed] step 1 leaves both names unowed; test_forced.c's exposure_selftest,
        which builds a second realm, is its oracle. */
     { "worker_global_scope", d_worker_global_scope, NULL,        r_worker_global_scope },
+    /* Web Cryptography §10's Crypto and §14's SubtleCrypto, one row because §10 declares §14 as its own dependency,
+       so `crypto.subtle` is never another realm's object or missing. No document half: §3.7 gives every realm its
+       own interface prototype, and `crypto` and `crypto.subtle` are `[SameObject]` per realm, so both install
+       through core/realm.h.
+       It precedes `performance_entry` and `navigator` as a dependency, not a grouping: PERFORMANCE TIMELINE §2's
+       current navigation id and Web Locks §3.2.2's clientId (declared under `navigator`) are drawn at install
+       from this realm's §10.1 stream, so both installs read the per-realm value `crypto_install_realm` writes,
+       and core/realm.h runs per-realm installs in declaration order. Its own install needs
+       `worker_global_scope` above it, for `crypto`'s §3.7.3 placement. core/realm.h does not refuse an order in which an install reads a later-declared writer's value, so
+       this position is the only thing that keeps the slot written before it is read. */
+    { "crypto",              d_crypto,              NULL,        r_crypto },
     /* HR-TIME §7's Performance. `interface Performance : EventTarget`, so its per-realm install calls
        event_target_derived_proto and follows `event_target`; §7.1/§7.2 are operations of §4, which `hr_time`
        owns. §8.1's `performance` is declared by `WindowOrWorkerGlobalScope`, so Web IDL §2.3 "Interface mixins"
@@ -811,16 +822,6 @@ static const PlatformComponent PLATFORM[] = {
        nothing. */
     { "navigation_destination", d_nav_destination,   NULL,     r_nav_destination },
     { "window",              d_window,              i_window,    r_window },
-    /* Web Cryptography §10's Crypto and §14's SubtleCrypto, one row because §10 declares §14 as its own dependency,
-       so `crypto.subtle` is never another realm's object or missing. No document half: §3.7 gives every realm its
-       own interface prototype, and `crypto` and `crypto.subtle` are `[SameObject]` per realm, so both install
-       through core/realm.h.
-       It precedes `navigator` as a dependency, not a grouping: Web Locks §3.1 is declared under `navigator`, and
-       §3.2.2's clientId is drawn at install from this realm's §10.1 stream, so `lock_manager_install_realm` reads
-       the per-realm value `crypto_install_realm` writes, and core/realm.h runs per-realm installs in declaration
-       order. core/realm.h does not refuse an order in which an install reads a later-declared writer's value, so
-       this position is the only thing that keeps the slot written before it is read. */
-    { "crypto",              d_crypto,              NULL,        r_crypto },
     /* §8.10.1's Navigator, and with it Permissions §6 (navigator.permissions), Storage §2 and File System §3
        (navigator.storage) and §6.4.4's UserActivation. */
     { "navigator",           d_navigator,           NULL,        r_navigator },

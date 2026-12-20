@@ -2,8 +2,8 @@
  "spec": "Performance Timeline",
  "key": "perftimeline",
  "base": "https://w3c.github.io/performance-timeline/",
- "specUpdated": "24 March 2026",
- "fetched": "2026-09-04",
+ "specUpdated": "2 December 2026",
+ "fetched": "2026-12-20",
  "sections": {
   "1": {
    "title": "Introduction",
@@ -116,9 +116,9 @@
    "id": "queue-a-performanceentry"
   },
   "5.2": {
-   "title": "Queue a navigation PerformanceEntry",
+   "title": "Increment the current navigation id",
    "page": "",
-   "id": "queue-a-navigation-performanceentry"
+   "id": "increment-the-current-navigation-id"
   },
   "5.3": {
    "title": "Queue the PerformanceObserver task",
@@ -139,79 +139,25 @@
    "title": "Determine if a performance entry buffer is full",
    "page": "",
    "id": "determine-if-a-performance-entry-buffer-is-full"
-  },
-  "5.7": {
-   "title": "Generate a Performance Entry id",
-   "page": "",
-   "id": "generate-a-performance-entry-id"
   }
  },
  "dfns": {
-  "determine if a performance entry buffer is full": [
-   "5.6"
-  ],
-  "dropped entries count": [
+  "current navigation id": [
    "2"
   ],
   "end time": [
    "3"
   ],
-  "entry list": [
-   "4.2.2"
-  ],
-  "filter buffer by name and type": [
-   "5.5"
-  ],
-  "filter buffer map by name and type": [
-   "5.4"
-  ],
-  "frozen array of supported entry types": [
-   "4.5"
-  ],
-  "generate an id": [
-   "5.7"
-  ],
-  "getentriesbyname(name type)": [
-   "2.1",
-   "4.2.2"
-  ],
-  "id dom performanceobserver supportedentrytypes supportedentrytypes": [
-   "4"
-  ],
-  "id dom performanceobserverinit entrytypes entrytypes": [
-   "4.2.1"
+  "increment the current navigation id": [
+   "5.2"
   ],
   "initialize a performanceentry": [
    "3"
   ],
-  "last performance entry id": [
-   "2"
-  ],
-  "list of registered performance observer objects": [
-   "2"
-  ],
-  "most recent navigation": [
-   "2"
-  ],
-  "observer buffer": [
-   "4"
-  ],
-  "observer callback": [
-   "4"
-  ],
-  "observer type": [
-   "4"
-  ],
-  "options list": [
-   "4"
+  "navigation id": [
+   "3"
   ],
   "performance entry buffer": [
-   "2"
-  ],
-  "performance entry buffer map": [
-   "2"
-  ],
-  "performance observer task queued flag": [
    "2"
   ],
   "performance timeline": [
@@ -220,61 +166,18 @@
   "performance timeline task source": [
    "5.3"
   ],
-  "queue a navigation performanceentry": [
-   "5.2"
-  ],
   "queue a performanceentry": [
    "5.1"
-  ],
-  "queue the performanceobserver task": [
-   "5.3"
-  ],
-  "registered performance observer": [
-   "4"
-  ],
-  "relevant performance entry tuple": [
-   "2"
-  ],
-  "requires dropped entries": [
-   "4"
   ]
  },
  "ops": {},
  "uses": {
-  "frozen array of supported entry types": {
-   "4.2": 2
-  },
-  "getentriesbyname(name type)": {
-   "7": 6
-  },
-  "last performance entry id": {
-   "5.7": 5
-  },
-  "list of registered performance observer objects": {
-   "4.2": 4
-  },
-  "observer buffer": {
-   "4.3": 2,
-   "5.3": 2
-  },
-  "observer type": {
-   "4.2": 8
-  },
-  "options list": {
-   "4.2": 6
-  },
-  "performance observer task queued flag": {
-   "5.3": 3
+  "current navigation id": {
+   "5.2": 2
   },
   "performance timeline": {
    "1": 4,
    "7": 2
-  },
-  "registered performance observer": {
-   "4.2": 4
-  },
-  "requires dropped entries": {
-   "5.3": 2
   }
  }
 }

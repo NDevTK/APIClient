@@ -749,7 +749,8 @@ static const char HTML_SALETOKENS[] =
 
 /* `sale`'s shape where the busy arm mints a PerformanceMark before its loop (User Timing §2.1.1), so the member
    sold beside the owing one holds an entry of PERFORMANCE TIMELINE §3's record family born in its own flow; its
-   report reads the entry's name, its detail and its brand back. */
+   report reads the entry's name, its detail and its brand back, and its navigation id against a mark minted
+   after the restore (one Window, one current navigation id, in §2's range) and §3's default toJSON keys. */
 static const char HTML_SALEMARK[] =
     "<!doctype html><html><body>"
     "<script>"
@@ -760,8 +761,11 @@ static const char HTML_SALEMARK[] =
     "} else {"
     "  var slPmE = performance.mark('slpm', { detail: 3 });"
     TF_SALE_BUSY
+    "  var slPmI = slPmE.navigationId;"
     "  fetch('/api/sl-mark-busy?n=' + slN + '&m=' + slPmE.name + '&d=' + slPmE.detail +"
-    "        '&k=' + (slPmE instanceof PerformanceMark ? 1 : 0));"
+    "        '&k=' + (slPmE instanceof PerformanceMark ? 1 : 0) +"
+    "        '&i=' + (slPmI === performance.mark('slpm2').navigationId && slPmI >= 100 && slPmI <= 10000 ? 1 : 0) +"
+    "        '&j=' + Object.keys(slPmE.toJSON()).join('.'));"
     "}"
     "</script>"
     TF_CANVAS_INK

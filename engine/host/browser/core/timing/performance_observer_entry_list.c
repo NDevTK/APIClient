@@ -141,7 +141,7 @@ static JSValue pel_filter(JSContext *ctx, JSValueConst buffer, JSValueConst name
         const PerfEntry *e = performance_entry_of(entry);
 
         DCHECK(e != NULL, "a §4.2.2 entry list held something that is not a PerformanceEntry — §5.3 step 3.3.5 "
-                          "builds one out of an observer buffer, and §5.1 step 7 is the only writer of that");
+                          "builds one out of an observer buffer, and §5.1 step 5 is the only writer of that");
         if (!JS_IsNull(type) && !pel_identical(ctx, type, e->entry_type)) {   /* step 2.1 */
             JS_FreeValue(ctx, entry);
             continue;
@@ -201,7 +201,7 @@ JSValue performance_observer_entry_list_new(JSContext *ctx, JSValueConst entries
 
     DCHECK(JS_IsArray(entries),
            "§5.3 step 3.3.5 was handed something that is not a list of entries — the only caller takes a copy "
-           "of an observer buffer, which §5.1 step 7 builds as an Array");
+           "of an observer buffer, the Array §5.1 step 5.1 appends into");
     proto = JS_GetClassProto(ctx, g_class);
     DCHECK(!JS_IsNull(proto),
            "a PerformanceObserverEntryList was minted in a realm that never ran its install — §3.7 gives every "

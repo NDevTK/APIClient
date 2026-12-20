@@ -1,5 +1,5 @@
-/* PERFORMANCE TIMELINE §3 The PerformanceEntry interface. See performance_entry.h for what is built, what is
-   named as a residual, and why there is no performance entry buffer in this component. */
+/* PERFORMANCE TIMELINE §3 The PerformanceEntry interface. See performance_entry.h for what is built and where
+   the performance entry buffer lives. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -8,6 +8,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/crypto/crypto.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/timing/performance_entry.h"
@@ -16,12 +17,13 @@
 
 static JSClassID g_entry_class;
 static int g_id_tojson = -1;   /* §3's `[Default] object toJSON()` */
+static JSClassID g_navid_slot; /* §2's current navigation id, in a Window realm */
 
 /* WHICH OF §3's FOUR STATED ATTRIBUTES a read is — one getter body over the three that state the same
    sentence ("this attribute must return the value it is initialized to"), because three copies of one
    JS_DupValue could drift from each other and could not disagree in any interesting way. `duration` is NOT
    one of them: §3 gives it GETTER STEPS that compute, so it is its own body below. */
-enum { PE_NAME = 0, PE_ENTRY_TYPE, PE_START_TIME };
+enum { PE_NAME = 0, PE_ENTRY_TYPE, PE_START_TIME, PE_NAVIGATION_ID };
 
 const PerfEntry *performance_entry_of(JSValueConst v)
 {
@@ -201,6 +203,19 @@ JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntr
     e->entry_type = entry_type;   /* step 3 */
     e->name = name;               /* step 4 */
     e->end_time = end_time;       /* step 5 */
+    /* PERFORMANCE TIMELINE §3: "When a PerformanceEntry object is created, unless otherwise specified, its navigation id is
+       initialized to its relevant global object's current navigation id if its relevant global object is a
+       Window object, or 0 otherwise." The object is this realm's, so its relevant global is `ctx`'s. */
+    e->navigation_id = 0;
+    if (idl_global_names_are_window(realm_global_names(ctx))) {
+        JSValue id = realm_value_get(ctx, g_navid_slot);
+        int64_t v = 0;
+
+        DCHECK(JS_IsNumber(id), "a Window realm minted a PerformanceEntry with no current navigation id — "
+                                "performance_entry_install draws it for every Window realm it builds");
+        JS_ToInt64(ctx, &v, id);
+        e->navigation_id = (uint64_t)v;
+    }
     JS_SetOpaque(obj, e);
     return obj;
 }
@@ -224,7 +239,8 @@ static const PerfEntry *entry_here(JSContext *ctx, JSValueConst v)
 }
 
 /* §3's `name`: "This attribute must return the value it is initialized to." Likewise `entryType` and
-   `startTime`. One body, chosen by the magic the install states. */
+   `startTime`; `navigationId`'s getter steps "return this's navigation id". One body, chosen by the magic the
+   install states. */
 static JSValue js_entry_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const PerfEntry *e = entry_here(ctx, this_val);
@@ -234,11 +250,13 @@ static JSValue js_entry_get(JSContext *ctx, JSValueConst this_val, int magic)
     case PE_NAME:       return JS_DupValue(ctx, e->name);
     case PE_ENTRY_TYPE: return JS_DupValue(ctx, e->entry_type);
     case PE_START_TIME: return JS_DupValue(ctx, e->start_time);
+    /* Web IDL §3.2.4.8 unsigned long long: the Number closest to the value, which is exact below 2^53. */
+    case PE_NAVIGATION_ID: return JS_NewInt64(ctx, (int64_t)e->navigation_id);
     default: break;
     }
-    DFAIL("a PerformanceEntry attribute was installed with a magic naming none of §3's three "
-          "return-what-it-was-initialized-to attributes — `duration` is not one of them, because §3 gives it "
-          "GETTER STEPS that compute and it has its own body");
+    DFAIL("a PerformanceEntry attribute was installed with a magic naming none of §3's attributes that read a "
+          "stored field — `duration` is not one of them, because §3 gives it GETTER STEPS that compute and it "
+          "has its own body");
     return JS_UNDEFINED;
 }
 
@@ -290,11 +308,8 @@ static JSValue js_entry_get_duration(JSContext *ctx, JSValueConst this_val, int 
  * base-first, and on each interface — "if a toJSON operation with a [Default] extended attribute is declared
  * on I" — take each exposed regular attribute in order whose value is a JSON type.
  *
- * WHICH IS FOUR KEYS HERE, AND EVERY PART OF THAT COUNT IS A FACT ABOUT THIS BUILD RATHER THAN A SHORTCUT.
- * §3 declares the `[Default]` toJSON, so §3's attributes are the ones taken; `id` and `navigationId` are not
- * installed (performance_entry.h says why, and what the next diff builds), so they are not exposed and are
- * not among them. NOTHING A DERIVED INTERFACE ADDS APPEARS EITHER, and that is the standard's answer and not
- * this file's: User Timing §2.2's PerformanceMark declares NO toJSON of its own, so §3.7.7.1.1's condition
+ * Which is §3's five attributes in §3's order: §3 declares the `[Default]` toJSON. Nothing a derived interface
+ * adds appears, and that is the standard's answer and not this file's: User Timing §2.2's PerformanceMark declares NO toJSON of its own, so §3.7.7.1.1's condition
  * excludes its members before their types are asked — and `detail` would fail the type test in any case,
  * since Web IDL §2.5.3.1 toJSON's list of JSON types does not contain `any`.
  * THE MAP IS BUILT FROM THE GETTERS and not from the record: "Let value be the result of running the getter
@@ -306,6 +321,7 @@ static JSValue js_entry_tojson(JSContext *ctx, JSValueConst this_val, int argc, 
         { "entryType", js_entry_get,          PE_ENTRY_TYPE },
         { "startTime", js_entry_get,          PE_START_TIME },
         { "duration",  js_entry_get_duration, 0 },
+        { "navigationId", js_entry_get,       PE_NAVIGATION_ID },
     };
     JSValue out;
     size_t i;
@@ -343,13 +359,14 @@ static void performance_entry_install(JSContext *ctx)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "PerformanceEntry.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "PerformanceEntry");
-    /* IN §3's OWN IDL ORDER, minus the two performance_entry.h names as absent. Every one of these getters
+    /* IN §3's OWN IDL ORDER. Every one of these getters
        reaches none of the page's code — each is a JS_DupValue or a double — so each declares that, which is
        what lets a C reader of the property go through the trampoline instead of aborting. */
     idl_install_accessor_no_user_code(ctx, proto, "name", js_entry_get, PE_NAME, -1);
     idl_install_accessor_no_user_code(ctx, proto, "entryType", js_entry_get, PE_ENTRY_TYPE, -1);
     idl_install_accessor_no_user_code(ctx, proto, "startTime", js_entry_get, PE_START_TIME, -1);
     idl_install_accessor_no_user_code(ctx, proto, "duration", js_entry_get_duration, 0, -1);
+    idl_install_accessor_no_user_code(ctx, proto, "navigationId", js_entry_get, PE_NAVIGATION_ID, -1);
     idl_install_method(ctx, proto, "toJSON", g_id_tojson);
     JS_SetClassProto(ctx, g_entry_class, JS_DupValue(ctx, proto));
 
@@ -361,6 +378,18 @@ static void performance_entry_install(JSContext *ctx)
                                          idl_interface_object(ctx, "PerformanceEntry", proto));
     JS_FreeValue(ctx, global);
     JS_FreeValue(ctx, proto);
+
+    /* PERFORMANCE TIMELINE §2: "Each Window has a current navigation id, an integer, initially set to a random integer between 100
+       and 10000 (inclusive)". Drawn from this realm's §10.1 stream (core/crypto/crypto.h), so core/platform.c
+       declares `crypto` ahead of this row; drawn at install so every flow of the realm reads one value. */
+    if (idl_global_names_are_window(realm_global_names(ctx))) {
+        uint8_t b[4];
+        uint32_t r;
+
+        crypto_random_bytes(ctx, CRYPTO_DRAW_NAVIGATION_ID, b, sizeof b);
+        r = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+        realm_value_set(ctx, g_navid_slot, JS_NewInt32(ctx, (int32_t)(100 + r % 9901)));
+    }
 }
 
 void performance_entry_init(JSContext *ctx)
@@ -383,6 +412,9 @@ void performance_entry_init(JSContext *ctx)
                       "PERFORMANCE TIMELINE §3's PerformanceEntry class — the opaque every derived entry "
                       "wears, and this component's declaration latch");
     agent_state_id("performance_entry", &g_id_tojson, "§3's toJSON() declaration");
+    g_navid_slot = realm_value_declare(ctx, "PERFORMANCE TIMELINE §2 a Window's current navigation id");
+    agent_state_realm_slot("performance_entry", &g_navid_slot,
+                           "the per-realm slot PERFORMANCE TIMELINE §2's current navigation id lives in");
     realm_declare_intrinsic(performance_entry_install);
 }
 
@@ -396,4 +428,5 @@ void performance_entry_free(void)
        the live runtime never gave out. */
     g_entry_class = 0;
     g_id_tojson = -1;
+    g_navid_slot = JS_INVALID_CLASS_ID;
 }

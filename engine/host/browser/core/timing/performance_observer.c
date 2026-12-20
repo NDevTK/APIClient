@@ -87,7 +87,7 @@ void performance_observer_declare_entry_type(const char *name, double max_buffer
     for (i = 0; i < g_n_entry_types; i++)
         DCHECK(strcmp(g_entry_types[i], name) != 0,
                "one entry type was declared by two producers — §4.5's array answers WHICH TYPES THIS BUILD CAN "
-               "MINT, so two declarations are two answers to one question and §5.1 step 7.1 would then have two "
+               "MINT, so two declarations are two answers to one question and §5.1 step 4.1 would then have two "
                "producers it cannot tell apart");
     DCHECK(max_buffer_size > 0,
            "an entry type was declared with a maxBufferSize of zero or less — the TIMING ENTRY TYPES REGISTRY "
@@ -155,7 +155,7 @@ static JSValue po_buffer_map(JSContext *ctx)
     return m;
 }
 
-/* §5.1 step 9's "the relevant performance entry tuple of entryType and relevantGlobal". OWNED.
+/* §5.1 step 6's "the relevant performance entry tuple of entryType and relevantGlobal". OWNED.
    `entry_type` IS A PRODUCER'S OWN CONSTANT AND NEVER PAGE INPUT — every mint in this build writes it from a
    string literal of its own standard (USER TIMING §2.1.1 step 4's "mark", §2.1.3's "measure") — so reading
    its bytes here launders no taint. That is asserted rather than assumed, because the one thing that would
@@ -166,15 +166,15 @@ static JSValue po_tuple(JSContext *ctx, JSValueConst entry_type)
     const char *k;
 
     DCHECK(JS_IsString(entry_type),
-           "§5.1 step 9 was asked for the tuple of an entryType that is not a string — PERFORMANCE TIMELINE "
+           "§5.1 step 6 was asked for the tuple of an entryType that is not a string — PERFORMANCE TIMELINE "
            "§3 says an entry's entryType is a DOMString from the entry type registry and every producer here "
            "mints it as a literal, so a non-string means a mint passed a page's value into that field");
     k = JS_ToCString(ctx, entry_type);
-    CHECK(k != NULL, "§5.1 step 9 could not read an entryType it had just asserted is a string");
+    CHECK(k != NULL, "§5.1 step 6 could not read an entryType it had just asserted is a string");
     map = po_buffer_map(ctx);
     t = JS_GetPropertyStr(ctx, map, k);
     DCHECK(JS_IsArray(t),
-           "§5.1 step 9 found no performance entry tuple for an entry type this build minted — the map is "
+           "§5.1 step 6 found no performance entry tuple for an entry type this build minted — the map is "
            "built at install from the SAME declared table §4.5's array is, and po_should_add_entry already "
            "asserts the type was declared, so a missing tuple means the map and that table disagree");
     JS_FreeValue(ctx, map);
@@ -355,7 +355,7 @@ static bool po_type_supported(JSContext *ctx, JSValueConst name)
 static bool po_should_add_entry(JSContext *ctx, JSValueConst entry_type)
 {
     DCHECK(po_type_supported(ctx, entry_type),
-           "§5.1 step 7.1.1 asked `should add entry` of an entry type no producer in this build declared — the "
+           "§5.1 step 4.1.1 asked `should add entry` of an entry type no producer in this build declared — the "
            "algorithm is a ROW OF THE TIMING ENTRY TYPES REGISTRY per type, and this function answers the one "
            "row the declared types have (`mark`: \"Return true\"). A new producer states its own row here");
     return true;
@@ -608,7 +608,7 @@ static void po_queue_task(JSContext *ctx)
 
 /* ---- §5.1 QUEUE A PERFORMANCEENTRY --------------------------------------------------------------------- */
 
-/* §5.1 step 7.1's test over ONE options dictionary: "whose entryTypes member includes entryType or whose type
+/* §5.1 step 4.1's test over ONE options dictionary: "whose entryTypes member includes entryType or whose type
    member equals to entryType". */
 static bool po_options_want(JSContext *ctx, JSValueConst options, JSValueConst entry_type)
 {
@@ -643,71 +643,66 @@ void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
     DCHECK(e != NULL,
            "§5.1 Queue a PerformanceEntry was handed something that is not a PerformanceEntry — its callers are "
            "the mints of the timing standards in this build, each of which has just built one");
-    /* STEPS 1, 5 and 6 (`id` and `navigationId`) are core/timing/performance_entry.h's residual and are not
-       performed here. Everything else is: the observer half is steps 2, 3, 4, 7, 8 and 13, and steps 9-12 are
-       the performance entry buffer below. */
-    interested = JS_NewArray(ctx);                                        /* step 2 */
-    CHECK(!JS_IsException(interested), "§5.1 step 2's interested-observer set could not be allocated");
-    /* STEP 3 is `e->entry_type` and STEP 4 is `ctx`: a C member runs in the realm that DEFINED it, and every
+    /* The observer half is steps 1-5 and 9; steps 6-8 are the performance entry buffer below. */
+    interested = JS_NewArray(ctx);                                        /* step 1 */
+    CHECK(!JS_IsException(interested), "§5.1 step 1's interested-observer set could not be allocated");
+    /* STEP 2 is `e->entry_type` and STEP 3 is `ctx`: a C member runs in the realm that DEFINED it, and every
        producer in this build mints its entry from a member installed on the same realm the page called it on,
        so the entry's relevant global object is this one. */
     list = po_reg_list(ctx);
     n = po_len(ctx, list);
-    for (i = 0; i < n; i++) {                                             /* step 7 */
+    for (i = 0; i < n; i++) {                                             /* step 4 */
         JSValue rec = JS_GetPropertyUint32(ctx, list, i);
         JSValue opts = JS_GetPropertyUint32(ctx, rec, PO_R_OPTIONS);
         uint32_t no = po_len(ctx, opts), j;
         bool wants = false;
 
-        for (j = 0; j < no && !wants; j++) {                              /* step 7.1 */
+        for (j = 0; j < no && !wants; j++) {                              /* step 4.1 */
             JSValue o = JS_GetPropertyUint32(ctx, opts, j);
 
             wants = po_options_want(ctx, o, e->entry_type);
             JS_FreeValue(ctx, o);
         }
-        if (wants && po_should_add_entry(ctx, e->entry_type))             /* step 7.1.1 */
+        if (wants && po_should_add_entry(ctx, e->entry_type))             /* step 4.1.1 */
             po_push(ctx, interested, JS_GetPropertyUint32(ctx, rec, PO_R_OBSERVER));
         JS_FreeValue(ctx, opts);
         JS_FreeValue(ctx, rec);
     }
     JS_FreeValue(ctx, list);
     n = po_len(ctx, interested);
-    for (k = 0; k < n; k++) {                                             /* step 8 */
+    for (k = 0; k < n; k++) {                                             /* step 5 */
         JSValue po = JS_GetPropertyUint32(ctx, interested, k);
         JSValue st = po_state(ctx, po);
         JSValue buffer;
 
-        DCHECK(!JS_IsException(st), "§5.1 step 8 met an interested observer that is not a PerformanceObserver");
+        DCHECK(!JS_IsException(st), "§5.1 step 5 met an interested observer that is not a PerformanceObserver");
         buffer = JS_GetPropertyUint32(ctx, st, PO_S_BUFFER);
-        po_push(ctx, buffer, JS_DupValue(ctx, entry));                    /* step 8.1 */
+        po_push(ctx, buffer, JS_DupValue(ctx, entry));                    /* step 5.1 */
         JS_FreeValue(ctx, buffer);
         JS_FreeValue(ctx, st);
         JS_FreeValue(ctx, po);
     }
     JS_FreeValue(ctx, interested);
     {
-        /* STEPS 9-12 — THE PERFORMANCE ENTRY BUFFER. Step 9 is the tuple, step 10 is §5.6, step 11 is the
-           registry's `should add entry` row, and step 12 appends when the buffer is not full and the row says
-           to. The two declared types both read `Infinite` / "Return true", so step 12 always appends for them
-           TODAY — which is a fact about those rows and not about this code, and §5.6 is performed rather than
-           short-circuited precisely so a later producer whose row states a real maxBufferSize gets the
-           standard's behaviour without this line being revisited.
-           THE ENTRY IS DUP'D AND NOT COPIED: §5.1 step 12 appends the SAME PerformanceEntry the observers in
-           step 8 were handed and the mint is about to return, so a page holding the object it got back from
-           `performance.mark()` is holding the object on the timeline — which is what makes an identity test
-           between them answer as a browser's does. */
-        JSValue tuple = po_tuple(ctx, e->entry_type);                     /* step 9 */
-        bool full = po_buffer_full(ctx, tuple);                           /* step 10 */
+        /* STEPS 6-8 — THE PERFORMANCE ENTRY BUFFER. Step 6 is the tuple, step 7 the registry's `should add
+           entry` row, and step 8 asks PERFORMANCE TIMELINE §5.6 and appends when the buffer is not full. It is
+           asked even though every declared type's maxBufferSize reads `Infinite`, so a producer whose row
+           states a real one gets the standard's behaviour without this line changing.
+           The entry is dup'd and not copied: step 8.2 appends the same PerformanceEntry the observers in step 5
+           were handed and the mint returns, so `performance.mark()`'s result is identical to the entry on the
+           timeline, as in a browser. */
+        JSValue tuple = po_tuple(ctx, e->entry_type);                     /* step 6 */
 
-        if (!full && po_should_add_entry(ctx, e->entry_type)) {           /* steps 11 and 12 */
+        if (po_should_add_entry(ctx, e->entry_type) &&                    /* steps 7 and 8 */
+            !po_buffer_full(ctx, tuple)) {                                /* step 8.1 */
             JSValue buf = JS_GetPropertyUint32(ctx, tuple, PO_T_BUFFER);
 
-            po_push(ctx, buf, JS_DupValue(ctx, entry));
+            po_push(ctx, buf, JS_DupValue(ctx, entry));                   /* step 8.2 */
             JS_FreeValue(ctx, buf);
         }
         JS_FreeValue(ctx, tuple);
     }
-    po_queue_task(ctx);                                                   /* step 13 */
+    po_queue_task(ctx);                                                   /* step 9 */
 }
 
 /* ---- §4.2 observe(), §4.3 takeRecords(), §4.4 disconnect(), §4.5 supportedEntryTypes ---------------------- */
@@ -803,7 +798,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         }
         /* STEP 6.2 REMOVES THE UNSUPPORTED TYPES FROM THE SEQUENCE, and steps 6.4/6.5 then store `options` —
            the SAME dictionary, whose `entryTypes` is the sequence step 6.2 just narrowed. So the narrowed list
-           is written back onto the dictionary rather than kept beside it: §5.1 step 7.1 reads `entryTypes` off
+           is written back onto the dictionary rather than kept beside it: §5.1 step 4.1 reads `entryTypes` off
            the stored options, and a copy left unnarrowed there would make an observer interested in a type
            §4.5 says this build cannot mint. The dictionary is the CONVERSION's own object, not the page's, so
            this write is not observable to script. */
@@ -888,7 +883,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
                     JSValue entry = JS_GetPropertyUint32(ctx, buf, b);
 
                     /* STEP 7.5.2.1's "should add entry with entry and options as parameters" — the TWO-operand
-                       form of the registry row, where §5.1 step 11 asks the one-operand form. Both declared
+                       form of the registry row, where §5.1 step 7 asks the one-operand form. Both declared
                        rows read "Return true", which is an answer that consults neither operand, so the one
                        implementation answers both call shapes; a row that read its `options` (the registry
                        gives `event` such a row, over durationThreshold) would need the operand and would say
