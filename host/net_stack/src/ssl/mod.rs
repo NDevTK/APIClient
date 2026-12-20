@@ -19,6 +19,7 @@ pub mod ssl_info;
 pub mod ssl_lib;
 pub mod ssl_privkey;
 pub mod ssl_session;
+pub mod ssl_session_asn1;
 pub mod ssl_stat;
 pub mod ssl_transcript;
 pub mod t1_enc;
@@ -30,6 +31,8 @@ pub mod tls_record;
 
 #[cfg(test)]
 mod ssl_client_session_cache_unittest;
+#[cfg(test)]
+mod ssl_session_asn1_unittest;
 
 /// The clock tests read: BoGo's shim starts its clock at 1234 seconds, since some code treats zero specially.
 #[cfg(test)]

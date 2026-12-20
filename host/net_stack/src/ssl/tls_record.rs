@@ -79,6 +79,7 @@ const K_MAX_WARNING_ALERTS: u8 = 4;
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
+    ATTEMPT_TO_REUSE_SESSION_IN_DIFFERENT_CONTEXT,
     BAD_ALERT,
     BAD_CHANGE_CIPHER_SPEC,
     BAD_ECC_CERT,

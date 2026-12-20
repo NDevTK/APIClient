@@ -211,6 +211,75 @@ impl<'a> Cbs<'a> {
         }
     }
 
+    /// CBS_get_asn1_uint64: the next INTEGER, which must be minimal, non-negative and fit in 64 bits.
+    pub fn get_asn1_uint64(&mut self) -> Option<u64> {
+        let saved = *self;
+        let value = self
+            .get_asn1(CBS_ASN1_INTEGER)
+            .filter(Cbs::is_unsigned_asn1_integer)
+            .and_then(|bytes| {
+                bytes.data.iter().try_fold(0u64, |out, &b| {
+                    (out >> 56 == 0).then_some((out << 8) | u64::from(b))
+                })
+            });
+        if value.is_none() {
+            *self = saved;
+        }
+        value
+    }
+
+    /// CBS_get_asn1_bool: the next BOOLEAN, whose one octet is DER's 0x00 or 0xff.
+    pub fn get_asn1_bool(&mut self) -> Option<bool> {
+        let saved = *self;
+        let value = self
+            .get_asn1(CBS_ASN1_BOOLEAN)
+            .and_then(|bytes| match bytes.data {
+                [0x00] => Some(false),
+                [0xff] => Some(true),
+                _ => None,
+            });
+        if value.is_none() {
+            *self = saved;
+        }
+        value
+    }
+
+    /// CBS_get_optional_asn1_octet_string: the OCTET STRING explicitly tagged `tag`, if the next element has
+    /// that tag (Some(None) otherwise); None when such an element does not hold exactly one OCTET STRING.
+    pub fn get_optional_asn1_octet_string(&mut self, tag: Asn1Tag) -> Option<Option<Cbs<'a>>> {
+        match self.get_optional_asn1(tag)? {
+            None => Some(None),
+            Some(mut child) => {
+                let out = child.get_asn1(CBS_ASN1_OCTETSTRING)?;
+                child.is_empty().then_some(Some(out))
+            }
+        }
+    }
+
+    /// CBS_get_optional_asn1_uint64: the INTEGER explicitly tagged `tag`, or `default_value` when the next
+    /// element has another tag; None when such an element does not hold exactly one valid INTEGER.
+    pub fn get_optional_asn1_uint64(&mut self, tag: Asn1Tag, default_value: u64) -> Option<u64> {
+        match self.get_optional_asn1(tag)? {
+            None => Some(default_value),
+            Some(mut child) => {
+                let out = child.get_asn1_uint64()?;
+                child.is_empty().then_some(out)
+            }
+        }
+    }
+
+    /// CBS_get_optional_asn1_bool: the BOOLEAN explicitly tagged `tag`, or `default_value` when the next element
+    /// has another tag; None when such an element does not hold exactly one DER BOOLEAN.
+    pub fn get_optional_asn1_bool(&mut self, tag: Asn1Tag, default_value: bool) -> Option<bool> {
+        match self.get_optional_asn1(tag)? {
+            None => Some(default_value),
+            Some(mut child) => {
+                let out = child.get_asn1_bool()?;
+                child.is_empty().then_some(out)
+            }
+        }
+    }
+
     /// CBS_is_valid_asn1_bitstring: a BIT STRING's contents, whose unused bits number at most 7 and are zero.
     pub fn is_valid_asn1_bitstring(&self) -> bool {
         let mut c = *self;
@@ -520,6 +589,24 @@ impl Cbb {
         .expect("nine octets fit a one-octet ASN.1 length");
     }
 
+    /// CBB_add_asn1_octet_string: `data` as an OCTET STRING.
+    pub fn add_asn1_octet_string(&mut self, data: &[u8]) -> CbbResult {
+        self.add_asn1(CBS_ASN1_OCTETSTRING, |child| child.add_bytes(data))
+    }
+
+    /// CBB_add_asn1_bool: DER's BOOLEAN, 0xff for true.
+    pub fn add_asn1_bool(&mut self, value: bool) {
+        self.add_asn1(CBS_ASN1_BOOLEAN, |child| {
+            child.add_u8(if value { 0xff } else { 0 })
+        })
+        .expect("one octet fits a one-octet ASN.1 length");
+    }
+
+    /// CBB_add_asn1_element: an element of tag `tag` whose contents are `data`.
+    pub fn add_asn1_element(&mut self, tag: Asn1Tag, data: &[u8]) -> CbbResult {
+        self.add_asn1(tag, |child| child.add_bytes(data))
+    }
+
     /// add_base128_integer: `v` big-endian in base 128, the high bit set on every byte but the last; zero is
     /// one byte.
     fn add_base128_integer(&mut self, v: u64) {
@@ -594,7 +681,7 @@ impl Cbb {
 
 #[cfg(test)]
 mod tests {
-    use super::{CBS_ASN1_SEQUENCE, Cbb, CbbError, Cbs};
+    use super::{CBS_ASN1_BOOLEAN, CBS_ASN1_INTEGER, CBS_ASN1_SEQUENCE, Cbb, CbbError, Cbs};
 
     /// CBBTest.AddOIDFromText's text rows: each valid text's contents and their round trip, and each invalid
     /// text refused.
@@ -747,6 +834,72 @@ mod tests {
             cbb.add_asn1_uint64(value);
             assert_eq!(cbb.into_bytes(), encoding, "{value}");
         }
+    }
+
+    /// CBSTest.ASN1Uint64, its CBS_get_asn1_uint64 half: kASN1Uint64Tests and kASN1InvalidUint64Tests.
+    #[test]
+    fn get_asn1_uint64() {
+        let tests: [(u64, &[u8]); 7] = [
+            (0, b"\x02\x01\x00"),
+            (1, b"\x02\x01\x01"),
+            (127, b"\x02\x01\x7f"),
+            (128, b"\x02\x02\x00\x80"),
+            (0xdeadbeef, b"\x02\x05\x00\xde\xad\xbe\xef"),
+            (
+                0x0102030405060708,
+                b"\x02\x08\x01\x02\x03\x04\x05\x06\x07\x08",
+            ),
+            (u64::MAX, b"\x02\x09\x00\xff\xff\xff\xff\xff\xff\xff\xff"),
+        ];
+        for (value, encoding) in tests {
+            let mut cbs = Cbs::new(encoding);
+            assert_eq!(cbs.get_asn1_uint64(), Some(value));
+            assert!(cbs.is_empty());
+            let child = Cbs::new(encoding).get_asn1(CBS_ASN1_INTEGER).unwrap();
+            assert_eq!(child.is_valid_asn1_integer(), Some(false));
+            assert!(child.is_unsigned_asn1_integer());
+        }
+        // (encoding, whether it is a valid unsigned INTEGER too large for 64 bits)
+        let invalid: [(&[u8], bool); 5] = [
+            // Bad tag.
+            (b"\x03\x01\x00", false),
+            // Empty contents.
+            (b"\x02\x00", false),
+            // Negative number.
+            (b"\x02\x01\x80", false),
+            // Overflow.
+            (b"\x02\x09\x01\x00\x00\x00\x00\x00\x00\x00\x00", true),
+            // Leading zeros.
+            (b"\x02\x02\x00\x01", false),
+        ];
+        for (encoding, overflow) in invalid {
+            assert_eq!(Cbs::new(encoding).get_asn1_uint64(), None);
+            if let Some(child) = Cbs::new(encoding).get_asn1(CBS_ASN1_INTEGER) {
+                assert_eq!(child.is_unsigned_asn1_integer(), overflow);
+            }
+        }
+    }
+
+    /// CBSTest.GetOptionalASN1Bool.
+    #[test]
+    fn get_optional_asn1_bool() {
+        let tag = 0x0a;
+        assert_eq!(
+            Cbs::new(&[]).get_optional_asn1_bool(tag, false),
+            Some(false)
+        );
+        let k_true = [0x0a, 3, CBS_ASN1_BOOLEAN as u8, 1, 0xff];
+        assert_eq!(
+            Cbs::new(&k_true).get_optional_asn1_bool(tag, false),
+            Some(true)
+        );
+        let k_false = [0x0a, 3, CBS_ASN1_BOOLEAN as u8, 1, 0x00];
+        assert_eq!(
+            Cbs::new(&k_false).get_optional_asn1_bool(tag, true),
+            Some(false)
+        );
+        let k_invalid = [0x0a, 3, CBS_ASN1_BOOLEAN as u8, 1, 0x01];
+        assert_eq!(Cbs::new(&k_invalid).get_optional_asn1_bool(tag, true), None);
     }
 
     /// CBBTest.AddRelativeOIDFromText, its CBS_asn1_relative_oid_to_text half: kValidOIDs and kInvalidDER.

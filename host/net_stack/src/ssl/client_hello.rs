@@ -552,17 +552,18 @@ fn ssl_setup_key_shares<R: CryptoRng + ?Sized>(
     (key_shares, key_share_bytes.into_bytes())
 }
 
-/// do_start_connect's choice of the zone's session to offer: one of a version this connection supports that can
-/// be resumed and has not expired at the clock's reading, which is taken only for such a session. A server's
-/// session or one from another QUIC mode never reaches a client's TLS connection, Chrome sets no PAKE and no
-/// SSL_OP_NO_TICKET, and a renegotiation is handed no session.
+/// do_start_connect's choice of the zone's session to offer: a client's session over TCP, of a version this
+/// connection supports, that can be resumed and has not expired at the clock's reading, which is taken only for
+/// such a session. Chrome sets no PAKE and no SSL_OP_NO_TICKET, and a renegotiation is handed no session.
 fn ssl_offered_session(
     context: &SslContextConfig,
     config: &SslConfig,
     current_time: &mut dyn FnMut() -> u64,
 ) -> Option<SslSession> {
     let s = config.session.as_ref()?;
-    let usable = (context.version_min..=context.version_max).contains(&s.ssl_version)
+    let usable = !s.is_server
+        && !s.is_quic
+        && (context.version_min..=context.version_max).contains(&s.ssl_version)
         && s.session_type() != SslSessionType::NotResumable
         && ssl_session_is_time_valid(s, current_time());
     usable.then(|| s.clone())

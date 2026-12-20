@@ -625,6 +625,7 @@ pub fn tls13_create_session_with_ticket(
     }
     session.timeout = session.timeout.min(server_timeout);
     session.ticket_age_add = ticket_age_add;
+    session.ticket_age_add_valid = true;
     session.ticket = ticket.data().to_vec();
     session.secret = session_psk(tls13_digest(session.cipher), &session.secret, nonce.data());
 

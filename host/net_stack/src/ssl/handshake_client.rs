@@ -281,6 +281,13 @@ fn do_read_server_hello(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wai
                 SSL_AD_ILLEGAL_PARAMETER,
             ));
         }
+        // ssl_session_is_context_valid: a client's session ID context is empty, as Chrome sets none.
+        if !session.sid_ctx.is_empty() {
+            return Err(SslError::alert(
+                Reason::ATTEMPT_TO_REUSE_SESSION_IN_DIFFERENT_CONTEXT,
+                SSL_AD_ILLEGAL_PARAMETER,
+            ));
+        }
         s3.session_reused = true;
     } else {
         // ssl_get_new_session, with the server's session ID (empty when it will not cache, or will send a
@@ -1452,6 +1459,17 @@ mod tls12_tests {
         let h = offered(tls13);
         assert_eq!((h.session_id.len(), ticket_of(&h.message)), (32, vec![]));
         assert_eq!(h.pre_shared_keys.len(), 1);
+        // A server's session, or a QUIC one, is dropped (do_start_connect): no ticket, and a fresh ID.
+        for edit in [
+            (|s: &mut SslSession| s.is_server = true) as fn(&mut SslSession),
+            |s| s.is_quic = true,
+        ] {
+            let mut session = cached_session(0xc02f, true, &[7; 20], b"the ticket");
+            edit(&mut session);
+            let h = offered(session);
+            assert_eq!(ticket_of(&h.message), b"");
+            assert_ne!(h.session_id, [7; 20]);
+        }
     }
 
     /// A ticket resumed: the server echoes the placeholder ID, renews the ticket and finishes first; the client
@@ -1759,6 +1777,18 @@ mod tls12_tests {
             refused(
                 Reason::RESUMED_NON_EMS_SESSION_WITH_EMS_EXTENSION,
                 SSL_AD_HANDSHAKE_FAILURE
+            )
+        );
+        // A session from another session ID context (ssl_session_is_context_valid).
+        let mut other_context = cached_session(0xc02f, true, &[7; 32], &[]);
+        other_context.sid_ctx = b"context".to_vec();
+        let mut p = Peer::offering(false, Some(other_context));
+        let sh = p.server_hello_with_id(&[7; 32], 0xc02f, &[(23, &[])]);
+        assert_eq!(
+            p.handshake(&sh),
+            refused(
+                Reason::ATTEMPT_TO_REUSE_SESSION_IN_DIFFERENT_CONTEXT,
+                SSL_AD_ILLEGAL_PARAMETER
             )
         );
         let mut p = Peer::offering(false, Some(session));

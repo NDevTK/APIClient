@@ -224,6 +224,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ssl_session_asn1"
+path = "fuzz_targets/ssl_session_asn1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "http2_frame_decoder"
 path = "fuzz_targets/http2_frame_decoder.rs"
 test = false

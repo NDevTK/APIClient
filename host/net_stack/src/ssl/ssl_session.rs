@@ -43,6 +43,22 @@ pub struct SslSession {
     /// lifetime hint in seconds (RFC 5077 §3.3).
     pub extended_master_secret: bool,
     pub ticket_lifetime_hint: u32,
+    /// The NewSessionTicket set `ticket_age_add` (a TLS 1.3 ticket's session).
+    pub ticket_age_add_valid: bool,
+    /// The fields a client's handshake leaves at these values, which a decoded session may hold otherwise
+    /// (ssl_session_asn1.rs): the session ID context (empty, as Chrome sets none), the verification result
+    /// (X509_V_OK once the certificate verified), a PSK identity, a client certificate's SHA-256 held in place
+    /// of the certificate, Channel ID's original handshake hash, the server side, QUIC with its early data
+    /// context, and the peer's credential type (TLSEXT_cert_type_x509, RFC 7250 §3's 0).
+    pub sid_ctx: Vec<u8>,
+    pub verify_result: i64,
+    pub psk_identity: Option<Vec<u8>>,
+    pub peer_sha256: Option<[u8; 32]>,
+    pub original_handshake_hash: Vec<u8>,
+    pub is_server: bool,
+    pub is_quic: bool,
+    pub quic_early_data_context: Vec<u8>,
+    pub peer_cert_type: u8,
 }
 
 /// SSLSessionType: how a session would be offered.
