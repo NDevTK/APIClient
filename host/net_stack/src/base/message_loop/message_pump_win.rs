@@ -18,7 +18,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::IO::{
@@ -341,6 +341,7 @@ fn get_sleep_timeout_ms(next_work_info: &NextWorkInfo) -> u32 {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::time::Instant;
 
     #[test]
     #[should_panic(expected = "Quit() called outside of Run()")]

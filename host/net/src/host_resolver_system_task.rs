@@ -3,6 +3,7 @@
 //! sandboxed network service (SystemDnsResolver, in the browser process), as the zone makes it here.
 //!
 //! DnsReloaderMaybeReload is not ported: glibc since 2.26 reloads a changed resolv.conf in getaddrinfo itself.
+//! On Windows the call is ws2_32's getaddrinfo after EnsureWinsockInit (net/base/winsock_init.cc), as Chrome's.
 
 use std::ffi::{CStr, CString};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -25,13 +26,13 @@ pub struct HostResolverFlags {
 
 /// AddressInfo: getaddrinfo's list, which it owns and frees.
 pub struct AddressInfo {
-    ai: *mut libc::addrinfo,
+    ai: *mut sys::AddrInfo,
 }
 
 impl Drop for AddressInfo {
     fn drop(&mut self) {
         // SAFETY: `ai` is the non-null list getaddrinfo returned, freed once here.
-        unsafe { libc::freeaddrinfo(self.ai) };
+        unsafe { sys::freeaddrinfo(self.ai) };
     }
 }
 
@@ -46,7 +47,7 @@ impl AddressInfo {
     /// AddressInfo::Get: getaddrinfo of `host` under `hints`. A name that does not exist (EAI_NONAME, EAI_NODATA)
     /// is ERR_NAME_NOT_RESOLVED; any other failure, such as EAI_AGAIN with no network, is
     /// ERR_NAME_RESOLUTION_FAILED, reported apart.
-    pub fn get(host: &str, hints: &libc::addrinfo) -> AddressInfoAndResult {
+    pub fn get(host: &str, hints: &sys::AddrInfo) -> AddressInfoAndResult {
         let failed = |error, os_error| AddressInfoAndResult {
             info: None,
             error,
@@ -54,15 +55,15 @@ impl AddressInfo {
         };
         // getaddrinfo reads a C string; a name holding NUL names no host (its EAI_NONAME).
         let Ok(name) = CString::new(host) else {
-            return failed(ERR_NAME_NOT_RESOLVED, libc::EAI_NONAME);
+            return failed(ERR_NAME_NOT_RESOLVED, sys::EAI_NONAME);
         };
-        let mut ai: *mut libc::addrinfo = std::ptr::null_mut();
+        let mut ai: *mut sys::AddrInfo = std::ptr::null_mut();
         // SAFETY: `name` is NUL-terminated, `hints` is a valid addrinfo the call only reads, and `ai` is written
         // only on success, with a list freed by AddressInfo's drop.
         let os_error =
-            unsafe { libc::getaddrinfo(name.as_ptr(), std::ptr::null(), hints, &mut ai) };
+            unsafe { sys::getaddrinfo(name.as_ptr().cast(), std::ptr::null(), hints, &mut ai) };
         if os_error != 0 {
-            let error = if os_error != libc::EAI_NONAME && os_error != libc::EAI_NODATA {
+            let error = if os_error != sys::EAI_NONAME && os_error != sys::EAI_NODATA {
                 ERR_NAME_RESOLUTION_FAILED
             } else {
                 ERR_NAME_NOT_RESOLVED
@@ -78,7 +79,7 @@ impl AddressInfo {
     }
 
     /// The list's entries, in getaddrinfo's order.
-    fn entries(&self) -> impl Iterator<Item = &libc::addrinfo> {
+    fn entries(&self) -> impl Iterator<Item = &sys::AddrInfo> {
         // SAFETY: each node of the list getaddrinfo returned lives until the list is freed with `self`.
         std::iter::successors(Some(unsafe { &*self.ai }), |ai| unsafe {
             ai.ai_next.as_ref()
@@ -91,7 +92,7 @@ impl AddressInfo {
         let first = unsafe { &*self.ai };
         (!first.ai_canonname.is_null()).then(|| {
             // SAFETY: as above.
-            unsafe { CStr::from_ptr(first.ai_canonname) }
+            unsafe { CStr::from_ptr(first.ai_canonname.cast_const().cast()) }
                 .to_string_lossy()
                 .into_owned()
         })
@@ -117,20 +118,18 @@ impl AddressInfo {
 }
 
 /// IPEndPoint::FromSockAddr over an entry's address; None for a family other than AF_INET and AF_INET6.
-fn ip_end_point(ai: &libc::addrinfo) -> Option<SocketAddr> {
+fn ip_end_point(ai: &sys::AddrInfo) -> Option<SocketAddr> {
     let len = usize::try_from(ai.ai_addrlen).expect("a sockaddr's length fits usize");
     match ai.ai_family {
-        libc::AF_INET if len >= std::mem::size_of::<libc::sockaddr_in>() => {
+        sys::AF_INET if len >= std::mem::size_of::<sys::SockaddrIn>() => {
             // SAFETY: an AF_INET entry's ai_addr points at a sockaddr_in of the length checked above.
-            let a = unsafe { &*(ai.ai_addr as *const libc::sockaddr_in) };
-            let ip = Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
-            Some(SocketAddr::new(IpAddr::V4(ip), u16::from_be(a.sin_port)))
+            let (addr, port) = sys::v4(unsafe { &*(ai.ai_addr as *const sys::SockaddrIn) });
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::from(addr)), port))
         }
-        libc::AF_INET6 if len >= std::mem::size_of::<libc::sockaddr_in6>() => {
+        sys::AF_INET6 if len >= std::mem::size_of::<sys::SockaddrIn6>() => {
             // SAFETY: an AF_INET6 entry's ai_addr points at a sockaddr_in6 of the length checked above.
-            let a = unsafe { &*(ai.ai_addr as *const libc::sockaddr_in6) };
-            let ip = Ipv6Addr::from(a.sin6_addr.s6_addr);
-            Some(SocketAddr::new(IpAddr::V6(ip), u16::from_be(a.sin6_port)))
+            let (addr, port) = sys::v6(unsafe { &*(ai.ai_addr as *const sys::SockaddrIn6) });
+            Some(SocketAddr::new(IpAddr::V6(Ipv6Addr::from(addr)), port))
         }
         _ => None,
     }
@@ -144,26 +143,27 @@ pub fn system_host_resolver_call(
     address_family: AddressFamily,
     flags: HostResolverFlags,
 ) -> Result<Vec<SocketAddr>, (NetError, i32)> {
+    #[cfg(windows)]
+    sys::ensure_winsock_init();
     // SAFETY: addrinfo is plain data, for which all zeroes is the empty hints getaddrinfo documents.
-    let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
+    let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
     hints.ai_family = match address_family {
-        AddressFamily::Unspecified => libc::AF_UNSPEC,
-        AddressFamily::Ipv4 => libc::AF_INET,
-        AddressFamily::Ipv6 => libc::AF_INET6,
+        AddressFamily::Unspecified => sys::AF_UNSPEC,
+        AddressFamily::Ipv4 => sys::AF_INET,
+        AddressFamily::Ipv6 => sys::AF_INET6,
     };
-    hints.ai_flags = libc::AI_ADDRCONFIG;
+    hints.ai_flags = sys::AI_ADDRCONFIG;
     if flags.loopback_only {
-        hints.ai_flags &= !libc::AI_ADDRCONFIG;
+        hints.ai_flags &= !sys::AI_ADDRCONFIG;
     }
     if flags.canonname {
-        hints.ai_flags |= libc::AI_CANONNAME;
+        hints.ai_flags |= sys::AI_CANONNAME;
     }
     // Only stream sockets' entries, so no address repeats.
-    hints.ai_socktype = libc::SOCK_STREAM;
+    hints.ai_socktype = sys::SOCK_STREAM;
 
     let mut r = AddressInfo::get(host, &hints);
-    let restricted =
-        hints.ai_family != libc::AF_UNSPEC || hints.ai_flags & libc::AI_ADDRCONFIG != 0;
+    let restricted = hints.ai_family != sys::AF_UNSPEC || hints.ai_flags & sys::AI_ADDRCONFIG != 0;
     if restricted
         && r.info
             .as_ref()
@@ -171,11 +171,11 @@ pub fn system_host_resolver_call(
     {
         let mut should_retry = false;
         if flags.default_family_set_due_to_no_ipv6 {
-            hints.ai_family = libc::AF_UNSPEC;
+            hints.ai_family = sys::AF_UNSPEC;
             should_retry = true;
         }
-        if hints.ai_flags & libc::AI_ADDRCONFIG != 0 {
-            hints.ai_flags &= !libc::AI_ADDRCONFIG;
+        if hints.ai_flags & sys::AI_ADDRCONFIG != 0 {
+            hints.ai_flags &= !sys::AI_ADDRCONFIG;
             should_retry = true;
         }
         if should_retry {
@@ -185,6 +185,80 @@ pub fn system_host_resolver_call(
     match r.info {
         Some(info) => Ok(info.create_address_list()),
         None => Err((r.error, r.os_error)),
+    }
+}
+
+/// getaddrinfo and its types, as this OS declares them.
+#[cfg(unix)]
+mod sys {
+    pub use libc::{
+        AF_INET, AF_INET6, AF_UNSPEC, AI_ADDRCONFIG, AI_CANONNAME, EAI_NODATA, EAI_NONAME,
+        SOCK_STREAM, addrinfo as AddrInfo, freeaddrinfo, getaddrinfo, sockaddr_in as SockaddrIn,
+        sockaddr_in6 as SockaddrIn6,
+    };
+    #[cfg(test)]
+    pub use libc::{AF_UNIX, EAI_FAMILY};
+
+    /// An IPv4 entry's address and port, in host order.
+    pub fn v4(a: &SockaddrIn) -> (u32, u16) {
+        (u32::from_be(a.sin_addr.s_addr), u16::from_be(a.sin_port))
+    }
+
+    /// An IPv6 entry's address and port, the port in host order.
+    pub fn v6(a: &SockaddrIn6) -> ([u8; 16], u16) {
+        (a.sin6_addr.s6_addr, u16::from_be(a.sin6_port))
+    }
+}
+
+/// ws2_32's getaddrinfo and its types. The Windows SDK's ws2tcpip.h defines EAI_NONAME as WSAHOST_NOT_FOUND and
+/// EAI_NODATA as EAI_NONAME, so one code is both.
+#[cfg(windows)]
+mod sys {
+    use windows_sys::Win32::Networking::WinSock;
+    pub use windows_sys::Win32::Networking::WinSock::{
+        ADDRINFOA as AddrInfo, SOCKADDR_IN as SockaddrIn, SOCKADDR_IN6 as SockaddrIn6,
+        freeaddrinfo, getaddrinfo,
+    };
+
+    pub const AF_INET: i32 = WinSock::AF_INET as i32;
+    pub const AF_INET6: i32 = WinSock::AF_INET6 as i32;
+    pub const AF_UNSPEC: i32 = WinSock::AF_UNSPEC as i32;
+    pub const AI_ADDRCONFIG: i32 = WinSock::AI_ADDRCONFIG as i32;
+    pub const AI_CANONNAME: i32 = WinSock::AI_CANONNAME as i32;
+    pub const SOCK_STREAM: i32 = WinSock::SOCK_STREAM;
+    pub const EAI_NONAME: i32 = WinSock::WSAHOST_NOT_FOUND;
+    pub const EAI_NODATA: i32 = EAI_NONAME;
+    #[cfg(test)]
+    pub const AF_UNIX: i32 = WinSock::AF_UNIX as i32;
+    /// ws2tcpip.h's EAI_FAMILY.
+    #[cfg(test)]
+    pub const EAI_FAMILY: i32 = WinSock::WSAEAFNOSUPPORT;
+
+    /// An IPv4 entry's address and port, in host order.
+    pub fn v4(a: &SockaddrIn) -> (u32, u16) {
+        // SAFETY: every variant of IN_ADDR's union is the same four bytes.
+        (
+            u32::from_be(unsafe { a.sin_addr.S_un.S_addr }),
+            u16::from_be(a.sin_port),
+        )
+    }
+
+    /// An IPv6 entry's address and port, the port in host order.
+    pub fn v6(a: &SockaddrIn6) -> ([u8; 16], u16) {
+        // SAFETY: every variant of IN6_ADDR's union is the same sixteen bytes.
+        (unsafe { a.sin6_addr.u.Byte }, u16::from_be(a.sin6_port))
+    }
+
+    /// EnsureWinsockInit: Winsock 2.2 started once for the process, which getaddrinfo needs.
+    pub fn ensure_winsock_init() {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(|| {
+            // SAFETY: a zeroed WSADATA is valid output storage.
+            let mut data: WinSock::WSADATA = unsafe { std::mem::zeroed() };
+            // SAFETY: a writable WSADATA.
+            let rc = unsafe { WinSock::WSAStartup(0x0202, &mut data) };
+            assert!(rc == 0, "WSAStartup failed: Winsock error {rc}");
+        });
     }
 }
 
@@ -224,18 +298,18 @@ mod tests {
     #[test]
     fn errors() {
         // SAFETY: all zeroes is the empty hints.
-        let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
-        hints.ai_family = libc::AF_UNIX;
+        let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
+        hints.ai_family = sys::AF_UNIX;
         let r = AddressInfo::get("127.0.0.1", &hints);
         assert!(r.info.is_none());
         assert_eq!(
             (r.error, r.os_error),
-            (ERR_NAME_RESOLUTION_FAILED, libc::EAI_FAMILY)
+            (ERR_NAME_RESOLUTION_FAILED, sys::EAI_FAMILY)
         );
         let r = AddressInfo::get("a\0b", &hints);
         assert_eq!(
             (r.error, r.os_error),
-            (ERR_NAME_NOT_RESOLVED, libc::EAI_NONAME)
+            (ERR_NAME_NOT_RESOLVED, sys::EAI_NONAME)
         );
     }
 
@@ -243,9 +317,9 @@ mod tests {
     #[test]
     fn canonical_name() {
         // SAFETY: all zeroes is the empty hints.
-        let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
-        hints.ai_flags = libc::AI_CANONNAME;
-        hints.ai_socktype = libc::SOCK_STREAM;
+        let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
+        hints.ai_flags = sys::AI_CANONNAME;
+        hints.ai_socktype = sys::SOCK_STREAM;
         let info = AddressInfo::get("127.0.0.1", &hints)
             .info
             .expect("a literal resolves");

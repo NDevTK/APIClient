@@ -4,6 +4,12 @@
 //! (host/src/fetch.rs) is its caller.
 
 mod broker;
+/// Named residual. Not covered: the DnsConfig reads of Windows (dns_config_service_win.cc: the registry's
+/// TCP/IP parameters and policies, and GetAdaptersAddresses' servers and suffixes) and of macOS
+/// (dns_config_service_posix.cc's res_ninit and the SystemConfiguration watcher). Next diff: the Windows reads,
+/// ported beside this one. Absence shows as a zone on Windows or macOS with no DnsConfig to hand the stack's DNS
+/// client.
+#[cfg(target_os = "linux")]
 pub mod dns_config_service_linux;
 pub mod host_resolver_system_task;
 pub mod protocol;

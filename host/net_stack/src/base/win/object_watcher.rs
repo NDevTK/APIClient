@@ -3,7 +3,7 @@
 //! thread that started the watch. The wait thread's DoneWaiting posts the signal to that thread's
 //! MessagePumpForIo (message_pump_win.rs's post_signal), which runs Signal unless the watch stopped meanwhile.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, GetLastError, HANDLE};
@@ -223,6 +223,7 @@ impl SignalTarget for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use windows_sys::Win32::System::Threading::SetEvent;
 
     struct Count(Cell<u32>);

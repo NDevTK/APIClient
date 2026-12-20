@@ -49,6 +49,7 @@ dependencies = [
  "apiclient-net-stack",
  "apiclient-sandbox",
  "libc",
+ "windows-sys",
 ]
 
 [[package]]

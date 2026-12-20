@@ -15,8 +15,15 @@ apiclient-check.workspace = true
 # The state types that cross the protocol: net::RequestPriority.
 apiclient-net-stack.workspace = true
 apiclient-sandbox.workspace = true
-# getaddrinfo(3) and its hints (host_resolver_system_task.rs).
+
+# getaddrinfo(3) and its hints (host_resolver_system_task.rs); the interface table's ioctl and uname
+# (dns_config_service_linux.rs).
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+# ws2_32's getaddrinfo and WSAStartup (host_resolver_system_task.rs): the OS's own interface.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
 
 # testing/wire_native.mjs's driver: replays Chrome's captured requests through the network process.
 [[example]]
