@@ -285,3 +285,10 @@ path = "fuzz_targets/quic_packets.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "zlib_inflate"
+path = "fuzz_targets/zlib_inflate.rs"
+test = false
+doc = false
+bench = false

@@ -20,6 +20,7 @@ behaves as Chrome 155.0.8059.84 does. The test data those projects publish is ca
 | BoringSSL | b780f192ce515ed8ed358f6c0947bd7acce438b9 | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
 | Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `host/net_stack/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
 | Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/net_stack/src/brotli` and its test data | MIT |
+| zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.3.2 (09a1572aa624e5ddb6c075dc013880de70b1b9b9), at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
 | IETF RFC 9001 Appendix A, Sample Packet Protection (its test vectors) | RFC 9001, May 2021 | `host/net_stack/src/quiche/quic/core/quic_framer_test.rs`, `host/net_stack/src/quiche/quic/core/crypto/crypto_utils_test.rs` | BSD-3-Clause (the IETF Trust Legal Provisions' Revised BSD License for Code Components) |
@@ -719,6 +720,33 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+### zlib
+
+```text
+Copyright notice:
+
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Jean-loup Gailly        Mark Adler
+  jloup@gzip.org          madler@alumni.caltech.edu
 ```
 
 ### serde_json_lenient

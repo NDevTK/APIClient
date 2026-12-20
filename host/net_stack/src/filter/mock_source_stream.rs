@@ -26,6 +26,7 @@ struct QueuedResult {
 
 /// MockSourceStream.
 pub struct MockSourceStream {
+    read_one_byte_at_a_time: Cell<bool>,
     results: RefCell<VecDeque<QueuedResult>>,
     awaiting_completion: Cell<bool>,
     dest_buffer: RefCell<Option<(IoBuffer, usize)>>,
@@ -35,6 +36,7 @@ pub struct MockSourceStream {
 impl MockSourceStream {
     pub fn new() -> Self {
         Self {
+            read_one_byte_at_a_time: Cell::new(false),
             results: RefCell::new(VecDeque::new()),
             awaiting_completion: Cell::new(false),
             dest_buffer: RefCell::new(None),
@@ -51,6 +53,14 @@ impl MockSourceStream {
             assert!(data.len() <= 32 * 1024, "a read of {} bytes", data.len());
         }
         let mut results = self.results.borrow_mut();
+        if !data.is_empty() && self.read_one_byte_at_a_time.get() {
+            results.extend(data.iter().map(|&b| QueuedResult {
+                data: vec![b],
+                error: OK,
+                mode,
+            }));
+            return;
+        }
         results.push_back(QueuedResult {
             data: data.to_vec(),
             error,
@@ -84,6 +94,14 @@ impl MockSourceStream {
         } else {
             r.error
         });
+    }
+
+    pub fn set_read_one_byte_at_a_time(&self, read_one_byte_at_a_time: bool) {
+        self.read_one_byte_at_a_time.set(read_one_byte_at_a_time);
+    }
+
+    pub fn awaiting_completion(&self) -> bool {
+        self.awaiting_completion.get()
     }
 }
 
