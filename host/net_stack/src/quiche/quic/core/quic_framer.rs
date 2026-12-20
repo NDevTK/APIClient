@@ -715,6 +715,15 @@ impl QuicFramer {
         self.largest_packet_number = packet_number;
     }
 
+    /// QuicFramerPeer::GetLargestDecryptedPacketNumber.
+    #[cfg(test)]
+    pub(crate) fn largest_decrypted_packet_number_for_tests(
+        &self,
+        space: PacketNumberSpace,
+    ) -> QuicPacketNumber {
+        self.largest_decrypted_packet_numbers[space as usize]
+    }
+
     /// QuicFramerPeer::SetExpectedServerConnectionIDLength.
     #[cfg(test)]
     pub(crate) fn set_expected_server_connection_id_length_for_tests(&mut self, length: u8) {
@@ -1959,9 +1968,7 @@ impl QuicFramer {
             self.next_decrypter = visitor.advance_keys_and_create_current_one_rtt_decrypter();
         }
         let next_encrypter = visitor.create_current_one_rtt_encrypter();
-        let (Some(next_decrypter), Some(next_encrypter)) =
-            (self.next_decrypter.take(), next_encrypter)
-        else {
+        let (Some(_), Some(next_encrypter)) = (&self.next_decrypter, next_encrypter) else {
             apiclient_check::dfail!("Failed to create next crypters");
             return false;
         };
@@ -1969,7 +1976,10 @@ impl QuicFramer {
         self.current_key_phase_bit = !self.current_key_phase_bit;
         self.current_key_phase_first_received_packet_number.clear();
         let forward_secure = EncryptionLevel::ENCRYPTION_FORWARD_SECURE as usize;
-        self.previous_decrypter = self.decrypter[forward_secure].replace(next_decrypter);
+        self.previous_decrypter = std::mem::replace(
+            &mut self.decrypter[forward_secure],
+            self.next_decrypter.take(),
+        );
         self.encrypter[forward_secure] = Some(next_encrypter);
         visitor.on_key_update(reason);
         true

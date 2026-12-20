@@ -1,16 +1,16 @@
 //! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1.
-//! - Named residual. Not covered: the frame cases' packets read whole. Each frame case drives its packet's frame
-//!   bytes, the case data unchanged, through process_ietf_frame_data after its header. Next diff: they move to
-//!   ProcessPacket with their header checks as this direct drive is deleted. Absence shows as a frame case whose
-//!   header no reader checks. The header and packet cases read through ProcessPacket (the QuicFramerTest fixture).
+//! - Named residual. Not covered: the frame cases' packets read whole, each driving its frame bytes through
+//!   process_ietf_frame_data after its header; and the cases whose crypters CryptoUtils::CreateInitialObfuscators
+//!   makes (UndecryptablePacketWithDecrypter, UndecryptableCoalescedPacket, CoalescedPacketWithZeroesRoundTrip,
+//!   ConstructEncryptedPacket*, whose builder also needs QuicPacketCreator). Next diff: the frame cases move to
+//!   ProcessPacket as the direct drive is deleted. Absence shows as a frame case whose header no reader checks.
 //! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
-//!   borrowed mutably while it calls the visitor; the cases only a version without IETF frames runs, or only a
-//!   gQUIC framer's header reader (AckFrameFirstAckBlockLengthZero, AckTruncation*, CleanTruncation,
-//!   WindowUpdateFrame, STOP_WAITING, GOAWAY, public reset, LongPacketHeader, *DiversificationNonce,
-//!   ProcessAndValidateIetfConnectionIdLength*, the gQUIC halves of shared cases); the receive timestamp cases with
-//!   CheckAckPacketSizes' half that sets a maximum per ACK, which no caller in Chrome sets; SCONE's (Scone*,
-//!   TwoScone*); and what only a server calls (BuildOldVersionNegotiationPacket, BuildVersionNegotiationPacket*,
-//!   BuildIetfStatelessResetPacket*, the version negotiation probe cases, and ParsePublicHeaderDispatcher's
+//!   borrowed mutably while it calls the visitor; the cases only gQUIC runs (AckFrameFirstAckBlockLengthZero,
+//!   AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY, public reset, LongPacketHeader,
+//!   *DiversificationNonce, ProcessAndValidateIetfConnectionIdLength*, RetryPacketRejectedWithMultiple*, gQUIC
+//!   halves of shared cases); the receive timestamp cases with CheckAckPacketSizes' half that sets a maximum per
+//!   ACK, which no caller in Chrome sets; SCONE's; and what only a server calls (Build*VersionNegotiation*,
+//!   BuildIetfStatelessResetPacket*, the version negotiation probes, and ParsePublicHeaderDispatcher's
 //!   LongPacketHeaderWithBothConnectionIds, AllZeroPacketParsingFails and ShortHeaderWithNonDefaultConnectionIdLength).
 
 use std::cell::RefCell;
@@ -66,9 +66,9 @@ use super::quic_packets::{
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::{QuicTime, QuicTimeDelta};
 use super::quic_types::{
-    EncryptionLevel, FLAGS_SPIN_BIT, KeyUpdateReason, PacketHeaderFormat, Perspective,
-    QuicConnectionCloseType, QuicEcnCounts, QuicLongHeaderType, QuicPacketCount,
-    QuicPacketNumberLength, QuicStreamId, StatelessResetToken,
+    EncryptionLevel, FLAGS_KEY_PHASE_BIT, FLAGS_SPIN_BIT, KeyUpdateReason, PacketHeaderFormat,
+    PacketNumberSpace, Perspective, QuicConnectionCloseType, QuicEcnCounts, QuicLongHeaderType,
+    QuicPacketCount, QuicPacketNumberLength, QuicStreamId, StatelessResetToken,
 };
 use super::quic_versions::{
     ParsedQuicVersion, all_supported_versions, create_quic_version_label, unsupported_quic_version,
@@ -6196,4 +6196,802 @@ fn spin_bit() {
         t.header().packet_number
     );
     assert!(t.header().spin_bit);
+}
+
+/// The STREAM frame each coalesced case's packets carry, with `data`.
+fn check_coalesced_stream_frame(visitor: &TestQuicVisitor, index: usize, data: &[u8]) {
+    let (frame, frame_data) = &visitor.stream_frames[index];
+    // The stream ID is STREAM_ID's last 3 bytes.
+    assert_eq!(0x00FFFFFF & STREAM_ID, frame.stream_id);
+    assert!(frame.fin);
+    assert_eq!(STREAM_OFFSET, frame.offset);
+    assert_eq!(data, frame_data.as_slice());
+}
+
+/// The length of the first packet of the coalesced cases.
+const FIRST_COALESCED_PACKET_SIZE: usize = 46;
+
+#[test]
+fn coalesced_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x79,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'H', b'E', b'L', b'L',
+        b'O', b'_', b'W', b'O',
+        b'R', b'L', b'D', b'?',
+    ];
+    assert_eq!(0xD3, packet_ietf[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+
+    assert_eq!(1, t.visitor.coalesced_packets.len());
+    let coalesced = t.visitor.coalesced_packets[0].clone();
+    assert!(t.process_packet(&coalesced));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(2, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 1, b"HELLO_WORLD?");
+}
+
+#[test]
+fn coalesced_packet_with_udp_padding() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // padding
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+    assert_eq!(0, t.visitor.coalesced_packets.len());
+}
+
+#[test]
+fn coalesced_packet_with_different_version() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_v1: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xE3,
+        // garbage version
+        0x6b, 0x33, 0x43, 0xcf,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x79,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'H', b'E', b'L', b'L',
+        b'O', b'_', b'W', b'O',
+        b'R', b'L', b'D', b'?',
+    ];
+    assert_eq!(0xE3, packet_v1[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(t.process_packet(&packet_v1));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+
+    assert_eq!(1, t.visitor.coalesced_packets.len());
+    let coalesced = t.visitor.coalesced_packets[0].clone();
+    assert!(t.process_packet(&coalesced));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    // The version mismatch is reported.
+    assert_eq!(1, t.visitor.version_mismatch);
+}
+
+#[test]
+fn coalesced_packet_with_unknown_version() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // garbage version
+        b'G', b'A', b'B', b'G',
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x79,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'H', b'E', b'L', b'L',
+        b'O', b'_', b'W', b'O',
+        b'R', b'L', b'D', b'?',
+    ];
+    assert_eq!(0xD3, packet_ietf[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+
+    assert_eq!(1, t.visitor.coalesced_packets.len());
+    let coalesced = t.visitor.coalesced_packets[0].clone();
+    assert!(t.process_packet(&coalesced));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    // The version mismatch is reported.
+    assert_eq!(1, t.visitor.version_mismatch);
+}
+
+#[test]
+fn undecryptable_packet_without_decrypter() {
+    let mut t = QuicFramerTest::new();
+    t.framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    #[rustfmt::skip]
+    let packet49: Vec<u8> = vec![
+        // public flags (long header with packet type HANDSHAKE and
+        // 4-byte packet number)
+        0xE3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x00,
+        // source connection ID length
+        0x08,
+        // source connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // long header packet length
+        0x24,
+        // packet number
+        0x12, 0x34, 0x56, 0x00,
+        // padding frames
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    // Decryption without the Handshake crypter fails.
+    assert!(!t.process_packet(&packet49));
+    assert_eq!(QuicErrorCode::QUIC_DECRYPTION_FAILURE, t.framer.error());
+    assert_eq!(1, t.visitor.undecryptable_packets.len());
+    assert_eq!(1, t.visitor.undecryptable_decryption_levels.len());
+    assert_eq!(1, t.visitor.undecryptable_has_decryption_keys.len());
+    assert_eq!(
+        hex(&packet49),
+        hex(&t.visitor.undecryptable_packets[0]),
+        "undecryptable packet"
+    );
+    assert_eq!(
+        EncryptionLevel::ENCRYPTION_HANDSHAKE,
+        t.visitor.undecryptable_decryption_levels[0]
+    );
+    assert!(!t.visitor.undecryptable_has_decryption_keys[0]);
+}
+
+#[test]
+fn mismatched_coalesced_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x79,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'H', b'E', b'L', b'L',
+        b'O', b'_', b'W', b'O',
+        b'R', b'L', b'D', b'?',
+    ];
+    assert_eq!(0xD3, packet_ietf[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+    assert_eq!(0, t.visitor.coalesced_packets.len());
+}
+
+#[test]
+fn invalid_coalesced_packet() {
+    let mut t = QuicFramerTest::new();
+    t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // first coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x1E,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // frame type (IETF_STREAM frame with FIN, LEN, and OFFSET bits set)
+        0x08 | 0x01 | 0x02 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC,
+        0x32, 0x10, 0x76, 0x54,
+        // data length
+        VAR_INT62_ONE_BYTE + 0x0c,
+        // data
+        b'h', b'e', b'l', b'l',
+        b'o', b' ', b'w', b'o',
+        b'r', b'l', b'd', b'!',
+        // second coalesced packet
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version would be here but we cut off the invalid coalesced header.
+    ];
+    assert_eq!(0xD3, packet_ietf[FIRST_COALESCED_PACKET_SIZE]);
+    assert!(t.process_packet(&packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(t.visitor.header.is_some());
+    assert_eq!(1, t.visitor.stream_frames.len());
+    assert_eq!(0, t.visitor.ack_frames.len());
+    check_coalesced_stream_frame(&t.visitor, 0, b"hello world!");
+    assert_eq!(0, t.visitor.coalesced_packets.len());
+}
+
+#[test]
+fn multiple_packet_number_spaces() {
+    let mut t = QuicFramerTest::new();
+    t.framer.enable_multiple_packet_number_spaces_support();
+    #[rustfmt::skip]
+    let long_header_packet_ietf: Vec<u8> = vec![
+        // public flags (long header with packet type ZERO_RTT_PROTECTED and
+        // 4-byte packet number)
+        0xD3,
+        // version
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // long header packet length
+        0x05,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+        // padding frame
+        0x00,
+    ];
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_ZERO_RTT,
+        Box::new(TestDecrypter::default()),
+    );
+    t.framer
+        .remove_decrypter(EncryptionLevel::ENCRYPTION_INITIAL);
+    assert!(t.process_packet(&long_header_packet_ietf));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    let largest =
+        |t: &QuicFramerTest, space| t.framer.largest_decrypted_packet_number_for_tests(space);
+    assert!(!largest(&t, PacketNumberSpace::INITIAL_DATA).is_initialized());
+    assert!(!largest(&t, PacketNumberSpace::HANDSHAKE_DATA).is_initialized());
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER),
+        largest(&t, PacketNumberSpace::APPLICATION_DATA)
+    );
+
+    #[rustfmt::skip]
+    let short_header_packet: Vec<u8> = vec![
+        // type (short header, 1 byte packet number)
+        0x40,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x79,
+        // padding frame
+        0x00, 0x00, 0x00,
+    ];
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
+        Box::new(TestDecrypter::default()),
+    );
+    t.framer
+        .remove_decrypter(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+    assert!(t.process_packet(&short_header_packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert!(!largest(&t, PacketNumberSpace::INITIAL_DATA).is_initialized());
+    assert!(!largest(&t, PacketNumberSpace::HANDSHAKE_DATA).is_initialized());
+    assert_eq!(
+        QuicPacketNumber::new(PACKET_NUMBER + 1),
+        largest(&t, PacketNumberSpace::APPLICATION_DATA)
+    );
+}
+
+/// EncryptPacketWithTagAndPhase: `packet` with its key phase bit `phase`, encrypted whole, header and all, by a
+/// TaggingEncrypter of `tag`.
+fn encrypt_packet_with_tag_and_phase(packet: &QuicPacket<'_>, tag: u8, phase: bool) -> Vec<u8> {
+    let mut packet_data = packet.data().to_vec();
+    if phase {
+        packet_data[0] |= FLAGS_KEY_PHASE_BIT;
+    } else {
+        packet_data[0] &= !FLAGS_KEY_PHASE_BIT;
+    }
+    let mut crypter = TaggingEncrypter::new(tag);
+    let plaintext_length = packet_data.len();
+    packet_data.resize(crypter.get_ciphertext_size(plaintext_length), 0);
+    let length = crypter
+        .encrypt_packet(0, &[], plaintext_length, &mut packet_data)
+        .expect("the packet encrypts");
+    packet_data.truncate(length);
+    packet_data
+}
+
+/// The key update cases' fixture: a StrictTaggingDecrypter of key 0 at the 1-RTT level, and the short header the
+/// peer's packets carry.
+fn key_update_test(support_key_update: bool) -> (QuicFramerTest, QuicPacketHeader<'static>) {
+    let mut t = QuicFramerTest::new();
+    // A StrictTaggingDecrypter rather than set_decrypter_level's TestDecrypter.
+    t.framer.install_decrypter(
+        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
+        Box::new(TaggingDecrypter::strict(0)),
+    );
+    if support_key_update {
+        t.framer.set_key_update_support_for_connection(true);
+    }
+    let header = QuicPacketHeader {
+        destination_connection_id: framer_test_connection_id(),
+        version_flag: false,
+        packet_number: QuicPacketNumber::new(PACKET_NUMBER),
+        ..QuicPacketHeader::default()
+    };
+    (t, header)
+}
+
+impl QuicFramerTest {
+    /// A padding packet with `header`, built as the client sends it, then encrypted with `tag` and `phase` and
+    /// read as the server.
+    fn process_key_phase_packet(
+        &mut self,
+        header: &QuicPacketHeader<'_>,
+        tag: u8,
+        phase: bool,
+    ) -> bool {
+        let frames = [QuicFrame::Padding(QuicPaddingFrame::default())];
+        self.framer
+            .set_perspective_for_tests(Perspective::IS_CLIENT);
+        let data = build_unsized_data_packet(&mut self.framer, header, &frames, None)
+            .expect("the packet is built");
+        let encrypted = encrypt_packet_with_tag_and_phase(&data, tag, phase);
+        self.framer
+            .set_perspective_for_tests(Perspective::IS_SERVER);
+        self.process_packet(&encrypted)
+    }
+
+    /// The visitor's key update count, next key count and first-packet-in-key-phase count.
+    fn key_counts(&self) -> (usize, u8, usize) {
+        (
+            self.visitor.key_update_reasons.len(),
+            self.visitor.derive_next_key_count,
+            self.visitor.decrypted_first_packet_in_key_phase_count,
+        )
+    }
+}
+
+#[test]
+fn key_update() {
+    let (mut t, mut header) = key_update_test(true);
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    // A valid packet with phase 0, key 0: no key update.
+    assert_eq!((0, 0, 1), t.key_counts());
+
+    header.packet_number += 1;
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    // A valid packet with phase 1, key 1: a key update.
+    assert_eq!(KeyUpdateReason::kRemote, t.visitor.key_update_reasons[0]);
+    assert_eq!((1, 1, 2), t.key_counts());
+
+    header.packet_number += 1;
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    // Another valid packet with phase 1, key 1: no key update.
+    assert_eq!((1, 1, 2), t.key_counts());
+
+    // Another key update.
+    header.packet_number += 1;
+    assert!(t.process_key_phase_packet(&header, 2, false));
+    assert_eq!(KeyUpdateReason::kRemote, t.visitor.key_update_reasons[1]);
+    assert_eq!((2, 2, 3), t.key_counts());
+}
+
+#[test]
+fn key_update_old_packet_after_update() {
+    let (mut t, mut header) = key_update_test(true);
+    // Packet N with phase 0.
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((0, 0, 1), t.key_counts());
+    // Packet N+2 with phase 1.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 2);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 2), t.key_counts());
+    // Packet N+1 with phase 0, of the previous phase after one of the new phase, decrypts and updates nothing.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 1);
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 1, 2), t.key_counts());
+}
+
+#[test]
+fn key_update_old_packet_after_discard_previous_one_rtt_keys() {
+    let (mut t, mut header) = key_update_test(true);
+    // Packet N with phase 0.
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((0, 0, 1), t.key_counts());
+    // Packet N+2 with phase 1.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 2);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 2), t.key_counts());
+    t.framer.discard_previous_one_rtt_keys();
+    // Packet N+1 with phase 0 no longer decrypts, and updates nothing.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 1);
+    assert!(!t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 1, 2), t.key_counts());
+}
+
+#[test]
+fn key_update_packets_out_of_order() {
+    let (mut t, mut header) = key_update_test(true);
+    // Packet N with phase 0.
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((0, 0, 1), t.key_counts());
+    // Packet N+2 with phase 1.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 2);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 2), t.key_counts());
+    // Packet N+1 with phase 1, of the new phase out of order, decrypts and updates nothing.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 1);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 2), t.key_counts());
+}
+
+#[test]
+fn key_update_wrong_key() {
+    let (mut t, mut header) = key_update_test(true);
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    // A valid packet with phase 0, key 0: no key update.
+    assert_eq!((0, 0, 1), t.key_counts());
+    assert_eq!(0, t.framer.potential_peer_key_update_attempt_count());
+
+    // Phase 1 but key 2: not read and no key update, though the next decrypter was made to try it.
+    header.packet_number += 1;
+    assert!(!t.process_key_phase_packet(&header, 2, true));
+    assert_eq!((0, 1, 1), t.key_counts());
+    assert_eq!(1, t.framer.potential_peer_key_update_attempt_count());
+
+    // Phase 1 but key 0: not read and no key update.
+    header.packet_number += 1;
+    assert!(!t.process_key_phase_packet(&header, 0, true));
+    assert_eq!((0, 1, 1), t.key_counts());
+    assert_eq!(2, t.framer.potential_peer_key_update_attempt_count());
+
+    // Phase 0 but key 1: not read and no key update.
+    header.packet_number += 1;
+    assert!(!t.process_key_phase_packet(&header, 1, false));
+    assert_eq!((0, 1, 1), t.key_counts());
+    assert_eq!(2, t.framer.potential_peer_key_update_attempt_count());
+
+    // Phase 0 and key 0: read, and the attempt count resets.
+    header.packet_number += 1;
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((0, 1, 1), t.key_counts());
+    assert_eq!(0, t.framer.potential_peer_key_update_attempt_count());
+}
+
+#[test]
+fn key_update_received_when_not_enabled() {
+    let (mut t, header) = key_update_test(false);
+    // A packet in the next key phase without key update enabled does not read.
+    assert!(!t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((0, 0, 0), t.key_counts());
+}
+
+#[test]
+fn key_update_locally_initiated() {
+    let (mut t, mut header) = key_update_test(true);
+    assert!(
+        t.framer
+            .do_key_update(&mut t.visitor, KeyUpdateReason::kLocalForTests)
+    );
+    // The key update is counted, no packet of the new phase received yet.
+    assert_eq!(
+        KeyUpdateReason::kLocalForTests,
+        t.visitor.key_update_reasons[0]
+    );
+    assert_eq!((1, 1, 0), t.key_counts());
+
+    // Packet N with phase 1 decrypts, the first of its phase.
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 1), t.key_counts());
+
+    // Packet N-1 with phase 0, of the previous phase after one of the new phase, decrypts.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER - 1);
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 1, 1), t.key_counts());
+
+    // Packet N+1 with phase 0 and key 0 does not decrypt, though the previous key's, being newer than a packet
+    // of the current phase.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 1);
+    assert!(!t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 2, 1), t.key_counts());
+}
+
+#[test]
+fn key_update_locally_initiated_received_old_packet() {
+    let (mut t, mut header) = key_update_test(true);
+    assert!(
+        t.framer
+            .do_key_update(&mut t.visitor, KeyUpdateReason::kLocalForTests)
+    );
+    assert_eq!((1, 1, 0), t.key_counts());
+
+    // Packet N with phase 0, of the previous phase before any of the new phase, decrypts and is not the first of
+    // a phase.
+    assert!(t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 1, 0), t.key_counts());
+
+    // Packet N+1 with phase 1 is the first of its phase.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 1);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    assert_eq!((1, 1, 1), t.key_counts());
+
+    // Packet N+2 with phase 0 and key 0 does not decrypt, being newer than a packet of the current phase.
+    header.packet_number = QuicPacketNumber::new(PACKET_NUMBER + 2);
+    assert!(!t.process_key_phase_packet(&header, 0, false));
+    assert_eq!((1, 2, 1), t.key_counts());
+}
+
+#[test]
+fn key_update_on_first_received_packet() {
+    let (mut t, mut header) = key_update_test(true);
+    header.packet_number = QuicPacketNumber::new(123);
+    assert!(t.process_key_phase_packet(&header, 1, true));
+    // A valid packet with phase 1, key 1: a key update.
+    assert_eq!((1, 1, 1), t.key_counts());
 }
