@@ -4141,6 +4141,8 @@ bool used_value_abs_auto_height_read(lxb_dom_element_t *el)
     return uv_abs_reads_auto_height(el, css_computed_length(el, "height"));
 }
 
+static bool uv_cb_width_ask(lxb_dom_element_t *el);
+
 bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
 {
     lxb_dom_element_t *anc = NULL;
@@ -4165,6 +4167,9 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
 
         if (!used_value_inline_cb_ask(anc, &est, &r)) return false;
     }
+    /* The solve reads the containing block's width on both axes: §10.3.7's constraint equation, and the
+       percentages of the margins and paddings §10.6.4's equation holds. */
+    if (!uv_cb_width_ask(el)) return false;
     /* A table is sized by CSS 2.1 §17.5.2 and §17.5.3, whose walks are each cell's intrinsic widths and, on
        the block axis, its content height. */
     if (box == UV_BOX_TABLE) {
