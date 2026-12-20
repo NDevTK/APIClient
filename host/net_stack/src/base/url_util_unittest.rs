@@ -1,10 +1,12 @@
 //! net/base/url_util_unittest.cc at 155.0.8059.84: CompliantHost, kNonUniqueNameTestData, GetHostAndPort and
-//! GetHostAndOptionalPort and GetIdentityFromURL case for case, and this port's own cases for the CanonicalizeHost entry points, which
+//! GetHostAndOptionalPort, GetIdentityFromURL, IsLocalhost's HostStringIsLocalhost rows and IsLocalHostname case for
+//! case, and this port's own cases for the CanonicalizeHost entry points, which
 //! url_util_unittest.cc does not test directly.
 
 use super::url_util::{
     canonicalize_file_host, canonicalize_host, canonicalize_host_supports_bare_ipv6,
-    is_canonicalized_host_compliant, is_hostname_non_unique,
+    host_string_is_localhost, is_canonicalized_host_compliant, is_hostname_non_unique,
+    is_local_hostname,
 };
 use crate::url::gurl::Gurl;
 use crate::url::scheme_host_port::SchemeHostPort;
@@ -368,4 +370,84 @@ fn get_identity_from_url_utf8() {
     let (username, password) = super::url_util::get_identity_from_url(&url);
     assert_eq!(username, "foo");
     assert_eq!(password, "\u{4f60}\u{597d}");
+}
+
+/// IsLocalhost, its HostStringIsLocalhost rows; IsLocalhost(GURL) is not ported.
+#[test]
+fn is_localhost() {
+    for host in [
+        "localhost",
+        "localHosT",
+        "localhost.",
+        "localHost.",
+        "127.0.0.1",
+        "127.0.1.0",
+        "127.1.0.0",
+        "127.0.0.255",
+        "127.0.255.0",
+        "127.255.0.0",
+        "::1",
+        "0:0:0:0:0:0:0:1",
+        "foo.localhost",
+        "foo.localhost.",
+        "foo.localhoST",
+        "foo.localhoST.",
+    ] {
+        assert!(host_string_is_localhost(host.as_bytes()), "{host}");
+    }
+    for host in [
+        "localhost.localdomain",
+        "localhost.localDOMain",
+        "localhost.localdomain.",
+        "localhost6",
+        "localhost6.",
+        "localhost6.localdomain6",
+        "localhost6.localdomain6.",
+        "localhostx",
+        "localhost.x",
+        "foo.localdomain",
+        "foo.localdomain.x",
+        "localhost6x",
+        "localhost.localdomain6",
+        "localhost6.localdomain",
+        "127.0.0.1.1",
+        ".127.0.0.255",
+        "::2",
+        "::1:1",
+        "0:0:0:0:1:0:0:1",
+        "::1:1",
+        "0:0:0:0:0:0:0:0:1",
+        "foo.localhost.com",
+        "foo.localhoste",
+        "foo.localhos",
+        "[::1]",
+    ] {
+        assert!(!host_string_is_localhost(host.as_bytes()), "{host}");
+    }
+}
+
+#[test]
+fn is_local_hostname_cases() {
+    for host in [
+        "localhost",
+        "localhost.",
+        "LOCALhost",
+        "LOCALhost.",
+        "abc.localhost",
+        "abc.localhost.",
+        "abc.LOCALhost",
+        "abc.LOCALhost.",
+        "abc.def.localhost",
+    ] {
+        assert!(is_local_hostname(host.as_bytes()), "{host}");
+    }
+    for host in [
+        "localhost.actuallynot",
+        "notlocalhost",
+        "notlocalhost.",
+        "still.notlocalhost",
+        "localhostjustkidding",
+    ] {
+        assert!(!is_local_hostname(host.as_bytes()), "{host}");
+    }
 }

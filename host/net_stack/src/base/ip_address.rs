@@ -149,6 +149,21 @@ impl IpAddress {
         Some(address)
     }
 
+    /// IsLoopback: 127.0.0.0/8, or ::1.
+    pub fn is_loopback(&self) -> bool {
+        if self.is_ipv4() {
+            return self.ip_address[0] == 127;
+        }
+        if self.is_ipv6() {
+            let (last, rest) = self
+                .ip_address
+                .split_last()
+                .expect("an IPv6 address has 16 bytes");
+            return rest.iter().all(|&b| b == 0) && *last == 1;
+        }
+        false
+    }
+
     /// IsPubliclyRoutable: false for an address in an IANA range reserved for networks that are not publicly
     /// routable; an address that is neither IPv4 nor IPv6 is routable.
     pub fn is_publicly_routable(&self) -> bool {
@@ -168,6 +183,15 @@ impl IpAddress {
 }
 
 /// ConvertIPv4ToIPv4MappedIPv6.
+/// ParseURLHostnameToAddress: `hostname` as a URL's host spells an IP address: IPv6 in brackets, IPv4 without.
+pub fn parse_url_hostname_to_address(hostname: &[u8]) -> Option<IpAddress> {
+    if hostname.len() >= 2 && hostname[0] == b'[' && hostname[hostname.len() - 1] == b']' {
+        return IpAddress::from_ip_literal(&hostname[1..hostname.len() - 1])
+            .filter(IpAddress::is_ipv6);
+    }
+    IpAddress::from_ip_literal(hostname).filter(IpAddress::is_ipv4)
+}
+
 pub fn convert_ipv4_to_ipv4_mapped_ipv6(address: &IpAddress) -> IpAddress {
     assert!(address.is_ipv4(), "only an IPv4 address is mapped");
     IpAddress {

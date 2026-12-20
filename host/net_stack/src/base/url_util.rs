@@ -102,6 +102,23 @@ pub fn is_canonicalized_host_compliant(host: &[u8]) -> bool {
     most_recent_component_started_alphanumeric
 }
 
+/// HostStringIsLocalhost: `host` is a loopback IP literal, or a local hostname.
+pub fn host_string_is_localhost(host: &[u8]) -> bool {
+    match IpAddress::from_ip_literal(host) {
+        Some(ip_address) => ip_address.is_loopback(),
+        None => is_local_hostname(host),
+    }
+}
+
+/// IsLocalHostname: `localhost` or a name under `.localhost` (RFC 6761 §6.3 Domain Name Reservation Considerations
+/// for "localhost."), case-insensitively, with or without a trailing dot.
+pub fn is_local_hostname(host: &[u8]) -> bool {
+    let host = host.strip_suffix(b".").unwrap_or(host);
+    host.eq_ignore_ascii_case(b"localhost")
+        || (host.len() >= b".localhost".len()
+            && host[host.len() - b".localhost".len()..].eq_ignore_ascii_case(b".localhost"))
+}
+
 /// IsHostnameNonUnique: whether `hostname` names no unique public host: an IP address in an IANA range reserved
 /// for networks that are not publicly routable, or a name with no ICANN registry (private registries chain to
 /// ICANN ones and so do not count) that is not itself a registry. A malformed name is treated as unique.

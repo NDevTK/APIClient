@@ -1,9 +1,10 @@
 //! net/base/ip_address_unittest.cc at 155.0.8059.84: the cases for what this port has, AssignFromIPLiteral,
-//! IsPubliclyRoutable, IsIPv4MappedIPv6 and the IPv4-mapped conversions. Tables are (address, is_reserved),
+//! IsLoopback, IsPubliclyRoutable, IsIPv4MappedIPv6, the IPv4-mapped conversions and ParseURLHostnameToAddress. Tables are (address, is_reserved),
 //! extracted from the file.
 
 use super::ip_address::{
     IpAddress, convert_ipv4_mapped_ipv6_to_ipv4, convert_ipv4_to_ipv4_mapped_ipv6,
+    parse_url_hostname_to_address,
 };
 
 #[rustfmt::skip]
@@ -200,5 +201,47 @@ fn convert_ipv4_mapped_ipv6_to_ipv4_case() {
     assert_eq!(
         convert_ipv4_mapped_ipv6_to_ipv4(&ipv4mapped_address),
         IpAddress::from_bytes(&[192, 168, 0, 1])
+    );
+}
+
+#[test]
+fn is_loopback() {
+    let literal = |s: &[u8]| IpAddress::from_ip_literal(s).expect("a literal");
+    assert!(literal(b"127.0.0.1").is_loopback());
+    assert!(!literal(b"128.0.0.1").is_loopback());
+    assert!(literal(b"::1").is_loopback());
+    assert!(!literal(b"::2").is_loopback());
+    assert!(!literal(b"1::1").is_loopback());
+    assert!(!IpAddress::default().is_loopback());
+}
+
+#[test]
+fn parse_url_hostname_to_address_fail_parse() {
+    for bad in [
+        &b"bad value"[..],
+        b"bad:value",
+        b"",
+        b"192.168.0.1:30",
+        b"  192.168.0.1  ",
+        b"::1",
+        b"[192.169.0.1]",
+        b"[]",
+    ] {
+        assert_eq!(parse_url_hostname_to_address(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn parse_url_hostname_to_address_ipv4() {
+    let address = parse_url_hostname_to_address(b"192.168.0.1").expect("an IPv4 host");
+    assert_eq!(address.bytes(), [192, 168, 0, 1]);
+}
+
+#[test]
+fn parse_url_hostname_to_address_ipv6() {
+    let address = parse_url_hostname_to_address(b"[1:abcd::3:4:ff]").expect("an IPv6 host");
+    assert_eq!(
+        address.bytes(),
+        [0, 1, 171, 205, 0, 0, 0, 0, 0, 0, 0, 3, 0, 4, 0, 255]
     );
 }
