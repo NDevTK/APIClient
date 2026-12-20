@@ -1354,6 +1354,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/lhprec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
     /* HTML_NAVDEST's record: a route the document pushes and a member it assigns to `location.hash`. */
     { "https://x.test/api/navdestrec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
+    /* HTML_UNKADDR's record: the members the document gates and then hands to an address arrival. */
+    { "https://x.test/api/unkaddrrec", "application/json", "{\"p\":\"/a\",\"r\":\"/a\",\"s\":\"?a\",\"n\":\"/a\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -2500,6 +2502,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/hashlink.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
+#include "fixture/unkaddr.h"
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
 #include "fixture/csident.h"
@@ -3183,6 +3186,7 @@ TF_DOCS[] = {
     { "hashlink", HTML_HASHLINK },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
+    { "unkaddr", HTML_UNKADDR },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
     { "csident", HTML_CSIDENT },

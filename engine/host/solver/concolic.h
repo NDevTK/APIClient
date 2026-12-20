@@ -1702,6 +1702,8 @@ void        concolic_propose(const char *read, int nonempty);
    the string domain of the read proposes its example, pending as concolic_propose's is. 1 when a proposal is
    pending; 0 where none is made (a candidate's world, an example still held, or no String in the facet). */
 int         concolic_propose_present(JSValueConst v);
+/* 1 when `v` is a source's own read with an identity, the value concolic_propose_present proposes for. */
+int         concolic_reads_source(JSValueConst v);
 int         concolic_propose_pending(void);
 /* Runs the pending proposal's next units as the running flow's work: 1 once composed and installed, 0 when the
    policy took the thread. Installed, every read of the component and of its getter, and every value this flow

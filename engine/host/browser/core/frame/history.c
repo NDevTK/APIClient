@@ -288,6 +288,7 @@ typedef struct {
        between them -- and a table left in a C local would not survive that. It is walked by hpr_visit for the
        same reason every other slot is. */
     JSValue                 classic_sym;
+    uint8_t                 proposed;   /* step 5's url had its domain's proposal asked (document_address_propose) */
 } HprState;
 
 static void hpr_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -335,6 +336,13 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     DCHECK(argc >= 2, "pushState/replaceState ran with fewer than its two required arguments — `any data` and "
                       "`DOMString unused` are both required, so §3.6's arity check answered that before this "
                       "body was entered");
+    /* Step 5's url, a source's own read holding no example, takes its domain's proposal before any step runs: the
+       flow composes it as its next work and this stage re-enters reading it. */
+    if (argc >= 3 && !s->proposed && document_address_propose(argv[2])) {
+        s->proposed = 1;
+        JS_FreeValue(ctx, cb_result);
+        return JS_STEP_YIELD;
+    }
     /* STEP 3: "let serializedData be StructuredSerializeForStorage(data). Rethrow any exceptions." IT IS FIRST,
        and that order is observable: `history.pushState(function(){}, "", "https://other/")` is a
        DataCloneError and not a SecurityError.

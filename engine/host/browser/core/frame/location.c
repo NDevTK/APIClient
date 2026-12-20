@@ -1202,6 +1202,7 @@ static void loc_nav_visit(JSContext *ctx, void *st, JSStepVisit *v)
 typedef struct {
     LocNavigate nav;
     uint8_t started;
+    uint8_t proposed;   /* a component setter's value had its domain's proposal asked (document_address_propose) */
     JSValue bailout;
 } LocSetState;
 
@@ -1290,6 +1291,12 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* §7.2.4's href setter step 2 DESTINATION, announced to the @S URL-context detector — see the partition
        above for why `href` is the only one of the nine members this body serves that reaches it. */
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
+    /* A component setter's value that is a source's own read holding no example takes its domain's proposal, and
+       this stage re-enters reading it; the hash setter's steps run on the empty stand-in (loc_value_bytes). */
+    if (magic != LOC_HASH && !s->proposed && document_address_propose(val)) {
+        s->proposed = 1;
+        return JS_STEP_YIELD;
+    }
     v = loc_value_bytes(ctx, val, magic, &vlen);
     if (!v) return JS_STEP_ABRUPT;
 

@@ -2366,12 +2366,11 @@ void document_set_encoding(JSContext *ctx, int encoding)
 }
 
 /* The bytes an address value stands for (see core/dom/document.h). One function, not an `if` at each arrival
- * (§7.2.5's `pushState`, §4.8.5's `<iframe src>`, §7.2.2.1's `window.open`, §7.2.4's setters), since a dispatch
- * that decides what bytes are is one component every entry calls; a concolic's own ToString would name the
- * JavaScript coercion boundary for a value that is a good address with a domain.
- * A concolic with no example is a Document whose address this run does not know, and it crashes here once: its
- * display shape would seed `…/admin/%7Bstate%7D.id`, an address no server has, which solver/route_seed.h would
- * declare and the zone would fetch over the person's session. */
+ * (§7.2.5's `pushState`, §7.2.4's component setters), since a dispatch that decides what bytes are is one component
+ * every entry calls; a concolic's own ToString would name the JavaScript coercion boundary for a value that is a
+ * good address with a domain. A source's own read holding no example was given its domain's proposal by
+ * document_address_propose before the arrival asked, so it answers that; a concolic still holding none crashes
+ * here once, since its display shape (`…/admin/%7Bstate%7D.id`) is an address no server has. */
 const char *document_address_example(JSContext *ctx, JSValueConst address)
 {
     const char *bytes;
@@ -2410,20 +2409,12 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
                 return bytes;
             }
         }
-        DFAILF("a Document's address is UNKNOWN EXTERNAL INPUT `%s` CARRYING NO EXAMPLE, so this run does not "
-               "know where this Document went. Every arrival that makes a computed value a Document's address "
-               "reaches this one line — HTML §7.2.5 \"The History interface\"'s shared history push/replace "
-               "state steps step 5, HTML §4.8.5 \"The `iframe` element\"'s `src`, HTML §7.2.2.1 \"Opening and "
-               "closing windows\"'s window open steps, HTML §7.2.4 \"The Location interface\"'s component setters — "
-               "and none of them may answer it by coercion or by "
-               "shape: the bytes become the Document's address at HTML §7.4.4 \"Non-fragment synchronous "
-               "\\\"navigations\\\"\" step 8 and are declared a page of this application at the line before it "
-               "(solver/route_seed.h), and the trusted zone LOADS a declared page over the person's own "
-               "session. BUILD: the Document whose ADDRESS IS UNKNOWN — a Document state whose address has a "
-               "DOMAIN and no example, so §7.4.4 step 8 can install it, `location.href` can answer with it, "
-               "and route_seed declares NOTHING because there is no address to load. Until that exists there "
-               "is no newURL for §7.2.5 step 5 to produce, and inventing one from the shape is the false page "
-               "this crash refuses",
+        DFAILF("a Document's address is unknown input `%s` holding no example, and it is not a source's own read "
+               "whose string domain proposed one (document_address_propose, asked by every arrival before its "
+               "bytes): a derivation of a read (`'/p/' + x`) or a read whose domain proposed nothing. Its bytes "
+               "would be the Document's address at HTML §7.4.4 \"Non-fragment synchronous \\\"navigations\\\"\" "
+               "step 8. BUILD: the proposal at the derivation's source, so the page's own operations re-derive "
+               "the address from the proposed read",
                concolic_shape_c(address) ? concolic_shape_c(address) : "{}");
     }
     bytes = JS_ToCString(ctx, address);
@@ -2434,6 +2425,15 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
           "release build and the address is unknown external input, whose ToString has no concolic semantics — "
           "a dev build names the capability to build at the arm above this line");
     return bytes;
+}
+
+/* See document.h. The proposal is made at the source the address is read from, so every later read of it on this
+   path answers the same bytes and the page's own operations decide each arm over them. */
+bool document_address_propose(JSValueConst address)
+{
+    if (!concolic_is(address) || concolic_example_present(address) || !concolic_reads_source(address))
+        return false;
+    return concolic_propose_present(address) != 0;
 }
 
 /* The two halves of an address agree, asserted at every writer: `bytes` is what every byte consumer resolves

@@ -1485,9 +1485,12 @@ static int g_type_facet_any;
 /* …and the proposal latch: this path has filed a `prop` (concolic_propose_step). */
 static int g_prop_any;
 /* The running flow's proposal still to compose (concolic_propose) and the base row's source it is for, both
-   owned. Per flow, carried by the blob, so it is composed in the world that asked for it. */
+   owned. Per flow, carried by the blob, so it is composed in the world that asked for it. `g_prop_read` is the
+   identity of a source's own read a proposal is for (concolic_propose_present), whose exclusions the result is
+   checked against; NULL for an address component's, whose read is base_read_ident's. */
 static ConcolicCompose *g_prop_pending;
 static char *g_prop_src;
+static char *g_prop_read;
 static ConcolicCompose *prop_pending_copy(const ConcolicCompose *c);
 
 /* FNV-1a over a constraint key. */
@@ -2390,8 +2393,10 @@ void concolic_clear_pins(void) {
     g_ex_contra_any = g_pin_any = g_type_facet_any = g_prop_any = 0;
     concolic_compose_free(g_prop_pending);
     free(g_prop_src);
+    free(g_prop_read);
     g_prop_pending = NULL;
     g_prop_src = NULL;
+    g_prop_read = NULL;
     mint_examples_clear();
 }
 
@@ -2408,7 +2413,7 @@ unsigned concolic_env_read(void) { return g_env_read; }
 typedef struct {
     ConsSeg *seg; int delivered; MintCount *mint; uint32_t env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read;
     uint8_t ex_contra_any, pin_any, type_facet_any, prop_any;
-    ConcolicCompose *prop_pending; char *prop_src;   /* the pending proposal, owned (concolic_propose) */
+    ConcolicCompose *prop_pending; char *prop_src, *prop_read;   /* the pending proposal, owned (concolic_propose) */
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int *head_wit; int head_wit_n, head_wit_cap;   /* the head's witness list, with the head */
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
@@ -2418,7 +2423,8 @@ size_t concolic_pins_blob_blocks(const void *blob) {
     const PinBlob *b = blob;
 
     return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash) + c_alloc_block(b->head_wit) +
-           (b->prop_pending ? concolic_compose_bytes(b->prop_pending) : 0) + c_alloc_block(b->prop_src);
+           (b->prop_pending ? concolic_compose_bytes(b->prop_pending) : 0) + c_alloc_block(b->prop_src) +
+           c_alloc_block(b->prop_read);
 }
 
 void *concolic_pins_suspend(void) {
@@ -2437,8 +2443,9 @@ void *concolic_pins_suspend(void) {
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any; b->prop_any = (uint8_t)g_prop_any;
     b->prop_pending = prop_pending_copy(g_prop_pending);
-    b->prop_src = NULL;
+    b->prop_src = b->prop_read = NULL;
     if (g_prop_src) { b->prop_src = reclaim_strdup(g_prop_src); CHECK(b->prop_src, "concolic: OOM forking a proposal"); }
+    if (g_prop_read) { b->prop_read = reclaim_strdup(g_prop_read); CHECK(b->prop_read, "concolic: OOM forking a proposal"); }
     if (g_pins_n == 0) {
         /* Nothing learned since the last freeze: the blob is one more reference on the chain the flow
            already stands on, so two forks with no write between push no empty segment. */
@@ -2503,8 +2510,8 @@ void *concolic_pins_park(void) {
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any; b->prop_any = (uint8_t)g_prop_any;
-    b->prop_pending = g_prop_pending; b->prop_src = g_prop_src;   /* moved */
-    g_prop_pending = NULL; g_prop_src = NULL;
+    b->prop_pending = g_prop_pending; b->prop_src = g_prop_src; b->prop_read = g_prop_read;   /* moved */
+    g_prop_pending = NULL; g_prop_src = NULL; g_prop_read = NULL;
     DCHECK(g_pins != NULL || (g_pins_n == 0 && g_pins_hash == NULL),
            "the running flow's constraint head holds entries or an index with no entry array");
     b->seg = g_pins_base;                      /* the flow's reference and reach on its chain, moved */
@@ -2550,6 +2557,7 @@ void concolic_pins_resume(void *blob) {
     /* Copied, as `seg` keeps its reference: a fork's blob is resumed by each flow it seeds. */
     g_prop_pending = prop_pending_copy(b->prop_pending);
     if (b->prop_src) { g_prop_src = reclaim_strdup(b->prop_src); CHECK(g_prop_src, "concolic: OOM resuming a proposal"); }
+    if (b->prop_read) { g_prop_read = reclaim_strdup(b->prop_read); CHECK(g_prop_read, "concolic: OOM resuming a proposal"); }
     mint_examples_install(b->mx);   /* the blob keeps its own reference until it is freed, as it does `seg` */
 }
 /* A constraint that has learned nothing, for a flow that resumes without having run in this session (the cold
@@ -2568,7 +2576,7 @@ void *concolic_pins_blob_empty(void) {
        session. */
     b->delivered = 0;
     b->ex_contra_any = b->pin_any = b->type_facet_any = b->prop_any = 0;   /* the replay raises them again */
-    b->prop_pending = NULL; b->prop_src = NULL;   /* …and proposes again at the arm that asked */
+    b->prop_pending = NULL; b->prop_src = b->prop_read = NULL;   /* …and proposes again at the arm that asked */
     /* Nothing minted: the replay re-creates every value it named in the same order, so a carried count would
        shift every name off the one it recorded and every replayed question would miss its key. */
     b->mint = NULL;
@@ -2588,6 +2596,7 @@ void concolic_pins_blob_free(void *blob) {
     mint_count_release(b->mint);
     concolic_compose_free(b->prop_pending);
     free(b->prop_src);
+    free(b->prop_read);
     free(b);
 }
 
@@ -2869,6 +2878,7 @@ uint8_t *concolic_pins_blob_write(const void *blob, size_t *len) {
     PIN_PUT(&o, b->ex_contra_any); PIN_PUT(&o, b->pin_any); PIN_PUT(&o, b->type_facet_any);
     PIN_PUT(&o, b->prop_any);
     pin_str(&o, b->prop_src);
+    pin_str(&o, b->prop_read);
     if (b->prop_pending) {
         uint8_t *cb = NULL;
         size_t cn = 0;
@@ -3008,6 +3018,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
     PIN_GET(&in, b->ex_contra_any); PIN_GET(&in, b->pin_any); PIN_GET(&in, b->type_facet_any);
     PIN_GET(&in, b->prop_any);
     b->prop_src = pin_gstr(&in);
+    b->prop_read = pin_gstr(&in);
     if (b->prop_src && !in.bad) {
         uint32_t l = 0;
         const uint8_t *cp;
@@ -3027,6 +3038,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
         if (e) { for (int i = 0; i < n; i++) cons_entry_free(&e[i]); free(e); free(hash); }
         concolic_compose_free(b->prop_pending);
         free(b->prop_src);
+        free(b->prop_read);
         mint_count_release(b->mint);
         free(b);
         return NULL;
@@ -5624,8 +5636,10 @@ void concolic_propose(const char *read, int nonempty)
     prop_drop(g_srcs[facet_row(row)].src);
     concolic_compose_free(g_prop_pending);
     free(g_prop_src);
+    free(g_prop_read);
     g_prop_pending = NULL;
     g_prop_src = NULL;
+    g_prop_read = NULL;
     c = compose_capture(row, NULL, 0, &unread);
     if (c && nonempty) lre_domain_set_nonempty(c->base);
     if (!c || unread) {
@@ -5659,8 +5673,10 @@ int concolic_propose_present(JSValueConst v)
     prop_drop(CSRC(c));
     concolic_compose_free(g_prop_pending);
     free(g_prop_src);
+    free(g_prop_read);
     g_prop_pending = NULL;
     g_prop_src = NULL;
+    g_prop_read = NULL;
     d = domain_of(c->ident, LRE_DOMAIN_NO_LEAD, 0, any, 1, &unread);
     if (!d || unread) {
         lre_domain_free(d);
@@ -5671,8 +5687,16 @@ int concolic_propose_present(JSValueConst v)
     comp->base = d;
     g_prop_pending = comp;
     g_prop_src = reclaim_strdup(CSRC(c));
-    CHECK(g_prop_src, "concolic: OOM naming a proposal's source");
+    g_prop_read = reclaim_strdup(c->ident);
+    CHECK(g_prop_src && g_prop_read, "concolic: OOM naming a proposal's source");
     return 1;
+}
+
+int concolic_reads_source(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    return c && c->src_self && CSRC(c) && c->ident;
 }
 
 int concolic_propose_pending(void) { return g_prop_pending != NULL; }
@@ -5695,13 +5719,9 @@ int concolic_propose_step(void)
     g_prop_pending = NULL;
     row = src_row(g_prop_src, strlen(g_prop_src));
     if (val && !propose_base(row)) {
-        const char *f[1] = { g_prop_src };
-
-        read = concolic_ident_compose("s", f, 1);
-        CHECK(read, "concolic: OOM naming a proposed source's read");
-        ex = concolic_excluded(read, &n);
+        DCHECK(g_prop_read != NULL, "a source's proposal was stepped with no read to check its exclusions against");
+        ex = concolic_excluded(g_prop_read, &n);
         for (int i = 0; i < n; i++) excluded |= !strcmp(ex[i], val);
-        free(read);
         if (!excluded) {
             prop_file(g_prop_src, val);
             val = NULL;
@@ -5729,7 +5749,9 @@ int concolic_propose_step(void)
     }
     free(val);
     free(g_prop_src);
+    free(g_prop_read);
     g_prop_src = NULL;
+    g_prop_read = NULL;
     return 1;
 }
 
@@ -11970,8 +11992,10 @@ void concolic_free(JSContext *ctx)
     g_ex_contra_any = g_pin_any = g_type_facet_any = g_prop_any = 0;
     concolic_compose_free(g_prop_pending);
     free(g_prop_src);
+    free(g_prop_read);
     g_prop_pending = NULL;
     g_prop_src = NULL;
+    g_prop_read = NULL;
     mint_examples_clear();
 }
 
