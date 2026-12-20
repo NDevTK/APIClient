@@ -7362,7 +7362,8 @@ lxb_css_property_state_column_gap(lxb_css_parser_t *parser,
 }
 
 /* CSS Gaps 1 §2.2 "Gap Shorthand: the gap property": `<'row-gap'> <'column-gap'>?`. A CSS-wide keyword is the
-   whole value (Chrome 155 refuses `gap: inherit 1px`); an omitted column gap stays __UNDEF. */
+   whole value (Chrome 155 refuses `gap: inherit 1px`) and is held in the row gap alone, as an omitted column gap
+   is, so the declaration serializes as the keyword and parses back. */
 bool
 lxb_css_property_state_gap(lxb_css_parser_t *parser,
                            const lxb_css_syntax_token_t *token, void *ctx)
@@ -7373,7 +7374,7 @@ lxb_css_property_state_gap(lxb_css_parser_t *parser,
 
     if (type != LXB_CSS_VALUE__UNDEF) {
         gap->row.type = type;
-        gap->column.type = type;
+        gap->column.type = LXB_CSS_VALUE__UNDEF;
         lxb_css_syntax_parser_consume(parser);
 
         return lxb_css_parser_success(parser);

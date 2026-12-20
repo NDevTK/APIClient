@@ -24,6 +24,12 @@ static void probes_flexgap(const char *js, Probe *tab, int *n) {
         { "s3", "50x10@104_800", "css-cascade-5 §3.1: a later `gap` does not override an earlier `grid-column-gap`" },
         { "t9", "1px_15px", "CSSOM §6.7.2: `gap` and a `column-gap` alias are not composed into one `gap`" },
         { "t10", "2px", "CSS Gaps §2.2: a `gap` declared after a legacy alias does not win the block" },
+        { "u3", "100", "css-cascade-5 §7.3.1: `gap: initial` does not reset an earlier `column-gap`" },
+        { "v3", "100", "css-cascade-5 §7.3.2: `grid-gap: inherit` does not take the parent's `normal`" },
+        { "t11", "initial_initial", "CSSOM §6.6.1: `gap: initial` does not read back as the keyword" },
+        { "t12", "inherit", "CSSOM §6.6.1: `grid-gap: inherit` does not read back as `gap`'s keyword" },
+        { "w", "true_true_true_true_true_false",
+          "css-conditional-3 §7.5: a CSS-wide keyword alone is not a `gap` value, or one beside a gap is" },
     };
     const char *fg_why = NULL; int fg_tt = !!strstr(js, "\"/api/flexgap\"");
     unsigned i;

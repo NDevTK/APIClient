@@ -210,6 +210,49 @@ static void css_gap_selftest(void)
 
 TF_SELFTEST(css_gap_selftest);
 
+/* css-cascade-5 §7.3 "Explicit Defaulting" over every shorthand row of lexbor's registry: a CSS-wide keyword is
+   the whole declaration, so it serializes as that keyword alone, parses back as the same declaration, and sets
+   every longhand to it. A declaration that does not read back as itself is dropped by every read of the block
+   that holds it and refused by `CSS.supports`. */
+static void css_shorthand_wide_selftest(void)
+{
+    static const char *const WIDE[] = { "initial", "inherit", "unset", "revert" };
+    uintptr_t id;
+    size_t i, k;
+
+    for (id = LXB_CSS_PROPERTY__CUSTOM + 1; id < LXB_CSS_PROPERTY__LAST_ENTRY; id++) {
+        const lxb_css_entry_data_t *e = lxb_css_property_by_id(id);
+
+        if (e->longhands == NULL) continue;
+        for (i = 0; i < COUNTOF(WIDE); i++) {
+            const lxb_css_rule_declaration_t *d;
+            CssValueParse vp;
+            char *ser;
+
+            css_value_parse_begin(&vp);
+            d = css_value_parse(&vp, id, WIDE[i], strlen(WIDE[i]));
+            CHECKF(d != NULL, "lexbor refused `%s: %s`", (const char *)e->name, WIDE[i]);
+            ser = css_value_parse_serialize(&vp, d->u.user, id, LXB_CSS_NUMBER_FORM_CSSOM);
+            CHECKF(strcmp(ser, WIDE[i]) == 0, "`%s: %s` serialized as `%s`, which is not the keyword alone",
+                   (const char *)e->name, WIDE[i], ser);
+            CHECKF(css_value_parse(&vp, id, ser, strlen(ser)) != NULL, "`%s: %s` does not parse back",
+                   (const char *)e->name, ser);
+            free(ser);
+            for (k = 0; k < e->longhands_length; k++) {
+                char *side = css_value_parse_serialize(&vp, e->longhand(vp.mem, d->u.user, k), e->longhands[k],
+                                                       LXB_CSS_NUMBER_FORM_CSSOM);
+
+                CHECKF(strcmp(side, WIDE[i]) == 0, "`%s: %s` set longhand %zu to `%s`", (const char *)e->name,
+                       WIDE[i], k, side);
+                free(side);
+            }
+            css_value_parse_end(&vp);
+        }
+    }
+}
+
+TF_SELFTEST(css_shorthand_wide_selftest);
+
 /* css-box-4 §3.2 and §4.2's `margin` and `padding` as lexbor registry rows: each longhand by CSS 2.1 §8.3's
    rotation, and the longhands composed back into CSSOM §6.7.2's shortest value, as Chrome 155.0.8059.84's
    style.getPropertyValue gives each; `ser` NULL is a value Chrome drops. */

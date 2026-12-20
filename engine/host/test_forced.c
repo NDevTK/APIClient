@@ -20710,6 +20710,7 @@ int main(int argc, char **argv) {
     tf_selftest_run("css_serialize_url_selftest");
     tf_selftest_run("css_four_side_selftest");
     tf_selftest_run("css_gap_selftest");
+    tf_selftest_run("css_shorthand_wide_selftest");
     tf_selftest_run("css_font_synthesis_selftest");
     tf_selftest_run("css_color_scheme_selftest");
     tf_selftest_run("css_list_style_type_selftest");
