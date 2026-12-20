@@ -1,6 +1,6 @@
 //! Chromium base/strings/string_split.cc at 155.0.8059.84: splitting a string into pieces or key-value pairs.
 
-use super::string_util::trim_whitespace_ascii;
+use super::string_util::{TrimPositions, trim_whitespace_ascii, trim_whitespace_ascii_bytes};
 
 /// WhitespaceHandling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +59,32 @@ pub fn split_string_piece<'a>(
             }
         }
     }
+}
+
+/// SplitStringPiece over bytes, as Chrome's std::string_view holds them: `input` split at every byte of
+/// `separators`. An empty input has no pieces.
+pub fn split_string_piece_bytes<'a>(
+    input: &'a [u8],
+    separators: &[u8],
+    whitespace: WhitespaceHandling,
+    result_type: SplitResult,
+) -> Vec<&'a [u8]> {
+    let mut result = Vec::new();
+    if input.is_empty() {
+        return result;
+    }
+    for piece in input.split(|c| separators.contains(c)) {
+        let piece = match whitespace {
+            WhitespaceHandling::TrimWhitespace => {
+                trim_whitespace_ascii_bytes(piece, TrimPositions::TrimAll)
+            }
+            WhitespaceHandling::KeepWhitespace => piece,
+        };
+        if result_type == SplitResult::WantAll || !piece.is_empty() {
+            result.push(piece);
+        }
+    }
+    result
 }
 
 /// SplitStringPieceUsingSubstr: `input` split at every occurrence of `delimiter`. An empty delimiter answers the
@@ -351,6 +377,24 @@ mod tests {
             ),
             ["un", "deux", "trois"]
         );
+    }
+
+    /// This port's own: the byte split keeps every piece, or drops the empty ones, as the string split does.
+    #[test]
+    fn bytes_split_matches_the_string_split() {
+        let input = " a =b= \x0b=c";
+        for whitespace in [KeepWhitespace, TrimWhitespace] {
+            for result_type in [WantAll, WantNonempty] {
+                let bytes: Vec<&[u8]> =
+                    split_string_piece_bytes(input.as_bytes(), b"=", whitespace, result_type);
+                let strings: Vec<&[u8]> = split_string_piece(input, "=", whitespace, result_type)
+                    .into_iter()
+                    .map(str::as_bytes)
+                    .collect();
+                assert_eq!(bytes, strings);
+            }
+        }
+        assert!(split_string_piece_bytes(b"", b"=", KeepWhitespace, WantAll).is_empty());
     }
 
     /// This port's own: line tabulation is kWhitespaceASCII, which str::trim_ascii would keep.

@@ -357,3 +357,10 @@ path = "fuzz_targets/dns_hosts_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "nsswitch_reader"
+path = "fuzz_targets/nsswitch_reader.rs"
+test = false
+doc = false
+bench = false

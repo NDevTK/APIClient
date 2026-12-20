@@ -17,6 +17,35 @@ pub fn trim_whitespace_ascii(input: &str) -> &str {
     input.trim_matches(|c: char| c.is_ascii() && is_ascii_whitespace(c as u8))
 }
 
+/// TrimPositions: which ends a trim removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrimPositions {
+    TrimLeading,
+    TrimTrailing,
+    TrimAll,
+}
+
+/// TrimWhitespaceASCII over bytes, as Chrome's std::string_view holds them: `input` without the kWhitespaceASCII
+/// at the ends `positions` names.
+pub fn trim_whitespace_ascii_bytes(input: &[u8], positions: TrimPositions) -> &[u8] {
+    let mut input = input;
+    if positions != TrimPositions::TrimTrailing {
+        let begin = input
+            .iter()
+            .position(|&c| !is_ascii_whitespace(c))
+            .unwrap_or(input.len());
+        input = &input[begin..];
+    }
+    if positions != TrimPositions::TrimLeading {
+        let end = input
+            .iter()
+            .rposition(|&c| !is_ascii_whitespace(c))
+            .map_or(0, |last| last + 1);
+        input = &input[..end];
+    }
+    input
+}
+
 /// ToLowerASCII: ASCII letters lowered, every other byte kept.
 pub fn to_lower_ascii(input: &str) -> String {
     input.to_ascii_lowercase()

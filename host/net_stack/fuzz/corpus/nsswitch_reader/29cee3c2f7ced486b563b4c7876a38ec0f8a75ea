@@ -1,0 +1,4 @@
+passwd: files systemd
+group: files systemd
+hosts:          files resolve [!UNAVAIL=return] dns
+networks: files

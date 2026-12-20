@@ -6,6 +6,7 @@ pub mod dns_names_util;
 pub mod dns_query;
 pub mod dns_response;
 pub mod https_record_rdata;
+pub mod nsswitch_reader;
 pub mod opt_record_rdata;
 pub mod public;
 pub mod record_parsed;
@@ -23,6 +24,8 @@ mod dns_response_unittest;
 mod dns_test_util;
 #[cfg(test)]
 mod https_record_rdata_unittest;
+#[cfg(test)]
+mod nsswitch_reader_unittest;
 #[cfg(test)]
 mod opt_record_rdata_unittest;
 #[cfg(test)]
