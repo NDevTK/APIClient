@@ -196,6 +196,23 @@ impl IpAddress {
     pub fn is_ipv4_mapped_ipv6(&self) -> bool {
         self.is_ipv6() && self.ip_address.starts_with(&IPV4_MAPPED_PREFIX)
     }
+
+    /// IsZero: a non-empty address of zero bytes only.
+    pub fn is_zero(&self) -> bool {
+        !self.ip_address.is_empty() && self.ip_address.iter().all(|&b| b == 0)
+    }
+
+    /// IsLinkLocal: 169.254.0.0/16, [::ffff:169.254.0.0]/112, or fe80::/10.
+    pub fn is_link_local(&self) -> bool {
+        let a = &self.ip_address;
+        if self.is_ipv4() {
+            return a[0] == 169 && a[1] == 254;
+        }
+        if self.is_ipv4_mapped_ipv6() {
+            return a[12] == 169 && a[13] == 254;
+        }
+        self.is_ipv6() && a[0] == 0xfe && a[1] & 0xc0 == 0x80
+    }
 }
 
 /// ConvertIPv4ToIPv4MappedIPv6.

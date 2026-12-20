@@ -1,6 +1,8 @@
 //! Chromium //net/dns at 155.0.8059.84: the DNS client's messages, and what the stack's keys carry of a request's
 //! DNS configuration.
 
+pub mod dns_config;
+pub mod dns_config_service_linux;
 pub mod dns_hosts;
 pub mod dns_names_util;
 pub mod dns_query;
@@ -12,6 +14,8 @@ pub mod public;
 pub mod record_parsed;
 pub mod record_rdata;
 
+#[cfg(test)]
+mod dns_config_service_linux_unittest;
 #[cfg(test)]
 mod dns_hosts_unittest;
 #[cfg(test)]
