@@ -2207,6 +2207,19 @@ function isTestDocument(p) {
        : /<(?:[A-Za-z][\w.-]*:)?script[^>]*\ssrc\s*=\s*(["']?)\/resources\/testharness\.js\1[\s/>]/i
            .test(markupOnly(src));
 }
+/* Whether a document's `<meta name="flags">` contents hold one of sourcefile.py's `content_is_css_manual` flags;
+   false for an unreadable one, whose kind testKind reports apart. */
+const CSS_MANUAL_FLAGS = new Set(["animated", "font", "history", "interact", "paged", "speech", "userstyle"]);
+function cssManualFlags(p) {
+  const src = readCorpus(p);
+  if (src === null) return false;
+  for (const m of markupOnly(src).matchAll(/<meta\b[^>]*>/gi)) {
+    if (!/\sname\s*=\s*(["']?)flags\1[\s/>]/i.test(m[0])) continue;
+    const c = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[0]);
+    if (c && (c[1] ?? c[2] ?? c[3]).split(/\s+/).some((f) => CSS_MANUAL_FLAGS.has(f))) return true;
+  }
+  return false;
+}
 /* WHAT KIND OF TEST A FILE IS, or null when it is not one. The order is sourcefile.py's `manifest_items`
    cascade, and the order is load-bearing: every NAME-based type is asked BEFORE the content, so a file that
    loads testharness.js is still a manual test / a visual test / a crashtest if its name says so. A human clicks
@@ -2231,6 +2244,12 @@ function testKind(rel) {
        NAMES the missing capability. Leaving it out named nothing and counted nothing. */
     return ["any", "window", "worker"].some((g) => f.meta.includes(g)) ? "script" : null;
   if (!isDocument(rel)) return null;
+  /* sourcefile.py's `content_is_css_manual`, asked before `content_is_testharness` as its cascade asks it: a
+     document that is not a reference (`name_is_reference`) and whose CSS WG `<meta name="flags">` holds one of
+     seven flags is a manual test, even when it loads testharness.js (css/css-ui's `resize-015.html` is
+     `interact`). */
+  if (!/\/reference\//.test("/" + rel) && !/(^|[-_])(not)?ref[0-9]*([-_]|$)/.test(parts[parts.length - 1]) &&
+      cssManualFlags(join(WPT, rel))) return null;
   /* THE THIRD ANSWER IS CARRIED, NOT COLLAPSED. A `.js` is classified by its NAME and needs no read, so an
      unreadable one reaches the runner and dies there; a document is classified by its CONTENT, so an unreadable
      one used to be quietly demoted here. One kind for both: the file is COLLECTED (it can never silently leave
