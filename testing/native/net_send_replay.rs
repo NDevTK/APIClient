@@ -1,6 +1,6 @@
 //! Sends the requests on stdin through the network process in one partition, for testing/wire_native.mjs to
-//! compare with what Chrome sent. Its arguments are the network process binary, the CA bundle the process
-//! verifies with, and the partition's top-level site. One statement per line, tab-separated:
+//! compare with what Chrome sent. Its arguments are the network process binary, a PEM file of the roots the
+//! process trusts beside the Chrome Root Store (the test server's), and the partition's top-level site. One statement per line, tab-separated:
 //!
 //! ```text
 //! endpoint <host:port:address>
@@ -28,18 +28,18 @@ fn main() {
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
     let pump = Pump::new();
-    if args.len() == 4 && args[1] == "--sandbox-control" {
+    if args.len() == 3 && args[1] == "--sandbox-control" {
         // The armed control, then the same process given no work as its control.
-        let (bin, ca) = (Path::new(&args[2]), Path::new(&args[3]));
+        let bin = Path::new(&args[2]);
         let armed = NetProcess::spawn_with_args_for_test(
             &pump,
             bin,
-            ca,
+            &[],
             &[OsStr::new("--sandbox-control"), OsStr::new("exec")],
         )
         .unwrap_or_else(|r| panic!("{}", r.0))
         .finish();
-        let idle = NetProcess::spawn(&pump, bin, ca)
+        let idle = NetProcess::spawn(&pump, bin, &[])
             .unwrap_or_else(|r| panic!("{}", r.0))
             .finish();
         println!("sandbox control\texec {armed:?}\tidle {idle:?}");
@@ -49,10 +49,12 @@ fn main() {
     }
     assert!(
         args.len() == 4,
-        "usage: net_send_replay <network process> <ca pem> <top-level site>, or --sandbox-control <network \
-         process> <ca pem>"
+        "usage: net_send_replay <network process> <roots pem> <top-level site>, or --sandbox-control \
+         <network process>"
     );
-    let mut net = NetProcess::spawn(&pump, Path::new(&args[1]), Path::new(&args[2]))
+    let anchors = apiclient_net::read_trust_anchors(Path::new(&args[2]))
+        .unwrap_or_else(|why| panic!("the roots: {why}"));
+    let mut net = NetProcess::spawn(&pump, Path::new(&args[1]), &anchors)
         .unwrap_or_else(|r| panic!("{}", r.0));
     let partition = &args[3];
     let mut request: Option<Request> = None;

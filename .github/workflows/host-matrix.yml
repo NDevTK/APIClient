@@ -40,7 +40,6 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
           rustup default 1.97.0
-      - uses: ./.github/actions/curl-toolchain
       # The wire step's Chrome runs headed, under Xvfb on Linux (testing/wire_capture.mjs).
       - name: Xvfb
         if: runner.os == 'Linux'
@@ -116,7 +115,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: ./.github/actions/curl-toolchain
       - name: Toolchain
         shell: bash
         run: |
@@ -175,7 +173,6 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal
           rustup default 1.97.0
-      - uses: ./.github/actions/curl-toolchain
       - name: Build
         shell: bash
         run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "$RUNNER_TEMP/built"

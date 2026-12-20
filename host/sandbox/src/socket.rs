@@ -18,7 +18,7 @@ pub struct HandOff {
     pub(crate) os: backend::socket::Attached,
 }
 
-/// The OS handle of a socket: curl takes one as its `curl_socket_t`.
+/// The OS handle of a socket.
 pub type RawSocket = backend::socket::RawSocket;
 
 /// The sockets that arrived beside a channel's bytes and were not yet taken, oldest first.

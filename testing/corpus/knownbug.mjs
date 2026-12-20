@@ -23,13 +23,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { resultFold } from '../census/result_delta.mjs';
+import { trustAnchorArgs } from '../../engine/native_host.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
 const WORK = join(REPO, 'engine', '.work', 'knownbug');
 const CACHE = join(WORK, 'cache');
 const VARIANTS = ['vulnerable', 'fixed'];
-const CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const COLUMNS = ['case', 'advisory', 'cve', 'package', 'vulnerable', 'fixed', 'source', 'sink', 'advisory_url',
                  'read_from', 'fetched', 'entry', 'harness', 'precondition', 'expected', 'assets_vulnerable',
                  'assets_fixed'];
@@ -396,7 +396,7 @@ async function runOne(row, variant, opts) {
   const userData = mkdtempSync(join(tmpdir(), 'knownbug-host-'));
   const child = spawn(join(out, 'apiclient-host'),
                       ['--engine-native', opts.bin, '--net-process', join(out, 'apiclient-net-process'),
-                       '--ca-bundle', CA_BUNDLE, '--user-data-dir', userData, '--seed', url],
+                       ...trustAnchorArgs(), '--user-data-dir', userData, '--seed', url],
                       { cwd: opts.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');

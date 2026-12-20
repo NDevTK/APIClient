@@ -11,7 +11,6 @@
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use apiclient_net::protocol::{FromProcess, MessageReader, ToProcess, UploadBodies};
@@ -24,17 +23,10 @@ use apiclient_sandbox::{Channel, END_GRACE, Exit, Role, lockdown};
 
 const MODE: &str = "--stand-in";
 
-/// The CA bundle the stand-ins are started with: a file this test writes, which the spawner grants them.
-fn ca_bundle() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "apiclient-net-process-ends-{}.pem",
-        std::process::id()
-    ))
-}
-
-/// A stand-in, started as `<me> --ca-bundle <ca> --stand-in <mode>`.
-fn stand_in(ca: &str, mode: &str) -> ! {
-    let mut locked = lockdown(Role::Network, &[Path::new(ca)]);
+/// A stand-in, started as `<me> --stand-in <mode>`. The zone's first message, Configure, reaches every stand-in
+/// that reads its channel, which passes over it.
+fn stand_in(mode: &str) -> ! {
+    let mut locked = lockdown(Role::Network, &[]);
     let chan = locked.channel();
     match mode {
         "close-sleep" => chan.close(),
@@ -48,8 +40,11 @@ fn stand_in(ca: &str, mode: &str) -> ! {
                     .expect("the zone's channel reads")
                     .expect("the zone sends two sends")
                     .expect("well formed");
-                let ToProcess::Send { id, .. } = ToProcess::decode(&p).expect("a message decodes")
-                else {
+                let m = ToProcess::decode(&p).expect("a message decodes");
+                if matches!(m, ToProcess::Configure { .. }) {
+                    continue;
+                }
+                let ToProcess::Send { id, .. } = m else {
                     panic!("the reordering stand-in takes sends only");
                 };
                 ids.push(id);
@@ -77,6 +72,7 @@ fn stand_in(ca: &str, mode: &str) -> ! {
             while let Some(p) = frames.read_message().expect("the zone's channel reads") {
                 let p = p.expect("well formed");
                 match ToProcess::decode(&p).expect("a message decodes") {
+                    ToProcess::Configure { .. } => {}
                     ToProcess::Send { id, .. } => {
                         let ask = if mode == "honest" { id } else { id + 1000 };
                         (&chan)
@@ -107,6 +103,7 @@ fn stand_in(ca: &str, mode: &str) -> ! {
             while let Some(p) = frames.read_message().expect("the zone's channel reads") {
                 let (id, body) =
                     match ToProcess::decode(&p.expect("well formed")).expect("a message decodes") {
+                        ToProcess::Configure { .. } => continue,
                         ToProcess::Send {
                             id,
                             body_length: Some(length),
@@ -196,23 +193,17 @@ fn send_to_listener(net: &mut NetProcess) -> (apiclient_net::Answer, Vec<u8>) {
 
 fn spawn(pump: &Pump, mode: &str) -> NetProcess {
     let me = std::env::current_exe().expect("this binary's path");
-    NetProcess::spawn_with_args_for_test(
-        pump,
-        &me,
-        &ca_bundle(),
-        &[OsStr::new(MODE), OsStr::new(mode)],
-    )
-    .unwrap_or_else(|r| panic!("{}", r.0))
+    NetProcess::spawn_with_args_for_test(pump, &me, &[], &[OsStr::new(MODE), OsStr::new(mode)])
+        .unwrap_or_else(|r| panic!("{}", r.0))
 }
 
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 5 && args[3] == MODE {
-        stand_in(&args[2], &args[4]);
+    if args.len() == 3 && args[1] == MODE {
+        stand_in(&args[2]);
     }
-    std::fs::write(ca_bundle(), b"").expect("the stand-ins' CA bundle");
     let pump = Pump::new();
 
     // The broker's control: the honest stand-in writes through the socket the zone connected for its send.
@@ -348,6 +339,5 @@ fn main() {
     assert_eq!(answer, Err(SendError::Network("handed".into())));
     assert_eq!(honest.finish(), Exit::Code(0));
     drop(silent);
-    std::fs::remove_file(ca_bundle()).expect("removing the stand-ins' CA bundle");
     println!("net_process_ends: every row holds");
 }

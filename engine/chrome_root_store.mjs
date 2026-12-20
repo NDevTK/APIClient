@@ -1,15 +1,12 @@
 /* The followed Chrome's root store, from net/data/ssl/chrome_root_store at the followed tag: root_store.textproto
  * (net/cert/root_store.proto, message RootStore) names each certificate by the SHA-256 of its DER, and
  * root_store.certs and additional.certs hold the certificates. The directory is fetched by chromium_dir.mjs,
- * pinned by its git tree id. Two outputs:
- * - a PEM of the TLS anchors (every `trust_anchors` entry and each `additional_certs` entry with
- *   `tls_trust_anchor: true`), the CA bundle a package's network process is handed while curl sends;
- * - the Rust tables net_stack's verifier compiles in, as Chrome's net/tools/root_store_tool writes
- *   chrome-root-store-inc.cc and chrome-ev-roots-inc.cc from the same files, with every per-anchor field, and
- *   the test table it writes as chrome-root-store-test-data-inc.cc from test_store.textproto, test_store.certs
- *   and test_additional.certs, beside copies of those two certificate files, which the unittest also reads.
+ * pinned by its git tree id. The output is the Rust tables net_stack's verifier compiles in, as Chrome's
+ * net/tools/root_store_tool writes chrome-root-store-inc.cc and chrome-ev-roots-inc.cc from the same files, with
+ * every per-anchor field, and the test table it writes as chrome-root-store-test-data-inc.cc from
+ * test_store.textproto, test_store.certs and test_additional.certs, beside copies of those two certificate
+ * files, which the unittest also reads.
  *
- *   node engine/chrome_root_store.mjs <out.pem>        writes the PEM and prints the anchor count
  *   node engine/chrome_root_store.mjs --rust <dir>     writes the tables and test files into <dir>
  *   node engine/chrome_root_store.mjs --check <dir>    exits 1 when <dir>'s files differ from the generated ones
  * The tables live in host/net_stack/src/cert, checked in, since a build reaches no network. */
@@ -26,7 +23,7 @@ const PATH = "net/data/ssl/chrome_root_store";
 const TREE = "ca645c83af54a404ffce2822c170413993299131";
 const fail = (msg) => { throw new Error("[chrome_root_store] " + msg); };
 
-/* The certificates of a PEM text, by the hex SHA-256 of their DER: { der, pem }. Every block must be a
+/* The certificates of a PEM text, by the hex SHA-256 of their DER: { der }. Every block must be a
    CERTIFICATE, as root_store_tool's DecodeCerts requires. */
 function certificates(text, file) {
   const out = new Map();
@@ -35,7 +32,7 @@ function certificates(text, file) {
     const der = Buffer.from(m[2].replace(/\n/g, ""), "base64");
     const hash = createHash("sha256").update(der).digest("hex");
     if (out.has(hash)) fail(file + " holds certificate " + hash + " twice");
-    out.set(hash, { der, pem: m[0] + "\n" });
+    out.set(hash, { der });
   }
   return out;
 }
@@ -137,7 +134,6 @@ function readRootStore(dir, files) {
       const hash = one(a, "sha256_hex")?.toString() ?? fail("an anchor has neither der nor sha256_hex");
       const cert = certs.get(hash) ?? fail("no certificate in " + file + " hashes to " + hash);
       a.der = [cert.der];
-      a.pem = cert.pem;
       certs.delete(hash);
     }
     if (certs.size) fail("unused certificate " + [...certs.keys()][0] + " in " + file);
@@ -170,10 +166,6 @@ const tlsAnchors = (store) => [...(store.trust_anchors ?? []).map((a, i) => ({ a
     .filter(({ a }) => one(a, "tls_trust_anchor") === true)];
 
 /* The PEM text of the followed Chrome's TLS anchors. */
-export function chromeRootStorePem() {
-  return fetched((dir) => tlsAnchors(readRootStore(dir, STORE)).map(({ a }) => a.pem).join(""));
-}
-
 const rustStr = (s) => JSON.stringify(s.toString("utf8"));
 const time = (v) => v === undefined ? "None" : "Some(Time::from_time_t(" + v + "))";
 const optional = (v, f) => v === undefined ? "None" : "Some(" + f(v) + ")";
@@ -268,11 +260,7 @@ export function chromeRootStoreRust() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode, dir] = process.argv.slice(2);
-  if (process.argv.length === 3 && !mode.startsWith("--")) {
-    const pem = chromeRootStorePem();
-    writeFileSync(mode, pem);
-    console.log("[chrome_root_store] " + (pem.match(/BEGIN CERTIFICATE/g) || []).length + " TLS anchors -> " + mode);
-  } else if (process.argv.length === 4 && (mode === "--rust" || mode === "--check")) {
+  if (process.argv.length === 4 && (mode === "--rust" || mode === "--check")) {
     let differ = 0;
     for (const [name, text] of Object.entries(chromeRootStoreRust())) {
       const to = join(dir, name);
@@ -284,7 +272,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }
     process.exit(differ ? 1 : 0);
   } else {
-    console.error("usage: node engine/chrome_root_store.mjs <out.pem> | --rust <dir> | --check <dir>");
+    console.error("usage: node engine/chrome_root_store.mjs --rust <dir> | --check <dir>");
     process.exit(2);
   }
 }

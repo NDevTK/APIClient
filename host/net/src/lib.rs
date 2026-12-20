@@ -1,6 +1,5 @@
-//! The zone's side of the send. The network stack (libcurl-impersonate over BoringSSL, nghttp2 and c-ares) is C
-//! that parses every server's bytes, so it runs in its own sandboxed process (host/net_process), which only the
-//! zone drives, as Chromium's network service does. The zone hands it one fully computed request, every header
+//! The zone's side of the send. The network stack (host/net_stack) parses every server's bytes, so it runs in its
+//! own sandboxed process (host/net_process), which only the zone drives, as Chromium's network service does. The zone hands it one fully computed request, every header
 //! included but those the process's HttpNetworkTransaction and HTTP/2 stream derive, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
 //! (host/src/fetch.rs) is its caller.
 
@@ -139,11 +138,31 @@ pub struct NetProcess {
     upload_chunk: usize,
 }
 
+/// The DER certificates of the PEM file at `path` (its CERTIFICATE blocks), the operator's additional trust
+/// anchors: a test server's root, or a TLS-intercepting proxy's, as Chrome's enterprise policy adds one.
+pub fn read_trust_anchors(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut tokenizer = apiclient_net_stack::pki::pem::PemTokenizer::new(&text, &["CERTIFICATE"]);
+    let mut anchors = Vec::new();
+    while tokenizer.get_next() {
+        anchors.push(tokenizer.data().to_vec());
+    }
+    if anchors.is_empty() {
+        return Err(format!("{} holds no CERTIFICATE block", path.display()));
+    }
+    Ok(anchors)
+}
+
 impl NetProcess {
-    /// Starts the network process `binary` in `pump`, which verifies servers against the CA bundle
-    /// `ca_bundle`, or answers why the system cannot sandbox it; the zone sends nothing without it.
-    pub fn spawn(pump: &Pump, binary: &Path, ca_bundle: &Path) -> Result<NetProcess, Refused> {
-        NetProcess::start(pump, binary, ca_bundle, &[])
+    /// Starts the network process `binary` in `pump`, whose verifier trusts `additional_trust_anchors` (DER
+    /// certificates) beside the Chrome Root Store, or answers why the system cannot sandbox it; the zone sends
+    /// nothing without it.
+    pub fn spawn(
+        pump: &Pump,
+        binary: &Path,
+        additional_trust_anchors: &[Vec<u8>],
+    ) -> Result<NetProcess, Refused> {
+        NetProcess::start(pump, binary, additional_trust_anchors, &[])
     }
 
     /// As `spawn`, the zone resolving hosts by Chromium's test switch `--host-resolver-rules`, so a test
@@ -152,7 +171,7 @@ impl NetProcess {
     pub fn spawn_with_host_resolver_rules(
         pump: &Pump,
         binary: &Path,
-        ca_bundle: &Path,
+        additional_trust_anchors: &[Vec<u8>],
         rules: &str,
     ) -> Result<NetProcess, Refused> {
         let words: Vec<&str> = rules.split_ascii_whitespace().collect();
@@ -164,51 +183,50 @@ impl NetProcess {
                 "the host resolver rules {rules:?} are not the one rule the zone carries, `MAP * <IPv4 address>`"
             ),
         };
-        let mut n = NetProcess::start(pump, binary, ca_bundle, &[])?;
+        let mut n = NetProcess::start(pump, binary, additional_trust_anchors, &[])?;
         n.resolver.map_all = Some(address);
         Ok(n)
     }
 
-    /// Test only: the process started with `extra` after its CA bundle. `--sandbox-control exec` is the
+    /// Test only: the process started with the arguments `extra`. `--sandbox-control exec` is the
     /// sandbox's armed control: once sealed, the process attempts execve(2) (SIGSYS where the sandbox holds).
     pub fn spawn_with_args_for_test(
         pump: &Pump,
         binary: &Path,
-        ca_bundle: &Path,
+        additional_trust_anchors: &[Vec<u8>],
         extra: &[&OsStr],
     ) -> Result<NetProcess, Refused> {
-        NetProcess::start(pump, binary, ca_bundle, extra)
+        NetProcess::start(pump, binary, additional_trust_anchors, extra)
     }
 
     fn start(
         pump: &Pump,
         binary: &Path,
-        ca_bundle: &Path,
+        additional_trust_anchors: &[Vec<u8>],
         extra: &[&OsStr],
     ) -> Result<NetProcess, Refused> {
         let proxies = proxy::ProxyConfig::from_env(|n| std::env::var(n).ok())
             .map_err(|why| Refused(format!("the proxy configuration: {why}")))?;
-        // The process opens the CA bundle by the path its sandbox grants.
-        let ca_bundle = apiclient_sandbox::granted_path(ca_bundle)
-            .map_err(|e| Refused(format!("the CA bundle {}: {e}", ca_bundle.display())))?;
-        let ca_bundle = ca_bundle.as_path();
         let (chan, child_end) = apiclient_sandbox::channel();
-        let mut args = vec![
-            binary.as_os_str(),
-            OsStr::new("--ca-bundle"),
-            ca_bundle.as_os_str(),
-        ];
+        let mut args = vec![binary.as_os_str()];
         args.extend_from_slice(extra);
         let child = Sandboxed::spawn(Spec {
             role: Role::Network,
             program: binary,
             args: &args,
             env: &[],
-            read: &[ca_bundle],
+            read: &[],
             channel: child_end,
         })?;
+        let peer = pump.add(child, chan);
+        peer.send(
+            protocol::ToProcess::Configure {
+                additional_trust_anchors: additional_trust_anchors.to_vec(),
+            }
+            .encode(),
+        );
         Ok(NetProcess {
-            peer: Some(pump.add(child, chan)),
+            peer: Some(peer),
             messages: protocol::messages(),
             next_id: 1,
             out: BTreeMap::new(),
@@ -583,7 +601,7 @@ impl NetProcess {
         why
     }
 
-    /// Test endpoints only: resolves `host:port:address` (curl's CURLOPT_RESOLVE syntax) in `partition`, in
+    /// Test endpoints only: resolves `host:port:address` (Chromium's `--host-resolver-rules`-style triple) in `partition`, in
     /// the zone's resolver. The product never calls it.
     pub fn endpoint_for_test(&mut self, partition: &str, host_port_address: &str) {
         let mut f = host_port_address.rsplitn(3, ':');

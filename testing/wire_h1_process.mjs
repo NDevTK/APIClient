@@ -7,7 +7,7 @@
 // line, head and body are compared. Chrome runs headed from a fresh profile (chrome_launch.mjs).
 //
 //   node testing/wire_h1_process.mjs --chrome <binary> --process <apiclient-net-process>
-//                                    --replay <net_send_replay> --ca-bundle <pem> [--out <capture.json>]
+//                                    --replay <net_send_replay> --roots <pem> [--out <capture.json>]
 "use strict";
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -16,9 +16,9 @@ import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-if (!args.chrome || !args.process || !args.replay || !args['ca-bundle']) {
+if (!args.chrome || !args.process || !args.replay || !args.roots) {
   console.log('usage: node testing/wire_h1_process.mjs --chrome <binary> --process <apiclient-net-process> ' +
-              '--replay <net_send_replay> --ca-bundle <pem> [--out <capture.json>]');
+              '--replay <net_send_replay> --roots <pem> [--out <capture.json>]');
   process.exit(2);
 }
 
@@ -97,7 +97,7 @@ for (const { head, body } of chrome) {
 const host = [];
 run = host;
 const replay = await new Promise((resolve) => {
-  const c = spawn(args.replay, [args.process, args['ca-bundle'], seed], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const c = spawn(args.replay, [args.process, args.roots, seed], { stdio: ['pipe', 'pipe', 'inherit'] });
   let out = '';
   c.stdout.on('data', (d) => { out += d; });
   c.on('exit', (code) => resolve({ code, out }));

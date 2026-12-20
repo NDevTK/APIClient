@@ -9,8 +9,7 @@
  * sourceRevision as APICLIENT_REVISION, which host/build_revision.rs makes part of every member's fingerprint;
  * lockedBuild holds one lock across a build and its copies, and the installed binaries state their revision.
  *
- *   node engine/native_host.mjs --revision    prints this checkout's source revision
- *   node engine/native_host.mjs --curl-env    prints the curl env's exports over the stored tree, or exits 1 */
+ *   node engine/native_host.mjs --revision    prints this checkout's source revision */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,8 +19,6 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { curlImpersonate, curlStoredTree, curlTreeName } from "./curl_impersonate.mjs";
-import { objStore } from "./obj_store.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
@@ -209,7 +206,7 @@ export function buildNativeHost(root, store, dev, out) {
   const target = cargoTarget(root, store);
   const profile = dev ? "host-dev" : "release";
   const revision = sourceRevision(root);
-  const env = { ...process.env, ...curlEnv(store), CARGO_TARGET_DIR: target, APICLIENT_REVISION: revision };
+  const env = { ...process.env, CARGO_TARGET_DIR: target, APICLIENT_REVISION: revision };
   const pkgs = ["-p", "apiclient-host", "-p", "apiclient-net-process"];
   const steps = [["fmt", "--check"],
                  ["clippy", "--locked", "--profile", profile, ...pkgs, "--all-targets", "--", "-D", "warnings"]];
@@ -230,25 +227,14 @@ export function buildNativeHost(root, store, dev, out) {
   return { ok: true };
 }
 
-/* What host/net_process's build.rs reads of the tree `t` engine/curl_impersonate.mjs answers. */
-const curlEnvOf = (t) => ({ APICLIENT_CURL_INCLUDE: t.include, APICLIENT_CURL_LIB: t.lib,
-                            APICLIENT_CURL_LIBS: t.libs.join(" ") });
-
-/* curlEnvOf the tree in `store`, built first on a miss, at the store's own copy: its paths are the same for
-   every build, so net_process's build script reruns only when the tree does. The pin this process takes keeps
-   the store's prune from evicting that copy while the process lives. */
-export function curlEnv(store) {
-  curlImpersonate(store);
-  const t = curlStoredTree(store);
-  if (t === null) throw new Error("[native-host] CHECK failed: " + curlTreeName() + " is pinned and the store holds no copy");
-  return curlEnvOf(t);
-}
-
 /* The network process is installed beside the host binary that starts it. */
 const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 
-/* The system's CA bundle, which the network process reads after it sandboxes itself. */
-export const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+/* The host's `--additional-trust-anchors` for a run that reaches real servers: the PEM file APICLIENT_CA_BUNDLE
+   names, such as a TLS-intercepting proxy's CA, as Chrome's enterprise policy adds one; none when it is unset,
+   the verifier then trusting the Chrome Root Store alone. */
+export const trustAnchorArgs = () =>
+  process.env.APICLIENT_CA_BUNDLE ? ["--additional-trust-anchors", process.env.APICLIENT_CA_BUNDLE] : [];
 
 /* A result document's `environment` (solver/env_record.c's env_record_json: an array of { api, call, value }) as
    the `api call value` lines the host's `--environment` states. */
@@ -271,7 +257,6 @@ export function environmentLines(environment) {
    null, for the zone's own draw, or a recorded run's environment lines (environmentLines), which this run
    re-executes under. Answers the run's captured stdout, stderr and termination. */
 export function runNativeHost(bin, engine, url, html, store, environment) {
-  if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
   if (("wasm" in engine) === ("native" in engine))
     throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
   if (environment !== null && typeof environment !== "string")
@@ -285,8 +270,7 @@ export function runNativeHost(bin, engine, url, html, store, environment) {
     writeFileSync(join(dir, "environment"), environment);
     env.push("--environment", join(dir, "environment"));
   }
-  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE,
-                      ...env], { input: rec + "\n" });
+  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), ...env], { input: rec + "\n" });
   rmSync(dir, { recursive: true, force: true });
   return r;
 }
@@ -306,18 +290,9 @@ export const HOST_FIXTURE = {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const engineDir = dirname(fileURLToPath(import.meta.url));
-  if (process.argv.length !== 3 || !["--revision", "--curl-env"].includes(process.argv[2])) {
-    console.error("usage: node engine/native_host.mjs --revision | --curl-env");
+  if (process.argv.length !== 3 || process.argv[2] !== "--revision") {
+    console.error("usage: node engine/native_host.mjs --revision");
     process.exit(2);
   }
-  if (process.argv[2] === "--revision") console.log(sourceRevision(resolve(engineDir, "..")));
-  else {
-    /* The store's own copy, never a build: a lane's shell holds no build slot. */
-    const t = curlStoredTree(objStore(engineDir));
-    if (t === null) {
-      console.error("[native-host] the store holds no " + curlTreeName() + "; a snapshot native-host build creates it");
-      process.exit(1);
-    }
-    for (const [k, v] of Object.entries(curlEnvOf(t))) console.log("export " + k + "=" + JSON.stringify(v));
-  }
+  console.log(sourceRevision(resolve(engineDir, "..")));
 }

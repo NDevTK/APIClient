@@ -2116,7 +2116,19 @@ mod tests {
         let pool = tls_pool(None);
         let job = start_proxied_get(&pool, 13);
         pool.run();
-        let _proxy = connect(&pool, 13);
+        let mut proxy = connect(&pool, 13);
+        // The job waits in its CONNECT exchange, not in a TLS handshake: the proxy reads the CONNECT, and the
+        // client writes nothing after it.
+        let mut connect_head = vec![0u8; CONNECT.len()];
+        proxy.read_exact(&mut connect_head).expect("the CONNECT");
+        assert_eq!(connect_head, CONNECT);
+        assert!(
+            pool.live
+                .borrow()
+                .iter()
+                .all(|l| matches!(l.owner, Owner::Tunnel(..))),
+            "the connection is in its CONNECT exchange"
+        );
         pool.task_runner
             .fast_forward_by(K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT - tiny_time);
         while pool.run() {}
@@ -2124,6 +2136,12 @@ mod tests {
         pool.task_runner.fast_forward_by(tiny_time);
         while pool.run() {}
         assert_eq!(failure(&job), error_to_string(ERR_TIMED_OUT));
+        proxy.set_nonblocking(true).expect("a non-blocking read");
+        let mut rest = [0u8; 1];
+        assert!(
+            matches!(proxy.read(&mut rest), Ok(0)),
+            "the connection closed with nothing written after the CONNECT"
+        );
     }
 
     /// The same server, its root not trusted: verification fails the handshake with a certificate_unknown

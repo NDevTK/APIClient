@@ -119,7 +119,8 @@ The verifier needs each anchor with everything listed above, so engine/chrome_ro
 - trust_anchor_id;
 - the enforce flags.
 
-The PEM bundle exists for curl's network process. It goes with curl in the switch commit.
+The PEM bundle went with curl in the switch commit; a test's or an intercepting proxy's root reaches the verifier as
+InstanceParams.additional_trust_anchors (the zone's Configure, host/net/src/protocol.rs).
 
 How a constraint is evaluated:
 - A min/max_version constraint is evaluated against the followed Chrome version, 155.0.8059.84, a constant beside the table.

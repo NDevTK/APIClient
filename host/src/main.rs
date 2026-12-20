@@ -4,7 +4,7 @@
 //! process when started with `--type=engine`.
 //!
 //!   apiclient-host --engine <qjs.wasm> --store <object store> --user-data-dir <profile root>
-//!                  --net-process <apiclient-net-process> --ca-bundle <pem> (--seed <url> | < one `document` record)
+//!                  --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] (--seed <url> | < one `document` record)
 //!
 //! `--engine-native <qjs-native>` in place of both runs the native engine build as the engine process, unsandboxed
 //! for a debugger: a development vehicle its `@DEVENGINE` record states. The shipped path is the WASM engine.
@@ -548,8 +548,6 @@ fn network_selftest(net: &Path) -> bool {
     let control = format!("lookup:{SELFTEST_NAME}");
     let argv = [
         net.as_os_str(),
-        std::ffi::OsStr::new("--ca-bundle"),
-        net.as_os_str(),
         std::ffi::OsStr::new("--sandbox-control"),
         std::ffi::OsStr::new(&control),
     ];
@@ -623,7 +621,7 @@ struct Window {
 /// `window`: the zone's end of the host's window; None headless.
 fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -636,13 +634,19 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // The network process, the zone's only route to the network, runs for the host's lifetime.
     // Two test switches carry Chromium's names: `--host-resolver-rules` maps hosts in the zone's resolver, so a
     // test server's names reach its listener, and `--run-web-tests` runs the seed as a testharness.js document.
-    let (net_binary, ca_bundle) = (arg("--net-process"), arg("--ca-bundle"));
+    // `--additional-trust-anchors` names a PEM file of roots the verifier trusts beside the Chrome Root Store, as
+    // Chrome's enterprise policy adds them: a test server's, or a TLS-intercepting proxy's.
+    let net_binary = arg("--net-process");
+    let anchors = opt("--additional-trust-anchors").map_or_else(Vec::new, |pem| {
+        apiclient_net::read_trust_anchors(Path::new(&pem))
+            .unwrap_or_else(|why| panic!("--additional-trust-anchors: {why}"))
+    });
     let net = match opt("--host-resolver-rules") {
-        None => NetProcess::spawn(&pump, Path::new(&net_binary), Path::new(&ca_bundle)),
+        None => NetProcess::spawn(&pump, Path::new(&net_binary), &anchors),
         Some(rules) => NetProcess::spawn_with_host_resolver_rules(
             &pump,
             Path::new(&net_binary),
-            Path::new(&ca_bundle),
+            &anchors,
             &rules,
         ),
     }

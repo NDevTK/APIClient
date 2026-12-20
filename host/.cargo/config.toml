@@ -1,5 +1,4 @@
 # The Windows MSVC target links the static C runtime (/MT), as Chromium's Windows binaries do: the host's
-# binaries then need no Visual C++ runtime installed, and they share one runtime with the libcurl-impersonate
-# archives engine/curl_impersonate.mjs builds with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded.
+# binaries then need no Visual C++ runtime installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

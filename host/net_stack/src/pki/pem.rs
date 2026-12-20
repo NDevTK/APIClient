@@ -1,5 +1,6 @@
 //! PEMTokenizer (BoringSSL pki/pem.cc): the PEM blocks of the listed types in a text, each block's base64
-//! decoded. A server sends certificates as DER, so only the tests read PEM: pki/testdata's files.
+//! decoded. A server sends certificates as DER; PEM is what the tests read (pki/testdata's files) and the
+//! operator's additional trust anchors arrive in (apiclient_net::read_trust_anchors).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

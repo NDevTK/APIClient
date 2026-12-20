@@ -9,7 +9,7 @@
 //
 //   (`--log <file>` writes the host's or Chrome's stderr there)
 //   node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.wasm> --store <object store>
-//                                           [--ca-bundle <pem>]
+//                                           [--additional-trust-anchors <pem>]
 //   node testing/observed_repeat_native.mjs --chrome <binary>
 "use strict";
 import { spawn } from 'node:child_process';
@@ -22,7 +22,7 @@ const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
 if (!args.chrome && (!args.host || !args.engine || !args.store)) {
   console.log('usage: node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.wasm> ' +
-              '--store <object store> [--ca-bundle <pem>] | --chrome <binary>');
+              '--store <object store> [--additional-trust-anchors <pem>] | --chrome <binary>');
   process.exit(2);
 }
 
@@ -84,7 +84,7 @@ if (args.chrome) {
   // The host's profile, fresh for this case (testing/README.md).
   const userData = mkdtempSync(join(tmpdir(), 'observed-repeat-host-'));
   const host = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                                 '--ca-bundle', args['ca-bundle'] || '/etc/ssl/certs/ca-certificates.crt',
+                                 ...(args['additional-trust-anchors'] ? ['--additional-trust-anchors', args['additional-trust-anchors']] : []),
                                  '--store', args.store, '--user-data-dir', userData, '--seed', seed],
                      { stdio: ['ignore', 'pipe', 'pipe'],
                        env: { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });

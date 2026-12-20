@@ -30,6 +30,7 @@ pub mod parse_values;
 pub mod parsed_certificate;
 pub mod parser;
 pub mod path_builder;
+pub mod pem;
 pub mod posix_time;
 pub mod revocation_util;
 pub mod signature_algorithm;
@@ -57,8 +58,6 @@ mod path_builder_pkits_unittest;
 mod path_builder_unittest;
 #[cfg(test)]
 mod path_builder_verify_certificate_chain_unittest;
-#[cfg(test)]
-pub(crate) mod pem;
 #[cfg(test)]
 pub(crate) mod test_helpers;
 #[cfg(test)]

@@ -1,7 +1,7 @@
 # The network process's own Rust stack: plan and switch gates
 
-This is the plan for replacing libcurl-impersonate in the network process with host/net_stack, and the gates
-that must hold before the switch. Certificate verification, the G2 work, has its own design in
+This is the plan of host/net_stack, the network process's own stack, which replaced libcurl-impersonate in the
+switch commit (step 9), and the gates the switch was to meet. Certificate verification, the G2 work, has its own design in
 docs/net-stack-verify-design.md.
 
 How each claim was obtained:
@@ -355,8 +355,6 @@ Each step is its own commits, each with its readings.
      (host/net/src/tls_sessions.rs), and refuses a session for a connection it did not hand, one that does not
      decode, or one at a version other than TLS 1.2 or 1.3. The cache lives in the zone's NetProcess, which builds
      each Connected, and so ends with the network process it serves, as Chrome's ends with its network service.
-     curl keeps its own sessions: its connections are released as they are handed, so until the switch commit
-     the cache stays empty and Connected offers none.
    - The key's fields as the zone fills them: the send's URL host and port; its partition as the network
      anonymization key's top-frame site (base/network_anonymization_key.rs names what that key lacks); the
      privacy mode from the send's credentials, which the `omit` row above shows keyed apart; session usage

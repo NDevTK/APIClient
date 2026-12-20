@@ -30,7 +30,7 @@ pub(crate) struct Peer {
 }
 
 impl Peer {
-    /// The peer of a send to `url` routed through `proxy` (curl's `scheme://host:port`), or to the URL's own
+    /// The peer of a send to `url` routed through `proxy` (`scheme://host:port`), or to the URL's own
     /// host and port where it goes direct.
     pub fn of(url: &str, proxy: Option<&str>) -> Peer {
         let (host, port) = crate::proxy::host_port(proxy.unwrap_or(url));
@@ -46,7 +46,7 @@ impl Peer {
 pub(crate) struct Resolver {
     /// Chromium's `--host-resolver-rules` `MAP * <address>`: every host resolves to it.
     pub map_all: Option<Ipv4Addr>,
-    /// Test endpoints, by partition and peer (curl's CURLOPT_RESOLVE as the test drivers state them).
+    /// Test endpoints, by partition and peer (`host:port:address` as the test drivers state them).
     pub endpoints: HashMap<(String, Peer), IpAddr>,
 }
 

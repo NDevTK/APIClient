@@ -210,7 +210,7 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
     # Named residual. Not covered: TLS on this listener, so the native host, whose network process does TLS,
     # fails to connect to every `https://` address and a `.https.` test reports nothing. Next diff:
     # `use_ssl=True` with `cfg.ssl_config`'s generated key and certificate, the generated CA handed to the host
-    # as its `--ca-bundle`. Its absence shows as every `.https.` run ending with no @WPTDONE.
+    # as its `--additional-trust-anchors`. Its absence shows as every `.https.` run ending with no @WPTDONE.
     httpd3 = server.WebTestHttpd(host="127.0.0.1", port=cfg.ports["https"][0], doc_root=root, routes=routes,
                                  rewrites=rewrites,
                                  config=cfg, use_ssl=False, key_file=None, certificate=None)

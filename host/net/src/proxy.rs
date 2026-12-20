@@ -15,16 +15,16 @@ use apiclient_net_stack::base::proxy_chain::ProxyChain;
 use apiclient_net_stack::base::proxy_server::{ProxyServer, Scheme};
 use std::net::{IpAddr, Ipv6Addr};
 
-/// Where a send's connection goes: straight to the URL's host, or through a proxy, named as curl's
-/// CURLOPT_PROXY takes it (`http://host:port`, or `socks5h://host:port`, whose proxy resolves the name as
-/// Chrome's SOCKS5 client asks it to).
+/// Where a send's connection goes: straight to the URL's host, or through a proxy, named as the Send states it
+/// (`http://host:port`, or `socks5h://host:port`, whose proxy resolves the name as Chrome's SOCKS5 client asks it
+/// to).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Direct,
     Proxy(String),
 }
 
-/// One proxy server: its curl scheme, host (bracketed when IPv6) and port.
+/// One proxy server: its scheme as a Send spells it, host (bracketed when IPv6) and port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Server {
     scheme: &'static str,

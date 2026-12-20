@@ -6,7 +6,7 @@
 //
 //   (`--log <file>` writes the host's stderr there)
 //   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm>
-//                                   --store <object store> [--ca-bundle <pem>]
+//                                   --store <object store> [--additional-trust-anchors <pem>]
 "use strict";
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
 if (!args.chrome || !args.host || !args.engine || !args.store) {
   console.log('usage: node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm> ' +
-              '--store <object store> [--ca-bundle <pem>]');
+              '--store <object store> [--additional-trust-anchors <pem>]');
   process.exit(2);
 }
 
@@ -60,7 +60,7 @@ let err = '', code;
   // The host's profile, fresh for this case (testing/README.md).
   const userData = mkdtempSync(join(tmpdir(), 'wire-h1-host-'));
   const h = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                              '--ca-bundle', args['ca-bundle'] || '/etc/ssl/certs/ca-certificates.crt',
+                              ...(args['additional-trust-anchors'] ? ['--additional-trust-anchors', args['additional-trust-anchors']] : []),
                               '--store', args.store, '--user-data-dir', userData, '--seed', seed],
                   { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_PROXY: '127.0.0.1,localhost',
                                                               no_proxy: '127.0.0.1,localhost' } });

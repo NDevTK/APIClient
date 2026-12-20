@@ -1,14 +1,14 @@
-//! The network process protocol, version 11: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 12: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
-//! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every Send is
-//! answered by exactly one Reply or Error carrying its id; sends are answered as their transfers end, in any
-//! order, so several are out at once. While a send is out the process may ask a Connect for it, each answered
-//! by one Connected, which hands it a socket the zone connected (apiclient_sandbox::socket), and it states once,
-//! before the answer, when every byte of the send's request is written (Written).
-//!
-//! A Send states its body's kind, none or a known length, and the bytes follow in its UploadChunk messages, in
-//! order and each in one frame; the last is marked, and a body of no bytes is one empty last chunk.
+//! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. The zone's
+//! first message is one Configure. Every Send is answered by exactly one Reply or Error carrying its id; sends
+//! are answered as their transfers end, in any order, so several are out at once. While a send is out the
+//! process may ask a Connect for it, each answered by one Connected, which hands it a socket the zone connected
+//! (apiclient_sandbox::socket), and it states once, before the answer, when every byte of the send's request is
+//! written (Written). A Send states its body's kind, none or a known length, and the bytes follow in its
+//! UploadChunk messages, in order and each in one frame; the last is marked, and a body of no bytes is one
+//! empty last chunk.
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -21,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -79,9 +79,15 @@ impl RequestHead {
 /// A message from the zone to the network process.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ToProcess {
+    /// The process's settings, first and once: the roots its certificate verifier trusts beside the Chrome Root
+    /// Store, each a DER certificate (CertVerifyProc's InstanceParams.additional_trust_anchors, which Chrome takes
+    /// from enterprise policy), such as a test server's root or a TLS-intercepting proxy's.
+    Configure {
+        additional_trust_anchors: Vec<Vec<u8>>,
+    },
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to) at
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
-    /// connections made through `proxy` (curl's CURLOPT_PROXY spelling) or straight to the URL's host; `peer`
+    /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's host; `peer`
     /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's. `body_length` is
     /// None for a request with no body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
@@ -153,6 +159,7 @@ pub enum FromProcess {
 const SEND: u8 = 1;
 const CONNECTED: u8 = 2;
 const UPLOAD_CHUNK: u8 = 3;
+const CONFIGURE: u8 = 4;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -517,6 +524,16 @@ impl ToProcess {
                 w.frame()
             }
             ToProcess::UploadChunk { id, bytes, last } => upload_chunk(*id, bytes, *last),
+            ToProcess::Configure {
+                additional_trust_anchors,
+            } => {
+                let mut w = Writer::new(CONFIGURE);
+                w.u64(additional_trust_anchors.len() as u64);
+                for anchor in additional_trust_anchors {
+                    w.bytes(anchor);
+                }
+                w.frame()
+            }
             ToProcess::Connected { id, socket } => {
                 let mut w = Writer::new(CONNECTED);
                 w.u64(*id);
@@ -555,6 +572,16 @@ impl ToProcess {
     pub fn decode(payload: &[u8]) -> Result<ToProcess, Malformed> {
         let (mut r, kind) = Reader::open(payload)?;
         let m = match kind {
+            CONFIGURE => {
+                let n = r.u64()?;
+                let mut additional_trust_anchors = Vec::new();
+                for _ in 0..n {
+                    additional_trust_anchors.push(r.bytes()?);
+                }
+                ToProcess::Configure {
+                    additional_trust_anchors,
+                }
+            }
             SEND => {
                 let id = r.u64()?;
                 let partition = r.string()?;
@@ -859,6 +886,12 @@ mod tests {
                 body_length: None,
                 proxy: None,
                 peer: "example.com:443".into(),
+            },
+            ToProcess::Configure {
+                additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
+            },
+            ToProcess::Configure {
+                additional_trust_anchors: vec![],
             },
             ToProcess::UploadChunk {
                 id: 7,

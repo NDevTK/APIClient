@@ -1,13 +1,10 @@
-# The network process, driven by the zone over apiclient-net's protocol: cleartext sends on apiclient-net-stack,
-# TLS sends on libcurl-impersonate bound over FFI and configured to the followed Chrome's wire. build.rs links the stack engine/curl_impersonate.mjs builds, named
-# by APICLIENT_CURL_INCLUDE, APICLIENT_CURL_LIB and APICLIENT_CURL_LIBS (that module's { include, lib, libs }
-# answer).
+# The network process, driven by the zone over apiclient-net's protocol: every send on apiclient-net-stack.
 [package]
 name = "apiclient-net-process"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-build = "build.rs"
+build = "../build_revision.rs"
 
 [[bin]]
 name = "apiclient-net-process"

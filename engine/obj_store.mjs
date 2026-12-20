@@ -61,7 +61,7 @@ function CHECK(cond, msg) {
 const OBJECT_NAME = /^(?:[0-9a-f]{64}\.o|liblexbor-[0-9a-f]{32}\.o|liblexbor_static-[0-9a-f]{32}\.a)$/;
 const ARCHIVE_NAME = /^liblexbor/;
 const RECORD_NAME = /^[0-9a-f]{32}\.deps$/;
-/* A tree is named for its kind and the identity of its inputs (`wasmtime-`, `curl-impersonate-`, and the native
+/* A tree is named for its kind and the identity of its inputs (`wasmtime-`, and the native
    host's compiled engine module `wasmtime-module-`, which host/engine/src/module_cache.rs keeps by this
    protocol). The kind is any lowercase word list, not a list of known kinds: the store is shared by snapshots
    of many revisions, so a revision's prune meets trees a later revision added, and it knows a tree by its

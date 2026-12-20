@@ -23,7 +23,6 @@ import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg, constants as osConstants } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
-import { CA_BUNDLE } from "./native_host.mjs";
 
 const ENGINE = import.meta.dirname;
 const WORK = join(ENGINE, ".work");
@@ -2445,7 +2444,7 @@ const runs = files.flatMap((f) => {
 const OUT = join(ENGINE, "host", "out");
 const HOST = join(OUT, "apiclient-host"), NET = join(OUT, "apiclient-net-process");
 const ENGINE_BIN = join(OUT, "qjs-native-none");
-for (const f of [HOST, NET, ENGINE_BIN, ENGINE_BIN + ".build.json", CA_BUNDLE])
+for (const f of [HOST, NET, ENGINE_BIN, ENGINE_BIN + ".build.json"])
   if (!existsSync(f)) {
     console.error(`[wpt] ${f} is absent — \`node engine/build.mjs native-host\` installs the host and the native ` +
                   "engine this gate runs");
@@ -3584,7 +3583,7 @@ for (const { file: f, kind, variant } of runs) {
     const r = spawnSync("/bin/sh",
                         ["-c", `ulimit -H -t ${CPU_BUDGET_S + 10} 2>/dev/null; ulimit -S -t ${CPU_BUDGET_S}; exec "$@"`, "sh", HOST,
                          "--run-web-tests", "--engine-native", ENGINE_BIN, "--user-data-dir", profile, "--net-process", NET,
-                         "--ca-bundle", CA_BUNDLE, "--host-resolver-rules", "MAP * 127.0.0.1",
+                         "--host-resolver-rules", "MAP * 127.0.0.1",
                          "--seed", `${hosted.origin}/${served}${variant}`],
                         { encoding: "utf8", maxBuffer: 1 << 28, timeout: WALL_BACKSTOP_MS, env: HOST_ENV });
     const cpuUsed = childCpuDelta(cpu0, childCpuSeconds());

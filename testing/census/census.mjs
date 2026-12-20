@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
 import { resultFold } from './result_delta.mjs';
+import { trustAnchorArgs } from '../../engine/native_host.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /* The cgroup v1 memory controller's directory of this process, from /proc/self/cgroup's `memory` line; null where
@@ -29,7 +30,6 @@ function ownMemoryCgroup() {
 }
 const CGROUP = process.env.CENSUS_CGROUP || ownMemoryCgroup();
 const STORE = process.env.APICLIENT_OBJ_STORE || '/tmp/apiclient-frozen/objstore';
-const CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const GRACE_S = 300;
 
 const die = (msg) => { console.error('[census] ' + msg); process.exit(2); };
@@ -170,7 +170,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const userData = mkdtempSync(join(os.tmpdir(), `census-${seed.id}-`));
   const args = ['-n', '19', 'prlimit', `--data=${capMiB * 1048576}:`, join(art, 'apiclient-host'),
                 '--engine', join(art, 'qjs.wasm'), '--store', STORE, '--user-data-dir', userData,
-                '--net-process', join(art, 'apiclient-net-process'), '--ca-bundle', CA_BUNDLE, '--seed', seed.url];
+                '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;

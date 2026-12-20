@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# A Windows or macOS runner's build of what its package holds: the release host and its network process, over
-# the libcurl-impersonate tree engine/curl_impersonate.mjs builds with the tools .github/actions/curl-toolchain
-# installs. The binaries are checked as belonging to this revision, the host's engine role is started under this
+# A Windows or macOS runner's build of what its package holds: the release host and its network process. The
+# binaries are checked as belonging to this revision, the host's engine role is started under this
 # OS's sandbox, and both are copied to the directory $2; the result file is $1 (testing/ci/report.sh).
 set -u
 out="$1" dest="$2"
@@ -15,8 +14,6 @@ exe=""
 mkdir -p "$dest"
 
 step "toolchain" rustc -vV
-step "curl-impersonate" node ../engine/curl_impersonate.mjs
-curl_env="$(node ../engine/native_host.mjs --curl-env)" && eval "$curl_env"
 step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
 step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \

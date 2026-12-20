@@ -75,7 +75,7 @@ if (args.chrome) {
   // The host's profile, fresh for this case (testing/README.md).
   const userData = mkdtempSync(join(tmpdir(), 'cors-preflight-host-'));
   const host = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                                 '--ca-bundle', args['ca-bundle'] || '/etc/ssl/certs/ca-certificates.crt',
+                                 ...(args['additional-trust-anchors'] ? ['--additional-trust-anchors', args['additional-trust-anchors']] : []),
                                  '--store', args.store, '--user-data-dir', userData, '--seed', seed],
                      { stdio: ['ignore', 'pipe', 'pipe'],
                        env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' } });
