@@ -677,6 +677,24 @@ impl SessionEnv {
         Self::create(Some(mock), socket_tasks, deps)
     }
 
+    /// CreateNetworkSession and CreateSpdySession over a SequencedSocketData of `reads` and `writes`, with the
+    /// SSL socket's peer_application_settings, which the pool hands ParseAlps once the session is made.
+    pub fn new_with_alps(
+        reads: &[MockRead],
+        writes: &[MockWrite],
+        deps: &SpdySessionDependencies,
+        peer_application_settings: &[u8],
+    ) -> Self {
+        let env = Self::new(reads, writes, deps);
+        let rv = env
+            .session()
+            .get()
+            .expect("a new session is alive")
+            .parse_alps(Some(peer_application_settings));
+        assert_eq!(OK, rv, "CreateSpdySession's ALPS data parses");
+        env
+    }
+
     /// CreateNetworkSession and CreateSpdySession over a StaticSocketDataProvider of `reads` and `writes`.
     pub fn new_static(
         reads: &[MockRead],

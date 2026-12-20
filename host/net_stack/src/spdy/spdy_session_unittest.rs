@@ -1,6 +1,6 @@
-//! Chromium net/spdy/spdy_session_unittest.cc at 155.0.8059.84, in the file's order; a case not ported is named
-//! where it would be, with the reason. The rest land with member 8's piece 7 (docs/net-stack-design.md step 6).
-//! HasSpdySession(pool, key) reads the test pool's available sessions, which hold the one session a test makes.
+//! Chromium net/spdy/spdy_session_unittest.cc at 155.0.8059.84, every case in the file's order; a case not ported
+//! is named where it would be, with the reason. HasSpdySession(pool, key) reads the test pool's available
+//! sessions, which hold the one session a test makes.
 //! Each test runs on mock time, so SpdySessionTest's real-time cases see a delayed task run when the loop waits
 //! for it, as a real loop would.
 
@@ -17,10 +17,11 @@ use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::http2_frame_decoder_adapter::SpdyFramerError;
 use crate::quiche::http2::core::spdy_protocol::{
     FRAME_HEADER_SIZE, HTTP2_CONNECTION_HEADER_PREFIX, SESSION_FLOW_CONTROL_STREAM_ID,
-    SETTINGS_ENABLE_CONNECT_PROTOCOL, SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE,
-    SETTINGS_INITIAL_WINDOW_SIZE, SETTINGS_MAX_CONCURRENT_STREAMS, SETTINGS_MAX_HEADER_LIST_SIZE,
-    SettingsMap, SpdyErrorCode, SpdySerializedFrame,
+    SETTINGS_DEPRECATE_HTTP2_PRIORITIES, SETTINGS_ENABLE_CONNECT_PROTOCOL, SETTINGS_ENABLE_PUSH,
+    SETTINGS_HEADER_TABLE_SIZE, SETTINGS_INITIAL_WINDOW_SIZE, SETTINGS_MAX_CONCURRENT_STREAMS,
+    SETTINGS_MAX_HEADER_LIST_SIZE, SettingsMap, SpdyErrorCode, SpdySerializedFrame,
 };
+use crate::quiche::http2::hpack::hpack_constants::DEFAULT_HEADER_TABLE_SIZE_SETTING;
 use crate::socket::socket_test_util::{IoMode, MockRead, MockWrite};
 use crate::url::gurl::Gurl;
 use std::cell::{Cell, RefCell};
@@ -4956,9 +4957,13 @@ fn send_initial_settings_on_new_spdy_session_unknown_settings() {
     run_initial_settings_test(deps, &expected_settings);
 }
 
-// Not ported yet: the AltSvcFrameTest cases (ProcessAltSvcFrame through InvalidOrigin), which read the ALTSVC
-// frame's entries in the zone's HttpServerProperties, the named residual at on_alt_svc; no zone holds those
-// properties yet.
+// Not ported yet: the AltSvcFrameTest cases ProcessAltSvcFrame, IgnoreQuicAltSvcWithUnsupportedVersion,
+// DoNotProcessAltSvcFrameForOriginNotCoveredByCert, DoNotProcessAltSvcFrameWithEmptyOriginOnStreamZero,
+// DoNotProcessAltSvcFrameWithNonEmptyOriginOnNonZeroStream, ProcessAltSvcFrameOnActiveStream,
+// ProcessAltSvcFrameOnActiveStreamWithNetworkAnonymizationKey, DoNotProcessAltSvcFrameOnStreamWithInsecureOrigin,
+// DoNotProcessAltSvcFrameOnProxySession, ProcessAltSvcFrameOnProxySessionOnStreamZero,
+// DoNotProcessAltSvcFrameOnNonExistentStream and InvalidOrigin. They read the ALTSVC frame's entries in the zone's
+// HttpServerProperties, the named residual at on_alt_svc; no zone holds those properties yet.
 
 // Not ported: MapFramerErrorToProtocolError.MapsValues and MapRstStreamStatusToProtocolError.MapsValues, whose
 // functions feed only a histogram.
@@ -5010,3 +5015,205 @@ fn map_net_error_to_go_away_status_maps_value() {
         map_net_error_to_go_away_status(ERR_UNEXPECTED)
     );
 }
+
+// Not ported yet: the CanPoolTest cases CanPool, CanNotPoolWithCertErrors, CanNotPoolWithClientCerts,
+// CanNotPoolWithBadPins, CanNotPoolWithBadCTWhenCTRequired, CanPoolWithBadCTWhenCTNotRequired,
+// CanPoolWithGoodCTWhenCTRequired, CanPoolWithAcceptablePins and CanPoolWithClientCertsAndPolicy. They read
+// CanPool over TransportSecurityState, certificate errors and client certificates, the named residual at
+// on_alt_svc.
+
+/// The peer's SETTINGS_HEADER_TABLE_SIZE sets the encoder's table size.
+#[test]
+fn update_header_table_size() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings = SettingsMap::new();
+    settings.insert(SETTINGS_HEADER_TABLE_SIZE, 12345);
+    let settings_frame = spdy_util.construct_spdy_settings(&settings);
+    let reads = [
+        create_mock_read(&settings_frame, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3),
+    ];
+
+    let settings_ack = spdy_util.construct_spdy_settings_ack();
+    let writes = [create_mock_write(&settings_ack, 1)];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let header_encoder_table_size = || session.get().unwrap().header_encoder_table_size_for_test();
+
+    assert_eq!(
+        DEFAULT_HEADER_TABLE_SIZE_SETTING,
+        header_encoder_table_size()
+    );
+    env.run_until_idle();
+    assert_eq!(12345, header_encoder_table_size());
+
+    env.resume();
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// A session over a SETTINGS frame of SETTINGS_DEPRECATE_HTTP2_PRIORITIES `deprecate`, with PRIORITY_UPDATE
+/// enabled as given; the common setup of the PriorityUpdate cases.
+fn priority_update_env(enable_priority_update: bool, deprecate: u32) -> SessionEnv {
+    let deps = SpdySessionDependencies {
+        enable_priority_update,
+        ..SpdySessionDependencies::default()
+    };
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings = SettingsMap::new();
+    settings.insert(SETTINGS_DEPRECATE_HTTP2_PRIORITIES, deprecate);
+    let settings_frame = spdy_util.construct_spdy_settings(&settings);
+    let settings_ack = spdy_util.construct_spdy_settings_ack();
+
+    let reads = [
+        create_mock_read(&settings_frame, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        MockRead::result(IoMode::Async, 0, 3),
+    ];
+    let writes = [create_mock_write(&settings_ack, 1)];
+    SessionEnv::new(&reads, &writes, &deps)
+}
+
+#[test]
+fn priority_update_disabled() {
+    let env = priority_update_env(false, 1);
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    // HTTP/2 priorities are on by default, and PRIORITY_UPDATE is off with enable_priority_update false.
+    assert!(live().should_send_http2_priority());
+    assert!(!live().should_send_priority_update());
+
+    // Receive the SETTINGS frame.
+    env.run_until_idle();
+
+    // With enable_priority_update false, SETTINGS_DEPRECATE_HTTP2_PRIORITIES has no effect.
+    assert!(live().should_send_http2_priority());
+    assert!(!live().should_send_priority_update());
+
+    env.resume();
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+#[test]
+fn priority_update_enabled_http2_priorities_deprecated() {
+    let env = priority_update_env(true, 1);
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    // Both priority schemes are on until a SETTINGS frame is received.
+    assert!(live().should_send_http2_priority());
+    assert!(live().should_send_priority_update());
+
+    // Receive the SETTINGS frame.
+    env.run_until_idle();
+
+    // SETTINGS_DEPRECATE_HTTP2_PRIORITIES 1 turns HTTP/2 priorities off.
+    assert!(!live().should_send_http2_priority());
+    assert!(live().should_send_priority_update());
+
+    env.resume();
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+#[test]
+fn priority_update_enabled_http2_priorities_not_deprecated() {
+    let env = priority_update_env(true, 0);
+    let session = env.session();
+    let live = || session.get().unwrap();
+
+    // Both priority schemes are on until a SETTINGS frame is received.
+    assert!(live().should_send_http2_priority());
+    assert!(live().should_send_priority_update());
+
+    // Receive the SETTINGS frame.
+    env.run_until_idle();
+
+    // SETTINGS_DEPRECATE_HTTP2_PRIORITIES 0 turns PRIORITY_UPDATE off.
+    assert!(live().should_send_http2_priority());
+    assert!(!live().should_send_priority_update());
+
+    env.resume();
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+/// A SETTINGS_DEPRECATE_HTTP2_PRIORITIES that changes after the first SETTINGS frame is a protocol error.
+#[test]
+fn settings_deprecate_http2_priorities_value_must_not_change() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings0 = SettingsMap::new();
+    settings0.insert(SETTINGS_DEPRECATE_HTTP2_PRIORITIES, 0);
+    let settings_frame0 = spdy_util.construct_spdy_settings(&settings0);
+    let mut settings1 = SettingsMap::new();
+    settings1.insert(SETTINGS_DEPRECATE_HTTP2_PRIORITIES, 1);
+    let settings_frame1 = spdy_util.construct_spdy_settings(&settings1);
+    let reads = [
+        create_mock_read(&settings_frame1, 0),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&settings_frame1, 3),
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 5),
+        create_mock_read(&settings_frame0, 6),
+    ];
+
+    let settings_ack = spdy_util.construct_spdy_settings_ack();
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR,
+        "spdy::SETTINGS_DEPRECATE_HTTP2_PRIORITIES value changed after first SETTINGS frame.",
+    );
+    let writes = [
+        create_mock_write(&settings_ack, 1),
+        create_mock_write(&settings_ack, 4),
+        create_mock_write(&settings_ack, 7),
+        create_mock_write(&goaway, 8),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+
+    env.run_until_idle();
+    env.resume();
+    env.run_until_idle();
+    env.resume();
+    env.run_until_idle();
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
+// Not ported yet: AlpsEmpty, which reads GetAcceptChViaAlps and histograms; its ACCEPT_CH part is the named
+// residual at on_alt_svc.
+
+/// A SETTINGS frame in the ALPS data applies as the peer's SETTINGS would. The histograms it also reads are not
+/// ported.
+#[test]
+fn alps_settings() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut settings = SettingsMap::new();
+    settings.insert(SETTINGS_HEADER_TABLE_SIZE, 12345);
+    let settings_frame = spdy_util.construct_spdy_settings(&settings);
+
+    let env = SessionEnv::new_with_alps(
+        &[],
+        &[],
+        &SpdySessionDependencies::default(),
+        settings_frame.data(),
+    );
+    let session = env.session();
+
+    assert_eq!(
+        12345,
+        session.get().unwrap().header_encoder_table_size_for_test()
+    );
+}
+
+// Not ported yet: AlpsAcceptCh and AlpsAcceptChInvalidOrigin, which read the ALPS data's ACCEPT_CH entries
+// (GetAcceptChViaAlps and their histograms), the named residual at on_alt_svc. ConfirmHandshakeAfterClose, whose
+// socket's ConfirmHandshake completes later: StreamSocket's ConfirmHandshake completes at once, and the session
+// asserts so where it calls it.

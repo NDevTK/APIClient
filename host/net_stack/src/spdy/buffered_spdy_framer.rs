@@ -567,4 +567,10 @@ impl BufferedSpdyFramer {
             .borrow_mut()
             .update_header_encoder_table_size(value);
     }
+
+    /// The encoder's header table size setting.
+    pub fn header_encoder_table_size(&self) -> u32 {
+        u32::try_from(self.spdy_framer.borrow().header_encoder_table_size())
+            .expect("a table size setting is a SETTINGS value")
+    }
 }

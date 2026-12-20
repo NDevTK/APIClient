@@ -2469,6 +2469,10 @@ impl SpdySession {
         self.stream_initial_send_window_size.get()
     }
 
+    pub(crate) fn header_encoder_table_size_for_test(&self) -> u32 {
+        self.framer().header_encoder_table_size()
+    }
+
     pub(crate) fn on_unknown_frame_for_test(
         &self,
         stream_id: SpdyStreamId,
