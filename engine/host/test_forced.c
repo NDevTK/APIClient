@@ -21026,6 +21026,8 @@ int main(int argc, char **argv) {
     tf_selftest_run_ctx("file_reader_package_selftest", ctx);
     /* css-values-4 §3's interpolation per type, against Chrome 155's readings; needs the property index. */
     tf_selftest_run_ctx("css_interpolation_selftest", ctx);
+    /* css-sizing-4 §4.1's `aspect-ratio` grammar against Chrome 155's readings; its math terms need a realm. */
+    tf_selftest_run_ctx("css_aspect_ratio_selftest", ctx);
     /* WEB IDL §3.2.25's ARMS, over the real conversion — the half `engine/uniongate.mjs` states it cannot
        reach. Here rather than earlier because its families need the realm above, which installs `document` and
        `Response`. */
