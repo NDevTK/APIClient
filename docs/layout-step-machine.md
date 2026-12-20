@@ -48,7 +48,8 @@ of boxes, items or elements decides a rest, so a rest falls at the same work on 
 
 The unit is chosen in work as every rest unit is. Its ceiling is bound (2): one activation, plus the body past
 its last check, which the drive cannot interrupt, plus its driver's own reads, stays under the scheduler's
-quantum; a quarter of the quantum leaves the other three quarters for those. Its floor is a rest's cost: a
+slice; a quarter of the slice in force (`quantum_slice_work`) leaves the other three quarters for those, so a
+driver that states a smaller slice (test_forced's `--slice-work`) gets layout rests at its scale. Its floor is a rest's cost: a
 yield, a re-rank and a re-entry whose suspended bodies re-run their asks against the memo. That cost is not
 work, so a finer unit buys a nearer offer the ceiling already bounds with CPU the currency does not see; the
 unit is the ceiling's. The cascade's rule and emit counts (`REST_UNIT_CASCADE_RULES`, `REST_UNIT_CASCADE_EMITS`)

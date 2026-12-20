@@ -4,6 +4,7 @@
 #include "solver/rest_unit.h"
 
 #include "solver/engine.h"     /* ENGINE_QUANTUM_WORK and the work counter: the ceiling is the scheduler's slice */
+#include "solver/quantum.h"    /* quantum_slice_work: the slice in force, which layout's unit is a share of */
 #include "check.h"
 #include "core/timing/thread_work.h"   /* the host work an overrun reports, by kind */
 
@@ -44,15 +45,16 @@
    490 units per KiB, 8 KiB charge 3920, under a tenth of the quantum and under the drive's work allowance. */
 #define REST_UNIT_CSS_PARSE_BYTES_N   8192u
 
-/* Engine work a resting drive spends per activation, a quarter of the quantum: layout's one rest granularity, so
-   an activation rests at the first box, line item or scanned element after its charged work crosses it. The
-   ceiling is bound (2) less one body's work past the last pick, which the drive cannot interrupt, and the unit's
-   work outside the drive (its target's box tests and the reads that follow the last answer); a quarter leaves
-   the other three quarters of the slice for those, so the unit stays under the quantum the bracket asserts. The
-   floor is the rest's cost: a yield, a re-rank and a re-entry whose suspended bodies re-run their asks against
-   the memo, none of it work. A finer unit buys a nearer offer the bound already makes small, at a cost the
-   currency does not see, so the value is the ceiling's. */
-#define REST_UNIT_LAYOUT_WORK_N   (ENGINE_QUANTUM_WORK / 4)
+/* Engine work a resting drive spends per activation, a quarter of the slice in force (solver/quantum.h's
+   quantum_slice_work, rounded up): layout's one rest granularity, so an activation rests at the first box, line
+   item or scanned element after its charged work crosses it. The ceiling is bound (2) less one body's work past
+   the last pick, which the drive cannot interrupt, and the unit's work outside the drive (its target's box tests
+   and the reads that follow the last answer); a quarter leaves the other three quarters of the slice for those.
+   The floor is the rest's cost: a yield, a re-rank and a re-entry whose suspended bodies re-run their asks
+   against the memo, none of it work. A finer unit buys a nearer offer the bound already makes small, at a cost
+   the currency does not see, so the value is the ceiling's. It follows the slice rather than ENGINE_QUANTUM_WORK
+   because the ceiling is the slice's: a driver that states a smaller slice gets layout rests at its scale. */
+#define REST_UNIT_LAYOUT_WORK_SHARE   4
 
 /* Collector work per step, 4096. The floor is the step's own cost (a stats read and the quantum's two questions),
    which a few thousand loads amortize. The ceiling is bound (2): at the collector's rate
@@ -111,7 +113,9 @@ size_t rest_unit_items(RestUnitKind kind)
     case REST_UNIT_CASCADE_RULES: n = REST_UNIT_CASCADE_RULES_N; break;
     case REST_UNIT_CASCADE_EMITS: n = REST_UNIT_CASCADE_EMITS_N; break;
     case REST_UNIT_CSS_PARSE_BYTES: n = REST_UNIT_CSS_PARSE_BYTES_N; break;
-    case REST_UNIT_LAYOUT_WORK: n = (size_t)REST_UNIT_LAYOUT_WORK_N; break;
+    case REST_UNIT_LAYOUT_WORK:
+        n = (size_t)((quantum_slice_work() + REST_UNIT_LAYOUT_WORK_SHARE - 1) / REST_UNIT_LAYOUT_WORK_SHARE);
+        break;
     case REST_UNIT_GC_WORK:     n = REST_UNIT_GC_WORK_N;     break;
     case REST_UNIT_PAINT_OFFERS: n = REST_UNIT_PAINT_OFFERS_N; break;
     case REST_UNIT_CSSOM_INPUT: n = REST_UNIT_CSSOM_INPUT_N; break;
