@@ -516,6 +516,28 @@ Each step is its own commits, each with its readings.
      | ClientHello | 1682 to 1695 bytes; TLS 1.3 alone; suites 0x1301 0x1302 0x1303 with no GREASE; extensions permuted per connection and no GREASE extension: supported_groups (X25519MLKEM768, X25519, P-256, P-384), key_share (X25519MLKEM768, X25519), supported_versions, psk_key_exchange_modes, server_name, ALPN h3, ALPS 0x44cd h3, compress_certificate brotli, signature_algorithms, trust anchors 0xca34 and quic_transport_parameters | QuicCryptoClientConfig's SSL_CTX and TlsClientHandshaker |
 11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
    Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
+12. Name resolution: a port of what Chrome 155 runs on Linux (fetched).
+   - What runs. net/base/features.cc enables kAsyncDns by default on Linux. So HostResolverManager's
+     CreateTaskSequence resolves an address query with its own client first: a DnsTask over DnsTransaction, on
+     the DnsConfig that DnsConfigServiceLinux reads from resolv.conf, nsswitch.conf and the hosts file.
+   - The system resolver (HostResolverSystemTask's SystemHostResolverCall) is used in three places:
+     - as that task's fallback;
+     - where the configuration is one the client does not handle;
+     - for a `*.local` name, or a query asking the canonical name.
+     On Linux that call runs out of the network service, in the browser process (SystemDnsResolver).
+   - Built: SystemHostResolverCall and AddressInfo in the zone (host/net/src/host_resolver_system_task.rs), which
+     the broker's lookup calls.
+   - Members, in order:
+     1. DnsQuery, DnsResponse, DnsRecordParser and record_rdata, with their unittests and a fuzz target over
+        responses (gate G4).
+     2. HostsParser and DnsConfigServiceLinux's resolv.conf and nsswitch readers.
+     3. DnsTransaction's UDP and TCP attempts, DnsSession and ResolveContext.
+     4. HostResolverManager's task sequence: the IPv6 reachability and loopback-only probes, ServeLocalhost and
+        the hosts file, then the DnsTask, the HTTPS query beside it, and the system task as its fallback.
+     5. HostCache as zone state.
+   - The cut. Member 3 decides where the client runs: whether the zone hands the network process a socket to the
+     configured nameserver, or sends the queries itself. Whichever side parses a reply, the zone connects only to
+     addresses it can attribute to a reply the client read.
 
 ## 5. Gates for the switch commit
 

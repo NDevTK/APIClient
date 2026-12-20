@@ -45,6 +45,7 @@ pub const ERR_SSL_DECOMPRESSION_FAILURE_ALERT: NetError = -125;
 pub const ERR_SSL_BAD_RECORD_MAC_ALERT: NetError = -126;
 pub const ERR_PROXY_AUTH_REQUESTED: NetError = -127;
 pub const ERR_PROXY_CONNECTION_FAILED: NetError = -130;
+pub const ERR_NAME_RESOLUTION_FAILED: NetError = -137;
 pub const ERR_NETWORK_ACCESS_DENIED: NetError = -138;
 pub const ERR_MSG_TOO_BIG: NetError = -142;
 pub const ERR_ADDRESS_IN_USE: NetError = -147;
@@ -239,6 +240,7 @@ pub fn error_to_short_string(error: NetError) -> String {
         ERR_NETWORK_ACCESS_DENIED => "NETWORK_ACCESS_DENIED",
         ERR_CONNECTION_TIMED_OUT => "CONNECTION_TIMED_OUT",
         ERR_NAME_NOT_RESOLVED => "NAME_NOT_RESOLVED",
+        ERR_NAME_RESOLUTION_FAILED => "NAME_RESOLUTION_FAILED",
         ERR_PROXY_CONNECTION_FAILED => "PROXY_CONNECTION_FAILED",
         _ => "<unknown>",
     };

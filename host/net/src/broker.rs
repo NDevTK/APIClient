@@ -13,13 +13,14 @@
 //! as a host whose IPv6 address is unreachable taking that attempt's timeout before its IPv4 connection opens.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use apiclient_net_stack::base::net_errors::{ERR_NAME_NOT_RESOLVED, ERR_TIMED_OUT, NetError};
 use apiclient_sandbox::pump::Waker;
 
+use crate::host_resolver_system_task::{self, AddressFamily, HostResolverFlags};
 use crate::net_errors_posix::map_connect_error;
 use crate::protocol::{ConnectCause, NoConnection};
 
@@ -70,29 +71,39 @@ impl Resolver {
     }
 }
 
-/// The addresses the system's resolver answers for `peer` (getaddrinfo), in the order they are tried; a name that
-/// did not resolve is ERR_NAME_NOT_RESOLVED (AddressInfo::Get).
+/// The addresses `peer`'s host resolves to, in the order they are tried, each with the peer's port: the system
+/// resolver's answer (SystemHostResolverCall), or its net error.
 ///
-/// Named residual. Not covered: AddressInfo::Get's ERR_NAME_RESOLUTION_FAILED for a getaddrinfo error other than
-/// EAI_NONAME or EAI_NODATA, which std's lookup does not report. Next diff: the zone's lookup as
-/// HostResolverSystemTask's getaddrinfo, its error code read. Its absence shows as a resolver failure (EAI_AGAIN
-/// with no network) recorded ERR_NAME_NOT_RESOLVED where Chrome's reads ERR_NAME_RESOLUTION_FAILED.
+/// Named residual. Not covered: Chrome's own DNS client (HostResolverManager's DnsTask over DnsTransaction,
+/// kAsyncDns, on by default on Linux), which Chrome runs first and leaves for this call only where
+/// DnsConfigServiceLinux reads a configuration it does not handle, nor HostResolverManager's IPv6 reachability and
+/// loopback-only probes, which set this call's family and flags. Next diff: the client's members in
+/// docs/net-stack-design.md §4 step 12, DnsQuery and DnsResponse first. Its absence shows as a send's name
+/// resolved by glibc's queries (A and AAAA) where Chrome's client sends its own, an HTTPS query among them.
 fn lookup(peer: &Peer) -> Result<Vec<SocketAddr>, NoConnection> {
-    let not_resolved = |why: String| NoConnection {
-        error: ERR_NAME_NOT_RESOLVED,
-        why,
-    };
-    let all: Vec<SocketAddr> = (peer.host.as_str(), peer.port)
-        .to_socket_addrs()
-        .map_err(|e| not_resolved(format!("{} did not resolve: {e}", peer.host)))?
-        .collect();
-    if all.is_empty() {
-        return Err(not_resolved(format!(
-            "{} resolved to no address",
+    let all = host_resolver_system_task::system_host_resolver_call(
+        &peer.host,
+        AddressFamily::Unspecified,
+        HostResolverFlags::default(),
+    )
+    .map_err(|(error, os_error)| NoConnection {
+        error,
+        why: format!(
+            "{} did not resolve: getaddrinfo answered {os_error}",
             peer.host
-        )));
+        ),
+    })?;
+    // A connect job given no address fails as a name that did not resolve.
+    if all.is_empty() {
+        return Err(NoConnection {
+            error: ERR_NAME_NOT_RESOLVED,
+            why: format!("{} resolved to no address", peer.host),
+        });
     }
-    Ok(all)
+    Ok(all
+        .into_iter()
+        .map(|a| SocketAddr::new(a.ip(), peer.port))
+        .collect())
 }
 
 /// A connection the zone made for a send: the socket and every address its peer resolved to, so the
