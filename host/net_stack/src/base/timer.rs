@@ -135,13 +135,13 @@ mod tests {
     //! holds its runner), and the other timers' cases.
 
     use super::*;
-    use crate::base::time::TimeTicks;
+    use crate::base::time::{Time, TimeTicks};
 
     const TEST_DELAY: TimeDelta = TimeDelta::from_seconds(10);
     const LONG_TEST_DELAY: TimeDelta = TimeDelta::from_seconds(10 * 60);
 
     fn task_environment() -> Rc<SingleThreadTaskRunner> {
-        SingleThreadTaskRunner::new(TimeTicks::from_microseconds(0))
+        SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default())
     }
 
     /// Receiver: counts its calls.

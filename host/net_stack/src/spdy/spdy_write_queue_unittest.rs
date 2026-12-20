@@ -4,12 +4,13 @@
 //! when Chrome's removal methods destroy them.
 
 use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use super::spdy_buffer::SpdyBuffer;
 use super::spdy_buffer_producer::{SimpleBufferProducer, SpdyBufferProducer};
 use super::spdy_write_queue::{SpdyWriteQueue, SpdyWriteQueueStream};
 use crate::base::request_priority::{DEFAULT_PRIORITY, RequestPriority};
+use crate::base::weak_ptr::{WeakPtr, WeakPtrFactory};
 use crate::quiche::http2::core::spdy_protocol::{SpdyFrameType, SpdySerializedFrame, SpdyStreamId};
 
 const HIGHEST: RequestPriority = RequestPriority::Highest;
@@ -21,6 +22,7 @@ const REQUEUED: &[u8] = b"requeued\0";
 
 /// A stream with a priority and an id, as MakeTestStream's SpdyStream with no session.
 struct TestStream {
+    weak_ptr_factory: WeakPtrFactory<TestStream>,
     priority: RequestPriority,
     stream_id: Cell<SpdyStreamId>,
 }
@@ -36,10 +38,16 @@ impl SpdyWriteQueueStream for TestStream {
 }
 
 fn make_test_stream(priority: RequestPriority) -> Rc<TestStream> {
-    Rc::new(TestStream {
+    Rc::new_cyclic(|weak| TestStream {
+        weak_ptr_factory: WeakPtrFactory::new(weak.clone()),
         priority,
         stream_id: Cell::new(0),
     })
+}
+
+/// GetWeakPtr.
+fn weak(stream: &Rc<TestStream>) -> WeakPtr<TestStream> {
+    stream.weak_ptr_factory.get_weak_ptr()
 }
 
 type Queue = SpdyWriteQueue<TestStream>;
@@ -62,9 +70,12 @@ fn requeing_buffer_producer(queue: &Rc<RefCell<Queue>>) -> Box<dyn SpdyBufferPro
     buffer.add_consume_callback(Box::new(move |_, _| {
         let buffer_producer = Box::new(SimpleBufferProducer::new(SpdyBuffer::new(REQUEUED)));
         let queue = queue.upgrade().expect("the queue outlives its writes");
-        queue
-            .borrow_mut()
-            .enqueue(MEDIUM, SpdyFrameType::RST_STREAM, buffer_producer, None);
+        queue.borrow_mut().enqueue(
+            MEDIUM,
+            SpdyFrameType::RST_STREAM,
+            buffer_producer,
+            WeakPtr::null(),
+        );
     }));
     Box::new(SimpleBufferProducer::new(buffer))
 }
@@ -78,8 +89,8 @@ fn producer_to_int(producer: Box<dyn SpdyBufferProducer>) -> i32 {
 }
 
 /// Whether `stream` is the stream `expected` names, as comparing the WeakPtr's get() with a pointer does.
-fn same_stream(expected: Option<&Rc<TestStream>>, stream: &Option<Weak<TestStream>>) -> bool {
-    match (expected, stream.as_ref().and_then(Weak::upgrade)) {
+fn same_stream(expected: Option<&Rc<TestStream>>, stream: &WeakPtr<TestStream>) -> bool {
+    match (expected, stream.get()) {
         (None, None) => true,
         (Some(expected), Some(stream)) => Rc::ptr_eq(expected, &stream),
         _ => false,
@@ -99,18 +110,18 @@ fn dequeues_by_priority() {
     let stream_highest = make_test_stream(HIGHEST);
 
     // A null stream should still work.
-    write_queue.enqueue(LOW, SpdyFrameType::HEADERS, producer_low, None);
+    write_queue.enqueue(LOW, SpdyFrameType::HEADERS, producer_low, WeakPtr::null());
     write_queue.enqueue(
         MEDIUM,
         SpdyFrameType::HEADERS,
         producer_medium,
-        Some(Rc::downgrade(&stream_medium)),
+        weak(&stream_medium),
     );
     write_queue.enqueue(
         HIGHEST,
         SpdyFrameType::RST_STREAM,
         producer_highest,
-        Some(Rc::downgrade(&stream_highest)),
+        weak(&stream_highest),
     );
 
     let (frame_type, frame_producer, stream) = write_queue.dequeue().unwrap();
@@ -144,19 +155,19 @@ fn dequeues_fifo() {
         DEFAULT_PRIORITY,
         SpdyFrameType::HEADERS,
         int_to_producer(1),
-        Some(Rc::downgrade(&stream1)),
+        weak(&stream1),
     );
     write_queue.enqueue(
         DEFAULT_PRIORITY,
         SpdyFrameType::HEADERS,
         int_to_producer(2),
-        Some(Rc::downgrade(&stream2)),
+        weak(&stream2),
     );
     write_queue.enqueue(
         DEFAULT_PRIORITY,
         SpdyFrameType::RST_STREAM,
         int_to_producer(3),
-        Some(Rc::downgrade(&stream3)),
+        weak(&stream3),
     );
 
     let (frame_type, frame_producer, stream) = write_queue.dequeue().unwrap();
@@ -191,7 +202,7 @@ fn remove_pending_writes_for_stream() {
             DEFAULT_PRIORITY,
             SpdyFrameType::HEADERS,
             int_to_producer(i),
-            Some(Rc::downgrade(stream)),
+            weak(stream),
         );
     }
 
@@ -228,7 +239,7 @@ fn remove_pending_writes_for_streams_after() {
             DEFAULT_PRIORITY,
             SpdyFrameType::HEADERS,
             int_to_producer(i),
-            Some(Rc::downgrade(streams[i as usize % streams.len()])),
+            weak(streams[i as usize % streams.len()]),
         );
     }
 
@@ -256,7 +267,7 @@ fn clear() {
             DEFAULT_PRIORITY,
             SpdyFrameType::HEADERS,
             int_to_producer(i),
-            None,
+            WeakPtr::null(),
         );
     }
 
@@ -269,9 +280,12 @@ fn clear() {
 fn requeing_producer_without_reentrance() {
     let queue = Rc::new(RefCell::new(Queue::new()));
     let producer = requeing_buffer_producer(&queue);
-    queue
-        .borrow_mut()
-        .enqueue(DEFAULT_PRIORITY, SpdyFrameType::HEADERS, producer, None);
+    queue.borrow_mut().enqueue(
+        DEFAULT_PRIORITY,
+        SpdyFrameType::HEADERS,
+        producer,
+        WeakPtr::null(),
+    );
     {
         let dequeued = queue.borrow_mut().dequeue();
         let (_, producer, _) = dequeued.unwrap();
@@ -290,9 +304,12 @@ fn requeing_producer_without_reentrance() {
 fn reentrance_on_clear() {
     let queue = Rc::new(RefCell::new(Queue::new()));
     let producer = requeing_buffer_producer(&queue);
-    queue
-        .borrow_mut()
-        .enqueue(DEFAULT_PRIORITY, SpdyFrameType::HEADERS, producer, None);
+    queue.borrow_mut().enqueue(
+        DEFAULT_PRIORITY,
+        SpdyFrameType::HEADERS,
+        producer,
+        WeakPtr::null(),
+    );
 
     let erased = queue.borrow_mut().clear();
     drop(erased);
@@ -314,7 +331,7 @@ fn reentrance_on_remove_pending_writes_after() {
         DEFAULT_PRIORITY,
         SpdyFrameType::HEADERS,
         producer,
-        Some(Rc::downgrade(&stream)),
+        weak(&stream),
     );
 
     let erased = queue
@@ -339,7 +356,7 @@ fn reentrance_on_remove_pending_writes_for_stream() {
         DEFAULT_PRIORITY,
         SpdyFrameType::HEADERS,
         producer,
-        Some(Rc::downgrade(&stream)),
+        weak(&stream),
     );
 
     let erased = queue.borrow_mut().remove_pending_writes_for_stream(&stream);
@@ -363,19 +380,19 @@ fn change_priority() {
         HIGHEST,
         SpdyFrameType::HEADERS,
         int_to_producer(1),
-        Some(Rc::downgrade(&stream1)),
+        weak(&stream1),
     );
     write_queue.enqueue(
         MEDIUM,
         SpdyFrameType::DATA,
         int_to_producer(2),
-        Some(Rc::downgrade(&stream2)),
+        weak(&stream2),
     );
     write_queue.enqueue(
         LOW,
         SpdyFrameType::RST_STREAM,
         int_to_producer(3),
-        Some(Rc::downgrade(&stream3)),
+        weak(&stream3),
     );
 
     write_queue.change_priority_of_writes_for_stream(&stream3, LOW, HIGHEST);
@@ -403,9 +420,24 @@ fn change_priority() {
 #[test]
 fn num_queued_capped_frames() {
     let mut write_queue = Queue::new();
-    write_queue.enqueue(HIGHEST, SpdyFrameType::HEADERS, int_to_producer(1), None);
-    write_queue.enqueue(LOW, SpdyFrameType::WINDOW_UPDATE, int_to_producer(2), None);
-    write_queue.enqueue(LOW, SpdyFrameType::PING, int_to_producer(3), None);
+    write_queue.enqueue(
+        HIGHEST,
+        SpdyFrameType::HEADERS,
+        int_to_producer(1),
+        WeakPtr::null(),
+    );
+    write_queue.enqueue(
+        LOW,
+        SpdyFrameType::WINDOW_UPDATE,
+        int_to_producer(2),
+        WeakPtr::null(),
+    );
+    write_queue.enqueue(
+        LOW,
+        SpdyFrameType::PING,
+        int_to_producer(3),
+        WeakPtr::null(),
+    );
     assert_eq!(2, write_queue.num_queued_capped_frames());
     drop(write_queue.dequeue());
     assert_eq!(2, write_queue.num_queued_capped_frames());
@@ -422,9 +454,12 @@ fn num_queued_capped_frames() {
 fn negative_control_drop_while_borrowed() {
     let queue = Rc::new(RefCell::new(Queue::new()));
     let producer = requeing_buffer_producer(&queue);
-    queue
-        .borrow_mut()
-        .enqueue(DEFAULT_PRIORITY, SpdyFrameType::HEADERS, producer, None);
+    queue.borrow_mut().enqueue(
+        DEFAULT_PRIORITY,
+        SpdyFrameType::HEADERS,
+        producer,
+        WeakPtr::null(),
+    );
     let mut borrowed = queue.borrow_mut();
     drop(borrowed.clear());
 }

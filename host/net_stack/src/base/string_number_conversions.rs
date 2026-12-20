@@ -87,6 +87,15 @@ pub fn string_to_int64(input: &str) -> (i64, bool) {
     string_to_number(input, 10)
 }
 
+/// StringToInt: as StringToInt64, with a value past int's range clamped to it and imperfect.
+pub fn string_to_int(input: &str) -> (i32, bool) {
+    let (value, valid) = string_to_int64(input);
+    match i32::try_from(value) {
+        Ok(value) => (value, valid),
+        Err(_) => (if value < 0 { i32::MIN } else { i32::MAX }, false),
+    }
+}
+
 /// HexStringToInt64: as StringToInt64 in base 16, with an optional "0x" or "0X" after the sign.
 pub fn hex_string_to_int64(input: &str) -> (i64, bool) {
     string_to_number(input, 16)

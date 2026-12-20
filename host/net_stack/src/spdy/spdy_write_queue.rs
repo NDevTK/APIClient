@@ -9,14 +9,14 @@
 //! so it is not carried.
 
 use std::collections::VecDeque;
-use std::rc::Weak;
+use std::rc::Rc;
 
 use super::spdy_buffer_producer::SpdyBufferProducer;
 use crate::base::request_priority::{NUM_PRIORITIES, RequestPriority};
+use crate::base::weak_ptr::WeakPtr;
 use crate::quiche::http2::core::spdy_protocol::{SpdyFrameType, SpdyStreamId};
 
-/// The two reads the queue makes of a stream it holds writes for. SpdyStream implements it when net/spdy's
-/// SpdyStream is ported (member 8 of docs/net-stack-design.md step 6).
+/// The two reads the queue makes of a stream it holds writes for, which SpdyStream answers.
 pub trait SpdyWriteQueueStream {
     /// The stream's priority, which a write enqueued for it carries.
     fn priority(&self) -> RequestPriority;
@@ -36,14 +36,14 @@ pub fn is_spdy_frame_type_write_capped(frame_type: SpdyFrameType) -> bool {
     )
 }
 
-/// A write the queue removed or dequeued: its frame type, its producer and its stream.
-pub type QueuedWrite<S> = (SpdyFrameType, Box<dyn SpdyBufferProducer>, Option<Weak<S>>);
+/// A write the queue dequeued: its frame type, its producer and its stream, null for a session write.
+pub type QueuedWrite<S> = (SpdyFrameType, Box<dyn SpdyBufferProducer>, WeakPtr<S>);
 
-/// A frame producer and its stream, which was alive when the write was enqueued if it is Some.
+/// A frame producer and its stream, which was alive when the write was enqueued if it is not null.
 struct PendingWrite<S> {
     frame_type: SpdyFrameType,
     frame_producer: Box<dyn SpdyBufferProducer>,
-    stream: Option<Weak<S>>,
+    stream: WeakPtr<S>,
 }
 
 /// SpdyWriteQueue, binned by priority.
@@ -79,10 +79,14 @@ impl<S: SpdyWriteQueueStream> SpdyWriteQueue<S> {
         priority: RequestPriority,
         frame_type: SpdyFrameType,
         frame_producer: Box<dyn SpdyBufferProducer>,
-        stream: Option<Weak<S>>,
+        stream: WeakPtr<S>,
     ) {
-        let stream = stream.filter(|stream| stream.strong_count() > 0);
-        if let Some(live) = stream.as_ref().and_then(Weak::upgrade) {
+        let stream = if stream.get().is_some() {
+            stream
+        } else {
+            WeakPtr::null()
+        };
+        if let Some(live) = stream.get() {
             debug_assert_eq!(
                 live.priority(),
                 priority,
@@ -102,12 +106,10 @@ impl<S: SpdyWriteQueueStream> SpdyWriteQueue<S> {
     /// Dequeue: the earliest write of the highest priority, or None when the queue is empty.
     pub fn dequeue(&mut self) -> Option<QueuedWrite<S>> {
         let pending_write = self.queue.iter_mut().rev().find_map(VecDeque::pop_front)?;
-        if let Some(stream) = &pending_write.stream {
-            debug_assert!(
-                stream.strong_count() > 0,
-                "a write's stream outlives the write"
-            );
-        }
+        debug_assert!(
+            !pending_write.stream.was_invalidated(),
+            "a write's stream outlives the write"
+        );
         if is_spdy_frame_type_write_capped(pending_write.frame_type) {
             self.remove_capped_frame();
         }
@@ -148,12 +150,9 @@ impl<S: SpdyWriteQueueStream> SpdyWriteQueue<S> {
         last_good_stream_id: SpdyStreamId,
     ) -> Vec<Box<dyn SpdyBufferProducer>> {
         self.remove_writes(0..NUM_PRIORITIES, |w| {
-            w.stream
-                .as_ref()
-                .and_then(Weak::upgrade)
-                .is_some_and(|stream| {
-                    stream.stream_id() > last_good_stream_id || stream.stream_id() == 0
-                })
+            w.stream.get().is_some_and(|stream| {
+                stream.stream_id() > last_good_stream_id || stream.stream_id() == 0
+            })
         })
     }
 
@@ -231,6 +230,6 @@ impl<S: SpdyWriteQueueStream> SpdyWriteQueue<S> {
 fn is_stream<S>(pending_write: &PendingWrite<S>, stream: &S) -> bool {
     pending_write
         .stream
-        .as_ref()
-        .is_some_and(|w| std::ptr::eq(w.as_ptr(), stream))
+        .get()
+        .is_some_and(|w| std::ptr::eq(Rc::as_ptr(&w), stream))
 }

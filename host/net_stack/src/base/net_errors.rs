@@ -7,10 +7,13 @@ pub type NetError = i32;
 pub const OK: NetError = 0;
 pub const ERR_IO_PENDING: NetError = -1;
 pub const ERR_FAILED: NetError = -2;
+pub const ERR_ABORTED: NetError = -3;
 pub const ERR_INVALID_ARGUMENT: NetError = -4;
+pub const ERR_TIMED_OUT: NetError = -7;
 pub const ERR_FILE_TOO_BIG: NetError = -8;
 pub const ERR_UNEXPECTED: NetError = -9;
 pub const ERR_SOCKET_NOT_CONNECTED: NetError = -15;
+pub const ERR_NETWORK_CHANGED: NetError = -21;
 pub const ERR_CONNECTION_CLOSED: NetError = -100;
 pub const ERR_CONNECTION_RESET: NetError = -101;
 pub const ERR_SSL_PROTOCOL_ERROR: NetError = -107;
@@ -53,6 +56,8 @@ pub const ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_LENGTH: NetError = -346;
 pub const ERR_INCOMPLETE_HTTP2_HEADERS: NetError = -347;
 pub const ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_DISPOSITION: NetError = -349;
 pub const ERR_RESPONSE_HEADERS_MULTIPLE_LOCATION: NetError = -350;
+pub const ERR_HTTP2_SERVER_REFUSED_STREAM: NetError = -351;
+pub const ERR_HTTP2_PING_FAILED: NetError = -352;
 pub const ERR_CONTENT_LENGTH_MISMATCH: NetError = -354;
 pub const ERR_INCOMPLETE_CHUNKED_ENCODING: NetError = -355;
 pub const ERR_RESPONSE_HEADERS_TRUNCATED: NetError = -357;
@@ -60,7 +65,10 @@ pub const ERR_HTTP2_INADEQUATE_TRANSPORT_SECURITY: NetError = -360;
 pub const ERR_HTTP2_FLOW_CONTROL_ERROR: NetError = -361;
 pub const ERR_HTTP2_FRAME_SIZE_ERROR: NetError = -362;
 pub const ERR_HTTP2_COMPRESSION_ERROR: NetError = -363;
+pub const ERR_HTTP_1_1_REQUIRED: NetError = -365;
 pub const ERR_INVALID_HTTP_RESPONSE: NetError = -370;
+pub const ERR_HTTP2_RST_STREAM_NO_ERROR_RECEIVED: NetError = -372;
+pub const ERR_HTTP2_STREAM_CLOSED: NetError = -376;
 
 /// IsCertificateError (net_errors.cc): a code from ERR_CERT_BEGIN down to ERR_CERT_END exclusive, or
 /// ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN.

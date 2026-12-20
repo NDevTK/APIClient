@@ -9,6 +9,7 @@ pub mod spdy_buffer_producer;
 pub mod spdy_http_utils;
 pub mod spdy_read_queue;
 pub mod spdy_session;
+pub mod spdy_stream;
 pub mod spdy_write_queue;
 
 #[cfg(test)]
@@ -27,5 +28,7 @@ mod spdy_http_utils_unittest;
 mod spdy_read_queue_unittest;
 #[cfg(test)]
 mod spdy_session_unittest;
+#[cfg(test)]
+pub(crate) mod spdy_test_util_common;
 #[cfg(test)]
 mod spdy_write_queue_unittest;

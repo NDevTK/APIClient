@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
 
-use super::time::{TimeDelta, TimeTicks};
+use super::time::{Time, TimeDelta, TimeTicks};
 
 /// base::OnceClosure.
 pub type OnceClosure = Box<dyn FnOnce()>;
@@ -75,24 +75,32 @@ impl DelayedTaskHandle {
 }
 
 pub struct SingleThreadTaskRunner {
+    /// The wall clock, moved with the tick clock.
+    now: Cell<Time>,
     now_ticks: Cell<TimeTicks>,
     next_task_ordinal: Cell<u64>,
     tasks: RefCell<BinaryHeap<PendingTask>>,
 }
 
 impl SingleThreadTaskRunner {
-    /// A runner whose clock starts at `now_ticks`.
-    pub fn new(now_ticks: TimeTicks) -> Rc<Self> {
+    /// A runner whose clocks start at `start_time` and `start_ticks`.
+    pub fn new(start_time: Time, start_ticks: TimeTicks) -> Rc<Self> {
         Rc::new(Self {
-            now_ticks: Cell::new(now_ticks),
+            now: Cell::new(start_time),
+            now_ticks: Cell::new(start_ticks),
             next_task_ordinal: Cell::new(0),
             tasks: RefCell::new(BinaryHeap::new()),
         })
     }
 
-    /// NowTicks: the runner's clock, which is base::TimeTicks::Now for the code it runs.
+    /// NowTicks: the runner's tick clock, which is base::TimeTicks::Now for the code it runs.
     pub fn now_ticks(&self) -> TimeTicks {
         self.now_ticks.get()
+    }
+
+    /// Now: the runner's wall clock, which is base::Time::Now for the code it runs.
+    pub fn now(&self) -> Time {
+        self.now.get()
     }
 
     pub fn post_task(&self, task: OnceClosure) {
@@ -207,8 +215,11 @@ impl SingleThreadTaskRunner {
         }
     }
 
+    /// ForwardClocksUntilTickTime: both clocks move by the same amount.
     fn forward_clock_until_tick_time(&self, later_ticks: TimeTicks) {
         if later_ticks > self.now_ticks() {
+            self.now
+                .set(self.now.get() + (later_ticks - self.now_ticks()));
             self.now_ticks.set(later_ticks);
         }
     }
@@ -229,7 +240,7 @@ mod tests {
     }
 
     fn runner() -> Rc<SingleThreadTaskRunner> {
-        SingleThreadTaskRunner::new(TimeTicks::from_microseconds(0))
+        SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default())
     }
 
     #[test]
