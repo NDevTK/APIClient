@@ -2459,11 +2459,12 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     w.esc_run = bf_run_empty();
     /* A walk staged before it classified stands at its start, so it runs as a fresh one. */
     resumed = bf_walk_resume(body, el, &w, &out) && w.classified;
-    /* The stack reads every child's `display`: asked first under the caller's resting drive, so a long child
-       list's cascade parks between activations instead of running inside this body. A resumed walk took its
-       branch on its first run. */
+    /* The stack reads every child's `display`, and §9.2.1.1's break test (`bf_inline_box_breaks`) the children of
+       each inline box below it: asked first under the caller's resting drive, so a long child list's cascade
+       parks between activations instead of running inside this body. A resumed walk took its branch on its
+       first run. */
     if (!resumed && !wrapper) {
-        if (!block_flow_establishes_inline_context_ask(el, &w.ifc) || !box_tree_children_style_ask(el))
+        if (!block_flow_establishes_inline_context_ask(el, &w.ifc) || !block_flow_content_styles_ask(el))
             return bf_walk_stage(body, el, &w, &out);
     }
     if (!resumed && wrapper && !table_box_ask(table_ref_of_element(el))) return bf_walk_stage(body, el, &w, &out);
@@ -3763,11 +3764,7 @@ static lxb_dom_node_t *bf_content_position_of(lxb_dom_element_t *cb, lxb_dom_nod
     }
 }
 
-/* Every style `cb`'s CSS 2.2 §9.2.1.1 content order reads (`bf_content_next`), which descends into an inline box
-   that breaks, and whose break test reads the inline box's own children at every inline depth: the children of
-   `cb` and of each inline box below it through inline boxes, in tree order. False ("not yet") at the first
-   that parked, each box's place held by box_tree_children_style_ask. */
-static bool bf_content_styles_ask(lxb_dom_element_t *cb)
+bool block_flow_content_styles_ask(lxb_dom_element_t *cb)
 {
     lxb_dom_element_t *p = cb;
     BoxTreeChild c;
@@ -3895,7 +3892,7 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
        with `auto` insets, alone in a centered container's run, placed at the run's start edge. */
     /* Each DFAIL's release arm below reads the start of the run `after` names, the container's first where
        nothing was reached, so a gap places the box at a run start the walk records. */
-    if (!bf_content_styles_ask(cb)) return false;
+    if (!block_flow_content_styles_ask(cb)) return false;
     after = bf_static_run_after(cb, n, &reached);
     if (!reached)
         DFAILF("%s, whose static-position containing block is %s: CSS 2.2 §9.2.1.1's content order for that "

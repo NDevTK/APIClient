@@ -569,6 +569,12 @@ bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above
    with nothing stored; true with the boxes at `*out` (the caller's to free) and their number at `*count`. */
 bool block_flow_anonymous_boxes_ask(lxb_dom_element_t *el, BlockFlowAnonBox **out, size_t *count);
 
+/* Every style `cb`'s CSS 2.2 §9.2.1.1 content order reads (`bf_content_next`), which descends into an inline box
+   that breaks, and whose break test (`block_flow_child_breaks_inline_box`) reads the inline box's own children
+   at every inline depth: the children of `cb` and of each inline box below it through inline boxes, in tree
+   order. False ("not yet") at the first that parked, each box's place held by box_tree_children_style_ask. */
+bool block_flow_content_styles_ask(lxb_dom_element_t *cb);
+
 /* Lays out block container `el`'s own content in the current job — its stack, or its inline formatting context —
    which writes what that walk records (core/layout/flow_placement.h). False ("not yet") when it was deferred. */
 bool block_flow_walk_ask(lxb_dom_element_t *el);

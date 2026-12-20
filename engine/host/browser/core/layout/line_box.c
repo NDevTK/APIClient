@@ -2940,8 +2940,8 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
        is a second derivation of one fact the closing asserts compare. The one child here with no in-flow
        inline box is line_box_static_position_ask's own subject, an absolutely positioned box (CSS 2.2 §9.6
        "Absolute positioning" removes it from the normal flow) whose placeholder lies in one run, so nothing
-       breaks it. */
-    bool breaks = inline_box && block_flow_child_breaks_inline_box(container, cc);
+       breaks it. It reads the children of the inline boxes below `container`, whose styles are asked first. */
+    bool breaks;
     char cbuf[64], nbuf[64];
 
     DCHECKF(inline_box || lb_is_absolutely_positioned(child),
@@ -2951,7 +2951,9 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
             lb_node_name(child, nbuf, sizeof nbuf));
     ctx->box = NULL;
     ctx->n = 0;
-    if (!block_flow_anonymous_boxes_ask(container, &v, &n)) return false;
+    if (!block_flow_content_styles_ask(container) || !block_flow_anonymous_boxes_ask(container, &v, &n))
+        return false;
+    breaks = inline_box && block_flow_child_breaks_inline_box(container, cc);
     DCHECKF(n > 0,
            "<%s> (display `%s`), child <%s>: "
            "CSS 2.2 §9.2.1.1 \"Anonymous block boxes\" generated NO box inside a block container that answered "

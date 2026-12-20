@@ -16,6 +16,12 @@ static void probes_inlinesplit(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/inlinesplit", "l3", "54"),
              "two blocks separated only by collapsible white space split the span once: its fragments are not at 0 "
              "and 54px");
+    fold_row(&is_tt, &is_why, param_value_is(js, "/api/inlinesplit", "f4", "18") &&
+                              param_value_is(js, "/api/inlinesplit", "l4", "54"),
+             "a span after a block, split around two blocks inside the `b` it holds, does not have its fragments at "
+             "18 and 54px");
+    fold_row(&is_tt, &is_why, param_value_is(js, "/api/inlinesplit", "h5", "18"),
+             "a span holding an empty `b` after a block adds a line box to its container: its height is not 18px");
     const Probe rows[] = {
         { "inline-split-fragments", is_tt, "/api/inlinesplit", SESS_EXPLORE, is_why },
     };
