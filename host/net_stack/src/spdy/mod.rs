@@ -31,6 +31,8 @@ mod spdy_session_test_util;
 #[cfg(test)]
 mod spdy_session_unittest;
 #[cfg(test)]
+mod spdy_stream_unittest;
+#[cfg(test)]
 pub(crate) mod spdy_test_util_common;
 #[cfg(test)]
 mod spdy_write_queue_unittest;

@@ -247,6 +247,23 @@ impl SpdyTestUtil {
         self.response_spdy_framer.serialize_frame(&reply)
     }
 
+    /// ConstructSpdyResponseHeaders: a response's HEADERS, ending the stream when `fin`.
+    pub fn construct_spdy_response_headers(
+        &mut self,
+        stream_id: SpdyStreamId,
+        headers: HttpHeaderBlock,
+        fin: bool,
+    ) -> SpdySerializedFrame {
+        let mut spdy_headers = SpdyHeadersIR::with_header_block(stream_id, headers);
+        spdy_headers.set_fin(fin);
+        self.response_spdy_framer.serialize_frame(&spdy_headers)
+    }
+
+    /// ConstructSpdyPostReply: ConstructSpdyGetReply on stream 1.
+    pub fn construct_spdy_post_reply(&mut self, extra_headers: &[&str]) -> SpdySerializedFrame {
+        self.construct_spdy_get_reply(extra_headers, 1)
+    }
+
     /// ConstructSpdyGetReply: ":status: 200" and "hello: bye", then `extra_headers`.
     pub fn construct_spdy_get_reply(
         &mut self,
@@ -794,6 +811,12 @@ impl SessionEnv {
         }
     }
 
+    /// SequencedSocketData::RunUntilPaused: runs the loop until the data reaches a pause.
+    pub fn run_until_paused(&self) {
+        let sequenced = self.inner.sequenced().clone();
+        self.run_until(|| sequenced.borrow().is_paused());
+    }
+
     /// TaskEnvironment::FastForwardBy.
     pub fn fast_forward_by(&self, delta: TimeDelta) {
         self.inner.runner.fast_forward_by(delta);
@@ -985,6 +1008,8 @@ pub trait StreamDelegateKind: Sized + 'static {
 
     fn on_data_sent(_delegate: &StreamDelegateBase<Self>) {}
 
+    fn on_trailers(_delegate: &StreamDelegateBase<Self>, _trailers: &HttpHeaderBlock) {}
+
     fn on_close(delegate: &StreamDelegateBase<Self>, status: NetError) {
         delegate.record_close(status);
     }
@@ -1037,23 +1062,23 @@ impl<K: StreamDelegateKind> StreamDelegateBase<K> {
     }
 
     /// GetResponseHeaderValue: the header's value, or empty.
-    pub fn get_response_header_value(&self, name: &str) -> String {
+    pub fn get_response_header_value(&self, name: impl AsRef<[u8]>) -> String {
         self.response_headers
             .borrow()
-            .find(name.as_bytes())
+            .find(name.as_ref())
             .map(|(_, value)| String::from_utf8_lossy(value).into_owned())
             .unwrap_or_default()
     }
 
     /// TakeReceivedData: the bytes received so far, drained.
-    pub fn take_received_data(&self) -> String {
+    pub fn take_received_data(&self) -> Vec<u8> {
         let mut queue = self.received_data_queue.borrow_mut();
         let len = queue.get_total_size();
         let mut received_data = vec![0u8; len];
         if len > 0 {
             assert_eq!(queue.dequeue(&mut received_data), len);
         }
-        String::from_utf8(received_data).expect("the test's data is text")
+        received_data
     }
 
     pub fn kind(&self) -> &K {
@@ -1114,7 +1139,9 @@ impl<K: StreamDelegateKind> SpdyStreamDelegate for StreamDelegateBase<K> {
         K::on_data_sent(self);
     }
 
-    fn on_trailers(&self, _trailers: &HttpHeaderBlock) {}
+    fn on_trailers(&self, trailers: &HttpHeaderBlock) {
+        K::on_trailers(self, trailers);
+    }
 
     fn on_close(&self, status: NetError) {
         K::on_close(self, status);
@@ -1133,6 +1160,23 @@ pub type StreamDelegateDoNothing = StreamDelegateBase<DoNothing>;
 impl StreamDelegateDoNothing {
     pub fn new(stream: &WeakPtr<SpdyStream>) -> Rc<Self> {
         Self::with_kind(stream, DoNothing)
+    }
+}
+
+/// StreamDelegateConsumeData: received data is consumed at once.
+pub struct ConsumeData;
+impl StreamDelegateKind for ConsumeData {
+    fn on_data_received(_delegate: &StreamDelegateBase<Self>, buffer: Option<SpdyBuffer>) {
+        let mut buffer = buffer.expect("the delegate is given data");
+        let size = buffer.get_remaining_size();
+        buffer.consume(size);
+    }
+}
+pub type StreamDelegateConsumeData = StreamDelegateBase<ConsumeData>;
+
+impl StreamDelegateConsumeData {
+    pub fn new(stream: &WeakPtr<SpdyStream>) -> Rc<Self> {
+        Self::with_kind(stream, ConsumeData)
     }
 }
 
@@ -1211,6 +1255,34 @@ pub type StreamDelegateWithBody = StreamDelegateBase<WithBody>;
 impl StreamDelegateWithBody {
     pub fn new(stream: &WeakPtr<SpdyStream>, data: &[u8]) -> Rc<Self> {
         Self::with_kind(stream, WithBody::new(data))
+    }
+}
+
+/// StreamDelegateDetectEOF: notes the end of the stream's data.
+pub struct DetectEof {
+    eof_detected: Cell<bool>,
+}
+impl StreamDelegateKind for DetectEof {
+    fn on_data_received(delegate: &StreamDelegateBase<Self>, buffer: Option<SpdyBuffer>) {
+        if buffer.is_none() {
+            delegate.kind.eof_detected.set(true);
+        }
+    }
+}
+pub type StreamDelegateDetectEof = StreamDelegateBase<DetectEof>;
+
+impl StreamDelegateDetectEof {
+    pub fn new(stream: &WeakPtr<SpdyStream>) -> Rc<Self> {
+        Self::with_kind(
+            stream,
+            DetectEof {
+                eof_detected: Cell::new(false),
+            },
+        )
+    }
+
+    pub fn eof_detected(&self) -> bool {
+        self.kind.eof_detected.get()
     }
 }
 

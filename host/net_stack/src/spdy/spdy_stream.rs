@@ -978,6 +978,14 @@ impl SpdyWriteQueueStream for SpdyStream {
     }
 }
 
+/// SpdyStreamTest's friend access.
+#[cfg(test)]
+impl SpdyStream {
+    pub(crate) fn unacked_recv_window_bytes_for_test(&self) -> i32 {
+        self.unacked_recv_window_bytes.get()
+    }
+}
+
 impl Drop for SpdyStream {
     fn drop(&mut self) {
         if !std::thread::panicking() {

@@ -445,7 +445,7 @@ fn go_away_while_draining() {
     // The stream and the session closed gracefully.
     assert!(delegate.stream_is_closed());
     assert_eq!(OK, delegate.wait_for_close(&env));
-    assert_eq!(UPLOAD_DATA, delegate.take_received_data());
+    assert_eq!(UPLOAD_DATA.as_bytes(), delegate.take_received_data());
     assert!(session.get().is_none());
 }
 
@@ -997,9 +997,9 @@ fn stream_id_space_exhausted() {
     env.resume();
     env.run_until_idle();
     assert_eq!(OK, delegate1.wait_for_close(&env));
-    assert_eq!(UPLOAD_DATA, delegate1.take_received_data());
+    assert_eq!(UPLOAD_DATA.as_bytes(), delegate1.take_received_data());
     assert_eq!(OK, delegate2.wait_for_close(&env));
-    assert_eq!(UPLOAD_DATA, delegate2.take_received_data());
+    assert_eq!(UPLOAD_DATA.as_bytes(), delegate2.take_received_data());
 
     // The session was destroyed.
     assert!(session.get().is_none());
@@ -1089,7 +1089,7 @@ fn max_concurrent_streams_zero() {
     );
 
     assert_eq!(OK, delegate.wait_for_close(&env));
-    assert_eq!("hello!", delegate.take_received_data());
+    assert_eq!(b"hello!".as_slice(), delegate.take_received_data());
 
     // Finish the network reads and writes.
     env.run_until_idle();
@@ -2596,7 +2596,10 @@ fn test_yielding_slow_synchronous_reads() {
     // Read all the data; DoReadLoop posts a task.
     env.resume();
     env.run_until_idle();
-    assert_eq!("foo foo foo bar", delegate1.take_received_data());
+    assert_eq!(
+        b"foo foo foo bar".as_slice(),
+        delegate1.take_received_data()
+    );
     assert!(spdy_stream1.get().is_none());
 
     assert!(env.all_write_data_consumed());
@@ -3718,10 +3721,7 @@ fn session_flow_control_end_to_end() {
         windows()
     );
 
-    assert_eq!(
-        String::from_utf8(msg_data).unwrap(),
-        delegate.take_received_data()
-    );
+    assert_eq!(msg_data, delegate.take_received_data());
 
     // Draining the delegate's read queue returns the bytes to the session's receive window.
     assert_eq!(
@@ -3825,7 +3825,7 @@ fn run_resume_after_unstall_test(
 
     assert!(delegate.send_headers_completed());
     assert_eq!("200", delegate.get_response_header_value(":status"));
-    assert_eq!("", delegate.take_received_data());
+    assert_eq!(b"".as_slice(), delegate.take_received_data());
 
     // Run SpdySession::PumpWriteLoop, which destroys the session.
     env.run_until_idle();
@@ -4007,11 +4007,11 @@ fn resume_by_priority_after_send_window_size_increase() {
 
     assert!(delegate1.send_headers_completed());
     assert_eq!("200", delegate1.get_response_header_value(":status"));
-    assert_eq!("", delegate1.take_received_data());
+    assert_eq!(b"".as_slice(), delegate1.take_received_data());
 
     assert!(delegate2.send_headers_completed());
     assert_eq!("200", delegate2.get_response_header_value(":status"));
-    assert_eq!("", delegate2.take_received_data());
+    assert_eq!(b"".as_slice(), delegate2.take_received_data());
 
     assert!(session.get().is_none());
     assert!(env.all_write_data_consumed());
@@ -4121,11 +4121,11 @@ fn resume_session_with_stalled_stream() {
 
     assert!(delegate1.send_headers_completed());
     assert_eq!("200", delegate1.get_response_header_value(":status"));
-    assert_eq!("", delegate1.take_received_data());
+    assert_eq!(b"".as_slice(), delegate1.take_received_data());
 
     assert!(delegate2.send_headers_completed());
     assert_eq!("200", delegate2.get_response_header_value(":status"));
-    assert_eq!("", delegate2.take_received_data());
+    assert_eq!(b"".as_slice(), delegate2.take_received_data());
 
     assert!(session.get().is_none());
     assert!(env.all_write_data_consumed());
@@ -4499,14 +4499,14 @@ fn send_window_size_increase_with_deleted_streams() {
     assert_eq!(OK, delegate3.wait_for_close(&env));
 
     assert!(delegate1.send_headers_completed());
-    assert_eq!("", delegate1.take_received_data());
+    assert_eq!(b"".as_slice(), delegate1.take_received_data());
 
     assert!(delegate2.send_headers_completed());
     assert_eq!("200", delegate2.get_response_header_value(":status"));
-    assert_eq!("", delegate2.take_received_data());
+    assert_eq!(b"".as_slice(), delegate2.take_received_data());
 
     assert!(delegate3.send_headers_completed());
-    assert_eq!("", delegate3.take_received_data());
+    assert_eq!(b"".as_slice(), delegate3.take_received_data());
 
     assert!(env.all_write_data_consumed());
 }
@@ -4582,10 +4582,10 @@ fn send_window_size_increase_with_deleted_session() {
     assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
 
     assert!(delegate1.send_headers_completed());
-    assert_eq!("", delegate1.take_received_data());
+    assert_eq!(b"".as_slice(), delegate1.take_received_data());
 
     assert!(delegate2.send_headers_completed());
-    assert_eq!("", delegate2.take_received_data());
+    assert_eq!(b"".as_slice(), delegate2.take_received_data());
 
     assert!(env.all_write_data_consumed());
 }
