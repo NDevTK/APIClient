@@ -2176,6 +2176,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/orphanrest.h"
 #include "fixture/reachwrap.h"
 #include "fixture/csstokenrest.h"
+#include "fixture/cssui.h"
 #include "fixture/compilererest.h"
 #include "fixture/compilelabelrest.h"
 #include "fixture/compileparenrest.h"
@@ -3117,6 +3118,7 @@ TF_DOCS[] = {
     { "orphanrest", HTML_ORPHANREST },
     { "reachwrap", HTML_REACHWRAP },
     { "csstokenrest", HTML_CSSTOKENREST },
+    { "cssui", HTML_CSSUI },
     { "compilererest", HTML_COMPILERE_REST },
     { "compilelabelrest", HTML_COMPILELABELREST },
     { "compileparenrest", HTML_COMPILEPARENREST },

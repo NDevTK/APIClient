@@ -967,6 +967,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    /* CSS Color 4 and 5: `<color>`, its conversions, color-mix() and the relative syntax. Its
                       `parsing/` tests load css/support's color-testcommon.js, which is listed above. */
                    "css/css-color",
+                   /* css-ui-4's property grammars and computed values (`cursor`'s cursor-valid, -invalid and
+                      -computed among them), the parsing oracle for the css-ui-4 properties as each is built. */
+                   "css/css-ui/parsing",
                    /* CSS View Transitions 2 §8.3's `@view-transition` rule. `at-rule-cssom.html` and
                       `with-types/at-rule-with-types-parsing.html` are CSSViewTransitionRule's oracle; the rest
                       of the directory asserts cross-document view transitions, which are unbuilt, and is

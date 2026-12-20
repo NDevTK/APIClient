@@ -24,6 +24,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_display.h"
+#include "core/css/css_cursor.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_face_descriptors.h"
@@ -3858,6 +3859,22 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        canonical one. Whether the value is `none`, which is what the stacking context reads, is exact. */
     case CSS_PROPERTY_CLIP_PATH:
         return spec;
+    /* css-ui-4 §5.1.1: `Computed value: as specified, except with any relative URLs converted to absolute`, over
+       a value core/css/css_cursor.h admitted; Chrome 155 computes a prefixed keyword as its unprefixed one.
+       Named residual: a relative url stays as specified, for the reason the list-style-image derivation above
+       gives (the style sheet's base URL is core/css/css_style_sheet.c's residual); the next diff resolves it
+       there, and its absence shows as a relative url read back where Chrome answers an absolute one.
+       Named residual: nothing reads the computed cursor. Not covered: Chrome 155 fetches a rendered element's
+       cursor url when its style resolves (an image request; none for a `display: none` element or an unmatched
+       rule), and the host window's pointer shape over the hovered element. The next diff fetches the url as
+       Blink's ElementStyleResources does a pending cursor image; its absence shows as a page's cursor image
+       never requested. */
+    case CSS_PROPERTY_CURSOR: {
+        char *out = css_cursor_computed(spec, css_element_color_scheme(el));
+
+        free(spec);
+        return out;
+    }
     /* css-transforms-2 §8: "the keyword none or an absolute length". */
     case CSS_PROPERTY_PERSPECTIVE: {
         CssPx d;

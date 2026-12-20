@@ -4046,6 +4046,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "filter", "none" }, { "backdrop-filter", "none" },
     /* css-masking-1 §5.1 "Clipping Shape: the clip-path property", `Initial: none`; lexbor's registry has none. */
     { "clip-path", "none" },
+    /* css-ui-4 §5.1.1 "Styling the Cursor: the cursor property", `Initial: auto`; lexbor's registry has none. */
+    { "cursor", "auto" },
     /* CSS 2.1 §17.6.1 The separated borders model gives `border-spacing` `0`, a length whose unit css-values-4
        §6 "Distance Units: the <length> type" makes optional ("For zero lengths the unit identifier is
        optional"); core/css/css_computed_value.h's entry turns it into the two absolute lengths §17.6.1's
@@ -4868,6 +4870,7 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
     lxb_css_rule_declaration_list_t *list;
     CssBuf text = { 0 };
     char *out = NULL;
+    unsigned n;
 
     DCHECK(name != NULL && value != NULL, "a declaration's value was parsed with no property name or no value");
     /* css-fonts-4 §2.1 "Font family: the font-family property", AHEAD OF LEXBOR AND NOT AFTER IT — the one
@@ -4924,6 +4927,14 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
     }
     if (mem) lxb_css_memory_destroy(mem, true);
     css_buf_free(&text);
+    /* A longhand lexbor's registry does not type reached here as raw tokens; its grammar is
+       core/css/css_shorthand.h's, so the value parses only if that grammar admits it. */
+    if (out && css_shorthand_longhands(name, &n) == NULL && css_shorthand_validates_longhand(name)) {
+        char *v = css_shorthand_longhand_value(name, out);
+
+        free(out);
+        out = v;
+    }
     return out;
 }
 
@@ -5000,11 +5011,8 @@ static void cssd_decls_set_property(CssDecls *d, const char *name, const char *v
     if (!parsed) return;
     lh = css_shorthand_longhands(name, &n);
     if (!lh) {
-        char *v = css_shorthand_validates_longhand(name) ? css_shorthand_longhand_value(name, parsed)
-                                                         : parsed;
-
-        if (v != parsed) free(parsed);
-        if (v) { cssd_decls_set(d, name, v, important); cssd_set_names_add(set, name); }
+        cssd_decls_set(d, name, parsed, important);
+        cssd_set_names_add(set, name);
         return;
     }
     CHECK(n <= CSS_SHORTHAND_MAX_LONGHANDS,

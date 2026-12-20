@@ -13,6 +13,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
+#include "core/css/css_cursor.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
 #include "core/css/css_grid_placement.h"
@@ -1209,6 +1210,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "filter") == 0 || strcmp(longhand, "backdrop-filter") == 0) return true;
     /* css-masking-1 §5.1's `clip-path`; core/css/css_basic_shape.h owns its grammar. */
     if (strcmp(longhand, "clip-path") == 0) return true;
+    /* css-ui-4 §5.1.1's `cursor`; core/css/css_cursor.h owns its grammar. */
+    if (strcmp(longhand, "cursor") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
        carries `background-color` and none of the other seven, so §2.10's component owns their grammars and
        lexbor's parser owns the colour's. The question is FORWARDED rather than answered here, because the list
@@ -1272,6 +1275,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "filter") == 0 || strcmp(longhand, "backdrop-filter") == 0)
         return css_filter_specified(value);
     if (strcmp(longhand, "clip-path") == 0) return css_clip_path_specified(value);
+    if (strcmp(longhand, "cursor") == 0) return css_cursor_specified(value);
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
     if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
@@ -2779,6 +2783,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "image-orientation",
         /* css-masking-1 §5.1, declared standalone. */
         "clip-path",
+        /* css-ui-4 §5.1.1, declared standalone. */
+        "cursor",
         /* `pointer-events` — NO shorthand in CSS sets it. css-ui-4 §6.2 "Exclusion from Hit-testing: the
            pointer-events property" declares it as a standalone property with its own `Value:` line
            (`auto | none`) and its own `Computed value:` line, and the module states no shorthand over it:
