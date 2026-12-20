@@ -970,6 +970,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    /* css-ui-4's property grammars and computed values (`cursor`'s cursor-valid, -invalid and
                       -computed among them), the parsing oracle for the css-ui-4 properties as each is built. */
                    "css/css-ui/parsing",
+                   /* css-backgrounds-3's property grammars and computed values (box-shadow-valid, -invalid and
+                      -computed among them), and css-text-decor-4 §4's text-shadow parsing and its reftests. */
+                   "css/css-backgrounds/parsing", "css/css-text-decor/text-shadow",
                    /* CSS View Transitions 2 §8.3's `@view-transition` rule. `at-rule-cssom.html` and
                       `with-types/at-rule-with-types-parsing.html` are CSSViewTransitionRule's oracle; the rest
                       of the directory asserts cross-document view transitions, which are unbuilt, and is
