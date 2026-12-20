@@ -1,10 +1,11 @@
 /* Chrome's use counters joined with the Web IDL audit's ABSENT members: for each member this engine does not
  * install, the share of Chrome page loads that reached it. Evidence beside the census, never in its place: the
  * census sees what crashes, and an absent member or a guard a page feature-detects crashes nothing.
- *   node testing/census/usecounters.mjs fetch <dir>          chromestatus's featurepopularity into <dir>, dated
+ *   node testing/census/usecounters.mjs fetch <dir>          chromestatus's feature and CSS popularity, dated
  *   node testing/census/usecounters.mjs blink <dir>          Blink's IDL files at the followed Chromium's tag
  *   node testing/census/usecounters.mjs join <featurepopularity.json> [--fetched YYYY-MM-DD] [--blink <dir>]
- *                                            [--top n] [--host <engine/host root>] [--json <out>]
+ *                                            [--css <csspopularity.json>] [--top n] [--host <engine/host root>]
+ *                                            [--json <out>]
  * A file's fetch date is its `.fetched.json` sidecar's (written by `fetch`), else `--fetched`, which the
  * fetcher states; the file itself carries only each counter's last reported day.
  * A member is joined to a counter two ways. Blink generates a [Measure] member's counter name:
@@ -19,8 +20,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
+import { cssProperties } from '../../engine/idl_installed.mjs';
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SOURCE = 'https://chromestatus.com/data/featurepopularity';
+const CSS_SOURCE = 'https://chromestatus.com/data/csspopularity';
 const die = (msg) => { console.error('[usecounters] ' + msg); process.exit(2); };
 const curl = (args) => {
   const r = spawnSync('curl', ['-sSf', '--retry', '3', ...args], { stdio: 'inherit' });
@@ -29,11 +33,21 @@ const curl = (args) => {
 
 function fetchCounters(dir) {
   mkdirSync(dir, { recursive: true });
-  const out = join(dir, 'featurepopularity.json');
-  curl(['--max-time', '120', '-o', out, SOURCE]);
-  const fetched = new Date().toISOString();
-  writeFileSync(out + '.fetched.json', JSON.stringify({ source: SOURCE, fetched }) + '\n');
-  console.log(`[usecounters] ${out} fetched ${fetched}`);
+  for (const [file, source] of [['featurepopularity.json', SOURCE], ['csspopularity.json', CSS_SOURCE]]) {
+    const out = join(dir, file);
+    curl(['--max-time', '120', '-o', out, source]);
+    const fetched = new Date().toISOString();
+    writeFileSync(out + '.fetched.json', JSON.stringify({ source, fetched }) + '\n');
+    console.log(`[usecounters] ${out} fetched ${fetched}`);
+  }
+}
+
+/* A counters file's fetch date: its sidecar's, else the one the fetcher states. */
+function fetchedOf(file, fetched) {
+  const side = file + '.fetched.json';
+  const at = existsSync(side) ? JSON.parse(readFileSync(side, 'utf8')).fetched : fetched;
+  if (!at) die(`${file} has no ${side}; state its fetch date with --fetched YYYY-MM-DD`);
+  return at;
 }
 
 /* Every .idl under third_party/blink/renderer at the followed Chromium's tag (engine/followed_chromium.json),
@@ -126,10 +140,42 @@ function absentMembers(host) {
 
 const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function join_(file, { fetched, top, host, jsonOut, blinkDir }) {
-  const side = file + '.fetched.json';
-  const fetchedAt = existsSync(side) ? JSON.parse(readFileSync(side, 'utf8')).fetched : fetched;
-  if (!fetchedAt) die(`${file} has no ${side}; state its fetch date with --fetched YYYY-MM-DD`);
+/* CSSOM §2's supported CSS properties as css_style_declaration.c's property id space builds them: lexbor's
+   registry (idl_installed.mjs reads the same rows the C indexes) followed by the engine's own, which
+   cssd_own_init collects from four tables. Each table is read out of the source that declares it, so a row
+   added there is seen here; a table this reader cannot find stops the run. */
+const OWN_CSS_TABLES = [
+  { file: 'css/css_style_declaration.c', decl: 'CSSD_INITIAL_UNREGISTERED[]', rows: 'first' },
+  { file: 'css/css_background_shorthand.c', decl: 'CSS_BACKGROUND_SHORTHAND_LONGHANDS[', rows: 'all' },
+  { file: 'css/css_animation_shorthand.c', decl: 'CSS_ANIMATION_SHORTHAND_LONGHANDS[', rows: 'all' },
+  { file: 'css/css_shorthand.c', decl: 'SHORTHANDS[]', rows: 'first' },
+];
+function engineCssProperties(host) {
+  const reg = cssProperties();
+  if (!reg.rows) die(`lexbor's property registry: ${reg.why}`);
+  const names = new Set(reg.rows.map((r) => r.name));
+  for (const t of OWN_CSS_TABLES) {
+    const src = readFileSync(join(host, 'browser', 'core', t.file), 'utf8');
+    const at = src.indexOf(t.decl);
+    const end = src.indexOf('\n};', at);
+    if (at < 0 || end < 0) die(`${t.file} no longer declares ${t.decl}, which cssd_own_init reads`);
+    const body = src.slice(src.indexOf('{', at) + 1, end).replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = t.rows === 'all' ? /"([a-z-]+)"/g : /\{\s*"([a-z-]+)"/g;
+    for (const m of body.matchAll(re)) names.add(m[1]);
+  }
+  return names;
+}
+
+/* A chromestatus CSS counter's property name: it drops a vendor prefix's leading `-` (`webkit-appearance`) and
+   names an alias `alias-<name>`, whose own leading `-` it drops the same way. `variable` counts custom
+   properties, which CSSOM §2 excludes from the supported set, so it is not joined. */
+function cssCounterProperty(n) {
+  const bare = n.startsWith('alias-') ? n.slice(6) : n;
+  return /^(webkit|moz|ms|o|epub|internal)-/.test(bare) ? '-' + bare : bare;
+}
+
+function join_(file, { fetched, top, host, jsonOut, blinkDir, cssFile }) {
+  const fetchedAt = fetchedOf(file, fetched);
   const { rows, byName } = loadCounters(file);
   const newest = [...byName.values()].reduce((d, r) => (r.date > d ? r.date : d), '');
   const { audit, revision, dirty } = absentMembers(host);
@@ -198,11 +244,37 @@ function join_(file, { fetched, top, host, jsonOut, blinkDir }) {
   for (const h of list.slice(0, top))
     L.push(`| ${pct(h.day_percentage)} | ${h.member} | ${h.counter} | ${h.via} | ${h.pairs} | ${h.date}${h.date < newest ? ' (retired)' : ''} |`);
   if (list.length > top) L.push('', `${list.length - top} more joined rows below ${pct(list[top - 1].day_percentage)}; --top raises the cut.`);
+  const css = cssFile ? cssJoin(cssFile, fetched, host || join(ROOT, 'engine', 'host'), top, pct, L) : null;
   console.log(L.join('\n'));
-  if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ counters: { file, source: SOURCE, fetched: fetchedAt, rows, newest },
+  if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ css, counters: { file, source: SOURCE, fetched: fetchedAt, rows, newest },
     members: { root: audit.root, revision, dirty, pairs, distinct: members.size, ctors },
     blink: blink && { tag: blink.manifest.tag, tree: blink.manifest.tree, files: blink.manifest.files.length },
     matched: { pairs: matchedPairs, distinct: matchedMembers.size, ctors: ctorHits }, hits: list }, null, 1) + '\n');
+}
+
+/* chromestatus's CSS property counters against the supported set: each counted property this engine does not
+   support, by its share. Appends to `L`; returns the rows. */
+function cssJoin(file, fetched, host, top, pct, L) {
+  const fetchedAt = fetchedOf(file, fetched);
+  const { rows, byName } = loadCounters(file);
+  const newest = [...byName.values()].reduce((d, r) => (r.date > d ? r.date : d), '');
+  const have = engineCssProperties(host);
+  const counted = [...byName.values()].filter((r) => r.property_name !== 'variable');
+  const absent = counted.filter((r) => !have.has(cssCounterProperty(r.property_name)))
+    .sort((a, b) => b.day_percentage - a.day_percentage || a.property_name.localeCompare(b.property_name));
+  L.push('', '# Chrome CSS property counters over this engine\'s unsupported properties', '');
+  L.push(`- Counters: ${file}, from ${CSS_SOURCE}, fetched ${fetchedAt}; ${rows} rows, ${byName.size} names; ` +
+         `newest reported day ${newest}; \`variable\` (custom properties) is not joined.`);
+  L.push(`- Supported: CSSOM §2's set as css_style_declaration.c builds it under ${host}, ${have.size} properties. ` +
+         `${absent.length} of ${counted.length} counted properties are not in it. A counter can also name an ` +
+         `at-rule descriptor (\`src\`, \`font-display\`), which is no property: grep a row before building it.`, '');
+  L.push('| share of page loads | property | counter | day |', '|---|---|---|---|');
+  for (const r of absent.slice(0, top))
+    L.push(`| ${pct(r.day_percentage)} | ${cssCounterProperty(r.property_name)} | ${r.property_name} | ${r.date}${r.date < newest ? ' (retired)' : ''} |`);
+  if (absent.length > top) L.push('', `${absent.length - top} more below ${pct(absent[top - 1].day_percentage)}.`);
+  return { file, fetched: fetchedAt, supported: have.size, counted: counted.length,
+           absent: absent.map((r) => ({ property: cssCounterProperty(r.property_name), counter: r.property_name,
+                                        share: r.day_percentage, date: r.date })) };
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -215,7 +287,8 @@ if (cmd === 'fetch') {
   fetchBlink(resolve(rest[0]));
 } else if (cmd === 'join') {
   const fetched = flag('--fetched'), top = Number(flag('--top') ?? 60), host = flag('--host'), jsonOut = flag('--json');
-  const blinkDir = flag('--blink');
-  if (!rest[0]) die('usage: usecounters.mjs join <featurepopularity.json> [--fetched YYYY-MM-DD] [--blink dir] [--top n] [--host dir] [--json out]');
-  join_(rest[0], { fetched, top, host: host && resolve(host), jsonOut, blinkDir: blinkDir && resolve(blinkDir) });
+  const blinkDir = flag('--blink'), cssFile = flag('--css');
+  if (!rest[0]) die('usage: usecounters.mjs join <featurepopularity.json> [--fetched YYYY-MM-DD] [--blink dir] [--css csspopularity.json] [--top n] [--host dir] [--json out]');
+  join_(rest[0], { fetched, top, host: host && resolve(host), jsonOut, blinkDir: blinkDir && resolve(blinkDir),
+                   cssFile: cssFile && resolve(cssFile) });
 } else die('usage: usecounters.mjs (fetch <dir> | blink <dir> | join <featurepopularity.json> ...)');

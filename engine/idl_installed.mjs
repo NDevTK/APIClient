@@ -1159,7 +1159,7 @@ const GENERATED_FORMS = [
    truncated name or runs off the end (lexbor's custom-property marker is that row today — it is spelled with a
    Cyrillic С and its `length` is one short — which is exactly why it must be excluded by ID and not by text). */
 let cssPropertiesCache = null;
-function cssProperties() {
+export function cssProperties() {
   if (cssPropertiesCache) return cssPropertiesCache;
   const dir = join(dirname(fileURLToPath(import.meta.url)), ...CSS_PROPERTY_REGISTRY.dir);
   const refuse = (why) => (cssPropertiesCache = { rows: null, why });
