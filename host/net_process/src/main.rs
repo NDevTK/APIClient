@@ -4,7 +4,7 @@
 //! send on curl's multi handle (stack.rs), which parses its server's bytes in C. Each new connection is a socket the
 //! zone connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
 //! thread, waking its wait; the stack's thread runs a MessagePumpEpoll (message_pump_epoll.rs), whose waits take
-//! the pool's connections' watches and curl's descriptors and timer together.
+//! the pool's connections' watches, curl's descriptors and timer, and the stack's task runner's next due time.
 //!
 //!   apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -40,7 +40,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::SendError;
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
-use apiclient_net_stack::base::time::Time;
+use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
+use apiclient_net_stack::base::time::{Time, TimeDelta, TimeTicks};
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use apiclient_net_stack::cert::crl_set::CrlSet;
@@ -196,8 +197,10 @@ fn serve(
     messages: &mpsc::Receiver<Option<ToProcess>>,
     pump: &Rc<message_pump_epoll::MessagePumpEpoll>,
 ) {
+    let clock = LoopClock::new();
     let pool = transport_client_socket_pool::Pool::new(
         pump.clone(),
+        clock.task_runner.clone(),
         Rc::new(ssl_client_context(&InstanceParams::default())),
         Box::new(connection_inputs),
     );
@@ -206,6 +209,7 @@ fn serve(
         stack: RefCell::new(stack),
         messages,
         pump,
+        clock,
         pool,
         jobs: RefCell::default(),
         bodies: RefCell::default(),
@@ -221,6 +225,7 @@ struct Serve<'a> {
     stack: RefCell<&'a mut stack::Stack>,
     messages: &'a mpsc::Receiver<Option<ToProcess>>,
     pump: &'a Rc<message_pump_epoll::MessagePumpEpoll>,
+    clock: LoopClock,
     pool: Rc<transport_client_socket_pool::Pool>,
     /// The cleartext sends in flight, each with whether its Written was stated.
     jobs: RefCell<BTreeMap<u64, (url_request_http_job::UrlRequestHttpJob, bool)>>,
@@ -229,6 +234,53 @@ struct Serve<'a> {
     /// One-shot watches of curl's descriptors for the next wait, made anew each DoWork.
     curl_watches: RefCell<Vec<message_pump_epoll::FdWatchController>>,
     curl_watcher: Rc<CurlWatcher>,
+}
+
+/// The stack's task runner on the process's monotonic clock, as ThreadControllerWithMessagePumpImpl runs a
+/// thread's tasks under its pump: each DoWork moves the runner's clocks to now and runs every task then due, and
+/// the next due time bounds the pump's wait. A connection's timers are live-network behaviour no flow replays,
+/// so the runner reads the real clock.
+struct LoopClock {
+    task_runner: Rc<SingleThreadTaskRunner>,
+    start: std::time::Instant,
+}
+
+impl LoopClock {
+    fn new() -> Self {
+        let since_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("the clock is after 1970");
+        Self {
+            task_runner: SingleThreadTaskRunner::new(
+                Time::from_milliseconds_since_unix_epoch(
+                    i64::try_from(since_epoch.as_millis())
+                        .expect("milliseconds since 1970 fit an i64"),
+                ),
+                TimeTicks::default(),
+            ),
+            start: std::time::Instant::now(),
+        }
+    }
+
+    /// Runs the tasks due at `now`, the clocks moved there first.
+    fn run_due_tasks(&self, now: std::time::Instant) {
+        let ticks = TimeTicks::from_microseconds(
+            i64::try_from((now - self.start).as_micros()).expect("a process's uptime fits"),
+        );
+        self.task_runner
+            .advance_tick_clock(ticks - self.task_runner.now_ticks());
+        self.task_runner.run_until_idle();
+    }
+
+    /// The instant the next task is due, if any is pending.
+    fn next_due(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let delay = self.task_runner.next_pending_task_delay();
+        (delay != TimeDelta::MAX).then(|| {
+            now + std::time::Duration::from_micros(
+                u64::try_from(delay.in_microseconds().max(0)).expect("a clamped delay is positive"),
+            )
+        })
+    }
 }
 
 /// A curl descriptor's readiness ends the wait; the DoWork after it runs curl_multi_perform.
@@ -331,7 +383,9 @@ impl message_pump_epoll::Delegate for Serve<'_> {
                 recent_now: std::time::Instant::now(),
             };
         }
-        // The pool's connections: the zone's answer, then what the pool can serve, then the next Connect.
+        // The stack's due tasks, then the pool's connections: the zone's answer, then what the pool can serve,
+        // then the next Connect.
+        self.clock.run_due_tasks(std::time::Instant::now());
         {
             let stack = self.stack.borrow();
             let broker = stack.broker();
@@ -377,11 +431,16 @@ impl message_pump_epoll::Delegate for Serve<'_> {
             watches.push(controller);
         }
         let recent_now = std::time::Instant::now();
+        let curl_due = stack.timeout().map(|t| recent_now + t);
+        let due = match (curl_due, self.clock.next_due(recent_now)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         NextWorkInfo {
-            delayed_run_time: match stack.timeout() {
+            delayed_run_time: match due {
                 None => DelayedRunTime::Max,
-                Some(t) if t.is_zero() => DelayedRunTime::Immediate,
-                Some(t) => DelayedRunTime::At(recent_now + t),
+                Some(t) if t <= recent_now => DelayedRunTime::Immediate,
+                Some(t) => DelayedRunTime::At(t),
             },
             recent_now,
         }

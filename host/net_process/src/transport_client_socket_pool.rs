@@ -26,7 +26,10 @@ use apiclient_net_stack::base::net_errors::*;
 use apiclient_net_stack::base::privacy_mode::PrivacyMode;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
 use apiclient_net_stack::base::request_priority::RequestPriority;
-use apiclient_net_stack::base::time::{Clock, Time, TimeTicks};
+use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
+use apiclient_net_stack::base::time::{Clock, Time, TimeDelta, TimeTicks};
+use apiclient_net_stack::base::timer::OneShotTimer;
+use apiclient_net_stack::from_here;
 use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
 use apiclient_net_stack::http::http_network_transaction::{
     HttpNetworkTransaction, HttpStreamFactory, HttpStreamRequest,
@@ -57,6 +60,9 @@ const K_MAX_SOCKETS_PER_GROUP: usize = 6;
 const K_USED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
 /// ClientSocketPoolManager::unused_idle_socket_timeout (kPreconnectIntervalSec).
 const K_UNUSED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(60);
+/// ssl_connect_job.cc's kSSLHandshakeTimeout: the time SSLConnectJob allows the TLS handshake, its timer's only
+/// run (DoSSLConnect's ResetTimer).
+const K_SSL_HANDSHAKE_TIMEOUT: TimeDelta = TimeDelta::from_seconds(30);
 
 /// The clock HttpStreamParser stamps request and response times with.
 pub struct SystemClock {
@@ -244,8 +250,9 @@ impl Group {
 enum Owner {
     Stream(Weak<Stream>),
     Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
-    /// The connection's TLS handshake, for this request.
-    Ssl(Rc<Request>),
+    /// The connection's TLS handshake, for this request, and ConnectJob's timer over it, which the entry's drop
+    /// stops.
+    Ssl(Rc<Request>, Rc<OneShotTimer>),
 }
 
 struct Live {
@@ -273,6 +280,8 @@ pub struct Pool {
     clock_start: Instant,
     /// The loop's pump, which each connection's watchers register on.
     pump: Rc<MessagePumpEpoll>,
+    /// The loop's task runner, which runs the connect jobs' timers.
+    task_runner: Rc<SingleThreadTaskRunner>,
     ssl_client_context: Rc<SslClientContext>,
     /// What each TLS connection reads from its environment.
     connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
@@ -326,10 +335,11 @@ impl HttpStreamFactory for SendStreamFactory {
 }
 
 impl Pool {
-    /// A pool whose connections are watched on `pump` and whose TLS connections share `ssl_client_context`, each
-    /// reading `connection_inputs`.
+    /// A pool whose connections are watched on `pump`, whose timers run on `task_runner`, and whose TLS
+    /// connections share `ssl_client_context`, each reading `connection_inputs`.
     pub fn new(
         pump: Rc<MessagePumpEpoll>,
+        task_runner: Rc<SingleThreadTaskRunner>,
         ssl_client_context: Rc<SslClientContext>,
         connection_inputs: Box<dyn Fn() -> ConnectionInputs>,
     ) -> Rc<Self> {
@@ -343,6 +353,7 @@ impl Pool {
             refusals: RefCell::default(),
             clock_start: Instant::now(),
             pump,
+            task_runner,
             ssl_client_context,
             connection_inputs,
             to_zone: Rc::default(),
@@ -516,13 +527,11 @@ impl Pool {
     }
 
     /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
-    /// (ssl_connect_job.cc's DoSSLConnect); any other's is done.
+    /// (ssl_connect_job.cc's DoSSLConnect), under kSSLHandshakeTimeout; any other's is done.
     ///
-    /// Named residual. Not covered: SSLConnectJob's 30-second handshake timeout (kSSLHandshakeTimeout), its
-    /// CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob), and an h2 connection's SpdySession. Next diff:
-    /// the timeout as a delayed task on a task runner the loop's pump runs. Absence shows as a TLS handshake that
-    /// stalls where Chrome's fails with ERR_TIMED_OUT; the tunnel and h2 panic, unreachable while the zone sends
-    /// TLS to curl.
+    /// Named residual. Not covered: SSLConnectJob's CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob),
+    /// and an h2 connection's SpdySession. Next diff: the SpdySession over the TLS socket. Absence shows as a
+    /// panic, unreachable while the zone sends TLS to curl.
     fn on_nested_connected(
         &self,
         request: Rc<Request>,
@@ -570,13 +579,47 @@ impl Pool {
         };
         let rv = tls.borrow_mut().connect();
         if rv == ERR_IO_PENDING {
+            let timer = Rc::new(OneShotTimer::new(&self.task_runner));
+            let (pool, transport) = (self.this.clone(), Rc::downgrade(&connection.transport));
+            timer.start(
+                from_here!(),
+                K_SSL_HANDSHAKE_TIMEOUT,
+                Box::new(move || {
+                    if let (Some(pool), Some(transport)) = (pool.upgrade(), transport.upgrade()) {
+                        pool.on_ssl_timeout(&transport);
+                    }
+                }),
+            );
             self.live.borrow_mut().push(Live {
                 connection,
-                owner: Owner::Ssl(request),
+                owner: Owner::Ssl(request, timer),
             });
             return;
         }
         self.on_ssl_connected(request, connection, rv);
+    }
+
+    /// ConnectJob::OnTimeout during the handshake: the job's socket goes and its request fails with ERR_TIMED_OUT,
+    /// which no legacy fallback retries (the timer completes the job past DoSSLConnectComplete).
+    fn on_ssl_timeout(&self, transport: &Rc<Transport>) {
+        let entry = {
+            let mut live = self.live.borrow_mut();
+            let index = live
+                .iter()
+                .position(|l| l.connection.is(transport))
+                .expect("a running handshake timer's connection is live");
+            live.remove(index)
+        };
+        let Owner::Ssl(request, _) = entry.owner else {
+            panic!("a handshake timer's connection is in its handshake");
+        };
+        entry
+            .connection
+            .tls
+            .expect("a TLS handshake's connection has its TLS layer")
+            .borrow_mut()
+            .disconnect();
+        self.connect_job_failed(request, ERR_TIMED_OUT);
     }
 
     /// DoSSLConnectComplete: the TLS socket serves its request; a failure a legacy server's handshake gives is
@@ -927,7 +970,7 @@ impl Pool {
                     );
                 }
             }
-            Owner::Ssl(_) => unreachable!("a TLS handshake's connection has its TLS layer"),
+            Owner::Ssl(..) => unreachable!("a TLS handshake's connection has its TLS layer"),
         }
     }
 
@@ -935,7 +978,7 @@ impl Pool {
     /// connect job, or its ReadIfReady's then its Write's for the stream that holds it.
     fn complete_tls(&self, connection: Connection, owner: Owner, completions: Completions) {
         match owner {
-            Owner::Ssl(request) => {
+            Owner::Ssl(request, _timer) => {
                 assert!(
                     completions.read.is_none() && completions.write.is_none(),
                     "a socket in its handshake has no read or write of its owner's"
@@ -988,9 +1031,15 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
 
+    /// A task runner on mock time, as TaskEnvironment's MOCK_TIME runs the pool's timers.
+    fn mock_time_runner() -> Rc<SingleThreadTaskRunner> {
+        SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default())
+    }
+
     fn pool() -> Rc<Pool> {
         Pool::new(
             MessagePumpEpoll::new(),
+            mock_time_runner(),
             Rc::new(crate::ssl_client_context(&Default::default())),
             Box::new(crate::connection_inputs),
         )
@@ -1142,6 +1191,7 @@ mod tests {
         };
         Pool::new(
             MessagePumpEpoll::new(),
+            mock_time_runner(),
             Rc::new(crate::ssl_client_context(&params)),
             Box::new(crate::connection_inputs),
         )
@@ -1405,6 +1455,47 @@ mod tests {
         };
         assert_eq!(error, error_to_string(ERR_CERT_AUTHORITY_INVALID));
         assert_eq!(pool.next_connect(), None);
+    }
+
+    /// ssl_connect_job_unittest.cc's SSLTimeoutSyncConnect: the transport is handed at once and the server never
+    /// answers the hello. Until just before kSSLHandshakeTimeout the job has no result; at it, the request fails
+    /// with ERR_TIMED_OUT, the connection is let go and its end is stated to the zone.
+    #[test]
+    fn ssl_timeout_sync_connect() {
+        let tiny_time = TimeDelta::from_microseconds(1);
+        let pool = pool();
+        pool.request_socket(https_request(6));
+        pool.run();
+        let _server = connect(&pool, 6);
+        assert_eq!(pool.live.borrow().len(), 1, "the handshake waits");
+        pool.task_runner
+            .fast_forward_by(K_SSL_HANDSHAKE_TIMEOUT - tiny_time);
+        assert_eq!(take_failure(&pool), None);
+        pool.task_runner.fast_forward_by(tiny_time);
+        assert_eq!(take_failure(&pool), Some(ERR_TIMED_OUT));
+        assert!(pool.live.borrow().is_empty(), "the connection is let go");
+        assert_eq!(pool.next_connect(), None, "a timeout is not retried");
+        assert!(
+            matches!(
+                pool.take_zone_messages().as_slice(),
+                [FromProcess::Released { connection: 6 }]
+            ),
+            "the zone is told the connection ended"
+        );
+    }
+
+    /// A handshake that ends before kSSLHandshakeTimeout stops its timer: past the timeout nothing more happens.
+    #[test]
+    fn ssl_handshake_end_stops_the_timer() {
+        let pool = pool();
+        pool.request_socket(https_request(7));
+        pool.run();
+        let server = connect(&pool, 7);
+        answer_hello_with_alert(&pool, server, 51);
+        assert_eq!(take_failure(&pool), Some(ERR_SSL_DECRYPT_ERROR_ALERT));
+        assert!(!pool.task_runner.has_pending_task(), "the timer stopped");
+        pool.task_runner.fast_forward_by(K_SSL_HANDSHAKE_TIMEOUT);
+        assert_eq!(take_failure(&pool), None);
     }
 
     /// A failure the fallback does not cover (a decrypt_error alert) fails the request on its first connection.

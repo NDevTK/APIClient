@@ -1,7 +1,7 @@
 //! base::SingleThreadTaskRunner (base/task/single_thread_task_runner.h at 155.0.8059.84) as
 //! base/test/test_mock_time_task_runner.cc runs one: tasks and delayed tasks on a tick clock its owner advances.
-//! The stack reads no clock, so the network process's loop advances it to the ticks the zone supplies and runs
-//! what is due, and a test drives it as TaskEnvironment's MOCK_TIME does.
+//! The stack reads no clock: the network process's loop advances it to the process's monotonic clock and runs
+//! what is due (net_process's LoopClock), and a test drives it as TaskEnvironment's MOCK_TIME does.
 //!
 //! A task runs once its time to run, posting time plus delay, is reached; tasks due at one time run in posting
 //! order (TemporalOrder). A cancelled task neither runs nor counts as pending.
