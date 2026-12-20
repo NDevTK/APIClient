@@ -12,8 +12,9 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_transform.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
-#include "core/layout/box_tree.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
@@ -408,27 +409,93 @@ StackingLayer stacking_layer_of(lxb_dom_element_t *el)
     return inline_level ? STACKING_LAYER_INLINE : STACKING_LAYER_BLOCK;
 }
 
+/* A box's place in the box tree's pre-order (core/layout/box_tree.h's box_tree_next_in): flat-tree node `n`
+   (`pseudo` 0), or the ::before (-1) or ::after (1) box of element `n`, which css-pseudo-4 §4.1 places as `n`'s
+   first and last box children. */
+typedef struct {
+    lxb_dom_node_t *n;
+    int pseudo;
+} SoPlace;
+
+static SoPlace so_place(lxb_dom_element_t *el)
+{
+    const PseudoElement *pe = pseudo_element_from(el);
+
+    if (pe == NULL) return (SoPlace){ lxb_dom_interface_node(el), 0 };
+    DCHECK(pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
+           "a pseudo-element box other than ::before or ::after was ordered; the box tree generates no other");
+    return (SoPlace){ lxb_dom_interface_node(pe->originating),
+                      pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ? -1 : 1 };
+}
+
+/* The place `p` is a child of: a generated box's originating element, else the flat-tree parent; `n` is NULL
+   above the top. */
+static SoPlace so_parent(SoPlace p)
+{
+    return p.pseudo ? (SoPlace){ p.n, 0 } : (SoPlace){ flat_tree_parent(p.n), 0 };
+}
+
+static size_t so_depth(SoPlace p)
+{
+    size_t d = 0;
+
+    for (; p.n != NULL; p = so_parent(p)) d++;
+    return d;
+}
+
+static bool so_same(SoPlace a, SoPlace b)
+{
+    return a.n == b.n && a.pseudo == b.pseudo;
+}
+
+/* Whether flat-tree node `n` is a later sibling of `from`. */
+static bool so_follows(lxb_dom_node_t *from, lxb_dom_node_t *n)
+{
+    for (lxb_dom_node_t *s = flat_tree_next_sibling(from); s != NULL; s = flat_tree_next_sibling(s))
+        if (s == n) return true;
+    return false;
+}
+
 /* TREE ORDER between two boxes that sit in ONE stacking context — §9.9.1's tie-break, "Boxes with the same
    stack level in a stacking context are stacked back-to-front according to document tree order", over the tree
    Appendix E §E.1 names: "Preorder depth-first traversal of the rendering tree", which is css-shadow-1 §4.1's
-   flat tree with its generated boxes walked by box_tree_next_in, the walker paint_order.c offers boxes with. The cost is one walk of the
-   context's subtree per tie, and it is paid only on a tie. */
-static int so_tree_order(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_dom_element_t *b)
+   flat tree with its generated boxes, the order box_tree_next_in walks. It is decided from the two boxes'
+   ancestries, at the first pair of distinct siblings, so it reads no style: walking the context's boxes up to
+   either would generate every box before them, reading styles of boxes the caller never asked for. */
+static int so_tree_order(lxb_dom_element_t *a, lxb_dom_element_t *b)
 {
-    lxb_dom_node_t *root = lxb_dom_interface_node(context);
-    lxb_dom_node_t *an = lxb_dom_interface_node(a), *bn = lxb_dom_interface_node(b);
-    lxb_dom_node_t *n;
+    SoPlace x = so_place(a), y = so_place(b);
+    size_t dx = so_depth(x), dy = so_depth(y);
 
-    for (n = root; n != NULL; n = box_tree_next_in(n, root, true)) {
-        if (n == an) return -1;
-        if (n == bn) return 1;
+    /* An ancestor precedes its descendants. */
+    for (; dx > dy; dx--) {
+        x = so_parent(x);
+        if (so_same(x, y)) return 1;
     }
-    DFAIL("CSS 2.1 §9.9.1's tree-order tie-break walked the whole of a stacking context's flat subtree without "
-          "meeting one of the two boxes it was asked to order. Both reached this walk through "
-          "`stacking_context_of`, which climbs the flat-tree parent chain from each of them and returned this "
-          "element for both, so the pre-order walk and the parent chain disagree about one tree; the fix is in "
-          "core/dom/flat_tree.c or core/layout/box_tree.c, never an order invented here");
-    return 0;
+    for (; dy > dx; dy--) {
+        y = so_parent(y);
+        if (so_same(x, y)) return -1;
+    }
+    for (;;) {
+        SoPlace px = so_parent(x), py = so_parent(y);
+
+        DCHECK(px.n != NULL && py.n != NULL,
+               "two boxes of one document climbed to the top of the flat tree without a common ancestor — "
+               "stacking_order_compare asserts both are in one document and generate a box, so both are in its "
+               "flat tree, and flat_tree_parent (core/dom/flat_tree.c) disagrees with that");
+        if (!so_same(px, py)) {
+            x = px;
+            y = py;
+            continue;
+        }
+        if (x.pseudo == -1 || y.pseudo == 1) return -1;
+        if (x.pseudo == 1 || y.pseudo == -1) return 1;
+        if (so_follows(x.n, y.n)) return -1;
+        DCHECK(so_follows(y.n, x.n),
+               "two flat-tree children of one parent are neither before the other — flat_tree_next_sibling and "
+               "flat_tree_parent (core/dom/flat_tree.c) disagree about one tree");
+        return 1;
+    }
 }
 
 /* THE ORDER BETWEEN TWO BOXES THAT SIT IN ONE STACKING CONTEXT: §9.9.1's layers, then its stack level, then
@@ -439,7 +506,7 @@ static int so_tree_order(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_d
    z-indices (excluding 0) in z-index order (most negative first) then tree order" and step 9 is "Stacking
    contexts formed by positioned descendants with z-indices greater than or equal to 1 in z-index order
    (smallest first) then tree order". Most negative first and smallest first are the same direction. */
-static int so_compare_in(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_dom_element_t *b)
+static int so_compare_in(lxb_dom_element_t *a, lxb_dom_element_t *b)
 {
     StackingLayer la = stacking_layer_of(a), lb = stacking_layer_of(b);
     int va, vb;
@@ -450,7 +517,7 @@ static int so_compare_in(lxb_dom_element_t *context, lxb_dom_element_t *a, lxb_d
         vb = stacking_level(b);
         if (va != vb) return va < vb ? -1 : 1;
     }
-    return so_tree_order(context, a, b);
+    return so_tree_order(a, b);
 }
 
 int stacking_order_compare(lxb_dom_element_t *a, lxb_dom_element_t *b)
@@ -516,7 +583,7 @@ int stacking_order_compare(lxb_dom_element_t *a, lxb_dom_element_t *b)
                        "Reaching here means those two walks and this one disagree about the same chain — they "
                        "are the identical `stacking_context_of` climb, so the disagreement is that the chain "
                        "changed under the comparison, which a question about a document may not do");
-                return so_compare_in(pa, prev_a, prev_b);
+                return so_compare_in(prev_a, prev_b);
             }
     DFAIL("CSS 2.1 §9.9.1's paint order climbed both elements' stacking-context chains to the end without "
           "meeting a common context, and every chain ends at the root element because §9.9.1's first sentence "

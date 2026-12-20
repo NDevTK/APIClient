@@ -2505,6 +2505,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navxframe.h"
 #include "fixture/navxattr.h"
 #include "fixture/btnact.h"
+#include "fixture/hitorder.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/lochashbail.h"
@@ -3454,6 +3455,7 @@ TF_DOCS[] = {
     { "navxframe", HTML_NAVXFRAME },
     { "navxattr", HTML_NAVXATTR },
     { "btnact", HTML_BTNACT },
+    { "hitorder", HTML_HITORDER },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "lochashbail", HTML_LOCHASHBAIL },
