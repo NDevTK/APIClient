@@ -513,6 +513,10 @@ typedef struct {
        refusal of `!important` is a rule about parsing a declaration list (CSS Animations 1 §3, CSS Anchor
        Positioning 1 §6.4), so it does not reach a flag §6.6.1's setProperty set from its `priority`. */
     bool stored;
+    /* The block holds an at-rule's descriptors outside any context's list (CSS Properties and Values API 1 §3's
+       `@property` body, as the sheet builds it and as its descriptors are read), so a name outside the property
+       set is kept. */
+    bool descriptors;
 } CssDecls;
 
 static void cssd_decls_free(CssDecls *d)
@@ -1101,6 +1105,13 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
         cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, important);
         return;
     }
+    /* CSS 2.1 §4.2 "Rules for handling parsing errors": "User agents must ignore a declaration with an unknown
+       property." In a block of properties a name that is neither custom nor in CSSOM §2's supported set is
+       dropped, as Chrome 155 drops it (lexbor hands it on as a custom declaration). cssom_cascaded_value asserts
+       that nothing reads such a name. */
+    if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
+        !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL)
+        return;
     lh = css_shorthand_longhands(name, &n);
     if (!lh) {
         /* THE DECLARATION IS THE LONGHAND, and its value has been through a grammar only if lexbor's registry
@@ -1497,9 +1508,10 @@ static char *cssd_value_in_decls(const CssDecls *d, const char *name, bool *pimp
 
 /* The same question asked of a block that is kept as TEXT and nothing else — the cascade's element-attached
    layer and `cssom_declared_value`'s callers, neither of which has a §6.6 block object to hold a store. */
-static char *cssd_value_in_block(const char *text, size_t len, const char *name, bool *pimportant)
+static char *cssd_value_in_block(const char *text, size_t len, const char *name, bool *pimportant,
+                                 bool descriptors)
 {
-    CssDecls d = { 0 };
+    CssDecls d = { .descriptors = descriptors };
     char *out;
 
     cssd_decls_from_text(text, len, &d);
@@ -1512,7 +1524,7 @@ char *cssom_declared_value(const char *text, size_t len, const char *name)
 {
     DCHECK(g_ready, "a declaration block was read before cssom_init built the parser it goes through");
     DCHECK(name != NULL, "a declaration block was asked what it declares for nothing");
-    return cssd_value_in_block(text, len, name, NULL);
+    return cssd_value_in_block(text, len, name, NULL, true);
 }
 
 char *cssom_declared_descriptor_value(const char *text, size_t len, const char *name, CssomBlockContext context)
@@ -2311,9 +2323,9 @@ static char *cssd_serialize_decls(const CssDecls *d)
    are collected before the collapse runs, rather than serialized separately and concatenated. OWNED, NULL for
    a body that declares nothing. */
 static char *cssd_serialize_at_block(const lxb_css_rule_list_t *block, const char *text, size_t len,
-                                     CssomBlockContext context)
+                                     CssomBlockContext context, bool descriptors)
 {
-    CssDecls d = { 0 };
+    CssDecls d = { .descriptors = descriptors };
     const lxb_css_rule_t *r;
     char *out;
 
@@ -2725,7 +2737,8 @@ CssomEmit cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud
                                                         ? CSSOM_BLOCK_VIEW_TRANSITION
                                                     : strcmp(out.at_name, "counter-style") == 0
                                                         ? CSSOM_BLOCK_COUNTER_STYLE
-                                                        : CSSOM_BLOCK_UNRESTRICTED);
+                                                        : CSSOM_BLOCK_UNRESTRICTED,
+                                                strcmp(out.at_name, "property") == 0);
                 out.block = block ? block : "";
             }
             break;
@@ -4574,6 +4587,10 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
            "one: the answer would be the property's initial value with nothing to say the longhands that DID "
            "set it were never looked at. §6.6.1's getPropertyValue owns the shorthand step, and both paths that "
            "can be asked for one run it BEFORE reaching here; a third caller must run it too");
+    DCHECKF((name[0] == '-' && name[1] == '-') || cssom_supported_css_property_named(name) != NULL,
+            "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
+            "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
+            "Build the property, or read the supported name it stands for", name);
     css_computed_style_require_record();
     s = css_cascade_pass_cascaded_ask(el);
     if (s == NULL && css_cascade_pass_cascaded_paid(el)) {
