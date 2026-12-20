@@ -1,12 +1,53 @@
 //! Chromium net/http/proxy_client_socket.cc at 155.0.8059.84: what every tunnelling proxy socket shares: the
-//! CONNECT request's head (RFC 9110 §9.3.6 CONNECT) and the handling of a proxy's 407.
+//! CONNECT request's head (RFC 9110 §9.3.6 CONNECT) and the handling of a proxy's 407. The two auth functions are
+//! the zone's half of a tunnel's round, since the zone holds the controller (docs/net-stack-design.md §3).
 
 use super::http_auth_controller::HttpAuthController;
-use super::http_request_headers::{HttpRequestHeaders, K_HOST, K_PROXY_CONNECTION, K_USER_AGENT};
+use super::http_request_headers::{
+    HttpRequestHeaders, K_HOST, K_PROXY_AUTHORIZATION, K_PROXY_CONNECTION, K_USER_AGENT,
+};
+use super::http_request_info::HttpRequestInfo;
 use super::http_response_info::HttpResponseInfo;
 use crate::base::host_port_pair::HostPortPair;
-use crate::base::net_errors::{ERR_PROXY_AUTH_REQUESTED, NetError, OK};
+use crate::base::net_errors::{ERR_IO_PENDING, ERR_PROXY_AUTH_REQUESTED, NetError, OK};
 use crate::ssl::ssl_info::SslInfo;
+use crate::url::gurl::Gurl;
+
+/// HttpProxyClientSocket's request_: the CONNECT to `endpoint`, as `https://` and the endpoint, which is what the
+/// auth controller generates a token for.
+pub fn tunnel_request_info(endpoint: &HostPortPair) -> HttpRequestInfo {
+    HttpRequestInfo {
+        url: Gurl::new(&format!("https://{endpoint}")),
+        method: b"CONNECT".to_vec(),
+        ..HttpRequestInfo::default()
+    }
+}
+
+/// The socket's DoGenerateAuthToken and DoCalculateHeaders as the zone runs them for one round of the tunnel to
+/// `endpoint`: the `Proxy-Authorization` value `auth` has for its CONNECT, or none without an identity; Err with
+/// the controller's error. A handler's posted task runs here, as the zone's loop would run it at once.
+pub fn proxy_authorization_for_round(
+    auth: &mut HttpAuthController,
+    endpoint: &HostPortPair,
+) -> Result<Option<Vec<u8>>, NetError> {
+    let mut rv = auth.maybe_generate_auth_token(&tunnel_request_info(endpoint));
+    if rv == ERR_IO_PENDING {
+        rv = auth
+            .run_posted_tasks()
+            .expect("a token that answered ERR_IO_PENDING completes through its posted task");
+    }
+    if rv != OK {
+        return Err(rv);
+    }
+    if !auth.have_auth() {
+        return Ok(None);
+    }
+    let mut authorization_headers = HttpRequestHeaders::new();
+    auth.add_authorization_header(&mut authorization_headers);
+    Ok(authorization_headers
+        .get_header(K_PROXY_AUTHORIZATION)
+        .map(<[u8]>::to_vec))
+}
 
 /// BuildTunnelRequest: `CONNECT host:port HTTP/1.1`, then `Host` first (RFC 9112 §3.2 asks that it lead),
 /// `Proxy-Connection: keep-alive` for HTTP/1.0 proxies, `User-Agent` when there is one, then `extra_headers`.
@@ -27,9 +68,10 @@ pub fn build_tunnel_request(
     (request_line, request_headers)
 }
 
-/// HandleProxyAuthChallenge: the controller reads the 407's challenges, and the challenge to prompt for moves
-/// to `response`. ERR_PROXY_AUTH_REQUESTED when a handler was chosen, whether or not an identity is ready to
-/// try; otherwise the controller's error.
+/// HandleProxyAuthChallenge, the zone's half of a 407 the socket answered ERR_PROXY_AUTH_REQUESTED with: the
+/// controller reads the sanitized 407's challenges, and the challenge to prompt for moves to `response`.
+/// ERR_PROXY_AUTH_REQUESTED when a handler was chosen, whether or not an identity is ready to try; otherwise the
+/// controller's error.
 pub fn handle_proxy_auth_challenge(
     auth: &mut HttpAuthController,
     response: &mut HttpResponseInfo,

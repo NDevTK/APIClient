@@ -4,6 +4,10 @@
 //! Each case runs with SYNCHRONOUS and ASYNC mock I/O, as Chrome's do. The cases marked as this port's own check
 //! arms of HttpProxyClientSocket that Chrome reaches only through HttpNetworkTransaction's tests.
 //! http_proxy_client_socket_unittest.cc's only case, Tag, reads socket tagging, which is Android's alone.
+//!
+//! The auth controller is the zone's, so Env plays the zone's half of each round as the network process's zone
+//! does: the round's field from proxy_authorization_for_round, and a 407 through handle_proxy_auth_challenge on
+//! the zone's copy of the response.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,6 +17,8 @@ use super::http_auth_cache::HttpAuthCache;
 use super::http_auth_controller::HttpAuthController;
 use super::http_auth_handler_factory::HttpAuthHandlerRegistryFactory;
 use super::http_proxy_client_socket::HttpProxyClientSocket;
+use super::http_response_info::HttpResponseInfo;
+use super::proxy_client_socket::{handle_proxy_auth_challenge, proxy_authorization_for_round};
 use crate::base::auth::AuthCredentials;
 use crate::base::host_port_pair::HostPortPair;
 use crate::base::ip_endpoint::IpEndPoint;
@@ -88,6 +94,10 @@ fn auth_cache() -> Rc<RefCell<HttpAuthCache>> {
     Rc::new(RefCell::new(HttpAuthCache::new(false, Box::new(Ticks))))
 }
 
+fn endpoint() -> HostPortPair {
+    HostPortPair::new(K_ENDPOINT_HOST, 443)
+}
+
 fn proxy_url() -> Gurl {
     Gurl::new(&format!("http://{K_HTTP_PROXY_HOST}/"))
 }
@@ -97,6 +107,10 @@ struct Env {
     data: Rc<RefCell<SequencedSocketData>>,
     transport: SharedSocket,
     socket: HttpProxyClientSocket,
+    /// The zone's controller for the proxy.
+    auth: Rc<RefCell<HttpAuthController>>,
+    /// The zone's copy of the last 407, after its HandleAuthChallenge.
+    zone_response: Option<HttpResponseInfo>,
     /// The result the pending Connect or RestartWithAuth completed with.
     result: Option<NetError>,
 }
@@ -125,8 +139,7 @@ impl Env {
         let socket = HttpProxyClientSocket::new(
             Box::new(transport.clone()),
             b"test-ua",
-            &HostPortPair::new(K_ENDPOINT_HOST, 443),
-            auth,
+            &endpoint(),
             Box::new(ZeroClock),
         );
         Self {
@@ -134,6 +147,8 @@ impl Env {
             data,
             transport,
             socket,
+            auth,
+            zone_response: None,
             result: None,
         }
     }
@@ -169,20 +184,19 @@ impl Env {
         }
     }
 
-    /// The operation's result: at once when it answered synchronously (and `expect_sync`), else once the posted
-    /// tasks complete it.
+    /// The round's result: at once when the socket answered synchronously (and `expect_sync`), else once the
+    /// posted tasks complete it; a 407 is then the zone's HandleAuthChallenge's to answer.
     fn result_of(&mut self, rv: NetError, expect_sync: bool) -> NetError {
         assert_eq!(
             rv != ERR_IO_PENDING,
             expect_sync,
             "answered synchronously: {rv}"
         );
-        if rv != ERR_IO_PENDING {
-            return rv;
-        }
-        loop {
-            if let Some(rv) = self.result.take() {
-                return rv;
+        let mut rv = rv;
+        while rv == ERR_IO_PENDING {
+            if let Some(result) = self.result.take() {
+                rv = result;
+                break;
             }
             let task = self
                 .tasks
@@ -191,24 +205,40 @@ impl Env {
                 .expect("a task runs while the tunnel waits");
             self.run_task(task);
         }
+        if rv != ERR_PROXY_AUTH_REQUESTED {
+            return rv;
+        }
+        let mut response = self
+            .socket
+            .get_connect_response_info()
+            .expect("a 407 was read")
+            .clone();
+        let rv = handle_proxy_auth_challenge(&mut self.auth.borrow_mut(), &mut response);
+        self.zone_response = Some(response);
+        rv
+    }
+
+    /// The zone's field for the round.
+    fn round_authorization(&self) -> Option<Vec<u8>> {
+        proxy_authorization_for_round(&mut self.auth.borrow_mut(), &endpoint())
+            .expect("the controller generates the round's token")
     }
 
     fn connect(&mut self, expect_sync: bool) -> NetError {
-        let rv = self.socket.connect();
+        let field = self.round_authorization();
+        let rv = self.socket.connect(field.as_deref());
         self.result_of(rv, expect_sync)
     }
 
     fn restart_with_auth(&mut self, expect_sync: bool) -> NetError {
-        let rv = self.socket.restart_with_auth();
+        let field = self.round_authorization();
+        let rv = self.socket.restart_with_auth(field.as_deref());
         self.result_of(rv, expect_sync)
     }
 
     /// The 407's Proxy-Authenticate field, as the connect job's delegate is shown it.
     fn proxy_authenticate(&self) -> Vec<u8> {
-        let response = self
-            .socket
-            .get_connect_response_info()
-            .expect("a 407 was read");
+        let response = self.zone_response.as_ref().expect("a 407 was read");
         let headers = response.headers.as_ref().unwrap();
         assert_eq!(headers.response_code(), 407);
         headers
@@ -278,8 +308,7 @@ fn need_auth() {
             ERR_TUNNEL_CONNECTION_FAILED
         );
 
-        env.socket
-            .get_auth_controller()
+        env.auth
             .borrow_mut()
             .reset_auth(&AuthCredentials::new("foo", "bar"));
         assert_eq!(env.restart_with_auth(io_mode == IoMode::Synchronous), OK);
@@ -320,7 +349,7 @@ fn need_auth_twice() {
         let sync = io_mode == IoMode::Synchronous;
         assert_eq!(env.connect(sync), ERR_PROXY_AUTH_REQUESTED);
         assert_eq!(env.proxy_authenticate(), b"Basic realm=\"MyRealm1\"");
-        let auth = env.socket.get_auth_controller().clone();
+        let auth = env.auth.clone();
         auth.borrow_mut()
             .reset_auth(&AuthCredentials::new("foo", "bar"));
 
@@ -334,7 +363,7 @@ fn need_auth_twice() {
             challenge_info.is_none(),
             "the tunnel's response took the challenge"
         );
-        let response = env.socket.get_connect_response_info().unwrap();
+        let response = env.zone_response.as_ref().unwrap();
         let info = response
             .auth_challenge
             .as_ref()
@@ -342,7 +371,6 @@ fn need_auth_twice() {
         assert!(info.is_proxy);
         assert_eq!(info.realm, "MyRealm1");
         assert_eq!(info.scheme, "basic");
-        drop(response);
 
         auth.borrow_mut()
             .reset_auth(&AuthCredentials::new("foo", "bar"));
@@ -462,8 +490,8 @@ fn tunnel_extra_data_after_established() {
     }
 }
 
-/// This port's own case: a 407 whose challenges name no scheme the client supports fails the tunnel, and the
-/// 407 keeps only the fields authentication needs.
+/// This port's own case: a 407 whose challenges name no scheme the client supports fails the tunnel in the zone,
+/// and the 407 the process hands it keeps only the fields authentication needs.
 #[test]
 fn proxy_auth_unsupported() {
     for io_mode in IO_MODES {
@@ -478,7 +506,7 @@ fn proxy_auth_unsupported() {
             env.connect(io_mode == IoMode::Synchronous),
             ERR_PROXY_AUTH_UNSUPPORTED
         );
-        let response = env.socket.get_connect_response_info().unwrap();
+        let response = env.zone_response.as_ref().unwrap();
         let headers = response.headers.as_ref().unwrap();
         assert!(!headers.has_header(b"Set-Cookie"));
         assert!(headers.has_header(b"Content-Length"));
@@ -501,12 +529,12 @@ fn restart_on_closed_connection() {
             env.connect(io_mode == IoMode::Synchronous),
             ERR_PROXY_AUTH_REQUESTED
         );
-        env.socket
-            .get_auth_controller()
+        env.auth
             .borrow_mut()
             .reset_auth(&AuthCredentials::new("foo", "bar"));
+        let field = env.round_authorization();
         assert_eq!(
-            env.socket.restart_with_auth(),
+            env.socket.restart_with_auth(field.as_deref()),
             ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH
         );
         assert!(!env.transport.is_connected());

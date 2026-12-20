@@ -1,31 +1,27 @@
 //! Chromium net/http/http_proxy_client_socket.cc at 155.0.8059.84: a tunnel through an HTTP proxy (RFC 9110
-//! §9.3.6 CONNECT) over the connection to the proxy. Connect sends CONNECT with any credentials the auth
-//! controller has, and the tunnel stands once the proxy answers 200 with nothing after its head; a 407 is
-//! answered by RestartWithAuth on the same connection, once its body is drained; any other answer fails the
-//! tunnel without letting the proxy's body or fields reach the page as the origin's.
+//! §9.3.6 CONNECT). The tunnel stands once the proxy answers 200 with nothing after its head; a 407 is answered by
+//! RestartWithAuth on the same connection once its body is drained; any other answer fails the tunnel, so no
+//! proxy byte reaches the page as the origin's. The auth controller is the zone's (docs/net-stack-design.md §3):
+//! Connect and RestartWithAuth take the round's `Proxy-Authorization` value the zone computed
+//! (proxy_client_socket::proxy_authorization_for_round), and a 407 answers ERR_PROXY_AUTH_REQUESTED with the
+//! sanitized response, the zone's HandleAuthChallenge input. ProxyDelegate's hooks are not called: Chrome's
+//! NetworkServiceProxyDelegate adds tunnel headers only for a custom proxy configuration's proxies, and the
+//! zone's proxies come from the environment (proxy.rs).
 //!
-//! Chrome's ProxyDelegate hooks (OnBeforeTunnelRequest, OnTunnelHeadersReceived) are not called: the followed
-//! Chrome's NetworkServiceProxyDelegate adds tunnel headers only for a proxy its custom proxy configuration
-//! names, and observes the reply without waiting, and the zone's proxies come from the environment (proxy.rs).
-//!
-//! The transport belongs to this socket, and its owner reports the transport's readiness here while Connect or
-//! RestartWithAuth waits: `on_transport_read_ready` once a ReadIfReady that answered ERR_IO_PENDING can be
-//! retried, `on_transport_write_complete` once a pending Write finished. Each returns the result Chrome's
-//! callback would carry once the operation completes. Once the tunnel stands, reads and writes pass to the
-//! transport, and its readiness is the layer above's.
+//! The owner reports the transport's readiness while Connect or RestartWithAuth waits: `on_transport_read_ready`
+//! once a ReadIfReady that answered ERR_IO_PENDING can be retried, `on_transport_write_complete` once a pending
+//! Write finished; each returns the operation's result once it completes. Once the tunnel stands, reads and
+//! writes pass to the transport.
 
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
-use super::http_auth_controller::HttpAuthController;
-use super::http_request_headers::HttpRequestHeaders;
+use super::http_request_headers::{HttpRequestHeaders, K_PROXY_AUTHORIZATION};
 use super::http_request_info::HttpRequestInfo;
 use super::http_response_info::HttpResponseInfo;
 use super::http_stream_parser::HttpStreamParser;
 use super::http_version::HttpVersion;
-use super::proxy_client_socket::{
-    build_tunnel_request, handle_proxy_auth_challenge, sanitize_proxy_auth,
-};
+use super::proxy_client_socket::{build_tunnel_request, sanitize_proxy_auth, tunnel_request_info};
 use crate::base::host_port_pair::HostPortPair;
 use crate::base::io_buffer::{GrowableIoBuffer, IoBuffer};
 use crate::base::ip_endpoint::IpEndPoint;
@@ -34,7 +30,6 @@ use crate::base::time::Clock;
 use crate::socket::stream_socket::StreamSocket;
 use crate::ssl::ssl_config::NextProto;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
 
 /// kDrainBodyBufferSize: a 407's body is usually a short error page.
 const K_DRAIN_BODY_BUFFER_SIZE: usize = 1024;
@@ -42,8 +37,6 @@ const K_DRAIN_BODY_BUFFER_SIZE: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     None,
-    GenerateAuthToken,
-    GenerateAuthTokenComplete,
     CalculateHeaders,
     CalculateHeadersComplete,
     SendRequest,
@@ -62,7 +55,7 @@ pub struct HttpProxyClientSocket {
     next_state: State,
     /// user_callback_: Connect or RestartWithAuth answered ERR_IO_PENDING.
     user_callback_pending: bool,
-    /// The request the auth controller generates for: only its URL (`https://` and the endpoint) and method.
+    /// The CONNECT's URL (`https://` and the endpoint) and method, which the parser reads.
     request: HttpRequestInfo,
     user_agent: Vec<u8>,
     response: Rc<RefCell<HttpResponseInfo>>,
@@ -75,7 +68,8 @@ pub struct HttpProxyClientSocket {
     is_reused: bool,
     /// The host and port the tunnel reaches.
     endpoint: HostPortPair,
-    auth: Rc<RefCell<HttpAuthController>>,
+    /// The round's `Proxy-Authorization` value, as the zone computed it; None for a round that carries none.
+    round_authorization: Option<Vec<u8>>,
     request_line: Vec<u8>,
     request_headers: HttpRequestHeaders,
     authorization_headers: HttpRequestHeaders,
@@ -88,17 +82,12 @@ impl HttpProxyClientSocket {
         socket: Box<dyn StreamSocket>,
         user_agent: &[u8],
         endpoint: &HostPortPair,
-        http_auth_controller: Rc<RefCell<HttpAuthController>>,
         clock: Box<dyn Clock>,
     ) -> Self {
         Self {
             next_state: State::None,
             user_callback_pending: false,
-            request: HttpRequestInfo {
-                url: Gurl::new(&format!("https://{endpoint}")),
-                method: b"CONNECT".to_vec(),
-                ..HttpRequestInfo::default()
-            },
+            request: tunnel_request_info(endpoint),
             user_agent: user_agent.to_vec(),
             response: Rc::default(),
             drain_buf: None,
@@ -107,7 +96,7 @@ impl HttpProxyClientSocket {
             clock: Some(clock),
             is_reused: false,
             endpoint: endpoint.clone(),
-            auth: http_auth_controller,
+            round_authorization: None,
             request_line: Vec::new(),
             request_headers: HttpRequestHeaders::new(),
             authorization_headers: HttpRequestHeaders::new(),
@@ -120,20 +109,17 @@ impl HttpProxyClientSocket {
         response.headers.is_some().then_some(response)
     }
 
-    /// GetAuthController.
-    pub fn get_auth_controller(&self) -> &Rc<RefCell<HttpAuthController>> {
-        &self.auth
-    }
-
-    /// Connect: OK once the tunnel stands; ERR_PROXY_AUTH_REQUESTED after a 407, with the challenge in the
-    /// response; another error; or ERR_IO_PENDING.
-    pub fn connect(&mut self) -> NetError {
+    /// Connect: CONNECT carrying `proxy_authorization`, the value the zone computed for the first round. OK once
+    /// the tunnel stands; ERR_PROXY_AUTH_REQUESTED after a 407, with the sanitized 407 in the response; another
+    /// error; or ERR_IO_PENDING.
+    pub fn connect(&mut self, proxy_authorization: Option<&[u8]>) -> NetError {
         debug_assert!(!self.user_callback_pending);
         if self.next_state == State::Done {
             return OK;
         }
         debug_assert_eq!(self.next_state, State::None);
-        self.next_state = State::GenerateAuthToken;
+        self.round_authorization = proxy_authorization.map(<[u8]>::to_vec);
+        self.next_state = State::CalculateHeaders;
         let rv = self.do_loop(OK);
         if rv == ERR_IO_PENDING {
             self.user_callback_pending = true;
@@ -141,12 +127,14 @@ impl HttpProxyClientSocket {
         rv
     }
 
-    /// RestartWithAuth: after a 407, CONNECT again on the same connection with the identity the controller now
-    /// has, once the 407's body is drained. ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH when the connection
-    /// cannot carry it, after which a new connection is the caller's.
-    pub fn restart_with_auth(&mut self) -> NetError {
+    /// RestartWithAuth: after a 407, CONNECT again on the same connection carrying `proxy_authorization`, the
+    /// value the zone computed for the round from the identity its controller now has, once the 407's body is
+    /// drained. ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH when the connection cannot carry it, after which a
+    /// new connection is the caller's.
+    pub fn restart_with_auth(&mut self, proxy_authorization: Option<&[u8]>) -> NetError {
         debug_assert_eq!(self.next_state, State::None);
         debug_assert!(!self.user_callback_pending);
+        self.round_authorization = proxy_authorization.map(<[u8]>::to_vec);
         let rv = self.prepare_for_auth_restart();
         if rv != OK {
             return rv;
@@ -177,17 +165,6 @@ impl HttpProxyClientSocket {
             .as_mut()
             .expect("a transport write waits for the parser");
         let rv = parser.on_io_complete(&mut *self.socket, result);
-        self.on_io_complete(rv)
-    }
-
-    /// Whether the auth controller's posted task waits to finish a token.
-    pub fn has_posted_tasks(&self) -> bool {
-        self.auth.borrow().has_posted_tasks()
-    }
-
-    /// Runs the auth controller's posted task; the pending Connect's result once it completes.
-    pub fn run_posted_tasks(&mut self) -> Option<NetError> {
-        let rv = self.auth.borrow_mut().run_posted_tasks()?;
         self.on_io_complete(rv)
     }
 
@@ -235,7 +212,7 @@ impl HttpProxyClientSocket {
         if !self.socket.is_connected_and_idle() {
             return ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH;
         }
-        self.next_state = State::GenerateAuthToken;
+        self.next_state = State::CalculateHeaders;
         self.is_reused = true;
         self.drain_buf = None;
         let parser = self
@@ -256,11 +233,6 @@ impl HttpProxyClientSocket {
         loop {
             let state = std::mem::replace(&mut self.next_state, State::None);
             rv = match state {
-                State::GenerateAuthToken => {
-                    debug_assert_eq!(rv, OK);
-                    self.do_generate_auth_token()
-                }
-                State::GenerateAuthTokenComplete => self.do_generate_auth_token_complete(rv),
                 State::CalculateHeaders => {
                     debug_assert_eq!(rv, OK);
                     self.do_calculate_headers()
@@ -300,22 +272,8 @@ impl HttpProxyClientSocket {
         }
     }
 
-    fn do_generate_auth_token(&mut self) -> NetError {
-        self.next_state = State::GenerateAuthTokenComplete;
-        self.auth
-            .borrow_mut()
-            .maybe_generate_auth_token(&self.request)
-    }
-
-    fn do_generate_auth_token_complete(&mut self, result: NetError) -> NetError {
-        debug_assert_ne!(result, ERR_IO_PENDING);
-        if result == OK {
-            self.next_state = State::CalculateHeaders;
-        }
-        result
-    }
-
-    /// DoCalculateHeaders: the credentials field, once per round; a round whose request line is built resends it.
+    /// DoCalculateHeaders: the round's credentials field, once per round; a round whose request line is built
+    /// resends it. DoGenerateAuthToken ran in the zone, which computed the value.
     fn do_calculate_headers(&mut self) -> NetError {
         if !self.request_line.is_empty() {
             self.next_state = State::SendRequest;
@@ -323,9 +281,9 @@ impl HttpProxyClientSocket {
         }
         self.next_state = State::CalculateHeadersComplete;
         self.authorization_headers.clear();
-        let mut auth = self.auth.borrow_mut();
-        if auth.have_auth() {
-            auth.add_authorization_header(&mut self.authorization_headers);
+        if let Some(value) = &self.round_authorization {
+            self.authorization_headers
+                .set_header(K_PROXY_AUTHORIZATION, value);
         }
         OK
     }
@@ -425,8 +383,9 @@ impl HttpProxyClientSocket {
     }
 
     /// DoProcessResponseCode. A 200 with bytes after its head fails: they would be read as the origin's. A 407
-    /// keeps only the fields authentication needs. Anything else fails, since an attacker posing as the proxy
-    /// could otherwise answer as the origin (crbug.com/7338, crbug.com/137891).
+    /// keeps only the fields authentication needs and goes to the zone, whose controller handles the challenge.
+    /// Anything else fails, since an attacker posing as the proxy could otherwise answer as the origin
+    /// (crbug.com/7338, crbug.com/137891).
     fn do_process_response_code(&mut self) -> NetError {
         let response_code = self
             .response
@@ -449,9 +408,8 @@ impl HttpProxyClientSocket {
             }
             407 => {
                 // The next state stays None: RestartWithAuth continues.
-                let mut response = self.response.borrow_mut();
-                sanitize_proxy_auth(&mut response);
-                handle_proxy_auth_challenge(&mut self.auth.borrow_mut(), &mut response)
+                sanitize_proxy_auth(&mut self.response.borrow_mut());
+                ERR_PROXY_AUTH_REQUESTED
             }
             _ => ERR_TUNNEL_CONNECTION_FAILED,
         }

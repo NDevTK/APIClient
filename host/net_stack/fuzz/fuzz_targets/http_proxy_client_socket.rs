@@ -8,7 +8,8 @@
 //! delivered on readiness. Nothing panics, and in each run: every CONNECT is the tunnel's head, with or without
 //! the credentials field; OK only follows a 200 with nothing buffered
 //! after it, after which reads reach the transport; ERR_PROXY_AUTH_REQUESTED only follows a 407 that keeps only the
-//! fields authentication needs, with a challenge to prompt for exactly when no identity is left. Both runs read the
+//! fields authentication needs, whose challenge the zone's controller (this driver plays the zone's half of each
+//! round) has the person prompted for exactly when no identity is left. Both runs read the
 //! same first head. Later rounds are not compared: a round's parser is dropped with whatever it read past the
 //! 407's body, so whether the next round's reply was already read depends on where reads ended, as in Chrome.
 
@@ -30,6 +31,9 @@ use apiclient_net_stack::http::http_auth_cache::HttpAuthCache;
 use apiclient_net_stack::http::http_auth_controller::HttpAuthController;
 use apiclient_net_stack::http::http_auth_handler_factory::HttpAuthHandlerRegistryFactory;
 use apiclient_net_stack::http::http_proxy_client_socket::HttpProxyClientSocket;
+use apiclient_net_stack::http::proxy_client_socket::{
+    handle_proxy_auth_challenge, proxy_authorization_for_round,
+};
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
 use apiclient_net_stack::url::gurl::Gurl;
@@ -149,21 +153,42 @@ fn complete(socket: &mut HttpProxyClientSocket, mut rv: NetError) -> NetError {
     rv
 }
 
-/// The response's head after a round, and checks what the round answered.
+/// The response's head after a round, and checks what the round answered; a 407 also goes through the zone's
+/// HandleAuthChallenge, whose result is the round's.
 fn check_round(
     socket: &mut HttpProxyClientSocket,
-    rv: NetError,
+    rv: &mut NetError,
     wire: &Rc<RefCell<Wire>>,
+    auth: &RefCell<HttpAuthController>,
 ) -> Option<Vec<u8>> {
-    let head = socket.get_connect_response_info().map(|r| {
-        (
-            r.headers.as_ref().unwrap().clone(),
-            r.auth_challenge.is_some(),
-        )
-    });
+    let head = socket
+        .get_connect_response_info()
+        .map(|r| r.headers.as_ref().unwrap().clone());
+    let socket_rv = *rv;
+    if socket_rv == ERR_PROXY_AUTH_REQUESTED {
+        let mut response = socket
+            .get_connect_response_info()
+            .expect("a 407 was read")
+            .clone();
+        let zone_rv = handle_proxy_auth_challenge(&mut auth.borrow_mut(), &mut response);
+        assert!(
+            zone_rv == ERR_PROXY_AUTH_REQUESTED || zone_rv < 0,
+            "the zone answers a 407 ERR_PROXY_AUTH_REQUESTED or an error, not {zone_rv}"
+        );
+        if zone_rv == ERR_PROXY_AUTH_REQUESTED {
+            let have_auth = auth.borrow().have_auth();
+            assert_eq!(
+                response.auth_challenge.is_some(),
+                !have_auth,
+                "a prompt exactly when no identity is left"
+            );
+        }
+        *rv = zone_rv;
+    }
+    let rv = socket_rv;
     match rv {
         OK => {
-            let (headers, _) = head.as_ref().expect("a tunnel stands after a head");
+            let headers = head.as_ref().expect("a tunnel stands after a head");
             assert_eq!(headers.response_code(), 200, "only a 200 makes the tunnel");
             assert!(socket.is_connected());
             // Reads reach the transport.
@@ -173,7 +198,7 @@ fn check_round(
             assert_eq!(socket.read_if_ready(&mut [0; 4]), 1);
         }
         ERR_PROXY_AUTH_REQUESTED => {
-            let (headers, has_challenge) = head.as_ref().expect("a 407 was read");
+            let headers = head.as_ref().expect("a 407 was read");
             assert_eq!(headers.response_code(), 407);
             let mut iter = 0;
             while let Some((name, _)) = headers.enumerate_header_lines(&mut iter) {
@@ -183,11 +208,6 @@ fn check_round(
                     String::from_utf8_lossy(name)
                 );
             }
-            let have_auth = socket.get_auth_controller().borrow().have_auth();
-            assert_eq!(
-                *has_challenge, !have_auth,
-                "a prompt exactly when no identity is left"
-            );
             assert_eq!(
                 socket.read_if_ready(&mut [0; 4]),
                 ERR_TUNNEL_CONNECTION_FAILED
@@ -198,7 +218,7 @@ fn check_round(
             "a round answers OK, ERR_PROXY_AUTH_REQUESTED or an error, not {rv}"
         ),
     }
-    head.map(|(h, _)| h.raw_headers().to_vec())
+    head.map(|h| h.raw_headers().to_vec())
 }
 
 /// Runs the tunnel over `pieces`; the first round's head.
@@ -230,17 +250,21 @@ fn run(flags: u8, pieces: Vec<Piece>) -> Option<Vec<u8>> {
         pieces: pieces.into(),
         ..Wire::default()
     }));
+    let endpoint = HostPortPair::new("www.endpoint.test", 443);
     let mut socket = HttpProxyClientSocket::new(
         Box::new(ScriptedSocket(wire.clone())),
         b"fuzz-ua",
-        &HostPortPair::new("www.endpoint.test", 443),
-        auth.clone(),
+        &endpoint,
         Box::new(FixedClock),
     );
+    let round_authorization = |auth: &RefCell<HttpAuthController>| {
+        proxy_authorization_for_round(&mut auth.borrow_mut(), &endpoint)
+            .expect("Basic generates its token")
+    };
     let mut restarts_left = (flags >> 1) & 3;
     let mut writes_checked = 0;
     let mut first_head = None;
-    let mut rv = socket.connect();
+    let mut rv = socket.connect(round_authorization(&auth).as_deref());
     loop {
         rv = complete(&mut socket, rv);
         // The CONNECTs this round sent: the tunnel's head, with or without the credentials field.
@@ -253,7 +277,7 @@ fn run(flags: u8, pieces: Vec<Piece>) -> Option<Vec<u8>> {
             );
         }
         writes_checked = wire.borrow().writes.len();
-        let head = check_round(&mut socket, rv, &wire);
+        let head = check_round(&mut socket, &mut rv, &wire, &auth);
         if first_head.is_none() {
             first_head = Some(head);
         }
@@ -267,7 +291,7 @@ fn run(flags: u8, pieces: Vec<Piece>) -> Option<Vec<u8>> {
             AuthCredentials::new("foo", "bar")
         };
         auth.borrow_mut().reset_auth(&credentials);
-        rv = socket.restart_with_auth();
+        rv = socket.restart_with_auth(round_authorization(&auth).as_deref());
     }
 }
 
