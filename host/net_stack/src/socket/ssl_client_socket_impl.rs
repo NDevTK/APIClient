@@ -842,6 +842,10 @@ impl StreamSocket for SslClientSocketImpl {
     fn confirm_handshake(&mut self) -> NetError {
         SslClientSocketImpl::confirm_handshake(self)
     }
+
+    fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        self.negotiated_protocol()
+    }
 }
 
 /// Init's lookup in SSLClientSessionCache, which the zone makes when it hands a connection over: the session

@@ -8,6 +8,7 @@
 
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::{NetError, OK};
+use crate::ssl::ssl_config::NextProto;
 use crate::ssl::ssl_info::SslInfo;
 
 /// A connected byte stream. Results follow //net's convention: a count of bytes, 0 for the peer's end of
@@ -40,6 +41,11 @@ pub trait StreamSocket {
     /// ConfirmHandshake: OK once the handshake is confirmed, which a stream with no handshake always is.
     fn confirm_handshake(&mut self) -> NetError {
         OK
+    }
+
+    /// GetNegotiatedProtocol: the protocol ALPN negotiated; None (kProtoUnknown) for a stream that is not TLS.
+    fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        None
     }
 }
 
@@ -75,5 +81,9 @@ impl<S: StreamSocket + ?Sized> StreamSocket for Box<S> {
 
     fn confirm_handshake(&mut self) -> NetError {
         (**self).confirm_handshake()
+    }
+
+    fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        (**self).get_negotiated_protocol()
     }
 }

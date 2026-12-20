@@ -15,11 +15,8 @@ use crate::url::gurl::Gurl;
 pub struct HttpRequestInfo {
     pub url: Gurl,
     pub method: Vec<u8>,
-    /// The request body, initialized before the stream sends it. HttpStreamParser reads it over HTTP/1.1.
-    ///
-    /// Named residual. Not covered: a body sent over HTTP/2. Next diff: SpdyHttpStream (docs/net-stack-design.md
-    /// §4 step 6, member 8), which reads this stream into DATA frames of at most kMaxSpdyFrameChunkSize as the
-    /// stream's send window allows. Absence shows as no reader of this field but HttpStreamParser.
+    /// The request body, initialized before the stream sends it. HttpStreamParser reads it over HTTP/1.1, and
+    /// SpdyHttpStream into DATA frames over HTTP/2.
     pub upload_data_stream: Option<Rc<RefCell<dyn UploadDataStream>>>,
     /// Whether the response may be processed alongside others of its priority (RFC 9218 §4.2 Incremental), which
     /// an HTTP/2 or HTTP/3 request's Priority field states. Chrome's default is

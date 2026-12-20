@@ -9,6 +9,7 @@ pub mod http_request_info;
 pub mod http_response_headers;
 pub mod http_response_info;
 pub mod http_status_code;
+pub mod http_stream;
 pub mod http_stream_parser;
 pub mod http_util;
 pub mod http_version;

@@ -20,12 +20,15 @@ use std::rc::{Rc, Weak};
 use super::alps_decoder::{AlpsDecoder, Error as AlpsError};
 use super::buffered_spdy_framer::{BufferedSpdyFramer, BufferedSpdyFramerVisitorInterface};
 use super::http2_priority_dependencies::Http2PriorityDependencies;
+use super::multiplexed_session::MultiplexedSession;
 use super::spdy_buffer::{ConsumeSource, SpdyBuffer};
 use super::spdy_buffer_producer::{SimpleBufferProducer, SpdyBufferProducer};
 use super::spdy_http_utils::convert_request_priority_to_spdy_priority;
 use super::spdy_stream::{ShouldRequeueStream, SpdyStream, SpdyStreamType};
 use super::spdy_write_queue::{SpdyWriteQueue, is_spdy_frame_type_write_capped};
+use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
+use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::request_priority::{
@@ -50,6 +53,8 @@ use crate::quiche::http2::core::spdy_protocol::{
 };
 use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
+use crate::ssl::ssl_config::NextProto;
+use crate::ssl::ssl_info::SslInfo;
 use crate::url::gurl::Gurl;
 
 /// The largest DATA frame payload the session sends: a 16 KiB write less the frame header.
@@ -63,6 +68,8 @@ pub const YIELD_AFTER_BYTES_READ: i32 = 32 * 1024;
 pub const YIELD_AFTER_DURATION_MILLISECONDS: i64 = 20;
 pub const FIRST_STREAM_ID: SpdyStreamId = 1;
 pub const LAST_STREAM_ID: SpdyStreamId = 0x7fff_ffff;
+/// kHTTP11RequiredErrorMessage: the description of a session closed for a request that needs HTTP/1.1.
+pub const HTTP11_REQUIRED_ERROR_MESSAGE: &str = "HTTP/1.x is required.";
 /// The cap on queued frames of capped types, past which the session drains.
 pub const SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES: i32 = 10000;
 /// How long without a read before a new request's HEADERS is preceded by a PING.
@@ -79,9 +86,6 @@ const DEFAULT_INITIAL_INITIAL_WINDOW_SIZE: u32 = 65535;
 const DEFAULT_INITIAL_MAX_FRAME_SIZE: u32 = 16384;
 /// The most concurrent streams a peer's SETTINGS may allow.
 const MAX_CONCURRENT_STREAM_LIMIT: usize = 256;
-
-/// base::OnceCallback<void(int)>.
-pub type CompletionOnceCallback = Box<dyn FnOnce(NetError)>;
 
 /// SpdySessionPool::GreasedHttp2Frame: a frame of a reserved type sent after SETTINGS and stream frames.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,7 +427,7 @@ pub struct SpdySession {
     last_compressed_frame_len: Cell<usize>,
     check_ping_status_pending: Cell<bool>,
     session_send_window_size: Cell<i32>,
-    session_max_recv_window_size: i32,
+    session_max_recv_window_size: Cell<i32>,
     session_max_queued_capped_frames: i32,
     broken_connection_detection_requests: Cell<i32>,
     session_recv_window_size: Cell<i32>,
@@ -516,7 +520,7 @@ impl SpdySession {
             last_compressed_frame_len: Cell::new(0),
             check_ping_status_pending: Cell::new(false),
             session_send_window_size: Cell::new(0),
-            session_max_recv_window_size: params.session_max_recv_window_size,
+            session_max_recv_window_size: Cell::new(params.session_max_recv_window_size),
             session_max_queued_capped_frames: params.session_max_queued_capped_frames,
             broken_connection_detection_requests: Cell::new(0),
             session_recv_window_size: Cell::new(0),
@@ -988,6 +992,30 @@ impl SpdySession {
             .as_ref()
             .expect("an initialized session has a socket handle")
             .get_load_timing_info(stream_id != FIRST_STREAM_ID, load_timing_info)
+    }
+
+    /// GetPeerAddress: the socket's peer, or ERR_SOCKET_NOT_CONNECTED while the session has no socket.
+    pub fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        match self
+            .stream_socket_handle
+            .borrow()
+            .as_ref()
+            .and_then(StreamSocketHandle::socket)
+        {
+            Some(socket) => socket.get_peer_address(),
+            None => Err(ERR_SOCKET_NOT_CONNECTED),
+        }
+    }
+
+    /// GetNegotiatedProtocol: the protocol the socket's ALPN negotiated.
+    pub fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        self.socket().get_negotiated_protocol()
+    }
+
+    /// The runner the session posts to, which is SingleThreadTaskRunner::GetCurrentDefault for the objects on its
+    /// thread.
+    pub fn task_runner(&self) -> &Rc<SingleThreadTaskRunner> {
+        &self.task_runner
     }
 
     pub fn is_active(&self) -> bool {
@@ -1622,13 +1650,15 @@ impl SpdySession {
         );
         let framer = self.framer();
         let settings_frame = framer.create_settings(&settings_map);
-        debug_assert!(self.session_max_recv_window_size >= self.session_recv_window_size.get());
+        debug_assert!(
+            self.session_max_recv_window_size.get() >= self.session_recv_window_size.get()
+        );
         debug_assert!(self.session_recv_window_size.get() >= 0);
         debug_assert_eq!(0, self.session_unacked_recv_window_bytes.get());
         let mut window_update_frame = None;
-        if self.session_max_recv_window_size > self.session_recv_window_size.get() {
+        if self.session_max_recv_window_size.get() > self.session_recv_window_size.get() {
             let delta_window_size =
-                self.session_max_recv_window_size - self.session_recv_window_size.get();
+                self.session_max_recv_window_size.get() - self.session_recv_window_size.get();
             self.session_recv_window_size
                 .set(self.session_recv_window_size.get() + delta_window_size);
             self.last_recv_window_update.set(self.now_ticks());
@@ -2331,7 +2361,7 @@ impl SpdySession {
         self.session_unacked_recv_window_bytes.set(unacked);
         let now = self.now_ticks();
         let elapsed = now - self.last_recv_window_update.get();
-        if unacked > self.session_max_recv_window_size / 2
+        if unacked > self.session_max_recv_window_size.get() / 2
             || elapsed >= self.time_to_buffer_small_window_updates.get()
         {
             self.last_recv_window_update.set(now);
@@ -2482,6 +2512,14 @@ impl SpdySession {
         self.session_unacked_recv_window_bytes.get()
     }
 
+    pub(crate) fn set_session_max_recv_window_size_for_test(
+        &self,
+        session_max_recv_window_size: i32,
+    ) {
+        self.session_max_recv_window_size
+            .set(session_max_recv_window_size);
+    }
+
     pub(crate) fn set_session_recv_window_size_for_test(&self, session_recv_window_size: i32) {
         self.session_recv_window_size.set(session_recv_window_size);
     }
@@ -2520,6 +2558,19 @@ impl SpdySession {
 
     pub(crate) fn decrease_recv_window_size_for_test(&self, delta_window_size: i32) {
         self.decrease_recv_window_size(delta_window_size);
+    }
+}
+
+impl MultiplexedSession for SpdySession {
+    /// GetSSLInfo: the socket's.
+    fn get_ssl_info(&self) -> Option<SslInfo> {
+        self.socket().get_ssl_info()
+    }
+
+    /// GetRemoteEndpoint: GetPeerAddress. Under kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect,
+    /// disabled by default, a disconnected socket also drains the session; that arm is not ported.
+    fn get_remote_endpoint(&self) -> Result<IpEndPoint, NetError> {
+        self.get_peer_address()
     }
 }
 

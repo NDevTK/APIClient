@@ -3,8 +3,8 @@
 //! is dropped, where Chrome's destructor runs. A std Weak alone would go on resolving while a caller's temporary
 //! Rc keeps the target allocated after its owner let it go, which Chrome's WeakPtr never does.
 //!
-//! Not ported: InvalidateWeakPtrsAndDoom, sequence binding, and conversions between pointer types; this crate's
-//! targets are single-threaded by construction (Rc).
+//! Not ported: InvalidateWeakPtrsAndDoom, sequence binding, and the const conversions; this crate's targets are
+//! single-threaded by construction (Rc).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -44,6 +44,15 @@ impl<T: ?Sized> WeakPtr<T> {
     /// MaybeValid: not invalidated, as far as this sequence knows.
     pub fn maybe_valid(&self) -> bool {
         self.target.as_ref().is_some_and(|(_, flag)| flag.get())
+    }
+
+    /// The conversion to a WeakPtr<U> that C++ makes wherever a T* converts to a U*: `upcast` is that conversion
+    /// of the target, an unsizing coercion such as `|target| target` returning a Weak<dyn Trait>. The result shares
+    /// this one's validity.
+    pub fn upcast<U: ?Sized>(self, upcast: impl FnOnce(Weak<T>) -> Weak<U>) -> WeakPtr<U> {
+        WeakPtr {
+            target: self.target.map(|(target, flag)| (upcast(target), flag)),
+        }
     }
 
     /// operator==: both null, or both handed out for one target.
@@ -112,9 +121,9 @@ impl<T: ?Sized> Drop for WeakPtrFactory<T> {
 #[cfg(test)]
 mod tests {
     //! base/memory/weak_ptr_unittest.cc's single-sequence cases. A test's `data` is an Rc beside its factory, and
-    //! leaving a scope is dropping the factory. Not ported: UpCast, ConversionOffsetsPointer and the Const cases
-    //! (pointer conversions), BooleanTesting and ComparisonToNull (C++ operators), InvalidateWeakPtrsAndDoom,
-    //! and the cases about threads and sequences.
+    //! leaving a scope is dropping the factory. UpCast converts to a trait object, Rust's base class. Not ported:
+    //! ConversionOffsetsPointer and the Const cases (C++ pointer conversions), BooleanTesting and
+    //! ComparisonToNull (C++ operators), InvalidateWeakPtrsAndDoom, and the cases about threads and sequences.
 
     use super::*;
 
@@ -194,6 +203,20 @@ mod tests {
             assert!(a.get().is_some());
         }
         assert!(a.get().is_none());
+    }
+
+    trait Base {}
+    impl Base for i32 {}
+
+    #[test]
+    fn up_cast() {
+        let data = data();
+        let factory = WeakPtrFactory::new(Rc::downgrade(&data));
+        let ptr: WeakPtr<dyn Base> = factory
+            .get_weak_ptr()
+            .upcast(|target| -> Weak<dyn Base> { target });
+        let base: Rc<dyn Base> = data.clone();
+        assert!(Rc::ptr_eq(&ptr.get().expect("the target"), &base));
     }
 
     #[test]

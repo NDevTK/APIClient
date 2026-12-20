@@ -14,29 +14,36 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use super::spdy_buffer::SpdyBuffer;
-use super::spdy_http_utils::convert_request_priority_to_spdy_priority;
+use super::spdy_http_utils::{HTTP2_PRIORITY_HEADER, convert_request_priority_to_spdy_priority};
 use super::spdy_read_queue::SpdyReadQueue;
 use super::spdy_session::{
-    CompletionOnceCallback, DEFAULT_INITIAL_WINDOW_SIZE, GreasedHttp2Frame,
-    SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES, SpdySession, SpdySessionParams, SpdySessionPool,
-    SpdyStreamRequest,
+    DEFAULT_INITIAL_WINDOW_SIZE, GreasedHttp2Frame, SPDY_SESSION_MAX_QUEUED_CAPPED_FRAMES,
+    SpdySession, SpdySessionParams, SpdySessionPool, SpdyStreamRequest,
 };
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamDelegate, SpdyStreamType};
+use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::load_timing_info::{ConnectTiming, LoadTimingInfo};
 use crate::base::net_errors::*;
-use crate::base::request_priority::RequestPriority;
+use crate::base::request_priority::{
+    DEFAULT_PRIORITY, DEFAULT_PRIORITY_INCREMENTAL, RequestPriority,
+};
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::weak_ptr::WeakPtr;
+use crate::quic::quic_http_utils::convert_request_priority_to_quic_priority;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::spdy_framer::{CompressionOption, SpdyFramer};
 use crate::quiche::http2::core::spdy_protocol::{
+    HTTP2_AUTHORITY_HEADER, HTTP2_METHOD_HEADER, HTTP2_PATH_HEADER, HTTP2_SCHEME_HEADER,
     SETTINGS_ENABLE_PUSH, SETTINGS_HEADER_TABLE_SIZE, SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_HEADER_LIST_SIZE, SettingsMap, SpdyDataIR, SpdyErrorCode, SpdyGoAwayIR,
     SpdyHeadersIR, SpdyPingIR, SpdyPushPromiseIR, SpdyRstStreamIR, SpdySerializedFrame,
     SpdySettingsIR, SpdyStreamId, SpdyWindowUpdateIR, spdy3_priority_to_http2_weight,
+};
+use crate::quiche::quic::core::quic_stream_priority::{
+    HttpStreamPriority, serialize_priority_field_value,
 };
 use crate::socket::socket_test_util::{
     IoMode, MockRead, MockTcpClientSocket, MockWrite, Resumed, SequencedSocketData,
@@ -44,6 +51,7 @@ use crate::socket::socket_test_util::{
 };
 use crate::socket::stream_socket::StreamSocket;
 use crate::socket::stream_socket_handle::{SocketReuseType, StreamSocketHandle};
+use crate::ssl::ssl_config::NextProto;
 use crate::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_set_cipher_suite, ssl_connection_status_set_version,
 };
@@ -73,6 +81,11 @@ pub fn create_mock_read(frame: &SpdySerializedFrame, seq: usize) -> MockRead {
 /// CreateMockRead(frame, seq, mode).
 pub fn create_mock_read_mode(frame: &SpdySerializedFrame, seq: usize, mode: IoMode) -> MockRead {
     MockRead::new(mode, seq, frame.data())
+}
+
+/// CreateMockWrite(frame, seq, mode).
+pub fn create_mock_write_mode(frame: &SpdySerializedFrame, seq: usize, mode: IoMode) -> MockWrite {
+    MockWrite::new(mode, seq, frame.data())
 }
 
 /// CreateMockWrite(frame, seq): an ASYNC write of `frame`.
@@ -126,22 +139,62 @@ fn parse_url(url: &str) -> (String, String, String) {
     )
 }
 
-/// SpdyTestUtil, with use_priority_header false (its default, which the session tests keep).
+/// SpdyTestUtil.
 pub struct SpdyTestUtil {
     headerless_spdy_framer: SpdyFramer,
     request_spdy_framer: SpdyFramer,
     response_spdy_framer: SpdyFramer,
     /// The streams of each priority, in creation order, for the dependency a new request's HEADERS names.
     priority_to_stream_id_list: BTreeMap<RequestPriority, Vec<SpdyStreamId>>,
+    /// Whether a request's HEADERS carry the RFC 9218 Priority field, as SpdyHttpStream's do.
+    use_priority_header: bool,
 }
 
 impl SpdyTestUtil {
+    /// SpdyTestUtil(use_priority_header = false), which the session and stream tests keep.
     pub fn new() -> Self {
         Self {
             headerless_spdy_framer: SpdyFramer::new(CompressionOption::EnableCompression),
             request_spdy_framer: SpdyFramer::new(CompressionOption::EnableCompression),
             response_spdy_framer: SpdyFramer::new(CompressionOption::EnableCompression),
             priority_to_stream_id_list: BTreeMap::new(),
+            use_priority_header: false,
+        }
+    }
+
+    /// SpdyTestUtil(use_priority_header = true).
+    pub fn with_priority_header() -> Self {
+        Self {
+            use_priority_header: true,
+            ..Self::new()
+        }
+    }
+
+    /// AddUrlToHeaderBlock: :authority, :scheme and :path from `url`.
+    pub fn add_url_to_header_block(url: &str, headers: &mut HttpHeaderBlock) {
+        let (scheme, host, path) = parse_url(url);
+        headers.insert((HTTP2_AUTHORITY_HEADER, host.as_bytes()));
+        headers.insert((HTTP2_SCHEME_HEADER, scheme.as_bytes()));
+        headers.insert((HTTP2_PATH_HEADER, path.as_bytes()));
+    }
+
+    /// AddPriorityToHeaderBlock: the Priority field of `request_priority`, with the default incremental flag,
+    /// unless it states only defaults.
+    fn add_priority_to_header_block(
+        &self,
+        request_priority: RequestPriority,
+        headers: &mut HttpHeaderBlock,
+    ) {
+        if !self.use_priority_header {
+            return;
+        }
+        let priority = HttpStreamPriority {
+            urgency: i32::from(convert_request_priority_to_quic_priority(request_priority)),
+            incremental: DEFAULT_PRIORITY_INCREMENTAL,
+        };
+        let serialized_priority = serialize_priority_field_value(priority);
+        if !serialized_priority.is_empty() {
+            headers.insert((HTTP2_PRIORITY_HEADER, serialized_priority.as_bytes()));
         }
     }
 
@@ -329,6 +382,27 @@ impl SpdyTestUtil {
         self.construct_spdy_headers(stream_id, block, request_priority, true)
     }
 
+    /// ConstructSpdyGet(url, stream_id, priority).
+    pub fn construct_spdy_get_url(
+        &mut self,
+        url: &str,
+        stream_id: SpdyStreamId,
+        request_priority: RequestPriority,
+    ) -> SpdySerializedFrame {
+        let block = Self::construct_get_header_block(url);
+        self.construct_spdy_headers(stream_id, block, request_priority, true)
+    }
+
+    /// ConstructChunkedSpdyPost: stream 1's POST HEADERS at DEFAULT_PRIORITY, with no content-length and without
+    /// END_STREAM.
+    pub fn construct_chunked_spdy_post(&mut self, extra_headers: &[&str]) -> SpdySerializedFrame {
+        let mut block = HttpHeaderBlock::new();
+        block.insert((HTTP2_METHOD_HEADER, b"POST"));
+        Self::add_url_to_header_block(DEFAULT_URL, &mut block);
+        append_to_header_block(extra_headers, &mut block);
+        self.construct_spdy_headers(1, block, DEFAULT_PRIORITY, false)
+    }
+
     /// ConstructSpdyPost: a POST's HEADERS, without END_STREAM.
     pub fn construct_spdy_post(
         &mut self,
@@ -355,11 +429,11 @@ impl SpdyTestUtil {
     }
 
     /// ConstructSpdyHeaders: a request's HEADERS, its parent the newest stream of the same or a higher priority,
-    /// as Http2PriorityDependencies picks it.
+    /// as Http2PriorityDependencies picks it, and its Priority field unless it is a CONNECT.
     pub fn construct_spdy_headers(
         &mut self,
         stream_id: SpdyStreamId,
-        block: HttpHeaderBlock,
+        mut block: HttpHeaderBlock,
         priority: RequestPriority,
         fin: bool,
     ) -> SpdySerializedFrame {
@@ -372,6 +446,10 @@ impl SpdyTestUtil {
             .entry(priority)
             .or_default()
             .push(stream_id);
+        if block.find(HTTP2_METHOD_HEADER).map(|(_, method)| method) != Some(b"CONNECT".as_slice())
+        {
+            self.add_priority_to_header_block(priority, &mut block);
+        }
         let mut headers = SpdyHeadersIR::with_header_block(stream_id, block);
         headers.set_has_priority(true);
         headers.set_weight(spdy3_priority_to_http2_weight(
@@ -488,6 +566,8 @@ impl SpdySessionPool for TestPool {
 struct TestSocket {
     socket: Rc<RefCell<MockTcpClientSocket>>,
     env: Weak<SessionEnvInner>,
+    /// FailingGetPeerAddressSocket: GetPeerAddress fails as for a socket no longer connected.
+    fail_get_peer_address: bool,
 }
 
 impl TestSocket {
@@ -524,11 +604,20 @@ impl StreamSocket for TestSocket {
     }
 
     fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        if self.fail_get_peer_address {
+            return Err(ERR_SOCKET_NOT_CONNECTED);
+        }
         self.socket.borrow().get_peer_address()
     }
 
     fn get_ssl_info(&self) -> Option<SslInfo> {
         None
+    }
+
+    /// The TLS socket CreateSpdySession's connect job made negotiated HTTP/2 (SSLSocketDataProvider's
+    /// next_proto).
+    fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        Some(NextProto::Http2)
     }
 }
 
@@ -574,6 +663,7 @@ struct MockTransport {
     data: Rc<RefCell<dyn SocketDataProvider>>,
     sequenced: Option<Rc<RefCell<SequencedSocketData>>>,
     socket: Rc<RefCell<MockTcpClientSocket>>,
+    fail_get_peer_address: bool,
 }
 
 struct SessionEnvInner {
@@ -697,6 +787,7 @@ impl SessionEnv {
             data: data.clone(),
             sequenced: Some(data.clone()),
             socket: Rc::new(RefCell::new(MockTcpClientSocket::new(data, &socket_tasks))),
+            fail_get_peer_address: false,
         };
         Self::create(Some(mock), socket_tasks, deps)
     }
@@ -725,12 +816,31 @@ impl SessionEnv {
         writes: &[MockWrite],
         deps: &SpdySessionDependencies,
     ) -> Self {
+        Self::new_static_over(reads, writes, deps, false)
+    }
+
+    /// new_static over FailingSocketFactory's socket, whose GetPeerAddress fails.
+    pub fn new_static_failing_get_peer_address(
+        reads: &[MockRead],
+        writes: &[MockWrite],
+        deps: &SpdySessionDependencies,
+    ) -> Self {
+        Self::new_static_over(reads, writes, deps, true)
+    }
+
+    fn new_static_over(
+        reads: &[MockRead],
+        writes: &[MockWrite],
+        deps: &SpdySessionDependencies,
+        fail_get_peer_address: bool,
+    ) -> Self {
         let socket_tasks = TaskRunner::default();
         let data = Rc::new(RefCell::new(StaticSocketDataProvider::new(reads, writes)));
         let mock = MockTransport {
             data: data.clone(),
             sequenced: None,
             socket: Rc::new(RefCell::new(MockTcpClientSocket::new(data, &socket_tasks))),
+            fail_get_peer_address,
         };
         Self::create(Some(mock), socket_tasks, deps)
     }
@@ -784,6 +894,7 @@ impl SessionEnv {
             Some(mock) => Box::new(TestSocket {
                 socket: mock.socket.clone(),
                 env: Rc::downgrade(&inner),
+                fail_get_peer_address: mock.fail_get_peer_address,
             }),
             None => Box::new(FakeSpdySessionClientSocket),
         };
@@ -825,6 +936,22 @@ impl SessionEnv {
             assert!(
                 self.inner.runner.has_pending_task(),
                 "the run loop would wait forever: no task is left to quit it"
+            );
+            self.inner.runner.process_next_n_tasks(Some(1));
+        }
+    }
+
+    /// base::test::RunUntil: the loop runs until `condition` holds, which is read only once no task is due, as
+    /// CurrentThread's next-idle callback reads it; while it does not, mock time moves to the next delayed task.
+    pub fn run_until_condition(&self, condition: impl Fn() -> bool) {
+        loop {
+            self.inner.runner.run_until_idle();
+            if condition() {
+                return;
+            }
+            assert!(
+                self.inner.runner.has_pending_task(),
+                "RunUntil would time out: no task is left to make its condition true"
             );
             self.inner.runner.process_next_n_tasks(Some(1));
         }
@@ -934,6 +1061,14 @@ impl TestCompletionCallback {
     pub fn wait_for_result(&self, env: &SessionEnv) -> NetError {
         env.run_until(|| self.have_result());
         self.result.take().expect("the callback ran")
+    }
+
+    /// GetResult: `result`, or the callback's once it runs when `result` is ERR_IO_PENDING.
+    pub fn get_result(&self, result: NetError, env: &SessionEnv) -> NetError {
+        if result != ERR_IO_PENDING {
+            return result;
+        }
+        self.wait_for_result(env)
     }
 }
 

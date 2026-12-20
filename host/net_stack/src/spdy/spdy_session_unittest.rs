@@ -4,11 +4,13 @@
 //! Each test runs on mock time, so SpdySessionTest's real-time cases see a delayed task run when the loop waits
 //! for it, as a real loop would.
 
+use super::multiplexed_session::MultiplexedSession;
 use super::spdy_buffer::SpdyBuffer;
 use super::spdy_session::*;
 use super::spdy_session_test_util::SpdySessionTestTaskObserver;
 use super::spdy_stream::{SpdySendStatus, SpdyStream, SpdyStreamType};
 use super::spdy_test_util_common::*;
+use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::net_errors::*;
 use crate::base::request_priority::RequestPriority;
 use crate::base::time::{TimeDelta, TimeTicks};
@@ -1468,10 +1470,33 @@ fn change_stream_request_priority() {
     assert_eq!(HIGHEST, stream1.get().unwrap().priority());
 }
 
-// Not ported: Initialize, NetLogOnSessionGoaway and NetLogOnSessionEOF read only the NetLog, and
-// HeadersCompressionHistograms only a histogram. GetRemoteEndpointDisconnectedDrainsSessionSynchronously waits for
-// SpdySession::GetRemoteEndpoint, which lands with its reader, SpdyHttpStream (piece 8); its instance with
-// kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect on is not ported, the feature being off by default.
+// Not ported: Initialize, which reads only the NetLog.
+
+/// SpdySessionParametrizedTest's GetRemoteEndpointDisconnectedDrainsSessionSynchronously with
+/// kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect off, its default: a socket whose GetPeerAddress fails
+/// leaves the session in the pool (https://crbug.com/482074640). The instance with the feature on is not ported.
+#[test]
+fn get_remote_endpoint_disconnected_drains_session_synchronously() {
+    let reads = [MockRead::result(IoMode::Async, ERR_IO_PENDING, 0)];
+    let env = SessionEnv::new_static_failing_get_peer_address(
+        &reads,
+        &[],
+        &SpdySessionDependencies::default(),
+    );
+    let session = env.session();
+    assert!(env.pool.has_spdy_session(&session));
+
+    assert_eq!(
+        Err(ERR_SOCKET_NOT_CONNECTED),
+        MultiplexedSession::get_remote_endpoint(&*session.get().unwrap())
+    );
+
+    // The session remains in the pool.
+    assert!(env.pool.has_spdy_session(&session));
+}
+
+// Not ported: NetLogOnSessionGoaway and NetLogOnSessionEOF read only the NetLog, and HeadersCompressionHistograms
+// only a histogram.
 
 /// HEADERS go out by priority, not by the order they were queued in: the HIGHEST stream queued second gets id 1.
 #[test]

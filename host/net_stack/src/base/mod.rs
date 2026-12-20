@@ -2,6 +2,7 @@
 
 pub mod base64;
 pub mod chunked_upload_data_stream;
+pub mod completion_once_callback;
 pub mod elements_upload_data_stream;
 pub mod features;
 pub mod host_port_pair;
@@ -44,6 +45,8 @@ mod chunked_upload_data_stream_unittest;
 mod elements_upload_data_stream_unittest;
 #[cfg(test)]
 mod ip_address_unittest;
+#[cfg(test)]
+pub(crate) mod load_timing_info_test_util;
 #[cfg(test)]
 mod upload_bytes_element_reader_unittest;
 #[cfg(test)]

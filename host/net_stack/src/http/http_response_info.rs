@@ -1,9 +1,10 @@
 //! Chromium net/http/http_response_info.h at 155.0.8059.84: what a response's stream learnt about it.
 //!
 //! Named residual. Not covered: the HTTP cache's fields and pickling, the proxy chain, auth_challenge,
-//! cert_request_info, ssl_info, ALPN, DNS aliases and the shared-dictionary flags. Next diff: ssl_info and ALPN
-//! with HttpBasicStream, then each field with the consumer that reads it. Absence shows as a reply the zone
-//! receives without a fact Chrome's response carries for the same exchange.
+//! cert_request_info, ssl_info, DNS aliases and the shared-dictionary flags; and the ALPN fields of an HTTP/1.1
+//! response, which HttpNetworkTransaction sets. Next diff: ssl_info and HTTP/1.1's ALPN with the network process's
+//! send (docs/net-stack-design.md §4 step 9), then each field with the consumer that reads it. Absence shows as a
+//! reply the zone receives without a fact Chrome's response carries for the same exchange.
 
 use super::http_connection_info::HttpConnectionInfo;
 use super::http_response_headers::HttpResponseHeaders;
@@ -24,4 +25,8 @@ pub struct HttpResponseInfo {
     pub headers: Option<HttpResponseHeaders>,
     /// Whether the response came over HTTP/2.
     pub was_fetched_via_spdy: bool,
+    /// Whether ALPN was negotiated for the connection.
+    pub was_alpn_negotiated: bool,
+    /// The protocol ALPN negotiated, Resource Timing's nextHopProtocol.
+    pub alpn_negotiated_protocol: String,
 }

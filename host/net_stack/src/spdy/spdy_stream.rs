@@ -5,9 +5,8 @@
 //! Not ported: the NetLog (LogStreamError, GetInfoAsValue), the Net.SpdyResponseCode histogram, the traffic
 //! annotation and the delegate's source_dependency, which only the NetLog reads.
 //!
-//! Named residual. Not covered: GetPeerAddress, GetSSLInfo and GetNegotiatedProtocol, which SpdyHttpStream reads.
-//! Next diff: SpdyHttpStream (docs/net-stack-design.md §4 step 6, member 8, piece 8). Absence shows as an HTTP/2
-//! reply with no peer address and no TLS details.
+//! Also not ported: GetLocalAddress and WasEverUsed, which only SpdyProxyClientSocket reads and which land with it,
+//! and GetSSLInfo, which nothing in net/spdy calls.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -17,6 +16,7 @@ use super::spdy_buffer_producer::{SimpleBufferProducer, SpdyBufferProducer};
 use super::spdy_session::{MAX_SPDY_FRAME_CHUNK_SIZE, SpdySession};
 use super::spdy_write_queue::SpdyWriteQueueStream;
 use crate::base::io_buffer::{DrainableIoBuffer, IoBuffer};
+use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::request_priority::RequestPriority;
@@ -30,6 +30,7 @@ use crate::quiche::http2::core::spdy_protocol::{
     HTTP2_DEFAULT_FRAME_PAYLOAD_LIMIT, HTTP2_STATUS_HEADER, SpdyFrameType, SpdySerializedFrame,
     SpdyStreamId,
 };
+use crate::ssl::ssl_config::NextProto;
 use crate::url::gurl::Gurl;
 
 /// SpdyStreamType.
@@ -711,6 +712,16 @@ impl SpdyStream {
             self.session()
                 .close_created_stream(&self.get_weak_ptr(), OK);
         }
+    }
+
+    /// GetPeerAddress: the session's.
+    pub fn get_peer_address(&self) -> Result<IpEndPoint, NetError> {
+        self.session().get_peer_address()
+    }
+
+    /// GetNegotiatedProtocol: the session's.
+    pub fn get_negotiated_protocol(&self) -> Option<NextProto> {
+        self.session().get_negotiated_protocol()
     }
 
     pub fn get_weak_ptr(&self) -> WeakPtr<SpdyStream> {
