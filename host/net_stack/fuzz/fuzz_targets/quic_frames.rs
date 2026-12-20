@@ -45,7 +45,10 @@ use apiclient_net_stack::quiche::quic::core::quic_framer::{
 };
 use apiclient_net_stack::quiche::quic::core::quic_packet_number::QuicPacketNumber;
 use apiclient_net_stack::quiche::quic::core::quic_time::QuicTimeDelta;
-use apiclient_net_stack::quiche::quic::core::quic_types::{EncryptionLevel, QuicEcnCounts};
+use apiclient_net_stack::quiche::quic::core::quic_types::{
+    EncryptionLevel, Perspective, QuicEcnCounts,
+};
+use apiclient_net_stack::quiche::quic::core::quic_versions::ParsedQuicVersion;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -312,9 +315,9 @@ impl QuicFramerVisitorInterface for Checker<'_> {
     }
 }
 
-/// A framer as the input's settings byte configures it, reading and writing alike.
+/// A client's RFCv1 framer as the input's settings byte configures it, reading and writing alike.
 fn framer(settings: u8) -> QuicFramer {
-    let mut framer = QuicFramer::new();
+    let mut framer = QuicFramer::new(vec![ParsedQuicVersion::rfc_v1()], Perspective::IS_CLIENT);
     framer.set_process_reset_stream_at(settings & 1 != 0);
     framer.set_peer_ack_delay_exponent(u32::from(settings >> 1) % 21);
     framer.set_local_ack_delay_exponent(u32::from(settings >> 1) % 21);

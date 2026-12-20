@@ -1,11 +1,14 @@
 //! quiche/quic/core/quic_framer.cc at 0b2bc13f: the packet number encoding (RFC 9000 §17.1 Packet Number Encoding
-//! and Decoding), the frame readers, the frame writers and the frame sizes. quiche's static members are this
-//! module's functions. Chrome's client runs RFCv1 alone, so only the IETF arms are ported: gQUIC's flags, stream
-//! ID, offset and ACK block encodings (GetPacketNumberFlags, ReadAckPacketNumberLength, GetStreamIdSize,
-//! GetStreamOffsetSize, GetAckFrameInfo, the STOP_WAITING and GOAWAY sizes and the gQUIC Append* writers) have no
-//! counterpart, and AppendTypeByte and AppendStreamFrame are AppendIetfFrameType and AppendIetfStreamFrame. Nor
-//! are the ACK receive timestamps: no caller in Chrome sets a maximum per ACK, so none are read or written.
+//! and Decoding), the frame readers, the frame writers and the frame sizes, and the packet writers with packet
+//! protection. quiche's static members are this module's functions. Chrome's client runs RFCv1 alone, so only the
+//! IETF arms are ported: gQUIC's flags, stream ID, offset and ACK block encodings (GetPacketNumberFlags,
+//! ReadAckPacketNumberLength, GetStreamIdSize, GetStreamOffsetSize, GetAckFrameInfo, the STOP_WAITING and GOAWAY
+//! sizes and the gQUIC Append* writers) have no counterpart, and AppendTypeByte and AppendStreamFrame are
+//! AppendIetfFrameType and AppendIetfStreamFrame. Nor are the ACK receive timestamps: no caller in Chrome sets a
+//! maximum per ACK, so none are read or written. Nor is what only a server calls: BuildVersionNegotiationPacket,
+//! BuildIetfStatelessResetPacket, the version negotiation probes and the dispatcher's ParsePublicHeader.
 
+use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
 use super::frames::quic_blocked_frame::QuicBlockedFrame;
@@ -29,7 +32,9 @@ use super::frames::quic_stop_sending_frame::QuicStopSendingFrame;
 use super::frames::quic_stream_frame::QuicStreamFrame;
 use super::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
-use super::quic_connection_id::QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH;
+use super::quic_connection_id::{
+    QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH, QuicConnectionId, QuicConnectionIdIncluded,
+};
 use super::quic_constants::{
     CONNECTION_ID_LENGTH_SIZE, DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID,
     MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT, MAX_QUIC_STREAM_ID,
@@ -42,17 +47,26 @@ use super::quic_error_codes::{
     ietf_reset_stream_error_code_to_rst_stream_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
+use super::quic_packets::{QuicPacket, QuicPacketHeader, get_server_connection_id_as_sender};
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::QuicTimeDelta;
 use super::quic_types::{
-    EncryptionLevel, IETF_STREAM_FRAME_FIN_BIT, IETF_STREAM_FRAME_LEN_BIT,
-    IETF_STREAM_FRAME_OFF_BIT, QUIC_PATH_FRAME_BUFFER_SIZE, QuicByteCount, QuicConnectionCloseType,
-    QuicEcnCounts, QuicIetfFrameType, QuicPacketLength, QuicPacketNumberLength, QuicStreamId,
-    QuicStreamOffset, STATELESS_RESET_TOKEN_LENGTH, WriteStreamDataResult,
-    encryption_level_to_string, is_ietf_ack_frame, is_ietf_stream_frame,
-    quic_ietf_frame_type_string,
+    EncryptionLevel, FLAGS_FIXED_BIT, FLAGS_KEY_PHASE_BIT, FLAGS_LONG_HEADER, FLAGS_SPIN_BIT,
+    IETF_STREAM_FRAME_FIN_BIT, IETF_STREAM_FRAME_LEN_BIT, IETF_STREAM_FRAME_OFF_BIT,
+    PacketNumberSpace, Perspective, QUIC_PATH_FRAME_BUFFER_SIZE, QuicByteCount,
+    QuicConnectionCloseType, QuicEcnCounts, QuicIetfFrameType, QuicLongHeaderType, QuicPacketCount,
+    QuicPacketLength, QuicPacketNumberLength, QuicStreamId, QuicStreamOffset,
+    STATELESS_RESET_TOKEN_LENGTH, WriteStreamDataResult, encryption_level_to_string,
+    is_ietf_ack_frame, is_ietf_stream_frame, quic_ietf_frame_type_string,
+};
+use super::quic_versions::{
+    ParsedQuicVersion, ParsedQuicVersionVector, QuicTransportVersion, create_quic_version_label,
+    parsed_quic_version_to_string, parsed_quic_version_vector_to_string,
 };
 use crate::quiche::common::quiche_data_writer::{QuicheDataWriter, VAR_INT62_MAX_VALUE};
+use crate::quiche::common::quiche_endian::{
+    QUICHE_DEFAULT_LONG_HEADER_LENGTH_LENGTH, QuicheVariableLengthIntegerLength,
+};
 
 /// The distance between `a` and `b`.
 fn delta(a: u64, b: u64) -> u64 {
@@ -480,11 +494,22 @@ pub trait QuicFramerVisitorInterface {
     fn on_streams_blocked_frame(&mut self, frame: &QuicStreamsBlockedFrame) -> bool;
 }
 
-/// QuicFramer's frame codec state, for an RFCv1 connection. The visitor is a parameter of each call rather than
-/// a pointer the framer keeps, so the connection that owns the framer can also be its visitor.
+/// QuicFramer's state, for an IETF QUIC connection. The visitor is a parameter of each call rather than a pointer
+/// the framer keeps, so the connection that owns the framer can also be its visitor; so is the data producer.
+/// quiche's creation_time is not taken: only the receive timestamps read it.
 pub struct QuicFramer {
     detailed_error: String,
     error: QuicErrorCode,
+    /// The version the framer reads and writes, one of `supported_versions`.
+    version: ParsedQuicVersion,
+    supported_versions: ParsedQuicVersionVector,
+    perspective: Perspective,
+    /// The encrypter of each encryption level, indexed by EncryptionLevel.
+    encrypter: [Option<Box<dyn QuicEncrypter>>; EncryptionLevel::NUM_ENCRYPTION_LEVELS],
+    /// The key phase a short header carries (RFC 9001 §6 Key Update).
+    current_key_phase_bit: bool,
+    /// The packet number length of the header last written, which header protection masks.
+    last_written_packet_number_length: usize,
     /// The type of the frame being read, and of the one before it; 0 outside a packet's frames.
     current_received_frame_type: u64,
     previously_received_frame_type: u64,
@@ -497,17 +522,24 @@ pub struct QuicFramer {
     process_reset_stream_at: bool,
 }
 
-impl Default for QuicFramer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl QuicFramer {
-    pub fn new() -> Self {
+    /// A framer for `perspective`'s end, at the first of `supported_versions`, which is IETF QUIC's.
+    pub fn new(supported_versions: ParsedQuicVersionVector, perspective: Perspective) -> Self {
+        assert!(
+            !supported_versions.is_empty(),
+            "a framer supports a version"
+        );
+        let version = supported_versions[0];
+        Self::check_version(version, &supported_versions);
         Self {
             detailed_error: String::new(),
             error: QuicErrorCode::QUIC_NO_ERROR,
+            version,
+            supported_versions,
+            perspective,
+            encrypter: Default::default(),
+            current_key_phase_bit: false,
+            last_written_packet_number_length: 0,
             current_received_frame_type: 0,
             previously_received_frame_type: 0,
             first_sending_packet_number: first_sending_packet_number(),
@@ -515,6 +547,58 @@ impl QuicFramer {
             local_ack_delay_exponent: DEFAULT_ACK_DELAY_EXPONENT,
             process_reset_stream_at: false,
         }
+    }
+
+    /// The version a framer may run: a supported IETF QUIC version, the only kind whose framing is ported.
+    fn check_version(version: ParsedQuicVersion, supported_versions: &[ParsedQuicVersion]) {
+        debug_assert!(
+            supported_versions.contains(&version),
+            "{} is not among {}",
+            parsed_quic_version_to_string(version),
+            parsed_quic_version_vector_to_string(supported_versions)
+        );
+        debug_assert!(
+            version.is_ietf_quic(),
+            "{} is not IETF QUIC",
+            parsed_quic_version_to_string(version)
+        );
+    }
+
+    pub fn version(&self) -> ParsedQuicVersion {
+        self.version
+    }
+
+    pub fn transport_version(&self) -> QuicTransportVersion {
+        self.version.transport_version
+    }
+
+    /// Changes the version, to one of the supported ones.
+    pub fn set_version(&mut self, version: ParsedQuicVersion) {
+        Self::check_version(version, &self.supported_versions);
+        self.version = version;
+    }
+
+    pub fn supported_versions(&self) -> &ParsedQuicVersionVector {
+        &self.supported_versions
+    }
+
+    /// IsSupportedVersion.
+    pub fn is_supported_version(&self, version: ParsedQuicVersion) -> bool {
+        self.supported_versions.contains(&version)
+    }
+
+    pub fn perspective(&self) -> Perspective {
+        self.perspective
+    }
+
+    /// QuicFramerPeer::SetPerspective.
+    #[cfg(test)]
+    pub(crate) fn set_perspective_for_tests(&mut self, perspective: Perspective) {
+        self.perspective = perspective;
+    }
+
+    pub fn first_sending_packet_number(&self) -> QuicPacketNumber {
+        self.first_sending_packet_number
     }
 
     pub fn error(&self) -> QuicErrorCode {
@@ -2167,6 +2251,470 @@ impl QuicFramer {
         if !writer.write_bytes(&frame.token) {
             self.set_detailed_error("Writing token buffer failed.");
             return false;
+        }
+        true
+    }
+}
+
+/// LongHeaderTypeToOnWireValue: a long header type's bits in the first byte, which RFCv2 renumbers (RFC 9369 §3.2
+/// Long Header Packet Types). A Version Negotiation packet has no type bits, so any value serves.
+pub fn long_header_type_to_on_wire_value(
+    r#type: QuicLongHeaderType,
+    version: ParsedQuicVersion,
+) -> u8 {
+    use QuicLongHeaderType::*;
+    match (r#type, version.uses_v2_packet_types()) {
+        (INITIAL, false) | (RETRY, true) => 0,
+        (ZERO_RTT_PROTECTED, false) | (INITIAL, true) => 1 << 4,
+        (HANDSHAKE, false) | (ZERO_RTT_PROTECTED, true) => 2 << 4,
+        (RETRY, false) | (HANDSHAKE, true) => 3 << 4,
+        (VERSION_NEGOTIATION, _) => 0xF0,
+        (INVALID_PACKET_TYPE, _) => {
+            apiclient_check::dfail!("Invalid long header type: INVALID_PACKET_TYPE");
+            0xFF
+        }
+    }
+}
+
+/// AppendIetfConnectionIds with length prefixes, which every IETF QUIC version uses: a short header's destination
+/// connection ID alone, or a long header's two, each after its length.
+fn append_ietf_connection_ids(
+    version_flag: bool,
+    destination_connection_id: &QuicConnectionId,
+    source_connection_id: &QuicConnectionId,
+    writer: &mut QuicDataWriter<'_>,
+) -> bool {
+    if !version_flag {
+        return writer.write_connection_id(destination_connection_id);
+    }
+    writer.write_length_prefixed_connection_id(destination_connection_id)
+        && writer.write_length_prefixed_connection_id(source_connection_id)
+}
+
+/// kHPSampleLen: the ciphertext sample header protection takes (RFC 9001 §5.4.2 Header Protection Sample).
+const HP_SAMPLE_LEN: usize = 16;
+
+/// IsLongHeader.
+const fn is_long_header(type_byte: u8) -> bool {
+    type_byte & FLAGS_LONG_HEADER != 0
+}
+
+/// GetMinStatelessResetPacketLength: the 5 bytes of a short header's 2 fixed bits and 38 unpredictable bits, and
+/// the token (RFC 9000 §10.3 Stateless Reset).
+pub fn get_min_stateless_reset_packet_length() -> usize {
+    5 + STATELESS_RESET_TOKEN_LENGTH
+}
+
+/// The encrypters, the packet header writers, BuildDataPacket and packet protection.
+impl QuicFramer {
+    /// SetEncrypter: `encrypter` encrypts at `level` from now on.
+    pub fn set_encrypter(&mut self, level: EncryptionLevel, encrypter: Box<dyn QuicEncrypter>) {
+        self.encrypter[level as usize] = Some(encrypter);
+    }
+
+    pub fn remove_encrypter(&mut self, level: EncryptionLevel) {
+        self.encrypter[level as usize] = None;
+    }
+
+    pub fn has_encrypter_of_encryption_level(&self, level: EncryptionLevel) -> bool {
+        self.encrypter[level as usize].is_some()
+    }
+
+    /// HasAnEncrypterForSpace: whether a packet of `space` can be encrypted, application data at 0-RTT or 1-RTT.
+    pub fn has_an_encrypter_for_space(&self, space: PacketNumberSpace) -> bool {
+        match space {
+            PacketNumberSpace::INITIAL_DATA => {
+                self.has_encrypter_of_encryption_level(EncryptionLevel::ENCRYPTION_INITIAL)
+            }
+            PacketNumberSpace::HANDSHAKE_DATA => {
+                self.has_encrypter_of_encryption_level(EncryptionLevel::ENCRYPTION_HANDSHAKE)
+            }
+            PacketNumberSpace::APPLICATION_DATA => {
+                self.has_encrypter_of_encryption_level(EncryptionLevel::ENCRYPTION_ZERO_RTT)
+                    || self.has_encrypter_of_encryption_level(
+                        EncryptionLevel::ENCRYPTION_FORWARD_SECURE,
+                    )
+            }
+        }
+    }
+
+    /// GetEncryptionLevelToSendApplicationData: 1-RTT when its encrypter is set, 0-RTT otherwise. Asking with
+    /// neither is the caller's bug, None on the release arm, where quiche answers NUM_ENCRYPTION_LEVELS.
+    pub fn get_encryption_level_to_send_application_data(&self) -> Option<EncryptionLevel> {
+        if !self.has_an_encrypter_for_space(PacketNumberSpace::APPLICATION_DATA) {
+            apiclient_check::dfail!(
+                "Tried to get encryption level to send application data with no encrypter available."
+            );
+            return None;
+        }
+        if self.has_encrypter_of_encryption_level(EncryptionLevel::ENCRYPTION_FORWARD_SECURE) {
+            return Some(EncryptionLevel::ENCRYPTION_FORWARD_SECURE);
+        }
+        Some(EncryptionLevel::ENCRYPTION_ZERO_RTT)
+    }
+
+    /// GetOneRttEncrypterConfidentialityLimit; asking without a 1-RTT encrypter is the caller's bug, 0 on the
+    /// release arm.
+    pub fn get_one_rtt_encrypter_confidentiality_limit(&self) -> QuicPacketCount {
+        match &self.encrypter[EncryptionLevel::ENCRYPTION_FORWARD_SECURE as usize] {
+            Some(encrypter) => encrypter.get_confidentiality_limit(),
+            None => {
+                apiclient_check::dfail!("1-RTT encrypter not set");
+                0
+            }
+        }
+    }
+
+    /// GetCiphertextSize: `plaintext_size` bytes once `level`'s encrypter adds its tag. Asking without one is the
+    /// caller's bug, the plaintext size on the release arm.
+    pub fn get_ciphertext_size(&self, level: EncryptionLevel, plaintext_size: usize) -> usize {
+        match &self.encrypter[level as usize] {
+            Some(encrypter) => encrypter.get_ciphertext_size(plaintext_size),
+            None => {
+                apiclient_check::dfail!(&format!(
+                    "Attempted to get ciphertext size without encrypter at level {level} using {}",
+                    parsed_quic_version_to_string(self.version)
+                ));
+                plaintext_size
+            }
+        }
+    }
+
+    /// GetMaxPlaintextSize: the most plaintext a packet of `ciphertext_size` bytes holds at any level whose
+    /// encrypter is set, since the level a packet will take is not known here.
+    pub fn get_max_plaintext_size(&self, ciphertext_size: usize) -> usize {
+        self.encrypter
+            .iter()
+            .flatten()
+            .map(|encrypter| encrypter.get_max_plaintext_size(ciphertext_size))
+            .fold(ciphertext_size, usize::min)
+    }
+
+    /// AppendIetfHeaderTypeByte: a long header's form, fixed bit, type and packet number length, or a short
+    /// header's fixed bit, key phase, spin bit and packet number length.
+    pub fn append_ietf_header_type_byte(
+        &self,
+        header: &QuicPacketHeader<'_>,
+        writer: &mut QuicDataWriter<'_>,
+    ) -> bool {
+        let packet_number_length =
+            packet_number_length_to_on_wire_value(header.packet_number_length);
+        let r#type = if header.version_flag {
+            FLAGS_LONG_HEADER
+                | FLAGS_FIXED_BIT
+                | long_header_type_to_on_wire_value(header.long_packet_type, self.version)
+                | packet_number_length
+        } else {
+            FLAGS_FIXED_BIT
+                | if self.current_key_phase_bit {
+                    FLAGS_KEY_PHASE_BIT
+                } else {
+                    0
+                }
+                | if header.spin_bit { FLAGS_SPIN_BIT } else { 0 }
+                | packet_number_length
+        };
+        writer.write_uint8(r#type)
+    }
+
+    /// AppendIetfPacketHeader: `header` up to its packet number (RFC 9000 §17 Packet Formats). A long header's
+    /// Length field is written as a 2-byte placeholder, whose offset goes to `length_field_offset`, for
+    /// WriteIetfLongHeaderLength to fill in; 0 goes there for a short header.
+    pub fn append_ietf_packet_header(
+        &mut self,
+        header: &QuicPacketHeader<'_>,
+        writer: &mut QuicDataWriter<'_>,
+        length_field_offset: Option<&mut usize>,
+    ) -> bool {
+        // QuicUtils::IsConnectionIdValidForVersion under IETF QUIC: at most 20 bytes.
+        let server_connection_id = get_server_connection_id_as_sender(header, self.perspective);
+        if server_connection_id.length() > QUIC_MAX_CONNECTION_ID_WITH_LENGTH_PREFIX_LENGTH {
+            apiclient_check::dfail!(&format!(
+                "AppendIetfPacketHeader: attempted to use connection ID {server_connection_id} which is invalid \
+                 with version {}",
+                parsed_quic_version_to_string(self.version)
+            ));
+        }
+        if !self.append_ietf_header_type_byte(header, writer) {
+            return false;
+        }
+
+        if header.version_flag {
+            debug_assert_ne!(
+                QuicLongHeaderType::VERSION_NEGOTIATION,
+                header.long_packet_type,
+                "AppendIetfPacketHeader does not write Version Negotiation packets: {header}"
+            );
+            if !writer.write_uint32(create_quic_version_label(self.version)) {
+                return false;
+            }
+        }
+
+        let empty = QuicConnectionId::default();
+        let included = |connection_id, included| match included {
+            QuicConnectionIdIncluded::CONNECTION_ID_PRESENT => connection_id,
+            QuicConnectionIdIncluded::CONNECTION_ID_ABSENT => &empty,
+        };
+        if !append_ietf_connection_ids(
+            header.version_flag,
+            included(
+                &header.destination_connection_id,
+                header.destination_connection_id_included,
+            ),
+            included(
+                &header.source_connection_id,
+                header.source_connection_id_included,
+            ),
+            writer,
+        ) {
+            return false;
+        }
+
+        // A client never sends a Retry packet, and quiche does not support sending one.
+        if header.version_flag && header.long_packet_type == QuicLongHeaderType::RETRY {
+            apiclient_check::dfail!(&format!(
+                "Sending IETF RETRY packets is not currently supported {header}"
+            ));
+        }
+
+        let mut offset = 0;
+        if header.version_flag {
+            if header.long_packet_type == QuicLongHeaderType::INITIAL {
+                debug_assert_ne!(
+                    QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+                    header.retry_token_length_length,
+                    "{} bad retry token length length in header: {header}",
+                    parsed_quic_version_to_string(self.version)
+                );
+                if !writer.write_var_int62_with_forced_length(
+                    header.retry_token.len() as u64,
+                    header.retry_token_length_length,
+                ) {
+                    return false;
+                }
+                if !header.retry_token.is_empty() && !writer.write_string_piece(header.retry_token)
+                {
+                    return false;
+                }
+            }
+            offset = writer.length();
+            // A placeholder for the length, which takes two bytes as 256 does.
+            writer.write_var_int62(256);
+        }
+        if let Some(length_field_offset) = length_field_offset {
+            *length_field_offset = offset;
+        }
+
+        if !append_packet_number(header.packet_number_length, header.packet_number, writer) {
+            return false;
+        }
+        self.last_written_packet_number_length = header.packet_number_length as usize;
+        true
+    }
+
+    /// WriteIetfLongHeaderLength: fills a long header's Length field at `length_field_offset` with the bytes
+    /// after it once `level`'s encrypter adds its tag. Nothing to do for a short header, at offset 0.
+    pub fn write_ietf_long_header_length(
+        &mut self,
+        header: &QuicPacketHeader<'_>,
+        writer: &mut QuicDataWriter<'_>,
+        length_field_offset: usize,
+        level: EncryptionLevel,
+    ) -> bool {
+        if !header.version_flag || length_field_offset == 0 {
+            return true;
+        }
+        let length_length = usize::from(QUICHE_DEFAULT_LONG_HEADER_LENGTH_LENGTH.0);
+        if writer.length() < length_field_offset
+            || writer.length() - length_field_offset < length_length
+        {
+            self.set_detailed_error("Invalid length_field_offset.");
+            apiclient_check::dfail!("Invalid length_field_offset.");
+            return false;
+        }
+        let length_to_write =
+            self.get_ciphertext_size(level, writer.length() - length_field_offset - length_length);
+        if !QuicDataWriter::new(&mut writer.written_mut()[length_field_offset..])
+            .write_var_int62_with_forced_length(
+                length_to_write as u64,
+                QUICHE_DEFAULT_LONG_HEADER_LENGTH_LENGTH,
+            )
+        {
+            self.set_detailed_error("Failed to overwrite long header length.");
+            apiclient_check::dfail!("Failed to overwrite long header length.");
+            return false;
+        }
+        true
+    }
+
+    /// BuildDataPacket: `header` and `frames` written into `buffer`, the long header's length counting the tag
+    /// `level`'s encrypter will add; the bytes written, or 0 when they do not fit or cannot be written. A STREAM
+    /// or CRYPTO frame without data of its own takes it from `data_producer`.
+    pub fn build_data_packet(
+        &mut self,
+        header: &QuicPacketHeader<'_>,
+        frames: &[QuicFrame<'_>],
+        buffer: &mut [u8],
+        level: EncryptionLevel,
+        data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
+    ) -> usize {
+        if header.version_flag
+            && header.long_packet_type == QuicLongHeaderType::RETRY
+            && !frames.is_empty()
+        {
+            apiclient_check::dfail!(&format!(
+                "IETF RETRY packets cannot contain frames {header}"
+            ));
+        }
+        let mut writer = QuicDataWriter::new(buffer);
+        let mut length_field_offset = 0;
+        if !self.append_ietf_packet_header(header, &mut writer, Some(&mut length_field_offset)) {
+            apiclient_check::dfail!("AppendPacketHeader failed");
+            return 0;
+        }
+        if self.append_ietf_frames(frames, &mut writer, data_producer) == 0 {
+            return 0;
+        }
+        if !self.write_ietf_long_header_length(header, &mut writer, length_field_offset, level) {
+            return 0;
+        }
+        writer.length()
+    }
+
+    /// EncryptInPlace: the packet in `buffer`, its `ad_len`-byte header and the plaintext up to `total_len`,
+    /// encrypted at `level` in place and its header protected; the packet's new length, or 0 after an error.
+    /// `buffer`'s length is the most the packet may take.
+    pub fn encrypt_in_place(
+        &mut self,
+        level: EncryptionLevel,
+        packet_number: QuicPacketNumber,
+        ad_len: usize,
+        total_len: usize,
+        buffer: &mut [u8],
+    ) -> usize {
+        debug_assert!(packet_number.is_initialized());
+        debug_assert!(
+            ad_len <= total_len && total_len <= buffer.len(),
+            "header {ad_len}, packet {total_len} and buffer {} lengths out of order",
+            buffer.len()
+        );
+        let Some(encrypter) = self.encrypter[level as usize].as_mut() else {
+            apiclient_check::dfail!(&format!(
+                "Attempted to encrypt in place without encrypter at level {level}"
+            ));
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        };
+        let (associated_data, output) = buffer.split_at_mut(ad_len);
+        let Some(output_length) = encrypter.encrypt_packet(
+            packet_number.to_uint64(),
+            associated_data,
+            total_len - ad_len,
+            output,
+        ) else {
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        };
+        if !self.apply_header_protection(level, &mut buffer[..ad_len + output_length], ad_len) {
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        }
+        ad_len + output_length
+    }
+
+    /// EncryptPayload: `packet`'s header copied to `buffer`, its plaintext encrypted at `level` after it, and the
+    /// header protected; the packet's length, or 0 after an error. `buffer`'s length is the most it may take.
+    pub fn encrypt_payload(
+        &mut self,
+        level: EncryptionLevel,
+        packet_number: QuicPacketNumber,
+        packet: &QuicPacket<'_>,
+        buffer: &mut [u8],
+    ) -> usize {
+        debug_assert!(packet_number.is_initialized());
+        if self.encrypter[level as usize].is_none() {
+            apiclient_check::dfail!(&format!(
+                "Attempted to encrypt without encrypter at level {level}"
+            ));
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        }
+        let ad_len = packet.associated_data_length(self.transport_version());
+        if packet.length() < ad_len {
+            apiclient_check::dfail!(&format!(
+                "packet is shorter than associated data length. version:{}, packet length:{}, associated data \
+                 length:{ad_len}",
+                parsed_quic_version_to_string(self.version),
+                packet.length()
+            ));
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        }
+        // The encrypter works in place, so the plaintext goes after the header first; a buffer too small for it
+        // is too small for the ciphertext, which the encrypter would refuse.
+        if buffer.len() < packet.length() {
+            self.raise_write_error(QuicErrorCode::QUIC_ENCRYPTION_FAILURE);
+            return 0;
+        }
+        buffer[..packet.length()].copy_from_slice(packet.data());
+        self.encrypt_in_place(level, packet_number, ad_len, packet.length(), buffer)
+    }
+
+    /// ApplyHeaderProtection: masks the low bits of the first byte, 4 of a long header's and 5 of a short
+    /// header's, and the packet number, with the mask `level`'s encrypter makes from a sample of the ciphertext
+    /// 4 bytes after the packet number starts (RFC 9001 §5.4.1 Header Protection Application). `buffer` holds
+    /// the packet, `ad_len` its header.
+    fn apply_header_protection(
+        &mut self,
+        level: EncryptionLevel,
+        buffer: &mut [u8],
+        ad_len: usize,
+    ) -> bool {
+        let packet_number_length = self.last_written_packet_number_length;
+        if ad_len < packet_number_length {
+            return false;
+        }
+        let pn_offset = ad_len - packet_number_length;
+        let sample_offset = pn_offset + 4;
+        let Some(sample) = buffer.get(sample_offset..sample_offset + HP_SAMPLE_LEN) else {
+            apiclient_check::dfail!(&format!(
+                "Not enough bytes to sample: sample_offset {sample_offset}, sample len: {HP_SAMPLE_LEN}, buffer \
+                 len: {}",
+                buffer.len()
+            ));
+            return false;
+        };
+        let Some(encrypter) = self.encrypter[level as usize].as_mut() else {
+            apiclient_check::dfail!(&format!(
+                "Attempted to apply header protection without encrypter at level {level} using {}",
+                parsed_quic_version_to_string(self.version)
+            ));
+            return false;
+        };
+        let mask = encrypter.generate_header_protection_mask(sample);
+        if mask.is_empty() {
+            apiclient_check::dfail!("Unable to generate header protection mask.");
+            return false;
+        }
+        let bitmask = if is_long_header(buffer[0]) {
+            0x0f
+        } else {
+            0x1f
+        };
+        buffer[0] ^= mask[0] & bitmask;
+        // The packet number follows the first byte; quiche's reader and writer refuse a seek or byte past the
+        // buffer and a mask byte past the mask.
+        if pn_offset == 0
+            || pn_offset + packet_number_length > buffer.len()
+            || mask.len() < 1 + packet_number_length
+        {
+            return false;
+        }
+        for (byte, mask_byte) in buffer[pn_offset..pn_offset + packet_number_length]
+            .iter_mut()
+            .zip(&mask[1..])
+        {
+            *byte ^= mask_byte;
         }
         true
     }

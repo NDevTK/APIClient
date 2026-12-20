@@ -475,6 +475,12 @@ impl<'a> QuicPacket<'a> {
         )
     }
 
+    /// The length of AssociatedData, which exceeds the packet's own when the packet is shorter than its header;
+    /// EncryptPayload refuses such a packet.
+    pub fn associated_data_length(&self, version: QuicTransportVersion) -> usize {
+        self.start_of_encrypted_data(version)
+    }
+
     /// The header, which packet protection authenticates as the AEAD's associated data. The packet is at least
     /// its header long.
     pub fn associated_data(&self, version: QuicTransportVersion) -> &[u8] {

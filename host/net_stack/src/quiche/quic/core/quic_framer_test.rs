@@ -1,17 +1,23 @@
 //! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1.
-//! - Named residual. Not covered: the packet header and crypter path. Each frame case drives its packet's frame
-//!   bytes, the case data unchanged, through process_ietf_frame_data after its header, and each Build case its
-//!   frames through append_ietf_frames, sized as BuildUnsizedDataPacket sizes them, against its packet after the
-//!   header. Next diff: member 2 of step 10, ProcessPacket and BuildDataPacket, which the cases move to as this
-//!   direct drive is deleted. Absence shows as no case here checking a header.
+//! - Named residual. Not covered: the read path's header and decryption. Each frame case drives its packet's
+//!   frame bytes, the case data unchanged, through process_ietf_frame_data after its header. Next diff: the
+//!   header reader, ProcessPacket and decryption, which the cases move to as this direct drive is deleted.
+//!   Absence shows as no case here reading a header. The Build cases build whole packets with BuildDataPacket.
 //! - Not ported: TestQuicVisitor's checks of the framer's frame type within each callback, the framer being
 //!   borrowed mutably while it calls the visitor; the cases only a version without IETF frames runs
 //!   (AckFrameFirstAckBlockLengthZero, AckTruncation*, CleanTruncation, WindowUpdateFrame, STOP_WAITING, GOAWAY,
-//!   public reset, the gQUIC halves of shared cases); and the receive timestamp cases with CheckAckPacketSizes'
-//!   half that sets a maximum per ACK, which no caller in Chrome sets (AckReceiveTimestampsDisabledByDefault and
-//!   ErrorByDefault are ported). Member 2 ports the header and packet cases (StreamFrameWithVersion and those that
-//!   build or read a long header, a version, a stateless reset or a coalesced packet).
+//!   public reset, the gQUIC halves of shared cases); the receive timestamp cases with CheckAckPacketSizes' half
+//!   that sets a maximum per ACK, which no caller in Chrome sets (AckReceiveTimestampsDisabledByDefault and
+//!   ErrorByDefault are ported); and the builders only a server calls (BuildOldVersionNegotiationPacket,
+//!   BuildVersionNegotiationPacket*, BuildIetfStatelessResetPacket*, the version negotiation probe cases).
+//!   The header and packet cases that read a long header, a version, a stateless reset or a coalesced packet
+//!   land with the header reader.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::crypto::quic_crypter::QuicCrypter;
+use super::crypto::quic_encrypter::QuicEncrypter;
 use super::frames::quic_ack_frame::{QuicAckFrame, largest_acked};
 use super::frames::quic_ack_frequency_frame::QuicAckFrequencyFrame;
 use super::frames::quic_blocked_frame::QuicBlockedFrame;
@@ -37,9 +43,8 @@ use super::frames::quic_stream_frame::QuicStreamFrame;
 use super::frames::quic_streams_blocked_frame::QuicStreamsBlockedFrame;
 use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
 use super::quic_connection_id::QuicConnectionId;
-use super::quic_constants::{MAX_IETF_VAR_INT, MAX_OUTGOING_PACKET_SIZE};
+use super::quic_constants::{INCLUDE_VERSION, MAX_IETF_VAR_INT, MAX_OUTGOING_PACKET_SIZE};
 use super::quic_data_reader::QuicDataReader;
-use super::quic_data_writer::QuicDataWriter;
 use super::quic_error_codes::{QuicErrorCode, QuicIetfTransportErrorCodes, QuicRstStreamErrorCode};
 use super::quic_framer;
 use super::quic_framer::{
@@ -50,14 +55,18 @@ use super::quic_framer::{
     get_window_update_frame_size, maybe_extract_quic_error_code,
 };
 use super::quic_packet_number::QuicPacketNumber;
+use super::quic_packets::{QuicPacket, QuicPacketHeader, get_packet_header_size};
 use super::quic_stream_frame_data_producer::QuicStreamFrameDataProducer;
 use super::quic_time::{QuicTime, QuicTimeDelta};
 use super::quic_types::{
-    EncryptionLevel, QuicConnectionCloseType, QuicEcnCounts, QuicPacketNumberLength, QuicStreamId,
-    StatelessResetToken,
+    EncryptionLevel, FLAGS_SPIN_BIT, Perspective, QuicConnectionCloseType, QuicEcnCounts,
+    QuicLongHeaderType, QuicPacketCount, QuicPacketNumberLength, QuicStreamId, StatelessResetToken,
 };
+use super::quic_versions::{ParsedQuicVersion, all_supported_versions};
+use crate::quiche::common::quiche_endian::QuicheVariableLengthIntegerLength;
 use crate::quiche::quic::test_tools::quic_test_utils::{
-    init_ack_frame, init_ack_frame_blocks, make_ack_frame_with_gaps, test_connection_id,
+    build_unsized_data_packet, build_unsized_data_packet_sized, init_ack_frame,
+    init_ack_frame_blocks, make_ack_frame_with_gaps, test_connection_id,
 };
 use crate::quiche::quic::test_tools::simple_data_producer::SimpleDataProducer;
 
@@ -80,6 +89,111 @@ const INVALID_STREAM_ID: QuicStreamId = u32::MAX;
 const TEST_STATELESS_RESET_TOKEN: StatelessResetToken = [
     0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
 ];
+
+/// FramerTestConnectionId.
+fn framer_test_connection_id() -> QuicConnectionId {
+    test_connection_id(0xFEDCBA9876543210)
+}
+
+/// What TestEncrypter last encrypted, which the test reads after the framer took the encrypter.
+#[derive(Default)]
+struct EncrypterRecord {
+    packet_number: QuicPacketNumber,
+    associated_data: Vec<u8>,
+    plaintext: Vec<u8>,
+}
+
+/// TestEncrypter: encryption that leaves the plaintext as it is and adds no tag, recording what it was given, with
+/// a header protection mask of zeros; `mask_byte` is the port's own, a mask of that byte instead.
+#[derive(Default)]
+struct TestEncrypter {
+    record: Rc<RefCell<EncrypterRecord>>,
+    mask_byte: u8,
+}
+
+impl QuicCrypter for TestEncrypter {
+    fn set_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn set_iv(&mut self, _iv: &[u8]) -> bool {
+        true
+    }
+    fn set_header_protection_key(&mut self, _key: &[u8]) -> bool {
+        true
+    }
+    fn get_key_size(&self) -> usize {
+        0
+    }
+    fn get_iv_size(&self) -> usize {
+        0
+    }
+}
+
+impl QuicEncrypter for TestEncrypter {
+    fn encrypt_packet(
+        &mut self,
+        packet_number: u64,
+        associated_data: &[u8],
+        plaintext_length: usize,
+        output: &mut [u8],
+    ) -> Option<usize> {
+        let mut record = self.record.borrow_mut();
+        record.packet_number = QuicPacketNumber::new(packet_number);
+        record.associated_data = associated_data.to_vec();
+        record.plaintext = output[..plaintext_length].to_vec();
+        Some(plaintext_length)
+    }
+    fn generate_header_protection_mask(&mut self, _sample: &[u8]) -> Vec<u8> {
+        vec![self.mask_byte; 5]
+    }
+    fn get_max_plaintext_size(&self, ciphertext_size: usize) -> usize {
+        ciphertext_size
+    }
+    fn get_ciphertext_size(&self, plaintext_size: usize) -> usize {
+        plaintext_size
+    }
+    fn get_confidentiality_limit(&self) -> QuicPacketCount {
+        QuicPacketCount::MAX
+    }
+}
+
+/// The fixture's framer: a server's, at RFCv1 among all supported versions, with a TestEncrypter at the Initial
+/// level, whose record it returns.
+fn test_framer_and_encrypter() -> (QuicFramer, Rc<RefCell<EncrypterRecord>>) {
+    let mut framer = QuicFramer::new(all_supported_versions(), Perspective::IS_SERVER);
+    framer.set_version(ParsedQuicVersion::rfc_v1());
+    let encrypter = TestEncrypter::default();
+    let record = Rc::clone(&encrypter.record);
+    framer.set_encrypter(EncryptionLevel::ENCRYPTION_INITIAL, Box::new(encrypter));
+    (framer, record)
+}
+
+fn test_framer() -> QuicFramer {
+    test_framer_and_encrypter().0
+}
+
+/// CheckEncryption: the encrypter was given `packet_number`, `packet`'s header and its plaintext.
+fn check_encryption(
+    framer: &QuicFramer,
+    record: &EncrypterRecord,
+    packet_number: QuicPacketNumber,
+    packet: &QuicPacket<'_>,
+) {
+    assert_eq!(
+        packet_number, record.packet_number,
+        "Encrypted incorrect packet number."
+    );
+    assert_eq!(
+        hex(packet.associated_data(framer.transport_version())),
+        hex(&record.associated_data),
+        "Encrypted incorrect associated data."
+    );
+    assert_eq!(
+        hex(packet.plaintext(framer.transport_version())),
+        hex(&record.plaintext),
+        "Encrypted incorrect plaintext data."
+    );
+}
 
 /// FramerTestConnectionIdPlusOne.
 fn framer_test_connection_id_plus_one() -> QuicConnectionId {
@@ -345,7 +459,7 @@ fn check_framing_boundaries(
         if expected_error.is_empty() {
             continue;
         }
-        let mut framer = QuicFramer::new();
+        let mut framer = test_framer();
         let mut visitor = TestQuicVisitor::default();
         assert!(
             !process_frames(&mut framer, &mut visitor, &packet[..i], header_len),
@@ -371,7 +485,7 @@ fn process_fragments_after(
         .iter()
         .map(|f| f.fragment.len())
         .sum();
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let mut visitor = TestQuicVisitor::default();
     let ok = process_frames(&mut framer, &mut visitor, &packet, header_len);
     (framer, visitor, ok)
@@ -532,7 +646,7 @@ fn padding_frame() {
         // paddings
         0x00, 0x00,
     ];
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let mut visitor = TestQuicVisitor::default();
     assert!(process_frames(&mut framer, &mut visitor, &packet_ietf, 13));
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
@@ -900,29 +1014,30 @@ fn ack_block_acks_everything() {
 fn ack_receive_timestamps_disabled_by_default() {
     let mut ack_frame = init_ack_frame(SMALL_LARGEST_OBSERVED);
     ack_frame.ack_delay_time = QuicTimeDelta::zero();
-    let without_times = build_frames(
-        &mut QuicFramer::new(),
+    let without_times = build_data_packet(
+        &mut test_framer(),
         &[QuicFrame::Ack(Box::new(ack_frame.clone()))],
-        13,
         None,
-    );
+    )
+    .map(|packet| packet.data().to_vec());
     let received = QuicTime::zero() + QuicTimeDelta::from_microseconds(0x29ff << 3);
     ack_frame.received_packet_times = vec![
         (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 5), received),
         (QuicPacketNumber::new(SMALL_LARGEST_OBSERVED - 4), received),
     ];
-    let mut framer = QuicFramer::new();
-    let data = build_frames(
-        &mut framer,
-        &[QuicFrame::Ack(Box::new(ack_frame))],
-        13,
-        None,
-    );
+    let mut framer = test_framer();
+    let data = build_data_packet(&mut framer, &[QuicFrame::Ack(Box::new(ack_frame))], None)
+        .map(|packet| packet.data().to_vec());
     assert_eq!(without_times, data);
     let data = data.expect("the ACK is written");
 
     let mut visitor = TestQuicVisitor::default();
-    assert!(process_frames(&mut framer, &mut visitor, &data, 0));
+    assert!(process_frames(
+        &mut framer,
+        &mut visitor,
+        &data,
+        BUILD_HEADER_SIZE
+    ));
     assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
     assert_eq!(1, visitor.ack_frames.len());
     assert!(visitor.ack_frames[0].received_packet_times.is_empty());
@@ -937,7 +1052,7 @@ fn ack_receive_timestamps_error_by_default() {
         let mut packet = vec![0u8; 13];
         packet.extend((frame_type | 0x8000_0000).to_be_bytes());
         packet.extend([VAR_INT62_TWO_BYTES + 0x12, 0x34, 0x00, 0x00, 0x00]);
-        let mut framer = QuicFramer::new();
+        let mut framer = test_framer();
         let mut visitor = TestQuicVisitor::default();
         assert!(!process_frames(&mut framer, &mut visitor, &packet, 13));
         assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, framer.error());
@@ -946,58 +1061,44 @@ fn ack_receive_timestamps_error_by_default() {
     }
 }
 
-/// BuildUnsizedDataPacket's frame half: each frame sized by get_serialized_frame_length against what a packet of
-/// MAX_OUTGOING_PACKET_SIZE holds after a `header_len`-byte header (the test encrypter adds no tag), then all
-/// written into exactly that much. None when the write fails.
-fn build_frames(
-    framer: &mut QuicFramer,
-    frames: &[QuicFrame<'_>],
-    header_len: usize,
-    data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
-) -> Option<Vec<u8>> {
-    let max_plaintext_size = MAX_OUTGOING_PACKET_SIZE as usize;
-    let mut packet_size = header_len;
-    for (i, frame) in frames.iter().enumerate() {
-        assert!(packet_size <= max_plaintext_size);
-        let frame_size = framer.get_serialized_frame_length(
-            frame,
-            max_plaintext_size - packet_size,
-            i == 0,
-            i == frames.len() - 1,
-        );
-        assert_ne!(0, frame_size, "frame {i} does not fit");
-        packet_size += frame_size;
+/// The header of the Build cases: a short header to FramerTestConnectionId, packet number PACKET_NUMBER in 4
+/// bytes.
+fn build_header() -> QuicPacketHeader<'static> {
+    QuicPacketHeader {
+        destination_connection_id: framer_test_connection_id(),
+        version_flag: false,
+        packet_number: QuicPacketNumber::new(PACKET_NUMBER),
+        ..QuicPacketHeader::default()
     }
-    build_frames_sized(framer, frames, packet_size - header_len, data_producer)
 }
 
-/// BuildUnsizedDataPacket with a size: `frames` written into `frames_size` bytes; None when the write fails.
-fn build_frames_sized(
+/// BuildDataPacket: `frames` after build_header(), built by BuildUnsizedDataPacket.
+fn build_data_packet(
     framer: &mut QuicFramer,
     frames: &[QuicFrame<'_>],
-    frames_size: usize,
     data_producer: Option<&mut dyn QuicStreamFrameDataProducer>,
-) -> Option<Vec<u8>> {
-    let mut buffer = vec![0u8; frames_size];
-    let mut writer = QuicDataWriter::new(&mut buffer);
-    let length = framer.append_ietf_frames(frames, &mut writer, data_producer);
-    if length == 0 {
-        return None;
-    }
-    buffer.truncate(length);
-    Some(buffer)
+) -> Option<QuicPacket<'static>> {
+    build_unsized_data_packet(framer, &build_header(), frames, data_producer)
 }
 
-/// The direct drive of a Build case: `frames` built after a short header of `header_len` bytes match `packet`'s
-/// bytes after it.
-fn check_build(
+/// The bytes of build_header().
+const BUILD_HEADER_SIZE: usize = 13;
+
+/// `frames` built after `header` are `packet`.
+fn check_build_with_header(
     framer: &mut QuicFramer,
+    header: &QuicPacketHeader<'_>,
     frames: &[QuicFrame<'_>],
     packet: &[u8],
-    header_len: usize,
 ) {
-    let data = build_frames(framer, frames, header_len, None).expect("the frames are written");
-    assert_eq!(hex(&packet[header_len..]), hex(&data), "constructed packet");
+    let data =
+        build_unsized_data_packet(framer, header, frames, None).expect("the packet is built");
+    assert_eq!(hex(packet), hex(data.data()), "constructed packet");
+}
+
+/// `frames` built after build_header() are `packet`.
+fn check_build(framer: &mut QuicFramer, frames: &[QuicFrame<'_>], packet: &[u8]) {
+    check_build_with_header(framer, &build_header(), frames, packet);
 }
 
 /// Bytes as hex, so a mismatch reads as CompareCharArraysWithHexError's does.
@@ -1005,16 +1106,21 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x} ")).collect()
 }
 
-/// A padding packet after a short header of `header_len` bytes: its frame fills the rest of a packet of
-/// MAX_OUTGOING_PACKET_SIZE.
-fn check_build_padding_packet(mut packet: Vec<u8>, header_len: usize) {
+/// A padding packet whose header's packet number takes `packet_number_length`: its frame fills the rest of a
+/// packet of MAX_OUTGOING_PACKET_SIZE.
+fn check_build_padding_packet(mut packet: Vec<u8>, packet_number_length: QuicPacketNumberLength) {
     packet.resize(MAX_OUTGOING_PACKET_SIZE as usize, 0x00);
-    let mut framer = QuicFramer::new();
-    check_build(
+    let mut framer = test_framer();
+    framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let header = QuicPacketHeader {
+        packet_number_length,
+        ..build_header()
+    };
+    check_build_with_header(
         &mut framer,
+        &header,
         &[QuicFrame::Padding(QuicPaddingFrame::default())],
         &packet,
-        header_len,
     );
 }
 
@@ -1033,7 +1139,7 @@ fn build_padding_frame_packet() {
         0x00,
         0x00, 0x00, 0x00, 0x00,
     ];
-    check_build_padding_packet(packet, 13);
+    check_build_padding_packet(packet, QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER);
 }
 
 #[test]
@@ -1072,7 +1178,7 @@ fn build_stream_frame_packet_with_new_padding_frame() {
         // paddings
         0x00, 0x00,
     ];
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1090,7 +1196,7 @@ fn build_4_byte_sequence_number_padding_frame_packet() {
         0x00,
         0x00, 0x00, 0x00, 0x00,
     ];
-    check_build_padding_packet(packet, 13);
+    check_build_padding_packet(packet, QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER);
 }
 
 #[test]
@@ -1108,7 +1214,7 @@ fn build_2_byte_sequence_number_padding_frame_packet() {
         0x00,
         0x00, 0x00, 0x00, 0x00,
     ];
-    check_build_padding_packet(packet, 11);
+    check_build_padding_packet(packet, QuicPacketNumberLength::PACKET_2BYTE_PACKET_NUMBER);
 }
 
 #[test]
@@ -1126,7 +1232,7 @@ fn build_1_byte_sequence_number_padding_frame_packet() {
         0x00,
         0x00, 0x00, 0x00, 0x00,
     ];
-    check_build_padding_packet(packet, 10);
+    check_build_padding_packet(packet, QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER);
 }
 
 #[test]
@@ -1154,10 +1260,9 @@ fn build_stream_frame_packet() {
         b'r', b'l', b'd', b'!',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::Stream(stream_frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1197,14 +1302,9 @@ fn build_crypto_frame_packet() {
         b'o', b' ', b'w', b'o',
         b'r', b'l', b'd', b'!',
     ];
-    let data = build_frames(
-        &mut QuicFramer::new(),
-        &frames,
-        13,
-        Some(&mut data_producer),
-    )
-    .expect("the frames are written");
-    assert_eq!(hex(&packet_ietf[13..]), hex(&data), "constructed packet");
+    let data = build_data_packet(&mut test_framer(), &frames, Some(&mut data_producer))
+        .expect("the packet is built");
+    assert_eq!(hex(&packet_ietf), hex(data.data()), "constructed packet");
 }
 
 /// An ACK frame with no delay.
@@ -1238,7 +1338,7 @@ fn build_ack_frame_packet_one_ack_block() {
         // first ack block length.
         VAR_INT62_TWO_BYTES + 0x12, 0x33,
     ];
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1264,7 +1364,7 @@ fn build_ack_frame_packet_one_ack_block_max_length() {
         // first ack block length.
         VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
     ];
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1311,7 +1411,7 @@ fn build_ack_frame_packet_multiple_ack_blocks() {
         // ack block length.
         VAR_INT62_ONE_BYTE + 0x03,
     ];
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1353,7 +1453,7 @@ fn build_ack_frame_packet_max_ack_blocks() {
     for _ in 0..299 {
         packet_ietf.extend([VAR_INT62_ONE_BYTE, VAR_INT62_ONE_BYTE]);
     }
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1383,10 +1483,9 @@ fn build_rst_frame_packet_quic() {
         VAR_INT62_EIGHT_BYTES + 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::RstStream(Box::new(rst_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1422,10 +1521,9 @@ fn build_close_frame_packet() {
         b'c', b'a', b'n',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ConnectionClose(Box::new(close_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1464,10 +1562,9 @@ fn build_close_frame_packet_extended_info() {
         b'c', b'a', b'n',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ConnectionClose(Box::new(close_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1531,10 +1628,9 @@ fn build_truncated_close_frame_packet() {
         b'A', b'A', b'A', b'A', b'A', b'A', b'A', b'A',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ConnectionClose(Box::new(close_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1568,10 +1664,9 @@ fn build_application_close_frame_packet() {
         b'c', b'a', b'n',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ConnectionClose(Box::new(app_close_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1635,10 +1730,9 @@ fn build_truncated_application_close_frame_packet() {
         b'A', b'A', b'A', b'A', b'A', b'A', b'A', b'A',
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ConnectionClose(Box::new(app_close_frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1667,10 +1761,9 @@ fn build_window_update_packet() {
         0x55, 0x66, 0x77, 0x88,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::WindowUpdate(window_update_frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1699,10 +1792,9 @@ fn build_max_stream_data_packet() {
         0x55, 0x66, 0x77, 0x88,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::WindowUpdate(window_update_frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1729,10 +1821,9 @@ fn build_max_data_packet() {
         0x55, 0x66, 0x77, 0x88,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::WindowUpdate(window_update_frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1758,10 +1849,9 @@ fn build_blocked_packet() {
         VAR_INT62_EIGHT_BYTES + 0x3a, 0x98, 0xFE, 0xDC, 0x32, 0x10, 0x76, 0x54,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::Blocked(blocked_frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1780,10 +1870,9 @@ fn build_ping_packet() {
         0x01,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::Ping(QuicPingFrame::default())],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1802,10 +1891,9 @@ fn build_handshake_done_packet() {
         0x1e,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::HandshakeDone(QuicHandshakeDoneFrame::default())],
         &packet,
-        13,
     );
 }
 
@@ -1839,10 +1927,9 @@ fn build_ack_frequency_packet() {
         0x03,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::AckFrequency(Box::new(ack_frequency_frame))],
         &packet,
-        13,
     );
 }
 
@@ -1861,10 +1948,9 @@ fn build_immediate_ack_packet() {
         0x1f,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::ImmediateAck(QuicImmediateAckFrame)],
         &packet,
-        13,
     );
 }
 
@@ -1877,7 +1963,7 @@ fn build_reset_stream_at_packet() {
         reliable_offset: 0x10,
         ..QuicResetStreamAtFrame::default()
     };
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     framer.set_process_reset_stream_at(true);
     #[rustfmt::skip]
     let packet: Vec<u8> = vec![
@@ -1903,7 +1989,6 @@ fn build_reset_stream_at_packet() {
         &mut framer,
         &[QuicFrame::ResetStreamAt(Box::new(frame))],
         &packet,
-        13,
     );
 }
 
@@ -1935,7 +2020,7 @@ fn build_datagram_packet() {
         // Datagram Data
         b'm', b'e', b's', b's', b'a', b'g', b'e', b'2',
     ];
-    check_build(&mut QuicFramer::new(), &frames, &packet_ietf, 13);
+    check_build(&mut test_framer(), &frames, &packet_ietf);
 }
 
 #[test]
@@ -1953,10 +2038,9 @@ fn build_mtu_discovery_packet() {
         0x01,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::MtuDiscovery(QuicMtuDiscoveryFrame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -1967,15 +2051,15 @@ fn ietf_ack_frame_truncation() {
     ack_frame.ecn_counters = Some(QuicEcnCounts::new(100, 10000, 1000000));
     let num_intervals = ack_frame.packets.num_intervals();
     let frames = [QuicFrame::Ack(Box::new(ack_frame))];
-    let mut framer = QuicFramer::new();
-    let raw_ack_frames = build_frames(&mut framer, &frames, 13, None).expect("the ACK is written");
+    let mut framer = test_framer();
+    let raw_ack_packet = build_data_packet(&mut framer, &frames, None).expect("the ACK is written");
 
     let mut visitor = TestQuicVisitor::default();
     assert!(process_frames(
         &mut framer,
         &mut visitor,
-        &raw_ack_frames,
-        0
+        raw_ack_packet.data(),
+        BUILD_HEADER_SIZE
     ));
     assert_eq!(1, visitor.ack_frames.len());
     let processed_ack_frame = &visitor.ack_frames[0];
@@ -2015,10 +2099,9 @@ fn build_ietf_blocked_packet() {
         VAR_INT62_EIGHT_BYTES + 0x3a, 0x98, 0xFE, 0xDC, 0x32, 0x10, 0x76, 0x54,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::Blocked(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2046,10 +2129,9 @@ fn build_ietf_stream_blocked_packet() {
         VAR_INT62_EIGHT_BYTES + 0x3a, 0x98, 0xFE, 0xDC, 0x32, 0x10, 0x76, 0x54,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::Blocked(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2075,10 +2157,9 @@ fn build_bidi_streams_blocked_packet() {
         VAR_INT62_ONE_BYTE + 0x03,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::StreamsBlocked(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2104,10 +2185,9 @@ fn build_uni_streams_blocked_packet() {
         VAR_INT62_ONE_BYTE + 0x03,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::StreamsBlocked(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2133,10 +2213,9 @@ fn build_bidi_max_streams_packet() {
         VAR_INT62_ONE_BYTE + 0x03,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::MaxStreams(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2162,10 +2241,9 @@ fn build_unidi_max_streams_packet() {
         VAR_INT62_ONE_BYTE + 0x03,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::MaxStreams(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2202,10 +2280,9 @@ fn build_new_connection_id_frame_packet() {
         0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::NewConnectionId(Box::new(frame))],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2229,10 +2306,9 @@ fn build_new_token_frame_packet() {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::NewToken(Box::new(frame))],
         &packet,
-        13,
     );
 }
 
@@ -2262,10 +2338,9 @@ fn build_ietf_stop_sending_packet() {
         VAR_INT62_TWO_BYTES + 0x02, 0x01,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::StopSending(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2290,10 +2365,9 @@ fn build_ietf_path_challenge_packet() {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::PathChallenge(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2318,10 +2392,9 @@ fn build_ietf_path_response_packet() {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::PathResponse(frame)],
         &packet_ietf,
-        13,
     );
 }
 
@@ -2435,27 +2508,29 @@ fn build_retire_connection_id_frame_packet() {
         VAR_INT62_TWO_BYTES + 0x11, 0x22,
     ];
     check_build(
-        &mut QuicFramer::new(),
+        &mut test_framer(),
         &[QuicFrame::RetireConnectionId(Box::new(frame))],
         &packet_ietf,
-        13,
     );
 }
 
-/// GetFramesSize: the bytes `frames` take written into `available_size`, after a short header; None when they
-/// cannot be written.
+/// GetFramesSize: the bytes `frames` take after build_header() in a packet with `available_size` bytes for them;
+/// None when they cannot be written.
 fn get_frames_size(
     framer: &mut QuicFramer,
     frames: &[QuicFrame<'_>],
     available_size: usize,
 ) -> Option<usize> {
-    build_frames_sized(framer, frames, available_size, None).map(|frames| frames.len())
+    let header = build_header();
+    let header_size = get_packet_header_size(framer.transport_version(), &header);
+    build_unsized_data_packet_sized(framer, &header, frames, header_size + available_size, None)
+        .map(|packet| packet.length() - header_size)
 }
 
 /// GetAckFrameSizes: each size `ack_frame` is written in as the space for it grows, up to its whole size.
 fn get_ack_frame_sizes(ack_frame: &QuicAckFrame) -> Vec<usize> {
     const MAX_AVAILABLE_SIZE: usize = 1200;
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let frames = [QuicFrame::Ack(Box::new(ack_frame.clone()))];
     let max_serialized_size =
         get_frames_size(&mut framer, &frames, MAX_AVAILABLE_SIZE).expect("the ACK fits");
@@ -2520,7 +2595,7 @@ fn check_ack_packet_sizes_with_two_ranges() {
 
 /// A packet's frames after its first `header_len` bytes, read with a fresh framer.
 fn process_packet(packet: &[u8], header_len: usize) -> (QuicFramer, TestQuicVisitor, bool) {
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let mut visitor = TestQuicVisitor::default();
     let ok = process_frames(&mut framer, &mut visitor, packet, header_len);
     (framer, visitor, ok)
@@ -3215,7 +3290,7 @@ fn parse_reset_stream_at_frame() {
         // reliable size
         0x10,
     ];
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     framer.set_process_reset_stream_at(true);
     let mut visitor = TestQuicVisitor::default();
     assert!(process_frames(&mut framer, &mut visitor, &packet, 13));
@@ -3250,7 +3325,7 @@ fn parse_invalid_reset_stream_at_frame() {
         // reliable size
         0x30,
     ];
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     framer.set_process_reset_stream_at(true);
     let mut visitor = TestQuicVisitor::default();
     assert!(!process_frames(&mut framer, &mut visitor, &packet, 13));
@@ -3365,7 +3440,7 @@ fn stop_packet_processing() {
         VAR_INT62_FOUR_BYTES + 0x12, 0x34, 0x56, 0x77,
         VAR_INT62_ONE_BYTE,
     ];
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let mut visitor = TestQuicVisitor {
         stop_on_stream_frame: true,
         ..TestQuicVisitor::default()
@@ -4466,7 +4541,7 @@ fn error_when_unexpected_frame_type_encountered() {
         // unexpected ietf ack frame type in 0-RTT packet
         0x02,
     ];
-    let mut framer = QuicFramer::new();
+    let mut framer = test_framer();
     let mut visitor = TestQuicVisitor::default();
     let mut reader = QuicDataReader::new(&packet[28..]);
     assert!(!framer.process_ietf_frame_data(
@@ -4494,16 +4569,16 @@ fn report_ecn_counts_if_present() {
             QuicFrame::Padding(padding_frame),
             QuicFrame::Ack(Box::new(ack_frame)),
         ];
-        let mut framer = QuicFramer::new();
-        let raw_ack_frames =
-            build_frames(&mut framer, &frames, 13, None).expect("the frames are written");
+        let mut framer = test_framer();
+        let raw_ack_packet =
+            build_data_packet(&mut framer, &frames, None).expect("the frames are written");
 
         let mut visitor = TestQuicVisitor::default();
         assert!(process_frames(
             &mut framer,
             &mut visitor,
-            &raw_ack_frames,
-            0
+            raw_ack_packet.data(),
+            BUILD_HEADER_SIZE
         ));
         assert_eq!(1, visitor.padding_frames.len());
         assert_eq!(1, visitor.ack_frames.len());
@@ -4520,19 +4595,282 @@ fn ack_frame_infinite_delay_sized_as_written() {
         let ack_frame = init_ack_frame(5);
         assert!(ack_frame.ack_delay_time.is_infinite());
         let frames = [QuicFrame::Ack(Box::new(ack_frame))];
-        let mut framer = QuicFramer::new();
+        let mut framer = test_framer();
         framer.set_local_ack_delay_exponent(exponent);
         framer.set_peer_ack_delay_exponent(exponent);
         let size = framer.get_serialized_frame_length(&frames[0], 100, true, true);
         // The type, largest acked, delay, range count and first range.
         assert_eq!(1 + 1 + 8 + 1 + 1, size, "exponent {exponent}");
-        let data =
-            build_frames_sized(&mut framer, &frames, size, None).expect("the ACK is written");
-        assert_eq!(size, data.len());
+        let data = build_unsized_data_packet_sized(
+            &mut framer,
+            &build_header(),
+            &frames,
+            BUILD_HEADER_SIZE + size,
+            None,
+        )
+        .expect("the ACK is written");
+        assert_eq!(BUILD_HEADER_SIZE + size, data.length());
 
         let mut visitor = TestQuicVisitor::default();
-        assert!(process_frames(&mut framer, &mut visitor, &data, 0));
+        assert!(process_frames(
+            &mut framer,
+            &mut visitor,
+            data.data(),
+            BUILD_HEADER_SIZE
+        ));
         assert!(visitor.ack_frames[0].ack_delay_time.is_infinite());
         assert_eq!(5, visitor.ack_frames[0].packets.num_packets_slow());
+    }
+}
+
+#[test]
+fn build_stream_frame_packet_with_version_flag() {
+    let header = QuicPacketHeader {
+        version_flag: true,
+        long_packet_type: QuicLongHeaderType::ZERO_RTT_PROTECTED,
+        length_length: QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_2,
+        ..build_header()
+    };
+    let stream_frame = QuicStreamFrame::with_data(STREAM_ID, true, STREAM_OFFSET, b"hello world!");
+    #[rustfmt::skip]
+    let packet_ietf: Vec<u8> = vec![
+        // type (long header with packet type ZERO_RTT_PROTECTED)
+        0xD3,
+        // version tag
+        0x00, 0x00, 0x00, 0x01,
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // length
+        0x40, 0x1D,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // frame type (IETF_STREAM frame with fin and offset, no length)
+        0x08 | 0x01 | 0x04,
+        // stream id
+        VAR_INT62_FOUR_BYTES + 0x01, 0x02, 0x03, 0x04,
+        // offset
+        VAR_INT62_EIGHT_BYTES + 0x3A, 0x98, 0xFE, 0xDC, 0x32, 0x10, 0x76, 0x54,
+        // data
+        b'h', b'e', b'l', b'l', b'o', b' ', b'w', b'o', b'r', b'l', b'd', b'!',
+    ];
+    let mut framer = test_framer();
+    framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    check_build_with_header(
+        &mut framer,
+        &header,
+        &[QuicFrame::Stream(stream_frame)],
+        &packet_ietf,
+    );
+}
+
+#[test]
+fn encrypt_packet() {
+    let packet_number = QuicPacketNumber::new(PACKET_NUMBER);
+    #[rustfmt::skip]
+    let packet50: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // redundancy
+        b'a', b'b', b'c', b'd',
+        b'e', b'f', b'g', b'h',
+        b'i', b'j', b'k', b'l',
+        b'm', b'n', b'o', b'p',
+        b'q', b'r', b's', b't',
+    ];
+    let raw = QuicPacket::new(
+        &packet50[..],
+        8,
+        0,
+        !INCLUDE_VERSION,
+        QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+    );
+    let (mut framer, record) = test_framer_and_encrypter();
+    let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    let encrypted_length = framer.encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        packet_number,
+        &raw,
+        &mut buffer,
+    );
+
+    assert_ne!(0, encrypted_length);
+    check_encryption(&framer, &record.borrow(), packet_number, &raw);
+}
+
+/// Regression test for b/158014497.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "packet is shorter than associated data length")]
+fn encrypt_empty_packet() {
+    let packet = empty_packet_with_long_header();
+    let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    test_framer().encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        QuicPacketNumber::new(PACKET_NUMBER),
+        &packet,
+        &mut buffer,
+    );
+}
+
+/// Regression test for b/158014497, the QUIC_BUG's release arm: the error and no packet.
+#[test]
+#[cfg(not(debug_assertions))]
+fn encrypt_empty_packet() {
+    let packet = empty_packet_with_long_header();
+    let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    let mut framer = test_framer();
+    let encrypted_length = framer.encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        QuicPacketNumber::new(PACKET_NUMBER),
+        &packet,
+        &mut buffer,
+    );
+    assert_eq!(0, encrypted_length);
+    assert_eq!(QuicErrorCode::QUIC_ENCRYPTION_FAILURE, framer.error());
+}
+
+/// EncryptEmptyPacket's packet: no bytes, though its long header takes some. quiche's also includes a
+/// diversification nonce, which this port does not carry.
+fn empty_packet_with_long_header() -> QuicPacket<'static> {
+    QuicPacket::new(
+        Vec::new(),
+        8,
+        0,
+        /*includes_version=*/ true,
+        QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        /*retry_token_length=*/ 0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+    )
+}
+
+#[test]
+fn encrypt_packet_with_version_flag() {
+    let packet_number = QuicPacketNumber::new(PACKET_NUMBER);
+    #[rustfmt::skip]
+    let packet50: Vec<u8> = vec![
+        // type (long header with packet type ZERO_RTT_PROTECTED)
+        0xD3,
+        // version tag
+        b'Q', b'.', b'1', b'0',
+        // destination connection ID length
+        0x08,
+        // destination connection ID
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // source connection ID length
+        0x00,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // redundancy
+        b'a', b'b', b'c', b'd',
+        b'e', b'f', b'g', b'h',
+        b'i', b'j', b'k', b'l',
+        b'm', b'n', b'o', b'p',
+        b'q', b'r', b's', b't',
+    ];
+    let raw = QuicPacket::new(
+        &packet50[..],
+        8,
+        0,
+        INCLUDE_VERSION,
+        QuicPacketNumberLength::PACKET_4BYTE_PACKET_NUMBER,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+        0,
+        QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_0,
+    );
+    let (mut framer, record) = test_framer_and_encrypter();
+    framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+    let encrypted_length = framer.encrypt_payload(
+        EncryptionLevel::ENCRYPTION_INITIAL,
+        packet_number,
+        &raw,
+        &mut buffer,
+    );
+
+    assert_ne!(0, encrypted_length);
+    check_encryption(&framer, &record.borrow(), packet_number, &raw);
+}
+
+#[test]
+fn build_packet_with_spin_bit() {
+    let mut framer = test_framer();
+    framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+    let header = QuicPacketHeader {
+        packet_number_length: QuicPacketNumberLength::PACKET_1BYTE_PACKET_NUMBER,
+        spin_bit: true,
+        ..build_header()
+    };
+    let frames = [QuicFrame::Ping(QuicPingFrame::default())];
+    let data = build_unsized_data_packet(&mut framer, &header, &frames, None)
+        .expect("the packet is built");
+    assert_ne!(0, data.data()[0] & FLAGS_SPIN_BIT);
+}
+
+/// The port's own: header protection masks a short header's low 5 bits and a long header's low 4 bits of the first
+/// byte, and the packet number the header last written carried, and nothing else (RFC 9001 §5.4.1 Header
+/// Protection Application).
+#[test]
+fn header_protection_masks_first_byte_and_packet_number() {
+    let frames = [
+        QuicFrame::Ping(QuicPingFrame::default()),
+        QuicFrame::Padding(QuicPaddingFrame::new(40)),
+    ];
+    let short_header = build_header();
+    let long_header = QuicPacketHeader {
+        version_flag: true,
+        long_packet_type: QuicLongHeaderType::HANDSHAKE,
+        packet_number_length: QuicPacketNumberLength::PACKET_2BYTE_PACKET_NUMBER,
+        length_length: QuicheVariableLengthIntegerLength::VARIABLE_LENGTH_INTEGER_LENGTH_2,
+        ..build_header()
+    };
+    for (header, first_byte_bits, header_size) in [
+        (short_header, 0x1f, BUILD_HEADER_SIZE),
+        (long_header, 0x0f, 1 + 4 + 1 + 8 + 1 + 2 + 2),
+    ] {
+        let mut framer = test_framer();
+        framer.set_perspective_for_tests(Perspective::IS_CLIENT);
+        framer.set_encrypter(
+            EncryptionLevel::ENCRYPTION_INITIAL,
+            Box::new(TestEncrypter {
+                mask_byte: 0xff,
+                ..TestEncrypter::default()
+            }),
+        );
+        let packet = build_unsized_data_packet(&mut framer, &header, &frames, None)
+            .expect("the packet is built");
+        assert_eq!(
+            header_size,
+            packet.associated_data_length(framer.transport_version())
+        );
+        let mut buffer = vec![0u8; MAX_OUTGOING_PACKET_SIZE as usize];
+        let length = framer.encrypt_payload(
+            EncryptionLevel::ENCRYPTION_INITIAL,
+            QuicPacketNumber::new(PACKET_NUMBER),
+            &packet,
+            &mut buffer,
+        );
+        assert_eq!(packet.length(), length);
+        let packet_number_length = header.packet_number_length as usize;
+        let mut expected = packet.data().to_vec();
+        expected[0] ^= first_byte_bits;
+        for byte in &mut expected[header_size - packet_number_length..header_size] {
+            *byte ^= 0xff;
+        }
+        assert_eq!(hex(&expected), hex(&buffer[..length]));
     }
 }

@@ -420,6 +420,40 @@ impl fmt::Display for QuicLongHeaderType {
     }
 }
 
+/// The bits of an IETF packet header's first byte (RFC 9000 §17.2 Long Header Packets, §17.3 Short Header
+/// Packets).
+pub const FLAGS_KEY_PHASE_BIT: u8 = 1 << 2;
+/// gQUIC's demultiplexing bit, which a short header leaves 0.
+pub const FLAGS_DEMULTIPLEXING_BIT: u8 = 1 << 3;
+pub const FLAGS_SHORT_HEADER_RESERVED_1: u8 = 1 << 4;
+pub const FLAGS_SPIN_BIT: u8 = 1 << 5;
+pub const FLAGS_FIXED_BIT: u8 = 1 << 6;
+pub const FLAGS_LONG_HEADER: u8 = 1 << 7;
+
+/// A packet number space (RFC 9000 §12.3 Packet Numbers).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+#[allow(non_camel_case_types)]
+pub enum PacketNumberSpace {
+    INITIAL_DATA = 0,
+    HANDSHAKE_DATA = 1,
+    APPLICATION_DATA = 2,
+}
+
+impl PacketNumberSpace {
+    /// NUM_PACKET_NUMBER_SPACES.
+    pub const NUM_PACKET_NUMBER_SPACES: usize = 3;
+}
+
+/// PacketNumberSpaceToString.
+pub fn packet_number_space_to_string(packet_number_space: PacketNumberSpace) -> &'static str {
+    match packet_number_space {
+        PacketNumberSpace::INITIAL_DATA => "INITIAL_DATA",
+        PacketNumberSpace::HANDSHAKE_DATA => "HANDSHAKE_DATA",
+        PacketNumberSpace::APPLICATION_DATA => "APPLICATION_DATA",
+    }
+}
+
 /// What WritePacket does with a serialized packet.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
