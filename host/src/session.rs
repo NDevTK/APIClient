@@ -1701,14 +1701,24 @@ impl Session {
     /// person's world (HTML §7.3.1.6 close a top-level traversable), the presented one and the person's popups
     /// alike, as Chrome 155 closes a popup the person closes (beforeunload, pagehide, visibilitychange). Each
     /// instance of the person's world is handed the close once its step is back and closes the traversables it
-    /// holds the active document of; one holding none closes nothing. A web-test verdict's stop closes nothing.
+    /// holds the active document of; one holding none closes nothing. A web-test verdict's stop closes nothing, and
+    /// a stop that ends the session (platform::session_ending) closes nothing either, as Chrome 155 exits on SIGTERM
+    /// with no beforeunload or pagehide.
     fn person_closed(&mut self, out: &BTreeMap<u64, usize>) {
         if !apiclient_sandbox::platform::stop_requested() || self.view.is_none() {
             return;
         }
         // No person answers a prompt after the stop: each shown or owed is answered unconfirmed.
+        // Named residual. Not covered: a close request's prompts waiting for the person, as Chrome 155's window
+        // close, SIGINT and SIGHUP show "Leave site?" and wait, its Cancel keeping the browser open. Next diff builds
+        // the window kept open under a close request until the session ends, the prompts shown, and the person's
+        // Cancel withdrawing the close (the engine stating the close's check outcome). Absence shows as: a page whose
+        // beforeunload asks to cancel closed with no prompt and no pagehide when the person closes the window.
         while self.view.as_ref().is_some_and(|v| !v.prompts.is_empty()) {
             self.prompt_answered(false);
+        }
+        if apiclient_sandbox::platform::session_ending() {
+            return;
         }
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
@@ -1742,6 +1752,7 @@ impl Session {
     /// stop taking it, so they park once each has rested with nothing delivered since its close.
     fn person_closing(&self) -> bool {
         apiclient_sandbox::platform::stop_requested()
+            && !apiclient_sandbox::platform::session_ending()
             && self.view.is_some()
             && self.instances.iter().any(|x| {
                 x.observed

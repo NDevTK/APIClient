@@ -3,7 +3,7 @@
 //! arrived, a write what the peer's buffer takes, and the rest waits for EVFILT_WRITE. A peer's channel is
 //! drained before its ending is reported, so no byte the program wrote is lost behind its exit. Closing a
 //! descriptor removes its events from the kqueue, so a closed channel needs no deletion. The kqueue also
-//! watches SIGTERM and SIGINT (EVFILT_SIGNAL, which records a delivery beside the stop request's handler), so
+//! watches SIGTERM, SIGINT and SIGHUP (EVFILT_SIGNAL, which records a delivery beside the stop request's handler), so
 //! each request wakes the pump once.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -98,7 +98,7 @@ fn change(kq: &OwnedFd, fd: RawFd, filter: i16, flags: u16, udata: u64) {
 impl Pump {
     pub(crate) fn new() -> Pump {
         let kq = new_kqueue();
-        for sig in [libc::SIGTERM, libc::SIGINT] {
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
             change(&kq, sig, libc::EVFILT_SIGNAL, libc::EV_ADD, STOP_KEY);
         }
         change(

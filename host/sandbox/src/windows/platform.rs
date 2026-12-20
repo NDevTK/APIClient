@@ -84,7 +84,16 @@ pub(crate) fn forget_stop_port(port: usize) {
 }
 
 /// The console runs this on a thread of its own, so it may take the lock a pump's drop holds while it closes.
-unsafe extern "system" fn on_stop(_: u32) -> windows_sys::core::BOOL {
+unsafe extern "system" fn on_stop(event: u32) -> windows_sys::core::BOOL {
+    use windows_sys::Win32::System::Console::{
+        CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+    };
+    if matches!(
+        event,
+        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+    ) {
+        crate::platform::SESSION_END.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     for &port in STOP_PORTS
         .lock()

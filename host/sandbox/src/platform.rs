@@ -36,16 +36,16 @@ pub fn process_commit_room(pid: u32) -> u64 {
     backend::platform::process_commit_room(pid)
 }
 
-/// Arms the person's request to stop the host (SIGTERM or SIGINT on Linux and macOS, a console close or break
-/// on Windows): from then on the request is recorded, for `stop_requested` to read, wakes every pump waiting
-/// in `Pump::next_any`, and ends nothing itself.
+/// Arms the person's request to stop the host (SIGTERM, SIGINT or SIGHUP on Linux and macOS, a console control
+/// event on Windows): from then on the request is recorded, for `stop_requested` and `session_ending` to read,
+/// wakes every pump waiting in `Pump::next_any`, and ends nothing itself.
 pub fn arm_stop_request() {
     backend::platform::arm_stop_request();
 }
 
-/// Delivers the person's stop request to this process as the OS does (SIGTERM on Linux and macOS, a console
-/// control event on its own thread on Windows): the host window's close is one, and so is a probe of what
-/// `arm_stop_request` arms.
+/// Delivers the person's request to close the browser to this process as the OS does (SIGINT on Linux and macOS,
+/// a Ctrl+C console control event on its own thread on Windows): the host window's close is one, and so is a probe
+/// of what `arm_stop_request` arms.
 pub fn raise_stop() {
     backend::platform::raise_stop();
 }
@@ -57,6 +57,18 @@ pub fn stop_requested() -> bool {
 
 /// Set by the backend's handler, which may run on a signal or a console thread.
 pub(crate) static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a stop request since `arm_stop_request` ends the session (SIGTERM on Linux and macOS, a console close,
+/// logoff or shutdown on Windows) rather than asking to close the browser (the window's close, SIGINT, SIGHUP,
+/// Ctrl+C, break). Chrome 155 exits on SIGTERM with no page's beforeunload or pagehide, and closes its windows on
+/// the others, each page's unload prompt waiting for the person (ui20's Xvfb readings).
+pub fn session_ending() -> bool {
+    SESSION_END.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set with STOP by the backend's handler for a stop that ends the session.
+pub(crate) static SESSION_END: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// The bytes the file system holding `path` could still take from this process.
 pub fn disk_room(path: &std::path::Path) -> u64 {
