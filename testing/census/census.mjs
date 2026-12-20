@@ -121,13 +121,18 @@ function build(sha, artifactsRoot) {
   if (full.status !== 0) die(`${sha} is not a commit here: ${full.stderr}`);
   const head = full.stdout.trim();
   const out = join(artifactsRoot, 'census-' + head.slice(0, 8));
+  /* A census is a release build: a dev build aborts each seed at the first unbuilt construct its page reaches
+     (a stylesheet declaring a property Chrome ships and this engine has not built is most pages), while a release
+     run records every crossed DFAIL site in the seed's gap list and continues, which is what the census reports. */
   const have = stampOf(out);
+  if (have && have.head === head && have.assertRegime !== 'release')
+    die(`${out} holds a ${have.assertRegime} build of ${head}; a census reads a release build — remove it or name another root`);
   if (have && have.head === head && ['apiclient-host', 'apiclient-net-process', 'qjs.wasm'].every((f) => existsSync(join(out, f)))) {
     console.log(`[census] reusing ${out} (${have.assertRegime})`);
     return out;
   }
   const r = spawnSync(join(ROOT, 'engine', 'frozen_snapshot.sh'),
-                      [head, 'census', 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host'],
+                      [head, 'census', 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
                       { cwd: ROOT, stdio: 'inherit',
                         env: { ...process.env, APICLIENT_OBJ_STORE: STORE,
                                CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || '/tmp/apiclient-frozen/census-target' } });
@@ -140,6 +145,7 @@ function build(sha, artifactsRoot) {
   for (const [to, from] of Object.entries(files)) copyFileSync(join(snap, from), join(out, to));
   const stamp = stampOf(out);
   if (stamp.head !== head) die(`${out}'s stamp names ${stamp.head}, not ${head}`);
+  if (stamp.assertRegime !== 'release') die(`the build of ${head} stamped ${stamp.assertRegime}, not release`);
   console.log(`[census] built ${head} (${stamp.assertRegime}, build exit ${r.status}) -> ${out}`);
   return out;
 }
