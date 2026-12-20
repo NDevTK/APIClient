@@ -10163,15 +10163,18 @@ void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling)
            "object");
     DCHECK(n >= 2 && n < JS_INTRINSIC_NAME_MAX && spelling[0] == '%' && spelling[n - 1] == '%',
            "a definition name is not a `%…%` spelling JS_IntrinsicName composes within its bound");
-    if (p->class_id == JS_CLASS_C_FUNCTION ? p->u.cfunc.creation_ord != 0 : p->u.tail.creation_ord != 0) return;
     a = JS_NewAtom(ctx, spelling);
     CHECK(a != JS_ATOM_NULL, "OOM naming a host-made object by its definition");
+    /* The definition replaces a creation name a realm a path made minted during its setup. */
     if (p->class_id == JS_CLASS_C_FUNCTION) {
-        DCHECK(p->u.cfunc.named.def_name == JS_ATOM_NULL, "a C function was given a second definition name");
+        DCHECK(p->u.cfunc.creation_ord != 0 || p->u.cfunc.named.def_name == JS_ATOM_NULL,
+               "a C function was given a second definition name");
+        p->u.cfunc.creation_ord = 0;
         p->u.cfunc.named.def_name = a;
         return;
     }
     DCHECK(p->u.tail.def_name == JS_ATOM_NULL, "a platform object was given a second definition name");
+    p->u.tail.creation_ord = 0;
     p->u.tail.def_name = a;
     p->u.tail.def_realm = ctx->serial;
 }
@@ -98682,9 +98685,11 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
             const char *ns = i >= JS_WASM_COMPILE_ERROR ? "WebAssembly." : "";
             JSObject *pp = JS_VALUE_GET_OBJ(ctx->native_error_proto[i]);
 
-            DCHECK(pp->class_id == JS_CLASS_OBJECT && pp->u.object.def_name == JS_ATOM_NULL &&
-                   pp->u.object.creation_ord == 0,
+            /* A realm a path made mints ordinals during its setup; the definition replaces the creation name, as
+               js_new_object_def_list's does. */
+            DCHECK(pp->class_id == JS_CLASS_OBJECT && pp->u.object.def_name == JS_ATOM_NULL,
                    "a native error prototype is not the fresh ordinary object this realm's setup made");
+            pp->u.object.creation_ord = 0;
             snprintf(nb, sizeof nb, "%%%s%s.prototype%%", ns, native_error_name[i]);
             pp->u.object.def_name = JS_NewAtom(ctx, nb);
             if (pp->u.object.def_name == JS_ATOM_NULL)
