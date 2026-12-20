@@ -3,8 +3,9 @@
    `recordrank`, served with no opener policy and no framing refusal:
    - a credentialed POST to its own origin whose address and body carry `?q=`;
    - an uncredentialed GET to another origin carrying the document's address;
-   - a request behind an absent global whose truthy arm the engine takes as present, and one composed from an
-     absent global read past its throw;
+   - a request behind an absent global whose truthy arm the engine takes as present, a fetch of the fragment
+     behind it (a request-class finding whose fired path assumes the global), and one composed from an absent
+     global read past its throw;
    - an ungated request, and requests rooted only in `window.name`, only in the referrer, or in a message's data;
    - one request site sent both from `?q=` and from a message's data.
    `recordrankframe` is served with `Cross-Origin-Opener-Policy: same-origin` and `X-Frame-Options: DENY`, so no
@@ -24,6 +25,7 @@ static const char HTML_RECORDRANK[] =
     " { method: 'POST', credentials: 'include', body: rrq });"
     "fetch('https://rr-third.test/c?u=' + encodeURIComponent(location.href), { credentials: 'omit' });"
     "if (window.__rrUser) fetch('/api/rr-me');"
+    "if (window.__rrUser) fetch(location.hash.slice(1), { credentials: 'include' });"
     "fetch('/api/rr-plain');"
     "if (window.name) fetch('/api/rr-name?n=' + encodeURIComponent(window.name));"
     "if (document.referrer) fetch('/api/rr-ref?r=' + encodeURIComponent(document.referrer));"
