@@ -290,6 +290,8 @@ typedef struct {
     uint8_t   ua_phase; /* the sticky-activation question's own phase (core/html/user_activation.h) */
     uint32_t  req;      /* the unload prompt's rendezvous with the zone, 0 until asked */
     JSValue   ev;       /* the BeforeUnloadEvent, minted once and read back after the dispatch (owned) */
+    JSValue   over;     /* the victim's unknown answer while its fork is asked (owned): the driver reads it after
+                           step_fork_run returns, and the sibling re-asks over its clone */
     EventFireCb   cb;    /* the fire request's buffer — event_target_fire_run needs four slots */
 } BeforeUnloadState;
 
@@ -587,22 +589,28 @@ static bool unload_prompt_asks_person(void)
    external input of the document `cctx` (its source named by the document), so the prompt forks; outcome 0, the
    arm the parent keeps, is Leave, the prompt's default control in Chrome 155. Each arm is the tool's victim act,
    pushed onto the path so its requests are driven (flow_path_driven) and recorded as an `unload-prompt` act.
+   `*over` is the machine's slot for the unknown, minted on the first ask and released once the arm is answered.
    JS_STEP_FORK while forking, else 0 with `*out` the answer. */
-static int unload_prompt_victim_run(JSContext *cctx, JSStepHdr *h, bool *out)
+static int unload_prompt_victim_run(JSContext *cctx, JSStepHdr *h, JSValue *over, bool *out)
 {
     Flow *f = flow_running();
-    char *src = composef("%s@%s", BU_ANSWER_SRC, world_doc_name(document_doc(cctx))), *act;
-    JSValue over;
+    char *act;
     int arm = 0, rc, at;
 
-    CHECK(f != NULL && src != NULL, "§7.4.2.4's victim answer was asked outside a flow, or OOM naming its source");
-    over = concolic_source_wrap(cctx, BU_ANSWER_SHAPE, src, CONCOLIC_TYF_BOOLEAN, JS_TRUE);
-    free(src);
-    DCHECK(concolic_is(over), "§7.4.2.4's victim answer was minted known in a session that forks — the source "
-                              "overlay is installed in every solving session, and a known answer has one arm");
-    rc = step_fork_run(cctx, h, over, BU_ANSWER_OP, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
-    JS_FreeValue(cctx, over);
+    CHECK(f != NULL, "§7.4.2.4's victim answer was asked outside a flow");
+    if (JS_IsUndefined(*over)) {
+        char *src = composef("%s@%s", BU_ANSWER_SRC, world_doc_name(document_doc(cctx)));
+
+        CHECK(src != NULL, "OOM naming §7.4.2.4's victim answer's source");
+        *over = concolic_source_wrap(cctx, BU_ANSWER_SHAPE, src, CONCOLIC_TYF_BOOLEAN, JS_TRUE);
+        free(src);
+    }
+    DCHECK(concolic_is(*over), "§7.4.2.4's victim answer was minted known in a session that forks — the source "
+                               "overlay is installed in every solving session, and a known answer has one arm");
+    rc = step_fork_run(cctx, h, *over, BU_ANSWER_OP, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
     if (rc) return rc;
+    JS_FreeValue(cctx, *over);
+    *over = JS_UNDEFINED;
     *out = arm == 0;
     act = composef("{\"kind\":\"unload-prompt\",\"confirmed\":%s}", *out ? "true" : "false");
     CHECK(act != NULL, "OOM spelling §7.4.2.4's victim answer as an act");
@@ -624,7 +632,7 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
     if (s->hdr.stage == BU_EVENT) {
         /* EVERY OWNED FIELD IS ON THE STATE BEFORE ANYTHING THAT CAN FAIL — the failure path tears the machine
            down through fini, which frees exactly what the state holds and nothing else. */
-        s->ev = JS_UNDEFINED;
+        s->ev = s->over = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->fphase = 0;
         s->ua_phase = 0;
@@ -708,7 +716,7 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
     }
     if (s->hdr.stage == BU_VICTIM) {
         bool yes = false;
-        int r = unload_prompt_victim_run(cctx, &s->hdr, &yes);
+        int r = unload_prompt_victim_run(cctx, &s->hdr, &s->over, &yes);
 
         if (r) return r;
         unload_check_record(ctx, proxy, WP_PROMPT_SHOWN | (yes ? 0 : WP_PROMPT_CANCELED));
@@ -726,6 +734,7 @@ static void js_beforeunload_visit(JSContext *ctx, void *st, JSStepVisit *v)
     int k;
 
     v->val(ctx, &s->ev);
+    v->val(ctx, &s->over);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
 }
 
