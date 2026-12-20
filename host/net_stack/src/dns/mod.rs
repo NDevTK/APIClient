@@ -4,8 +4,10 @@
 pub mod dns_names_util;
 pub mod dns_query;
 pub mod dns_response;
+pub mod https_record_rdata;
 pub mod opt_record_rdata;
 pub mod public;
+pub mod record_parsed;
 pub mod record_rdata;
 
 #[cfg(test)]
@@ -17,6 +19,10 @@ mod dns_response_unittest;
 #[cfg(test)]
 mod dns_test_util;
 #[cfg(test)]
+mod https_record_rdata_unittest;
+#[cfg(test)]
 mod opt_record_rdata_unittest;
+#[cfg(test)]
+mod record_parsed_unittest;
 #[cfg(test)]
 mod record_rdata_unittest;

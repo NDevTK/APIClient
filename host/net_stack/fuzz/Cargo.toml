@@ -343,3 +343,10 @@ path = "fuzz_targets/dns_response.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "https_record_rdata"
+path = "fuzz_targets/https_record_rdata.rs"
+test = false
+doc = false
+bench = false
