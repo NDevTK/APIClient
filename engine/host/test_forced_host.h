@@ -21,7 +21,8 @@ typedef struct TfAsk {
 /* A fixture file's host hooks. A field left NULL is a point its documents do not act at. A process runs one
    document, and the host asks only the hooks whose `docs` name it. */
 typedef struct TfHost {
-    const char *const *docs;            /* the TF_DOCS members these hooks serve (TF_HOST_DOCS) */
+    const char *const *docs;            /* the TF_DOCS members or flag-selected pages these hooks serve
+                                           (TF_HOST_DOCS) */
     void (*begin)(void);                /* once, after the park hook is installed and before the engine runs */
     void (*act)(JSContext *ctx);        /* at each payment, before its notices and its bill are read */
     void (*asked)(const TfAsk *a);      /* each line of a payment's bill, once its address is resolved */
@@ -88,18 +89,20 @@ int fixture_whole_same(long *emitting, const char **why);
    its park, restoring and unwritten, -1 before it; and the exploring members on the arm of the document's
    memory.grow that went against its example, at the moment's tag and at a resume's first consultation. */
 extern int g_moment_tagged, g_repark_restoring, g_repark_unwritten, g_moment_grow_assumed, g_resume_grow_assumed;
-/* The zone's sends of the cold page's in-flight request (test_forced.c's tf_cold_late_*): the distinct lines
-   held and their URLs, owned; a resume's, the park session's, owned; and how many lines were shown, paid,
-   resent and served from what the park session kept. */
+/* The zone's sends of the cold page's in-flight request: fixture/cold.c holds and pays them, test_forced.c keeps
+   them across a park and answers a resume's awaits from them, and the rows read the counts. */
 #define TF_COLD_LATE_CAP 8
 typedef struct {
-    char *line[TF_COLD_LATE_CAP], *abs[TF_COLD_LATE_CAP];
+    char *line[TF_COLD_LATE_CAP], *abs[TF_COLD_LATE_CAP];   /* the distinct lines held and their URLs, owned */
     int n;
-    char *kept[TF_COLD_LATE_CAP], *kept_abs[TF_COLD_LATE_CAP];
+    char *kept[TF_COLD_LATE_CAP], *kept_abs[TF_COLD_LATE_CAP];   /* a resume's: the park session's, owned */
     int kept_n;
     long shown, paid, resent, kept_served;
 } TfColdLate;
 extern TfColdLate g_tf_late;
+/* Provides the reply a held send's line `line` (split here) lands with under its pair, for the URL `abs`, and
+   answers the records it filled. */
+int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs);
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin (engine/build.mjs's pressure parity stage compares the two). */

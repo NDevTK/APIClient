@@ -882,10 +882,7 @@ static int g_repark_written = -1;
    consultation, the timelines whose instance the in-flight reply's reaction reads again after the park. */
 int g_moment_grow_assumed, g_resume_grow_assumed;
 static void fixture_route_peer_post(JSContext *ctx);
-/* The zone's sends of HTML_COLD's in-flight request, defined beside the session flag they read. */
-static int tf_cold_late_hold(const char *abs, const char *line);
-static int tf_cold_late_holds(const char *line);
-static int tf_cold_late_pay(JSContext *ctx);
+/* A resume's answers to the sends the park session kept, defined beside the session flag they read. */
 static int tf_cold_late_awaits(JSContext *ctx);
 /* The fixture's realm, set in main before the scheduler is seeded. */
 JSContext *g_probe_ctx;
@@ -1547,7 +1544,7 @@ int tf_line_same_request(const char *a, const char *b) {
 }
 
 static int tf_provider_holds(const char *line) {
-    return (g_tf_host && g_tf_host->holds && g_tf_host->holds(line)) || tf_cold_late_holds(line);
+    return g_tf_host && g_tf_host->holds && g_tf_host->holds(line);
 }
 
 
@@ -1934,8 +1931,6 @@ static int fixture_provide(JSContext *ctx) {
             JS_FreeValue(ctx, reply);
         } else if (g_tf_host && g_tf_host->hold && g_tf_host->hold(&ask)) {
             /* Owed, and written by the document's `pay` below once it is due. */
-        } else if (tf_cold_late_hold(abs, whole)) {
-            /* In flight, and written by tf_cold_late_pay below in the run that never parks. */
         } else if (!strcmp(abs, "https://x.test/api/cold/held.js")) {
             /* The zone's own token: the signal and the value that refused. */
             filled += engine_decline(ctx, whole, "blocked-signal:destination=program");
@@ -2002,7 +1997,6 @@ static int fixture_provide(JSContext *ctx) {
     }
     url_record_free(&base);
     if (g_tf_host && g_tf_host->pay) filled += g_tf_host->pay(ctx);
-    filled += tf_cold_late_pay(ctx);
     filled += tf_cold_late_awaits(ctx);
     /* THE PEER'S POST IS NOT ROUTED HERE ANY MORE, AND THE MOVE IS A REPAIR RATHER THAN A TIDY-UP — the
        reasoning that put it here is kept because it is what a reader re-derives. It said: a commitment is
@@ -3372,14 +3366,25 @@ void tf_host_register(const TfHost *h) {
     g_tf_hosts[g_tf_hosts_n++] = h;
 }
 
-/* Selects the hooks that serve the member named `name` (NULL for a document a flag selects, which registers
-   none), and refuses a registration that names no member. */
-static void tf_host_select(const char *name) {
-    g_tf_doc_name = name;
+/* The pages a flag selects rather than `--doc` (fixture/cold.h, min.h, popover.h), by the names a TF_HOST
+   registration serves them under. */
+static const char *const TF_FLAG_PAGES[] = { "cold", "min", "popover" };
+
+/* Selects the hooks that serve this run's page, the member named `member` or else the flag-selected page named
+   `flag_page`, and refuses a registration that names neither a member nor a flag-selected page. */
+static void tf_host_select(const char *member, const char *flag_page) {
+    const char *page = member ? member : flag_page;
+
+    DCHECK(!member != !flag_page, "a run explores one page, a member or a page a flag selects, and this one names "
+                                  "both or neither");
+    g_tf_doc_name = member;
     for (size_t i = 0; i < g_tf_hosts_n; i++)
         for (const char *const *d = g_tf_hosts[i]->docs; *d; d++) {
-            (void)tf_doc_named(*d);
-            if (name && !strcmp(*d, name)) g_tf_host = g_tf_hosts[i];
+            size_t f = 0;
+
+            while (f < COUNTOF(TF_FLAG_PAGES) && strcmp(*d, TF_FLAG_PAGES[f])) f++;
+            if (f == COUNTOF(TF_FLAG_PAGES)) (void)tf_doc_named(*d);
+            if (!strcmp(*d, page)) g_tf_host = g_tf_hosts[i];
         }
 }
 
@@ -13162,38 +13167,13 @@ int g_sess = SESS_EXPLORE;
 
 int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
 
-/* The zone's sends of HTML_COLD's `/api/cold/inflight`, whose replies land after the park moment: the park
-   session holds each line it is shown and keeps what it still holds at its end beside the store (`<path>.zone`),
-   the whole run answers what it holds once its moment is latched, and a resume answers each await from what the
-   park session kept and sends every bill line it is shown, which `resent` counts. */
-#define TF_COLD_LATE_URL "https://x.test/api/cold/inflight"
+/* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
+   session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
+   from what the park session kept. */
 TfColdLate g_tf_late;
 
-static int tf_cold_late_hold(const char *abs, const char *line) {
-    if (strncmp(abs, TF_COLD_LATE_URL, strlen(TF_COLD_LATE_URL))) return 0;
-    DCHECK(g_sess != SESS_EXPLORE, "an exploring document asked for HTML_COLD's in-flight request");
-    g_tf_late.shown++;
-    if (g_sess == SESS_RESUME || g_sess == SESS_REPARK) {
-        g_tf_late.resent++;
-        return 0;
-    }
-    if (tf_cold_late_holds(line)) return 1;
-    CHECK(g_tf_late.n < TF_COLD_LATE_CAP, "the fixture holds more in-flight lines than HTML_COLD can ask");
-    g_tf_late.line[g_tf_late.n] = strdup(line);
-    g_tf_late.abs[g_tf_late.n] = strdup(abs);
-    CHECK(g_tf_late.line[g_tf_late.n] && g_tf_late.abs[g_tf_late.n], "the fixture could not hold an in-flight line");
-    g_tf_late.n++;
-    return 1;
-}
-
-static int tf_cold_late_holds(const char *line) {
-    for (int i = 0; i < g_tf_late.n; i++)
-        if (tf_line_same_request(line, g_tf_late.line[i])) return 1;
-    return 0;
-}
-
 /* The reply a held send's line `line` (split here) lands with, provided under its pair. */
-static int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
+int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
     static const char rbody[] = "{\"region\":\"us-west-2\"}";
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
     const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
@@ -13213,20 +13193,6 @@ static int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
     return filled;
 }
 
-/* The whole run's replies to what it held, written at the first payment after its park moment. */
-static int tf_cold_late_pay(JSContext *ctx) {
-    int filled = 0;
-
-    if (g_sess != SESS_WHOLE || !fixture_cold_moment_met()) return 0;
-    for (int i = 0; i < g_tf_late.n; i++) {
-        filled += tf_cold_late_answer(ctx, g_tf_late.line[i], g_tf_late.abs[i]);
-        g_tf_late.paid++;
-        free(g_tf_late.line[i]);
-        free(g_tf_late.abs[i]);
-    }
-    g_tf_late.n = 0;
-    return filled;
-}
 
 /* A resume's answers to engine_pending_awaits: each from the send the park session kept, which is consumed. This
    zone keeps every send it held when its instance parked, so an await it holds no send for is a fixture defect. */
@@ -29276,7 +29242,7 @@ int main(int argc, char **argv) {
     /* WHAT THIS INVOCATION IS, stated ONCE and read by the probe table — see it for why the document itself is
        what decides which rows this run carries. */
     g_doc = doc;
-    tf_host_select(doc_name);
+    tf_host_select(doc_name, popover_doc ? "popover" : cold_doc ? "cold" : min_doc ? "min" : NULL);
     g_probe_ctx = ctx;
     g_sess = doc_round_trip ? (resumed_doc ? SESS_RESUME : SESS_EXPLORE)
            : cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
