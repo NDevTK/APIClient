@@ -4,10 +4,9 @@
 //! The owner forwards the socket's signals: a ReadIfReady's readiness to `on_read_ready`, and a Write's or an
 //! upload read's completion to `on_io_complete`; each returns the stream callback's result, or ERR_IO_PENDING.
 //!
-//! Named residual. Not covered: GetLoadTimingInfo, the RequestHeadersCallback that reports the raw request,
-//! Drain, PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: GetLoadTimingInfo from the handle's
-//! connect times and the parser's response times, then the raw request for the reply's record. Absence shows as
-//! a reply without Resource Timing's phases.
+//! Named residual. Not covered: the RequestHeadersCallback that reports the raw request, Drain,
+//! PopulateLoadTimingInternalInfo and GetDnsAliases. Next diff: the raw request for the reply's record. Absence
+//! shows as a reply record without the request's headers as they were written.
 
 use super::http_basic_state::HttpBasicState;
 use super::http_request_headers::HttpRequestHeaders;
@@ -16,6 +15,7 @@ use super::http_response_info::HttpResponseInfo;
 use super::http_stream_parser::HttpStreamParser;
 use crate::base::io_buffer::IoBuffer;
 use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::time::Clock;
 use crate::socket::stream_socket::StreamSocket;
@@ -139,6 +139,23 @@ impl<S: StreamSocket> HttpBasicStream<S> {
 
     pub fn get_total_sent_bytes(&self) -> u64 {
         self.state.parser().map_or(0, HttpStreamParser::sent_bytes)
+    }
+
+    /// GetLoadTimingInfo: the connection's part and the response's start times, once the stream is initialized.
+    /// InitializeStream's handshake confirmation completes at once, so ssl_end never moves to a later
+    /// confirmation (Chrome's confirm_handshake_end_ is set only by one that answered ERR_IO_PENDING).
+    pub fn get_load_timing_info(&self, load_timing_info: &mut LoadTimingInfo) -> bool {
+        if !self.state.get_load_timing_info(load_timing_info) {
+            return false;
+        }
+        let Some(parser) = self.state.parser() else {
+            return false;
+        };
+        load_timing_info.receive_headers_start = parser.first_response_start_time();
+        load_timing_info.receive_non_informational_headers_start =
+            parser.non_informational_response_start_time();
+        load_timing_info.first_early_hints_time = parser.first_early_hints_time();
+        true
     }
 
     pub fn get_ssl_info(&self) -> Option<SslInfo> {

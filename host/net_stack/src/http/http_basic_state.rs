@@ -6,6 +6,7 @@ use super::http_stream_parser::HttpStreamParser;
 use super::http_util::generate_request_line;
 use crate::base::io_buffer::GrowableIoBuffer;
 use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::time::Clock;
 use crate::socket::stream_socket::StreamSocket;
@@ -114,6 +115,12 @@ impl<S: StreamSocket> HttpBasicState<S> {
             (Some(parser), Some(socket)) => parser.can_reuse_connection(socket),
             _ => false,
         }
+    }
+
+    /// GetLoadTimingInfo: the handle's, with the socket counted as reused as IsConnectionReused says.
+    pub fn get_load_timing_info(&self, load_timing_info: &mut LoadTimingInfo) -> bool {
+        self.connection
+            .get_load_timing_info(self.is_connection_reused(), load_timing_info)
     }
 
     /// GetSSLInfo: the TLS socket's, or None.
