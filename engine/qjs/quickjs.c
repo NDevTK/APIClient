@@ -4648,6 +4648,9 @@ static _Thread_local int g_flow_realize_depth;
    record does not, so they are no flow's births (js_flow_birth_retire) and draw no flow's creation ordinal
    (js_mint_creation_ord). */
 static _Thread_local int g_flow_fork_depth;
+/* An analysis span is open (JS_FlowAnalysisBegin): the host's bookkeeping, not the flow's path, makes what is made
+   there, so it is no flow's birth (js_flow_birth_retire) and draws no flow's creation ordinal. */
+static _Thread_local int g_flow_analysis_depth;
 
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
    `object`, `array`, `cfunc` and `tail`'s `creation_ord`), so no second site can mint without the assert below; a host
@@ -4665,8 +4668,10 @@ static uint32_t js_mint_creation_ord(JSContext *ctx)
        timeline that reads its holder, and a fork assembly's are made only where the fork is taken live, so none
        draws a world's counter or has a creation name: the first timeline to read a lazy slot or a node realizes it
        for all, and a replay answers a fork from its record without assembling an arm, so a replay would otherwise
-       mint fewer ordinals than its recording and name every later value it makes apart from it. */
-    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0 || g_flow_fork_depth != 0) return 0;
+       mint fewer ordinals than its recording and name every later value it makes apart from it. An analysis span's
+       are the host's bookkeeping, made by the session's state rather than the path. */
+    if (JS_FlowInCompileStint() || g_flow_realize_depth != 0 || g_flow_fork_depth != 0 || g_flow_analysis_depth != 0)
+        return 0;
     ord = g_concolic.mint_ordinal(ctx);
 
     DCHECK(g_concolic.mint_ordinal == js_concolic_none_mint_ordinal || ord != 0,
@@ -28046,7 +28051,6 @@ void JS_FlowRetireWork(uint64_t units)
    inside an analysis span (JS_FlowAnalysisBegin) or a compile stint's, whose objects are the compiled body's
    (JS_FLOW_GEN_COMPILE) and which a world paying the body's record does not make. Its caller has left unpriced and
    residency births out. */
-static _Thread_local int g_flow_analysis_depth;
 static void js_flow_birth_retire(void)
 {
     uint64_t units;

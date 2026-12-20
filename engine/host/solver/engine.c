@@ -8980,15 +8980,21 @@ static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *o
    enclosing call the path ran again. */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
     Flow *f = flow_running();
+    ThreadWorkAnalysis span;
     JSValue cell;
 
     if (!g_sess_forking || f == NULL || JS_FunctionBodyMark(fn) != JS_BODY_UNENTERED) return 0;
+    /* The cell is the solver's bookkeeping, made or not by the session's state rather than the page's path, so it
+       is made in an analysis span: it retires no work and takes no creation ordinal, which would rename every
+       value the page makes after it. */
+    thread_work_analysis_begin(&span);
     cell = JS_NewArray(ctx);
     CHECK(!JS_IsException(cell), "engine: OOM holding a closure born on a flow's path");
     /* Defined, not set: a fresh Array's own elements, which no setter on Array.prototype intercepts. */
     CHECK(JS_DefinePropertyValueUint32(ctx, cell, 0, JS_DupValue(ctx, fn), JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, cell, 1, f->orphan_held, JS_PROP_C_W_E) >= 0,
           "engine: OOM holding a closure born on a flow's path");
+    thread_work_analysis_end(&span);
     f->orphan_held = cell;
     return 1;
 }
@@ -8997,6 +9003,7 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
    half the list, so each rebuild is paid for by the drops it makes. A taken body's closure stays: a later epoch
    takes it again (JS_OrphanWalkNew). Its order is not read: the take orders candidates by creation number. */
 static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
+    ThreadWorkAnalysis span;
     JSValue at, kept = JS_UNDEFINED;
     long n = 0, dead = 0;
 
@@ -9015,6 +9022,7 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
         at = next;   /* borrowed: the cell holding it still holds it */
     }
     if (dead == 0 || 2 * dead < n) return;
+    thread_work_analysis_begin(&span);   /* the cells are bookkeeping, as engine_orphan_hold's */
     for (at = f->orphan_held; !JS_IsUndefined(at);) {
         JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
 
@@ -9031,6 +9039,7 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
         JS_FreeValue(ctx, next);
         at = next;
     }
+    thread_work_analysis_end(&span);
     JS_FreeValue(ctx, f->orphan_held);
     f->orphan_held = kept;
 }
