@@ -309,7 +309,6 @@ impl Serve<'_> {
                     request,
                     body_length,
                     proxy,
-                    peer: _,
                 })) => {
                     let send = Send {
                         partition,

@@ -1,4 +1,4 @@
-//! The network process protocol, version 12: a message crosses a pipe as one or more frames, each a u32
+//! The network process protocol, version 13: a message crosses a pipe as one or more frames, each a u32
 //! little-endian payload length and the payload, which is a byte saying whether another piece of the message
 //! follows (1) or not (0) and the piece. A message is the magic `ACNP`, the version as a u16, a kind byte and
 //! the kind's fields; an integer is little-endian, and a byte string is its u64 length and its bytes. The zone's
@@ -21,7 +21,7 @@ use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -87,9 +87,9 @@ pub enum ToProcess {
     },
     /// Sends `request` in the partition `partition` (the top-level site its connections belong to) at
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
-    /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's host; `peer`
-    /// is the `host:port` (IPv6 bracketed) those connections reach, the proxy's or the URL's. `body_length` is
-    /// None for a request with no body, else the length of its body, whose bytes follow in UploadChunk messages.
+    /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's
+    /// host; the zone's broker decides the peer each Connect reaches. `body_length` is None for a request with no
+    /// body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
         partition: String,
@@ -97,7 +97,6 @@ pub enum ToProcess {
         request: RequestHead,
         body_length: Option<u64>,
         proxy: Option<String>,
-        peer: String,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk { id: u64, bytes: Vec<u8>, last: bool },
@@ -495,7 +494,6 @@ impl ToProcess {
                 request: r,
                 body_length,
                 proxy,
-                peer,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -508,7 +506,6 @@ impl ToProcess {
                     }
                     None => w.u8(0),
                 }
-                w.bytes(peer.as_bytes());
                 w.bytes(r.method.as_bytes());
                 w.bytes(r.url.as_bytes());
                 w.headers(&r.headers);
@@ -594,7 +591,6 @@ impl ToProcess {
                     1 => Some(r.string()?),
                     b => return Err(Malformed(format!("a proxy flag of {b}"))),
                 };
-                let peer = r.string()?;
                 let method = r.string()?;
                 let url = r.string()?;
                 let headers = r.headers()?;
@@ -625,7 +621,6 @@ impl ToProcess {
                     },
                     body_length,
                     proxy,
-                    peer,
                 }
             }
             UPLOAD_CHUNK => {
@@ -870,7 +865,6 @@ mod tests {
                 },
                 body_length: Some(5),
                 proxy: Some("http://127.0.0.1:3128".into()),
-                peer: "127.0.0.1:3128".into(),
             },
             ToProcess::Send {
                 id: 6,
@@ -885,7 +879,6 @@ mod tests {
                 },
                 body_length: None,
                 proxy: None,
-                peer: "example.com:443".into(),
             },
             ToProcess::Configure {
                 additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
@@ -1068,7 +1061,6 @@ mod tests {
             },
             body_length: None,
             proxy: None,
-            peer: "a.test:443".into(),
         };
         let p = payload(&m.encode()).to_vec();
         let n = p.len();

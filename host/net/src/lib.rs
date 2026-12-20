@@ -315,7 +315,6 @@ impl NetProcess {
             request: protocol::RequestHead::of(request),
             body_length: request.body.as_ref().map(|b| b.len() as u64),
             proxy: proxy.clone(),
-            peer: format!("{}:{}", peer.host, peer.port),
         };
         let channel = self.peer.as_ref().expect("a live process has its peer");
         channel.send(m.encode());
