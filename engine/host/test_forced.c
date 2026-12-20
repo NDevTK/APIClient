@@ -2183,6 +2183,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cqunits.h"
 #include "fixture/gridsizing.h"
 #include "fixture/insetpct.h"
+#include "fixture/inlinesplit.h"
 #include "fixture/staticposask.h"
 #include "fixture/floatplace.h"
 #include "fixture/clearance.h"
@@ -2839,6 +2840,7 @@ TF_DOCS[] = {
     { "cqunits", HTML_CQUNITS },
     { "gridsizing", HTML_GRIDSIZING },
     { "insetpct", HTML_INSETPCT },
+    { "inlinesplit", HTML_INLINESPLIT },
     { "staticposask", HTML_STATICPOSASK },
     { "floatplace", HTML_FLOATPLACE },
     { "clearance", HTML_CLEARANCE },

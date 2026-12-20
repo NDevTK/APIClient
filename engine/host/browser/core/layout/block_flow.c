@@ -28,6 +28,7 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/float_placement.h"
+#include "core/layout/inline_run_walk.h"
 #include "core/layout/grid_baseline.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/flow_placement.h"
@@ -1373,41 +1374,42 @@ BoxTreeChild block_flow_run_next(lxb_dom_element_t *open, BoxTreeChild at)
 
 /* DOES §9.2.1.1 GENERATE AN ANONYMOUS BLOCK BOX FOR THIS RUN? The section generates one only to wrap
    inline-level content — "we assume that there is an anonymous block box around 'Some text'" — so a run
-   holding none is not a box at all, and `<div><p></p></div>` has ONE box on its stack and not three.
-   IT IS ASKED OVER THE CONTAINER'S OWN CHILDREN PLUS TWO FRAGMENT TESTS, and that is exact rather than
-   approximate. A bound that sits INSIDE some child means the run holds a FRAGMENT of that child's inline box,
-   and §9.2.1.1 makes a fragment a box in as many words — "splitting the inline box into two boxes (EVEN IF
-   EITHER SIDE IS EMPTY)" — so either bound being deep settles it. Once neither is, every position in the run
-   is a child of the container, and the depth-0 scan sees every inline-level box in it: reaching a deeper one
-   means passing through an inline box at depth 0, which is itself inline-level.
+   holding none is not a box at all, and `<div><p></p></div>` has ONE box on its stack and not three. A run that
+   carries a fragment's opening or closing edge is a box, since the section splits an inline box "into two boxes
+   (even if either side is empty)"; but it breaks the box around "the block-level box (and any block-level
+   siblings that are consecutive or separated only by collapsible whitespace and/or out-of-flow elements)", so a
+   run between two such siblings inside one inline box carries no edge and is no box. The run is walked as the
+   fill and the measurement walk it (core/layout/inline_run_walk.h): an in-flow inline-level child or a closing
+   edge answers true, and reaching the run's end answers false.
    BOTH CONSUMERS ASK IT, which is the whole reason it is exported: §9.4.1's placement must not put an empty
    box on its stack, and css-sizing-3 §5.2's maximum would not notice one — so a walk that skipped it there
    would be a second box list that happens to give the same answer, free to stop doing so. */
 bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run)
 {
+    InlineRunWalk w;
+    lxb_dom_element_t *parent;
     BoxTreeChild c;
 
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's box generation was asked about a run with no container");
-    /* A BOUND IS DEEP WHEN ITS BOX PARENT IS NOT THE CONTAINER, AND THAT IS NOT THE SAME TEST AS ITS DOM
-       PARENT NOT BEING IT — which is the defect `bf_element_child`'s own crash names as the reason the run
-       type and these walks are one landing. This test asks whether the run is a FRAGMENT of an inline box
-       §9.2.1.1 broke, and the section makes such a fragment a box "even if either side is empty". A bound
-       inside a `contents` element is NOT that: css-display-3 §2.5 "Box Generation: the none and contents
-       keywords" gives that element no box to be a fragment of, and the bound is an ordinary member of the
-       container's own spliced sequence. Reading the DOM pointer would have answered TRUE for it and put a
-       spurious anonymous block box on §9.4.1's stack for every run so bounded — a plausible box tree rather
-       than a crash. */
-    if (run.after != NULL && box_tree_parent(box_tree_child_of_node(run.after)) != el) return true;
-    if (run.end != NULL && box_tree_parent(box_tree_child_of_node(run.end)) != el) return true;
-    /* NEITHER BOUND IS DEEP BY THE TWO TESTS ABOVE, so the run begins at a CHILD of the container and the
-       `open` half of this answer is the container itself — which is why the scan below reads only `at`. Asking
-       for the pair rather than composing the first position here is what keeps this walk and the two that
-       MEASURE the same run agreeing about where it starts. */
-    c = block_flow_run_start(el, run).at;
-    /* An outside marker is not inline-level content (css-lists-3 §3.5), so it alone generates no box here. */
-    for (; box_tree_child_exists(c) && !box_tree_child_is_at(c, run.end); c = block_flow_run_next(el, c))
-        if (block_flow_child_kind(el, c) == BLOCK_FLOW_CHILD_INLINE) return true;
-    return false;
+    inline_run_walk_begin(&w, el, run);
+    for (;;) {
+        switch (inline_run_walk_next(&w, &parent, &c)) {
+        case INLINE_RUN_CHILD:
+            /* An outside marker is not inline-level content (css-lists-3 §3.5), so it alone generates no box. */
+            if (block_flow_child_kind(parent, c) == BLOCK_FLOW_CHILD_INLINE) {
+                inline_run_walk_release(&w);
+                return true;
+            }
+            inline_run_walk_take(&w, NULL);
+            break;
+        case INLINE_RUN_CLOSE:
+            inline_run_walk_release(&w);
+            return true;
+        case INLINE_RUN_END:
+            inline_run_walk_end(&w);
+            return false;
+        }
+    }
 }
 
 /* CSS 2.1 §17.2.1's anonymous cell's content as a run — see block_flow.h. */

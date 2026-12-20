@@ -3379,12 +3379,12 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         f = lb_layout(style, ctx.box[b].run, ctx.box[b].avail);
         n = f->n;
         lines = f->lines;
-        DCHECK(n >= 1,
-               "CSS 2.2 §9.4.2's fill produced NO line box for one of CSS 2.2 §9.2.1.1 \"Anonymous block boxes\"' "
-               "boxes. \"Line boxes are created as needed to hold inline-level content\" and the section generates "
-               "one of these boxes only to wrap such content — `block_flow_run_generates_box` is the predicate that "
-               "says so, and an empty answer is that predicate and this fill disagreeing about whether this run "
-               "holds any");
+        CHECK(n >= 1,
+              "CSS 2.2 §9.4.2's fill produced NO line box for one of CSS 2.2 §9.2.1.1 \"Anonymous block boxes\"' "
+              "boxes. \"Line boxes are created as needed to hold inline-level content\" and the section generates "
+              "one of these boxes only to wrap such content — `block_flow_run_generates_box` is the predicate that "
+              "says so, and an empty answer is that predicate and this fill disagreeing about whether this run "
+              "holds any");
         /* The item count is `lines[n - 1].to`, the partition's, because `text_run_fill_step` asserts its
            last line closes at the end of the collection. Both delimitations produce one half-open item range and
            the loop reads nothing else: an inline box's range is the boundaries §9.2.1.1's split left in this box
@@ -3738,11 +3738,11 @@ bool line_box_inline_margin_span_ask(lxb_dom_element_t *el, lxb_dom_element_t **
            "what core/layout/scrolling_area.c routes every box its `sa_is_non_replaced_inline` refuses to — so "
            "reaching here is that classification and this entry's precondition having come apart");
     if (!line_box_inline_fragments_ask(el, establishing, &frags, &n)) return false;
-    DCHECK(n >= 1 && frags != NULL,
-           "CSS 2.2 §9.4.2's fragments were reported as NONE for an inline box that generates one. That entry's "
-           "own closing assert makes a zero count impossible — the box's two edge items are content the fill "
-           "partitions and every item is on exactly one line — so this is that contract having been broken "
-           "between two functions of one file");
+    CHECK(n >= 1 && frags != NULL,
+          "CSS 2.2 §9.4.2's fragments were reported as NONE for an inline box that generates one. That entry's "
+          "own closing assert makes a zero count impossible — the box's two edge items are content the fill "
+          "partitions and every item is on exactly one line — so this is that contract having been broken "
+          "between two functions of one file");
     if (vertical) {
         /* CSS 2.2 §8.3: "vertical margins will not have any effect on non-replaced inline elements", so the
            margin edge on this axis is §10.6.1's border area and every fragment carries its own. */
