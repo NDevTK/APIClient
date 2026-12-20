@@ -38,6 +38,7 @@ use apiclient_net_stack::http::http_basic_stream::HttpBasicStream;
 use apiclient_net_stack::http::http_network_transaction::{
     HttpNetworkTransaction, HttpStreamFactory, HttpStreamRequest,
 };
+use apiclient_net_stack::http::http_proxy_client_socket::HttpProxyClientSocket;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::http::http_stream::HttpStream;
 use apiclient_net_stack::socket::socket_tag::SocketTag;
@@ -70,6 +71,9 @@ const K_MAX_SOCKETS_PER_GROUP: usize = 6;
 const K_USED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(300);
 /// ClientSocketPoolManager::unused_idle_socket_timeout (kPreconnectIntervalSec).
 const K_UNUSED_IDLE_SOCKET_TIMEOUT: Duration = Duration::from_secs(60);
+/// http_proxy_connect_job.cc's kHttpProxyConnectJobTunnelTimeout on desktop: the time DoHttpProxyConnect's
+/// ResetTimer allows the CONNECT exchange.
+const K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT: TimeDelta = TimeDelta::from_seconds(30);
 /// ssl_connect_job.cc's kSSLHandshakeTimeout: the time SSLConnectJob allows the TLS handshake, its timer's only
 /// run (DoSSLConnect's ResetTimer).
 const K_SSL_HANDSHAKE_TIMEOUT: TimeDelta = TimeDelta::from_seconds(30);
@@ -271,6 +275,12 @@ enum Owner {
     /// The HTTP/2 session over the connection's TLS socket.
     Session(WeakPtr<SpdySession>),
     Socks(Rc<Request>, Rc<RefCell<Socks5ClientSocket>>),
+    /// HttpProxyConnectJob's CONNECT exchange through an HTTP proxy, for this request, under its timer.
+    Tunnel(
+        Rc<Request>,
+        Rc<RefCell<HttpProxyClientSocket>>,
+        Rc<OneShotTimer>,
+    ),
     /// The connection's TLS handshake, for this request, and ConnectJob's timer over it, which the entry's drop
     /// stops.
     Ssl(Rc<Request>, Rc<OneShotTimer>),
@@ -545,7 +555,91 @@ impl Pool {
             self.on_socks_connected(request, socks, transport, record, rv);
             return;
         }
+        if !proxy.is_direct() && request.group.destination.0 == "https" {
+            // HttpProxyConnectJob's DoHttpProxyConnect: the CONNECT tunnel to the destination, the User-Agent
+            // the profile sends, which is the request's own.
+            let user_agent = request
+                .request_info
+                .extra_headers
+                .get_header(b"User-Agent")
+                .unwrap_or_default();
+            let tunnel = Rc::new(RefCell::new(HttpProxyClientSocket::new(
+                socket,
+                user_agent,
+                &HostPortPair::new(
+                    destination_host(&request.group),
+                    request.group.destination.2,
+                ),
+                Box::new(SystemClock {
+                    start: self.clock_start,
+                }),
+            )));
+            let rv = tunnel.borrow_mut().connect(None);
+            if rv == ERR_IO_PENDING {
+                let timer = self
+                    .start_connect_job_timer(&transport, K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT);
+                self.live.borrow_mut().push(Live {
+                    connection: Connection {
+                        transport,
+                        tls: None,
+                        record,
+                    },
+                    owner: Owner::Tunnel(request, tunnel, timer),
+                });
+                return;
+            }
+            self.on_tunnel_connected(request, tunnel, transport, record, rv);
+            return;
+        }
         self.on_nested_connected(request, socket, transport, record);
+    }
+
+    /// DoHttpProxyConnectComplete, then SSLConnectJob's DoTunnelConnectComplete: a standing tunnel goes on to
+    /// TLS; an error fails the request.
+    ///
+    /// Named residual. Not covered: a 407's authentication round, which answers ERR_PROXY_AUTH_REQUESTED here.
+    /// Next diff: the zone's HttpAuthController for the proxy and the Connect's Proxy-Authorization
+    /// (docs/net-stack-design.md §3, HTTP authentication). Absence shows as a send through a proxy that asks for
+    /// credentials failing where Chrome prompts for them.
+    fn on_tunnel_connected(
+        &self,
+        request: Rc<Request>,
+        tunnel: Rc<RefCell<HttpProxyClientSocket>>,
+        transport: Rc<Transport>,
+        record: Option<Rc<ZoneRecord>>,
+        rv: NetError,
+    ) {
+        self.live
+            .borrow_mut()
+            .retain(|l| !l.connection.is(&transport));
+        if rv != OK {
+            self.connect_job_failed(request, rv);
+            return;
+        }
+        let tunnel = Rc::try_unwrap(tunnel)
+            .unwrap_or_else(|_| panic!("a finished tunnel's socket is held once"))
+            .into_inner();
+        self.on_nested_connected(request, Box::new(tunnel), transport, record);
+    }
+
+    /// ConnectJob's timer over `transport`'s handshake, which fires ConnectJob::OnTimeout.
+    fn start_connect_job_timer(
+        &self,
+        transport: &Rc<Transport>,
+        delay: TimeDelta,
+    ) -> Rc<OneShotTimer> {
+        let timer = Rc::new(OneShotTimer::new(&self.task_runner));
+        let (pool, transport) = (self.this.clone(), Rc::downgrade(transport));
+        timer.start(
+            from_here!(),
+            delay,
+            Box::new(move || {
+                if let (Some(pool), Some(transport)) = (pool.upgrade(), transport.upgrade()) {
+                    pool.on_connect_job_timeout(&transport);
+                }
+            }),
+        );
+        timer
     }
 
     fn on_socks_connected(
@@ -572,9 +666,6 @@ impl Pool {
     /// The transport, or the SOCKS5 tunnel over it, is connected: an https group's connect job goes on to TLS
     /// (ssl_connect_job.cc's DoSSLConnect), under kSSLHandshakeTimeout; any other's is done.
     ///
-    /// Named residual. Not covered: SSLConnectJob's CONNECT tunnel through an HTTP proxy (HttpProxyConnectJob).
-    /// Next diff: HttpProxyClientSocket's tunnel under the TLS socket. Absence shows as a panic, unreachable while
-    /// the zone sends TLS to curl.
     fn on_nested_connected(
         &self,
         request: Rc<Request>,
@@ -597,11 +688,6 @@ impl Pool {
             return;
         }
         let record = record.expect("an https connection has its record in the zone");
-        assert!(
-            request.group.proxy_chain.is_direct()
-                || !request.group.proxy_chain.is_get_to_proxy_allowed(),
-            "an https request through an HTTP proxy needs HttpProxyConnectJob's CONNECT tunnel, which is unbuilt"
-        );
         // Init's lookup is the zone's: the session it found offers here.
         let mut config = SslConfig::https();
         config.session = record.offered.borrow_mut().take();
@@ -622,17 +708,8 @@ impl Pool {
         };
         let rv = tls.borrow_mut().connect();
         if rv == ERR_IO_PENDING {
-            let timer = Rc::new(OneShotTimer::new(&self.task_runner));
-            let (pool, transport) = (self.this.clone(), Rc::downgrade(&connection.transport));
-            timer.start(
-                from_here!(),
-                K_SSL_HANDSHAKE_TIMEOUT,
-                Box::new(move || {
-                    if let (Some(pool), Some(transport)) = (pool.upgrade(), transport.upgrade()) {
-                        pool.on_ssl_timeout(&transport);
-                    }
-                }),
-            );
+            let timer =
+                self.start_connect_job_timer(&connection.transport, K_SSL_HANDSHAKE_TIMEOUT);
             self.live.borrow_mut().push(Live {
                 connection,
                 owner: Owner::Ssl(request, timer),
@@ -642,26 +719,38 @@ impl Pool {
         self.on_ssl_connected(request, connection, rv);
     }
 
-    /// ConnectJob::OnTimeout during the handshake: the job's socket goes and its request fails with ERR_TIMED_OUT,
-    /// which no legacy fallback retries (the timer completes the job past DoSSLConnectComplete).
-    fn on_ssl_timeout(&self, transport: &Rc<Transport>) {
+    /// ConnectJob::OnTimeout during a TLS handshake or a CONNECT exchange: the job's socket goes and its request
+    /// fails with ERR_TIMED_OUT, which no legacy fallback retries (the timer completes the job past
+    /// DoSSLConnectComplete).
+    fn on_connect_job_timeout(&self, transport: &Rc<Transport>) {
         let entry = {
             let mut live = self.live.borrow_mut();
             let index = live
                 .iter()
                 .position(|l| l.connection.is(transport))
-                .expect("a running handshake timer's connection is live");
+                .expect("a running connect job timer's connection is live");
             live.remove(index)
         };
-        let Owner::Ssl(request, _) = entry.owner else {
-            panic!("a handshake timer's connection is in its handshake");
+        let request = match entry.owner {
+            Owner::Ssl(request, _) => {
+                entry
+                    .connection
+                    .tls
+                    .expect("a TLS handshake's connection has its TLS layer")
+                    .borrow_mut()
+                    .disconnect();
+                request
+            }
+            Owner::Tunnel(request, tunnel, _) => {
+                tunnel.borrow_mut().disconnect();
+                request
+            }
+            Owner::Stream(_) | Owner::Session(_) | Owner::Socks(..) => {
+                panic!(
+                    "a connect job timer's connection is in a TLS handshake or a CONNECT exchange"
+                )
+            }
         };
-        entry
-            .connection
-            .tls
-            .expect("a TLS handshake's connection has its TLS layer")
-            .borrow_mut()
-            .disconnect();
         self.connect_job_failed(request, ERR_TIMED_OUT);
     }
 
@@ -875,7 +964,9 @@ impl Pool {
             let index = live
                 .iter()
                 .position(|l| match &l.owner {
-                    Owner::Socks(r, _) | Owner::Ssl(r, _) => Rc::ptr_eq(r, request),
+                    Owner::Socks(r, _) | Owner::Ssl(r, _) | Owner::Tunnel(r, ..) => {
+                        Rc::ptr_eq(r, request)
+                    }
                     Owner::Stream(_) | Owner::Session(_) => false,
                 })
                 .expect("a connecting request's job is queued, out to the zone or in a handshake");
@@ -883,6 +974,9 @@ impl Pool {
         };
         if let Some(tls) = &entry.connection.tls {
             tls.borrow_mut().disconnect();
+        }
+        if let Owner::Tunnel(_, tunnel, _) = &entry.owner {
+            tunnel.borrow_mut().disconnect();
         }
     }
 
@@ -1124,6 +1218,24 @@ impl Pool {
                     );
                 }
             }
+            Owner::Tunnel(request, tunnel, _timer) => {
+                let mut done = None;
+                if let Some(rv) = write {
+                    done = tunnel.borrow_mut().on_transport_write_complete(rv);
+                }
+                if done.is_none() && read {
+                    done = tunnel.borrow_mut().on_transport_read_ready(OK);
+                }
+                if let Some(rv) = done {
+                    self.on_tunnel_connected(
+                        request,
+                        tunnel,
+                        transport.clone(),
+                        connection.record,
+                        rv,
+                    );
+                }
+            }
             Owner::Ssl(..) => unreachable!("a TLS handshake's connection has its TLS layer"),
         }
     }
@@ -1172,7 +1284,9 @@ impl Pool {
                     session.on_write_complete(rv);
                 }
             }
-            Owner::Socks(..) => unreachable!("a SOCKS5 handshake runs below the TLS layer"),
+            Owner::Socks(..) | Owner::Tunnel(..) => {
+                unreachable!("a SOCKS5 handshake or a CONNECT exchange runs below the TLS layer")
+            }
         }
     }
 }
@@ -1849,6 +1963,167 @@ mod tests {
             .expect("the second reply");
         assert_eq!(answered(&job).status, 204);
         assert_eq!(pool.spdy_session_pool.session_count(), 1);
+    }
+
+    /// A send of GET https://example.test/a through the HTTP proxy proxy.test:3128.
+    fn start_proxied_get(pool: &Rc<Pool>, id: u64) -> UrlRequestHttpJob {
+        UrlRequestHttpJob::start(
+            pool,
+            id,
+            "https://example.test",
+            PrivacyMode::Disabled,
+            &get("https://example.test/a"),
+            Some("http://proxy.test:3128"),
+        )
+    }
+
+    /// HttpProxyConnectJob's CONNECT, as http_proxy_connect_job_unittest.cc's rows expect it, with the
+    /// request's User-Agent.
+    const CONNECT: &[u8] = b"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n\
+        Proxy-Connection: keep-alive\r\nUser-Agent: t\r\n\r\n";
+
+    /// The proxy reads the CONNECT and answers `answer`; the pool forwards the readiness.
+    fn answer_connect(pool: &Pool, proxy: &mut std::net::TcpStream, answer: &[u8]) {
+        let mut connect = vec![0u8; CONNECT.len()];
+        proxy.read_exact(&mut connect).expect("the CONNECT");
+        assert_eq!(
+            String::from_utf8_lossy(&connect),
+            String::from_utf8_lossy(CONNECT)
+        );
+        proxy.write_all(answer).expect("the proxy's answer");
+        forward_readable(pool);
+    }
+
+    /// The send's error once it failed.
+    fn failure(job: &UrlRequestHttpJob) -> String {
+        match job.take_answer(|| None) {
+            Some(Err(apiclient_net::SendError::Network(error))) => error,
+            other => panic!("the send failed, and it answered {other:?}"),
+        }
+    }
+
+    /// A tunnel through an HTTP proxy: the CONNECT's 200 stands the tunnel, and the TLS handshake and the
+    /// HTTP/1.1 exchange run inside it.
+    #[test]
+    fn tunnel_then_tls_and_http11() {
+        let [leaf, intermediate, root] = example_test_chain();
+        let pool = tls_pool(Some(root));
+        let job = start_proxied_get(&pool, 8);
+        pool.run();
+        let mut proxy = connect(&pool, 8);
+        answer_connect(
+            &pool,
+            &mut proxy,
+            b"HTTP/1.1 200 Connection Established\r\n\r\n",
+        );
+        let mut tls = serve_first_flight(&pool, &mut proxy, &leaf, &intermediate, false);
+        let second_flight = [
+            read_record(&mut proxy),
+            read_record(&mut proxy),
+            read_record(&mut proxy),
+        ]
+        .concat();
+        let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        let head = tls
+            .client_opener
+            .as_mut()
+            .expect("the client's keys")
+            .open_tls12(23, TLS1_2_VERSION, &read_record(&mut proxy)[5..])
+            .expect("the request opens");
+        assert!(head.starts_with(b"GET /a HTTP/1.1\r\nHost: example.test\r\n"));
+        let reply = record(23, b"HTTP/1.1 204 No Content\r\n\r\n");
+        proxy
+            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
+            .expect("the reply");
+        loop {
+            forward_readable(&pool);
+            if let Some(answer) = job.take_answer(|| None) {
+                assert_eq!(answer.expect("the send is answered").status, 204);
+                break;
+            }
+        }
+    }
+
+    /// http_proxy_connect_job_unittest.cc's TunnelUnexpectedClose (HTTP, ASYNC): the proxy closes inside the
+    /// CONNECT's status line.
+    #[test]
+    fn tunnel_unexpected_close() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 9);
+        pool.run();
+        let mut proxy = connect(&pool, 9);
+        let mut connect = vec![0u8; CONNECT.len()];
+        proxy.read_exact(&mut connect).expect("the CONNECT");
+        proxy
+            .write_all(b"HTTP/1.1 200 Conn")
+            .expect("a partial head");
+        drop(proxy);
+        forward_readable(&pool);
+        assert_eq!(
+            failure(&job),
+            error_to_string(ERR_RESPONSE_HEADERS_TRUNCATED)
+        );
+    }
+
+    /// Tunnel1xxResponse (HTTP, ASYNC): a 1xx answer to CONNECT fails the tunnel.
+    #[test]
+    fn tunnel_1xx_response() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 10);
+        pool.run();
+        let mut proxy = connect(&pool, 10);
+        answer_connect(
+            &pool,
+            &mut proxy,
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 Connection Established\r\n\r\n",
+        );
+        assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
+    }
+
+    /// TunnelSetupError (HTTP, ASYNC): any answer but 200 or 407 fails the tunnel.
+    #[test]
+    fn tunnel_setup_error() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 11);
+        pool.run();
+        let mut proxy = connect(&pool, 11);
+        answer_connect(&pool, &mut proxy, b"HTTP/1.1 304 Not Modified\r\n\r\n");
+        assert_eq!(failure(&job), error_to_string(ERR_TUNNEL_CONNECTION_FAILED));
+    }
+
+    /// NeedAuth's first round (HTTP, ASYNC): a 407 answers ERR_PROXY_AUTH_REQUESTED, which fails the send while
+    /// the zone's authentication round is the residual at on_tunnel_connected.
+    #[test]
+    fn tunnel_need_auth() {
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 12);
+        pool.run();
+        let mut proxy = connect(&pool, 12);
+        answer_connect(
+            &pool,
+            &mut proxy,
+            b"HTTP/1.1 407 Proxy Authentication Required\r\n\
+              Proxy-Authenticate: Basic realm=\"MyRealm1\"\r\nContent-Length: 10\r\n\r\n0123456789",
+        );
+        assert_eq!(failure(&job), error_to_string(ERR_PROXY_AUTH_REQUESTED));
+    }
+
+    /// DoHttpProxyConnect's ResetTimer: a proxy that never answers the CONNECT fails the send with ERR_TIMED_OUT at
+    /// kHttpProxyConnectJobTunnelTimeout, not before.
+    #[test]
+    fn tunnel_timeout() {
+        let tiny_time = TimeDelta::from_microseconds(1);
+        let pool = tls_pool(None);
+        let job = start_proxied_get(&pool, 13);
+        pool.run();
+        let _proxy = connect(&pool, 13);
+        pool.task_runner
+            .fast_forward_by(K_HTTP_PROXY_CONNECT_JOB_TUNNEL_TIMEOUT - tiny_time);
+        while pool.run() {}
+        assert!(job.take_answer(|| None).is_none());
+        pool.task_runner.fast_forward_by(tiny_time);
+        while pool.run() {}
+        assert_eq!(failure(&job), error_to_string(ERR_TIMED_OUT));
     }
 
     /// The same server, its root not trusted: verification fails the handshake with a certificate_unknown
