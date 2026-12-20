@@ -258,6 +258,16 @@ static const uintptr_t lxb_css_property_pointer_events_keywords[2] = {
     LXB_CSS_VALUE_NONE
 };
 
+static const uintptr_t lxb_css_property_resize_keywords[7] = {
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_BOTH,
+    LXB_CSS_VALUE_HORIZONTAL,
+    LXB_CSS_VALUE_VERTICAL,
+    LXB_CSS_VALUE_BLOCK,
+    LXB_CSS_VALUE_INLINE,
+    LXB_CSS_VALUE_AUTO
+};
+
 static const uintptr_t lxb_css_property_scrollbar_width_keywords[3] = {
     LXB_CSS_VALUE_AUTO,
     LXB_CSS_VALUE_THIN,
@@ -309,6 +319,13 @@ static const uintptr_t lxb_css_property_text_decoration_longhands[3] = {
     LXB_CSS_PROPERTY_TEXT_DECORATION_LINE,
     LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE,
     LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR
+};
+
+static const uintptr_t lxb_css_property_text_rendering_keywords[4] = {
+    LXB_CSS_VALUE_AUTO,
+    LXB_CSS_VALUE_OPTIMIZESPEED,
+    LXB_CSS_VALUE_OPTIMIZELEGIBILITY,
+    LXB_CSS_VALUE_GEOMETRICPRECISION
 };
 
 static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_ENTRY] = 
@@ -699,6 +716,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "quotes", 6, LXB_CSS_PROPERTY_QUOTES, lxb_css_property_state_quotes,
      lxb_css_property_quotes_create, lxb_css_property_quotes_destroy, lxb_css_property_quotes_serialize,
      &(lxb_css_property_quotes_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "resize", 6, LXB_CSS_PROPERTY_RESIZE, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}, NULL, 0, NULL, NULL,
+     lxb_css_property_resize_keywords, 7},
     {(lxb_char_t *) "right", 5, LXB_CSS_PROPERTY_RIGHT, lxb_css_property_state_right,
      lxb_css_property_right_create, lxb_css_property_right_destroy, lxb_css_property_right_serialize,
      &(lxb_css_property_right_t) {.type = LXB_CSS_VALUE_AUTO, .u.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}, NULL, 0, NULL, NULL, NULL, 0},
@@ -784,6 +805,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "text-overflow", 13, LXB_CSS_PROPERTY_TEXT_OVERFLOW, lxb_css_property_state_text_overflow,
      lxb_css_property_text_overflow_create, lxb_css_property_text_overflow_destroy, lxb_css_property_text_overflow_serialize,
      &(lxb_css_property_text_overflow_t) {.type = LXB_CSS_TEXT_OVERFLOW_CLIP}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "text-rendering", 14, LXB_CSS_PROPERTY_TEXT_RENDERING, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
+     lxb_css_property_text_rendering_keywords, 4},
     {(lxb_char_t *) "text-transform", 14, LXB_CSS_PROPERTY_TEXT_TRANSFORM, lxb_css_property_state_text_transform,
      lxb_css_property_text_transform_create, lxb_css_property_text_transform_destroy, lxb_css_property_text_transform_serialize,
      &(lxb_css_property_text_transform_t) {.type_case = LXB_CSS_TEXT_TRANSFORM_NONE, .full_width = LXB_CSS_PROPERTY__UNDEF, .full_size_kana = LXB_CSS_PROPERTY__UNDEF}, NULL, 0, NULL, NULL, NULL, 0},
@@ -954,46 +979,46 @@ static const lexbor_shs_entry_t lxb_css_property_shs[164] =
     {"right", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_RIGHT], 5, 0}, 
     {"overflow-x", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_OVERFLOW_X], 10, 0}, 
     {"stroke-miterlimit", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_STROKE_MITERLIMIT], 17, 0}, 
-    {"text-overflow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_OVERFLOW], 13, 0}, 
-    {"text-align", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_ALIGN], 10, 0}, 
-    {"stroke-dashoffset", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_STROKE_DASHOFFSET], 17, 122}, 
-    {"flex-wrap", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FLEX_WRAP], 9, 128}, 
     {"font-synthesis-style", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FONT_SYNTHESIS_STYLE], 20, 0}, 
+    {"text-overflow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_OVERFLOW], 13, 0}, 
+    {"stroke-dashoffset", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_STROKE_DASHOFFSET], 17, 122}, 
+    {"text-align", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_ALIGN], 10, 0}, 
+    {"resize", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_RESIZE], 6, 123}, 
+    {"flex-wrap", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FLEX_WRAP], 9, 130}, 
+    {"left", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LEFT], 4, 124}, 
     {"border-left", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_LEFT], 11, 0}, 
-    {"left", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LEFT], 4, 123}, 
+    {"line-break", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LINE_BREAK], 10, 126}, 
     {"text-decoration", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_DECORATION], 15, 0}, 
-    {"line-break", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LINE_BREAK], 10, 124}, 
-    {"text-orientation", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_ORIENTATION], 16, 0}, 
     {"row-gap", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ROW_GAP], 7, 0}, 
-    {"tab-size", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TAB_SIZE], 8, 126}, 
+    {"tab-size", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TAB_SIZE], 8, 128}, 
     {"border-right", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_RIGHT], 12, 0}, 
-    {"line-height", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LINE_HEIGHT], 11, 130}, 
-    {"baseline-shift", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BASELINE_SHIFT], 14, 132}, 
+    {"line-height", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_LINE_HEIGHT], 11, 132}, 
+    {"baseline-shift", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BASELINE_SHIFT], 14, 140}, 
     {"quotes", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_QUOTES], 6, 0}, 
     {"box-sizing", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BOX_SIZING], 10, 0}, 
-    {"text-decoration-line", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_DECORATION_LINE], 20, 0}, 
+    {"text-orientation", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_ORIENTATION], 16, 0}, 
     {"top", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TOP], 3, 0}, 
     {"-webkit-appearance", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_APPEARANCE], 18, 0}, 
+    {"text-decoration-line", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_DECORATION_LINE], 20, 0}, 
     {"text-decoration-style", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE], 21, 0}, 
-    {"inset-inline-end", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_INSET_INLINE_END], 16, 0}, 
     {"text-justify", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_JUSTIFY], 12, 0}, 
-    {"margin", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_MARGIN], 6, 140}, 
-    {"inset-block-end", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_INSET_BLOCK_END], 15, 143}, 
-    {"align-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ALIGN_SELF], 10, 144}, 
+    {"margin", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_MARGIN], 6, 143}, 
+    {"inset-block-end", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_INSET_BLOCK_END], 15, 144}, 
+    {"align-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ALIGN_SELF], 10, 150}, 
     {"border-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_RADIUS], 13, 0}, 
+    {"inset-inline-end", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_INSET_INLINE_END], 16, 0}, 
     {"mix-blend-mode", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_MIX_BLEND_MODE], 14, 0}, 
     {"border-top-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_LEFT_RADIUS], 22, 0}, 
-    {"border-bottom-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_RIGHT_RADIUS], 26, 0}, 
-    {"word-break", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_WORD_BREAK], 10, 150}, 
+    {"word-break", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_WORD_BREAK], 10, 151}, 
     {"stroke-linejoin", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_STROKE_LINEJOIN], 15, 0}, 
     {"border", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER], 6, 0}, 
-    {NULL, NULL, 0, 0}, 
-    {NULL, NULL, 0, 0}, 
-    {"hyphens", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_HYPHENS], 7, 151}, 
+    {"border-bottom-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_RIGHT_RADIUS], 26, 0}, 
+    {"text-rendering", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_RENDERING], 14, 0}, 
+    {"hyphens", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_HYPHENS], 7, 152}, 
     {"border-top-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_RIGHT_RADIUS], 23, 0}, 
     {NULL, NULL, 0, 0}, 
     {"border-bottom-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_LEFT_RADIUS], 25, 0}, 
-    {"content", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_CONTENT], 7, 152}, 
+    {"content", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_CONTENT], 7, 156}, 
     {NULL, NULL, 0, 0}
 };
 

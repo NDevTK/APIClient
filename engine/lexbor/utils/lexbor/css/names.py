@@ -321,6 +321,10 @@ styles = {
     "object-fit": {"values": ["fill", "contain", "cover", "none", "scale-down"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FILL}"},
     # css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property".
     "scrollbar-width": {"values": ["auto", "thin", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-ui-4 §4.1 "Resizing Boxes: the resize property", with Chrome 155's `auto`.
+    "resize": {"values": ["none", "both", "horizontal", "vertical", "block", "inline", "auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    # SVG 2 §13.10.2 "The 'text-rendering' property".
+    "text-rendering": {"values": ["auto", "optimizespeed", "optimizelegibility", "geometricprecision"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
 
     # https://drafts.csswg.org/css-flexbox/
 

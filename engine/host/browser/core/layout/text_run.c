@@ -681,8 +681,8 @@ static uint32_t *tr_shape_text(const TextRunMeasure *m, size_t from, size_t to, 
 }
 
 /* Shape run `r`'s characters `[from, to)`, HarfBuzz's glyphs stored at `*g` (freed by the caller). The run's
-   element supplies the size and css-fonts-4 §6.3 "Kerning: the font-kerning property"'s `none`, which real
-   Chrome shapes with 'kern' off (Chromium's font_features.cc, for kNoneKerning alone). */
+   element supplies the size, css-fonts-4 §6.3 "Kerning: the font-kerning property"'s `none`, which real
+   Chrome shapes with 'kern' off (Chromium's font_features.cc, for kNoneKerning alone), and `text-rendering`. */
 static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t from, size_t to,
                        HarfBuzzGlyph **g, size_t *start)
 {
@@ -702,6 +702,13 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.script = r->script;
     q.rtl = r->rtl;
     q.kerning = !css_computed_keyword_is(style, "font-kerning", CSS_KEYWORD_NONE);
+    /* SVG 2 §13.10.2 "The 'text-rendering' property"' `optimizeSpeed`, which Chrome 155 shapes with `liga`, `clig`
+       and `calt` off (font_features.cc, where `font-variant-ligatures` is `normal`).
+       Named residual. Not covered: css-fonts-4 §6.4's `font-variant-ligatures`, whose other values decide these
+       features first, and css-text-3's rule that a non-zero `letter-spacing` turns them off. Next diff builds:
+       `font-variant-ligatures` as a property, read here before this keyword. Its absence shows as a ligature
+       Chrome draws (or omits) under an explicit `font-variant-ligatures` this engine treats as `normal`. */
+    q.ligatures = !css_computed_keyword_is(style, "text-rendering", CSS_KEYWORD_OPTIMIZESPEED);
     text = tr_shape_text(m, from, to, start, &len);
     thread_work_begin(&span);
     n = harfbuzz_shaper_shape(&q, text, len, *start, to - from, g);

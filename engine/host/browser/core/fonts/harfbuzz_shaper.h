@@ -46,6 +46,7 @@ typedef struct {
     UScriptCode script;      /* the run's resolved script (core/fonts/run_segmenter.h) */
     bool rtl;                /* the run's bidi embedding level is odd */
     bool kerning;            /* css-fonts-4 §6.3: false exactly for `font-kerning: none` */
+    bool ligatures;          /* HarfBuzz's default `liga`, `clig` and `calt`: false where Chrome turns them off */
 } HarfBuzzShapeRequest;
 
 /* Creates one HarfBuzz face per installed face over its bytes, once per process; installed_font_init calls it

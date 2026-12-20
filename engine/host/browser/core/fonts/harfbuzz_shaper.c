@@ -86,7 +86,8 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
 {
     hb_buffer_t *buf;
     hb_font_t *font;
-    hb_feature_t kern_off = { HB_TAG('k', 'e', 'r', 'n'), 0, 0, (unsigned)-1 };
+    hb_feature_t off[4];
+    unsigned n_off = 0;
     const hb_glyph_info_t *info;
     const hb_glyph_position_t *pos;
     unsigned n, i;
@@ -115,7 +116,13 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
     hb_buffer_set_direction(buf, r->rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     /* One fixed language, so every host shapes alike; the header's residual names the content language. */
     hb_buffer_set_language(buf, hb_language_from_string("en-us", -1));
-    hb_shape(font, buf, r->kerning ? NULL : &kern_off, r->kerning ? 0 : 1);
+    if (!r->kerning) off[n_off++] = (hb_feature_t){ HB_TAG('k', 'e', 'r', 'n'), 0, 0, (unsigned)-1 };
+    if (!r->ligatures) {
+        off[n_off++] = (hb_feature_t){ HB_TAG('l', 'i', 'g', 'a'), 0, 0, (unsigned)-1 };
+        off[n_off++] = (hb_feature_t){ HB_TAG('c', 'l', 'i', 'g'), 0, 0, (unsigned)-1 };
+        off[n_off++] = (hb_feature_t){ HB_TAG('c', 'a', 'l', 't'), 0, 0, (unsigned)-1 };
+    }
+    hb_shape(font, buf, n_off > 0 ? off : NULL, n_off);
     CHECK(hb_buffer_allocation_successful(buf), "out of memory shaping one run of text with HarfBuzz");
     if (r->rtl) hb_buffer_reverse(buf);
     info = hb_buffer_get_glyph_infos(buf, &n);

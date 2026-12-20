@@ -3407,6 +3407,12 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.4.1 "Embedded content"'s `video { object-fit: contain; }`. Its `iframe { border: 2px inset; }`
        is not here: the rasterizer draws no `inset` side (the `hr` rows above say where). */
     { "video", "object-fit", "contain" },
+    /* Chrome 155's html.css, where HTML's rendering section states neither: `textarea { resize:
+       -internal-textarea-auto }`, which Blink computes to `both` (Resize::ApplyValue), and `input, textarea,
+       select, button { text-rendering: auto }`, which stops an inherited value at a form control. */
+    { "textarea", "resize", "both" },
+    { "input", "text-rendering", "auto" },    { "textarea", "text-rendering", "auto" },
+    { "select", "text-rendering", "auto" },   { "button", "text-rendering", "auto" },
 };
 
 /* HTML §15.3.1's `hidden` RULES, which are ATTRIBUTE selectors and therefore outrank every type selector in the

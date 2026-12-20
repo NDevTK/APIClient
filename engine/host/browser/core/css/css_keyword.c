@@ -277,6 +277,16 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        100 under each keyword), so no thickness reaches layout or paint. */
     case CSS_KEYWORDS_SCROLLBAR_WIDTH:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_THIN || k == CSS_KEYWORD_NONE;
+    /* css-ui-4 §4.1 "Resizing Boxes: the resize property": `none | both | horizontal | vertical | block | inline`,
+       and Chrome 155's `auto`, which core/css/css_computed_value.c's cv_keyword computes to `both`. */
+    case CSS_KEYWORDS_RESIZE:
+        return k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_BOTH || k == CSS_KEYWORD_HORIZONTAL ||
+               k == CSS_KEYWORD_VERTICAL || k == CSS_KEYWORD_BLOCK || k == CSS_KEYWORD_INLINE || k == CSS_KEYWORD_AUTO;
+    /* SVG 2 §13.10.2 "The 'text-rendering' property": `auto | optimizeSpeed | optimizeLegibility |
+       geometricPrecision`, which Chrome 155 serializes lowercase. */
+    case CSS_KEYWORDS_TEXT_RENDERING:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_OPTIMIZESPEED || k == CSS_KEYWORD_OPTIMIZELEGIBILITY ||
+               k == CSS_KEYWORD_GEOMETRICPRECISION;
     }
     DFAILF("keyword set %u is none of the sets core/css/css_keyword.h declares", (unsigned)set);
     return false;

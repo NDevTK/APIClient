@@ -158,7 +158,12 @@
     X(FILL,               "fill") \
     X(CONTAIN,            "contain") \
     X(COVER,              "cover") \
-    X(SCALE_DOWN,         "scale-down")
+    X(SCALE_DOWN,         "scale-down") \
+    X(HORIZONTAL,         "horizontal") \
+    X(VERTICAL,           "vertical") \
+    X(OPTIMIZESPEED,      "optimizespeed") \
+    X(OPTIMIZELEGIBILITY, "optimizelegibility") \
+    X(GEOMETRICPRECISION, "geometricprecision")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -222,7 +227,9 @@ typedef enum {
     CSS_KEYWORDS_ISOLATION,
     CSS_KEYWORDS_IMAGE_ORIENTATION,
     CSS_KEYWORDS_OBJECT_FIT,
-    CSS_KEYWORDS_SCROLLBAR_WIDTH
+    CSS_KEYWORDS_SCROLLBAR_WIDTH,
+    CSS_KEYWORDS_RESIZE,
+    CSS_KEYWORDS_TEXT_RENDERING
 } CssKeywordSet;
 
 /* The keyword `ident` (its first `n` bytes) spells, ASCII case-insensitively, or CSS_KEYWORD_INVALID when it

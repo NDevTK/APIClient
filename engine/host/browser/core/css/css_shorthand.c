@@ -2918,6 +2918,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "object-fit", "image-orientation",
         /* css-scrollbars-1 §3, declared standalone. */
         "scrollbar-width",
+        /* css-ui-4 §4.1 and SVG 2 §13.10.2, each declared standalone. */
+        "resize", "text-rendering",
         /* css-masking-1 §5.1 and Appendix A, each declared standalone. */
         "clip-path", "clip",
         /* css-ui-4 §5.1.1 and §6.1, each declared standalone. */
