@@ -20832,8 +20832,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
-    /* Under `--cold-resume-other-build` the resume reads the residue as another binary's: its claim and the host's
-       writer record both name another digest, so every member replays from its recipe. */
+    /* Under `--cold-resume-other-build` the resume reads a residue this binary parked as another binary's: its claim
+       and the host's writer record both name another digest, so every member replays from its recipe. A residue
+       another binary parked reads so without it. */
     int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
@@ -21226,6 +21227,13 @@ int main(int argc, char **argv) {
         cold_residue = claims_other;
     }
     if (cold_resume_path) cold_set_residue_writer(tf_writer);
+    /* A residue another binary parked replays as one this binary's flag forged does, so its rows are the other
+       build's. */
+    if (cold_resume_path && tf_writer != tf_binary) {
+        DCHECK(g_sess == resume_sess, "a resume's session was decided before its residue's writer, by something "
+                                      "other than the resume");
+        g_sess = SESS_RESUME_OTHER;
+    }
 #endif
     /* WHEN THIS ENGINE LEAVES MEMORY — ONE seam, and the two sessions that install it answer it about different
        things because they are measuring different things. The --cold-park session's moment is a statement about

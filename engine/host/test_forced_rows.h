@@ -249,9 +249,10 @@ typedef struct { const char *name; int ok; const char *key; unsigned char sess; 
    SESS_REPARK resumes a residue as a resume does and parks its frontier at its first consultation
    (`--cold-repark`), while every member it resumed still stands as a stub, for a third session to resume.
    A resume is one of two sessions by the build it reads its residue as: SESS_RESUME_SAME resumes a residue this
-   binary parked, so members restore without replay, and SESS_RESUME_OTHER (`--cold-resume-other-build`) reads it
-   as another binary's, so every member replays. SESS_RESUME_EITHER is a row's session only: it states that the
-   row asserts what both resumes owe, and is selected in each. */
+   binary parked, so members restore without replay, and SESS_RESUME_OTHER resumes one another binary parked, or
+   one this binary parked read as another's (`--cold-resume-other-build`), so every member replays.
+   SESS_RESUME_EITHER is a row's session only: it states that the row asserts what both resumes owe, and is
+   selected in each. */
 enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME_SAME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4, SESS_REPARK = 5,
        SESS_RESUME_OTHER = 6, SESS_RESUME_EITHER = 7 };
 
