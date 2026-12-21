@@ -2,6 +2,7 @@
 
 pub mod address_family;
 pub mod auth;
+pub mod backoff_entry;
 pub mod base64;
 pub mod chunked_upload_data_stream;
 pub mod completion_once_callback;
@@ -27,6 +28,7 @@ pub mod network_handle;
 pub mod privacy_mode;
 pub mod proxy_chain;
 pub mod proxy_server;
+pub mod rand_util;
 pub mod registry_controlled_domains;
 pub mod request_priority;
 pub mod session_usage;
@@ -50,6 +52,8 @@ pub mod weak_ptr;
 #[cfg(windows)]
 pub mod win;
 
+#[cfg(test)]
+mod backoff_entry_unittest;
 #[cfg(test)]
 mod chunked_upload_data_stream_unittest;
 #[cfg(test)]

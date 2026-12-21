@@ -174,6 +174,13 @@ impl Sub for TimeTicks {
     }
 }
 
+/// base::TickClock for a component that only reads it: NowTicks through a shared reference, so the clock can be
+/// the task runner the component runs on, whose tick clock is base::TimeTicks::Now for it.
+pub trait TickClock {
+    /// TickClock::NowTicks.
+    fn now_ticks(&self) -> TimeTicks;
+}
+
 /// base::Clock and base::TickClock: where a component that stamps its results reads the time. The zone supplies
 /// the clock and records each reading as the flow's input.
 pub trait Clock {

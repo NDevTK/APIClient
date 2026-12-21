@@ -15,7 +15,7 @@ use std::collections::BinaryHeap;
 use std::rc::Rc;
 
 use super::location::Location;
-use super::time::{Time, TimeDelta, TimeTicks};
+use super::time::{TickClock, Time, TimeDelta, TimeTicks};
 
 /// base::OnceClosure.
 pub type OnceClosure = Box<dyn FnOnce()>;
@@ -271,6 +271,13 @@ impl SingleThreadTaskRunner {
                 .set(self.now.get() + (later_ticks - self.now_ticks()));
             self.now_ticks.set(later_ticks);
         }
+    }
+}
+
+/// The runner's tick clock is base::TimeTicks::Now for the code it runs.
+impl TickClock for SingleThreadTaskRunner {
+    fn now_ticks(&self) -> TimeTicks {
+        self.now_ticks.get()
     }
 }
 
