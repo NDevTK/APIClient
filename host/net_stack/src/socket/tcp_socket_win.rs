@@ -467,14 +467,11 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    /// The readiness a socket's owner was told, in order: each write result and whether a read may go again.
+    type Told = Rc<RefCell<Vec<(Option<NetError>, bool)>>>;
+
     /// A connected pair over loopback: the socket under test, with the readiness it was told, and the peer.
-    fn pair(
-        pump: &Rc<MessagePumpForIo>,
-    ) -> (
-        Rc<TcpSocketWin>,
-        Rc<RefCell<Vec<(Option<NetError>, bool)>>>,
-        TcpStream,
-    ) {
+    fn pair(pump: &Rc<MessagePumpForIo>) -> (Rc<TcpSocketWin>, Told, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
         let (peer, _) = listener.accept().expect("accept");
