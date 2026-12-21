@@ -1,6 +1,8 @@
 //! url/gurl_unittest.cc at 155.0.8059.84, and WPT url/resources/urltestdata.json at the same Chromium tag run
-//! through GURL as Blink's URL constructor runs it: a case passes as WPT expects, or fails as Chrome 155 on Linux
-//! fails it, per web_tests/platform/linux's url-constructor.any -expected.txt files.
+//! through GURL as Blink's URL constructor runs it: a case passes as WPT expects, or fails as Chrome 155 on this
+//! OS fails it, per that OS's url-constructor.any -expected.txt files under web_tests/platform (testdata/linux
+//! from platform/linux, whose platform/mac files are byte-identical at the tag; testdata/win from platform/win,
+//! where url_canon_relative.cc's WIN32 drive-letter and UNC arms make thirteen more rows differ).
 
 use super::gurl::Gurl;
 use super::third_party::mozilla::url_parse::{PORT_INVALID, PORT_UNSPECIFIED};
@@ -65,7 +67,7 @@ fn reported_value(value: &str) -> String {
     ))
 }
 
-/// What Chrome 155 does where it fails a url-constructor.any.js case on Linux: its -expected.txt lines, by test
+/// What Chrome 155 does where it fails a url-constructor.any.js case on this OS: its -expected.txt lines, by test
 /// name, with the assertion that failed.
 fn chrome_failures() -> std::collections::HashMap<String, String> {
     let mut failures = std::collections::HashMap::new();
@@ -73,7 +75,11 @@ fn chrome_failures() -> std::collections::HashMap<String, String> {
         "url-constructor.any_include=file-expected.txt",
         "url-constructor.any_exclude=(file_javascript_mailto)-expected.txt",
     ] {
-        let path = format!("{}/src/url/testdata/{file}", env!("CARGO_MANIFEST_DIR"));
+        let platform = if cfg!(windows) { "win" } else { "linux" };
+        let path = format!(
+            "{}/src/url/testdata/{platform}/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        );
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let mut lines = text.lines();
         while let Some(line) = lines.next() {
