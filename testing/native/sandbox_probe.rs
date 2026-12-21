@@ -1294,7 +1294,8 @@ mod probe {
     }
 
     /// The OS error of loading the DLL file `name`, which is no image, by its name alone:
-    /// ERROR_BAD_EXE_FORMAT (193) where the loader's search finds it, ERROR_MOD_NOT_FOUND (126) where it does not.
+    /// ERROR_BAD_EXE_FORMAT (193) where the search finds it, ERROR_FILE_NOT_FOUND (2) where it does not: what Windows
+    /// Server 2025 answers a load as a data file, where an executable image reads ERROR_MOD_NOT_FOUND.
     fn load_by_name(name: &str) -> i32 {
         use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_DATAFILE, LoadLibraryExW};
         // SAFETY: a NUL-terminated name and no file handle.
@@ -1353,13 +1354,21 @@ mod probe {
         };
         let ktm = transaction_manager();
         let before = act();
+        // GetSecurityInfo loads the library it is written in at its first call, which the engine's final token
+        // cannot read.
+        logon_entries();
         let read: Vec<std::path::PathBuf> = match role {
             Role::Network => vec![beside_me(planted)],
             Role::Engine | Role::Chrome => Vec::new(),
         };
         let read: Vec<&std::path::Path> = read.iter().map(|p| p.as_path()).collect();
         let mut locked = lockdown(role, &read);
-        let mut chan = locked.channel();
+        // Kept for the process, so a panic after the lockdown reaches the report, which has no other stream.
+        let mut chan: &'static apiclient_sandbox::Channel = Box::leak(Box::new(locked.channel()));
+        std::panic::set_hook(Box::new(move |why| {
+            let mut chan = chan;
+            let _ = write!(chan, "panic={why}");
+        }));
         let _sealed = locked.seal();
         let after = act();
         let mut line = format!(
@@ -1452,7 +1461,7 @@ mod probe {
                 "DLL search: a file beside the program",
                 fact(&network, "dll"),
                 found,
-                fact(&network, "dll") == "193,126" && found == 193,
+                fact(&network, "dll") == "193,2" && found == 193,
             ),
             // ERROR_COMMITMENT_LIMIT: the network role's job, not the system, refuses the pages the engine's job and
             // this process commit.
