@@ -2739,6 +2739,192 @@ quic_hints_cases!(
     quic_hints_wildcard_broken_alternative_service,
 );
 
+/// TryQuicByDefault: https servers alone are offered QUIC at their own port, until it is broken.
+#[test]
+fn try_quic_by_default() {
+    let t = HttpServerPropertiesTest::new();
+    let https_server1 = shp("https", "foo.test", 443);
+    let https_server2 = shp("https", "bar.test", 8443);
+    let http_server = shp("http", "foo.test", 80);
+    let key = &t.network_anonymization_key1;
+    let infos = |server| t.impl_.get_alternative_service_infos(server, key);
+
+    assert!(infos(&https_server1).is_empty());
+    t.impl_.set_try_quic_by_default(true);
+
+    let alt_svc1 = infos(&https_server1);
+    assert_eq!(1, alt_svc1.len());
+    let service1 = alt_svc1[0].alternative_service();
+    assert_eq!(*service1, alt(NextProto::Quic, "foo.test", 443));
+    assert_eq!(Time::MAX, alt_svc1[0].expiration());
+    assert_eq!(
+        default_supported_quic_versions(),
+        alt_svc1[0].advertised_versions()
+    );
+    let alt_svc2 = infos(&https_server2);
+    assert_eq!(1, alt_svc2.len());
+    assert_eq!(
+        *alt_svc2[0].alternative_service(),
+        alt(NextProto::Quic, "bar.test", 8443)
+    );
+    assert!(infos(&http_server).is_empty());
+
+    t.impl_.mark_alternative_service_broken(service1, key);
+    assert!(infos(&https_server1).is_empty());
+    assert_eq!(1, infos(&https_server2).len());
+    t.fast_forward_by(TimeDelta::from_minutes(5));
+    assert_eq!(1, infos(&https_server1).len());
+
+    t.impl_
+        .mark_alternative_service_broken_until_default_network_changes(service1, key);
+    assert!(infos(&https_server1).is_empty());
+    t.impl_.on_default_network_changed();
+    assert_eq!(1, infos(&https_server1).len());
+
+    t.impl_.set_try_quic_by_default(false);
+    assert!(infos(&https_server1).is_empty());
+}
+
+/// TryQuicByDefaultWithNetworkIsolationKey: a service broken under one key is offered under another.
+#[test]
+fn try_quic_by_default_with_network_isolation_key() {
+    let t = HttpServerPropertiesTest::new();
+    let _feature = ScopedPartitionConnectionsByNetworkIsolationKey::new(true);
+    let properties = t.new_properties();
+    properties.set_try_quic_by_default(true);
+    let (key1, key2) = (&t.network_anonymization_key1, &t.network_anonymization_key2);
+    let https_server = shp("https", "foo.test", 443);
+
+    let alt_svc = properties.get_alternative_service_infos(&https_server, key1);
+    assert_eq!(1, alt_svc.len());
+    properties.mark_alternative_service_broken(alt_svc[0].alternative_service(), key1);
+    assert!(
+        properties
+            .get_alternative_service_infos(&https_server, key1)
+            .is_empty()
+    );
+    assert_eq!(
+        1,
+        properties
+            .get_alternative_service_infos(&https_server, key2)
+            .len()
+    );
+}
+
+/// The alternative ports `server` is offered.
+fn alternative_ports(t: &HttpServerPropertiesTest, server: &SchemeHostPort) -> Vec<u16> {
+    t.impl_
+        .get_alternative_service_infos(server, &t.network_anonymization_key1)
+        .iter()
+        .map(|info| {
+            let service = info.alternative_service();
+            assert_eq!(service.protocol, Some(NextProto::Quic));
+            assert_eq!(service.host, server.host());
+            service.port
+        })
+        .collect()
+}
+
+/// DynamicWildcardQuicHints: a wildcard set after construction holds for the hosts under it, each broken alone.
+#[test]
+fn dynamic_wildcard_quic_hints() {
+    let t = HttpServerPropertiesTest::new();
+    let subdomain1 = shp("https", "mail.example.test", 443);
+    let subdomain2 = shp("https", "docs.example.test", 443);
+    assert!(alternative_ports(&t, &subdomain1).is_empty());
+
+    t.impl_
+        .set_known_quic_alternative_service(".example.test", 443, 443, true);
+    assert_eq!(alternative_ports(&t, &subdomain1), [443]);
+    assert_eq!(alternative_ports(&t, &subdomain2), [443]);
+    assert!(alternative_ports(&t, &shp("https", "notexample.test", 443)).is_empty());
+
+    t.impl_.mark_alternative_service_broken(
+        &alt(NextProto::Quic, "mail.example.test", 443),
+        &t.network_anonymization_key1,
+    );
+    assert!(alternative_ports(&t, &subdomain1).is_empty());
+    assert_eq!(alternative_ports(&t, &subdomain2), [443]);
+}
+
+/// NestedWildcardQuicHints: the longest wildcard a host is under wins, whatever the order of its siblings.
+#[test]
+fn nested_wildcard_quic_hints() {
+    let t = HttpServerPropertiesTest::new();
+    for (suffix, alternate_port) in [
+        (".google.com", 443),
+        (".subdomaina.google.com", 8443),
+        (".subdomainb.google.com", 9443),
+    ] {
+        t.impl_
+            .set_known_quic_alternative_service(suffix, 443, alternate_port, true);
+    }
+    for (host, port) in [
+        ("test.subdomaina.google.com", 8443),
+        ("test.subdomainb.google.com", 9443),
+        ("api.google.com", 443),
+        ("mail.google.com", 443),
+        ("video.google.com", 443),
+        ("zoo.google.com", 443),
+        ("subdomaina.google.com", 443),
+    ] {
+        assert_eq!(
+            alternative_ports(&t, &shp("https", host, 443)),
+            [port],
+            "{host}"
+        );
+    }
+    assert!(alternative_ports(&t, &shp("https", "google.com", 443)).is_empty());
+}
+
+/// TryQuicByDefaultPrecedence: a hint or a canonical host precedes the default, broken or not.
+#[test]
+fn try_quic_by_default_precedence() {
+    let t = HttpServerPropertiesTest::new();
+    t.impl_.set_try_quic_by_default(true);
+    t.impl_
+        .set_known_quic_alternative_service("exact.test", 443, 8443, false);
+    t.impl_
+        .set_known_quic_alternative_service(".wildcard.test", 443, 9443, true);
+    for (host, port) in [
+        ("exact.test", 8443),
+        ("sub.wildcard.test", 9443),
+        ("fallback.test", 443),
+    ] {
+        assert_eq!(
+            alternative_ports(&t, &shp("https", host, 443)),
+            [port],
+            "{host}"
+        );
+    }
+
+    // A broken hint is no reason to try the origin's own port.
+    let key = &t.network_anonymization_key1;
+    t.impl_
+        .mark_alternative_service_broken(&alt(NextProto::Quic, "exact.test", 8443), key);
+    assert!(alternative_ports(&t, &shp("https", "exact.test", 443)).is_empty());
+
+    // Nor is a canonical host's broken alternative service.
+    let canonical_alt_svc = alt(NextProto::Quic, "canonical.test", 443);
+    t.impl_.set_quic_alternative_service(
+        &shp("https", "bar.c.youtube.com", 443),
+        key,
+        &canonical_alt_svc,
+        t.test_clock.0.get() + TimeDelta::from_days(1),
+        &default_supported_quic_versions(),
+    );
+    let canonical_match_server = shp("https", "foo.c.youtube.com", 443);
+    let infos = || {
+        t.impl_
+            .get_alternative_service_infos(&canonical_match_server, key)
+    };
+    assert_eq!(1, infos().len());
+    assert_eq!(canonical_alt_svc, *infos()[0].alternative_service());
+    t.impl_
+        .mark_alternative_service_broken(&canonical_alt_svc, key);
+    assert!(infos().is_empty());
+}
+
 /// RequiresHTTP11 and MaybeForceHTTP11, partitioned, so the key is respected; wss is https.
 #[test]
 fn requires_http11() {

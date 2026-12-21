@@ -27,9 +27,6 @@ pub const ENFORCE_ONE_RFC6962_CT_POLICY: bool = false;
 /// kAlpsParsing: FEATURE_ENABLED_BY_DEFAULT, so AlpsDecoder parses ACCEPT_CH frames.
 pub const ALPS_PARSING: bool = true;
 
-/// kAlpsClientHintParsing: FEATURE_ENABLED_BY_DEFAULT.
-pub const ALPS_CLIENT_HINT_PARSING: bool = true;
-
 /// kInitialDelayForBrokenAlternativeService and kMaxDelayForBrokenAlternativeService, both
 /// FEATURE_DISABLED_BY_DEFAULT, each with its TimeDelta param: Some(the param) while the feature is enabled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -834,6 +834,55 @@ fn increase_send_window_size_overflow() {
     assert_eq!(ERR_HTTP2_FLOW_CONTROL_ERROR, delegate.wait_for_close(&env));
 }
 
+/// Cancelling a stream with unwritten DATA queued, its send window near i32::MAX, discards the DATA; the refund
+/// reaches a stream the session has removed and overflows nothing (crbug.com/512103527).
+#[test]
+fn cancel_stream_with_pending_data_and_send_window_size_overflow() {
+    let mut spdy_util = SpdyTestUtil::new();
+    let mut script = SocketScript::default();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, POST_BODY.len() as i64, LOWEST, &[]);
+    script.add_write(&req);
+    script.add_read_pause();
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    script.add_read(&resp);
+    script.add_read_pause();
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_CANCEL);
+    script.add_write(&rst);
+    script.add_read_eof();
+
+    let env = script.create_default_spdy_session();
+    let session = env.session();
+    let stream = create_stream(
+        &env,
+        SpdyStreamType::Bidirectional,
+        false,
+        TimeDelta::default(),
+    );
+    let delegate = StreamDelegateSendImmediate::new(&stream, POST_BODY);
+    set_delegate(&stream, &delegate);
+    send_post_headers(&stream);
+    env.run_until_paused();
+
+    // The reply is read here: the delegate queues the DATA frame, which is not written yet.
+    env.resume();
+
+    let old_send_window_size = stream.get().unwrap().send_window_size();
+    assert!(old_send_window_size > 0);
+    stream
+        .get()
+        .unwrap()
+        .increase_send_window_size(i32::MAX - old_send_window_size);
+    assert_eq!(i32::MAX, stream.get().unwrap().send_window_size());
+
+    stream.get().unwrap().cancel(ERR_ABORTED);
+    assert!(stream.get().is_none());
+
+    env.resume();
+    env.run_until_condition(|| session.get().is_none());
+    assert!(env.all_write_data_consumed());
+    assert!(env.all_read_data_consumed());
+}
+
 /// StallStream: the stream's send window, taken down to 0.
 fn stall_stream(stream: &WeakPtr<SpdyStream>) {
     let stream = stream.get().expect("the stream is alive");

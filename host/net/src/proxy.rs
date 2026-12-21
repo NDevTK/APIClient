@@ -13,7 +13,7 @@
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
 use apiclient_net_stack::base::proxy_chain::ProxyChain;
 use apiclient_net_stack::base::proxy_server::{ProxyServer, Scheme};
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 
 /// Where a send's connection goes: straight to the URL's host, or through a proxy, named as the Send states it
 /// (`http://host:port`, or `socks5h://host:port`, whose proxy resolves the name as Chrome's SOCKS5 client asks it
@@ -195,8 +195,8 @@ fn in_prefix(a: IpAddr, prefix: IpAddr, bits: u8) -> bool {
     a & mask == p & mask
 }
 
-/// ProxyHostMatchingRules::MatchesImplicitRules: localhost and its subdomains, loopback (IPv4-mapped included)
-/// and link-local addresses, and on Windows the name `loopback`.
+/// ProxyHostMatchingRules::MatchesImplicitRules: localhost and its subdomains, loopback, unspecified and
+/// link-local addresses, their IPv4-mapped forms included, and on Windows the name `loopback`.
 fn implicit(t: &Target<'_>) -> bool {
     let h = t.host;
     let localhost = h == "localhost"
@@ -206,17 +206,9 @@ fn implicit(t: &Target<'_>) -> bool {
     let windows = cfg!(windows) && (h == "loopback" || h == "loopback.");
     localhost
         || windows
-        || ip_of(h).is_some_and(|a| match a {
-            IpAddr::V4(v) => v.is_loopback() || v.is_link_local(),
-            IpAddr::V6(v) => {
-                v.is_loopback()
-                    || in_prefix(
-                        a,
-                        IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0)),
-                        10,
-                    )
-                    || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback())
-            }
+        || ip_of(h).is_some_and(|a| match a.to_canonical() {
+            IpAddr::V4(v) => v.is_loopback() || v.is_unspecified() || v.is_link_local(),
+            IpAddr::V6(v) => v.is_loopback() || v.is_unspecified() || v.is_unicast_link_local(),
         })
 }
 
@@ -498,6 +490,12 @@ mod tests {
             "https://[::1]/",
             "https://169.254.1.1/",
             "https://[fe80::1]/",
+            "https://[fe91::1]/",
+            "https://[::ffff:169.254.3.2]/",
+            "https://0.0.0.0/",
+            "https://[::]/",
+            "https://[::ffff:0.0.0.0]/",
+            "https://[::ffff:0:0]/",
         ];
         for u in direct {
             assert_eq!(proxied(&c, u), None, "{u} is bypassed");
@@ -507,6 +505,9 @@ mod tests {
             "https://11.0.0.1/",
             "https://api.test/",
             "https://[::3]/",
+            "https://0.0.0.1/",
+            "https://[::ffff:0.0.0.1]/",
+            "https://[::ffff:0:0.0.0.0]/",
         ];
         for u in via {
             assert_eq!(
@@ -516,10 +517,9 @@ mod tests {
             );
         }
         let c = config(&[("https_proxy", "p.test:1"), ("no_proxy", "<-loopback>")]).unwrap();
-        assert!(
-            proxied(&c, "https://127.0.0.1/").is_some(),
-            "<-loopback> proxies the implicit bypasses"
-        );
+        for u in ["https://127.0.0.1/", "https://0.0.0.0/", "https://[::]/"] {
+            assert!(proxied(&c, u).is_some(), "<-loopback> proxies {u}");
+        }
     }
 
     #[test]

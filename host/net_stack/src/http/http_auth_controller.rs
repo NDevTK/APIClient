@@ -123,8 +123,17 @@ impl HttpAuthController {
 
     /// MaybeGenerateAuthToken: the token for `request`, when an identity is chosen or the cache holds one for
     /// the request's path. OK with no token to send; ERR_IO_PENDING until `run_posted_tasks` finishes it.
-    pub fn maybe_generate_auth_token(&mut self, request: &HttpRequestInfo) -> NetError {
+    ///
+    /// `ssl_info` is the connection's the token goes over, as `handle_auth_challenge` is given for its replies;
+    /// empty for a proxy's and an http origin's. A connection-based handler made over another certificate is
+    /// dropped rather than asked for a token, and the next challenge starts the scheme over.
+    pub fn maybe_generate_auth_token(
+        &mut self,
+        request: &HttpRequestInfo,
+        ssl_info: &SslInfo,
+    ) -> NetError {
         debug_assert!(self.auth_info.is_none(), "no prompt is pending");
+        self.invalidate_if_server_cert_changed(ssl_info.cert.as_ref());
         let needs_auth = self.have_auth() || self.select_preemptive_auth();
         if !needs_auth {
             return OK;
@@ -212,6 +221,19 @@ impl HttpAuthController {
         }
     }
 
+    /// InvalidateIfServerCertChanged: a connection-based scheme's rounds must stay with one server certificate, so
+    /// its handler goes when `cert` is not the one it was made over.
+    fn invalidate_if_server_cert_changed(&mut self, cert: Option<&Arc<X509Certificate>>) {
+        if self
+            .handler
+            .as_deref()
+            .is_some_and(|h| h.is_connection_based())
+            && !server_cert_matches(self.handler_server_cert.as_ref(), cert)
+        {
+            self.invalidate_current_handler(InvalidateHandlerAction::Handler);
+        }
+    }
+
     /// HandleAuthChallenge: reads the target's challenges in `headers`. The attempt in progress is judged first;
     /// then, while no handler stands, the best challenge's handler is made and an identity chosen. With no
     /// identity left, the challenge to prompt for is kept for TakeAuthInfo. OK, or for a tunnel's 407 with no
@@ -226,15 +248,7 @@ impl HttpAuthController {
         debug_assert!(self.auth_scheme_host_port.is_valid());
         debug_assert!(self.auth_info.is_none(), "no prompt is pending");
 
-        // A connection-based scheme's rounds must stay with one server certificate.
-        if self
-            .handler
-            .as_deref()
-            .is_some_and(|h| h.is_connection_based())
-            && !server_cert_matches(self.handler_server_cert.as_ref(), ssl_info.cert.as_ref())
-        {
-            self.invalidate_current_handler(InvalidateHandlerAction::Handler);
-        }
+        self.invalidate_if_server_cert_changed(ssl_info.cert.as_ref());
 
         if self.have_auth() {
             let mut challenge_used = Vec::new();

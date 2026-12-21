@@ -149,7 +149,7 @@ impl ExtensionVisitorInterface for AcceptChParser {
         if self.error.is_some() || !features::ALPS_PARSING {
             return false;
         }
-        if frame_type != SpdyFrameType::ACCEPT_CH.0 || !features::ALPS_CLIENT_HINT_PARSING {
+        if frame_type != SpdyFrameType::ACCEPT_CH.0 {
             return false;
         }
         if stream_id != 0 {

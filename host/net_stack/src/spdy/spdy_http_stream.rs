@@ -603,14 +603,9 @@ impl HttpStream for SpdyHttpStream {
         self.multiplexed.get_ssl_info()
     }
 
-    /// GetRemoteEndpoint: the session's peer. Under kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect,
-    /// disabled by default, MultiplexedHttpStream's would answer and drain a disconnected session; that arm is
-    /// not ported.
+    /// GetRemoteEndpoint: MultiplexedHttpStream's, the session's, which drains a disconnected session.
     fn get_remote_endpoint(&self) -> Result<IpEndPoint, NetError> {
-        match self.spdy_session.get() {
-            Some(session) => session.get_peer_address(),
-            None => Err(ERR_SOCKET_NOT_CONNECTED),
-        }
+        self.multiplexed.get_remote_endpoint()
     }
 
     fn set_priority(&self, priority: RequestPriority) {

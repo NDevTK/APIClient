@@ -30,7 +30,8 @@ pub fn proxy_authorization_for_round(
     auth: &mut HttpAuthController,
     endpoint: &HostPortPair,
 ) -> Result<Option<Vec<u8>>, NetError> {
-    let mut rv = auth.maybe_generate_auth_token(&tunnel_request_info(endpoint));
+    let mut rv =
+        auth.maybe_generate_auth_token(&tunnel_request_info(endpoint), &SslInfo::default());
     if rv == ERR_IO_PENDING {
         rv = auth
             .run_posted_tasks()

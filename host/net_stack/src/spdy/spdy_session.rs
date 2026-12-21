@@ -40,6 +40,7 @@ use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::timer::OneShotTimer;
 use crate::base::weak_ptr::{WeakPtr, WeakPtrFactory};
+use crate::cert::cert_status_flags::is_cert_status_error;
 use crate::from_here;
 use crate::http::alternative_service::process_alternative_services;
 use crate::http::http_server_properties::HttpServerPropertiesWriter;
@@ -429,6 +430,9 @@ pub struct SpdySession {
     availability_state: Cell<AvailabilityState>,
     read_state: Cell<ReadState>,
     write_state: Cell<WriteState>,
+    /// DoDrainSessionAsync's task is posted and has not run: the session is unavailable, reads no more, and
+    /// closing its last stream does not drain it early.
+    drain_session_pending: Cell<bool>,
     error_on_close: Cell<NetError>,
     error_on_unavailable: Cell<NetError>,
     initial_settings: SettingsMap,
@@ -530,6 +534,7 @@ impl SpdySession {
             availability_state: Cell::new(AvailabilityState::Available),
             read_state: Cell::new(ReadState::DoRead),
             write_state: Cell::new(WriteState::Idle),
+            drain_session_pending: Cell::new(false),
             error_on_close: Cell::new(OK),
             error_on_unavailable: Cell::new(OK),
             initial_settings,
@@ -755,10 +760,11 @@ impl SpdySession {
 
     /// ConfirmHandshake: OK, an error, or ERR_IO_PENDING until `callback` runs.
     pub fn confirm_handshake(&self, callback: CompletionOnceCallback) -> NetError {
-        match self.availability_state.get() {
-            AvailabilityState::GoingAway => return ERR_FAILED,
-            AvailabilityState::Draining => return ERR_CONNECTION_CLOSED,
-            AvailabilityState::Available => {}
+        if self.is_draining_or_drain_pending() {
+            return ERR_CONNECTION_CLOSED;
+        }
+        if self.availability_state.get() == AvailabilityState::GoingAway {
+            return ERR_FAILED;
         }
         let mut rv = ERR_IO_PENDING;
         if !self.in_confirm_handshake.get() {
@@ -963,6 +969,10 @@ impl SpdySession {
         self.availability_state.get() == AvailabilityState::Draining
     }
 
+    fn is_draining_or_drain_pending(&self) -> bool {
+        self.is_draining() || self.drain_session_pending.get()
+    }
+
     /// CloseSessionOnError: drains with `err`, an error.
     pub fn close_session_on_error(
         &self,
@@ -1022,6 +1032,7 @@ impl SpdySession {
         if self.active_streams.borrow().is_empty()
             && self.created_streams.borrow().is_empty()
             && self.availability_state.get() == AvailabilityState::GoingAway
+            && !self.drain_session_pending.get()
         {
             self.do_drain_session(OK, "Finished going away", false);
         }
@@ -1203,10 +1214,11 @@ impl SpdySession {
         request: &WeakPtr<SpdyStreamRequest>,
     ) -> (NetError, WeakPtr<SpdyStream>) {
         let live_request = request.get().expect("a request is alive");
-        match self.availability_state.get() {
-            AvailabilityState::GoingAway => return (ERR_FAILED, WeakPtr::null()),
-            AvailabilityState::Draining => return (ERR_CONNECTION_CLOSED, WeakPtr::null()),
-            AvailabilityState::Available => {}
+        if self.is_draining_or_drain_pending() {
+            return (ERR_CONNECTION_CLOSED, WeakPtr::null());
+        }
+        if self.availability_state.get() == AvailabilityState::GoingAway {
+            return (ERR_FAILED, WeakPtr::null());
         }
         if self.active_streams.borrow().len() + self.created_streams.borrow().len()
             < self.max_concurrent_streams.get()
@@ -1224,11 +1236,8 @@ impl SpdySession {
     }
 
     fn create_stream(&self, request: &SpdyStreamRequest) -> (NetError, WeakPtr<SpdyStream>) {
-        match self.availability_state.get() {
-            AvailabilityState::GoingAway => return (ERR_FAILED, WeakPtr::null()),
-            AvailabilityState::Draining => return (ERR_CONNECTION_CLOSED, WeakPtr::null()),
-            AvailabilityState::Available => {}
-        }
+        assert_eq!(self.availability_state.get(), AvailabilityState::Available);
+        assert!(!self.drain_session_pending.get());
         let connected = self.socket().is_connected();
         if !connected {
             self.do_drain_session_async(
@@ -1323,6 +1332,9 @@ impl SpdySession {
 
     /// ProcessPendingStreamRequests: completes, in posted tasks, as many queued requests as the limit allows.
     fn process_pending_stream_requests(&self) {
+        if self.availability_state.get() != AvailabilityState::Available {
+            return;
+        }
         let in_use = self.active_streams.borrow().len() + self.created_streams.borrow().len();
         let max_requests_to_process = self.max_concurrent_streams.get().saturating_sub(in_use);
         for _ in 0..max_requests_to_process {
@@ -1353,10 +1365,6 @@ impl SpdySession {
             .borrow_mut()
             .on_stream_destruction(owned_stream.stream_id());
         self.delete_stream(owned_stream, status);
-        if self.active_streams.borrow().is_empty() && self.created_streams.borrow().is_empty() {
-            // The session owns its socket, so no socket pool waits on it.
-            self.maybe_finish_going_away();
-        }
     }
 
     fn close_created_stream_iterator(&self, stream: &Rc<SpdyStream>, status: NetError) {
@@ -1427,7 +1435,7 @@ impl SpdySession {
 
     fn pump_read_loop(&self, expected_read_state: ReadState, result: NetError) {
         assert!(!self.in_io_loop.get());
-        if self.availability_state.get() == AvailabilityState::Draining {
+        if self.is_draining_or_drain_pending() {
             return;
         }
         let _ = self.do_read_loop(expected_read_state, result);
@@ -1454,7 +1462,7 @@ impl SpdySession {
                     result = self.do_read_complete(result);
                 }
             }
-            if self.availability_state.get() == AvailabilityState::Draining {
+            if self.is_draining_or_drain_pending() {
                 break;
             }
             if result == ERR_IO_PENDING {
@@ -1522,7 +1530,7 @@ impl SpdySession {
         while !available_data.is_empty() {
             let bytes_processed = framer.process_input(available_data, &mut SessionVisitor(self));
             available_data = &available_data[bytes_processed..];
-            if self.availability_state.get() == AvailabilityState::Draining {
+            if self.is_draining_or_drain_pending() {
                 return ERR_CONNECTION_CLOSED;
             }
             debug_assert_eq!(framer.spdy_framer_error(), SpdyFramerError::SPDY_NO_ERROR);
@@ -2019,7 +2027,9 @@ impl SpdySession {
         assert!(previous.is_none(), "stream {stream_id} is activated once");
     }
 
-    /// DeleteStream: the stream, removed from its map, closes and is destroyed.
+    /// DeleteStream: the stream, removed from its map, closes and is destroyed. A going-away session left with no
+    /// stream drains before the pending requests are read, so none is popped by a session about to drain. The
+    /// session owns its socket, so no socket pool stalled on it drains it here.
     fn delete_stream(&self, stream: Rc<SpdyStream>, status: NetError) {
         let in_flight = self.in_flight_write_stream.borrow().get();
         if in_flight.is_some_and(|s| Rc::ptr_eq(&s, &stream)) {
@@ -2034,6 +2044,7 @@ impl SpdySession {
             self.maybe_disable_broken_connection_detection();
         }
         stream.on_close(status);
+        self.maybe_finish_going_away();
         if self.availability_state.get() == AvailabilityState::Available {
             self.process_pending_stream_requests();
         }
@@ -2060,6 +2071,7 @@ impl SpdySession {
     /// DoDrainSession: the session stops taking streams, fails its streams with `err`, sends GOAWAY unless the
     /// error is one the peer caused or already knows, and writes what is queued.
     fn do_drain_session(&self, err: NetError, _description: &str, force_send_go_away: bool) {
+        self.drain_session_pending.set(false);
         if self.availability_state.get() == AvailabilityState::Draining {
             return;
         }
@@ -2097,8 +2109,14 @@ impl SpdySession {
         self.maybe_post_write_loop();
     }
 
+    /// DoDrainSessionAsync: the session is unavailable now, and drains in a posted task, so a caller with a
+    /// stream's consumer on the stack fails no other stream or request under it.
     fn do_drain_session_async(&self, err: NetError, description: String, force_send_go_away: bool) {
+        if self.is_draining_or_drain_pending() {
+            return;
+        }
         self.make_unavailable(err);
+        self.drain_session_pending.set(true);
         let weak = self.get_weak_ptr();
         self.task_runner.post_task(
             from_here!(),
@@ -2238,6 +2256,12 @@ impl SpdySession {
         altsvc_vector: &AlternativeServiceVector,
     ) {
         if self.spdy_session_key.session_usage() == SessionUsage::Proxy && stream_id != 0 {
+            return;
+        }
+        // Alternative services outlive the connection, so one whose certificate has an error, a bypassed one
+        // included, states none.
+        let ssl_info = MultiplexedSession::get_ssl_info(self);
+        if !ssl_info.is_some_and(|i| i.is_valid() && !is_cert_status_error(i.cert_status)) {
             return;
         }
         if stream_id == 0 {
@@ -2447,9 +2471,11 @@ impl SpdySession {
         debug_assert!(delta_window_size >= 1);
         let max_delta_window_size = i32::MAX - self.session_send_window_size.get();
         if delta_window_size > max_delta_window_size {
-            self.do_drain_session(
+            // Discarding a cancelled stream's queued data refunds the window with that stream's consumer on the
+            // stack.
+            self.do_drain_session_async(
                 ERR_HTTP2_PROTOCOL_ERROR,
-                &format!(
+                format!(
                     "Received WINDOW_UPDATE [delta: {delta_window_size}] for session overflows \
                      session_send_window_size_ [current: {}]",
                     self.session_send_window_size.get()
@@ -2535,8 +2561,12 @@ impl SpdySession {
     }
 
     /// ResumeSendStalledStreams: while the session's window is open, streams stalled on it resume by priority;
-    /// those their own window still stalls are queued again.
+    /// those their own window still stalls are queued again. A draining session resumes none; one going away
+    /// still does, so streams the peer accepted before its GOAWAY finish.
     fn resume_send_stalled_streams(&self) {
+        if self.is_draining_or_drain_pending() {
+            return;
+        }
         let mut streams_to_requeue = VecDeque::new();
         while !self.is_send_stalled() {
             let stream_id = self.pop_stream_to_possibly_resume();
@@ -2699,10 +2729,19 @@ impl MultiplexedSession for SpdySession {
         self.socket().get_ssl_info()
     }
 
-    /// GetRemoteEndpoint: GetPeerAddress. Under kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect,
-    /// disabled by default, a disconnected socket also drains the session; that arm is not ported.
+    /// GetRemoteEndpoint: GetPeerAddress, and a disconnected socket drains the session
+    /// (kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect, enabled by default), so it leaves the pool
+    /// before a retry can take it again.
     fn get_remote_endpoint(&self) -> Result<IpEndPoint, NetError> {
-        self.get_peer_address()
+        let rv = self.get_peer_address();
+        if matches!(rv, Err(ERR_SOCKET_NOT_CONNECTED)) {
+            self.do_drain_session_async(
+                ERR_CONNECTION_CLOSED,
+                "Remote endpoint disconnected".to_string(),
+                false,
+            );
+        }
+        rv
     }
 
     fn get_accept_ch_via_alps(&self, scheme_host_port: &SchemeHostPort) -> Vec<u8> {

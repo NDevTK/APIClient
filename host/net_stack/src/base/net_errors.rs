@@ -80,6 +80,7 @@ pub const ERR_CERT_KNOWN_INTERCEPTION_BLOCKED: NetError = -217;
 pub const ERR_CERT_SELF_SIGNED_LOCAL_NETWORK: NetError = -219;
 /// ERR_CERT_END: one past the last certificate error.
 pub const ERR_CERT_END: NetError = -220;
+pub const ERR_INVALID_URL: NetError = -300;
 pub const ERR_UNSAFE_PORT: NetError = -312;
 /// ERR_CERT_BEGIN.
 pub const ERR_CERT_BEGIN: NetError = ERR_CERT_COMMON_NAME_INVALID;
@@ -267,6 +268,7 @@ pub fn error_to_short_string(error: NetError) -> String {
         ERR_NAME_RESOLUTION_FAILED => "NAME_RESOLUTION_FAILED",
         ERR_PROXY_CONNECTION_FAILED => "PROXY_CONNECTION_FAILED",
         ERR_BLOCKED_BY_CLIENT => "BLOCKED_BY_CLIENT",
+        ERR_INVALID_URL => "INVALID_URL",
         ERR_UNSAFE_PORT => "UNSAFE_PORT",
         ERR_DNS_MALFORMED_RESPONSE => "DNS_MALFORMED_RESPONSE",
         ERR_DNS_SERVER_REQUIRES_TCP => "DNS_SERVER_REQUIRES_TCP",

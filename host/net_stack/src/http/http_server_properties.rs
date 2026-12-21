@@ -13,7 +13,7 @@
 //! next, where Chrome remembers it.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use super::alternative_service::{
@@ -200,9 +200,10 @@ struct State {
     last_local_address_when_quic_worked: IpAddress,
     /// The QUIC hints' alternative services, by server.
     known_alternative_service_map: BTreeMap<SchemeHostPort, AlternativeService>,
-    /// The wildcard hints', keyed by their reversed suffix.
-    wildcard_known_alternative_service_map: BTreeMap<SchemeHostPort, AlternativeService>,
-    reversed_known_alternative_service_suffixes_set: BTreeSet<String>,
+    /// The wildcard hints', by port and then by suffix, which starts with a dot.
+    wildcard_known_alternative_service_map: BTreeMap<u16, BTreeMap<String, AlternativeService>>,
+    /// An https server without alternative services, a hint or a canonical host is offered QUIC at its own port.
+    try_quic_by_default: bool,
     /// Each canonical suffix's server key to the last server under it given alternative services.
     canonical_alt_svc_map: BTreeMap<ServerInfoMapKey, SchemeHostPort>,
     quic_server_info_map: QuicServerInfoMap,
@@ -324,8 +325,9 @@ impl State {
     }
 
     /// GetAlternativeServiceInfosInternal: the origin's unexpired alternative services, except an HTTP/2 one at
-    /// the origin itself; else a QUIC hint's, unless broken; else its canonical host's that are not broken,
-    /// with the origin's host where they had none. Expired entries are dropped on the way.
+    /// the origin itself; else a QUIC hint's, or none when that is broken; else its canonical host's that are
+    /// not broken, with the origin's host where they had none; else QUIC at the origin itself, when tried by
+    /// default and not broken. Expired entries are dropped on the way, and a list left empty counts as none.
     fn get_alternative_service_infos_internal(
         &mut self,
         broken: &BrokenAlternativeServices,
@@ -360,8 +362,9 @@ impl State {
             if service_info.is_empty() {
                 server_info.alternative_services = None;
                 self.server_info_erase_if_empty(&key);
+            } else {
+                return valid_alternative_service_infos;
             }
-            return valid_alternative_service_infos;
         }
 
         if let Some(mut known_alternative_service) = self.get_known_alt_svc_host(origin) {
@@ -381,26 +384,61 @@ impl State {
                         default_supported_quic_versions(),
                     ),
                 );
-                return valid_alternative_service_infos;
             }
+            return valid_alternative_service_infos;
         }
 
-        let Some(canonical_server) = self
-            .get_canonical_alt_svc_host(origin, network_anonymization_key)
-            .cloned()
-        else {
-            return AlternativeServiceInfoVector::new();
-        };
+        if let Some(infos) = self.get_canonical_alternative_service_infos(
+            broken,
+            now,
+            origin,
+            network_anonymization_key,
+        ) {
+            return infos;
+        }
+
+        if self.try_quic_by_default
+            && origin.scheme() == HTTPS_SCHEME
+            && origin.port() != 0
+            && !origin.host().is_empty()
+        {
+            let default_alternative_service =
+                AlternativeService::new(Some(NextProto::Quic), origin.host(), origin.port());
+            if !self.is_alternative_service_broken(
+                broken,
+                &default_alternative_service,
+                network_anonymization_key,
+            ) {
+                valid_alternative_service_infos.push(
+                    AlternativeServiceInfo::create_quic_alternative_service_info(
+                        default_alternative_service,
+                        Time::MAX,
+                        default_supported_quic_versions(),
+                    ),
+                );
+            }
+        }
+        valid_alternative_service_infos
+    }
+
+    /// The canonical host's part of GetAlternativeServiceInfosInternal: its unbroken alternative services for
+    /// `origin`, or None when it has none that is unexpired.
+    fn get_canonical_alternative_service_infos(
+        &mut self,
+        broken: &BrokenAlternativeServices,
+        now: Time,
+        origin: &SchemeHostPort,
+        network_anonymization_key: &NetworkAnonymizationKey,
+    ) -> Option<AlternativeServiceInfoVector> {
+        let canonical_server = self
+            .get_canonical_alt_svc_host(origin, network_anonymization_key)?
+            .clone();
         let canonical_key =
             self.create_server_info_key(&canonical_server, network_anonymization_key);
         let use_network_anonymization_key = self.use_network_anonymization_key;
-        let Some(service_info) = self
-            .server_info_map
-            .get(&canonical_key)
-            .and_then(|info| info.alternative_services.as_mut())
-        else {
-            return AlternativeServiceInfoVector::new();
-        };
+        let server_info = self.server_info_map.get(&canonical_key)?;
+        let service_info = server_info.alternative_services.as_mut()?;
+        let mut valid_alternative_service_infos = AlternativeServiceInfoVector::new();
         let is_broken = |alternative_service: &AlternativeService| {
             broken.is_broken(&broken_service(
                 alternative_service,
@@ -425,11 +463,12 @@ impl State {
             valid_alternative_service_infos.push(substituted_info(alternative_service, it));
             true
         });
-        // An emptied list stays, so EraseIfEmpty keeps the entry, as Chrome's does here.
         if service_info.is_empty() {
+            server_info.alternative_services = None;
             self.server_info_erase_if_empty(&canonical_key);
+            return None;
         }
-        valid_alternative_service_infos
+        Some(valid_alternative_service_infos)
     }
 
     /// SetAlternativeServicesInternal.
@@ -549,22 +588,12 @@ impl State {
         if let Some(known) = self.known_alternative_service_map.get(server) {
             return Some(known.clone());
         }
-        let reversed_host: String = server.host().chars().rev().collect();
-        // The last suffix below the reversed host is the likeliest match; it cannot equal it, since a suffix
-        // starts with a dot.
-        let possible_prefix = self
-            .reversed_known_alternative_service_suffixes_set
-            .range::<str, _>((
-                std::ops::Bound::Unbounded,
-                std::ops::Bound::Excluded(reversed_host.as_str()),
-            ))
-            .next_back()?;
-        if !reversed_host.starts_with(possible_prefix.as_str()) {
-            return None;
-        }
-        let suffix_server = SchemeHostPort::new(HTTPS_SCHEME, possible_prefix, server.port());
-        self.wildcard_known_alternative_service_map
-            .get(&suffix_server)
+        let wildcards = self
+            .wildcard_known_alternative_service_map
+            .get(&server.port())?;
+        let host = server.host();
+        host.match_indices('.')
+            .find_map(|(dot_pos, _)| wildcards.get(&host[dot_pos..]))
             .cloned()
     }
 
@@ -700,8 +729,7 @@ impl State {
         self.set_known_quic_alternative_service(&canon_host, port, alternate_port, is_suffix);
     }
 
-    /// SetKnownQuicAlternativeService: a wildcard suffix is kept reversed, so the hosts ending with it are found
-    /// by order.
+    /// SetKnownQuicAlternativeService.
     fn set_known_quic_alternative_service(
         &mut self,
         canon_host: &str,
@@ -717,14 +745,12 @@ impl State {
                 .insert(quic_server, alternative_service);
             return;
         }
-        let reversed_host: String = canon_host.chars().rev().collect();
-        let quic_server = SchemeHostPort::new(HTTPS_SCHEME, &reversed_host, port);
         let alternative_service =
-            AlternativeService::new(Some(NextProto::Quic), &reversed_host, alternate_port);
+            AlternativeService::new(Some(NextProto::Quic), canon_host, alternate_port);
         self.wildcard_known_alternative_service_map
-            .insert(quic_server, alternative_service);
-        self.reversed_known_alternative_service_suffixes_set
-            .insert(reversed_host);
+            .entry(port)
+            .or_default()
+            .insert(canon_host.to_owned(), alternative_service);
     }
 
     /// MaybeProcessQuicHints: "host,port,alternate_port" triples, then wildcard ".suffix,port,alternate_port"
@@ -840,7 +866,7 @@ impl HttpServerProperties {
             last_local_address_when_quic_worked: IpAddress::default(),
             known_alternative_service_map: BTreeMap::new(),
             wildcard_known_alternative_service_map: BTreeMap::new(),
-            reversed_known_alternative_service_suffixes_set: BTreeSet::new(),
+            try_quic_by_default: false,
             canonical_alt_svc_map: BTreeMap::new(),
             quic_server_info_map: LruCache::new(DEFAULT_MAX_QUIC_SERVER_ENTRIES),
             canonical_server_info_map: BTreeMap::new(),
@@ -1017,6 +1043,32 @@ impl HttpServerProperties {
             )
     }
 
+    /// SetKnownQuicAlternativeService: https servers at `port` whose host is `canon_host`, or ends with it when
+    /// `is_suffix`, speak QUIC at `alternate_port`. A suffix starts with a dot, and the longest one matches.
+    pub fn set_known_quic_alternative_service(
+        &self,
+        canon_host: &str,
+        port: u16,
+        alternate_port: u16,
+        is_suffix: bool,
+    ) {
+        debug_assert!(
+            !is_suffix || canon_host.starts_with('.'),
+            "the suffix {canon_host} starts with a dot"
+        );
+        self.state.borrow_mut().set_known_quic_alternative_service(
+            canon_host,
+            port,
+            alternate_port,
+            is_suffix,
+        );
+    }
+
+    /// SetTryQuicByDefault: whether an https server nothing is known of is offered QUIC at its own port.
+    pub fn set_try_quic_by_default(&self, enable: bool) {
+        self.state.borrow_mut().try_quic_by_default = enable;
+    }
+
     /// SetHttp2AlternativeService: the origin's one alternative.
     pub fn set_http2_alternative_service(
         &self,
@@ -1061,7 +1113,9 @@ impl HttpServerProperties {
         );
     }
 
-    /// SetAlternativeServices: replaces the origin's alternatives; an empty vector clears them.
+    /// SetAlternativeServices: replaces the origin's alternatives; an empty vector clears them. Alternatives
+    /// received over the network must have come over a connection whose certificate covers `origin` with no error,
+    /// a bypassed one included; the caller ensures it.
     pub fn set_alternative_services(
         &self,
         origin: &SchemeHostPort,

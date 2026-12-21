@@ -562,16 +562,17 @@ fn ignores_103() {
     trans.destroy();
 }
 
-/// Incomplete100ThenEOF.
+/// Incomplete200ThenEOF: a truncated head is accepted over HTTP.
 #[test]
-fn incomplete_100_then_eof() {
+fn incomplete_200_then_eof() {
     let session = Session::new(ProxyChain::direct());
     session.add_socket_data_provider(StaticSocketDataProvider::new(
-        &[read("HTTP/1.0 100 Continue\r\n"), read_result(Async, OK)],
+        &[read("HTTP/1.0 200 OK\r\n"), read_result(Async, OK)],
         &[],
     ));
-    let (trans, rv) = start(&session, request("POST", "http://www.foo.com/"));
+    let (trans, rv) = start(&session, request("GET", "http://www.foo.com/"));
     assert_eq!(rv, OK);
+    assert_eq!(status_line(&trans), "HTTP/1.0 200 OK");
     assert_eq!(read_transaction(&session, &trans), Ok(Vec::new()));
     trans.destroy();
 }
@@ -663,6 +664,58 @@ fn keep_alive_408() {
             "HTTP/1.1 408 Request Timeout\r\nConnection: Keep-Alive\r\nContent-Length: 6\r\n\r\nPickle",
         )),
     );
+}
+
+/// KeepAliveConnection100ThenClose, KeepAliveConnection103ThenClose and KeepAliveConnectionMultiple1xxThenClose: a
+/// reused connection closed after an informational response fails the request, which is not sent again and exposes
+/// no headers. The Early Hints callback is not ported (the header's residual).
+#[test]
+fn keep_alive_connection_informational_response_then_close() {
+    let get = "GET / HTTP/1.1\r\nHost: www.foo.com\r\nConnection: keep-alive\r\n\r\n";
+    for informational_response in [
+        "HTTP/1.1 100 Continue\r\n\r\n",
+        "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload; as=style\r\n\r\n",
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 102 Processing\r\n\r\n",
+    ] {
+        let session = Session::new(ProxyChain::direct());
+        session.add_socket_data_provider(StaticSocketDataProvider::new(
+            &[
+                read("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"),
+                read("hello"),
+                read(informational_response),
+                read_result(Async, OK),
+            ],
+            &[write(get), write(get)],
+        ));
+        let (trans, rv) = start(&session, request("GET", "http://www.foo.com/"));
+        assert_eq!(rv, OK);
+        assert_eq!(read_transaction(&session, &trans), Ok(b"hello".to_vec()));
+        trans.destroy();
+        session.run_until_idle();
+        assert_eq!(session.idle_socket_count(), 1);
+
+        let (trans, rv) = start(&session, request("GET", "http://www.foo.com/"));
+        assert_eq!(rv, ERR_CONNECTION_CLOSED, "{informational_response}");
+        assert!(trans.get_response_info().borrow().headers.is_none());
+        trans.destroy();
+    }
+}
+
+/// NewConnection1xxThenClose.
+#[test]
+fn new_connection_1xx_then_close() {
+    let session = Session::new(ProxyChain::direct());
+    session.add_socket_data_provider(StaticSocketDataProvider::new(
+        &[
+            read("HTTP/1.1 100 Continue\r\n\r\n"),
+            read_result(Async, OK),
+        ],
+        &[],
+    ));
+    let (trans, rv) = start(&session, request("GET", "http://www.foo.com/"));
+    assert_eq!(rv, ERR_EMPTY_RESPONSE);
+    assert!(trans.get_response_info().borrow().headers.is_none());
+    trans.destroy();
 }
 
 /// NonKeepAliveConnectionReset: a new connection's error is the answer.

@@ -332,6 +332,10 @@ impl SpdyStream {
     /// IncreaseSendWindowSize: a WINDOW_UPDATE's delta; an overflow resets the stream.
     pub fn increase_send_window_size(&self, delta_window_size: i32) {
         debug_assert!(delta_window_size >= 1);
+        // A discarded write refunds a stream the session has already removed.
+        if !self.session().is_stream_active(self.stream_id()) {
+            return;
+        }
         if !self.adjust_send_window_size(delta_window_size) {
             let desc = format!(
                 "Received WINDOW_UPDATE [delta: {delta_window_size}] for stream {} overflows \

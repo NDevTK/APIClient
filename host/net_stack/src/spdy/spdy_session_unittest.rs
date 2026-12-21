@@ -1474,8 +1474,9 @@ fn change_stream_request_priority() {
 // Not ported: Initialize, which reads only the NetLog.
 
 /// SpdySessionParametrizedTest's GetRemoteEndpointDisconnectedDrainsSessionSynchronously with
-/// kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect off, its default: a socket whose GetPeerAddress fails
-/// leaves the session in the pool (https://crbug.com/482074640). The instance with the feature on is not ported.
+/// kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect on, its default: a socket whose GetPeerAddress fails
+/// takes the session out of the pool at once (https://crbug.com/482074640). The instance with the feature off is
+/// not ported.
 #[test]
 fn get_remote_endpoint_disconnected_drains_session_synchronously() {
     let reads = [MockRead::result(IoMode::Async, ERR_IO_PENDING, 0)];
@@ -1492,8 +1493,8 @@ fn get_remote_endpoint_disconnected_drains_session_synchronously() {
         MultiplexedSession::get_remote_endpoint(&*session.get().unwrap())
     );
 
-    // The session remains in the pool.
-    assert!(env.pool.has_spdy_session(&session));
+    // The session has left the pool.
+    assert!(!env.pool.has_spdy_session(&session));
 }
 
 // Not ported: NetLogOnSessionGoaway and NetLogOnSessionEOF read only the NetLog, and HeadersCompressionHistograms
@@ -2849,8 +2850,8 @@ fn protocol_negotiation() {
     assert_eq!(0, live.session_unacked_recv_window_bytes_for_test());
 }
 
-// Not ported: CloseOneIdleConnection, CloseOneIdleConnectionWithAlias, CloseSessionOnIdleWhenPoolStalled and
-// SpdySessionKeyPrivacyMode, which read the pool's own state (its idle sessions, aliases and keys); they land with
+// Not ported: CloseOneIdleConnection, CloseOneIdleConnectionWithAlias, CloseSessionOnIdleWhenPoolStalled,
+// CloseSessionOnIdleWhenPoolStalledDrainsAsynchronously and SpdySessionKeyPrivacyMode, which read the pool's own state (its idle sessions, aliases and keys); they land with
 // the zone's pool.
 
 /// StreamCreatingDelegate: creates another stream when its stream closes, in place of StreamDelegateBase's OnClose.
@@ -3660,6 +3661,171 @@ fn session_flow_control_no_send_leaks() {
 
     assert!(env.all_write_data_consumed());
     assert!(env.all_read_data_consumed());
+}
+
+/// A cancelled stream's queued DATA, refunded to a session send window a WINDOW_UPDATE took to i32::MAX, drains the
+/// session in a posted task, not under Cancel (crbug.com/565797214).
+#[test]
+fn session_flow_control_cancel_stream_send_window_overflow_drains_asynchronously() {
+    const MSG_DATA_SIZE: i32 = 100;
+    let msg_data = vec![b'a'; MSG_DATA_SIZE as usize];
+    let initial_window_size = DEFAULT_INITIAL_WINDOW_SIZE;
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req = spdy_util.construct_spdy_post(DEFAULT_URL, 1, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let rst = spdy_util.construct_spdy_rst_stream(1, SpdyErrorCode::ERROR_CODE_CANCEL);
+    let goaway = spdy_util.construct_spdy_go_away_with_error(
+        0,
+        SpdyErrorCode::ERROR_CODE_PROTOCOL_ERROR,
+        "Received WINDOW_UPDATE [delta: 100] for session overflows \
+         session_send_window_size_ [current: 2147483647]",
+    );
+    let writes = [
+        create_mock_write(&req, 0),
+        create_mock_write(&rst, 5),
+        create_mock_write(&goaway, 6),
+    ];
+    let resp = spdy_util.construct_spdy_get_reply(&[], 1);
+    let delta_window_size = i32::MAX - (initial_window_size - MSG_DATA_SIZE);
+    let window_update =
+        spdy_util.construct_spdy_window_update(SESSION_FLOW_CONTROL_STREAM_ID, delta_window_size);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 1),
+        create_mock_read(&resp, 2),
+        create_mock_read_mode(&window_update, 3, IoMode::Synchronous),
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 4),
+    ];
+    let env = SessionEnv::new(&reads, &writes, &SpdySessionDependencies::default());
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+    live().set_max_concurrent_streams_for_test(1);
+
+    let stream1 =
+        create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+    let delegate = StreamDelegateSendImmediate::new(&stream1, &msg_data);
+    set_delegate(&stream1, &delegate);
+    assert_eq!(
+        ERR_IO_PENDING,
+        stream1.get().unwrap().send_request_headers(
+            SpdyTestUtil::construct_post_header_block(DEFAULT_URL, i64::from(MSG_DATA_SIZE)),
+            SpdySendStatus::MoreDataToSend,
+        )
+    );
+
+    // A second request waits for a stream slot.
+    let request2 = SpdyStreamRequest::new();
+    let callback2 = TestCompletionCallback::new();
+    assert_eq!(
+        ERR_IO_PENDING,
+        request2.start_request(
+            SpdyStreamType::Bidirectional,
+            &session,
+            &test_url,
+            false,
+            MEDIUM,
+            callback2.callback(),
+            false,
+            TimeDelta::default(),
+        )
+    );
+
+    env.run_until_paused();
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert_eq!(
+        initial_window_size,
+        live().session_send_window_size_for_test()
+    );
+
+    // The reply queues the DATA frame, and the WINDOW_UPDATE after it inflates the session's window; the loop does
+    // not run, so the DATA stays queued.
+    env.resume();
+    assert_eq!(i32::MAX, live().session_send_window_size_for_test());
+
+    stream1.get().unwrap().cancel(ERR_ABORTED);
+    assert!(stream1.get().is_none());
+    assert!(!callback2.have_result());
+
+    assert_eq!(ERR_HTTP2_PROTOCOL_ERROR, callback2.wait_for_result(&env));
+    env.run_until_condition(|| session.get().is_none());
+    assert!(env.all_read_data_consumed());
+    assert!(env.all_write_data_consumed());
+}
+
+/// With a drain pending, a cancelled stream's refunded DATA resumes no stream the session's window stalled.
+#[test]
+fn session_flow_control_do_not_resume_send_stalled_streams_when_drain_pending() {
+    const MSG_DATA_SIZE: i32 = 100;
+    let msg_data = vec![b'a'; MSG_DATA_SIZE as usize];
+
+    let mut spdy_util = SpdyTestUtil::new();
+    let req1 = spdy_util.construct_spdy_post(DEFAULT_URL, 1, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let req2 = spdy_util.construct_spdy_post(DEFAULT_URL, 3, i64::from(MSG_DATA_SIZE), MEDIUM, &[]);
+    let ping_ack = spdy_util.construct_spdy_ping(1, true);
+    let writes = [
+        create_mock_write(&req1, 0),
+        create_mock_write(&req2, 1),
+        create_mock_write(&ping_ack, 7),
+    ];
+    let resp1 = spdy_util.construct_spdy_get_reply(&[], 1);
+    let resp2 = spdy_util.construct_spdy_get_reply(&[], 3);
+    let ping = spdy_util.construct_spdy_ping(1, false);
+    let reads = [
+        MockRead::result(IoMode::Async, ERR_IO_PENDING, 2),
+        create_mock_read(&resp1, 3),
+        create_mock_read_mode(&resp2, 4, IoMode::Synchronous),
+        create_mock_read_mode(&ping, 5, IoMode::Synchronous),
+        MockRead::result(IoMode::Synchronous, ERR_IO_PENDING, 6),
+    ];
+    let deps = SpdySessionDependencies {
+        session_max_queued_capped_frames: 0,
+        ..SpdySessionDependencies::default()
+    };
+    let env = SessionEnv::new(&reads, &writes, &deps);
+    let session = env.session();
+    let test_url = Gurl::new(DEFAULT_URL);
+    let live = || session.get().unwrap();
+
+    let stream = || {
+        let stream =
+            create_stream_synchronously(SpdyStreamType::Bidirectional, &session, &test_url, MEDIUM);
+        let delegate = StreamDelegateSendImmediate::new(&stream, &msg_data);
+        set_delegate(&stream, &delegate);
+        assert_eq!(
+            ERR_IO_PENDING,
+            stream.get().unwrap().send_request_headers(
+                SpdyTestUtil::construct_post_header_block(DEFAULT_URL, i64::from(MSG_DATA_SIZE)),
+                SpdySendStatus::MoreDataToSend,
+            )
+        );
+        (stream, delegate)
+    };
+    let (stream1, _delegate1) = stream();
+    let (stream2, delegate2) = stream();
+
+    env.run_until_paused();
+    assert_eq!(1, stream1.get().unwrap().stream_id());
+    assert_eq!(3, stream2.get().unwrap().stream_id());
+
+    // The first reply's DATA takes the whole session window, the second stalls, and the PING queues its ACK, a
+    // capped frame.
+    while live().session_send_window_size_for_test() > MSG_DATA_SIZE {
+        let excess = live().session_send_window_size_for_test() - MSG_DATA_SIZE;
+        live().decrease_send_window_size_for_test(excess.min(MAX_SPDY_FRAME_CHUNK_SIZE));
+    }
+    env.resume();
+    assert_eq!(0, live().session_send_window_size_for_test());
+    assert!(stream2.get().unwrap().send_stalled_by_flow_control());
+
+    // The RST_STREAM passes the capped frame limit, so the session's drain is posted before the DATA is refunded.
+    stream1.get().unwrap().cancel(ERR_ABORTED);
+    assert!(stream1.get().is_none());
+    assert!(stream2.get().unwrap().send_stalled_by_flow_control());
+
+    assert_eq!(ERR_CONNECTION_CLOSED, delegate2.wait_for_close(&env));
+    env.run_until_condition(|| session.get().is_none());
+    assert!(env.all_read_data_consumed());
+    assert!(env.all_write_data_consumed());
 }
 
 /// Data sent back and forth: the send and receive windows move as each is sent, read, acknowledged and consumed.
@@ -5212,6 +5378,23 @@ fn alt_svc_frame_do_not_process_alt_svc_frame_on_stream_with_insecure_origin() {
         &session_origin(),
         &Default::default()
     ));
+    assert!(no_alternative_services(
+        &env,
+        &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),
+        &Default::default()
+    ));
+}
+
+/// A connection whose certificate has an error, even a bypassed one, states no alternative.
+#[test]
+fn alt_svc_frame_do_not_process_alt_svc_frame_on_active_stream_with_cert_error() {
+    let deps = SpdySessionDependencies {
+        cert_status: crate::cert::cert_status_flags::CERT_STATUS_AUTHORITY_INVALID,
+        ..alt_svc_frame_test_deps()
+    };
+    let request_origin = "https://mail.example.org";
+    let env = alt_svc_frame_on_stream(request_origin, &deps, true);
+
     assert!(no_alternative_services(
         &env,
         &crate::url::scheme_host_port::SchemeHostPort::from_url(&Gurl::new(request_origin)),

@@ -20,7 +20,6 @@ use super::http_request_headers::{
     K_TRANSFER_ENCODING,
 };
 use super::http_request_info::HttpRequestInfo;
-use super::http_response_headers::HttpResponseHeaders;
 use super::http_response_info::HttpResponseInfo;
 use super::http_status_code::{HTTP_EARLY_HINTS, HTTP_MISDIRECTED_REQUEST, HTTP_REQUEST_TIMEOUT};
 use super::http_stream::HttpStream;
@@ -108,6 +107,9 @@ struct Inner {
     read_buf_len: usize,
     /// The final head was read, and its body is the response's.
     headers_valid: bool,
+    /// An informational (1xx) response was read for this request. Its headers are gone from `response`, so that a
+    /// connection closed before the final head is an error, and the request still counts as answered.
+    received_informational_response: bool,
     /// send_end_time_ is set: the stream sent the whole request, head and body.
     send_end: bool,
     can_send_early_data: bool,
@@ -170,6 +172,7 @@ impl HttpNetworkTransaction {
                 read_buf_len: 0,
                 headers_valid: false,
                 send_end: false,
+                received_informational_response: false,
                 can_send_early_data: false,
                 enable_ip_based_pooling: true,
                 enable_alternative_services: true,
@@ -665,9 +668,13 @@ impl HttpNetworkTransaction {
             .response_code()
     }
 
-    /// The response's headers start again for the head that follows an informational one.
-    fn reset_response_headers(&self) {
-        self.inner.borrow().response.borrow_mut().headers = Some(HttpResponseHeaders::new(b""));
+    /// An informational response is over, and the head that follows it is read.
+    fn read_past_informational_response(&self) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.response.borrow_mut().headers = None;
+            inner.received_informational_response = true;
+        }
         self.set_next(State::ReadHeaders);
     }
 
@@ -682,7 +689,7 @@ impl HttpNetworkTransaction {
         }
         let response_code = self.response_code();
         if response_code == HTTP_EARLY_HINTS {
-            self.reset_response_headers();
+            self.read_past_informational_response();
             return OK;
         }
         if !self.content_encodings_valid() {
@@ -713,7 +720,7 @@ impl HttpNetworkTransaction {
         }
         // Any other informational response, 100 Continue among them, is skipped.
         if response_code / 100 == 1 {
-            self.reset_response_headers();
+            self.read_past_informational_response();
             return OK;
         }
         let misdirected_retry = {
@@ -827,8 +834,15 @@ impl HttpNetworkTransaction {
     /// connections do.
     fn should_resend_request(&self) -> bool {
         let connection_is_proven = self.stream_of().is_connection_reused();
-        let has_received_headers = self.inner.borrow().response.borrow().headers.is_some();
-        connection_is_proven && !has_received_headers
+        connection_is_proven && !self.has_received_response()
+    }
+
+    /// HasReceivedResponse: a head arrived for this request, an informational one included. The server saw the
+    /// request, so an error after it is no race with the server closing an idle connection.
+    fn has_received_response(&self) -> bool {
+        let inner = self.inner.borrow();
+        let has_headers = inner.response.borrow().headers.is_some();
+        has_headers || inner.received_informational_response
     }
 
     /// ResetConnectionAndRequestForResend: the stream is closed and the request built again on a new one.
@@ -849,6 +863,7 @@ impl HttpNetworkTransaction {
         inner.read_buf = None;
         inner.read_buf_len = 0;
         inner.headers_valid = false;
+        inner.received_informational_response = false;
         inner.response = Rc::default();
     }
 

@@ -40,6 +40,7 @@ use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::Clock;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
 use crate::base::weak_ptr::WeakPtr;
+use crate::cert::cert_status_flags::CertStatus;
 use crate::dns::public::secure_dns_policy::SecureDnsPolicy;
 use crate::http::http_network_session::add_default_http2_settings;
 use crate::http::http_server_properties::HttpServerProperties;
@@ -68,6 +69,7 @@ use crate::ssl::ssl_connection_status_flags::{
     SslVersion, ssl_connection_status_set_cipher_suite, ssl_connection_status_set_version,
 };
 use crate::ssl::ssl_info::SslInfo;
+use crate::test::cert_test_util::create_certificate_chain_from_file;
 use crate::url::gurl::Gurl;
 
 pub const DEFAULT_URL: &str = "https://www.example.org/";
@@ -497,6 +499,8 @@ pub struct SpdySessionDependencies {
     pub enable_quic: bool,
     /// The fixture's key_, the session's key; None is DEFAULT_URL's (SpdySessionTest's key_).
     pub key: Option<SpdySessionKey>,
+    /// SSLSocketDataProvider's ssl_info.cert_status, over its valid certificate.
+    pub cert_status: CertStatus,
 }
 
 impl Default for SpdySessionDependencies {
@@ -518,6 +522,7 @@ impl Default for SpdySessionDependencies {
             time_func: None,
             enable_quic: false,
             key: None,
+            cert_status: 0,
         }
     }
 }
@@ -600,6 +605,7 @@ struct TestSocket {
     env: Weak<SessionEnvInner>,
     /// FailingGetPeerAddressSocket: GetPeerAddress fails as for a socket no longer connected.
     fail_get_peer_address: bool,
+    ssl_info: SslInfo,
 }
 
 impl TestSocket {
@@ -647,7 +653,7 @@ impl StreamSocket for TestSocket {
     }
 
     fn get_ssl_info(&self) -> Option<SslInfo> {
-        None
+        Some(self.ssl_info.clone())
     }
 
     /// The TLS socket CreateSpdySession's connect job made negotiated HTTP/2 (SSLSocketDataProvider's
@@ -962,6 +968,11 @@ impl SessionEnv {
                 socket: mock.socket.clone(),
                 env: Rc::downgrade(&inner),
                 fail_get_peer_address: mock.fail_get_peer_address,
+                ssl_info: SslInfo {
+                    cert: Some(create_certificate_chain_from_file("ok_cert.pem")),
+                    cert_status: deps.cert_status,
+                    ..SslInfo::default()
+                },
             }),
             None => Box::new(FakeSpdySessionClientSocket),
         };

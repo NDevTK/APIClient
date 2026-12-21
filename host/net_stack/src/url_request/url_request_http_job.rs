@@ -12,6 +12,7 @@ use crate::base::io_buffer::IoBuffer;
 use crate::base::net_errors::*;
 use crate::base::proxy_chain::ProxyChain;
 use crate::base::request_priority::RequestPriority;
+use crate::base::url_util::is_canonicalized_host_compliant;
 use crate::filter::filter_source_stream::{
     create_decoding_source_stream, get_content_encoding_types,
 };
@@ -87,6 +88,9 @@ pub struct Response {
 
 impl UrlRequestHttpJob {
     /// Starts send `id` of `info` at `priority` in `partition`, its connections through `proxy_chain`, on `pool`.
+    /// A host that is neither an IP address nor a compliant DNS name (URLRequestHttpJob::Create) ends the job with
+    /// ERR_INVALID_URL before anything is asked of the pool: HSTS cannot cover such a host, and a proxy would be
+    /// sent it.
     pub fn start(
         pool: &Rc<Pool>,
         id: u64,
@@ -101,6 +105,8 @@ impl UrlRequestHttpJob {
             "the loader sent {} to the HTTP stack",
             info.url.spec()
         );
+        let host_allowed = info.url.host_is_ip_address()
+            || is_canonicalized_host_compliant(info.url.host().as_bytes());
         let group = GroupId {
             destination: (
                 scheme.to_owned(),
@@ -120,13 +126,16 @@ impl UrlRequestHttpJob {
         let transaction = HttpNetworkTransaction::new(priority, factory);
         let state = Rc::new(RefCell::new(JobState {
             body: Vec::new(),
-            done: None,
+            done: (!host_allowed).then_some(ERR_INVALID_URL),
         }));
         let job = UrlRequestHttpJob {
             transaction: transaction.clone(),
             state: state.clone(),
             buf: IoBuffer::new(K_READ_SIZE),
         };
+        if !host_allowed {
+            return job;
+        }
         let (t, st, b) = (
             Rc::downgrade(&transaction),
             Rc::downgrade(&state),

@@ -1943,14 +1943,49 @@ mod tests {
     }
 
     fn start_get(pool: &Rc<Pool>, id: u64) -> UrlRequestHttpJob {
+        start_get_url(pool, id, "https://example.test/a")
+    }
+
+    fn start_get_url(pool: &Rc<Pool>, id: u64, url: &str) -> UrlRequestHttpJob {
         UrlRequestHttpJob::start(
             pool,
             id,
             "https://example.test",
-            get("https://example.test/a"),
+            get(url),
             RequestPriority::Medium,
             ProxyChain::direct(),
         )
+    }
+
+    /// URLRequestHttpJobTest.NonCompliantHosts: a host no DNS name can be fails its job at once and asks the pool
+    /// for nothing; compliant names and IP literals wait for a stream.
+    #[test]
+    fn non_compliant_hosts() {
+        let label63 = "a".repeat(63);
+        let pool = tls_pool(None);
+        for (id, (host, expect_rejected)) in [
+            ("a!b.example.test", true),
+            ("a$b.test", true),
+            ("a..b.test", true),
+            ("foo.-bar", true),
+            (&format!("{label63}a.example.test"), true),
+            (&[label63.as_str(); 4].join("."), true),
+            ("valid.example.test", false),
+            (&format!("{label63}.test"), false),
+            ("under_score.test", false),
+            ("trailing-dot.test.", false),
+            ("127.0.0.1", false),
+            ("[::1]", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for scheme in ["http", "https"] {
+                let job = start_get_url(&pool, id as u64 + 1, &format!("{scheme}://{host}/"));
+                let expected = expect_rejected.then_some(Err(ERR_INVALID_URL));
+                assert_eq!(job.take_answer(), expected, "{scheme}://{host}/");
+            }
+        }
     }
 
     /// A leaf for example.test under an intermediate and a root, valid now, the leaf's key the test server's.

@@ -306,3 +306,46 @@ fn cross_format_dcb_bytes_in_zstd_with_dictionary() {
         ERR_CONTENT_DECODING_FAILED
     );
 }
+
+/// Decodes a frame of a 1024-byte window: RLE blocks of 1024 'A', 1024 'B' and 129 'C', after which the output
+/// ring wraps, then a 16-byte match whose offset the last block's `offset_code` and `offset_bits` spell.
+fn decode_match_after_ring_buffer_wrap(offset_code: u8, offset_bits: [u8; 2]) -> Vec<u8> {
+    let mut frame = vec![
+        0x28, 0xb5, 0x2f, 0xfd, // The magic number.
+        0x00, 0x00, // Frame header descriptor and window descriptor: 1024 bytes.
+        0x02, 0x20, 0x00, b'A', // An RLE block of 1024.
+        0x02, 0x20, 0x00, b'B', // An RLE block of 1024.
+        0x0a, 0x04, 0x00, b'C', // An RLE block of 129.
+        0x45, 0x00, 0x00, // The last block, compressed, of 8 bytes.
+        0x00, // No literals.
+        0x01, 0x54, // One sequence, its tables in RLE mode.
+    ];
+    // No literal length, the offset's code, and match length code 13, a match of 16.
+    frame.extend([0x00, offset_code, 0x0d]);
+    frame.extend(offset_bits);
+    let source = Rc::new(MockSourceStream::new());
+    source.set_expect_all_input_consumed(false);
+    source.add_read_result(&frame, OK, Mode::Sync);
+    source.add_read_result(&[], OK, Mode::Sync);
+    let stream = create_zstd_source_stream(source);
+    let out = IoBuffer::new(DEFAULT_BUFFER_SIZE);
+    let callback = TestCompletionCallback::default();
+    let bytes_read = stream.read(&out, out.size(), callback.callback());
+    assert_eq!(bytes_read, 2193);
+    out.span()[..2193].to_vec()
+}
+
+/// OutOfWindowOffsetAfterRingBufferWrap: a match reaching past the window reads bytes the decoder never wrote as
+/// zeros; one within it reads the window.
+#[test]
+fn out_of_window_offset_after_ring_buffer_wrap() {
+    let expected_prefix = [vec![b'A'; 1024], vec![b'B'; 1024], vec![b'C'; 129]].concat();
+
+    let out_of_window = decode_match_after_ring_buffer_wrap(0x0b, [0x84, 0x08]);
+    assert_eq!(out_of_window[..2177], expected_prefix);
+    assert_eq!(out_of_window[2177..], [0; 16]);
+
+    let in_window = decode_match_after_ring_buffer_wrap(0x0a, [0x03, 0x04]);
+    assert_eq!(in_window[..2177], expected_prefix);
+    assert_eq!(in_window[2177..], [b'B'; 16]);
+}

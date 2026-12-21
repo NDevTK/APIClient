@@ -11,7 +11,7 @@ use super::http_auth_challenge_tokenizer::HttpAuthChallengeTokenizer;
 use super::http_auth_controller::HttpAuthController;
 use super::http_auth_handler::HttpAuthHandler;
 use super::http_auth_handler_mock::{HttpAuthHandlerMock, MockFactory, State};
-use super::http_request_headers::HttpRequestHeaders;
+use super::http_request_headers::{HttpRequestHeaders, K_AUTHORIZATION};
 use super::http_request_info::HttpRequestInfo;
 use super::http_response_headers::HttpResponseHeaders;
 use super::http_util::assemble_raw_headers;
@@ -105,7 +105,7 @@ fn run_single_round_auth_test(
     controller.reset_auth(&AuthCredentials::default());
     assert!(controller.have_auth());
 
-    let rv = controller.maybe_generate_auth_token(&request);
+    let rv = controller.maybe_generate_auth_token(&request, &SslInfo::default());
     if run_mode == HandlerRunMode::Async {
         assert_eq!(rv, ERR_IO_PENDING);
         assert!(controller.has_posted_tasks());
@@ -232,7 +232,10 @@ fn no_explicit_credentials_allowed() {
     assert!(controller.have_auth());
 
     // The default credentials are used.
-    assert_eq!(controller.maybe_generate_auth_token(&request), OK);
+    assert_eq!(
+        controller.maybe_generate_auth_token(&request, &SslInfo::default()),
+        OK
+    );
     controller.add_authorization_header(&mut request_headers);
 
     // The challenge rejects them; Mock is disabled and Basic asks for explicit credentials.
@@ -247,7 +250,10 @@ fn no_explicit_credentials_allowed() {
     assert!(!controller.is_auth_scheme_disabled(Scheme::Basic));
 
     // The explicit credentials are used.
-    assert_eq!(controller.maybe_generate_auth_token(&request), OK);
+    assert_eq!(
+        controller.maybe_generate_auth_token(&request, &SslInfo::default()),
+        OK
+    );
 }
 
 /// The first certificate of `file`, as SSLInfo's.
@@ -293,7 +299,10 @@ fn connection_based_second_round(ssl_info1: &SslInfo, ssl_info2: &SslInfo) -> St
     assert!(controller.have_auth_handler());
     controller.reset_auth(&AuthCredentials::new("user", "pass"));
     assert!(controller.have_auth());
-    assert_eq!(controller.maybe_generate_auth_token(&request), OK);
+    assert_eq!(
+        controller.maybe_generate_auth_token(&request, ssl_info1),
+        OK
+    );
 
     assert_eq!(
         controller.handle_auth_challenge(&continuation_headers, ssl_info2, false, false),
@@ -344,4 +353,56 @@ fn matches_scheme_host_port() {
     assert!(!controller.matches_scheme_host_port(&shp("http://proxy.example.com:80")));
     assert!(!controller.matches_scheme_host_port(&shp("http://other.example.com:8080")));
     assert!(!controller.matches_scheme_host_port(&shp("https://proxy.example.com:8080")));
+}
+
+/// A controller with an identity for a handler made over one certificate, then asked for a token over another.
+fn token_after_certificate_change(connection_based: bool) -> HttpAuthController {
+    let ssl_info1 = ssl_info_with("ok_cert.pem");
+    let ssl_info2 = ssl_info_with("ok_cert_by_intermediate.pem");
+    let factory = Rc::new(RefCell::new(MockFactory::default()));
+    factory.borrow_mut().set_do_init_from_challenge(true);
+    let mut handler = HttpAuthHandlerMock::default();
+    handler.set_connection_based(connection_based);
+    factory
+        .borrow_mut()
+        .add_mock_handler(Box::new(handler), Target::Server);
+    let mut controller = controller(
+        Target::Server,
+        "https://example.com",
+        dummy_auth_cache(),
+        factory,
+    );
+    let headers = headers_from_string("HTTP/1.1 401\r\nWWW-Authenticate: Mock\r\n\r\n");
+    assert_eq!(
+        controller.handle_auth_challenge(&headers, &ssl_info1, false, false),
+        OK
+    );
+    assert!(controller.have_auth_handler());
+    controller.reset_auth(&AuthCredentials::new("user", "pass"));
+    assert!(controller.have_auth());
+    assert_eq!(
+        controller.maybe_generate_auth_token(&request("https://example.com"), &ssl_info2),
+        OK
+    );
+    controller
+}
+
+/// ConnectionBasedHandlerDroppedOnCertificateChangeBeforeGenerate: no token comes from the first connection's
+/// handler.
+#[test]
+fn connection_based_handler_dropped_on_certificate_change_before_generate() {
+    let controller = token_after_certificate_change(true);
+    assert!(!controller.have_auth_handler());
+    assert!(!controller.have_auth());
+}
+
+/// NonConnectionBasedHandlerKeptOnCertificateChangeBeforeGenerate.
+#[test]
+fn non_connection_based_handler_kept_on_certificate_change_before_generate() {
+    let mut controller = token_after_certificate_change(false);
+    assert!(controller.have_auth_handler());
+    assert!(controller.have_auth());
+    let mut request_headers = HttpRequestHeaders::new();
+    controller.add_authorization_header(&mut request_headers);
+    assert!(request_headers.get_header(K_AUTHORIZATION).is_some());
 }
