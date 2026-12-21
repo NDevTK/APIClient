@@ -333,9 +333,7 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
  *     every conjunct of that test — the destination equals the active entry's URL with exclude fragments set
  *     to true and its fragment is non-null — so routing a reload through navigate would answer
  *     `location.reload()` on any page with a fragment by firing `popstate` and fetching nothing at all.
- *     §7.4.3 has no same-document arm. (This read STEP 11, and 11 is the lazy-load step — "if container is an
- *     iframe element and will lazy load element steps given container returns true, …" — so it is named here
- *     to keep 15 from being "corrected" back; core/frame/location.c carries the depth-tracked count.)
+ *     §7.4.3 has no same-document arm.
  *   — ITS NAVIGATE EVENT'S NavigationType IS "reload", which a router's own `navigate` listener branches on,
  *     and its destinationNavigationAPIState is the ENTRY's rather than the wrapper's default.
  *

@@ -543,8 +543,8 @@ int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSVa
        predicates — the `javascript` scheme, whether the scheme is a fetch scheme, equality with the active
        document's url, the fragment together with equality-excluding-fragments, the about:blank/about:srcdoc
        match, and the origin — so an arm per feasible destination is not a fork of a NAVIGATION, it is a fork
-       of a URL PARSE, and the arm that wins it still has no bytes to fetch. What the siblings do instead is
-       end the algorithm at the announcement, and core/frame/location.c states the reason in full: navigating
+       of a URL PARSE, and the arm that wins it still has no bytes to fetch. What this does instead is
+       end the algorithm at the announcement: navigating
        the exploring flow on a guess tears down the Document that flow is exploring for an address the run
        never computed, while the real §7.4.2.2 runs in the CANDIDATE flow over the attacker's real bytes,
        which is §Re-execution discharging the constraint rather than modelling it. */
