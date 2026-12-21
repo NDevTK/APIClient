@@ -60,17 +60,17 @@ static void probes_csstransition(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world computed another world's value or the end "
              "value");
     const Probe rows[] = {
-        { "css-transition-properties", strstr(js, "CSSTRANSITIONOK") != NULL, "/api/csstransition", SESS_EXPLORE },
+        { "css-transition-properties", page_verdict(js, "/api/csstransition", "CSSTRANSITION"), "/api/csstransition", SESS_EXPLORE },
         { "css-transition-fork", fk_tt, "/api/csstransitionfork", SESS_EXPLORE, fk_why },
-        { "css-legacy-name-alias", strstr(js, "CSSALIASOK") != NULL, "/api/csslegacyalias", SESS_EXPLORE },
-        { "transition-event", strstr(js, "TRANSITIONEVENTOK") != NULL, "/api/transitionevent", SESS_EXPLORE },
-        { "css-declaration-store", strstr(js, "CSSSTOREOK") != NULL, "/api/cssstore", SESS_EXPLORE },
+        { "css-legacy-name-alias", page_verdict(js, "/api/csslegacyalias", "CSSALIAS"), "/api/csslegacyalias", SESS_EXPLORE },
+        { "transition-event", page_verdict(js, "/api/transitionevent", "TRANSITIONEVENT"), "/api/transitionevent", SESS_EXPLORE },
+        { "css-declaration-store", page_verdict(js, "/api/cssstore", "CSSSTORE"), "/api/cssstore", SESS_EXPLORE },
         { "css-declaration-store-fork", sf_tt, "/api/cssstorefork", SESS_EXPLORE, sf_why },
-        { "css-transition-model", strstr(js, "CSSTRANSITIONMODELOK") != NULL, "/api/csstransitionmodel", SESS_EXPLORE },
+        { "css-transition-model", page_verdict(js, "/api/csstransitionmodel", "CSSTRANSITIONMODEL"), "/api/csstransitionmodel", SESS_EXPLORE },
         { "css-transition-model-fork", xm_tt, "/api/csstransitionmodelfork", SESS_EXPLORE, xm_why },
-        { "css-transition-interrupt", strstr(js, "CSSTRANSITIONREVOK") != NULL, "/api/csstransitionrev", SESS_EXPLORE },
+        { "css-transition-interrupt", page_verdict(js, "/api/csstransitionrev", "CSSTRANSITIONREV"), "/api/csstransitionrev", SESS_EXPLORE },
         { "css-transition-interrupt-fork", xr_tt, "/api/csstransitionrevfork", SESS_EXPLORE, xr_why },
-        { "css-transition-application", strstr(js, "CSSTRANSITIONAPPLYOK") != NULL, "/api/csstransitionapply",
+        { "css-transition-application", page_verdict(js, "/api/csstransitionapply", "CSSTRANSITIONAPPLY"), "/api/csstransitionapply",
           SESS_EXPLORE },
         { "css-transition-application-fork", xa_tt, "/api/csstransitionapplyfork", SESS_EXPLORE, xa_why },
     };

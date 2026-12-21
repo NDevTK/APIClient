@@ -16,7 +16,7 @@ static void probes_logicalbox(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "logical-box-property", strstr(js, "LOGICALBOXOK") != NULL, "/api/logicalbox", SESS_EXPLORE },
+        { "logical-box-property", page_verdict(js, "/api/logicalbox", "LOGICALBOX"), "/api/logicalbox", SESS_EXPLORE },
         { "logical-box-fork", fk_tt, "/api/logicalboxfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

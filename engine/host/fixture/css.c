@@ -42,32 +42,32 @@ static void probes_css(const char *js, Probe *tab, int *n) {
        is a document that BOOTED, which is itself the first thing this fixture is about: the at-rule these
        cover used to abort at stage `create`, and a fixture that only proved the crash was gone would go green
        on a build that dropped the rule instead of building it. */
-    int csswkkf_tt = strstr(js, "WKKFOK") != NULL;
-    int csswkkfText_tt = strstr(js, "WKKFTEXTOK") != NULL;
+    int csswkkf_tt = page_verdict(js, "/api/csswkkf", "WKKF");
+    int csswkkfText_tt = page_verdict(js, "/api/csswkkfText", "WKKFTEXT");
     /* CSS NESTING'S THREE CLAIMS, as the tokens the page's own comparisons emitted — the same arrangement the
        two rows above have and for the same reason: §6 "CSSOM"'s absolutized `selectorText`, §4's `:is()`
        specificity carried through the resolved cascade, and §3.3's nested group rule are three capabilities,
        and one boolean over them would say only that one of three unrelated things is wrong. The failing
        spelling of each carries the value that answered instead, so a red row names what to fix. */
-    int cssnestsel_tt = strstr(js, "NESTSELOK") != NULL;
-    int cssnest_tt = strstr(js, "NESTOK") != NULL;
-    int cssnestmedia_tt = strstr(js, "NESTMEDIAOK") != NULL;
+    int cssnestsel_tt = page_verdict(js, "/api/cssnestsel", "NESTSEL");
+    int cssnest_tt = page_verdict(js, "/api/cssnest", "NEST");
+    int cssnestmedia_tt = page_verdict(js, "/api/cssnestmedia", "NESTMEDIA");
     /* Selectors 4 §3.6's pseudo-elements, parsed and serialized as Chrome 155 does and matching no element. */
-    int csspseudoel_tt = strstr(js, "PSEUDOELOK") != NULL;
+    int csspseudoel_tt = page_verdict(js, "/api/csspseudoel", "PSEUDOEL");
     /* CSSOM §7.2's getComputedStyle of a pseudo-element: its cascade, inheritance and Chrome 155's step 3. */
-    int cssgcspseudo_tt = strstr(js, "GCSPSEUDOOK") != NULL;
+    int cssgcspseudo_tt = page_verdict(js, "/api/cssgcspseudo", "GCSPSEUDO");
     /* CSS Generated Content 3 §1's `content`: grammar, specified serialization and computed value. */
-    int csscontent_tt = strstr(js, "CSSCONTENTOK") != NULL;
+    int csscontent_tt = page_verdict(js, "/api/csscontent", "CSSCONTENT");
     /* css-lists-3 §4.1 and §4.2's counter properties: grammar, specified serialization and computed value. */
-    int csscounter_tt = strstr(js, "CSSCOUNTEROK") != NULL;
+    int csscounter_tt = page_verdict(js, "/api/csscounter", "CSSCOUNTER");
     /* css-content-3 §4.1's `quotes`: grammar, specified serialization and inherited computed value. */
-    int cssquotes_tt = strstr(js, "CSSQUOTESOK") != NULL;
+    int cssquotes_tt = page_verdict(js, "/api/cssquotes", "CSSQUOTES");
     /* CSSOM §6.7.2's <number> as Chrome 155 serializes it: six significant digits, an exponent outside [1e-4, 1e6). */
-    int cssnumber_tt = strstr(js, "CSSNUMBEROK") != NULL;
+    int cssnumber_tt = page_verdict(js, "/api/cssnumber", "CSSNUMBER");
     /* css-counter-styles-3 §9.2's CSSCounterStyleRule: preludes, descriptor grammars, cssText and setters. */
-    int csscounterstyle_tt = strstr(js, "CSSCOUNTERSTYLEOK") != NULL;
+    int csscounterstyle_tt = page_verdict(js, "/api/csscounterstyle", "CSSCOUNTERSTYLE");
     /* SVG 2's stroke-dasharray with math function items: grammar, specified and computed values. */
-    int cssdasharray_tt = strstr(js, "CSSDASHARRAYOK") != NULL;
+    int cssdasharray_tt = page_verdict(js, "/api/cssdasharray", "CSSDASHARRAY");
     const Probe rows[] = {
         { "cssprop", cssprop_tt, "/api/cssprop?", SESS_EXPLORE, cssprop_why },
         { "cssprop-text", csspropText_tt, "/api/csspropText", SESS_EXPLORE, csspropText_why },

@@ -28,7 +28,7 @@ static void probes_cssclip(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "css-clip-property", strstr(js, "CSSCLIPOK") != NULL, "/api/cssclip", SESS_EXPLORE },
+        { "css-clip-property", page_verdict(js, "/api/cssclip", "CSSCLIP"), "/api/cssclip", SESS_EXPLORE },
         { "css-clip-geometry", param_value_is(js, "/api/cssclipgeom", "g", "OK"), "/api/cssclipgeom",
           SESS_EXPLORE },
         { "css-clip-paint", pt_tt, "/api/cssclippaint", SESS_EXPLORE, pt_why },

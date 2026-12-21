@@ -33,7 +33,7 @@ static void probes_objectfit(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "object-fit-property", strstr(js, "OBJECTFITOK") != NULL, "/api/objectfit", SESS_EXPLORE },
+        { "object-fit-property", page_verdict(js, "/api/objectfit", "OBJECTFIT"), "/api/objectfit", SESS_EXPLORE },
         { "object-fit-paint", pt_tt, "/api/objectfitpaint", SESS_EXPLORE, pt_why },
         { "object-fit-fork", fk_tt, "/api/objectfitfork", SESS_EXPLORE, fk_why },
     };

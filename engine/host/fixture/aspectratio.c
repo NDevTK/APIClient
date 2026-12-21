@@ -16,7 +16,7 @@ static void probes_aspectratio(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world laid out another world's ratio or a stale "
              "size, or a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "aspect-ratio-layout", strstr(js, "ASPECTRATIOOK") != NULL, "/api/aspectratio", SESS_EXPLORE },
+        { "aspect-ratio-layout", page_verdict(js, "/api/aspectratio", "ASPECTRATIO"), "/api/aspectratio", SESS_EXPLORE },
         { "aspect-ratio-fork", fk_tt, "/api/aspectratiofork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

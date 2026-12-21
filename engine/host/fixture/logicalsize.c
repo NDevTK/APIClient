@@ -16,7 +16,7 @@ static void probes_logicalsize(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "logical-size-property", strstr(js, "LOGICALSIZEOK") != NULL, "/api/logicalsize", SESS_EXPLORE },
+        { "logical-size-property", page_verdict(js, "/api/logicalsize", "LOGICALSIZE"), "/api/logicalsize", SESS_EXPLORE },
         { "logical-size-fork", fk_tt, "/api/logicalsizefork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

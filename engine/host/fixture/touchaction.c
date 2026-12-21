@@ -15,7 +15,7 @@ static void probes_touchaction(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "touch-action-property", strstr(js, "TOUCHACTIONOK") != NULL, "/api/taction", SESS_EXPLORE },
+        { "touch-action-property", page_verdict(js, "/api/taction", "TOUCHACTION"), "/api/taction", SESS_EXPLORE },
         { "touch-action-fork", fk_tt, "/api/tactionfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

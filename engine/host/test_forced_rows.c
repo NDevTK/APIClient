@@ -568,6 +568,24 @@ int param_value_count(const char *js, const char *url, const char *pname) {
    many times is it here" over one array is one question with two answers, and two right answers to one
    question is the shape that drifts. */
 
+int page_verdict(const char *js, const char *url, const char *name) {
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i, ok = 0;
+    size_t m = strlen(name), gn;
+    const char *p, *g;
+
+    for (i = 0; i < n; i++) {
+        g = emitted_rec_grade(&r[i], &gn);
+        if (gn == 6 && memcmp(g, "forced", 6) == 0) continue;
+        for (p = r[i].b; p + m + 3 <= r[i].b + r[i].n; p++) {
+            if (memcmp(p, name, m) != 0) continue;
+            if (memcmp(p + m, "BAD", 3) == 0) return 0;
+            if (memcmp(p + m, "OK", 2) == 0) ok = 1;
+        }
+    }
+    return ok;
+}
+
 int param_value_is(const char *js, const char *url, const char *pname, const char *val) {
     return param_value_count_of(js, url, pname, val) > 0;
 }

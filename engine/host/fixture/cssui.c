@@ -39,12 +39,12 @@ static void probes_cssui(const char *js, Probe *tab, int *n) {
              "the user-select fork did not end in exactly two worlds: a BAD world read another world's value, or a "
              "world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "css-cursor-property", strstr(js, "CSSCURSOROK") != NULL, "/api/csscursor", SESS_EXPLORE },
+        { "css-cursor-property", page_verdict(js, "/api/csscursor", "CSSCURSOR"), "/api/csscursor", SESS_EXPLORE },
         { "css-cursor-fork", fk_tt, "/api/cssuifork", SESS_EXPLORE, fk_why },
-        { "css-outline-property", strstr(js, "CSSOUTLINEOK") != NULL, "/api/cssoutline", SESS_EXPLORE },
+        { "css-outline-property", page_verdict(js, "/api/cssoutline", "CSSOUTLINE"), "/api/cssoutline", SESS_EXPLORE },
         { "css-outline-fork", ol_tt, "/api/cssoutlinefork", SESS_EXPLORE, ol_why },
-        { "css-outline-initial", strstr(js, "CSSOUTLINEINITIALOK") != NULL, "/api/cssoutlineinitial", SESS_EXPLORE },
-        { "css-user-select-property", strstr(js, "CSSUSERSELECTOK") != NULL, "/api/cssuserselect", SESS_EXPLORE },
+        { "css-outline-initial", page_verdict(js, "/api/cssoutlineinitial", "CSSOUTLINEINITIAL"), "/api/cssoutlineinitial", SESS_EXPLORE },
+        { "css-user-select-property", page_verdict(js, "/api/cssuserselect", "CSSUSERSELECT"), "/api/cssuserselect", SESS_EXPLORE },
         { "css-user-select-fork", us_tt, "/api/cssuserselectfork", SESS_EXPLORE, us_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

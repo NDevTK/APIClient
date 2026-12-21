@@ -15,7 +15,7 @@ static void probes_cssshadow(const char *js, Probe *tab, int *n) {
     fold_row(&fk_tt, &fk_why, param_value_count(js, "/api/cssshadowfork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one");
     const Probe rows[] = {
-        { "css-shadow-properties", strstr(js, "CSSSHADOWOK") != NULL, "/api/cssshadow", SESS_EXPLORE },
+        { "css-shadow-properties", page_verdict(js, "/api/cssshadow", "CSSSHADOW"), "/api/cssshadow", SESS_EXPLORE },
         { "css-shadow-fork", fk_tt, "/api/cssshadowfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

@@ -366,6 +366,9 @@ const char *param_values_in(const EmittedRec *r, const char *pname);
 int param_value_count(const char *js, const char *url, const char *pname);
 int param_value_is(const char *js, const char *url, const char *pname, const char *val);
 int param_value_count_of(const char *js, const char *url, const char *pname, const char *val);
+/* Whether the page's own comparison, reported at `url` as `<name>OK` or `<name>BAD`, is OK in its unforced run. A
+   comparison over a value the environment decides runs both arms, so a forced world's report is no verdict. */
+int page_verdict(const char *js, const char *url, const char *name);
 int tf_err_listed(const char *js, const char *field, const char *tok);
 extern unsigned long g_probe_frontier_gen;
 int probe_frontier_state(long *never, long *members, long long *vis_max);

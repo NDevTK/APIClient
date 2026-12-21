@@ -16,7 +16,7 @@ static void probes_resizerender(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "resize-render-property", strstr(js, "RESIZERENDEROK") != NULL, "/api/rzrender", SESS_EXPLORE },
+        { "resize-render-property", page_verdict(js, "/api/rzrender", "RESIZERENDER"), "/api/rzrender", SESS_EXPLORE },
         { "resize-render-fork", fk_tt, "/api/rzrenderfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

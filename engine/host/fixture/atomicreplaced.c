@@ -5,7 +5,7 @@
    Chrome 155 reads them. */
 static void probes_atomicreplaced(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
-        { "atomic-replaced-widths", strstr(js, "ATOMICREPLACEDOK") != NULL, "/api/atomicreplaced", SESS_EXPLORE },
+        { "atomic-replaced-widths", page_verdict(js, "/api/atomicreplaced", "ATOMICREPLACED"), "/api/atomicreplaced", SESS_EXPLORE },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

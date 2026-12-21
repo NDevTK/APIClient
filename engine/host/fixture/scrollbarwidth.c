@@ -16,7 +16,7 @@ static void probes_scrollbarwidth(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "scrollbar-width-property", strstr(js, "SCROLLBARWIDTHOK") != NULL, "/api/scrollbarwidth", SESS_EXPLORE },
+        { "scrollbar-width-property", page_verdict(js, "/api/scrollbarwidth", "SCROLLBARWIDTH"), "/api/scrollbarwidth", SESS_EXPLORE },
         { "scrollbar-width-fork", fk_tt, "/api/scrollbarwidthfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

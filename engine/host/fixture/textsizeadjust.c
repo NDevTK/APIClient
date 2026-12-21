@@ -16,7 +16,7 @@ static void probes_textsizeadjust(const char *js, Probe *tab, int *n) {
              "the fork did not end in exactly two worlds: a BAD world read another world's value or a stale one, or "
              "a world forked before the fork paragraph reached it");
     const Probe rows[] = {
-        { "text-size-adjust-property", strstr(js, "TEXTSIZEADJUSTOK") != NULL, "/api/textsizeadjust", SESS_EXPLORE },
+        { "text-size-adjust-property", page_verdict(js, "/api/textsizeadjust", "TEXTSIZEADJUST"), "/api/textsizeadjust", SESS_EXPLORE },
         { "text-size-adjust-fork", fk_tt, "/api/textsizeadjustfork", SESS_EXPLORE, fk_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

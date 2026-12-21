@@ -15,7 +15,7 @@ static void probes_transitionstart(const char *js, Probe *tab, int *n) {
     fold_row(&fk, &fk_why, param_value_count(js, "/api/transitionstartfork", "r") == 2,
              "the fork did not end in exactly two worlds: a BAD world read another world's transitions");
     const Probe rows[] = {
-        { "transition-before-change", strstr(js, "TRANSITIONSTARTOK") != NULL, "/api/transitionstart",
+        { "transition-before-change", page_verdict(js, "/api/transitionstart", "TRANSITIONSTART"), "/api/transitionstart",
           SESS_EXPLORE },
         { "transition-before-change-fork", fk, "/api/transitionstartfork", SESS_EXPLORE, fk_why },
     };
