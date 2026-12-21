@@ -1,19 +1,19 @@
-//! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token at
-//! low integrity (USER_LOCKDOWN for the engine, USER_LIMITED for the chrome; their main thread impersonates
-//! USER_RESTRICTED_SAME_ACCESS only until lockdown) or, for the network role, under this process's token in a
-//! low-privilege AppContainer (appcontainer.rs), in a job object that kills it when the zone's handle closes,
-//! forbids breakaway and a second process, and withholds the desktop, clipboard, global atoms and other
-//! processes' USER handles, with the creation-time process mitigation policies, win32k lockdown among them for
-//! every role but the chrome, on an alternate window station and desktop (desktop.rs); it seals by prohibiting
-//! dynamic code. Its channel is one end of an overlapped named pipe, which it holds as its standard input and
-//! nothing else.
+//! The Windows backend, on Chromium's sandbox/win model, each role's grants in one table (policy.rs). A sandboxed
+//! program starts at low integrity under a restricted token (token.rs) or, for the network role, in a
+//! low-privilege AppContainer (appcontainer.rs), created under mitigation policies, win32k lockdown among them, in
+//! a job object that kills it when the zone's handle closes, forbids breakaway and a second process, and withholds
+//! the desktop, clipboard, global atoms and other processes' USER handles, on an alternate window station and
+//! desktop (desktop.rs). Its lockdown gives up the token it started with; its seal prohibits dynamic code. Its
+//! channel is one end of an overlapped named pipe, which it holds as its standard input and nothing else.
 
 mod appcontainer;
 mod desktop;
 pub(crate) mod platform;
+mod policy;
 mod pump;
 pub(crate) mod socket;
 mod spawn;
+mod token;
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -246,9 +246,24 @@ pub(crate) fn stream_pair() -> (Stream, Stream) {
     (server, client)
 }
 
-/// This process's end of its channel, which the spawner placed as its standard input. `read` is the spawner's
-/// `Spec::read`, which it granted: each is checked readable under the final token.
-pub(crate) fn lockdown(_role: Role, read: &[&Path]) -> Stream {
+/// This process's end of its channel, which the spawner placed as its standard input.
+fn channel() -> Stream {
+    // SAFETY: reading and clearing a standard handle slot.
+    let h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    assert!(
+        !h.is_null() && h != INVALID_HANDLE_VALUE,
+        "the spawner placed no channel on standard input"
+    );
+    // SAFETY: as above; the slot no longer names the channel this function takes.
+    let cleared = unsafe { SetStdHandle(STD_INPUT_HANDLE, std::ptr::null_mut()) };
+    assert!(cleared != 0, "clearing standard input failed");
+    // SAFETY: the inherited channel handle, whose one owner this is.
+    Stream(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// The program's side of its role's policy: its token lowered. Answers its end of the channel, taken first. `read`
+/// is the spawner's `Spec::read`, which it granted: each is checked readable under the final token.
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> Stream {
     let mut in_job = 0;
     // SAFETY: the pseudo-handle of this process and a writable BOOL.
     let r = unsafe {
@@ -262,8 +277,8 @@ pub(crate) fn lockdown(_role: Role, read: &[&Path]) -> Stream {
         r != 0 && in_job != 0,
         "a sandboxed program runs in its sandbox's job object"
     );
-    spawn::assert_low_integrity();
-    spawn::drop_initial_token();
+    let channel = channel();
+    token::lower(&policy::of(role), &channel);
     for p in read {
         let readable = if p.is_dir() {
             std::fs::read_dir(p).map(drop)
@@ -276,17 +291,7 @@ pub(crate) fn lockdown(_role: Role, read: &[&Path]) -> Stream {
             p.display()
         );
     }
-    // SAFETY: reading and clearing a standard handle slot.
-    let h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    assert!(
-        !h.is_null() && h != INVALID_HANDLE_VALUE,
-        "the spawner placed no channel on standard input"
-    );
-    // SAFETY: as above; the slot no longer names the channel this function takes.
-    let cleared = unsafe { SetStdHandle(STD_INPUT_HANDLE, std::ptr::null_mut()) };
-    assert!(cleared != 0, "clearing standard input failed");
-    // SAFETY: the inherited channel handle, whose one owner this is.
-    Stream(unsafe { OwnedHandle::from_raw_handle(h) })
+    channel
 }
 
 /// The final policy: dynamic code prohibited (Arbitrary Code Guard), so no executable memory is mapped or

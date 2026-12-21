@@ -821,6 +821,19 @@ mod probe {
     use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
 
+    use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation,
+        SECURITY_ATTRIBUTES, TOKEN_GROUPS, TokenLogonSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess,
+    };
+
     use super::common::{self, row};
     use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
 
@@ -1044,6 +1057,170 @@ mod probe {
         std::process::exit(0);
     }
 
+    /// Events any token may open by their DACL (a NULL one), labelled low and untrusted integrity, each held by a
+    /// handle that may only wait on it: `event_write` asks for the right to set one, which only the label refuses.
+    fn labelled_events() -> [HANDLE; 2] {
+        ["LW", "S-1-16-0"].map(|label| {
+            let sddl = wide(&format!("D:NO_ACCESS_CONTROLS:(ML;;NW;;;{label})"));
+            let mut sd = std::ptr::null_mut();
+            let mut waits = std::ptr::null_mut();
+            // SAFETY: a NUL-terminated descriptor string of SDDL revision 1 and writable out-pointers; the event is
+            // closed once its waiting duplicate exists, which the caller keeps for the process.
+            unsafe {
+                let r = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut sd,
+                    std::ptr::null_mut(),
+                );
+                assert!(r != 0, "the event's descriptor: {}", os_error());
+                let sa = SECURITY_ATTRIBUTES {
+                    nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                    lpSecurityDescriptor: sd,
+                    bInheritHandle: 0,
+                };
+                let event = CreateEventW(&sa, 1, 0, std::ptr::null());
+                assert!(
+                    !event.is_null(),
+                    "an event labelled {label}: {}",
+                    os_error()
+                );
+                let me = GetCurrentProcess();
+                let r = DuplicateHandle(me, event, me, &mut waits, SYNCHRONIZE, 0, 0);
+                assert!(r != 0, "the event's waiting handle: {}", os_error());
+                CloseHandle(event);
+            }
+            waits
+        })
+    }
+
+    /// 0 where this thread's token may open the event `h` names to set it, else the OS error.
+    fn event_write(h: HANDLE) -> i32 {
+        let mut writes = std::ptr::null_mut();
+        // SAFETY: this process's own event, duplicated in it with an access its handle lacks, which the kernel
+        // checks against the event's descriptor.
+        unsafe {
+            let me = GetCurrentProcess();
+            if DuplicateHandle(me, h, me, &mut writes, EVENT_MODIFY_STATE, 0, 0) == 0 {
+                return os_error();
+            }
+            CloseHandle(writes);
+        }
+        0
+    }
+
+    fn os_error() -> i32 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// How many entries of the DACL a new object of this process gets name its logon session.
+    fn logon_entries() -> usize {
+        let mut logon = [0u64; 32];
+        let mut n = 0u32;
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd = std::ptr::null_mut();
+        // SAFETY: GetCurrentProcessToken's pseudo-handle (-4), a buffer writable for the size passed that receives
+        // a TOKEN_GROUPS of one group, an event of default security, and its DACL's entries, whose SIDs follow
+        // their headers and masks.
+        unsafe {
+            let r = GetTokenInformation(
+                -4isize as HANDLE,
+                TokenLogonSid,
+                logon.as_mut_ptr().cast(),
+                size_of_val(&logon) as u32,
+                &mut n,
+            );
+            assert!(r != 0, "TokenLogonSid: {}", os_error());
+            let sid = (*(logon.as_ptr() as *const TOKEN_GROUPS)).Groups[0].Sid;
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            assert!(!event.is_null(), "an event: {}", os_error());
+            let r = GetSecurityInfo(
+                event,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            assert!(r == 0 && !dacl.is_null(), "an event's DACL: {r}");
+            let count = (0..u32::from((*dacl).AceCount))
+                .filter(|&i| {
+                    let mut ace = std::ptr::null_mut();
+                    assert!(GetAce(dacl, i, &mut ace) != 0, "GetAce: {}", os_error());
+                    let at = &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart;
+                    EqualSid(at.cast_mut().cast(), sid) != 0
+                })
+                .count();
+            CloseHandle(event);
+            count
+        }
+    }
+
+    /// A child of `role` that acts before its lockdown, under its initial token, and again after its seal, and
+    /// reports `<name>=<value>` for each act, `<before>|<after>` where it did it twice.
+    fn layers_child(role: Role) -> ! {
+        let events = labelled_events();
+        let act = || events.map(event_write);
+        let before = act();
+        let mut locked = lockdown(role, &[]);
+        let mut chan = locked.channel();
+        let _sealed = locked.seal();
+        let after = act();
+        write!(
+            chan,
+            "low={}|{};untrusted={}|{};logon={}",
+            before[0],
+            after[0],
+            before[1],
+            after[1],
+            logon_entries()
+        )
+        .expect("the report");
+        std::process::exit(0);
+    }
+
+    /// The rows of policy.rs's table, read from one child of the role it grants least.
+    fn layer_rows(me: &std::path::Path) -> Vec<common::Row> {
+        let args = [OsStr::new("sandbox_probe"), OsStr::new("--layers")];
+        let engine = report_of(me, Role::Engine, Layers::All, &args);
+        // What the report states of `name`.
+        let fact = |name: &str| {
+            engine
+                .0
+                .split(';')
+                .find_map(|f| f.strip_prefix(name)?.strip_prefix('='))
+                .map_or_else(|| format!("{engine:?}"), str::to_owned)
+        };
+        let pair = |v: String| {
+            let (b, a) = v.split_once('|').unwrap_or((v.as_str(), ""));
+            (b.to_owned(), a.to_owned())
+        };
+        let (low_before, low) = pair(fact("low"));
+        let (_, untrusted) = pair(fact("untrusted"));
+        let (logon, own_logon) = (fact("logon"), logon_entries());
+        vec![
+            // The refusal is the label's: the same token sets an event of the same DACL labelled untrusted.
+            row(
+                "untrusted integrity: a write to an object labelled low",
+                (&low, &untrusted),
+                &low_before,
+                low == "5" && untrusted == "0" && low_before == "0",
+            ),
+            row(
+                "lockdown default DACL: entries for the logon session in a new object's DACL",
+                &logon,
+                own_logon,
+                logon == "0" && own_logon > 0,
+            ),
+        ]
+    }
+
     /// How a row starts its child: the role's whole sandbox, or every layer of it but win32k lockdown.
     #[derive(Clone, Copy)]
     enum Layers {
@@ -1101,6 +1278,9 @@ mod probe {
         }
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
+        }
+        if args.len() == 2 && args[1] == "--layers" {
+            layers_child(Role::Engine);
         }
         if args.len() == 5 && args[1] == "--app-container" {
             app_container_child(&args[2], &args[3], &args[4]);
@@ -1244,6 +1424,7 @@ mod probe {
         for f in [&packages, &granted, &ungranted] {
             std::fs::remove_file(f).expect("removing the probe's file");
         }
+        rows.extend(layer_rows(&me));
         let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
         rows.push(row(
             "AppContainer: a file granted to the network role's package",

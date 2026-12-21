@@ -2,7 +2,7 @@
 //! instance in an OS-sandboxed process, WASM an added wall), and the channel the zone speaks to it over. The
 //! API names no OS type: a process is spawned for a `Role`, and each backend turns the role into its own
 //! policy (on Linux namespaces, an empty root, no capabilities, Landlock and a seccomp-bpf allowlist; on
-//! Windows Chromium's restricted token, job object, low integrity and mitigation policies; on macOS a Seatbelt
+//! Windows Chromium's restricted token, job object, integrity level and mitigation policies; on macOS a Seatbelt
 //! profile). The Windows backend (windows/) states its own residual: the parts of Chromium's model for that OS
 //! it does not build yet.
 //!

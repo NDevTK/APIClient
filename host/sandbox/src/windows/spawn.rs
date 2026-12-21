@@ -4,7 +4,7 @@
 //! job object, and resumed.
 
 use std::cell::Cell;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::OwnedHandle;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
@@ -14,17 +14,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Globalization::{
     CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
 };
-use windows_sys::Win32::Security::Authorization::{
-    NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
-};
 use windows_sys::Win32::Security::{
-    CreateRestrictedToken, CreateWellKnownSid, DuplicateTokenEx, GetSidSubAuthority,
-    GetSidSubAuthorityCount, GetTokenInformation, LUID_AND_ATTRIBUTES, RevertToSelf,
-    SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation,
-    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    TOKEN_USER, TokenGroups, TokenImpersonation, TokenImpersonationLevel, TokenIntegrityLevel,
-    TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinLowLabelSid, WinNullSid,
+    DuplicateTokenEx, SECURITY_CAPABILITIES, SecurityImpersonation, TOKEN_ALL_ACCESS,
+    TokenImpersonation,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
@@ -35,20 +27,19 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
-use windows_sys::Win32::System::SystemServices::{
-    JOB_OBJECT_UILIMIT_ALL, SE_GROUP_INTEGRITY, SE_GROUP_LOGON_ID,
-};
+use windows_sys::Win32::System::SystemServices::JOB_OBJECT_UILIMIT_ALL;
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    OpenProcessToken, OpenThreadToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, SetThreadToken, UpdateProcThreadAttribute,
-    WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetThreadToken,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
+use super::policy;
+use super::token::{check, impersonation_level, owned, raw, restricted_token};
 use super::{KILLED, last_error, wide};
 use crate::{Exit, Role};
 
@@ -66,254 +57,6 @@ const WIN32K_LOCKDOWN: u64 = 1 << 28;
 /// The creation mitigation policies of `role`.
 fn mitigations(_role: Role) -> u64 {
     MITIGATIONS | WIN32K_LOCKDOWN
-}
-
-/// winnt.h's SECURITY_MANDATORY_LOW_RID.
-const LOW_RID: u32 = 0x1000;
-
-#[track_caller]
-fn check(ok: i32, what: &str) {
-    assert!(ok != 0, "{what} failed: {}", last_error());
-}
-
-#[track_caller]
-fn owned(h: HANDLE, what: &str) -> OwnedHandle {
-    assert!(
-        !h.is_null() && h != INVALID_HANDLE_VALUE,
-        "{what} failed: {}",
-        last_error()
-    );
-    // SAFETY: a new handle the caller owns from here.
-    unsafe { OwnedHandle::from_raw_handle(h) }
-}
-
-fn raw(h: &OwnedHandle) -> HANDLE {
-    h.as_raw_handle() as HANDLE
-}
-
-pub(super) fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
-    let mut sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
-    let mut n = sid.len() as u32;
-    // SAFETY: `sid` is writable for `n` bytes.
-    let r =
-        unsafe { CreateWellKnownSid(kind, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut n) };
-    check(r, "CreateWellKnownSid");
-    sid.truncate(n as usize);
-    sid
-}
-
-/// An access-control entry's trustee naming `sid`, which must outlive it.
-pub(super) fn trustee(sid: &mut [u8]) -> TRUSTEE_W {
-    TRUSTEE_W {
-        pMultipleTrustee: std::ptr::null_mut(),
-        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-        TrusteeForm: TRUSTEE_IS_SID,
-        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
-        ptstrName: sid.as_mut_ptr().cast(),
-    }
-}
-
-/// GetTokenInformation's answer for `class`, in a buffer of the size it asks for.
-#[track_caller]
-fn token_info(token: HANDLE, class: i32) -> Vec<u64> {
-    let mut n = 0u32;
-    // SAFETY: a size query writes only `n`.
-    unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut n) };
-    let mut buf = vec![0u64; (n as usize).div_ceil(8)];
-    // SAFETY: `buf` is writable for at least `n` bytes and 8-aligned.
-    let r = unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), n, &mut n) };
-    check(r, "GetTokenInformation");
-    buf
-}
-
-/// Chromium's token levels (sandbox/win/src/restricted_token_utils.cc) this backend makes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TokenLevel {
-    /// USER_UNPROTECTED: this process's token unchanged. The network role's, whose AppContainer bounds it.
-    Unprotected,
-    /// USER_RESTRICTED_SAME_ACCESS: nothing removed, and access checked a second time against the user and
-    /// every group, so it grants what this process's token grants. The initial token of the engine and chrome.
-    RestrictedSameAccess,
-    /// USER_LOCKDOWN: every privilege removed, the user and every group deny-only, and the second check
-    /// against the NULL SID alone, which no object grants.
-    Lockdown,
-}
-
-/// The token a role's program holds after its lockdown: the lockdown token for the engine and the chrome
-/// (an engine instance over the chrome's own document), which touch no object of their own; and for the
-/// network role, which reads the files the zone grants its AppContainer, this process's own (appcontainer.rs).
-fn final_level(role: Role) -> TokenLevel {
-    match role {
-        Role::Engine | Role::Chrome => TokenLevel::Lockdown,
-        Role::Network => TokenLevel::Unprotected,
-    }
-}
-
-/// The token a role's main thread impersonates while it starts: USER_RESTRICTED_SAME_ACCESS, as sandbox_win.cc's
-/// AddDefaultConfigForSandboxedProcess sets it, but for the network role, whose two levels are both
-/// USER_UNPROTECTED as NetworkInitializeConfig sets them.
-fn initial_level(role: Role) -> TokenLevel {
-    match role {
-        Role::Engine | Role::Chrome => TokenLevel::RestrictedSameAccess,
-        Role::Network => TokenLevel::Unprotected,
-    }
-}
-
-/// A primary token of `level` derived from this process's, at low integrity.
-fn restricted_token(level: TokenLevel) -> OwnedHandle {
-    let mut own: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo-handle of this process and a writable handle slot.
-    let r = unsafe {
-        OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
-            &mut own,
-        )
-    };
-    check(r, "OpenProcessToken");
-    let own = owned(own, "OpenProcessToken");
-    let groups = token_info(raw(&own), TokenGroups);
-    let user = token_info(raw(&own), TokenUser);
-    // SAFETY: GetTokenInformation(TokenUser) wrote a TOKEN_USER at the buffer's start.
-    let user_sid = unsafe { (*(user.as_ptr() as *const TOKEN_USER)).User.Sid };
-    let mut sids = match level {
-        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => Vec::new(),
-        TokenLevel::Lockdown => vec![well_known(WinNullSid)],
-    };
-    let mut restrict: Vec<SID_AND_ATTRIBUTES> = sids
-        .iter_mut()
-        .map(|s| SID_AND_ATTRIBUTES {
-            Sid: s.as_mut_ptr().cast(),
-            Attributes: 0,
-        })
-        .collect();
-    let privileges = token_info(raw(&own), TokenPrivileges);
-    // restricted_token_utils.cc's deny_sids: every group but the integrity label and the logon session
-    // deny-only (restricted_token.cc's BuildDenyOnlySids); USER_LOCKDOWN makes the user deny-only too,
-    // USER_RESTRICTED_SAME_ACCESS and USER_UNPROTECTED none.
-    let mut disable: Vec<SID_AND_ATTRIBUTES> = Vec::new();
-    // SAFETY: GetTokenInformation wrote a TOKEN_USER, a TOKEN_GROUPS and a TOKEN_PRIVILEGES at the starts of
-    // their buffers, which outlive the CreateRestrictedToken call below.
-    let all_privileges = unsafe {
-        let g = &*(groups.as_ptr() as *const TOKEN_GROUPS);
-        for sa in std::slice::from_raw_parts(g.Groups.as_ptr(), g.GroupCount as usize) {
-            let integrity = (sa.Attributes & SE_GROUP_INTEGRITY as u32) != 0;
-            let logon = (sa.Attributes as i32 & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID;
-            if level == TokenLevel::Unprotected {
-                continue;
-            }
-            if level == TokenLevel::RestrictedSameAccess {
-                // restricted_token.cc's BuildRestrictedSids: every group but the integrity label.
-                if !integrity {
-                    restrict.push(SID_AND_ATTRIBUTES {
-                        Sid: sa.Sid,
-                        Attributes: 0,
-                    });
-                }
-                continue;
-            }
-            if !(integrity || logon) {
-                disable.push(SID_AND_ATTRIBUTES {
-                    Sid: sa.Sid,
-                    Attributes: 0,
-                });
-            }
-        }
-        match level {
-            TokenLevel::Lockdown => disable.push(SID_AND_ATTRIBUTES {
-                Sid: user_sid,
-                Attributes: 0,
-            }),
-            TokenLevel::RestrictedSameAccess => restrict.push(SID_AND_ATTRIBUTES {
-                Sid: user_sid,
-                Attributes: 0,
-            }),
-            TokenLevel::Unprotected => {}
-        }
-        let p = &*(privileges.as_ptr() as *const TOKEN_PRIVILEGES);
-        std::slice::from_raw_parts(p.Privileges.as_ptr(), p.PrivilegeCount as usize).to_vec()
-    };
-    // DeleteAllPrivileges: USER_LOCKDOWN loses every privilege, traverse included, so every one is named.
-    let (flags, delete): (u32, &[LUID_AND_ATTRIBUTES]) = match level {
-        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => (0, &[]),
-        TokenLevel::Lockdown => (0, &all_privileges),
-    };
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: every SID and privilege pointer names a live buffer (`sids`, `groups`, `user`, `privileges`) for
-    // the call.
-    let r = unsafe {
-        CreateRestrictedToken(
-            raw(&own),
-            flags,
-            disable.len() as u32,
-            disable.as_ptr(),
-            delete.len() as u32,
-            delete.as_ptr(),
-            restrict.len() as u32,
-            restrict.as_ptr(),
-            &mut token,
-        )
-    };
-    check(r, "CreateRestrictedToken");
-    let token = owned(token, "CreateRestrictedToken");
-    let mut low = well_known(WinLowLabelSid);
-    let label = TOKEN_MANDATORY_LABEL {
-        Label: SID_AND_ATTRIBUTES {
-            Sid: low.as_mut_ptr().cast(),
-            Attributes: SE_GROUP_INTEGRITY as u32,
-        },
-    };
-    // SAFETY: `label` and the SID it names are live for the call.
-    let r = unsafe {
-        SetTokenInformation(
-            raw(&token),
-            TokenIntegrityLevel,
-            (&label as *const TOKEN_MANDATORY_LABEL).cast(),
-            (size_of::<TOKEN_MANDATORY_LABEL>() + low.len()) as u32,
-        )
-    };
-    check(r, "setting the token's low integrity");
-    token
-}
-
-/// GetCurrentProcessToken() (processthreadsapi.h's inline, the pseudo-handle -4): this process's token with
-/// TOKEN_QUERY and no access check. OpenProcessToken on its own token is refused to the restricted token.
-const CURRENT_PROCESS_TOKEN: HANDLE = -4isize as HANDLE;
-
-/// The impersonation level of the token `thread` holds, read as this process (OpenThreadToken's OpenAsSelf).
-fn impersonation_level(thread: HANDLE) -> i32 {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: a thread handle this process owns and a writable handle slot.
-    check(
-        unsafe { OpenThreadToken(thread, TOKEN_QUERY, 1, &mut token) },
-        "OpenThreadToken of the initial token",
-    );
-    let token = owned(token, "OpenThreadToken");
-    let level = token_info(raw(&token), TokenImpersonationLevel);
-    // SAFETY: GetTokenInformation(TokenImpersonationLevel) wrote a SECURITY_IMPERSONATION_LEVEL.
-    unsafe { *(level.as_ptr() as *const i32) }
-}
-
-/// The program's side of the initial token: its main thread stops impersonating and holds the role's final
-/// level, before the program reads a byte it did not make.
-pub(super) fn drop_initial_token() {
-    // SAFETY: ends this thread's impersonation, if any.
-    check(unsafe { RevertToSelf() }, "RevertToSelf");
-}
-
-/// CHECKs that this process runs at low integrity or below: the program's side of `restricted_token`.
-pub(super) fn assert_low_integrity() {
-    let label = token_info(CURRENT_PROCESS_TOKEN, TokenIntegrityLevel);
-    // SAFETY: the buffer holds a TOKEN_MANDATORY_LABEL whose SID it also holds.
-    let rid = unsafe {
-        let l = &*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL);
-        let n = *GetSidSubAuthorityCount(l.Label.Sid);
-        *GetSidSubAuthority(l.Label.Sid, u32::from(n) - 1)
-    };
-    assert!(
-        rid <= LOW_RID,
-        "a sandboxed program runs at integrity {rid:#x}, above low"
-    );
 }
 
 /// The job: killed when the zone's handle closes, one process and no breakaway, an unhandled exception ending
@@ -510,8 +253,9 @@ fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate:
     // impersonates the initial token, which lockdown reverts. For a role in an AppContainer the kernel makes the
     // primary token from the creation attributes, and the initial token is made one (MakeTokens).
     let container = super::appcontainer::of(spec.role, spec.program);
-    let token = restricted_token(final_level(spec.role));
-    let initial = restricted_token(initial_level(spec.role));
+    let policy = policy::of(spec.role);
+    let token = restricted_token(policy.final_token, policy.lockdown_default_dacl);
+    let initial = restricted_token(policy.initial_token, policy.lockdown_default_dacl);
     let (token, initial) = match &container {
         Some(c) => {
             // The loader maps the program's image under the AppContainer token, so its package reads and

@@ -31,7 +31,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::SystemServices::{SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-use super::spawn::trustee;
+use super::token::trustee;
 use super::{SystemModule, last_error, wide};
 use crate::Role;
 

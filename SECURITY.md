@@ -18,7 +18,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the registry, the cookie jar, the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
-capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token, job object, low integrity and
+capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token, job object, low or untrusted integrity and
 mitigation policies; on macOS a Seatbelt profile. The Windows backend states the parts it does not build yet.
 
 ## What an engine states is input

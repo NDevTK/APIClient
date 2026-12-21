@@ -30,7 +30,7 @@ use windows_sys::Win32::System::StationsAndDesktops::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
-use super::spawn::{trustee, well_known};
+use super::token::{trustee, well_known};
 use super::{SystemModule, last_error, wide};
 
 /// winuser.h's window station rights CreateAltWindowStation asks for.
