@@ -6,7 +6,23 @@ real-site evidence for it.
 
 ## Level 2: flows within a document
 
-The current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption, a floor of service at its code site, never a separate tier.
+The current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
+
+The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption. It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
+
+Evidence (release host at 43ed782ac, eight seeds, two alternating rounds of 60 s, 2026-12-21; discord left out, since the same arm answered 10 or 237 endpoints on it):
+
+- Under this policy no assumed flow was dispatched on notion or bbc, and 4 and 8 on twitch, where 1188 and 3542 stood at the end; on linear 12 and 8 were, with 20 and 12 standing. A run's whole service was from half the price of one assumption (notion) to eleven times it (twitch).
+- Two arms started them earlier. Arm A let the service a family receives after a flow's birth pay its price; arm B priced an assumption at no more than its family had been served. Endpoints that rest on no assumption, round by round:
+
+| seed | this policy | arm A | arm B |
+|---|---|---|---|
+| twitch | 142, 144 | 24, 24 | 29, 29 |
+| slack | 28, 30 | 30, 26 | 6, 6 |
+| bbc | 581, 574 | 581, 581 | 537, 418 |
+| notion | 178, 178 | 181, 181 | 228, 228 |
+
+Starting assumed flows earlier cost observed endpoints on twitch in both arms, and on slack and bbc in arm B, which started the most; notion gained in arm B. linear, vercel and airbnb were level. So the price stands, and its size stays a placeholder.
 
 ## Level 1: documents, site then document
 
