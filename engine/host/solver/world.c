@@ -1076,7 +1076,7 @@ WorldId world_at(WorldId w, int64_t p)
 
 WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
 
-uint32_t world_chain(WorldId w, const uint32_t **serials)
+uint32_t world_chain_to(WorldId w, bool (*held)(uint32_t serial), const uint32_t **serials)
 {
     static uint32_t *buf;
     static uint32_t cap;
@@ -1085,22 +1085,26 @@ uint32_t world_chain(WorldId w, const uint32_t **serials)
     DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
            "the chain of a world this instance did not mint in this session was asked for — its edges are another "
            "table's");
-    if (MINTED_AT(w.serial - 1).depth + 1 > cap) {
-        uint32_t c = cap ? cap : 64;
-        uint32_t *g;
+    for (v = w.serial; v != 0; v = MINTED_AT(v - 1).parent.serial) {
+        if (n == cap) {
+            uint32_t c = cap ? cap * 2 : 64;
+            uint32_t *g = realloc(buf, (size_t)c * sizeof *g);
 
-        while (c < MINTED_AT(w.serial - 1).depth + 1) c *= 2;
-        g = realloc(buf, (size_t)c * sizeof *g);
-        CHECK(g != NULL, "world registry: OOM growing a world chain");
-        buf = g;
-        cap = c;
+            CHECK(g != NULL, "world registry: OOM growing a world chain");
+            buf = g;
+            cap = c;
+        }
+        buf[n++] = v;
+        if (held != NULL && held(v)) break;
     }
-    for (v = w.serial; v != 0; v = MINTED_AT(v - 1).parent.serial) buf[n++] = v;
-    DCHECK(n == MINTED_AT(w.serial - 1).depth + 1, "a world's chain is not its depth plus one long — the depth "
-                                                   "recorded at mint and the fork edges disagree");
+    DCHECK(n == MINTED_AT(w.serial - 1).depth - (v != 0 ? MINTED_AT(v - 1).depth : 0) + 1,
+           "a world's chain is not as long as the depths of its ends apart — the depth recorded at mint and the fork "
+           "edges disagree");
     *serials = buf;
     return n;
 }
+
+uint32_t world_chain(WorldId w, const uint32_t **serials) { return world_chain_to(w, NULL, serials); }
 
 WorldRel world_vec_relate(const char *a, int64_t a_at, const char *b, int64_t b_at)
 {

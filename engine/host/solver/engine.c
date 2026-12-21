@@ -13118,6 +13118,10 @@ static int64_t g_between_us;
 static int64_t g_slice_exit_us;
 static int     g_slice_exit_set;
 static long    g_slices;
+/* What each kind of engine_sched_step took (solver/engine.h's engine_step_widest_json): its steps, the widest on the
+   pricing clock and the service work of that one. A report only. */
+typedef enum { STEP_SPAN_FLOWS, STEP_SPAN_COLLECT, STEP_SPAN_RELIEVE, STEP_SPAN_PARK, STEP_SPAN_N } StepSpan;
+static struct { long n; int64_t us, work; } g_step_span[STEP_SPAN_N];
 /* Turns whose step retired a slice's work (solver/engine.h's `slice_overruns`), counted from the same reading the
    aging charge is, so a turn cannot be charged one amount and judged on another. */
 static int64_t g_slice_over;
@@ -16814,6 +16818,11 @@ static void engine_park_shed_stubs(JSContext *ctx)
 
 static void engine_park_frontier(JSContext *ctx, Flow *cur)
 {
+    const int64_t t0 = quantum_thread_us();
+    const int members = flow_count();
+
+    /* A park's two ends on stderr, so a host ended inside one says so. */
+    fprintf(stderr, "@PARKING {\"members\":%d}\n", members);
     if (cur) flow_switch_out(ctx, cur);
     /* A restoring stub never picked parks restorable again: its kept records are installed, which runs nothing. */
     for (int i = 0; flow_at(i) != NULL; i++)
@@ -16853,6 +16862,8 @@ static void engine_park_frontier(JSContext *ctx, Flow *cur)
         engine_notify_worlds_gone(ctx, gone, n_gone);
     }
     g_parked = 1;
+    fprintf(stderr, "@PARKED {\"members\":%d,\"records\":%ld,\"bytes\":%lld,\"us\":%lld}\n", members,
+            cold_park_records(), (long long)cold_park_bytes(), (long long)(quantum_thread_us() - t0));
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -20531,6 +20542,8 @@ int engine_sched_step(void) {
     int r;
     JSRuntime *gc_rt;
     bool collecting, relieving = false;
+    const int64_t work_in = g_service_work;
+    const int parked_in = g_parked;
     /* The earliest reading this engine takes on its own thread, the function's first statement: everything between
        here and engine_sched_slice's entry (arming the quantum, restoring the flow stamp and capture route, the stray
        check) is thread the engine spent, so a span opened past it would report that work as the host's and the
@@ -20644,12 +20657,37 @@ int engine_sched_step(void) {
                "the dispatch loop's slice-span total would overflow — the slice measure is no longer microseconds or "
                "`loop_us` was narrowed");
         g_loop_us += t_out - t_in;
+        {
+            const StepSpan k = g_parked != parked_in ? STEP_SPAN_PARK : collecting ? STEP_SPAN_COLLECT
+                               : relieving ? STEP_SPAN_RELIEVE : STEP_SPAN_FLOWS;
+
+            g_step_span[k].n++;
+            if (t_out - t_in > g_step_span[k].us) {
+                g_step_span[k].us = t_out - t_in;
+                g_step_span[k].work = g_service_work - work_in;
+            }
+        }
         /* Carried for the next slice's gap, so the host's time between slices is measured from a reading already
            taken. */
         g_slice_exit_us  = t_out;
         g_slice_exit_set = 1;
     }
     return r;
+}
+
+const char *engine_step_widest_json(void)
+{
+    static const char *const name[STEP_SPAN_N] = { "flows", "collect", "relieve", "park" };
+    static char out[STEP_SPAN_N * 96 + 8];
+    size_t n = 0;
+
+    for (int k = 0; k < STEP_SPAN_N; k++)
+        n += (size_t)snprintf(out + n, sizeof out - n, "%s\"%s\":{\"steps\":%ld,\"widestUs\":%lld,\"widestWork\":%lld}",
+                              k ? "," : "{", name[k], g_step_span[k].n, (long long)g_step_span[k].us,
+                              (long long)g_step_span[k].work);
+    n += (size_t)snprintf(out + n, sizeof out - n, "}");
+    CHECK(n < sizeof out, "the step span census outgrew its buffer");
+    return out;
 }
 
 /* A host with nothing else to do between quanta (the node smoke test) drives the same steps in a loop: a host's

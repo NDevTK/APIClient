@@ -703,6 +703,9 @@ METRIC(slice_overrun_gap_work, "sliceOverrunGapWork", MAXIMUM, "unit", PROCESS, 
    and a tenth of it. Only stretches of at least a hundredth of the quantum are attributed. */
 METRIC(stretch_pass_widest, "stretchPassWidest", MAXIMUM, "unit", PROCESS, "solver/stretch_census.c", OBJECT)
 METRIC(stretch_pass_overruns, "stretchPassOverruns", LIFETIME, "stretch", PROCESS, "solver/stretch_census.c", OBJECT)
+/* …and the steps outside turns: the widest step of each kind on the pricing clock, with its work (solver/engine.h's
+   engine_step_widest_json). */
+METRIC(step_widest, "stepWidest", MAXIMUM, "us", PROCESS, "solver/engine.c", OBJECT)
 /* …and which phase of a start step spent the time. A start compiles then executes; the compile
    rests (JS_FlowCompileStep hands the parse back part way), so one program parses over one or
    more stints. `classicCompiles` is one per program, `classicCompileOverruns` one per stint whose

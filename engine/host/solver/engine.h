@@ -643,6 +643,12 @@ int  engine_frontier_paged(void);
    any other reason (the host's park, a sale at the RAM floor), and "none" when nothing was written. */
 const char *engine_park_why(void);
 
+/* `{kind:{"steps":…,"widestUs":…,"widestWork":…}}` over the kinds of step: one that ran flows, a collection, a RAM
+   relief, a park. The widest is on the pricing clock and `widestWork` is that step's service work, so a pass that holds
+   the thread uncharged reads as a wide step of little work; the stretch census sees only turns, which a park and a
+   relief are not. Static storage. */
+const char *engine_step_widest_json(void);
+
 /* Park the running flow on a fetch only the trusted host can make. The reply arrives later through
    engine_provide, and until then the flow cannot finish, which keeps reply-gated code reachable. The park is
    on the flow's own register because the reaction the resolve enqueues belongs to that flow and its delta. */

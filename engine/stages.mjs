@@ -125,7 +125,7 @@ const loadNow = () => {
    line, and a top-level derivation would reach it in its temporal dead zone. */
 const coldFields = sourceFact(() => censusDefRowSet(["cold"],
   ["stepUnits", "stepUnitRuns", "stepUnitOverruns", "stepUnitOverrunSeamlessArms",
-   "stepUnitOverrunAskArms", "stepUnitOverrunGapArms", "stretchPassWidest", "stretchPassOverruns",
+   "stepUnitOverrunAskArms", "stepUnitOverrunGapArms", "stretchPassWidest", "stretchPassOverruns", "stepWidest",
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
    "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
@@ -2058,9 +2058,11 @@ function stretchPassReading(b) {
     }
   if (cells.length !== Object.values(over).reduce((t, p) => t + Object.keys(p).length, 0))
     throw new Error("[stages] the stretch census's two rows hold different cell sets — one turn fold writes both.");
-  if (!cells.length) return "stretches by pass: none of a hundredth of the quantum or wider";
+  const spans = Object.entries(b.stepWidest).map(([k, s]) => `${k} ${s.widestUs}us/${s.widestWork} of ${s.steps}`);
+  const steps = `widest step by kind (us/work of steps): ${spans.join(", ")}`;
+  if (!cells.length) return `${steps}; stretches by pass: none of a hundredth of the quantum or wider`;
   cells.sort((x, y) => y[2] - x[2]);
-  return "stretches by pass, widest first (widest, over the quantum, over a tenth): " +
+  return `${steps}; ` + "stretches by pass, widest first (widest, over the quantum, over a tenth): " +
          cells.slice(0, 8).map(([a, p, w, o]) => `${a}/${p} ${w} ${o[0]} ${o[1]}`).join(", ");
 }
 

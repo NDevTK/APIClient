@@ -253,7 +253,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   let result = null;
   if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
   const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
-                 : terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result });
+                 : terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result,
+                                parks: records.filter((r) => r.name === '@PARKING' || r.name === '@PARKED') });
   const gaps = result && Array.isArray(result._instanceGaps) ? result._instanceGaps : null;
   const fcs = result && Array.isArray(result.fetchCallSites) ? result.fetchCallSites : null;
   const byProv = {};
@@ -276,6 +277,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
        `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
     resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
     parkBytes, stderrOverCap,
+    parks: records.filter((r) => r.name === '@PARKED').map((r) => r.body),
+    /* The widest step of each kind (engine.h's engine_step_widest_json); null where no whole result was printed. */
+    stepWidest: result && result._cold ? result._cold.stepWidest ?? null : null,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
     pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
     instanceGaps: gaps,
@@ -303,8 +307,12 @@ function observedOf({ head, doc, unparsable }) {
 
 /* The run's terminal event. A stop the census asked for is the backstop whatever the host printed after it,
    and an engine record names the construct that ended the run. */
-function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result }) {
-  if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s` };
+function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result, parks = [] }) {
+  /* A park's `@PARKING` with no `@PARKED` after it: the write its engine was inside. */
+  const open = parks.filter((p) => p.name === '@PARKING').length - parks.filter((p) => p.name === '@PARKED').length;
+  const unended = open > 0 ? `, ${open} engine(s) inside a park (${parks.filter((p) => p.name === '@PARKING')
+    .map((p) => p.body.members).join(', ')} members asked)` : '';
+  if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s${unended}` };
   if (why) return { kind: why.cond === null ? 'DCHECK/DFAIL' : why.cond === 'unreachable' ? 'DFAIL'
                          : why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase,
                     file: fileOf(why.at), cond: why.cond, message: String(why.reason || ''), at: why.at };
@@ -332,6 +340,7 @@ function rederive(outDir, s) {
                            byCensus: s.terminal.kind === 'census-stopped' };
   if (!existsSync(f) || stop.byCensus) return s;
   let why = null, err = null, panic = null, panicNext = false;
+  const parks = [];
   for (const line of gunzipSync(readFileSync(f)).toString('utf8').split('\n').filter(Boolean)) {
     const o = JSON.parse(line);
     const r = o.loose !== undefined ? recordOf(o.loose) : o;
@@ -343,10 +352,11 @@ function rederive(outDir, s) {
     }
     if (r.name === '@WHY' && !why) why = r.body;
     else if (r.name === '@E' && !err) err = r.body;
+    else if (r.name === '@PARKING' || r.name === '@PARKED') parks.push(r);
   }
   const result = existsSync(join(outDir, s.id + '.result.json.gz'));
   return { ...s, terminal: terminalOf({ code: s.exit.code, signal: s.exit.signal, why, err, panic,
-                                        stopAskedS: stop.askedS, killedS: stop.killedS, result }) };
+                                        stopAskedS: stop.askedS, killedS: stop.killedS, result, parks }) };
 }
 
 export function table(outDir) {

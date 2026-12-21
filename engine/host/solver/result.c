@@ -2035,6 +2035,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET_OBJECT(step_unit_overrun_ask_arms, oask);
     METRIC_SET_OBJECT(step_unit_overrun_gap_arms, ogap);
     METRIC_SET_OBJECT(stretch_pass_widest, swide);
+    METRIC_SET_OBJECT(step_widest, engine_step_widest_json());
     METRIC_SET_OBJECT(stretch_pass_overruns, sover);
     METRIC_SET(slice_overrun_asks, r.slice_overrun_asks);
     METRIC_SET(slice_overrun_seamless, r.slice_overrun_seamless);

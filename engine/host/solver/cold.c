@@ -1278,6 +1278,21 @@ static void park_doc_agrees(void)
    unknown-length walk makes that as deep as the walk is long, and the C stack cannot be parked. */
 static const void **g_walk; static long g_walk_n, g_walk_cap;
 
+/* Each written segment's decision vector from the root through its last slot, hashed, by park ordinal: the hash of
+   the vector its base ends carried over its own slots, so equal vectors hash equal however their segments split
+   them and a segment costs its own slots, never its depth. */
+#define PARK_PATH_EMPTY 1469598103934665603ull
+PAGED_DEFINE(ParkPathHashes, uint64_t)
+static ParkPathHashes g_park_paths = { PAGED_INIT(uint64_t, calloc) };
+
+static uint64_t park_path_step(uint64_t h, signed char arm, uint32_t key, uint32_t root)
+{
+    h ^= (uint64_t)key << 32 | root;
+    h *= 0xbf58476d1ce4e5b9ull;
+    h ^= h >> 29 ^ (uint64_t)(uint8_t)arm;
+    return h * 1099511628211ull;
+}
+
 static long park_emit_chain(const void *seg)
 {
     const void *s;
@@ -1301,11 +1316,13 @@ static long park_emit_chain(const void *seg)
         const uint32_t *keys = decide_seg_keys(cur), *roots = decide_seg_roots(cur);
         int n = decide_seg_arms(cur, &arms), k;
         long bid = base ? decide_seg_park_id(base) : -1;
+        uint64_t path = PARK_PATH_EMPTY;
         char head[64];
 
         DCHECK(!base || bid >= 0,
                "a decision segment is being written before the one it stands on — the rebuild is a single "
                "forward pass, so a base that has no ordinal yet is a chain this walk descended wrongly");
+        if (base) path = *ParkPathHashes_at(&g_park_paths, (size_t)bid);
         snprintf(head, sizeof head, "s%ld,", g_park_segs);
         park_open_rec();
         park_str(head);
@@ -1331,7 +1348,11 @@ static long park_emit_chain(const void *seg)
                 slot[9 + d] = H[(roots[k] >> (28 - 4 * d)) & 15u];
             }
             park_raw(slot, sizeof slot);
+            path = park_path_step(path, arms[k], keys[k], roots[k]);
         }
+        CHECK(ParkPathHashes_grow(&g_park_paths, (size_t)g_park_segs + 1),
+              "the cold tier could not keep a written segment's path hash");
+        *ParkPathHashes_at(&g_park_paths, (size_t)g_park_segs) = path;
         decide_seg_set_park_id(cur, g_park_segs++);
         g_parked_census.segs++;
     }
@@ -1534,45 +1555,25 @@ static uint64_t park_recipe_hash(const Flow *f)
     return h;
 }
 
-/* A hash of the decision vector park_path_equal compares, equal for equal vectors however their segments split
-   them: each element is mixed with its position in the vector, base first, and the mixes are summed, so the walk
-   from the top segment down needs no copy. */
+/* The hash of the decision vector park_path_equal compares (g_park_paths): its record is written, so its top
+   segment has an ordinal. */
 static uint64_t park_path_hash(const Flow *f)
 {
-    const void *top = f->dec_blob ? decide_blob_seg(f->dec_blob) : NULL, *s;
-    uint64_t h = 0;
-    int n = 0, at;
+    const void *top = f->dec_blob ? decide_blob_seg(f->dec_blob) : NULL;
 
-    for (s = top; s; s = decide_seg_base(s)) {
-        const signed char *e;
-        n += decide_seg_arms(s, &e);
-    }
-    for (s = top, at = n; s; s = decide_seg_base(s)) {
-        const signed char *e;
-        const int k = decide_seg_arms(s, &e);
-        const uint32_t *keys = decide_seg_keys(s), *roots = decide_seg_roots(s);
-
-        at -= k;
-        for (int i = 0; i < k; i++) {
-            uint64_t x = ((uint64_t)(uint32_t)(at + i) << 32 | keys[i]) ^ ((uint64_t)roots[i] << 8 | (uint8_t)e[i]) *
-                                                                             0x9e3779b97f4a7c15ull;
-            x ^= x >> 31; x *= 0xbf58476d1ce4e5b9ull; x ^= x >> 29;
-            h += x;
-        }
-    }
-    return h + (uint64_t)n;
+    return top ? *ParkPathHashes_at(&g_park_paths, (size_t)decide_seg_park_id(top)) : PARK_PATH_EMPTY;
 }
 
-/* One paged flow in park_twins_check's table, chained by its cheap half's hash and its path's. */
-typedef struct ParkTwin { const Flow *f; struct ParkTwin *next; } ParkTwin;
+/* One paged flow in park_twins_check's table, chained by `hash`, its cheap half's with its path's. */
+typedef struct ParkTwin { const Flow *f; uint64_t hash; struct ParkTwin *next; } ParkTwin;
 PAGED_DEFINE(ParkTwins, ParkTwin)
 BUCKETS_DEFINE(ParkTwinBuckets, ParkTwin, calloc)
 
 /* A record is a recipe, so two records with equal recipes are one flow written twice: each resumes and re-runs the
    same path, a drive to the same call. Asked once a whole-frontier park has written every member, over the members
    written (`paged`), chained by a hash of the cheap half of the comparison and of the path, so only equal runs are
-   compared whole, since members forked from one point share the cheap half: one walk of each member's path per
-   park, never per record or per pair, and every block a page (solver/paged.h). A partial park releases each flow
+   compared whole, since members forked from one point share the cheap half: no walk of a path but of two that
+   hash equal, and every block a page (solver/paged.h). A partial park releases each flow
    it writes at once, so no written member stands in the registry for it to be compared with.
    An invariant of the solver and not of the store: the document parses and resumes either way, and twins cost
    repeated work, never a wrong record. So it is a DFAIL, and its release arm keeps both records (dropping one on
@@ -1596,8 +1597,9 @@ static void park_twins_check(void)
 
         if (!f->paged || park_kind_of(f) != PARK_KIND_FLOW) continue;
         e = ParkTwins_at(&v, n++);
-        head = ParkTwinBuckets_at(&t, (park_recipe_hash(f) ^ park_path_hash(f)) & (cap - 1));
         e->f = f;
+        e->hash = park_recipe_hash(f) ^ park_path_hash(f);
+        head = ParkTwinBuckets_at(&t, (size_t)(e->hash ^ e->hash >> 32) & (cap - 1));
         e->next = *head;
         *head = e;
     }
@@ -1606,7 +1608,7 @@ static void park_twins_check(void)
             const Flow *a = x->f, *b = y->f;
             char loc[17] = "-";
 
-            if (park_recipe_cmp(&a, &b) != 0) continue;
+            if (x->hash != y->hash || park_recipe_cmp(&a, &b) != 0) continue;
             if (a->orphan_chain_n) park_orphan_hex(a->orphan_chain[a->orphan_chain_n - 1], loc);
             if (!(park_path_equal(a, b) && park_rows_equal(a, b))) continue;
             DFAILF("the park document holds two records of a chain of %d drive(s) ending in body o%s on one path "
@@ -2058,10 +2060,13 @@ static const FlowPathCounters *park_reached(const Flow *f)
     return flow_in_prefix(f) ? &f->resume_pc : &f->pc;
 }
 
+static bool park_world_named(uint32_t serial) { return park_map_get(&g_park_worlds, PARK_SERIAL_KEY(serial)) != 0; }
+
 static void park_rec_worlds(const Flow *f)
 {
     const uint32_t *chain;
-    uint32_t n = world_chain(f->world, &chain), k = 0, parent;
+    /* The walk ends at the nearest world an earlier member named, so the park's walks sum to the worlds it names. */
+    uint32_t n = world_chain_to(f->world, park_world_named, &chain), k = n, parent;
     char rec[40];
     const FlowPathCounters *pc = park_reached(f);
     /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. */
@@ -2070,7 +2075,7 @@ static void park_rec_worlds(const Flow *f)
                   entry = world_branch_at(f->world),
                   ask = (pc->reask_slot != 0 ? pc->reask_path : pc->rereach_path) + pc->reply_skip;
 
-    while (k < n && !park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k]))) k++;
+    if (park_world_named(chain[n - 1])) k = n - 1;
     /* A live member's world is a leaf (a fork retires the point it branched at), so no earlier chain holds it. */
     DCHECK(k > 0, "a member's own world was named by an earlier member's chain, so a live flow's world is retired");
     parent = k < n ? park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k])) : 0;
@@ -7556,6 +7561,7 @@ void cold_free(void)
     /* THE ORDINAL COUNTER GOES BACK TO ZERO WITH THE DOCUMENT IT NUMBERED, and the names it handed out died
        with the segments (decide.c's `park_id`), which flow_registry_free has just asserted are all gone. */
     g_park_segs = 0;
+    ParkPathHashes_free(&g_park_paths);
     g_park_gen_written = 0;   /* …and so does the statement of which namespace it was written under */
     g_build_baseline_stated = 0;   /* …and the seal it was written over */
     for (int i = 0; i < g_cross_gaps_n; i++) free(g_cross_gaps[i].name);   /* …and its cross-session census */

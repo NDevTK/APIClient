@@ -201,6 +201,9 @@ WorldAncestryCensus world_ancestry_census(void);
 /* The serials of `w` and of every world it descends from, nearest first, into `*serials`, borrowed until the next
    call; returns how many. O(depth of `w`). `w` was minted by this instance in this session. */
 uint32_t world_chain(WorldId w, const uint32_t **serials);
+/* world_chain up to and including the nearest serial `held` answers for, or to the root where it answers for none:
+   what a caller that records each world once walks, so its walks sum to the worlds it recorded. */
+uint32_t world_chain_to(WorldId w, bool (*held)(uint32_t serial), const uint32_t **serials);
 
 /* MINT a root world, for a flow created in this instance from the baseline. */
 WorldId world_mint(void);
