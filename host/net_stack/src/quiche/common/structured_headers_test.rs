@@ -560,6 +560,31 @@ fn serialize_unparseable_decimals() {
         ("round negative odd decimal", -0.0015, "-0.002"),
         ("round negative even decimal", -0.0025, "-0.002"),
         ("round decimal up to integer part", 9.9995, "10.0"),
+        (
+            "round tie to even, below the midpoint as a float",
+            0.5015,
+            "0.502",
+        ),
+        (
+            "round negative tie to even, below the midpoint as a float",
+            -0.5015,
+            "-0.502",
+        ),
+        (
+            "round tie to even, second below-midpoint witness",
+            0.5035,
+            "0.504",
+        ),
+        (
+            "round tie to even, above the midpoint as a float",
+            2.0005,
+            "2.0",
+        ),
+        (
+            "round negative tie to even, above the midpoint as a float",
+            -2.0005,
+            "-2.0",
+        ),
         ("subnormal numbers", f64::from_bits(1), "0.0"),
         ("round up to 10 digits", 1e9 - 0.0000001, "1000000000.0"),
         ("round up to 11 digits", 1e10 - 0.000001, "10000000000.0"),
@@ -604,6 +629,14 @@ fn serialize_list_test() {
 #[test]
 fn unserializable_lists() {
     let bad_lists: Vec<(&str, List)> = vec![
+        (
+            "Default-constructed member",
+            vec![ParameterizedMember::default()],
+        ),
+        (
+            "Param value is null",
+            vec![member(token("abc"), vec![(b"a".to_vec(), Item::Null)])],
+        ),
         ("Null item as member", vec![member(Item::Null, vec![])]),
         (
             "Unserializable item as member",
@@ -740,6 +773,17 @@ fn dictionary_accessors() {
 fn unserializable_dictionary() {
     let bad_dictionaries = [
         (
+            "Default-constructed member",
+            dictionary(vec![("abc", ParameterizedMember::default())]),
+        ),
+        (
+            "Param value is null",
+            dictionary(vec![(
+                "abc",
+                member(token("abc"), vec![(b"a".to_vec(), Item::Null)]),
+            )]),
+        ),
+        (
             "Unserializable dict key",
             dictionary(vec![("ABC", member(token("abc"), vec![]))]),
         ),
@@ -820,8 +864,6 @@ fn parameterized_member_get_with_params() {
     {
         // The getters answer the default constructor's empty member.
         let member = ParameterizedMember::default();
-        assert_eq!(None, member.get_with_params_if_item());
-        assert_eq!(None, member.get_with_params_if_inner_list());
         assert!(member.get_if_item().is_none());
         assert!(member.get_if_inner_list().is_none());
     }
@@ -832,8 +874,6 @@ fn parameterized_member_get_with_params() {
 
         let member = member(item.clone(), params.clone());
 
-        assert_eq!(Some((&item, &params)), member.get_with_params_if_item());
-        assert_eq!(None, member.get_with_params_if_inner_list());
         assert_eq!(Some(&pi(item, params)), member.get_if_item());
         assert!(member.get_if_inner_list().is_none());
     }
@@ -844,11 +884,6 @@ fn parameterized_member_get_with_params() {
 
         let member = inner(items.clone(), params.clone());
 
-        assert_eq!(None, member.get_with_params_if_item());
-        assert_eq!(
-            Some((&items, &params)),
-            member.get_with_params_if_inner_list()
-        );
         assert!(member.get_if_item().is_none());
         assert_eq!(
             Some(&InnerList::new(items, params)),

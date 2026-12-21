@@ -9,15 +9,17 @@ use super::cert_error_id::CertErrorId;
 use super::cert_error_params::create_cert_error_params_1_size_t;
 use super::cert_errors::{CertErrors, Severity};
 use super::general_names::GeneralNames;
+use super::parse_name::parse_name;
 use super::parse_values::{
     BitString, GeneralizedTime, is_valid_integer, parse_bit_string, parse_bool,
     parse_generalized_time, parse_uint8, parse_utc_time,
 };
 use super::parser::Parser;
+use super::signature_algorithm::parse_algorithm_identifier;
 use crate::ssl::bytestring::{
     Asn1Tag, CBS_ASN1_BOOLEAN, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC,
     CBS_ASN1_GENERALIZEDTIME, CBS_ASN1_INTEGER, CBS_ASN1_OBJECT, CBS_ASN1_OCTETSTRING,
-    CBS_ASN1_UTCTIME,
+    CBS_ASN1_RELATIVE_OID, CBS_ASN1_UTCTIME, Cbs,
 };
 
 static CERTIFICATE_NOT_SEQUENCE: CertErrorId =
@@ -760,6 +762,71 @@ pub fn parse_subject_key_identifier(extension_value: &[u8]) -> Option<&[u8]> {
     let mut extension_value_parser = Parser::new(extension_value);
     let subject_key_identifier = extension_value_parser.read_tag(CBS_ASN1_OCTETSTRING)?;
     (!extension_value_parser.has_more()).then_some(subject_key_identifier)
+}
+
+/// id-rdna-trustAnchorID, 1.3.6.1.5.5.7.25.3 (draft-ietf-plants-merkle-tree-certs-07 §5.1).
+pub const RDNA_TRUST_ANCHOR_ID_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x19, 0x03];
+
+/// id-pe-mtcCertificationAuthority-SHA256, 1.3.6.1.5.5.7.1.38 (the same draft's §5.5).
+pub const MTC_CERTIFICATION_AUTHORITY_SHA256_OID: &[u8] =
+    &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x01, 0x26];
+
+/// ParsedMtcCaInfo: an MTC CA certificate's CA ID, from its subject, and its extension's fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedMtcCaInfo<'a> {
+    /// The contents of the subject's RELATIVE-OID.
+    pub ca_id: &'a [u8],
+    /// The CA cosigner's AlgorithmIdentifier.
+    pub ca_cosign_algorithm_tlv: &'a [u8],
+    pub min_serial: u64,
+    pub max_serial: u64,
+}
+
+/// ParseMtcCaInfo: `MTCCertificationAuthority ::= SEQUENCE { signature AlgorithmIdentifier, minSerial INTEGER
+/// (mtcMinSerial..mtcMaxSerial), maxSerial INTEGER (mtcMinSerial..mtcMaxSerial) }`, whose `extension` must be
+/// critical, and the CA ID of `subject_tlv` (draft-ietf-plants-merkle-tree-certs-07 §5.5 and §5.1).
+pub fn parse_mtc_ca_info<'a>(
+    extension: &ParsedExtension<'a>,
+    subject_tlv: &'a [u8],
+) -> Option<ParsedMtcCaInfo<'a>> {
+    /// mtcMinSerial, 2^48; mtcMaxSerial, 2^64-1, is what an u64 holds.
+    const MTC_MIN_SERIAL: u64 = 1 << 48;
+    if !extension.critical {
+        return None;
+    }
+    let mut extension_parser = Parser::new(extension.value);
+    let mut sequence_parser = extension_parser.read_sequence()?;
+    if extension_parser.has_more() {
+        return None;
+    }
+    let ca_cosign_algorithm_tlv = sequence_parser.read_raw_tlv()?;
+    parse_algorithm_identifier(ca_cosign_algorithm_tlv)?;
+    let min_serial = sequence_parser.read_uint64()?;
+    let max_serial = sequence_parser.read_uint64()?;
+    if sequence_parser.has_more() || min_serial < MTC_MIN_SERIAL || max_serial < MTC_MIN_SERIAL {
+        return None;
+    }
+    Some(ParsedMtcCaInfo {
+        ca_id: parse_mtc_ca_subject(subject_tlv)?,
+        ca_cosign_algorithm_tlv,
+        min_serial,
+        max_serial,
+    })
+}
+
+/// ParseMtcCaSubject: the CA ID of a subject that is one RDN of one id-rdna-trustAnchorID attribute.
+fn parse_mtc_ca_subject(subject_tlv: &[u8]) -> Option<&[u8]> {
+    let rdns = parse_name(subject_tlv)?;
+    let [rdn] = rdns.as_slice() else {
+        return None;
+    };
+    let [attribute] = rdn.as_slice() else {
+        return None;
+    };
+    (attribute.attribute_type == RDNA_TRUST_ANCHOR_ID_OID
+        && attribute.value_tag == CBS_ASN1_RELATIVE_OID
+        && Cbs::new(attribute.value).is_valid_asn1_relative_oid())
+    .then_some(attribute.value)
 }
 
 /// pki/parse_certificate_unittest.cc at b780f192, case for case, reading pki/testdata/parse_certificate_unittest.

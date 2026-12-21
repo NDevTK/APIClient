@@ -225,20 +225,15 @@ mod tests {
         let chain = read_cert_chain_from_file("testdata/verify_unittest/mtc-leaf.pem");
         assert_eq!(1, chain.len());
         let mtc_leaf = chain[0].clone();
-        let modify_leaf_with_issuer_ca_id = |new_ca_id: &str| {
-            // The CA ID in mtc-leaf.pem's issuer name.
-            const CA_ID_STR: &str = "32473.1";
-            assert_eq!(
-                new_ca_id.len(),
-                CA_ID_STR.len(),
-                "invalid replacement string"
-            );
+        let modify_leaf_with_issuer_ca_id = |new_ca_id: &[u8; 4]| {
+            // The CA ID in mtc-leaf.pem's issuer name, 32473.1 as a RELATIVE-OID's contents.
+            const CA_ID: &[u8; 4] = &[0x81, 0xfd, 0x59, 0x01];
             let mut leaf_der2 = mtc_leaf.der_cert().to_vec();
             let at = leaf_der2
-                .windows(CA_ID_STR.len())
-                .position(|w| w == CA_ID_STR.as_bytes())
+                .windows(CA_ID.len())
+                .position(|w| w == CA_ID)
                 .expect("CA id not found");
-            leaf_der2[at..at + CA_ID_STR.len()].copy_from_slice(new_ca_id.as_bytes());
+            leaf_der2[at..at + CA_ID.len()].copy_from_slice(new_ca_id);
             let mut errors = CertErrors::new();
             ParsedCertificate::create(
                 Arc::from(leaf_der2),
@@ -247,8 +242,8 @@ mod tests {
             )
             .unwrap_or_else(|| panic!("{}", errors.to_debug_string()))
         };
-        let mtc_leaf2 = modify_leaf_with_issuer_ca_id("32473.2");
-        let mtc_leaf3 = modify_leaf_with_issuer_ca_id("32473.3");
+        let mtc_leaf2 = modify_leaf_with_issuer_ca_id(&[0x81, 0xfd, 0x59, 0x02]);
+        let mtc_leaf3 = modify_leaf_with_issuer_ca_id(&[0x81, 0xfd, 0x59, 0x03]);
         [mtc_leaf, mtc_leaf2, mtc_leaf3]
     }
 
@@ -264,12 +259,8 @@ mod tests {
         let [mtc_leaf, mtc_leaf2, mtc_leaf3] = mtc_leaves();
         // The ca_key need not be valid for this test.
         let anchor = |ca_id: &[u8]| {
-            Arc::new(MtcAnchor::new(
-                ca_id,
-                SignatureAlgorithm::Mldsa44,
-                Vec::new(),
-                Vec::new(),
-            ))
+            MtcAnchor::create_plants07(ca_id, SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new())
+                .expect("a valid anchor")
         };
         let mtc_anchor1 = anchor(&[0x81, 0xfd, 0x59, 0x01]);
         let mtc_anchor2 = anchor(&[0x81, 0xfd, 0x59, 0x02]);

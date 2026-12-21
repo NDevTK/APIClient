@@ -248,12 +248,17 @@ pub fn ssl_is_sct_list_valid(contents: &[u8]) -> bool {
     true
 }
 
-/// ssl_is_valid_trust_anchor_list: TrustAnchorIDs, each a non-empty 8-bit-length-prefixed ID.
+/// ssl_is_valid_trust_anchor_id: a RELATIVE-OID's contents of at most 32 bytes.
+fn ssl_is_valid_trust_anchor_id(id: &Cbs) -> bool {
+    id.len() <= 32 && id.is_valid_asn1_relative_oid()
+}
+
+/// ssl_is_valid_trust_anchor_list: TrustAnchorIDs, each an 8-bit-length-prefixed ID.
 fn ssl_is_valid_trust_anchor_list(ids: &[u8]) -> bool {
     let mut ids = Cbs::new(ids);
     while !ids.is_empty() {
         match ids.get_u8_length_prefixed() {
-            Some(id) if !id.is_empty() => {}
+            Some(id) if ssl_is_valid_trust_anchor_id(&id) => {}
             _ => return false,
         }
     }

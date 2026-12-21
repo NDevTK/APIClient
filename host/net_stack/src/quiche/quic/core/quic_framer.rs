@@ -43,8 +43,9 @@ use super::frames::quic_window_update_frame::QuicWindowUpdateFrame;
 use super::quic_connection_id::{QuicConnectionId, QuicConnectionIdIncluded};
 use super::quic_constants::{
     CONNECTION_ID_LENGTH_SIZE, DEFAULT_ACK_DELAY_EXPONENT, INVALID_CONTROL_FRAME_ID,
-    MAX_INCOMING_PACKET_SIZE, MAX_NEW_TOKEN_TOKEN_LENGTH, MAX_QUIC_STREAM_COUNT,
-    MAX_QUIC_STREAM_ID, RETRY_INTEGRITY_TAG_LENGTH, first_sending_packet_number,
+    MAX_ACK_FREQUENCY_MAX_ACK_DELAY, MAX_INCOMING_PACKET_SIZE, MAX_NEW_TOKEN_TOKEN_LENGTH,
+    MAX_QUIC_STREAM_COUNT, MAX_QUIC_STREAM_ID, RETRY_INTEGRITY_TAG_LENGTH,
+    first_sending_packet_number,
 };
 use super::quic_data_reader::QuicDataReader;
 use super::quic_data_writer::QuicDataWriter;
@@ -612,6 +613,9 @@ pub struct QuicFramer {
     /// The exponent the peer scales its ACK delays by, and the one this endpoint scales its own by.
     peer_ack_delay_exponent: u32,
     local_ack_delay_exponent: u32,
+    /// Whether ACK_FREQUENCY and IMMEDIATE_ACK are read, which this endpoint's min_ack_delay_us transport parameter
+    /// allows the peer to send.
+    process_ack_frequency: bool,
     /// Whether RESET_STREAM_AT is read, which QuicConfig's reliable stream reset negotiation decides.
     process_reset_stream_at: bool,
 }
@@ -657,6 +661,7 @@ impl QuicFramer {
             first_sending_packet_number: first_sending_packet_number(),
             peer_ack_delay_exponent: DEFAULT_ACK_DELAY_EXPONENT,
             local_ack_delay_exponent: DEFAULT_ACK_DELAY_EXPONENT,
+            process_ack_frequency: false,
             process_reset_stream_at: false,
         }
     }
@@ -760,6 +765,10 @@ impl QuicFramer {
 
     pub fn set_local_ack_delay_exponent(&mut self, exponent: u32) {
         self.local_ack_delay_exponent = exponent;
+    }
+
+    pub fn set_process_ack_frequency(&mut self, process_ack_frequency: bool) {
+        self.process_ack_frequency = process_ack_frequency;
     }
 
     pub fn set_process_reset_stream_at(&mut self, process_reset_stream_at: bool) {
@@ -960,11 +969,13 @@ impl QuicFramer {
                     Ok(visitor.on_handshake_done_frame(&QuicHandshakeDoneFrame::default()))
                 }
                 T::IETF_ACK_FREQUENCY => self
-                    .process_ack_frequency_frame(reader)
-                    .map(|f| visitor.on_ack_frequency_frame(&f))
-                    .ok_or(QuicErrorCode::QUIC_INVALID_FRAME_DATA),
+                    .check_ack_frequency_allowed("ACK_FREQUENCY", decrypted_level)
+                    .and_then(|()| self.process_ack_frequency_frame(reader))
+                    .map(|f| visitor.on_ack_frequency_frame(&f)),
                 // IMMEDIATE_ACK has no payload.
-                T::IETF_IMMEDIATE_ACK => Ok(visitor.on_immediate_ack_frame(&QuicImmediateAckFrame)),
+                T::IETF_IMMEDIATE_ACK => self
+                    .check_ack_frequency_allowed("IMMEDIATE_ACK", decrypted_level)
+                    .map(|()| visitor.on_immediate_ack_frame(&QuicImmediateAckFrame)),
                 T::IETF_RESET_STREAM_AT => {
                     if !self.process_reset_stream_at {
                         self.set_detailed_error("RESET_STREAM_AT not enabled.");
@@ -1084,37 +1095,55 @@ impl QuicFramer {
         })
     }
 
-    /// ProcessAckFrequencyFrame (draft-ietf-quic-ack-frequency): the requested delay is at most 2^24 µs.
+    /// An ACK_FREQUENCY or IMMEDIATE_ACK frame, named `frame`, is read only once enabled, and only in a 1-RTT
+    /// packet.
+    fn check_ack_frequency_allowed(
+        &mut self,
+        frame: &str,
+        decrypted_level: EncryptionLevel,
+    ) -> Result<(), QuicErrorCode> {
+        if !self.process_ack_frequency {
+            self.set_detailed_error(format!("{frame} not enabled."));
+            return Err(QuicErrorCode::QUIC_INVALID_FRAME_DATA);
+        }
+        if decrypted_level != EncryptionLevel::ENCRYPTION_FORWARD_SECURE {
+            self.set_detailed_error(format!(
+                "{frame} is unexpected at encryption level {}",
+                encryption_level_to_string(decrypted_level)
+            ));
+            return Err(QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION);
+        }
+        Ok(())
+    }
+
+    /// ProcessAckFrequencyFrame (draft-ietf-quic-ack-frequency), and the bound ProcessIetfFrameData puts on the
+    /// delay it requests.
     fn process_ack_frequency_frame(
         &mut self,
         reader: &mut QuicDataReader<'_>,
-    ) -> Option<QuicAckFrequencyFrame> {
-        const MAX_ACK_DELAY_US_BOUND: u64 = 1 << 24;
-        let Some(sequence_number) = reader.read_var_int62() else {
-            self.set_detailed_error("Unable to read sequence number.");
-            return None;
+    ) -> Result<QuicAckFrequencyFrame, QuicErrorCode> {
+        let mut read = |name: &str| {
+            reader.read_var_int62().ok_or_else(|| {
+                self.set_detailed_error(format!("Unable to read {name}."));
+                QuicErrorCode::QUIC_INVALID_FRAME_DATA
+            })
         };
-        let Some(ack_eliciting_threshold) = reader.read_var_int62() else {
-            self.set_detailed_error("Unable to read packet tolerance.");
-            return None;
-        };
-        let Some(max_ack_delay_us) = reader.read_var_int62() else {
-            self.set_detailed_error("Unable to read max_ack_delay_us.");
-            return None;
-        };
-        if max_ack_delay_us > MAX_ACK_DELAY_US_BOUND {
+        let sequence_number = read("sequence number")?;
+        let ack_eliciting_threshold = read("packet tolerance")?;
+        let max_ack_delay_us = read("max_ack_delay_us")?;
+        let reordering_threshold = read("reordering_threshold")?;
+        let requested_max_ack_delay = QuicTimeDelta::from_microseconds(
+            i64::try_from(max_ack_delay_us).expect("a varint fits 62 bits"),
+        );
+        if requested_max_ack_delay >= MAX_ACK_FREQUENCY_MAX_ACK_DELAY {
             self.set_detailed_error("Invalid max_ack_delay_us.");
-            return None;
+            return Err(QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION);
         }
-        let Some(reordering_threshold) = reader.read_var_int62() else {
-            self.set_detailed_error("Unable to read reordering_threshold.");
-            return None;
-        };
-        Some(QuicAckFrequencyFrame {
+        Ok(QuicAckFrequencyFrame {
             control_frame_id: INVALID_CONTROL_FRAME_ID,
             sequence_number,
             ack_eliciting_threshold,
-            requested_max_ack_delay: QuicTimeDelta::from_microseconds(max_ack_delay_us as i64),
+            requested_max_ack_delay,
             reordering_threshold,
         })
     }

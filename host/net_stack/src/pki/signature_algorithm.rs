@@ -35,7 +35,7 @@ pub enum SignatureAlgorithm {
     RsaPssSha256,
     RsaPssSha384,
     RsaPssSha512,
-    MtcProofDraftPlants04,
+    MtcProof,
     Mldsa44,
     Mldsa65,
     Mldsa87,
@@ -72,10 +72,8 @@ const OID_ALG_MLDSA44: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03,
 const OID_ALG_MLDSA65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
 /// id-ml-dsa-87, 2.16.840.1.101.3.4.3.19.
 const OID_ALG_MLDSA87: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
-/// The experimental 1.3.6.1.4.1.44363.47.0 that draft-ietf-plants-merkle-tree-certs-04 names in place of
-/// id-alg-mtcProof.
-const OID_ALG_MTC_PROOF_DRAFT_PLANTS04: &[u8] =
-    &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xda, 0x4b, 0x2f, 0x00];
+/// id-alg-mtcProof, 1.3.6.1.5.5.7.6.67 (draft-ietf-plants-merkle-tree-certs-07 §6.1).
+const OID_ALG_MTC_PROOF: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06, 0x43];
 
 /// IsNull: the whole input is one NULL with empty contents.
 fn is_null(input: &[u8]) -> bool {
@@ -233,10 +231,7 @@ pub fn parse_signature_algorithm(algorithm_identifier: &[u8]) -> Option<Signatur
         (OID_ALG_MLDSA44, SignatureAlgorithm::Mldsa44),
         (OID_ALG_MLDSA65, SignatureAlgorithm::Mldsa65),
         (OID_ALG_MLDSA87, SignatureAlgorithm::Mldsa87),
-        (
-            OID_ALG_MTC_PROOF_DRAFT_PLANTS04,
-            SignatureAlgorithm::MtcProofDraftPlants04,
-        ),
+        (OID_ALG_MTC_PROOF, SignatureAlgorithm::MtcProof),
     ];
     if oid == OID_RSA_SSA_PSS {
         return parse_rsa_pss(params);
@@ -257,7 +252,7 @@ pub fn get_tls_server_endpoint_digest_algorithm(
         }
         S::RsaPkcs1Sha384 | S::EcdsaSha384 | S::RsaPssSha384 => Some(DigestAlgorithm::Sha384),
         S::RsaPkcs1Sha512 | S::EcdsaSha512 | S::RsaPssSha512 => Some(DigestAlgorithm::Sha512),
-        S::MtcProofDraftPlants04 | S::Mldsa44 | S::Mldsa65 | S::Mldsa87 => None,
+        S::MtcProof | S::Mldsa44 | S::Mldsa65 | S::Mldsa87 => None,
     }
 }
 

@@ -85,12 +85,9 @@ impl TrustStoreInMemory {
         self.add_certificate(cert, CertificateTrust::for_unspecified());
     }
 
-    /// AddMTCTrustAnchor: false for an invalid anchor, or one whose CA ID the store already holds.
+    /// AddMTCTrustAnchor: false for one whose CA ID the store already holds.
     #[must_use]
     pub fn add_mtc_trust_anchor(&mut self, mtc_anchor: Arc<MtcAnchor>) -> bool {
-        if !mtc_anchor.is_valid() {
-            return false;
-        }
         let subject = mtc_anchor.normalized_subject().to_vec();
         if self.trusted_mtc_anchors.contains_key(&subject) {
             return false;
@@ -206,13 +203,12 @@ mod tests {
     }
 
     /// An anchor whose ca_key need not be valid for these tests.
+    fn try_anchor(ca_id: &[u8], subtrees: Vec<LogTrustedSubtrees>) -> Option<Arc<MtcAnchor>> {
+        MtcAnchor::create_plants07(ca_id, SignatureAlgorithm::Mldsa44, Vec::new(), subtrees)
+    }
+
     fn anchor(ca_id: &[u8], subtrees: Vec<LogTrustedSubtrees>) -> Arc<MtcAnchor> {
-        Arc::new(MtcAnchor::new(
-            ca_id,
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            subtrees,
-        ))
+        try_anchor(ca_id, subtrees).expect("a valid anchor")
     }
 
     #[test]
@@ -273,7 +269,6 @@ mod tests {
         assert!(in_memory.is_empty());
         // A relative OID of 42.
         let mtc_anchor = anchor(&[42], Vec::new());
-        assert!(mtc_anchor.is_valid());
         assert!(in_memory.add_mtc_trust_anchor(mtc_anchor));
         assert!(!in_memory.is_empty());
         in_memory.clear();
@@ -289,21 +284,17 @@ mod tests {
         let valid_subtrees = logs(&[(1, &[a, b, c])]);
         {
             let valid_anchor = anchor(VALID_CA_ID, valid_subtrees.clone());
-            assert!(valid_anchor.is_valid());
             assert_eq!(valid_anchor.ca_id(), VALID_CA_ID);
             assert!(in_memory.add_mtc_trust_anchor(valid_anchor));
         }
         {
             // Another anchor with the same CA ID.
             let a = anchor(VALID_CA_ID, logs(&[(1, &[subtree(16, 17)])]));
-            assert!(a.is_valid());
             assert!(!in_memory.add_mtc_trust_anchor(a));
         }
         {
             // The high bit says more bytes follow, and none do.
-            let invalid_anchor = anchor(&[255], valid_subtrees.clone());
-            assert!(!invalid_anchor.is_valid());
-            assert!(!in_memory.add_mtc_trust_anchor(invalid_anchor));
+            assert!(try_anchor(&[255], valid_subtrees.clone()).is_none());
         }
         for invalid in [
             logs(&[(1, &[b, a, c])]),
@@ -311,13 +302,10 @@ mod tests {
             logs(&[(2, &[a]), (1, &[b])]),
             logs(&[(1, &[a]), (1, &[b])]),
         ] {
-            let invalid_anchor = anchor(VALID_CA_ID_2, invalid);
-            assert!(!invalid_anchor.is_valid());
-            assert!(!in_memory.add_mtc_trust_anchor(invalid_anchor));
+            assert!(try_anchor(VALID_CA_ID_2, invalid).is_none());
         }
         {
             let valid_anchor = anchor(VALID_CA_ID_2, logs(&[(1, &[a, c]), (2, &[b])]));
-            assert!(valid_anchor.is_valid());
             assert!(in_memory.add_mtc_trust_anchor(valid_anchor));
         }
     }

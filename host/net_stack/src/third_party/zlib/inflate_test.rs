@@ -111,3 +111,24 @@ fn stored_blocks() {
         );
     }
 }
+
+/// With window bits 0 each stream takes its own header's window, a reset included: a 2^9 window's stream, then a
+/// 2^15 one's (zlib 1.4's inflateReset).
+#[test]
+fn reset_returns_to_the_window_asked_for() {
+    let text = text();
+    let mut s = InflateState::new(0).expect("0 is the header's window");
+    for stream in [
+        &include_bytes!("testdata/text_l6_w9_zlib.bin")[..],
+        include_bytes!("testdata/text_l9_zlib.bin"),
+    ] {
+        let mut out = vec![0; text.len() + 1];
+        let mut next_in = stream;
+        let mut next_out = &mut out[..];
+        let ret = s.inflate(&mut next_in, &mut next_out);
+        assert_eq!(ret, Z_STREAM_END, "{:?}", s.msg);
+        let left = next_out.len();
+        assert_eq!(out[..out.len() - left], text);
+        s.reset();
+    }
+}

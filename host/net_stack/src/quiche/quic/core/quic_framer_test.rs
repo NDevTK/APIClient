@@ -3545,11 +3545,13 @@ fn parse_ack_frequency_frame() {
         // reordering_threshold = 0 (ignore order)
         0x00,
     ];
-    let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
-    assert!(ok);
-    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
-    assert_eq!(1, visitor.ack_frequency_frames.len());
-    let frame = &visitor.ack_frequency_frames[0];
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.framer.set_process_ack_frequency(true);
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    t.check_decryption(&packet, !INCLUDE_VERSION, 8, 0);
+    assert_eq!(1, t.visitor.ack_frequency_frames.len());
+    let frame = &t.visitor.ack_frequency_frames[0];
     assert_eq!(17, frame.sequence_number);
     assert_eq!(2, frame.ack_eliciting_threshold);
     assert_eq!(25_000, frame.requested_max_ack_delay.to_microseconds());
@@ -3570,10 +3572,123 @@ fn parse_immediate_ack_frame() {
         // immediate ack frame type
         0x1F,
     ];
-    let (framer, visitor, ok) = process_whole_packet(&packet, Perspective::IS_SERVER);
-    assert!(ok);
-    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, framer.error());
-    assert_eq!(1, visitor.immediate_ack_frames.len());
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.framer.set_process_ack_frequency(true);
+    assert!(t.process_packet(&packet));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    t.check_decryption(&packet, !INCLUDE_VERSION, 8, 0);
+    assert_eq!(1, t.visitor.immediate_ack_frames.len());
+}
+
+/// A 1-RTT packet of ACK_FREQUENCY, whose max_ack_delay_us is `max_ack_delay_us`, a 4-byte varint.
+fn ack_frequency_packet(max_ack_delay_us: [u8; 4]) -> Vec<u8> {
+    #[rustfmt::skip]
+    let mut packet: Vec<u8> = vec![
+        // type (short header, 4 byte packet number)
+        0x43,
+        // connection_id
+        0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+        // packet number
+        0x12, 0x34, 0x56, 0x78,
+
+        // ack frequency frame type
+        0x40, 0xAF,
+        // sequence_number
+        0x11,
+        // ack_eliciting_threshold
+        0x02,
+    ];
+    packet.extend(max_ack_delay_us);
+    // reordering_threshold
+    packet.push(0x01);
+    packet
+}
+
+/// ParseAckFrequencyFrameNotEnabled and ParseImmediateAckFrameNotEnabled.
+#[test]
+fn parse_ack_frequency_frames_not_enabled() {
+    let ack_frequency = ack_frequency_packet([0x80, 0x00, 0x61, 0xA8]);
+    let mut immediate_ack = ack_frequency[..13].to_vec();
+    immediate_ack.push(0x1F);
+    for (packet, error) in [
+        (ack_frequency, "ACK_FREQUENCY not enabled."),
+        (immediate_ack, "IMMEDIATE_ACK not enabled."),
+    ] {
+        let mut t = frame_test(Perspective::IS_SERVER);
+        assert!(!t.process_packet(&packet));
+        assert_eq!(QuicErrorCode::QUIC_INVALID_FRAME_DATA, t.framer.error());
+        assert_eq!(error, t.framer.detailed_error());
+        assert!(t.visitor.ack_frequency_frames.is_empty());
+        assert!(t.visitor.immediate_ack_frames.is_empty());
+    }
+}
+
+/// ParseAckFrequencyFrameLargeMaxAckDelay: 2^14 ms less 1 us is taken and 2^14 ms is not.
+#[test]
+fn parse_ack_frequency_frame_large_max_ack_delay() {
+    let mut t = frame_test(Perspective::IS_SERVER);
+    t.framer.set_process_ack_frequency(true);
+    assert!(t.process_packet(&ack_frequency_packet([0x80, 0xF9, 0xFF, 0xFF])));
+    assert_eq!(QuicErrorCode::QUIC_NO_ERROR, t.framer.error());
+    assert_eq!(1, t.visitor.ack_frequency_frames.len());
+    assert_eq!(
+        (1 << 14) * 1000 - 1,
+        t.visitor.ack_frequency_frames[0]
+            .requested_max_ack_delay
+            .to_microseconds()
+    );
+
+    assert!(!t.process_packet(&ack_frequency_packet([0x80, 0xFA, 0x00, 0x00])));
+    assert_eq!(
+        QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+        t.framer.error()
+    );
+    assert_eq!("Invalid max_ack_delay_us.", t.framer.detailed_error());
+    assert_eq!(1, t.visitor.ack_frequency_frames.len());
+}
+
+/// ParseAckFrequencyFrameInZeroRtt and ParseImmediateAckFrameInZeroRtt.
+#[test]
+fn parse_ack_frequency_frames_in_zero_rtt() {
+    let ack_frequency = &ack_frequency_packet([0x80, 0x00, 0x61, 0xA8])[13..];
+    for (frame, error) in [
+        (
+            ack_frequency,
+            "ACK_FREQUENCY is unexpected at encryption level ENCRYPTION_ZERO_RTT",
+        ),
+        (
+            &[0x1F][..],
+            "IMMEDIATE_ACK is unexpected at encryption level ENCRYPTION_ZERO_RTT",
+        ),
+    ] {
+        #[rustfmt::skip]
+        let mut packet: Vec<u8> = vec![
+            // public flags (long header with packet type ZERO_RTT_PROTECTED and 4-byte packet number)
+            0xD3,
+            // QUIC_VERSION_BYTES for RFCv1, the version under test
+            0x00, 0x00, 0x00, 0x01,
+            // destination connection ID length and destination connection ID
+            0x08, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
+            // source connection ID length and source connection ID
+            0x08, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x11,
+        ];
+        // long header packet length, of the packet number and the frame
+        packet.push(4 + u8::try_from(frame.len()).unwrap());
+        // packet number
+        packet.extend([0x12, 0x34, 0x56, 0x00]);
+        packet.extend(frame);
+        let mut t = frame_test(Perspective::IS_SERVER);
+        t.set_decrypter_level(EncryptionLevel::ENCRYPTION_ZERO_RTT);
+        t.framer.set_process_ack_frequency(true);
+        assert!(!t.process_packet(&packet));
+        assert_eq!(
+            QuicErrorCode::IETF_QUIC_PROTOCOL_VIOLATION,
+            t.framer.error()
+        );
+        assert_eq!(error, t.framer.detailed_error());
+        assert!(t.visitor.ack_frequency_frames.is_empty());
+        assert!(t.visitor.immediate_ack_frames.is_empty());
+    }
 }
 
 #[test]

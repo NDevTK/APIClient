@@ -2,10 +2,15 @@
 //! verifier, CertPathBuilder over the system trust store with Chrome's policy added by PathBuilderDelegateImpl,
 //! and the result it maps to cert_status bits and a net error.
 //!
-//! Named residual. Not covered: AIA fetching (CertIssuerSourceAia over the zone's CertNetFetcher), the QWAC
-//! verification kVerifyQWACs enables (off by default in 155), and the NetLog. Next diff: AIA as a send the zone
-//! decides, which suspends path building at its issuer request (design steps 7 and §4). Absence shows as a
-//! chain whose server omits an intermediate failing with ERR_CERT_AUTHORITY_INVALID where Chrome fetches it.
+//! Named residual. Not covered: AIA fetching (CertIssuerSourceAia over the zone's CertNetFetcher), and the NetLog.
+//! Next diff: AIA as a send the zone decides, which suspends path building at its issuer request (design steps 7
+//! and §4). Absence shows as a chain whose server omits an intermediate failing with ERR_CERT_AUTHORITY_INVALID
+//! where Chrome fetches it.
+//!
+//! Named residual. Not covered: MaybeVerify1QWAC, which marks a valid result CERT_STATUS_IS_QWAC when its leaf is
+//! an EU qualified certificate under the EU Trusted List. Next diff: net/cert/qwac.cc's policy, QCStatements and
+//! EKU checks, and the second path build over eutl_trust_store. Absence shows as Chrome naming such a site's
+//! qualified identity in its page information where the host shows an ordinary certificate.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeSet;
@@ -60,7 +65,7 @@ use crate::pki::path_builder::{
 };
 use crate::pki::signature_algorithm::SignatureAlgorithm;
 use crate::pki::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
-use crate::pki::trust_store::{CertificateTrust, MtcAnchor, MtcSpecVersion, TrustStore};
+use crate::pki::trust_store::{CertificateTrust, MtcAnchor, TrustStore};
 use crate::pki::trust_store_collection::TrustStoreCollection;
 use crate::pki::trust_store_in_memory::TrustStoreInMemory;
 use crate::pki::verify_certificate_chain::{
@@ -425,7 +430,6 @@ impl PathBuilderDelegateImpl<'_> {
             .mtc_anchor()
             .expect("the caller saw an MTC anchor")
             .clone();
-        assert_eq!(mtc_anchor.spec_version(), MtcSpecVersion::Plants04);
         let Some(mtc_anchor_data) = self.trust_store.get_mtc_anchor_data(mtc_anchor.ca_id()) else {
             return;
         };
@@ -1085,10 +1089,11 @@ impl CertVerifyProcBuiltin {
             InitialAnyPolicyInhibit::False,
         );
         path_builder.add_cert_issuer_source(Box::new(intermediates));
-        const _: () = assert!(
-            !features::VERIFY_QWACS,
-            "kVerifyQWACs adds the EUTL store here"
-        );
+        // kVerifyQWACs: the EU Trusted List's certificates are issuers to try, though not anchors here.
+        path_builder.add_cert_issuer_source(Box::new(BorrowedTrustStore {
+            store: trust_store.system_trust_store,
+            project: |s| s.eutl_trust_store(),
+        }));
         path_builder.set_iteration_limit(PATH_BUILDER_ITERATION_LIMIT);
         match path_builder.run() {
             Poll::Ready(result) => result,

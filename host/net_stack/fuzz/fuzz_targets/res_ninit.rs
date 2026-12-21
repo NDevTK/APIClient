@@ -33,7 +33,10 @@ fn field<'a>(rest: &mut &'a [u8], length: u16) -> Option<Option<&'a [u8]>> {
     Some(Some(value))
 }
 
-fn split(data: &[u8]) -> Option<(&[u8], Option<&[u8]>, Option<&[u8]>, &[u8])> {
+/// The host name, LOCALDOMAIN and RES_OPTIONS where set, and the file.
+type Fields<'a> = (&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>, &'a [u8]);
+
+fn split(data: &[u8]) -> Option<Fields<'_>> {
     let (lengths, mut rest) = data.split_at_checked(6)?;
     let length = |i: usize| u16::from_be_bytes([lengths[2 * i], lengths[2 * i + 1]]);
     let hostname = field(&mut rest, length(0))?.unwrap_or_default();

@@ -207,15 +207,6 @@ impl ParameterizedMember {
             _ => None,
         }
     }
-
-    pub fn get_with_params_if_item(&self) -> Option<(&Item, &Parameters)> {
-        self.get_if_item().map(|item| (&item.item, &item.params))
-    }
-
-    pub fn get_with_params_if_inner_list(&self) -> Option<(&Vec<ParameterizedItem>, &Parameters)> {
-        self.get_if_inner_list()
-            .map(|inner_list| (&inner_list.items, &inner_list.params))
-    }
 }
 
 /// A List (RFC 9651 §3.1 Lists).
@@ -380,17 +371,14 @@ impl StructuredHeaderSerializer {
         if decimal_value < 0.0 {
             self.output.push(b'-');
         }
-        let mut decimal_value = decimal_value.abs();
-        let remainder = decimal_value % 0.002;
-        if remainder == 0.0005 {
-            // Ends in exactly 0.0005, 0.0025, 0.0045 and so on: round down to the even digit.
-            decimal_value -= 0.0005;
-        } else if remainder == 0.0015 {
-            // Ends in exactly 0.0015, 0.0035, 0.0055 and so on: round up to the even digit.
-            decimal_value += 0.0005;
-        } else {
-            decimal_value = (decimal_value * 1000.0).round() / 1000.0;
-        }
+        let decimal_value = decimal_value.abs();
+        // A decimal tie such as 0.5015 or 2.0005 is not exact in binary, so its product with 1000 may land beside
+        // the midpoint. The midpoint and 1000 are exact, so the midpoint over 1000 is the double nearest the tie,
+        // which tells it.
+        let scaled = decimal_value * 1000.0;
+        let midpoint = scaled.floor() + 0.5;
+        let is_tie = midpoint / 1000.0 == decimal_value;
+        let decimal_value = if is_tie { midpoint } else { scaled }.round_ties_even() / 1000.0;
         // "%#.3f", then the trailing zeros after the point, keeping one digit.
         let formatted_number = format!("{decimal_value:.3}");
         let mut truncate_index = formatted_number
@@ -437,9 +425,7 @@ impl StructuredHeaderSerializer {
         match value {
             ParameterizedMember::Item(item) => self.write_item(item),
             ParameterizedMember::InnerList(inner_list) => self.write_inner_list(inner_list),
-            ParameterizedMember::Empty => {
-                panic!("a member to serialize is an Item or an Inner List")
-            }
+            ParameterizedMember::Empty => false,
         }
     }
 
@@ -459,8 +445,7 @@ impl StructuredHeaderSerializer {
         self.write_parameters(&value.params)
     }
 
-    /// RFC 9651 §4.1.1.2 Serializing Parameters. A null value, an SH09 form, is written as a bare key, as
-    /// Boolean true is.
+    /// RFC 9651 §4.1.1.2 Serializing Parameters. Boolean true is written as a bare key.
     #[must_use]
     fn write_parameters(&mut self, value: &Parameters) -> bool {
         for (param_name, param_value) in value {
@@ -468,7 +453,7 @@ impl StructuredHeaderSerializer {
             if !self.write_key(param_name) {
                 return false;
             }
-            if *param_value == Item::Null || *param_value == Item::Boolean(true) {
+            if *param_value == Item::Boolean(true) {
                 continue;
             }
             self.output.push(b'=');

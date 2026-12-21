@@ -388,6 +388,20 @@ impl Cbs<'_> {
         }
     }
 
+    /// CBS_is_valid_asn1_relative_oid: not empty, and every component minimal and ended. A component of any size
+    /// is valid, though asn1_relative_oid_to_text gives none past 64 bits.
+    pub fn is_valid_asn1_relative_oid(&self) -> bool {
+        let mut prev = 0u8;
+        for &v in self.data() {
+            // A component starts after an octet whose high bit is clear, and 0x80 cannot start one.
+            if prev & 0x80 == 0 && v == 0x80 {
+                return false;
+            }
+            prev = v;
+        }
+        !self.is_empty() && prev & 0x80 == 0
+    }
+
     /// CBS_asn1_relative_oid_to_text (through CBB_add_asn1_relative_oid_from_der_to_text): a RELATIVE-OID's
     /// contents (X.690 §8.20) in dotted decimal, every component as it is, with no first-arc split; None if it
     /// is empty, or a component is not minimal, overflows or is cut short.
@@ -428,6 +442,7 @@ pub const CBS_ASN1_NULL: Asn1Tag = 0x5;
 pub const CBS_ASN1_OBJECT: Asn1Tag = 0x6;
 pub const CBS_ASN1_ENUMERATED: Asn1Tag = 0xa;
 pub const CBS_ASN1_UTF8STRING: Asn1Tag = 0xc;
+pub const CBS_ASN1_RELATIVE_OID: Asn1Tag = 0xd;
 pub const CBS_ASN1_SEQUENCE: Asn1Tag = 0x10 | CBS_ASN1_CONSTRUCTED;
 pub const CBS_ASN1_SET: Asn1Tag = 0x11 | CBS_ASN1_CONSTRUCTED;
 pub const CBS_ASN1_PRINTABLESTRING: Asn1Tag = 0x13;
@@ -930,6 +945,7 @@ mod tests {
                 Cbs::new(der).asn1_relative_oid_to_text().as_deref(),
                 Some(text)
             );
+            assert!(Cbs::new(der).is_valid_asn1_relative_oid(), "{text}");
         }
         let invalid: [&[u8]; 4] = [
             &[],
@@ -940,6 +956,9 @@ mod tests {
                 0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
             ],
         ];
+        for (der, valid) in invalid.iter().zip([false, false, false, true]) {
+            assert_eq!(Cbs::new(der).is_valid_asn1_relative_oid(), valid);
+        }
         for der in invalid {
             assert_eq!(
                 Cbs::new(der).asn1_relative_oid_to_text(),

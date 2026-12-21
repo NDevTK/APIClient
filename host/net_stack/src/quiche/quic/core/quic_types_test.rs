@@ -4,7 +4,7 @@
 //! - QuicSSLConfigTest's Equality is not ported yet: QuicSSLConfig lands with the TLS handshake (step 10's
 //!   member 7), which is what reads it.
 
-use super::quic_types::PacketHeaderFormat;
+use super::quic_types::{PacketHeaderFormat, QuicIetfFrameType, quic_ietf_frame_type_string};
 
 #[test]
 fn packet_header_format_stringify() {
@@ -20,4 +20,24 @@ fn packet_header_format_stringify() {
         PacketHeaderFormat::GOOGLE_QUIC_Q043_PACKET.to_string(),
         "GOOGLE_QUIC_Q043_PACKET"
     );
+}
+
+/// QuicIetfFrameTypeStringTest.Stringify.
+#[test]
+fn quic_ietf_frame_type_string_stringify() {
+    for (frame_type, name) in [
+        (QuicIetfFrameType::IETF_ACK, "IETF_ACK"),
+        (QuicIetfFrameType::IETF_ACK_ECN, "IETF_ACK_ECN"),
+        (
+            QuicIetfFrameType::IETF_ACK_RECEIVE_TIMESTAMPS,
+            "IETF_ACK_RECEIVE_TIMESTAMPS",
+        ),
+        (
+            QuicIetfFrameType::IETF_ACK_RECEIVE_TIMESTAMPS_ECN,
+            "IETF_ACK_RECEIVE_TIMESTAMPS_ECN",
+        ),
+        (QuicIetfFrameType(0x1234), "Private value (4660)"),
+    ] {
+        assert_eq!(quic_ietf_frame_type_string(frame_type), name);
+    }
 }

@@ -1,6 +1,6 @@
 //! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest,
 //! PathBuilderKeyRolloverTest, PathBuilderDistrustTest, PathBuilderCheckPathAfterVerificationTest,
-//! PathBuilderMTCPlants04Test and PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
+//! PathBuilderMTCTest and PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
 //!
 //! BoringSSL's delegates derive from SimplePathBuilderDelegate and override single methods; here one
 //! TestPathBuilderDelegate wraps it with the overrides as fields. Its deadline flag is shared, since
@@ -32,9 +32,7 @@ use super::test_helpers::{
     VerifyCertChainTest, read_cert_from_file, read_test_data_from_pem_file,
     read_verify_cert_chain_test_from_file, required,
 };
-use super::trust_store::{
-    LogTrustedSubtrees, MtcAnchor, MtcSpecVersion, TrustStore, TrustedSubtree,
-};
+use super::trust_store::{LogTrustedSubtrees, MtcAnchor, TrustStore, TrustedSubtree};
 use super::trust_store_collection::TrustStoreCollection;
 use super::trust_store_in_memory::TrustStoreInMemory;
 use super::verify_certificate_chain::{
@@ -1806,9 +1804,9 @@ fn mtc_cosigners_delegate(
     (delegate, calls)
 }
 
-/// PathBuilderMTCPlants04Test's fixture: the CA's anchors with a trusted subtree, under the key its seed derives
+/// PathBuilderMTCTest's fixture: the CA's anchors with a trusted subtree, under the key its seed derives
 /// and under another seed's, with a wrong subtree hash, and with no subtrees under either key.
-struct MtcPlants04 {
+struct MtcTest {
     mtc_anchor: Arc<MtcAnchor>,
     mtc_anchor_wrong_key: Arc<MtcAnchor>,
     mtc_anchor_wrong_subtree_hash: Arc<MtcAnchor>,
@@ -1816,10 +1814,10 @@ struct MtcPlants04 {
     mtc_anchor_no_subtrees_wrong_key: Arc<MtcAnchor>,
 }
 
-impl MtcPlants04 {
+impl MtcTest {
     fn set_up() -> Self {
         let subtree_hash = STANDARD
-            .decode("ir6iVcgTrbuHdXB3lKGny6VKSlE1OB5Q+LrtdFH+qIE=")
+            .decode("K/o/0tKQMz/Qdk+F3U9ViXjhYBCgb675l9vH7atcQxQ=")
             .expect("base64");
         let subtrees = |hash: TreeHash| {
             vec![LogTrustedSubtrees {
@@ -1838,14 +1836,13 @@ impl MtcPlants04 {
         let spki = export_public_key_from_seed(&ca_private_key_seed);
         let spki2 = export_public_key_from_seed(&[0; 32]);
         let anchor = |spki: &Vec<u8>, subtrees: &Vec<LogTrustedSubtrees>| {
-            let anchor = Arc::new(MtcAnchor::new(
+            MtcAnchor::create_plants07(
                 CA_ID,
                 SignatureAlgorithm::Mldsa44,
                 spki.clone(),
                 subtrees.clone(),
-            ));
-            assert_eq!(anchor.spec_version(), MtcSpecVersion::Plants04);
-            anchor
+            )
+            .expect("a valid anchor")
         };
         Self {
             mtc_anchor: anchor(&spki, &subtrees1),
@@ -1897,17 +1894,16 @@ fn expect_best_path_error(result: &CertPathBuilderResult, error: &'static CertEr
 /// a standalone one also verifies by its CA cosignature, and only under the CA's key. A wrong subtree hash, a
 /// missing, duplicated or misordered CA cosignature fail.
 #[test]
-fn mtc_plants04_verification() {
-    let t = MtcPlants04::set_up();
-    let signatureless_leaf = read_test_cert("mtc_plants04/mtc-leaf.pem");
-    let standalone_leaf = read_test_cert("mtc_plants04/mtc-leaf-standalone.pem");
-    let mut trust_store_with_subtrees = MtcPlants04::trust_store(&t.mtc_anchor);
-    let mut trust_store_with_subtrees_wrong_key = MtcPlants04::trust_store(&t.mtc_anchor_wrong_key);
-    let mut trust_store_wrong_subtreehash =
-        MtcPlants04::trust_store(&t.mtc_anchor_wrong_subtree_hash);
-    let mut trust_store_no_subtrees = MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees);
+fn mtc_verification() {
+    let t = MtcTest::set_up();
+    let signatureless_leaf = read_test_cert("mtc_plants07/mtc-leaf.pem");
+    let standalone_leaf = read_test_cert("mtc_plants07/mtc-leaf-standalone.pem");
+    let mut trust_store_with_subtrees = MtcTest::trust_store(&t.mtc_anchor);
+    let mut trust_store_with_subtrees_wrong_key = MtcTest::trust_store(&t.mtc_anchor_wrong_key);
+    let mut trust_store_wrong_subtreehash = MtcTest::trust_store(&t.mtc_anchor_wrong_subtree_hash);
+    let mut trust_store_no_subtrees = MtcTest::trust_store(&t.mtc_anchor_no_subtrees);
     let mut trust_store_no_subtrees_wrong_key =
-        MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
+        MtcTest::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
 
     let mut not_called = mtc_cosigner_not_called_delegate();
     // WillRepeatedly: any number of calls.
@@ -2002,7 +1998,7 @@ fn mtc_plants04_verification() {
 
     // Three cosigners, the CA's valid among them: the unknown ones are ignored.
     let standalone_leaf_3_cosigners =
-        read_test_cert("mtc_plants04/mtc-leaf-standalone-3cosigners.pem");
+        read_test_cert("mtc_plants07/mtc-leaf-standalone-3cosigners.pem");
     let result = run_mtc(
         &standalone_leaf_3_cosigners,
         &mut trust_store_no_subtrees,
@@ -2021,9 +2017,9 @@ fn mtc_plants04_verification() {
 
     // A cosigner but not the CA, the CA twice, and cosigners out of order.
     for file in [
-        "mtc_plants04/mtc-leaf-standalone-no_ca_signer.pem",
-        "mtc_plants04/mtc-leaf-standalone-duplicate_ca_signer.pem",
-        "mtc_plants04/mtc-leaf-standalone-cosigner_wrong_order.pem",
+        "mtc_plants07/mtc-leaf-standalone-no_ca_signer.pem",
+        "mtc_plants07/mtc-leaf-standalone-duplicate_ca_signer.pem",
+        "mtc_plants07/mtc-leaf-standalone-cosigner_wrong_order.pem",
     ] {
         let leaf = read_test_cert(file);
         let result = run_mtc(
@@ -2039,8 +2035,8 @@ fn mtc_plants04_verification() {
 /// The valid additional cosigners reach IsCosignatureVerificationResultAcceptable only after a valid CA
 /// cosignature, and its answer decides the path.
 #[test]
-fn mtc_plants04_cosignature_verification() {
-    let t = MtcPlants04::set_up();
+fn mtc_cosignature_verification() {
+    let t = MtcTest::set_up();
     let cosigner_id_1 = vec![0x81, 0xfd, 0x59, 0x00];
     let cosigner_private_key_seed_1: [u8; 32] = std::array::from_fn(|i| {
         if i < 17 {
@@ -2071,11 +2067,11 @@ fn mtc_plants04_cosignature_verification() {
             answer,
         })
     };
-    let mut trust_store_no_subtrees = MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees);
+    let mut trust_store_no_subtrees = MtcTest::trust_store(&t.mtc_anchor_no_subtrees);
     let mut trust_store_no_subtrees_wrong_key =
-        MtcPlants04::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
+        MtcTest::trust_store(&t.mtc_anchor_no_subtrees_wrong_key);
     let standalone_leaf_3_cosigners =
-        read_test_cert("mtc_plants04/mtc-leaf-standalone-3cosigners.pem");
+        read_test_cert("mtc_plants07/mtc-leaf-standalone-3cosigners.pem");
     let (seed_1, seed_2) = (&cosigner_private_key_seed_1, &cosigner_private_key_seed_2);
 
     // Both cosigners valid: their IDs are passed, and the path verifies.
@@ -2149,10 +2145,10 @@ fn mtc_plants04_cosignature_verification() {
 /// An MTC path is valid with no delegate, and an error the delegate adds to the other errors maps to
 /// VERIFICATION_FAILURE.
 #[test]
-fn mtc_plants04_check_path_after_verification() {
-    let t = MtcPlants04::set_up();
-    let mtc_leaf = read_test_cert("mtc_plants04/mtc-leaf.pem");
-    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+fn mtc_check_path_after_verification() {
+    let t = MtcTest::set_up();
+    let mtc_leaf = read_test_cert("mtc_plants07/mtc-leaf.pem");
+    let mut in_memory = MtcTest::trust_store(&t.mtc_anchor);
     let result = run_mtc(&mtc_leaf, &mut in_memory, None, None);
     assert!(result.has_valid_path());
 
@@ -2178,10 +2174,10 @@ fn mtc_plants04_check_path_after_verification() {
 /// An MTC anchor issues only the path's target: its intermediate verifies as a target, and a leaf beneath that
 /// intermediate violates the path length.
 #[test]
-fn mtc_plants04_path_length() {
-    let t = MtcPlants04::set_up();
-    let leaf = read_test_cert("mtc_plants04/leaf.pem");
-    let ica = read_test_cert("mtc_plants04/mtc-ica.pem");
+fn mtc_path_length() {
+    let t = MtcTest::set_up();
+    let leaf = read_test_cert("mtc_plants07/leaf.pem");
+    let ica = read_test_cert("mtc_plants07/mtc-ica.pem");
 
     // The leaf verifies with the intermediate as the anchor.
     let mut in_memory = TrustStoreInMemory::new();
@@ -2189,11 +2185,11 @@ fn mtc_plants04_path_length() {
     assert!(run_mtc(&leaf, &mut in_memory, None, None).has_valid_path());
 
     // The intermediate, as the target, verifies under the MTC anchor.
-    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+    let mut in_memory = MtcTest::trust_store(&t.mtc_anchor);
     assert!(run_mtc(&ica, &mut in_memory, None, None).has_valid_path());
 
     // The leaf does not verify under the MTC anchor.
-    let mut in_memory = MtcPlants04::trust_store(&t.mtc_anchor);
+    let mut in_memory = MtcTest::trust_store(&t.mtc_anchor);
     let mut intermediates = CertIssuerSourceStatic::new();
     intermediates.add_cert(ica.clone());
     let result = run_mtc(&leaf, &mut in_memory, Some(&mut intermediates), None);
@@ -2202,14 +2198,7 @@ fn mtc_plants04_path_length() {
     let path = result
         .get_best_path_possibly_invalid()
         .expect("a best path");
-    certs_eq(
-        &path.certs,
-        &[
-            &leaf,
-            &ica,
-            t.mtc_anchor.as_cert().expect("a synthetic certificate"),
-        ],
-    );
+    certs_eq(&path.certs, &[&leaf, &ica, t.mtc_anchor.as_cert()]);
     assert!(
         path.errors
             .contains_error(&cert_errors::MAX_PATH_LENGTH_VIOLATED)

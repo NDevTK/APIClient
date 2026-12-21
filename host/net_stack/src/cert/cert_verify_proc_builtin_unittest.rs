@@ -8,8 +8,8 @@
 //!   CertNetFetcher, design step 7;
 //! - the twelve cases with Mtc in their names: MtcLogBuilder, design step 8;
 //! - ChromeRootStoreVersionNetLog and IterationLimit's NetLog assertion: no NetLog;
-//! - the QWAC suites, and the SelfSigned suite's enabled instance: kVerifyQWACs and
-//!   kSelfSignedLocalNetworkInterstitial are disabled by default in 155;
+//! - the QWAC suites, which assert on MaybeVerify1QWAC's status bit and Verify2QWAC (the verifier's residual);
+//! - the SelfSigned suite's enabled instance: kSelfSignedLocalNetworkInterstitial is disabled by default;
 //! - DeadlineExceededDuringSyncGetIssuers: the deadline residual.
 
 use std::cell::{Cell, RefCell};
@@ -112,7 +112,7 @@ struct MockSystemTrustStore {
     state: Rc<MockSystemTrustStoreState>,
     test_roots: SharedStore,
     test_known_roots: Rc<RefCell<BTreeSet<Vec<u8>>>>,
-    eutl_trust_store: TrustStoreInMemory,
+    eutl_trust_store: SharedStore,
 }
 
 impl SystemTrustStore for MockSystemTrustStore {
@@ -277,6 +277,8 @@ struct CertVerifyProcBuiltinTest {
     system_trust_store: Rc<MockSystemTrustStoreState>,
     ct_verifier: Rc<MockCtVerifierState>,
     ct_policy_enforcer: Rc<MockCtPolicyEnforcerState>,
+    /// MockSystemTrustStore's EUTL, which AddMockEutlRoot fills.
+    eutl_trust_store: SharedStore,
     test_roots: SharedStore,
     test_known_roots: Rc<RefCell<BTreeSet<Vec<u8>>>>,
     ev_metadata: EvRootCaMetadata,
@@ -323,6 +325,7 @@ impl CertVerifyProcBuiltinTest {
             system_trust_store: Rc::default(),
             ct_verifier: Rc::default(),
             ct_policy_enforcer: Rc::default(),
+            eutl_trust_store: SharedStore::default(),
             test_roots: SharedStore::default(),
             test_known_roots: Rc::default(),
             ev_metadata: EvRootCaMetadata::default(),
@@ -341,7 +344,7 @@ impl CertVerifyProcBuiltinTest {
                 state: Rc::default(),
                 test_roots: SharedStore::default(),
                 test_known_roots: Rc::default(),
-                eutl_trust_store: TrustStoreInMemory::new(),
+                eutl_trust_store: SharedStore::default(),
             }),
             &InstanceParams::default(),
             EvRootCaMetadata::default(),
@@ -358,6 +361,7 @@ impl CertVerifyProcBuiltinTest {
         self.ct_verifier = Rc::default();
         self.ct_policy_enforcer = Rc::default();
         self.network_time = current_time;
+        self.eutl_trust_store = SharedStore::default();
         self.verify_proc = CertVerifyProcBuiltin::new(
             CrlSet::empty_crl_set_for_testing(),
             Box::new(MockCtVerifier(self.ct_verifier.clone())),
@@ -366,7 +370,7 @@ impl CertVerifyProcBuiltinTest {
                 state: self.system_trust_store.clone(),
                 test_roots: self.test_roots.clone(),
                 test_known_roots: self.test_known_roots.clone(),
-                eutl_trust_store: TrustStoreInMemory::new(),
+                eutl_trust_store: self.eutl_trust_store.clone(),
             }),
             instance_params,
             self.ev_metadata.clone(),
@@ -376,6 +380,14 @@ impl CertVerifyProcBuiltinTest {
     /// ScopedTestRoot.
     fn scoped_test_root(&self, root: &X509Certificate) {
         self.test_roots.0.borrow_mut().add_trust_anchor(parse(root));
+    }
+
+    /// AddMockEutlRoot, for the verifier made last.
+    fn add_mock_eutl_root(&self, cert: &X509Certificate) {
+        self.eutl_trust_store
+            .0
+            .borrow_mut()
+            .add_trust_anchor(parse(cert));
     }
 
     /// ScopedTestKnownRoot.
@@ -470,6 +482,43 @@ fn simple_success() {
     assert_eq!(error, OK);
     // Without the Chrome Root Store (version 0), no root id is set.
     assert_eq!(verify_result.crs_root_id, None);
+}
+
+/// CertVerifyProcBuiltin1QwacTest.CanUseEutlCertsAsHintsInNormalPathbuilding, without the QWAC status bit: an
+/// intermediate the server left out is found on the EU Trusted List, which does not make it an anchor.
+#[test]
+fn can_use_eutl_certs_as_hints_in_normal_pathbuilding() {
+    let (leaf, intermediate, root) = CertBuilder::create_simple_chain3(NOW);
+    let (leaf, intermediate, root) = (
+        leaf.get_x509_certificate(),
+        intermediate.get_x509_certificate(),
+        root.get_x509_certificate(),
+    );
+    let mut t = CertVerifyProcBuiltinTest::new();
+    t.initialize_verify_proc(&create_params(std::slice::from_ref(&root), &[], &[]), None);
+    assert_eq!(t.verify(&leaf, K_HOSTNAME, 0).0, ERR_CERT_AUTHORITY_INVALID);
+
+    t.add_mock_eutl_root(&intermediate);
+    let (error, verify_result) = t.verify(&leaf, K_HOSTNAME, 0);
+    assert_eq!(error, OK);
+    let verified = verify_result.verified_cert.expect("a verified chain");
+    assert_eq!(
+        verified.intermediate_buffers(),
+        [
+            intermediate.cert_buffer().clone(),
+            root.cert_buffer().clone()
+        ]
+    );
+
+    t.initialize_verify_proc(&create_params(&[], &[], &[]), None);
+    t.add_mock_eutl_root(&intermediate);
+    let (error, verify_result) = t.verify(&leaf, K_HOSTNAME, 0);
+    assert_eq!(error, ERR_CERT_AUTHORITY_INVALID);
+    let partial = verify_result.verified_cert.expect("a partial chain");
+    assert_eq!(
+        partial.intermediate_buffers(),
+        [intermediate.cert_buffer().clone()]
+    );
 }
 
 #[test]

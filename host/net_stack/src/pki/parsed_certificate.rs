@@ -19,11 +19,12 @@ use super::general_names::GeneralNames;
 use super::name_constraints::NameConstraints;
 use super::parse_certificate::{
     AUTHORITY_INFO_ACCESS_OID, AUTHORITY_KEY_IDENTIFIER_OID, BASIC_CONSTRAINTS_OID,
-    CERTIFICATE_POLICIES_OID, EXT_KEY_USAGE_OID, KEY_USAGE_OID, NAME_CONSTRAINTS_OID,
-    POLICY_CONSTRAINTS_OID, ParseCertificateOptions, ParsedAuthorityKeyIdentifier,
-    ParsedBasicConstraints, ParsedExtension, ParsedTbsCertificate, SUBJECT_ALT_NAME_OID,
-    SUBJECT_KEY_IDENTIFIER_OID, parse_authority_info_access_uris, parse_authority_key_identifier,
-    parse_basic_constraints, parse_certificate, parse_extensions, parse_key_usage,
+    CERTIFICATE_POLICIES_OID, EXT_KEY_USAGE_OID, KEY_USAGE_OID,
+    MTC_CERTIFICATION_AUTHORITY_SHA256_OID, NAME_CONSTRAINTS_OID, POLICY_CONSTRAINTS_OID,
+    ParseCertificateOptions, ParsedAuthorityKeyIdentifier, ParsedBasicConstraints, ParsedExtension,
+    ParsedMtcCaInfo, ParsedTbsCertificate, SUBJECT_ALT_NAME_OID, SUBJECT_KEY_IDENTIFIER_OID,
+    parse_authority_info_access_uris, parse_authority_key_identifier, parse_basic_constraints,
+    parse_certificate, parse_extensions, parse_key_usage, parse_mtc_ca_info,
     parse_subject_key_identifier, parse_tbs_certificate,
 };
 use super::parse_values::BitString;
@@ -63,6 +64,7 @@ static FAILED_PARSING_AUTHORITY_KEY_IDENTIFIER: CertErrorId =
     CertErrorId::new("Failed parsing authority key identifier");
 static FAILED_PARSING_SUBJECT_KEY_IDENTIFIER: CertErrorId =
     CertErrorId::new("Failed parsing subject key identifier");
+static FAILED_PARSING_MTC_CA_INFO: CertErrorId = CertErrorId::new("Failed parsing MTC CA info");
 
 /// ParsedCertificateList: a chain, target first.
 pub type ParsedCertificateList = Vec<Arc<ParsedCertificate>>;
@@ -94,6 +96,7 @@ struct Fields<'a> {
     inhibit_any_policy: Option<u8>,
     authority_key_identifier: Option<ParsedAuthorityKeyIdentifier<'a>>,
     subject_key_identifier: Option<&'a [u8]>,
+    mtc_ca_info: Option<ParsedMtcCaInfo<'a>>,
     extensions: BTreeMap<&'a [u8], ParsedExtension<'a>>,
 }
 
@@ -158,6 +161,7 @@ fn parse<'a>(
         inhibit_any_policy: None,
         authority_key_identifier: None,
         subject_key_identifier: None,
+        mtc_ca_info: None,
         extensions: BTreeMap::new(),
     };
     let Some(extensions_tlv) = tbs.extensions_tlv else {
@@ -248,6 +252,12 @@ fn parse<'a>(
             return refuse(errors, &FAILED_PARSING_AUTHORITY_KEY_IDENTIFIER);
         };
         fields.authority_key_identifier = Some(v);
+    }
+    if let Some(e) = extension(MTC_CERTIFICATION_AUTHORITY_SHA256_OID) {
+        let Some(v) = parse_mtc_ca_info(&e, tbs.subject_tlv) else {
+            return refuse(errors, &FAILED_PARSING_MTC_CA_INFO);
+        };
+        fields.mtc_ca_info = Some(v);
     }
     Some(fields)
 }
@@ -401,6 +411,12 @@ impl ParsedCertificate {
 
     pub fn subject_key_identifier(&self) -> Option<&[u8]> {
         self.get().subject_key_identifier
+    }
+
+    /// The MTC CA extension and CA ID (draft-ietf-plants-merkle-tree-certs-07 §5.5), if the certificate has the
+    /// extension.
+    pub fn mtc_ca_info(&self) -> Option<&ParsedMtcCaInfo<'_>> {
+        self.get().mtc_ca_info.as_ref()
     }
 
     /// Every extension, keyed by extnID.
@@ -717,5 +733,126 @@ mod tests {
         ));
         assert_eq!(chain.len(), 1);
         assert_eq!(chain[0].der_cert(), &*read("key_usage.pem"));
+    }
+
+    /// ReadCryptoX509MTCTestCert: crypto/x509/test/mtc's `file_name`, parsed, or its errors.
+    fn read_mtc_test_cert(file_name: &str) -> Result<Arc<ParsedCertificate>, String> {
+        let blocks = read_test_data_from_pem_file(
+            &format!("testdata/mtc/{file_name}"),
+            &[required("CERTIFICATE")],
+        );
+        let mut errors = CertErrors::new();
+        ParsedCertificate::create(
+            Arc::from(blocks["CERTIFICATE"].as_slice()),
+            &ParseCertificateOptions::default(),
+            &mut errors,
+        )
+        .ok_or_else(|| errors.to_debug_string())
+    }
+
+    /// The AlgorithmIdentifier of id-ml-dsa-44.
+    const MLDSA44_ALGORITHM_IDENTIFIER: &[u8] = &[
+        0x30, 11, 0x06, 9, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11,
+    ];
+
+    /// NoMtcCaExtension and MtcCaExtension; and MtcCaExtensionLongCAId, as libpki does not bound the CA ID.
+    #[test]
+    fn mtc_ca_extension() {
+        assert!(parse("cert_version3.pem").unwrap().mtc_ca_info().is_none());
+        let cert = read_mtc_test_cert("ca_cert.pem").unwrap();
+        assert_eq!(
+            cert.mtc_ca_info(),
+            Some(&ParsedMtcCaInfo {
+                ca_id: &[0x81, 0xfd, 0x59, 0x01],
+                ca_cosign_algorithm_tlv: MLDSA44_ALGORITHM_IDENTIFIER,
+                min_serial: (1 << 48) + 8,
+                max_serial: (1 << 48) + 4096,
+            })
+        );
+        let cert = read_mtc_test_cert("ca_id_too_long/ca_cert.pem").unwrap();
+        assert_eq!(cert.mtc_ca_info().unwrap().ca_id.len(), 36);
+    }
+
+    /// MtcCaExtensionTrailingData and MtcCaExtensionMinSerialTooLow.
+    #[test]
+    fn mtc_ca_extension_malformed() {
+        for file in [
+            "ca_ext_trailing_data/ca_cert.pem",
+            "ca_min_serial_too_low/ca_cert.pem",
+        ] {
+            assert_eq!(
+                read_mtc_test_cert(file).err().as_deref(),
+                Some("ERROR: Failed parsing MTC CA info\n"),
+                "{file}"
+            );
+        }
+    }
+
+    /// MtcCaExtensionUnrecognizedOid: a draft-05 CA, and a draft-07 one under draft-05's extension OID.
+    #[test]
+    fn mtc_ca_extension_unrecognized_oid() {
+        for file in [
+            "old_draft_version/ca_cert.pem",
+            "ca_ext_oid_wrong/ca_cert.pem",
+        ] {
+            let cert = read_mtc_test_cert(file).unwrap();
+            assert!(cert.mtc_ca_info().is_none(), "{file}");
+        }
+    }
+
+    /// ParseMtcCaExtensionTest: Valid, NotCritical and BadSubject, whose subjects have an invalid RELATIVE-OID, a
+    /// UTF8String (draft-05's encoding), two RDNs, and one RDN of two attributes.
+    #[test]
+    fn parse_mtc_ca_extension() {
+        fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
+            let mut out = vec![tag, u8::try_from(contents.len()).unwrap()];
+            out.extend_from_slice(contents);
+            out
+        }
+        let attribute = |tag: u8, value: &[u8]| {
+            tlv(
+                0x30,
+                &[
+                    tlv(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x19, 0x03]),
+                    tlv(tag, value),
+                ]
+                .concat(),
+            )
+        };
+        let name = |rdns: &[Vec<u8>]| tlv(0x30, &rdns.concat());
+        let subject = name(&[tlv(0x31, &attribute(0x0d, &[1]))]);
+        let value = tlv(
+            0x30,
+            &[
+                MLDSA44_ALGORITHM_IDENTIFIER.to_vec(),
+                tlv(0x02, &[1, 0, 0, 0, 0, 0, 0]),
+                tlv(0x02, &[1, 0, 0, 0, 0, 0, 1]),
+            ]
+            .concat(),
+        );
+        let extension = |critical| ParsedExtension {
+            oid: MTC_CERTIFICATION_AUTHORITY_SHA256_OID,
+            value: &value,
+            critical,
+        };
+        assert_eq!(
+            parse_mtc_ca_info(&extension(true), &subject),
+            Some(ParsedMtcCaInfo {
+                ca_id: &[1],
+                ca_cosign_algorithm_tlv: MLDSA44_ALGORITHM_IDENTIFIER,
+                min_serial: 1 << 48,
+                max_serial: (1 << 48) + 1,
+            })
+        );
+        assert_eq!(parse_mtc_ca_info(&extension(false), &subject), None);
+        let (one, two) = (attribute(0x0d, &[1]), attribute(0x0d, &[2]));
+        for bad_subject in [
+            name(&[tlv(0x31, &attribute(0x0d, &[0x80, 0x01]))]),
+            name(&[tlv(0x31, &attribute(0x0c, b"1"))]),
+            name(&[tlv(0x31, &one), tlv(0x31, &two)]),
+            name(&[tlv(0x31, &[one.clone(), two.clone()].concat())]),
+        ] {
+            assert_eq!(parse_mtc_ca_info(&extension(true), &bad_subject), None);
+        }
     }
 }

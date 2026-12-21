@@ -1,6 +1,6 @@
 //! Certification path validation (BoringSSL pki/verify_certificate_chain.cc): RFC 5280 §6.1 Basic Path
 //! Validation over a chain already built, target first, with the trust anchor's constraints of RFC 5937 and
-//! the Merkle Tree Certificate proof of draft-ietf-plants-merkle-tree-certs-04 §7.2 Verifying Certificate
+//! the Merkle Tree Certificate proof of draft-ietf-plants-merkle-tree-certs-07 §7.2 Verifying Certificate
 //! Signatures. It deviates from RFC 5280 as BoringSSL does: extended key usage on an intermediate constrains
 //! the certificates below it, and revocation is checked elsewhere.
 
@@ -29,7 +29,9 @@ use super::parse_values::{BitString, GeneralizedTime, parse_uint64};
 use super::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use super::signature_algorithm::{SignatureAlgorithm, parse_signature_algorithm};
 use super::string_util::hex_encode;
-use super::trust_store::{CertificateTrust, CertificateTrustType, MtcAnchor, TrustAnchor};
+use super::trust_store::{
+    CertificateTrust, CertificateTrustType, MtcAnchor, MtcSpecVersion, TrustAnchor,
+};
 use super::verify_signed_data::{
     PublicKey, SignatureVerifyCache, parse_public_key, verify_signed_data,
     verify_signed_data_with_key,
@@ -583,6 +585,50 @@ impl<'a> ValidPolicyGraph<'a> {
     }
 }
 
+/// ParseAndCheckPublicKey's kBlockList: the SHA-256 of each SubjectPublicKeyInfo BoringSSL refuses in every chain.
+const BLOCK_LIST: [[u8; 32]; 8] = [
+    [
+        0xe0, 0x25, 0x4c, 0x7f, 0xcd, 0xc2, 0x65, 0xe2, 0xf0, 0xf8, 0xa4, 0x28, 0xda, 0xbb, 0x75,
+        0xab, 0x4a, 0xe0, 0x39, 0xb4, 0x87, 0x2d, 0x62, 0xf5, 0xee, 0x57, 0xf0, 0x87, 0x7d, 0x5a,
+        0x8a, 0x41,
+    ],
+    [
+        0x43, 0xbf, 0xfa, 0x19, 0xd6, 0xef, 0x65, 0x14, 0x51, 0xf6, 0x84, 0x1e, 0x01, 0x99, 0x31,
+        0xe9, 0x6f, 0x6f, 0x2e, 0xae, 0xff, 0x28, 0xab, 0x4b, 0x6f, 0x1c, 0xe4, 0x57, 0x6d, 0xe2,
+        0x71, 0x7b,
+    ],
+    [
+        0xeb, 0xed, 0x64, 0x75, 0xc2, 0xc2, 0xd8, 0x0f, 0xcb, 0x19, 0x9f, 0x3f, 0xe8, 0xdd, 0x6e,
+        0x6b, 0x3c, 0xe6, 0x0b, 0x77, 0xeb, 0x15, 0xd4, 0xe4, 0x2c, 0x3d, 0xec, 0x0c, 0x6f, 0x5b,
+        0x51, 0x05,
+    ],
+    [
+        0x5c, 0x06, 0x60, 0xa2, 0xb1, 0x64, 0x91, 0x0d, 0x8f, 0xf5, 0x89, 0xc1, 0x8e, 0x14, 0x55,
+        0x2e, 0x9e, 0x0e, 0xc2, 0x37, 0xdc, 0xef, 0xe2, 0xcb, 0x73, 0x6d, 0x41, 0xa4, 0x81, 0x1f,
+        0x81, 0xa0,
+    ],
+    [
+        0x63, 0xec, 0xef, 0xee, 0x43, 0x1d, 0x49, 0x52, 0x3b, 0xc1, 0x13, 0x6c, 0x4e, 0x72, 0xd0,
+        0x20, 0x6a, 0x47, 0x70, 0x86, 0xca, 0xf6, 0x06, 0xcd, 0x5c, 0xf0, 0x25, 0x68, 0x6c, 0x10,
+        0x9c, 0xf8,
+    ],
+    [
+        0x49, 0xdd, 0x35, 0x3d, 0xc2, 0xb9, 0x19, 0xa3, 0x77, 0x06, 0x45, 0x11, 0x7d, 0x0e, 0x60,
+        0xc1, 0x61, 0x15, 0xe7, 0xd1, 0xbc, 0x25, 0x9e, 0xef, 0xe7, 0x34, 0xb0, 0x0e, 0xa4, 0x34,
+        0xfe, 0x5f,
+    ],
+    [
+        0xec, 0x4f, 0xfa, 0x1a, 0xd0, 0xac, 0x88, 0x08, 0x13, 0x14, 0xb7, 0xaa, 0xff, 0xef, 0x6a,
+        0x91, 0xf9, 0x7c, 0xd5, 0x72, 0x91, 0xbb, 0x5b, 0xa6, 0x86, 0xc5, 0x41, 0x5f, 0x5e, 0xb4,
+        0xf6, 0xb6,
+    ],
+    [
+        0x92, 0xc0, 0x63, 0xd6, 0x7e, 0x8f, 0x14, 0xdb, 0x71, 0xd2, 0x88, 0xe1, 0x12, 0x66, 0xff,
+        0xda, 0xf6, 0x9c, 0xbf, 0x11, 0x5f, 0x7b, 0xab, 0x14, 0xf3, 0xbc, 0x2f, 0x68, 0xd2, 0x5e,
+        0x0e, 0x30,
+    ],
+];
+
 /// VerifyMTCResult.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VerifyMtcResult {
@@ -599,10 +645,10 @@ enum VerifyMtcResult {
 /// The prefix §5.3.1 gives a cosigner_name or log_origin built from a trust anchor ID: "oid/1.3.6.1.4.1.".
 const TAI_PREFIX: &[u8; 16] = b"oid/1.3.6.1.4.1.";
 
-/// VerifyMTCProofSignaturePlants04: §7.2 step 12's check of one signature, over §5.3.1's CosignedMessage for
+/// VerifyMTCProofSignature: §7.2 step 12's check of one signature, over §5.3.1's CosignedSubtree for
 /// this subtree. False also where a name is too long for its u8 prefix, which the cosigner ID can make.
 #[allow(clippy::too_many_arguments)]
-fn verify_mtc_proof_signature_plants04(
+fn verify_mtc_proof_signature(
     cosigner_id: &[u8],
     log_id_text: &str,
     start: u64,
@@ -616,26 +662,26 @@ fn verify_mtc_proof_signature_plants04(
     let Some(cosigner_id_text) = Cbs::new(cosigner_id).asn1_relative_oid_to_text() else {
         return false;
     };
-    let mut cosigned_message = Cbb::new();
+    let mut cosigned_subtree = Cbb::new();
     let written: CbbResult = (|| {
         // label[12] = "subtree/v1\n\0".
-        cosigned_message.add_bytes(b"subtree/v1\n\0");
+        cosigned_subtree.add_bytes(b"subtree/v1\n\0");
         // cosigner_name<1..2^8-1>, from the cosigner ID.
-        cosigned_message.add_u8_length_prefixed(|c| {
+        cosigned_subtree.add_u8_length_prefixed(|c| {
             c.add_bytes(TAI_PREFIX);
             c.add_bytes(cosigner_id_text.as_bytes());
         })?;
         // timestamp, zero.
-        cosigned_message.add_u64(0);
+        cosigned_subtree.add_u64(0);
         // log_origin<1..2^8-1>, from log_id.
-        cosigned_message.add_u8_length_prefixed(|c| {
+        cosigned_subtree.add_u8_length_prefixed(|c| {
             c.add_bytes(TAI_PREFIX);
             c.add_bytes(log_id_text.as_bytes());
         })?;
-        cosigned_message.add_u64(start);
-        cosigned_message.add_u64(end);
+        cosigned_subtree.add_u64(start);
+        cosigned_subtree.add_u64(end);
         // subtree_hash.
-        cosigned_message.add_bytes(expected_subtree_hash);
+        cosigned_subtree.add_bytes(expected_subtree_hash);
         Ok(())
     })();
     if written.is_err() {
@@ -643,7 +689,7 @@ fn verify_mtc_proof_signature_plants04(
     }
     verify_signed_data(
         signature_algorithm,
-        &cosigned_message.into_bytes(),
+        &cosigned_subtree.into_bytes(),
         &BitString::new(signature, 0),
         key_bytes,
         cache,
@@ -670,14 +716,13 @@ fn parse_mtc_proof<'b>(signature_value: &BitString<'b>) -> Option<MtcProof<'b>> 
         start: mtc_proof.get_u48()?,
         end: mtc_proof.get_u48()?,
         inclusion_proof: mtc_proof.get_u16_length_prefixed()?.data(),
-        signatures: mtc_proof.get_u16_length_prefixed()?,
+        signatures: mtc_proof.get_u24_length_prefixed()?,
     };
     mtc_proof.is_empty().then_some(proof)
 }
 
 /// §7.2 steps 7 to 9 in the single pass the section ends with: entry_hash, the hash of the log entry whose
-/// TBSCertificate this certificate's carries, with the leaf domain separator 0x00 the -04 procedure omits
-/// and the version, issuer, validity and subject fields its correction writes.
+/// TBSCertificate this certificate's carries, under the leaf domain separator 0x00.
 fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHash> {
     let tbs = cert.tbs();
     let mut entry_hash_ctx = EvpMdCtx::new(EvpMd::Sha256);
@@ -717,15 +762,16 @@ fn mtc_entry_hash(cert: &ParsedCertificate, extensions: &[u8]) -> Option<TreeHas
     Some(entry_hash)
 }
 
-/// VerifyMTC: draft-ietf-plants-merkle-tree-certs-04 §7.2 Verifying Certificate Signatures, for `cert`
+/// VerifyMTC: draft-ietf-plants-merkle-tree-certs-07 §7.2 Verifying Certificate Signatures, for `cert`
 /// issued by `mtc_anchor`. Step 4's revocation check is the caller's.
 fn verify_mtc(
     cert: &ParsedCertificate,
     mtc_anchor: &MtcAnchor,
     delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> VerifyMtcResult {
+    assert_eq!(mtc_anchor.spec_version(), MtcSpecVersion::Plants07);
     // Step 1: the signature field is id-alg-mtcProof; parsing it checked its parameters are omitted.
-    if cert.signature_algorithm() != Some(SignatureAlgorithm::MtcProofDraftPlants04) {
+    if cert.signature_algorithm() != Some(SignatureAlgorithm::MtcProof) {
         return VerifyMtcResult::Failed;
     }
     // Step 2.
@@ -810,7 +856,7 @@ fn verify_mtc(
             return VerifyMtcResult::Failed;
         }
         if cosigner_id == mtc_anchor.ca_id() {
-            found_valid_ca_signature = verify_mtc_proof_signature_plants04(
+            found_valid_ca_signature = verify_mtc_proof_signature(
                 cosigner_id,
                 &log_id_text,
                 start,
@@ -833,7 +879,7 @@ fn verify_mtc(
             let cosigner = delegate.get_mtc_cosigner(cosigner_id);
             let mut this_cosignature_was_valid = false;
             if let Some(cosigner) = &cosigner
-                && verify_mtc_proof_signature_plants04(
+                && verify_mtc_proof_signature(
                     cosigner_id,
                     &log_id_text,
                     start,
@@ -1345,8 +1391,8 @@ impl<'a, 'd> PathVerifier<'a, 'd> {
         verify_no_unconsumed_critical_extensions(cert, errors, false, required_key_purpose);
     }
 
-    /// ParseAndCheckPublicKey: the SPKI's key, with kFailedParsingSpki where it does not parse and
-    /// kUnacceptablePublicKey where the delegate refuses it.
+    /// ParseAndCheckPublicKey: the SPKI's key, with kFailedParsingSpki where it does not parse,
+    /// kUnacceptablePublicKey where the delegate refuses it and kCertificateRevoked where BLOCK_LIST holds it.
     fn parse_and_check_public_key(
         &mut self,
         spki: &[u8],
@@ -1358,6 +1404,9 @@ impl<'a, 'd> PathVerifier<'a, 'd> {
         };
         if !self.delegate.is_public_key_acceptable(&pkey, errors) {
             errors.add_error(&cert_errors::UNACCEPTABLE_PUBLIC_KEY);
+        }
+        if BLOCK_LIST.contains(&sha256(spki)) {
+            errors.add_error(&cert_errors::CERTIFICATE_REVOKED);
         }
         Some(pkey)
     }

@@ -57,7 +57,7 @@ impl VerifyCertificateChainDelegate for SimplePathBuilderDelegate {
             | A::RsaPssSha256
             | A::RsaPssSha384
             | A::RsaPssSha512
-            | A::MtcProofDraftPlants04
+            | A::MtcProof
             | A::Mldsa44
             | A::Mldsa65
             | A::Mldsa87 => true,

@@ -1,5 +1,5 @@
 //! How a trust anchor is trusted (BoringSSL pki/trust_store.cc): CertificateTrust, the Merkle Tree Certificates
-//! anchor MtcAnchor (draft-ietf-plants-merkle-tree-certs-04 §7.1 Relying Party Configuration), TrustAnchor,
+//! anchor MtcAnchor (draft-ietf-plants-merkle-tree-certs-07 §7.1 Relying Party Configuration), TrustAnchor,
 //! which verify_certificate_chain takes as the trust of a path's last certificate, and the TrustStore
 //! interface the path builder asks.
 
@@ -8,13 +8,13 @@ use std::sync::Arc;
 use super::cert_errors::CertErrors;
 use super::cert_issuer_source::CertIssuerSource;
 use super::merkle_tree::{Subtree, TreeHash};
-use super::parse_certificate::ParseCertificateOptions;
+use super::parse_certificate::{ParseCertificateOptions, RDNA_TRUST_ANCHOR_ID_OID};
 use super::parsed_certificate::ParsedCertificate;
 use super::signature_algorithm::SignatureAlgorithm;
 use super::string_util::split_string;
 use crate::ssl::bytestring::{
     CBS_ASN1_BITSTRING, CBS_ASN1_CONSTRUCTED, CBS_ASN1_CONTEXT_SPECIFIC, CBS_ASN1_GENERALIZEDTIME,
-    CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, CBS_ASN1_SET, CBS_ASN1_UTF8STRING, Cbb, Cbs,
+    CBS_ASN1_OBJECT, CBS_ASN1_RELATIVE_OID, CBS_ASN1_SEQUENCE, CBS_ASN1_SET, Cbb, Cbs,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -214,65 +214,67 @@ pub struct LogTrustedSubtrees {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MtcSpecVersion {
-    /// draft-ietf-plants-merkle-tree-certs-04.
-    Plants04,
+    /// draft-ietf-plants-merkle-tree-certs-07.
+    Plants07,
 }
 
 /// MTCAnchor: a trusted Merkle Tree CA, with its cosigner key and the subtrees trusted per log. It is presented
-/// to the path builder as a synthetic certificate named after the CA.
+/// to the path builder as a synthetic certificate named after the CA. Every instance is valid.
+#[derive(Debug)]
 pub struct MtcAnchor {
     ca_id: Vec<u8>,
     ca_signature_algorithm: SignatureAlgorithm,
     ca_key: Vec<u8>,
-    synthetic_cert: Option<Arc<ParsedCertificate>>,
+    synthetic_cert: Arc<ParsedCertificate>,
     trusted_subtrees: Vec<LogTrustedSubtrees>,
 }
 
+/// TrustedSubtreeSet::IsValid: log numbers are positive and strictly increasing, and each log's subtrees are valid
+/// and in order.
+fn trusted_subtrees_are_valid(trusted_subtrees: &[LogTrustedSubtrees]) -> bool {
+    let mut min_log_number = 0;
+    for log in trusted_subtrees {
+        if log.log_number <= min_log_number {
+            return false;
+        }
+        min_log_number = log.log_number;
+        let mut min_subtree = Subtree::default();
+        for subtree in &log.trusted_subtrees {
+            if !subtree.range.is_valid() || subtree.range < min_subtree {
+                return false;
+            }
+            min_subtree = subtree.range;
+        }
+    }
+    true
+}
+
 impl MtcAnchor {
-    /// An anchor of spec version Plants04 for the CA whose ID has the RELATIVE-OID contents `ca_id`, cosigning
-    /// with `ca_key`, a DER SubjectPublicKeyInfo, under `ca_signature_algorithm`. `log_trusted_subtrees` is
-    /// sorted by log number and each log's subtrees by range, which is_valid checks, since a caller's inputs
-    /// may break it.
-    pub fn new(
+    /// CreatePlants07: an anchor of spec version Plants07 for the CA whose ID has the RELATIVE-OID contents
+    /// `ca_id`, cosigning with `ca_key`, a DER SubjectPublicKeyInfo, under `ca_signature_algorithm`. None when the
+    /// ID is no RELATIVE-OID, or `log_trusted_subtrees` is not sorted by log number and each log's by range.
+    pub fn create_plants07(
         ca_id: &[u8],
         ca_signature_algorithm: SignatureAlgorithm,
         ca_key: Vec<u8>,
         log_trusted_subtrees: Vec<LogTrustedSubtrees>,
-    ) -> Self {
-        Self {
+    ) -> Option<Arc<Self>> {
+        if !Cbs::new(ca_id).is_valid_asn1_relative_oid()
+            || !trusted_subtrees_are_valid(&log_trusted_subtrees)
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
             ca_id: ca_id.to_vec(),
             ca_signature_algorithm,
             ca_key,
-            synthetic_cert: create_synthetic_cert(ca_id),
+            synthetic_cert: create_synthetic_cert(ca_id)?,
             trusted_subtrees: log_trusted_subtrees,
-        }
-    }
-
-    /// IsValid: the CA ID made a certificate, log numbers are positive and strictly increasing, and each log's
-    /// subtrees are valid and in order.
-    pub fn is_valid(&self) -> bool {
-        if self.synthetic_cert.is_none() {
-            return false;
-        }
-        let mut min_log_number = 0;
-        for log in &self.trusted_subtrees {
-            if log.log_number <= min_log_number {
-                return false;
-            }
-            min_log_number = log.log_number;
-            let mut min_subtree = Subtree::default();
-            for subtree in &log.trusted_subtrees {
-                if !subtree.range.is_valid() || subtree.range < min_subtree {
-                    return false;
-                }
-                min_subtree = subtree.range;
-            }
-        }
-        true
+        }))
     }
 
     pub fn spec_version(&self) -> MtcSpecVersion {
-        MtcSpecVersion::Plants04
+        MtcSpecVersion::Plants07
     }
 
     pub fn ca_id(&self) -> &[u8] {
@@ -287,12 +289,9 @@ impl MtcAnchor {
         &self.ca_key
     }
 
-    /// NormalizedSubject: the synthetic certificate's; only a valid anchor has one.
+    /// NormalizedSubject: the synthetic certificate's.
     pub fn normalized_subject(&self) -> &[u8] {
-        self.synthetic_cert
-            .as_ref()
-            .expect("only an anchor whose is_valid holds is asked for its subject")
-            .normalized_subject()
+        self.synthetic_cert.normalized_subject()
     }
 
     /// CertTrust: an MTC anchor is a trust anchor with no extra checks.
@@ -300,9 +299,9 @@ impl MtcAnchor {
         CertificateTrust::for_trust_anchor()
     }
 
-    /// AsCert: the synthetic certificate, None when the CA ID made none.
-    pub fn as_cert(&self) -> Option<&Arc<ParsedCertificate>> {
-        self.synthetic_cert.as_ref()
+    /// AsCert: the synthetic certificate.
+    pub fn as_cert(&self) -> &Arc<ParsedCertificate> {
+        &self.synthetic_cert
     }
 
     /// SubtreeHash: the trusted hash of exactly `target_range` in log `log_number`.
@@ -347,12 +346,9 @@ impl MtcAnchor {
     }
 }
 
-/// CreateSyntheticCert: a v3 certificate whose subject is the one attribute §5.1's early experimentation
-/// names, 1.3.6.1.4.1.44363.47.1 with the CA ID's dotted text as a UTF8String, and whose other fields are
-/// empty or fixed. None when the CA ID is not a RELATIVE-OID.
+/// CreateSyntheticCert: a v3 certificate whose subject is the one attribute §5.1 gives a CA ID,
+/// id-rdna-trustAnchorID with the ID as a RELATIVE-OID, and whose other fields are empty or fixed.
 fn create_synthetic_cert(ca_id: &[u8]) -> Option<Arc<ParsedCertificate>> {
-    const TAI_ATTR_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xda, 0x4b, 0x2f, 0x01];
-    let ca_id_text = Cbs::new(ca_id).asn1_relative_oid_to_text()?;
     let mut cbb = Cbb::new();
     // BoringSSL BSSL_CHECKs each of these writes: the one variable part is the CA's ID, configuration.
     cbb.add_asn1(CBS_ASN1_SEQUENCE, |cert| {
@@ -379,9 +375,9 @@ fn create_synthetic_cert(ca_id: &[u8]) -> Option<Arc<ParsedCertificate>> {
             tbs_cert.add_asn1(CBS_ASN1_SEQUENCE, |subject_seq| {
                 subject_seq.add_asn1(CBS_ASN1_SET, |subject_set| {
                     subject_set.add_asn1(CBS_ASN1_SEQUENCE, |subject_log| {
-                        subject_log.add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(TAI_ATTR_OID))?;
                         subject_log
-                            .add_asn1(CBS_ASN1_UTF8STRING, |v| v.add_bytes(ca_id_text.as_bytes()))
+                            .add_asn1(CBS_ASN1_OBJECT, |o| o.add_bytes(RDNA_TRUST_ANCHOR_ID_OID))?;
+                        subject_log.add_asn1(CBS_ASN1_RELATIVE_OID, |v| v.add_bytes(ca_id))
                     })
                 })
             })?;
@@ -448,9 +444,9 @@ pub trait TrustStore: CertIssuerSource {
     }
 }
 
-/// trust_store.cc has no unittest at b780f192: trust_store_in_memory's and trust_store_collection's unittests
+/// trust_store.cc has no unittest at 7968531b: trust_store_in_memory's and trust_store_collection's unittests
 /// compare ToDebugString results, nothing in pki/ calls FromDebugString, and MTCAnchor is exercised by
-/// path_builder_unittest's PathBuilderMTCPlants04Test. These tests are this port's own.
+/// path_builder_unittest's PathBuilderMTCTest. These tests are this port's own.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,7 +562,7 @@ mod tests {
         );
     }
 
-    /// PathBuilderMTCPlants04Test's CA ID, 32473.1.
+    /// PathBuilderMTCTest's CA ID, 32473.1.
     const CA_ID: &[u8] = &[0x81, 0xfd, 0x59, 0x01];
 
     fn subtree(start: u64, end: u64, fill: u8) -> TrustedSubtree {
@@ -583,20 +579,24 @@ mod tests {
         }
     }
 
+    /// An anchor whose ca_key need not be valid for these tests.
+    fn anchor(ca_id: &[u8], subtrees: Vec<LogTrustedSubtrees>) -> Option<Arc<MtcAnchor>> {
+        MtcAnchor::create_plants07(ca_id, SignatureAlgorithm::Mldsa44, Vec::new(), subtrees)
+    }
+
     /// The synthetic certificate is named as an MTC's issuer is: its normalized subject is the normalized
-    /// issuer of path_builder_unittest/mtc_plants04/mtc-leaf.pem, which TrustStoreInMemory matches on.
+    /// issuer of path_builder_unittest/mtc_plants07/mtc-leaf.pem, which TrustStoreInMemory matches on.
     #[test]
     fn mtc_anchor_names_its_certificates_issuer() {
-        let anchor = MtcAnchor::new(CA_ID, SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new());
-        assert!(anchor.is_valid());
-        assert_eq!(anchor.spec_version(), MtcSpecVersion::Plants04);
+        let anchor = anchor(CA_ID, Vec::new()).expect("a valid anchor");
+        assert_eq!(anchor.spec_version(), MtcSpecVersion::Plants07);
         assert_eq!(anchor.cert_trust(), CertificateTrust::for_trust_anchor());
-        let cert = anchor.as_cert().expect("a synthetic certificate");
+        let cert = anchor.as_cert();
         assert_eq!(cert.normalized_subject(), anchor.normalized_subject());
         assert!(cert.signature_algorithm().is_none());
 
         let blocks = read_test_data_from_pem_file(
-            "testdata/path_builder_unittest/mtc_plants04/mtc-leaf.pem",
+            "testdata/path_builder_unittest/mtc_plants07/mtc-leaf.pem",
             &[required("CERTIFICATE")],
         );
         let leaf = ParsedCertificate::create(
@@ -607,20 +607,13 @@ mod tests {
         .expect("mtc-leaf.pem parses");
         assert_eq!(leaf.normalized_issuer(), anchor.normalized_subject());
 
-        let other = MtcAnchor::new(
-            &[0x81, 0xfd, 0x59, 0x02],
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            Vec::new(),
-        );
+        let other = super::tests::anchor(&[0x81, 0xfd, 0x59, 0x02], Vec::new()).expect("another");
         assert_ne!(leaf.normalized_issuer(), other.normalized_subject());
     }
 
     #[test]
     fn mtc_anchor_validity() {
-        let valid = |subtrees: Vec<LogTrustedSubtrees>| {
-            MtcAnchor::new(CA_ID, SignatureAlgorithm::Mldsa44, Vec::new(), subtrees).is_valid()
-        };
+        let valid = |subtrees: Vec<LogTrustedSubtrees>| anchor(CA_ID, subtrees).is_some();
         assert!(valid(vec![log(1, vec![subtree(0, 10, 1)])]));
         assert!(valid(vec![
             log(1, vec![subtree(0, 8, 1), subtree(8, 10, 2)]),
@@ -638,56 +631,38 @@ mod tests {
             vec![subtree(8, 10, 1), subtree(0, 8, 2)]
         )]));
         assert!(!valid(vec![log(1, vec![subtree(4, 9, 1)])]));
-        let not_an_id = MtcAnchor::new(
-            &[0x80, 0x01],
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            Vec::new(),
-        );
-        assert!(!not_an_id.is_valid());
-        assert!(not_an_id.as_cert().is_none());
-        assert!(
-            !MtcAnchor::new(&[], SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new()).is_valid()
-        );
+        assert!(anchor(&[0x80, 0x01], Vec::new()).is_none());
+        assert!(anchor(&[], Vec::new()).is_none());
     }
 
     #[test]
     fn mtc_anchor_subtree_hash() {
-        let anchor = MtcAnchor::new(
-            CA_ID,
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            vec![
-                log(
-                    1,
-                    vec![subtree(0, 8, 1), subtree(8, 10, 2), subtree(16, 32, 3)],
-                ),
-                log(4, vec![subtree(0, 10, 4)]),
-            ],
-        );
-        assert!(anchor.is_valid());
+        let anchor = |subtrees| super::tests::anchor(CA_ID, subtrees).expect("a valid anchor");
+        let two_logs = anchor(vec![
+            log(
+                1,
+                vec![subtree(0, 8, 1), subtree(8, 10, 2), subtree(16, 32, 3)],
+            ),
+            log(4, vec![subtree(0, 10, 4)]),
+        ]);
         let range = |start, end| Subtree { start, end };
-        assert_eq!(anchor.subtree_hash(1, range(0, 8)), Some(&[1; 32]));
-        assert_eq!(anchor.subtree_hash(1, range(8, 10)), Some(&[2; 32]));
-        assert_eq!(anchor.subtree_hash(1, range(16, 32)), Some(&[3; 32]));
-        assert_eq!(anchor.subtree_hash(4, range(0, 10)), Some(&[4; 32]));
-        assert_eq!(anchor.subtree_hash(1, range(0, 10)), None);
-        assert_eq!(anchor.subtree_hash(1, range(8, 9)), None);
-        assert_eq!(anchor.subtree_hash(1, range(32, 64)), None);
-        assert_eq!(anchor.subtree_hash(2, range(0, 8)), None);
+        assert_eq!(two_logs.subtree_hash(1, range(0, 8)), Some(&[1; 32]));
+        assert_eq!(two_logs.subtree_hash(1, range(8, 10)), Some(&[2; 32]));
+        assert_eq!(two_logs.subtree_hash(1, range(16, 32)), Some(&[3; 32]));
+        assert_eq!(two_logs.subtree_hash(4, range(0, 10)), Some(&[4; 32]));
+        assert_eq!(two_logs.subtree_hash(1, range(0, 10)), None);
+        assert_eq!(two_logs.subtree_hash(1, range(8, 9)), None);
+        assert_eq!(two_logs.subtree_hash(1, range(32, 64)), None);
+        assert_eq!(two_logs.subtree_hash(2, range(0, 8)), None);
         assert_eq!(
-            anchor.trusted_subtrees_debug_string(),
+            two_logs.trusted_subtrees_debug_string(),
             "log 1:3 subtrees(0..32), log 4:1 subtrees(0..10)"
         );
-        let anchor = MtcAnchor::new(
-            CA_ID,
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            vec![log(2, vec![])],
+        assert_eq!(
+            anchor(vec![log(2, vec![])]).trusted_subtrees_debug_string(),
+            "log 2:empty"
         );
-        assert_eq!(anchor.trusted_subtrees_debug_string(), "log 2:empty");
-        let anchor = MtcAnchor::new(CA_ID, SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new());
-        assert_eq!(anchor.trusted_subtrees_debug_string(), "none");
+        assert_eq!(anchor(Vec::new()).trusted_subtrees_debug_string(), "none");
     }
 
     #[test]
@@ -699,12 +674,7 @@ mod tests {
         assert!(anchor.cert_trust().is_trust_anchor());
         anchor.override_cert_trust(CertificateTrust::for_distrusted());
         assert!(anchor.cert_trust().is_distrusted());
-        let mtc = Arc::new(MtcAnchor::new(
-            CA_ID,
-            SignatureAlgorithm::Mldsa44,
-            Vec::new(),
-            Vec::new(),
-        ));
+        let mtc = super::tests::anchor(CA_ID, Vec::new()).expect("a valid anchor");
         let anchor = TrustAnchor::with_mtc_anchor(mtc.cert_trust(), mtc.clone());
         assert!(Arc::ptr_eq(
             anchor.mtc_anchor().expect("an MTC anchor"),

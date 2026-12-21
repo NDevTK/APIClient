@@ -1,7 +1,7 @@
 //! BoringSSL pki/trust_store.rs's MTCAnchor over a CA ID's bytes, as a certificate's issuer or a cosigner ID
 //! carries one. A RELATIVE-OID's dotted text re-encodes to the input byte for byte, since DER's base-128
-//! components are minimal; and an anchor is valid exactly when its ID has that text, so every ID with one
-//! makes a synthetic certificate that parses, named by the text.
+//! components are minimal. An anchor is made exactly when its ID is a valid RELATIVE-OID, which every ID with a
+//! dotted text is, so each makes a synthetic certificate that parses, named by the ID.
 
 #![no_main]
 
@@ -28,10 +28,13 @@ fuzz_target!(|ca_id: &[u8]| {
         }
         assert_eq!(der, ca_id);
     }
-    let anchor = MtcAnchor::new(ca_id, SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new());
-    assert_eq!(anchor.is_valid(), text.is_some());
-    if let Some(text) = text {
+    let is_valid = Cbs::new(ca_id).is_valid_asn1_relative_oid();
+    assert!(is_valid || text.is_none());
+    let anchor =
+        MtcAnchor::create_plants07(ca_id, SignatureAlgorithm::Mldsa44, Vec::new(), Vec::new());
+    assert_eq!(anchor.is_some(), is_valid);
+    if let Some(anchor) = anchor {
         let subject = anchor.normalized_subject();
-        assert!(subject.windows(text.len()).any(|w| w == text.as_bytes()));
+        assert!(subject.windows(ca_id.len()).any(|w| w == ca_id));
     }
 });

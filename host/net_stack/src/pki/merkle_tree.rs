@@ -1,5 +1,5 @@
 //! Merkle Tree Certificates' subtrees and proofs (BoringSSL pki/merkle_tree.cc), after
-//! draft-ietf-plants-merkle-tree-certs-04 §4 Subtrees. A proof is a concatenation of SHA-256 node hashes, as a
+//! draft-ietf-plants-merkle-tree-certs-07 §4 Subtrees. A proof is a concatenation of SHA-256 node hashes, as a
 //! certificate carries it; a node is HASH(0x01 || left || right) and a leaf HASH(0x00 || entry) (RFC 9162 §2.1.1).
 
 use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;

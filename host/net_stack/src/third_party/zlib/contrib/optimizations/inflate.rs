@@ -126,6 +126,8 @@ pub struct InflateState {
     check: u32,
     /// log2 of the window size; 0 until a zlib header sets it.
     wbits: u32,
+    /// The window size asked for, which a reset returns to: 0 for each stream's own header's.
+    reqbits: u32,
     /// The window's size, or 0 while no window is in use.
     pub(super) wsize: usize,
     /// Valid bytes in the window.
@@ -183,6 +185,7 @@ impl InflateState {
             havedict: false,
             check: 1,
             wbits,
+            reqbits: wbits,
             wsize: 0,
             whave: 0,
             wnext: 0,
@@ -214,6 +217,10 @@ impl InflateState {
 
     /// inflateReset: a new stream on the same wrapper and window size; the window's contents are forgotten.
     pub fn reset(&mut self) {
+        if self.wbits != self.reqbits {
+            self.window = Vec::new();
+            self.wbits = self.reqbits;
+        }
         self.wsize = 0;
         self.whave = 0;
         self.wnext = 0;
@@ -378,11 +385,11 @@ impl InflateState {
                     }
                     dropbits!(4);
                     let len = bits_of!(4) + 8;
+                    if len > 15 || (self.wbits != 0 && len > self.wbits) {
+                        bad!("invalid window size");
+                    }
                     if self.wbits == 0 {
                         self.wbits = len;
-                    }
-                    if len > 15 || len > self.wbits {
-                        bad!("invalid window size");
                     }
                     // adler32(0, Z_NULL, 0): the checksum of no data.
                     self.check = 1;

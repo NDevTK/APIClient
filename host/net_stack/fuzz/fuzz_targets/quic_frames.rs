@@ -397,6 +397,7 @@ fn framer(settings: u8) -> QuicFramer {
         QUIC_DEFAULT_CONNECTION_ID_LENGTH,
     );
     framer.set_process_reset_stream_at(settings & 1 != 0);
+    framer.set_process_ack_frequency(settings & 1 != 0);
     framer.set_peer_ack_delay_exponent(u32::from(settings >> 1) % 21);
     framer.set_local_ack_delay_exponent(u32::from(settings >> 1) % 21);
     framer

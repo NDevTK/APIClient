@@ -239,10 +239,7 @@ impl CertIssuersIter {
         let Some(mtc_trust_anchor) = trust_store.get_trusted_mtc_issuer_of(&self.cert) else {
             return;
         };
-        let trust_anchor_cert = mtc_trust_anchor
-            .as_cert()
-            .expect("a trust store holds only valid MTC anchors, which have a certificate")
-            .clone();
+        let trust_anchor_cert = mtc_trust_anchor.as_cert().clone();
         self.present_issuers
             .insert(trust_anchor_cert.cert_buffer().clone());
         let trust = TrustAnchor::with_mtc_anchor(mtc_trust_anchor.cert_trust(), mtc_trust_anchor);

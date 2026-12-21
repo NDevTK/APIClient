@@ -186,7 +186,7 @@ pub fn verify_signed_data_with_key(
             A::RsaPssSha256 => (rsa, Some(EvpMd::Sha256), true, "RsaPssSha256"),
             A::RsaPssSha384 => (rsa, Some(EvpMd::Sha384), true, "RsaPssSha384"),
             A::RsaPssSha512 => (rsa, Some(EvpMd::Sha512), true, "RsaPssSha512"),
-            A::MtcProofDraftPlants04 => return false,
+            A::MtcProof => return false,
             A::Mldsa44 => (
                 matches!(public_key.0, PeerKey::MlDsa44(_)),
                 None,

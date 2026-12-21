@@ -95,6 +95,9 @@ pub fn get_default_delayed_ack_time_ms() -> i64 {
 pub const DEFAULT_PEER_DELAYED_ACK_TIME_MS: i64 = 25;
 /// The default minimum delayed ack time, in ms, for sender control of ack frequency.
 pub const DEFAULT_MIN_ACK_DELAY_TIME_MS: u32 = 5;
+/// The delay an ACK_FREQUENCY frame requests is below this, the max_ack_delay transport parameter's 2^14 ms.
+pub const MAX_ACK_FREQUENCY_MAX_ACK_DELAY: QuicTimeDelta =
+    QuicTimeDelta::from_milliseconds(1 << 14);
 /// The default shift of the ack delay in the IETF ACK frame.
 pub const DEFAULT_ACK_DELAY_EXPONENT: u32 = 3;
 /// The shortest tail loss probe time, in ms.
