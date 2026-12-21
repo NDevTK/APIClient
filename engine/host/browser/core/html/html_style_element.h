@@ -32,6 +32,9 @@ void html_style_element_free(JSRuntime *rt);
    realm the sheet must be built in — and one of the two seams that reach this (§4.2.3's children changed steps)
    has only the mutating realm to offer. Resolving it from the element is the one answer that is right at both. */
 void html_style_element_update(lxb_dom_element_t *el);
+/* A changed attribute of a connected `style`: `media` is its sheet's media's (CSSOM §6.1), and a changed `type` updates
+   the style block, which §4.2.6 does not list and Chrome 159.0.8154.112 does. */
+void html_style_element_attr_changed(lxb_dom_element_t *el, const char *ns, const char *local);
 /* The same algorithm for a driver that rests inside it: begin runs steps 1-5 and step 6's sheet creation,
    answering false when the algorithm returned before step 6 (nothing is then owed); step builds one rest unit
    of the sheet's CSS rules, true while more remain; finish associates the sheet with the element (steps 6-8).

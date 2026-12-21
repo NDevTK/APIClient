@@ -163,12 +163,9 @@ void engine_pending_script_url(JSContext *ctx, const char *url, ScriptType stype
 int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_element_t *el);
 /* The reply to the park `slot` names, once it has landed on the running flow's path: 1 with `*reply` the reply
    record or a network error's null (owned) and the park gone from the register; 0 while it has not landed, and
-   the machine asking suspends (step_suspend_run) and is re-entered once it has; -1 when no such park is held,
+   the parse asking spins (step_spin_run, under `slot`) and is re-entered once it has; -1 when no such park is held,
    which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it. */
 int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply);
-/* The running flow's program suspends on the park `slot` names (a 0 from engine_parser_script_take, asked inside a
-   program rather than from a spinning parse): the one park its frame waits on, until a take answers for it. */
-void engine_parser_script_await(int64_t slot);
 struct DynBody;
 /* HTML §8.1.4.2 "Fetching scripts"' classic decode of `reply`'s body in `doc_ctx`'s encoding, as a shared body
    (solver/dyn_body.h, owned) the decode below fills; NULL for no memory. */
@@ -251,13 +248,6 @@ void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), JSValue *(*step)(JSC
    it owes any script `load` waits for, adding step 9's two as-soon-as-possible lists. */
 int  engine_document_dcl_scripts_held(uint32_t doc);
 int  engine_document_load_scripts_held(uint32_t doc);
-/* HTML §4.6.8.20 Link type "preload"'s browsing-context-connected time for the elements a parse produced
-   (html_link.h). Asked ahead of everything else a flow could do: a browser connects them during tree
-   construction, so their requests precede every script of the document. The baseline walk that finds them can
-   only inventory them, because §4.2.4.3 "Fetching and processing a resource from a link element" ends in a
-   fetch, and a fetch parks on a flow. `due` reads whether an element is owed and writes nothing; `step` serves
-   one and is asked only on that yes. */
-void engine_set_link_connected_hooks(int (*due)(JSContext *ctx), void (*step)(JSContext *ctx));
 /* The end of a microtask checkpoint: HTML §8.1.7.3's "perform a microtask checkpoint" step after the microtask
    queue drains and before the flag clears, asked when the flow that just ran a unit of work holds no
    microtask. Registered by the component that owns the steps HTML runs there: Indexed Database §2.7.1

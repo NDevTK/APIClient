@@ -23,8 +23,9 @@ void render_blocking_free(void);                /* from document_agent_free */
 bool render_blocking_allows_adding(const lxb_dom_node_t *doc, const lxb_dom_node_t *at);
 
 /* §3.1.6 "block rendering on an element el", with the parser at `at`, and "unblock rendering on an element el".
-   Both act on el's node document; an element of a document no realm holds has no set and nothing happens. */
-void render_blocking_block(lxb_dom_element_t *el, const lxb_dom_node_t *at);
+   Both act on el's node document; an element of a document no realm holds has no set and nothing happens. Block
+   answers whether el is now in the set: false where the document no longer allows adding one. */
+bool render_blocking_block(lxb_dom_element_t *el, const lxb_dom_node_t *at);
 void render_blocking_unblock(lxb_dom_element_t *el);
 
 /* §3.1.6 "render-blocked", for `ctx`'s active document. Requires a running flow. */

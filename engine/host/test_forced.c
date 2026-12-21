@@ -1098,6 +1098,13 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/seok2.js", "text/javascript", "sed.push('K');" },
     /* HTML_DWSPIN's written parsing-blocking script (fixture/dwspin.h). */
     { "https://x.test/chunk/dwspin.js", "text/javascript", "dso.push('W');" },
+    /* The sheets and scripts of fixture/sheetblock.h's documents. */
+    { "https://x.test/sheet/sb2.css", "text/css", "html { color: rgb(2, 2, 2) }" },
+    { "https://x.test/sheet/sbmissing.css", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/sheet/sb3.css", "text/css", "html { color: rgb(3, 3, 3) }" },
+    { "https://x.test/sheet/sf.css", "text/css", "html { color: rgb(1, 2, 3) }" },
+    { "https://x.test/chunk/dp.js", "text/javascript",
+      "parent.dpo.push('X' + document.getElementsByTagName('i').length);" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     /* HTML_LOADDELAY's three images and its fetch (fixture/loaddelay.h). */
     { "https://x.test/img/ld1.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
@@ -2151,6 +2158,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/modload.h"
 #include "fixture/scripterr.h"
 #include "fixture/dwspin.h"
+#include "fixture/sheetblock.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/cowrelink.h"
@@ -2805,6 +2813,9 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
+    { "sheetblock", HTML_SHEETBLOCK },
+    { "sheetfork", HTML_SHEETFORK },
+    { "dwpause", HTML_DWPAUSE },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "cowrelink", HTML_COWRELINK },

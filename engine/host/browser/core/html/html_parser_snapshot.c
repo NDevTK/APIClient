@@ -336,6 +336,19 @@ void html_parser_arm_leave(JSContext *ctx, lxb_html_document_t *document, JSValu
     *snap = html_parser_snapshot_take(ctx, parser);
 }
 
+void html_parser_arm_set_aside(JSContext *ctx, lxb_html_document_t *document)
+{
+    lxb_html_parser_t *parser = (lxb_html_parser_t *)lxb_dom_interface_document(document)->parser;
+
+    (void)ctx;
+    DCHECK(parser != NULL && parser->state == LXB_HTML_PARSER_STATE_PROCESS,
+           "a sibling arm's parser was set aside with no stream open");
+    html_parser_discard_partial(parser->tkz, parser->tree);
+    dom_cow_parse_release(parser->tree);
+    parser->state = LXB_HTML_PARSER_STATE_END;
+    parser->write_epoch++;
+}
+
 void html_parser_arm_closed(lxb_html_document_t *document)
 {
     lxb_html_parser_t *parser = (lxb_html_parser_t *)lxb_dom_interface_document(document)->parser;

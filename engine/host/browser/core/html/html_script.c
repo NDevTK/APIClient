@@ -29,7 +29,8 @@
 #include "core/loader/script_fetch.h"   /* §8.1.4.2 "fetch a classic script"'s ok-status test on a reply */
 #include "core/fetch/fetch.h"   /* the reply record a parsing-blocking script's park answers with */
 #include "solver/dyn_body.h"   /* the decoded source a parsing-blocking script is compiled from */
-#include <math.h>   /* INFINITY: a parsing-blocking script's suspension has no timeout */
+#include "core/html/document_open.h"   /* the parser's script nesting level */
+#include "core/html/script_blocking_style_sheet.h"   /* HTML §4.2.7 */
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
 #include "core/loader/data_block.h"
 #include "core/html/document_open.h"
@@ -1272,6 +1273,12 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                     imm->text_n = n_len;
                     imm->el = el;
                     imm->type = SCRIPT_TYPE_CLASSIC;
+                    /* The step before the last: "el is parser-inserted; el's parser document has a style sheet
+                       that is blocking scripts; and either the parser that created el is an XML parser, or it's an
+                       HTML parser whose script nesting level is not greater than one" makes it the pending
+                       parsing-blocking script, its ready to be parser-executed already true. */
+                    imm->waits = parser_inserted && document_parser_script_nesting(ctx) <= 1 &&
+                                 script_blocking_document_has(ctx);
                 }
             }
             free(txt);
@@ -1382,6 +1389,7 @@ void html_script_immediate_free(ScriptImmediate *imm)
 enum {
     SX_IDLE = 0,   /* nothing owed — the state a driving machine's buffer is built in and returns to */
     SX_FETCH,      /* a pending parsing-blocking script's result is not ready: its park has not landed */
+    SX_SHEETS,     /* it is ready, and its parser's Document may have a style sheet that is blocking scripts */
     SX_ERROR,      /* step 4: its result is null, and `error` is being fired at el */
     SX_DECODE,     /* its reply is in: HTML §8.1.4.2 "Fetching scripts"' classic decode, across rests */
     SX_RUN,        /* step 6's classic arm: the program is compiled, the bracket is open, the run is in flight */
@@ -1400,6 +1408,9 @@ void html_script_exec_init(ScriptExec *x)
     x->url = JS_UNDEFINED;
     x->slot = 0;
     x->body = NULL;
+    x->reply = JS_UNDEFINED;
+    x->doc = JS_UNDEFINED;
+    x->spun = false;
     x->stage = SX_IDLE;
     x->phase = 0;
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) x->cb[k] = JS_UNDEFINED;
@@ -1413,6 +1424,22 @@ void html_script_exec_init(ScriptExec *x)
 
 
 bool html_script_exec_owed(const ScriptExec *x) { return x->stage != SX_IDLE; }
+
+bool html_script_exec_spun(const ScriptExec *x) { return x->spun; }
+
+/* §4.12.1.1 step 34's base URL for a script with no `src`, "el's node document's document base URL", which names
+   the stored source its compile takes. */
+static struct DynBody *inline_script_body(JSContext *ctx, const char *text, size_t n)
+{
+    const char *base = document_base_url(ctx);
+    struct DynBody *body;
+
+    DCHECK(base != NULL, "HTML §4.12.1.1 step 34 read a base URL off a Document that has none — HTML §2.4.3's "
+                         "fallback base URL ends at the document's URL, which every Document has");
+    body = engine_classic_script_body(ctx, text, n, base, JS_EVAL_FLAG_INLINE_SCRIPT);
+    CHECK(body != NULL, "HTML §4.12.1.1: OOM storing an inline script's source");
+    return body;
+}
 
 void html_script_exec_begin(ScriptExec *x, ScriptImmediate *imm)
 {
@@ -1433,17 +1460,27 @@ void html_script_exec_begin(ScriptExec *x, ScriptImmediate *imm)
     x->text_n = imm->text_n;
     x->el = imm->el;
     x->type = imm->type;
-    if (imm->url) {
+    x->spun = false;
+    if (html_script_immediate_blocks(imm)) {
         JSContext *ctx = document_realm_of(lxb_dom_interface_node(imm->el));
 
-        DCHECK(ctx != NULL, "a pending parsing-blocking script's element has no realm — its preparation parked "
-                            "its fetch in that realm");
-        x->url = JS_NewString(ctx, imm->url);
-        CHECK(!JS_IsException(x->url), "HTML §13.2.7: OOM holding a parsing-blocking script's address");
-        x->slot = imm->slot;
-        free(imm->url);
+        DCHECK(ctx != NULL && imm->type == SCRIPT_TYPE_CLASSIC,
+               "a pending parsing-blocking script is not a classic script of a Document with a realm");
+        x->doc = JS_DupValue(ctx, document_object(ctx));
+        if (imm->url) {
+            x->url = JS_NewString(ctx, imm->url);
+            CHECK(!JS_IsException(x->url), "HTML §13.2.7: OOM holding a parsing-blocking script's address");
+            x->slot = imm->slot;
+            free(imm->url);
+        } else {
+            /* Its result was created at its preparation, and the text may not cross the wait (the visit). */
+            x->body = inline_script_body(ctx, x->text, x->text_n);
+            free(x->text);
+            x->text = NULL;
+            x->text_n = 0;
+        }
     }
-    x->stage = imm->url ? SX_FETCH : SX_RUN;
+    x->stage = x->slot != 0 ? SX_FETCH : x->body != NULL ? SX_SHEETS : SX_RUN;
     *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
 }
 
@@ -1461,6 +1498,8 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) v->val(ctx, &x->cb[k]);
     v->val(ctx, &x->url);
     if (x->body) v->tree(ctx, (void **)&x->body, NULL, 0, &engine_dyn_body_step_ops);
+    v->val(ctx, &x->reply);
+    v->val(ctx, &x->doc);
     v->val(ctx, &x->old);
     v->val(ctx, &x->exc);
     report_exception_work_visit(ctx, &x->rx, v);
@@ -1483,8 +1522,11 @@ static void script_exec_idle(JSContext *ctx, ScriptExec *x)
 {
     DCHECK(JS_IsUndefined(x->old) && x->body == NULL,
            "\"execute the script element\" went idle holding an open bracket or a decoded body");
+    DCHECK(JS_IsUndefined(x->reply), "\"execute the script element\" went idle holding a reply it did not read");
     JS_FreeValue(ctx, x->url);
     x->url = JS_UNDEFINED;
+    JS_FreeValue(ctx, x->doc);
+    x->doc = JS_UNDEFINED;
     x->slot = 0;
     x->el = NULL;
     x->type = SCRIPT_TYPE_NONE;
@@ -1496,12 +1538,80 @@ static void script_exec_finish(JSContext *ctx, ScriptExec *x)
     /* Only the classic arm opened the bracket. */
     if (x->type == SCRIPT_TYPE_CLASSIC) document_current_script_restore(ctx, x->el, x->old);
     x->old = JS_UNDEFINED;
-    JS_FreeValue(ctx, x->url);
-    x->url = JS_UNDEFINED;
-    x->slot = 0;
-    x->el = NULL;
-    x->type = SCRIPT_TYPE_NONE;
-    x->stage = SX_IDLE;
+    script_exec_idle(ctx, x);
+}
+
+/* A pending parsing-blocking script that is not executed: "If parser's aborted is true: … Return.", or "execute the
+   script element" step 2, for an element moved to another Document. */
+static void script_exec_drop(JSContext *ctx, ScriptExec *x)
+{
+    render_blocking_unblock(x->el);
+    JS_FreeValue(ctx, x->reply);
+    x->reply = JS_UNDEFINED;
+    if (x->body) dyn_body_unref(x->body);
+    x->body = NULL;
+    script_exec_idle(ctx, x);
+}
+
+int html_script_exec_wait(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr)
+{
+    JSContext *realm;
+
+    DCHECK(x->stage != SX_IDLE, "a parser waited for a script it does not hold");
+    if (x->stage != SX_FETCH && x->stage != SX_SHEETS) return 0;
+    realm = document_realm_of(node_of(x->doc));
+    DCHECK(realm != NULL, "a pending parsing-blocking script's Document has no realm");
+    /* Each half of "spin the event loop until …" is a spin of its own, keyed by the park and by the Document: the
+       task that ends the first finds the second half's goal met or spins again, and runs no page code between. */
+    if (x->stage == SX_FETCH) {
+        int taken = engine_parser_script_take(ctx, x->slot, &x->reply);
+
+        if (taken == 0) {
+            x->spun = true;
+            return step_spin_run(ctx, hdr, x->slot);
+        }
+        /* HTML §7.5.11 "Aborting a document load" step 2 cancelled the fetch with the parser. */
+        if (taken < 0) {
+            script_exec_drop(ctx, x);
+            return 0;
+        }
+        x->stage = SX_SHEETS;
+    }
+    if (document_active_parser_was_aborted(realm)) {
+        script_exec_drop(ctx, x);
+        return 0;
+    }
+    if (script_blocking_document_has(realm)) {
+        x->spun = true;
+        return script_blocking_spin(ctx, realm, hdr);
+    }
+    if (document_realm_of(lxb_dom_interface_node(x->el)) != realm) {
+        script_exec_drop(ctx, x);
+        return 0;
+    }
+    /* "Execute the script element" step 3. */
+    render_blocking_unblock(x->el);
+    if (x->slot == 0) {
+        x->stage = SX_RUN;
+        return 0;
+    }
+    /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and "execute the script element" step 4: "If el's
+       result is null, then fire an event named error at el, and return." The fire is synchronous, so the listeners
+       run before the parser reads on; DOM §2.2 Interface Event's defaults stand (it neither bubbles nor is
+       cancelable). */
+    if (JS_IsNull(x->reply) || !script_fetch_status_ok(fetch_reply_status(ctx, x->reply))) {
+        x->ev = event_new(realm, "error", /*bubbles*/ false, /*cancelable*/ false);
+        CHECK(!JS_IsException(x->ev), "HTML §4.12.1.1: OOM minting a failed script's error event");
+        x->fphase = 0;
+        x->stage = SX_ERROR;
+    } else {
+        x->body = engine_classic_script_source(ctx, x->reply, realm);
+        CHECK(x->body != NULL, "HTML §8.1.4.2: OOM holding a parsing-blocking script's source");
+        x->stage = SX_DECODE;
+    }
+    JS_FreeValue(ctx, x->reply);
+    x->reply = JS_UNDEFINED;
+    return 0;
 }
 
 int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue in, JSValue **out_cb,
@@ -1522,58 +1632,8 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
         goto cleanup;
     }
     if (x->stage == SX_LOAD) goto load;
-    /* HTML §13.2.7's "execute the pending parsing-blocking scripts", for the one script a parser holds: "If
-       parser's Document has a style sheet that is blocking scripts or the script's ready to be parser-executed
-       is false, then spin the event loop until …", and its result is ready when its fetch's reply has arrived
-       (§8.1.4.2 "fetch a classic script"). A load's parse task stands on an empty execution context stack, so it
-       spins (step_spin_run, keyed by the park's slot), and the scheduler ends the spin as a task once the park
-       lands (solver/engine.h's engine_parser_script_take); this engine loads no style sheet that blocks scripts.
-       A document.write at nesting level 0 executes it inside the writing program, and suspends there instead (the residual at
-       solver/engine.c's NEXT_AWAIT_PARSER_SCRIPT). */
-    if (x->stage == SX_FETCH) {
-        JSValue reply;
-        int taken;
-
-        DCHECK(JS_IsUndefined(in), "a parsing-blocking script's wait was re-entered carrying a value");
-        taken = engine_parser_script_take(ctx, x->slot, &reply);
-        if (taken == 0) {
-            JSValue rec;
-
-            if (step_stack_empty_under(ctx, hdr)) return step_spin_run(ctx, hdr, x->slot);
-            engine_parser_script_await(x->slot);
-            rec = JS_NewSuspension(ctx, INFINITY);
-            r = step_suspend_run(ctx, hdr, rec);
-            JS_FreeValue(ctx, rec);
-            return r;
-        }
-        /* "execute the script element" step 3, "Unblock rendering on el", which an aborted parser performs too
-           (§13.2.7's abort a parser: "If the parser's Document's pending parsing-blocking script is non-null,
-           then unblock rendering on it"). */
-        render_blocking_unblock(x->el);
-        /* "If parser's aborted is true: … Return." HTML §7.5.11 "Aborting a document load" step 2 cancelled the
-           fetch with the parser, so nothing runs. */
-        if (taken < 0) {
-            script_exec_idle(ctx, x);
-            return 0;
-        }
-        /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and §4.12.1.1's "execute the script element"
-           step 4: "If el's result is null, then fire an event named error at el, and return." The fire is
-           synchronous, so the listeners run before the parser reads on; DOM §2.2 Interface Event's defaults
-           stand (it neither bubbles nor is cancelable). */
-        if (JS_IsNull(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
-            JS_FreeValue(ctx, reply);
-            x->ev = event_new(ctx, "error", /*bubbles*/ false, /*cancelable*/ false);
-            CHECK(!JS_IsException(x->ev), "HTML §4.12.1.1: OOM minting a failed script's error event");
-            x->fphase = 0;
-            x->stage = SX_ERROR;
-        }
-        else {
-            x->body = engine_classic_script_source(ctx, reply, ctx);
-            JS_FreeValue(ctx, reply);
-            CHECK(x->body != NULL, "HTML §8.1.4.2: OOM holding a parsing-blocking script's source");
-            x->stage = SX_DECODE;
-        }
-    }
+    DCHECK(x->stage != SX_FETCH && x->stage != SX_SHEETS,
+           "a pending parsing-blocking script was run before its wait (html_script_exec_wait) had ended");
     if (x->stage == SX_ERROR) {
         JSValue elv = node_wrap(ctx, lxb_dom_interface_node(x->el));
 
@@ -1659,18 +1719,8 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
                JS_EVAL_FLAG_INLINE_SCRIPT for the reason solver/engine.c stamps it on an address-less
                page-script row: this program's source text arrived in the document rather than in a subresource
                bundle served identically to everybody. */
-            {
-                const char *base = document_base_url(ctx);
-
-                DCHECK(base != NULL,
-                       "HTML §4.12.1.1 step 34's base URL is \"el's node document's document base URL\" and this "
-                       "document has none — HTML §2.4.3 \"Document base URLs\" ends its fallback base URL at "
-                       "\"return document's URL\", so every Document has one, and an absent one is a document "
-                       "built somewhere that never set its URL");
-                DCHECK(x->body == NULL, "an inline script's run began holding a body");
-                x->body = engine_classic_script_body(ctx, x->text, x->text_n, base, JS_EVAL_FLAG_INLINE_SCRIPT);
-                CHECK(x->body != NULL, "HTML §4.12.1.1: OOM storing an inline script's source");
-            }
+            DCHECK(x->body == NULL, "an inline script's run began holding a body");
+            x->body = inline_script_body(ctx, x->text, x->text_n);
             free(x->text);
             x->text = NULL;
             x->text_n = 0;

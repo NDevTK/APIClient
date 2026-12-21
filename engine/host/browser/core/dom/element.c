@@ -1832,7 +1832,7 @@ void element_insertion_steps(lxb_dom_node_t *n)
         svg_uri_reference_inserted(ctx, el);
         /* HTML §4.6.8.20: the fetch of a link that becomes browsing-context connected. It reads the base URL
            now, before a later node of this insert, which may be a `base`, is in the tree. */
-        html_link_inserted(ctx, el);
+        html_link_inserted(ctx, el, /*by_parser*/ false);
         /* HTML §4.2.6 "The style element", update a style block: the rules apply before a script of the same
            insert runs. */
         html_style_element_update(el);
@@ -1867,6 +1867,8 @@ void element_removing_steps(lxb_dom_node_t *n)
     html_style_element_update(el);
     /* HTML §3.1.6 "Render-blocking mechanism": an element that is disconnected no longer blocks. */
     render_blocking_unblock(el);
+    /* HTML §4.2.4 "The link element": a style sheet's load ends, and its sheet leaves the document. */
+    html_link_removing_steps(ctx, el);
     /* HTML §4.11.4: an open dialog's close watcher is destroyed before a dialog this member inserts next makes
        its own. */
     html_dialog_removing_steps(ctx, w);
@@ -2412,8 +2414,9 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     /* HTML §4.2.5.1 "Standard metadata names", `referrer`. */
     if (!(ns && *ns) && local && (!strcmp(local, "name") || !strcmp(local, "content")))
         document_meta_referrer_changed(el);
-    /* HTML §4.6.8.20: a link's `rel`, `href`, `as`, `type` and `media`. */
-    html_link_attr_changed(rctx, el, ns, local);
+    html_style_element_attr_changed(el, ns, local);
+    /* HTML §4.6.8's appropriate times to fetch a link. */
+    html_link_attr_changed(rctx, el, ns, local, old_val, old_len, val, val_len);
     /* HTML §4.12.1.1: adding `async` sets force async to false. */
     html_script_attr_changed(rctx, el, ns, local, val);
     /* HTML §4.8.5: a change of `src` navigates the content navigable. */

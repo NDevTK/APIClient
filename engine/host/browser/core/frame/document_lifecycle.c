@@ -23,7 +23,6 @@
 #include "core/frame/session_history.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/html_iframe.h"
-#include "core/html/html_link.h"
 #include "core/html/user_activation.h"
 #include "core/timing/timer.h"
 #include "core/eventsource/event_source.h"
@@ -203,10 +202,6 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
         DCHECK(flow_programs_unstarted_for_document(flow_running(), document_doc(cctx)) == 0,
                "§7.5.10 step 5 found an unstarted program row of a Document whose step 2 abort removed them all — "
                "step 4's unloading document cleanup steps queued one");
-        /* And the parser's `<link>` elements still owed HTML §4.6.8.20 Link type "preload"'s
-           browsing-context-connected time: a task that has not been queued yet, which step 5 removes with the
-           rest, in this timeline only. */
-        html_link_document_destroyed(cctx);
     }
     /* STEPS 6 AND 7 — the browsing context is null, and the navigable stops naming this Document. LAST, which
        is the standard's own order and is load-bearing here: every step above reads the active document through

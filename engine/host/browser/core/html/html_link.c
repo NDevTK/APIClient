@@ -13,6 +13,7 @@
 #include "quickjs-step.h"
 #include "solver/endpoint.h"      /* every request is recorded as an endpoint */
 #include "core/idl_slots.h"
+#include "core/url/origin.h"
 #include "core/url/url.h"
 #include "core/dom/node.h"
 #include "core/dom/element.h"
@@ -27,7 +28,7 @@
 #include "core/css/media_query.h"   /* matches the environment */
 #include "solver/dom_cow.h"      /* an `href` can be unknown */
 #include "solver/flow.h"         /* a fetch parks on a flow */
-#include "solver/engine.h"       /* the scheduler serves the inventoried links */
+#include "solver/engine.h"
 #include "core/mime/mime_type.h"    /* the `type` attribute's groups */
 #include "core/css/css_style_sheet.h" /* the sheet a stylesheet link creates */
 #include "core/css/css_sheet_build.h"   /* its rules, built a rest unit at a time */
@@ -36,6 +37,9 @@
 #include "core/loader/module_map.h"   /* modulepreload fetches into the document's module map */
 #include "core/loader/script_fetch.h" /* an ok status */
 #include "solver/concolic.h"        /* a nonce can be unknown */
+#include "core/html/element_load_event.h"
+#include "core/html/html_parse.h"
+#include "core/html/script_blocking_style_sheet.h" /* HTML §4.2.7 */
 #include "core/html/nonce_attribute.h" /* the request's nonce */
 #include "core/html/referrer_policy_attribute.h" /* the request's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* the request's mode and credentials mode */
@@ -46,13 +50,7 @@
 static int      g_ready;
 static JSValue  g_state_key;
 static JSAtom   g_atom_state = JS_ATOM_NULL;
-static int      g_task_stepid = -1;
 static int      g_sheet_stepid = -1;   /* the process steps of a stylesheet's reply */
-/* The documents whose links html_link_parsed recorded and html_link_connected_step has still to serve, as an array
-   with a length `n` and a cursor `i`. JS properties, because flows write it: a child navigable's document exists
-   only in the flow that made it. Null-prototype, so a page's Object.prototype cannot answer for its fields. */
-static JSValue  g_parsed;
-
 static bool link_is_node(const lxb_dom_node_t *n)
 {
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tree_node_is(n, LXB_TAG_LINK);
@@ -152,8 +150,7 @@ bool html_link_rel_supported(const char *token, size_t len)
     return link_type_processed(link_rel_external_type(token, len));
 }
 
-/* Whether the element's link type is one whose appropriate times to fetch this file serves. The triggers and
-   the inventory's cursor must ask the same question. */
+/* Whether the element's link type is one whose appropriate times to fetch this file serves. */
 static bool link_times_registered(lxb_dom_element_t *el)
 {
     return link_type_processed(link_external_type_of(el));
@@ -179,14 +176,8 @@ static JSValue link_state(JSContext *ctx, JSValueConst el)
     JS_SetPropertyStr(ctx, st, "obtained", JS_FALSE);
     /* §4.6.8.23's associated CSS style sheet, or null. */
     JS_SetPropertyStr(ctx, st, "sheet", JS_NULL);
-    /* Whether the node document's parser created the element, which makes a stylesheet link implicitly
-       potentially render-blocking.
-
-       Named residual. Not covered: a link whose parse runs its insertion steps, as every load's does
-       (html_link_inserted from node_parser_insertion_steps), which nothing marks; only html_link_connected_step
-       does. Next diff builds: the parser's own call saying so, with the parse standing at the element. Absence
-       shows as: `requestAnimationFrame` running before a `<link rel=stylesheet>` in the head has loaded. */
-    JS_SetPropertyStr(ctx, st, "parserCreated", JS_FALSE);
+    /* The stylesheet load in flight (link_load_begin), or null. */
+    JS_SetPropertyStr(ctx, st, "load", JS_NULL);
     JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_state, JS_DupValue(ctx, st),
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return st;
@@ -212,27 +203,6 @@ static void link_set_obtained(JSContext *ctx, JSValueConst el)
     JSValue st = link_state(ctx, el);
 
     JS_SetPropertyStr(ctx, st, "obtained", JS_TRUE);
-    JS_FreeValue(ctx, st);
-}
-
-static bool link_parser_created(JSContext *ctx, JSValueConst el)
-{
-    JSValue st = link_state(ctx, el);
-    JSValue v = JS_GetPropertyStr(ctx, st, "parserCreated");
-    bool b;
-
-    DCHECK(JS_IsBool(v), "a link element's parser-created field is not a boolean — this file is its only writer");
-    b = JS_ToBool(ctx, v) != 0;
-    JS_FreeValue(ctx, v);
-    JS_FreeValue(ctx, st);
-    return b;
-}
-
-static void link_set_parser_created(JSContext *ctx, JSValueConst el)
-{
-    JSValue st = link_state(ctx, el);
-
-    JS_SetPropertyStr(ctx, st, "parserCreated", JS_TRUE);
     JS_FreeValue(ctx, st);
 }
 
@@ -262,97 +232,16 @@ static void link_set_sheet(JSContext *ctx, JSValueConst el, JSValue sheet)   /* 
     JS_FreeValue(ctx, st);
 }
 
-/* The task that fires `load` or `error` at a link. It is a task because the listeners are page code: fired in
-   place, they would run before the statement after the one that inserted the link. */
-#define LINK_TASK_STAGES(X) \
-    X(LINKT_FIRE, "HTML §4.2.4 \"The link element\" — the queued task's fire of `load` or `error`")
-enum { LINK_TASK_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const link_task_steps[] = { LINK_TASK_STAGES(JS_STEP_STAGE_LABEL) NULL };
-
-typedef struct {
-    JSStepHdr   hdr;       /* first: the driver writes through it */
-    uint8_t     fphase;    /* the dispatch's phase */
-    uint8_t     started;
-    JSValue     ev;        /* the event being dispatched (owned) */
-    EventFireCb cb;        /* the dispatch's request */
-} LinkTask;
-
-static void link_task_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+/* §4.6.8.23's "if el has an associated CSS style sheet, remove the CSS style sheet". */
+static void link_clear_sheet(JSContext *ctx, JSValueConst el)
 {
-    LinkTask *s = stp;
-    int k;
+    JSValue had = link_sheet_of(ctx, el);
 
-    /* A new state is zeroed, and a zeroed JSValue is not JS_UNDEFINED, so nothing is owned before the first step. */
-    if (!s->started) return;
-    v->val(ctx, &s->ev);
-    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
-}
-
-static int link_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
-{
-    LinkTask *s = stp;
-    JSValueConst element = step_arg(&s->hdr, 0);
-    JSValueConst name = step_arg(&s->hdr, 1);
-    int r;
-
-    STEP_DISPATCH(LINK_TASK_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
-
-    STEP_ARM(LINKT_FIRE);
-        if (!s->started) {
-            const char *type;
-            int k;
-
-            /* Every owned field is set before anything can fail or collect. */
-            s->started = 1;
-            s->fphase = 0;
-            s->ev = JS_UNDEFINED;
-            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
-            type = JS_ToCString(ctx, name);
-            CHECK(type != NULL, "§4.6.8.20: OOM reading a queued link task's event name");
-            s->ev = event_new(ctx, type, /*bubbles*/ false, /*cancelable*/ false);
-            JS_FreeCString(ctx, type);
-            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        }
-        r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), element, s->ev, JS_UNDEFINED, cb_result,
-                                  NULL, out_cb, out_argc);
-        if (r > 0) return r;   /* parked in a listener */
-        JS_FreeValue(ctx, s->ev);
-        s->ev = JS_UNDEFINED;
-        if (r < 0) return JS_STEP_ABRUPT;
-        return JS_STEP_DONE;
-}
-
-static const JSTrampStepDef link_task_def = {
-    sizeof(LinkTask), link_task_step, NULL, 0,
-    .visit = link_task_visit,
-    .algorithm = "HTML §4.2.4 \"The link element\" — the task that fires a linked resource's `load` or "
-                 "`error` (§4.6.8.20 Link type \"preload\"'s response steps, §4.6.8.12 Link type "
-                 "\"modulepreload\"'s step 3 and step 14)",
-    .steps = link_task_steps,
-    .host_steps = 1   /* only ever a queued task's callee */
-};
-
-/* Queues the fire of `name` at a link. Only §4.6.8.12 step 3 names a task source. The other fires are not tasks
-   in the standard, and state TASK_SOURCE_NOT_A_TASK. */
-static void link_queue_fire(JSContext *ctx, JSValueConst el, const char *name, TaskSource src)
-{
-    JSValueConst argv[2];
-    JSValue fn, nm;
-
-    DCHECK(g_task_stepid >= 0,
-           "a link element task was queued before html_link_declare registered its step machine — the task "
-           "fires HTML §4.2.4 \"The link element\"'s `load` or `error` for whichever of this file's two types "
-           "queued it, so a queue with no machine is a component whose events have nothing to run them");
-    /* Made in the realm of the element's document: a function runs in the realm that made it. */
-    fn = JS_NewCFunction2(ctx, NULL, "linkElementTask", 2, JS_CFUNC_step, g_task_stepid);
-    CHECK(!JS_IsException(fn), "§4.6.8.20: the queued link task's callee could not be allocated");
-    nm = JS_NewString(ctx, name);
-    CHECK(!JS_IsException(nm), "§4.6.8.20: OOM allocating a queued link task's event name");
-    argv[0] = el;
-    argv[1] = nm;
-    JS_EnqueueCallTask(ctx, fn, 2, argv, src);
-    JS_FreeValue(ctx, fn);
-    JS_FreeValue(ctx, nm);
+    if (!JS_IsNull(had)) {
+        css_style_sheet_remove(ctx, had);
+        link_set_sheet(ctx, el, JS_NULL);
+    }
+    JS_FreeValue(ctx, had);
 }
 
 /* §4.6.8.20's response steps: a network error, the host's null, fires `error`, and any response fires `load`, a
@@ -369,8 +258,8 @@ static JSValue link_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSV
            "a preload reply arrived as something other than the host's reply record — every host builds one "
            "with fetch_reply_new or parses the trusted zone's JSON into one, and a bare string here is a host "
            "still delivering only bytes");
-    link_queue_fire(ctx, el, (argc >= 1 && JS_IsNull(argv[0])) ? "error" : "load",
-                    TASK_SOURCE_NOT_A_TASK);
+    element_load_event_queue(ctx, el, (argc >= 1 && JS_IsNull(argv[0])) ? "error" : "load",
+                             TASK_SOURCE_NOT_A_TASK, /*delays*/ false);
     return JS_UNDEFINED;
 }
 
@@ -777,8 +666,7 @@ static JSValue link_module_complete(JSContext *ctx, JSValueConst this_val, int a
     (void)ctx; (void)this_val; (void)argc; (void)argv;
     DCHECK(realm != NULL, "a modulepreload's onComplete reached a link element with no document realm — the "
                           "reaction holds the element it was attached for");
-    link_queue_fire(realm, el, magic ? "load" : "error",
-                    TASK_SOURCE_NOT_A_TASK);
+    element_load_event_queue(realm, el, magic ? "load" : "error", TASK_SOURCE_NOT_A_TASK, /*delays*/ false);
     return JS_UNDEFINED;
 }
 
@@ -819,7 +707,7 @@ static void link_modulepreload(JSContext *ctx, lxb_dom_element_t *el)
     if (!is_module_preload_destination(destination)) {
         wrap = node_wrap(ctx, lxb_dom_interface_node(el));
         CHECK(!JS_IsException(wrap), "§4.6.8.12: OOM reaching a link element to fire `error` at");
-        link_queue_fire(ctx, wrap, "error", TASK_SOURCE_NETWORKING);
+        element_load_event_queue(ctx, wrap, "error", TASK_SOURCE_NETWORKING, /*delays*/ false);
         JS_FreeValue(ctx, wrap);
         return;
     }
@@ -933,34 +821,92 @@ static int link_css_fallback_encoding(const MimeType *mt, lxb_dom_element_t *el,
     return document_encoding_of(doc);
 }
 
-/* §4.6.8.23, process this type of linked resource, steps 2 and 3. False when step 2 returns: the link is a
-   stylesheet no more. Step 2's other condition, that the resource is due to be fetched again, is not asked,
-   because this file fetches as soon as one is due. The old sheet is removed even when the new one fails. */
-static bool link_stylesheet_steps_2_3(JSContext *realm, JSValueConst el, lxb_dom_element_t *elem)
+/* The stylesheet load in flight, a record a reply is matched to by identity: §4.6.8.23's process steps return
+   "if, since the resource in question was fetched, it has become appropriate to fetch it again". `delay` is the
+   load-event delay it holds (§4.2.4), and `blocks` whether it is one a script can be blocked by. Owned, or null. */
+static JSValue link_load_of(JSContext *ctx, JSValueConst el)
 {
-    JSValue had;
+    JSValue st = link_state(ctx, el);
+    JSValue v = JS_GetPropertyStr(ctx, st, "load");
 
-    if (link_external_type_of(elem) != LINK_EXT_STYLESHEET) return false;
-    had = link_sheet_of(realm, el);
-    if (!JS_IsNull(had)) {
-        css_style_sheet_remove(realm, had);
-        link_set_sheet(realm, el, JS_NULL);
-    }
-    JS_FreeValue(realm, had);
-    return true;
+    JS_FreeValue(ctx, st);
+    DCHECK(JS_IsNull(v) || JS_IsObject(v), "a link's load in flight is neither a record nor null");
+    return v;
 }
 
-/* §4.2.4: a stylesheet link delays its document's load event until it is processed. `token` is what
-   link_stylesheet raised. */
-static void link_stylesheet_delay_end(JSContext *ctx, JSValueConst token)
+static bool link_load_current(JSContext *ctx, JSValueConst el, JSValueConst load)
 {
-    if (!JS_IsNull(token)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, token));
+    JSValue now = link_load_of(ctx, el);
+    bool same = JS_IsObject(now) && JS_VALUE_GET_PTR(now) == JS_VALUE_GET_PTR(load);
+
+    JS_FreeValue(ctx, now);
+    return same;
 }
 
-static void link_stylesheet_failed(JSContext *ctx, JSValueConst el, lxb_dom_element_t *elem)
+static void link_leave_blocking_sets(lxb_dom_element_t *elem)
 {
-    link_queue_fire(ctx, el, "error", TASK_SOURCE_NOT_A_TASK);   /* step 5 */
+    script_blocking_remove(elem);
     render_blocking_unblock(elem);
+}
+
+/* The load in flight ends, processed or cancelled. Nothing when there is none. */
+static void link_load_end(JSContext *ctx, JSValueConst el, lxb_dom_element_t *elem)
+{
+    JSValue load = link_load_of(ctx, el), st;
+
+    if (JS_IsNull(load)) return;
+    link_leave_blocking_sets(elem);
+    {
+        JSValue delay = JS_GetPropertyStr(ctx, load, "delay");
+
+        if (!JS_IsNull(delay)) document_load_event_delay_lower(ctx, delay);   /* consumes it */
+    }
+    JS_FreeValue(ctx, load);
+    st = link_state(ctx, el);
+    JS_SetPropertyStr(ctx, st, "load", JS_NULL);
+    JS_FreeValue(ctx, st);
+}
+
+/* Linked resource fetch setup steps 2 and 3, over a new load that replaces any in flight. `by_parser`: the parser
+   has just inserted the element. A script's change of the element afterwards starts a load that blocks neither
+   scripts nor rendering, though §4.6.8.23 asks only that the parser created the element: Chrome 159.0.8154.112
+   runs the script a changed `href` was blocking at once. A sheet in the body, which no longer blocks rendering,
+   holds the parser. Owned. */
+static JSValue link_load_begin(JSContext *ctx, JSValueConst el, lxb_dom_element_t *elem, bool by_parser)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(elem);
+    JSValue load, st;
+    bool blocks = by_parser && link_media_matches(ctx, elem);
+
+    link_load_end(ctx, el, elem);
+    load = JS_NewObjectProto(ctx, JS_NULL);
+    CHECK(!JS_IsException(load), "§4.6.8.23: OOM recording a stylesheet load");
+    JS_SetPropertyStr(ctx, load, "delay", document_load_event_delay_raise(ctx, n));
+    JS_SetPropertyStr(ctx, load, "blocks", JS_NewBool(ctx, blocks));
+    st = link_state(ctx, el);
+    JS_SetPropertyStr(ctx, st, "load", JS_DupValue(ctx, load));
+    JS_FreeValue(ctx, st);
+    if (blocks) {
+        script_blocking_append(elem);
+        if (!render_blocking_block(elem, n) && n->owner_document->type == LXB_DOM_DOCUMENT_DTYPE_HTML) {
+            script_blocking_hold_parser(ctx);
+            html_parse_pause_at_sheet(n);
+        }
+    }
+    return load;
+}
+
+/* §4.6.8.23's process steps, step 3 onward, over the new `sheet` (consumed). In Chrome
+   159.0.8154.112 every obtained resource leaves a sheet, an error's and a response's of another type an empty one,
+   and only a network error or a status that is not ok fires `error`. The sets are left before the event is queued:
+   there, the script a sheet blocked runs before the link's `load`. */
+static void link_stylesheet_processed(JSContext *realm, JSValueConst el, lxb_dom_element_t *elem, JSValue sheet,
+                                      bool ok)
+{
+    link_set_sheet(realm, el, sheet);
+    link_leave_blocking_sets(elem);
+    element_load_event_queue(realm, el, ok ? "load" : "error", TASK_SOURCE_DOM_MANIPULATION, /*delays*/ true);
+    link_load_end(realm, el, elem);
 }
 
 /* The element of a stylesheet's delivery, and in `*prealm` the realm of its document. */
@@ -979,6 +925,28 @@ static lxb_dom_element_t *link_stylesheet_element(JSValueConst el, JSContext **p
     return lxb_dom_interface_element(n);
 }
 
+/* §4.6.8.23 step 4's CSS style sheet, with no rules yet, in the realm of the element's document. `rel`, `media` and
+   `title` are read from the element now, as the section says; `title` is not passed, because the sheet reads it from
+   its owner node, and no `media` attribute is NULL, which applies to every medium. Owned. */
+static JSValue link_new_sheet(JSContext *realm, JSValueConst el, lxb_dom_element_t *elem, JSValueConst location)
+{
+    size_t mlen = 0;
+    const char *mv = link_attr(elem, "media", &mlen);
+    char *media = NULL;
+    JSValue sheet;
+
+    if (mv) {
+        media = lexbor_malloc(mlen + 1);
+        CHECK(media != NULL, "§4.6.8.23: OOM reading a <link> element's media attribute");
+        memcpy(media, mv, mlen);
+        media[mlen] = '\0';
+    }
+    sheet = css_style_sheet_create(realm, el, JS_NULL, JS_NULL, location, media);
+    free(media);
+    CHECK(!JS_IsException(sheet), "§4.6.8.23: OOM creating a <link> element's CSS style sheet");
+    return sheet;
+}
+
 /* A request that was refused before it was sent, which is a network error. */
 static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                        int magic, JSValueConst *func_data)
@@ -986,47 +954,57 @@ static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, in
     JSContext *realm;
     lxb_dom_element_t *elem = link_stylesheet_element(func_data[0], &realm);
 
-    (void)this_val; (void)magic;
+    (void)ctx; (void)this_val; (void)magic;
     DCHECK(argc >= 1 && JS_IsNull(argv[0]),
            "a refused stylesheet request was delivered something other than the network error — "
            "link_fetch_request calls this with the host's null and nothing else");
-    if (link_stylesheet_steps_2_3(realm, func_data[0], elem)) link_stylesheet_failed(ctx, func_data[0], elem);
-    link_stylesheet_delay_end(ctx, func_data[2]);
+    DCHECK(link_load_current(realm, func_data[0], func_data[2]), "a refused load is not the one just begun");
+    link_clear_sheet(realm, func_data[0]);
+    link_stylesheet_processed(realm, func_data[0], elem, link_new_sheet(realm, func_data[0], elem, func_data[1]),
+                              /*ok*/ false);
     return JS_UNDEFINED;
 }
 
+/* §4.6.8.23 step 1's Content-Type test. A response with none passes, and so does any type for a same-origin sheet of
+   a document in quirks mode: the section's quirk, and Chrome 159.0.8154.112's reading of all three. `mt` is the
+   type, or NULL. */
+static bool link_type_is_css(lxb_dom_element_t *elem, const MimeType *mt, const char *url)
+{
+    char *essence;
+    bool css;
+
+    if (mt == NULL) return true;
+    essence = mime_type_essence(mt);
+    CHECK(essence != NULL, "§4.6.8.23: OOM reading a stylesheet response's type");
+    css = strcmp(essence, "text/css") == 0;
+    free(essence);
+    if (!css && lxb_dom_interface_node(elem)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
+        UrlRecord u;
+
+        url_record_init(&u);
+        css = url_parse(&u, url, strlen(url), NULL) && origin_same_as_url(origin_agent(), &u);
+        url_record_free(&u);
+    }
+    return css;
+}
+
 /* §4.6.8.23, process this type of linked resource, over a reply. A step machine, because the text is the page's
-   and its rules are built a rest unit at a time (core/css/css_sheet_build.h).
-
-   The URL came with the request. `rel`, `media` and `title` are read from the element now, as the section says,
-   and the sheet is made in the realm of the element's document, which its members answer from. */
-
-/* Named residual. Not covered: the quirk that a same-origin sheet of a document in quirks mode is text/css
-   whatever its type. Next diff builds: that test in step 1, from document_quirks_mode and the two origins.
-   Absence shows as: a same-origin sheet served as text/plain firing `error` in a quirks mode page. */
-
-/* Named residual. Not covered: five of §4.6.8.23's appropriate times, a change of `disabled`, `crossorigin` or
-   `type` (in two cases) and the alternate style sheet's. Next diff builds: a table of times for each link type
-   in html_link_attr_changed, and a record of the obtained resource's type. Absence shows as: `link.disabled =
-   false` leaving the page unstyled. */
-
-/* Named residual. Not covered: the script-blocking style sheet set, in step 2, step 6 and fetch setup step 2,
-   and a parser's wait for it before running a script. Next diff builds: that set on the Document, asked before
-   a parser's script runs. Absence shows as: an inline script after a `<link rel=stylesheet>` reading the
-   computed styles from before it. */
+   and its rules are built a rest unit at a time (core/css/css_sheet_build.h). The URL came with the request. A
+   reply of a load that has ended since is dropped. */
 #define LINK_SHEET_STAGES(X) \
     X(LSP_RESPONSE, "HTML §4.6.8.23 Link type \"stylesheet\"'s process the linked resource steps 1-4 (success, " \
                     "the styling test, the old sheet removed, the new one created and its text decoded)") \
     X(LSP_RULES,    "HTML §4.6.8.23 step 4's CSS rules cell: CSS Syntax 3 §5.4.3 parse a stylesheet over the " \
                     "text, and its rules built as CSSOM §6.4 rule objects") \
-    X(LSP_LOAD,     "HTML §4.6.8.23 steps 4 and 7 (the sheet associated with el, `load` fired, rendering " \
-                    "unblocked)")
+    X(LSP_LOAD,     "HTML §4.6.8.23 steps 4 to 7 (the sheet associated with el, its event queued, scripts and " \
+                    "rendering unblocked)")
 enum { LINK_SHEET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const link_sheet_steps[] = { LINK_SHEET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     JSStepHdr     hdr;      /* first: the driver writes through it */
     uint8_t       started;
+    bool          ok;       /* the response is no network error and its status is ok */
     JSValue       sheet;    /* step 4's sheet (owned) */
     CssSheetBuild build;    /* its rules */
 } LinkSheet;
@@ -1056,13 +1034,13 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 
     STEP_ARM(LSP_RESPONSE);
     {
-        bool success = false;
         MimeType mt;
-        bool have_mime = false;
+        bool have_mime = false, css = false;
         JSValue body = JS_UNDEFINED;
         const uint8_t *bytes = NULL;
         size_t bytes_n = 0;
 
+        if (!link_load_current(realm, el, JS_StepClosureData(&s->hdr, 2))) return JS_STEP_DONE;
         s->started = 1;
         s->sheet = JS_UNDEFINED;
         s->build = (CssSheetBuild){ .chain = JS_UNDEFINED };
@@ -1076,59 +1054,31 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
                "§4.6.8.23's process steps were reached with no request URL — `location` is captured at the "
                "request by link_fetch_request and carried in the closure's data, so an absent one is a park "
                "whose completion steps were built somewhere else");
-        /* §4.2.4.3's processResponseConsumeBody: a network error or a status that is not ok is no success. */
         if (!JS_IsNull(reply)) {
-            success = script_fetch_status_ok(fetch_reply_status(ctx, reply));
-            {
-                HeaderList hl = { 0 };
-                char *content_type;
+            HeaderList hl = { 0 };
+            char *content_type;
+            const char *url = JS_ToCString(ctx, location);
 
-                fetch_reply_header_list(ctx, reply, &hl);
-                content_type = header_list_get(&hl, "content-type");
-                have_mime = mime_type_extract(&mt, content_type);
-                free(content_type);
-                header_list_free(&hl);
-            }
-            /* Step 1, on the essence, so `text/css; charset=utf-8` passes. No Content-Type is no text/css. */
-            if (success) {
-                char *essence = have_mime ? mime_type_essence(&mt) : NULL;
-
-                success = essence != NULL && strcmp(essence, "text/css") == 0;
-                free(essence);
-            }
+            CHECK(url != NULL, "§4.6.8.23: OOM reading a stylesheet's address");
+            s->ok = script_fetch_status_ok(fetch_reply_status(ctx, reply));
+            fetch_reply_header_list(ctx, reply, &hl);
+            content_type = header_list_get(&hl, "content-type");
+            have_mime = mime_type_extract(&mt, content_type);
+            free(content_type);
+            header_list_free(&hl);
+            css = s->ok && link_type_is_css(elem, have_mime ? &mt : NULL, url);
+            JS_FreeCString(ctx, url);
             body = fetch_reply_body(ctx, reply);
-            bytes = fetch_body_bytes(ctx, body, &bytes_n);
+            if (css) bytes = fetch_body_bytes(ctx, body, &bytes_n);
         }
-        if (!link_stylesheet_steps_2_3(realm, el, elem)) {
+        /* The old sheet leaves the document's list before the new one joins it: both are at the element's place. */
+        link_clear_sheet(realm, el);
+        s->sheet = link_new_sheet(realm, el, elem, location);
+        if (!css || bytes_n == 0) {
             if (have_mime) mime_type_free(&mt);
             JS_FreeValue(ctx, body);
-            link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
-            return JS_STEP_DONE;
-        }
-        if (!success) {
-            if (have_mime) mime_type_free(&mt);
-            JS_FreeValue(ctx, body);
-            link_stylesheet_failed(ctx, el, elem);
-            link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
-            return JS_STEP_DONE;
-        }
-        /* Step 4. */
-        {
-            size_t mlen = 0;
-            const lxb_char_t *mv = lxb_dom_element_get_attribute(elem, (const lxb_char_t *)"media", 5, &mlen);
-            char *media = NULL;
-
-            /* No `media` attribute is NULL, which applies to every medium. `title` is not passed: the sheet
-               reads it from its owner node. */
-            if (mv) {
-                media = lexbor_malloc(mlen + 1);
-                CHECK(media != NULL, "§4.6.8.23: OOM reading a <link> element's media attribute");
-                memcpy(media, mv, mlen);
-                media[mlen] = '\0';
-            }
-            s->sheet = css_style_sheet_create(realm, el, JS_NULL, JS_NULL, location, media);
-            free(media);
-            CHECK(!JS_IsException(s->sheet), "§4.6.8.23: OOM creating a <link> element's CSS style sheet");
+            s->hdr.stage = LSP_LOAD;
+            STEP_JUMP(LSP_LOAD);
         }
         /* The section leaves the CSS rules uninitialized (its issue 2997); they are the rules of the body. A
            byte order mark takes precedence over the fallback encoding, so the decoder is given all the bytes. */
@@ -1163,11 +1113,10 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     s->hdr.stage = LSP_LOAD;
 
     STEP_ARM(LSP_LOAD);
-    link_set_sheet(realm, el, s->sheet);   /* takes ownership of the sheet */
+    DCHECK(link_load_current(realm, el, JS_StepClosureData(&s->hdr, 2)),
+           "a stylesheet's load was cancelled inside the task that processes it — no other task of the flow runs then");
+    link_stylesheet_processed(realm, el, elem, s->sheet, s->ok);   /* takes ownership of the sheet */
     s->sheet = JS_UNDEFINED;
-    link_queue_fire(ctx, el, "load", TASK_SOURCE_NOT_A_TASK);
-    render_blocking_unblock(elem);   /* step 7 */
-    link_stylesheet_delay_end(ctx, JS_StepClosureData(&s->hdr, 2));
     return JS_STEP_DONE;
 }
 
@@ -1178,63 +1127,98 @@ static const JSTrampStepDef link_sheet_def = {
     .steps = link_sheet_steps
 };
 
+/* HTML §4.2.4's `type` naming a style sheet type this engine supports: absent, empty, or text/css with any
+   parameters. */
+static bool link_type_supported(lxb_dom_element_t *el)
+{
+    size_t type_n = 0;
+    const char *type = link_attr(el, "type", &type_n);
+    MimeType m;
+    bool ok = true;
+
+    if (!type || type_n == 0) return true;
+    if (mime_type_parse(&m, type, type_n)) {
+        char *essence = mime_type_essence(&m);
+
+        CHECK(essence != NULL, "§4.6.8.23: OOM reading a link `type` attribute's essence");
+        ok = strcmp(essence, "text/css") == 0;
+        free(essence);
+    } else {
+        ok = false;
+    }
+    mime_type_free(&m);
+    return ok;
+}
+
 /* §4.6.8.23, fetch and process the linked resource, which is §4.2.4.3's default. `media` does not decide the
-   fetch, only whether the sheet applies, which the cascade asks (css_style_sheet_media_matches). `obtained` is
-   not set, as in link_modulepreload. `by_parser` is true when the parser stands at the element. */
+   fetch, only whether the sheet applies, which the cascade asks (css_style_sheet_media_matches), and whether it
+   blocks. `obtained` is not set, as in link_modulepreload. Where nothing is to be fetched, the sheet the element
+   had is removed and a load in flight goes on. */
 static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parser)
 {
-    size_t href_n = 0;
-    const char *href;
+    size_t n = 0;
+    const char *href = link_attr(el, "href", &n);
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), load, uv;
+    JSValueConst t = dom_cow_attr_taint(el, "href");   /* borrowed */
     char *abs;
-    JSValue wrap;
 
-    /* §4.2.4: without an `href` the element defines no link. */
-    href = link_attr(el, "href", &href_n);
-    if (!href || href_n == 0) return;
-
-    /* Linked resource fetch setup step 1: a boolean attribute, so any value sets it. */
-    {
-        size_t d_n = 0;
-
-        if (link_attr(el, "disabled", &d_n) != NULL) return;
-    }
-
-    /* An unknown `href` is recorded as its shape and not fetched. */
-    {
-        /* borrowed */
-        JSValueConst t = dom_cow_attr_taint(el, "href");
-        if (!JS_IsUndefined(t)) { endpoint_record(ctx, "GET", t, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_LINK_ELEMENT, FETCH_CREDENTIALS_UNPLACED); return; }
-    }
-
-    abs = link_url_absolute(ctx, href, href_n);
-    if (!abs) return;
-
-    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
     CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
-
+    /* Linked resource fetch setup step 1; §4.2.4: without an `href` the element defines no link. */
+    if (link_attr(el, "disabled", NULL) != NULL || !link_type_supported(el) || !href || n == 0) {
+        link_clear_sheet(ctx, wrap);
+        JS_FreeValue(ctx, wrap);
+        return;
+    }
+    /* An unknown `href` is recorded as its shape and not fetched. */
+    if (!JS_IsUndefined(t)) {
+        endpoint_record(ctx, "GET", t, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(),
+                        EPD_LINK_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+        link_load_end(ctx, wrap, el);
+        JS_FreeValue(ctx, wrap);
+        return;
+    }
+    abs = link_url_absolute(ctx, href, n);
+    if (!abs) {
+        link_clear_sheet(ctx, wrap);
+        JS_FreeValue(ctx, wrap);
+        return;
+    }
     /* Recorded before the policy is asked. */
-    {
-        JSValue uv = JS_NewString(ctx, abs);
-        CHECK(!JS_IsException(uv), "§4.6.8.23: OOM naming a stylesheet for the endpoint surface");
-        endpoint_record(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_LINK_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
-        JS_FreeValue(ctx, uv);
-    }
+    uv = JS_NewString(ctx, abs);
+    CHECK(!JS_IsException(uv), "§4.6.8.23: OOM naming a stylesheet for the endpoint surface");
+    endpoint_record(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(),
+                    EPD_LINK_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+    JS_FreeValue(ctx, uv);
 
-    /* Linked resource fetch setup step 3. */
-    if (link_parser_created(ctx, wrap) && link_media_matches(ctx, el))
-        render_blocking_block(el, by_parser ? lxb_dom_interface_node(el) : NULL);
-    {
-        /* Carried to the process steps, which lower it. */
-        JSValue delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(el));
-
-        link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
-                           cors_potential_request_credentials(cors_settings_attribute_state(el)),
-                           cors_potential_request_mode(cors_settings_attribute_state(el)),
-                           link_stylesheet_refused, g_sheet_stepid, delay);
-        JS_FreeValue(ctx, delay);
-    }
+    load = link_load_begin(ctx, wrap, el, by_parser);
+    link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
+                       cors_potential_request_credentials(cors_settings_attribute_state(el)),
+                       cors_potential_request_mode(cors_settings_attribute_state(el)),
+                       link_stylesheet_refused, g_sheet_stepid, load);
+    JS_FreeValue(ctx, load);
     JS_FreeValue(ctx, wrap);
     free(abs);
+}
+
+/* The `disabled` attribute set or removed on a connected stylesheet link. Set while the sheet loads, it no longer
+   blocks, and its load goes on; otherwise the sheet is removed. Removed, the sheet is fetched; while it still loads,
+   it blocks scripts again, which is Chrome's (LinkStyle::SetDisabledState), as the first half is. */
+static void link_disabled_changed(JSContext *ctx, lxb_dom_element_t *el, bool disabled)
+{
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), load;
+
+    CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
+    load = link_load_of(ctx, wrap);
+    if (!JS_IsNull(load)) {
+        if (disabled) link_leave_blocking_sets(el);
+        else          script_blocking_append(el);
+    } else if (disabled) {
+        link_clear_sheet(ctx, wrap);
+    } else {
+        link_stylesheet(ctx, el, false);
+    }
+    JS_FreeValue(ctx, load);
+    JS_FreeValue(ctx, wrap);
 }
 
 /* Runs the steps of the element's link type. The triggers have asked link_times_registered. */
@@ -1287,219 +1271,98 @@ static void link_trigger(JSContext *ctx, lxb_dom_element_t *el, bool by_parser)
            "§4.2.4.3's fetch and process the linked resource was entered with no running flow — it ends in a "
            "fetch, and a fetch parks on the FLOW's own pending register, so a caller with none has nowhere to "
            "be owed a reply. Every one of §4.6.8.20's appropriate times reaches this from a flow: the mutation "
-           "entries are script or a job, and the parser's own elements are served by html_link_connected_step, "
-           "which the scheduler asks INSIDE a flow. A fourth entry has been added without one");
+           "entries are script or a job, and the parser runs in its load's task");
     link_fetch_and_process(ctx, el, by_parser);
 }
 
-void html_link_inserted(JSContext *ctx, lxb_dom_element_t *el)
+void html_link_inserted(JSContext *ctx, lxb_dom_element_t *el, bool by_parser)
 {
     /* "When the external resource link's link element becomes browsing-context connected." */
-    link_trigger(ctx, el, false);
+    link_trigger(ctx, el, by_parser);
 }
 
-void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local)
+void html_link_removing_steps(JSContext *ctx, lxb_dom_element_t *el)
 {
+    JSValue wrap;
+
+    if (!link_is_node(lxb_dom_interface_node(el))) return;
+    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
+    CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
+    link_load_end(ctx, wrap, el);
+    link_clear_sheet(ctx, wrap);
+    JS_FreeValue(ctx, wrap);
+}
+
+/* §4.6.8.23's appropriate times over a changed attribute. A change of `crossorigin` is one of the section's and is
+   not one here: Chrome 159.0.8154.112 keeps the sheet and fetches nothing. A `rel` that no longer makes the link a
+   style sheet removes the sheet. A change of `media` is no such time; the sheet's media follows the attribute
+   (CSSOM §6.1). */
+static void link_stylesheet_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *local, bool sheet_link)
+{
+    JSValue wrap;
+
+    if (!strcmp(local, "disabled")) {
+        if (sheet_link) link_disabled_changed(ctx, el, link_attr(el, "disabled", NULL) != NULL);
+        return;
+    }
+    if (sheet_link && (!strcmp(local, "href") || !strcmp(local, "type") || !strcmp(local, "rel"))) {
+        link_trigger(ctx, el, false);
+        return;
+    }
+    if (strcmp(local, "rel") != 0 && strcmp(local, "media") != 0) return;
+    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
+    CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
+    if (!strcmp(local, "rel")) {
+        link_clear_sheet(ctx, wrap);
+    } else {
+        JSValue sheet = link_sheet_of(ctx, wrap);
+
+        if (!JS_IsNull(sheet)) {
+            css_style_sheet_media_attribute_changed(ctx, sheet, el);
+        } else if (link_attr(el, "media", NULL) != NULL && !link_media_matches(ctx, el)) {
+            link_leave_blocking_sets(el);   /* a load in flight whose sheet will not apply blocks nothing */
+        }
+        JS_FreeValue(ctx, sheet);
+    }
+    JS_FreeValue(ctx, wrap);
+}
+
+void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
+                            const char *old_val, size_t old_len, const char *val, size_t val_len)
+{
+    LinkExternalType t;
+
     /* An attribute in a namespace is another attribute. */
     if (ns && *ns) return;
     DCHECK(local != NULL, "§4.6.8.20 was asked about an attribute change with no attribute name");
-    if (!link_is_node(lxb_dom_interface_node(el))) return;
+    if (!link_is_node(lxb_dom_interface_node(el)) || !node_is_connected(lxb_dom_interface_node(el))) return;
+    /* A write of the value the attribute had is no change (Chrome 159.0.8154.112). */
+    if (old_val && val && old_len == val_len && memcmp(old_val, val, val_len) == 0) return;
 
-    /* The link is created, or its address changed: times of all three types. */
+    t = link_external_type_of(el);
+    link_stylesheet_attr_changed(ctx, el, local, t == LINK_EXT_STYLESHEET);
+    if (t == LINK_EXT_STYLESHEET) return;
+
+    /* The link is created, or its address changed: times of both preload types. */
     if (!strcmp(local, "rel") || !strcmp(local, "href")) {
         link_trigger(ctx, el, false);
         return;
     }
-
-    /* The rest are §4.6.8.20's. A modulepreload is not fetched again for a changed attribute, and stylesheet's
-       own times are the residual at link_sheet_step. */
-    if (link_external_type_of(el) != LINK_EXT_PRELOAD) return;
-
+    /* The rest are §4.6.8.20's. A modulepreload is not fetched again for a changed attribute. */
+    if (t != LINK_EXT_PRELOAD) return;
     if (!strcmp(local, "as")) {
         link_trigger(ctx, el, false);
         return;
     }
     /* Only for a link that has not been obtained (link_state). */
     if (!strcmp(local, "type") || !strcmp(local, "media")) {
-        JSValue wrap;
+        JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el));
         bool done;
 
-        if (!node_is_connected(lxb_dom_interface_node(el))) return;
-        wrap = node_wrap(ctx, lxb_dom_interface_node(el));
         CHECK(!JS_IsException(wrap), "§4.6.8.20: OOM reaching a link element's processing state");
         done = link_obtained(ctx, wrap);
         JS_FreeValue(ctx, wrap);
-        if (done) return;
-        link_trigger(ctx, el, false);
-    }
-}
-
-/* An integer field of the inventory's records. This file writes every field when it creates the record. */
-static int link_rec_int(JSContext *ctx, JSValueConst rec, const char *field)
-{
-    JSValue v = JS_GetPropertyStr(ctx, rec, field);
-    int32_t i = 0;
-
-    DCHECK(JS_IsNumber(v),
-           "the parsed-document record serving HTML §4.6.8.20 Link type \"preload\"'s browsing-context-connected "
-           "time answered a counter with something that is not a number — every field of this record is written "
-           "by this file at the one site that creates it, so a non-number here is a read of a field that was "
-           "never written rather than a value to interpret");
-    JS_ToInt32(ctx, &i, v);
-    JS_FreeValue(ctx, v);
-    return (int)i;
-}
-
-static void link_rec_set_int(JSContext *ctx, JSValueConst rec, const char *field, int v)
-{
-    JS_SetPropertyStr(ctx, (JSValue)rec, field, JS_NewInt32(ctx, v));
-}
-
-/* The `want`th connected link of a served type, in shadow-including tree order, or NULL. The index stays valid
-   between calls: the scheduler serves these before the flow runs any program of the document. */
-static lxb_dom_element_t *link_parsed_nth(JSContext *ctx, lxb_dom_node_t *root, int want)
-{
-    lxb_dom_node_t *n;
-    int i = 0;
-
-    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root)) {
-        if (!link_is_node(n)) continue;
-        if (!node_is_connected(n)) continue;
-        if (!link_times_registered(lxb_dom_interface_element(n))) continue;
-        if (i++ == want) return lxb_dom_interface_element(n);
-    }
-    return NULL;
-}
-
-/* Its contract is in html_link.h. It records the document and fetches nothing, because it runs where no flow
-   does. A document with no such link is not recorded. */
-void html_link_parsed(JSContext *ctx, lxb_dom_node_t *root)
-{
-    JSValue rec;
-    int n;
-
-    DCHECK(root != NULL,
-           "HTML §4.6.8.20 Link type \"preload\"'s parsed-tree walk was given no tree to walk");
-    DCHECK(g_ready,
-           "a parsed tree reached HTML §4.6.8.20 Link type \"preload\"'s inventory before html_link_declare ran");
-    if (!link_parsed_nth(ctx, root, 0)) return;
-    rec = idl_slots_new(ctx);
-    CHECK(!JS_IsException(rec),
-          "HTML §4.6.8.20 Link type \"preload\": OOM recording a parsed document's link elements");
-    /* The Document and not its node pointer. The reference is dropped once the document is served. */
-    DCHECK(JS_IsObject(document_object(ctx)),
-           "HTML §4.6.8.20 Link type \"preload\"'s parsed-tree walk ran in a realm with no Document object — "
-           "the walk is reached from the install that BUILDS one, so an entry filed here without it would name "
-           "no document at the service and every one of that document's preloads would be a request nothing "
-           "could issue");
-    JS_SetPropertyStr(ctx, rec, "doc", JS_DupValue(ctx, document_object(ctx)));
-    link_rec_set_int(ctx, rec, "served", 0);
-    n = link_rec_int(ctx, g_parsed, "n");
-    JS_DefinePropertyValueUint32(ctx, g_parsed, (uint32_t)n, rec, JS_PROP_C_W_E);
-    link_rec_set_int(ctx, g_parsed, "n", n + 1);
-}
-
-/* Its contract is in html_link.h. A served entry's `served` is -1. */
-int html_link_connected_due(JSContext *ctx)
-{
-    int i, n;
-
-    if (!g_ready) return 0;
-    n = link_rec_int(ctx, g_parsed, "n");
-    for (i = link_rec_int(ctx, g_parsed, "i"); i < n; i++) {
-        JSValue rec = JS_GetPropertyUint32(ctx, g_parsed, (uint32_t)i);
-        int served;
-
-        DCHECK(JS_IsObject(rec),
-               "HTML §4.6.8.20 Link type \"preload\"'s parsed-document list holds no entry at an index below "
-               "its own length — the entry and the length are written together at the one site that appends, "
-               "so a hole here is a list whose count outran what a flow can see of it");
-        served = link_rec_int(ctx, rec, "served");
-        JS_FreeValue(ctx, rec);
-        if (served >= 0) return 1;
-    }
-    return 0;
-}
-
-/* Its contract is in html_link.h. One element per call, so a document with many links does not hold the thread.
-   The cursors are JS properties, so each flow serves the list once for itself. The steps run in the realm of
-   the entry's document, whose base URL, policy and media environment they read. */
-void html_link_connected_step(JSContext *ctx)
-{
-    int i, n, served;
-    JSValue rec, docv;
-    lxb_dom_node_t *root;
-    JSContext *dctx;
-    lxb_dom_element_t *el;
-
-    DCHECK(html_link_connected_due(ctx),
-           "§4.6.8.20's connected time was performed with no parsed document owing it — the scheduler asks "
-           "html_link_connected_due and performs only on its yes");
-    n = link_rec_int(ctx, g_parsed, "n");
-    /* Entries below the cursor have been served. */
-    for (i = link_rec_int(ctx, g_parsed, "i");; i++) {
-        DCHECK(i < n, "the parsed-document list's due read found an owed entry this walk did not");
-        rec = JS_GetPropertyUint32(ctx, g_parsed, (uint32_t)i);
-        served = link_rec_int(ctx, rec, "served");
-        if (served >= 0) break;
-        JS_FreeValue(ctx, rec);
-        link_rec_set_int(ctx, g_parsed, "i", i + 1);
-    }
-    docv = JS_GetPropertyStr(ctx, rec, "doc");
-    root = node_of(docv);
-    DCHECK(root != NULL,
-           "HTML §4.6.8.20 Link type \"preload\"'s parsed-document list holds an entry whose `doc` is "
-           "not a node — it is written from that Document's own object and from nowhere else, and it "
-           "is cleared only together with the `served` sentinel that stops this arm being reached");
-    dctx = document_realm_of(root);
-    /* html_link_document_destroyed drops the entry of a destroyed Document. */
-    DCHECK(dctx != NULL,
-           "the parsed-document list owes a document with no realm — §7.5.10 step 5 drops a destroyed "
-           "Document's entry in the destroying timeline (html_link_document_destroyed), so this realm "
-           "went away by a route that is not that destruction");
-    el = link_parsed_nth(dctx, root, served);
-    /* The entry is done when no link follows this one. The page may have removed links since, so there may be
-       none now. */
-    if (el && link_parsed_nth(dctx, root, served + 1)) {
-        link_rec_set_int(ctx, rec, "served", served + 1);
-    } else {
-        link_rec_set_int(ctx, rec, "served", -1);
-        JS_SetPropertyStr(ctx, rec, "doc", JS_UNDEFINED);
-        link_rec_set_int(ctx, g_parsed, "i", i + 1);
-    }
-    JS_FreeValue(ctx, docv);
-    JS_FreeValue(ctx, rec);
-    if (el) {
-        /* The inventory holds only the parser's elements. */
-        JSValue wrap = node_wrap(dctx, lxb_dom_interface_node(el));
-
-        CHECK(!JS_IsException(wrap), "§4.6.8.20: OOM reaching a parsed link element's processing state");
-        link_set_parser_created(dctx, wrap);
-        JS_FreeValue(dctx, wrap);
-        link_trigger(dctx, el, true);
-    }
-}
-
-/* Its contract is in html_link.h. */
-void html_link_document_destroyed(JSContext *realm)
-{
-    JSValueConst doc = document_object(realm);
-    int i, n;
-
-    DCHECK(g_ready, "HTML §7.5.10 step 5 reached §4.6.8.20's inventory before html_link_declare ran");
-    DCHECK(JS_IsObject(doc), "HTML §7.5.10 step 5 dropped the link inventory of a realm with no Document object — "
-                             "steps 6 and 7 release the realm after step 5, so the Document is still installed");
-    n = link_rec_int(realm, g_parsed, "n");
-    for (i = link_rec_int(realm, g_parsed, "i"); i < n; i++) {
-        JSValue rec = JS_GetPropertyUint32(realm, g_parsed, (uint32_t)i);
-        JSValue d = JS_GetPropertyStr(realm, rec, "doc");
-
-        if (JS_IsObject(d) && JS_VALUE_GET_PTR(d) == JS_VALUE_GET_PTR(doc)) {
-            link_rec_set_int(realm, rec, "served", -1);
-            JS_SetPropertyStr(realm, rec, "doc", JS_UNDEFINED);
-        }
-        JS_FreeValue(realm, d);
-        JS_FreeValue(realm, rec);
+        if (!done) link_trigger(ctx, el, false);
     }
 }
 
@@ -1519,30 +1382,17 @@ void html_link_declare(JSContext *ctx)
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL,
           "HTML §4.6.8.20 Link type \"preload\": the link processing state key could not be interned");
-    g_task_stepid = JS_RegisterStepDef(rt, &link_task_def);
     g_sheet_stepid = JS_RegisterStepDef(rt, &link_sheet_def);
-    /* Made before any flow runs, so every flow has the list. */
-    g_parsed = idl_slots_new(ctx);
-    CHECK(!JS_IsException(g_parsed),
-          "HTML §4.6.8.20 Link type \"preload\": the parsed-document list allocation failed");
-    JS_SetPropertyStr(ctx, g_parsed, "n", JS_NewInt32(ctx, 0));
-    JS_SetPropertyStr(ctx, g_parsed, "i", JS_NewInt32(ctx, 0));
-    /* Once per agent. */
-    engine_set_link_connected_hooks(html_link_connected_due, html_link_connected_step);
     g_ready = 1;
 }
 
 void html_link_free(JSRuntime *rt)
 {
     if (!g_ready) return;
-    engine_set_link_connected_hooks(NULL, NULL);
     JS_FreeAtomRT(rt, g_atom_state);
     g_atom_state = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_state_key);
     g_state_key = JS_UNDEFINED;
-    JS_FreeValueRT(rt, g_parsed);
-    g_parsed = JS_UNDEFINED;
-    g_task_stepid = -1;
     g_sheet_stepid = -1;
     g_ready = 0;
 }

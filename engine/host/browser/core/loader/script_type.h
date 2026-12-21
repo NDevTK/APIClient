@@ -57,8 +57,8 @@ static inline int script_type_is_sequenced(ScriptType t)
 typedef enum {
     /* No fetch is owed, so §4.12.1.1's tail ends at "immediately execute the script element": an inline classic
        script, at its own parse position. That same tail routes one to the pending parsing-blocking script
-       instead when the parser document "has a style sheet that is blocking scripts" — this engine loads no
-       style sheets, so nothing of it can be blocking scripts and that arm is unreachable rather than skipped. */
+       instead when the parser document "has a style sheet that is blocking scripts", which the preparation reports
+       (ScriptImmediate.waits) and no schedule states: a sheet's arrival is no fact about the element. */
     SCRIPT_SCHED_IMMEDIATE = 0,
     /* The parser document's `pending parsing-blocking script`: §13.2.6.4.8 blocks the tokenizer and spins the
        event loop until it is ready, so EVERYTHING later in the document waits for its fetch AND evaluation. */

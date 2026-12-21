@@ -4255,6 +4255,8 @@ JS_EXTERN bool     JS_HasParkedFlow(JSRuntime *rt);
    the pump resumes that member in its order. */
 JS_EXTERN bool     JS_HasRunnableParkedFlow(JSRuntime *rt);
 JS_EXTERN bool     JS_ParkedFlowSpins(JSRuntime *rt, int64_t key);
+/* The key of the `i`th spinning member, in park order, 0 past the last. */
+JS_EXTERN int64_t  JS_ParkedSpinKey(JSRuntime *rt, int i);
 JS_EXTERN void     JS_EndParkedSpin(JSRuntime *rt, int64_t key);
 /* IS ANY JS ACTIVATION ON THIS THREAD RIGHT NOW — the runtime's current stack frame, exported because nothing
    outside the interpreter can otherwise tell engine code running BETWEEN a flow's tasks from engine code the

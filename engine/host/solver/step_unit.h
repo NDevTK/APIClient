@@ -85,18 +85,10 @@
     X(COMPOSE_DELIVERY,   "compose-a-delivery", ABOVE)                            \
     X(FORK_DECLINED_REQ,  "fork-over-a-declined-request", ABOVE)                  \
     X(FORK_REPLY_SUCCESS, "fork-the-success-of-a-reply-that-was-not-ok", ABOVE)   \
-    /* a document.write's parse suspended inside its program on a pending     */ \
-    /* parsing-blocking script: its reply clock moves to the park's due point, */ \
-    /* the host owes the reply, or the zone refused it (engine.c's            */ \
-    /* NEXT_AWAIT_PARSER_SCRIPT)                                               */ \
-    X(PARSER_SCRIPT_CLOCK_MOVE, "move-to-a-parsing-blocking-script-due-point", ABOVE) \
-    X(AWAIT_PARSER_SCRIPT, "await-a-parsing-blocking-script", ABOVE)              \
-    X(AWAIT_PARSER_SCRIPT_DECLINED, "await-a-refused-parsing-blocking-script", ABOVE) \
     X(RESUME_PARKED,      "resume-parked-continuation", ABOVE)                    \
-    /* the task that ends a parse's spin on its parsing-blocking script, whose */ \
-    /* reply has landed (engine.c's NEXT_SPIN_END)                             */ \
+    /* the task that ends a parse's spin whose goal is met (engine.c's         */ \
+    /* NEXT_SPIN_END)                                                          */ \
     X(SPIN_END,           "end-a-parsing-blocking-spin", ABOVE)                   \
-    X(LINK_CONNECTED,     "link-connected-time", ABOVE)                           \
     X(PARSE_END,          "the-end-readiness-interactive", ABOVE)                 \
     X(PARSE_SPIN,         "the-end-spin-before-a-deferred-script", ABOVE)         \
     X(PARSE_SPIN_RENDERING, "the-end-spin-queued-a-rendering-opportunity", ABOVE) \

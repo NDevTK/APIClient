@@ -78,6 +78,7 @@
 #include "core/loader/document_load_timing.h"
 #include "core/timing/navigation_timing.h"
 #include "core/dom/render_blocking.h"
+#include "core/html/script_blocking_style_sheet.h"
 #include "core/html/autofocus.h"
 #include "core/dom/unknown_markup.h"
 #include "core/loader/data_block.h"
@@ -2367,6 +2368,7 @@ int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *f
                "already, and an aborted parser is not active");
         ready_flag_set(realm, "aborted", true);   /* §7.5.11 step 4.1 */
         ready_flag_set(realm, "parser", false);
+        script_blocking_parser_aborted(realm);
         *step = 7;
     }
     if (*step == 7) {
@@ -4391,6 +4393,7 @@ void document_init(JSContext *ctx)
     document_load_timing_init(ctx);
     /* HTML §3.1.6's render-blocking element set is a Document's, built by document_install_proto below. */
     render_blocking_init(ctx);
+    script_blocking_init(ctx);   /* HTML §4.2.7 */
     /* HTML §6.6's focused area is a Document's state too, and focus_install_document_members runs from
        document_install_proto below, so its declaration is paired here. */
     focus_init(ctx);
@@ -4465,6 +4468,7 @@ void document_install_proto(JSContext *ctx)
     page_visibility_install(ctx, proto);
     document_load_timing_install(ctx);
     render_blocking_install(ctx);
+    script_blocking_install(ctx);
     /* HTML §6.6.6's `activeElement` (DocumentOrShadowRoot) and `hasFocus()`, and this realm's initial focused area,
        the viewport, built with the realm so it is baseline. */
     focus_install_document_members(ctx, proto);
@@ -5120,17 +5124,6 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        (possibly when the element is first created)", which for a parsed element is a creation no attribute
        change step sees. */
     image_input_parsed(ctx, lxb_dom_interface_node(dom), lxb_dom_interface_node(dom));
-    /* HTML §4.2.4 for a tree whose parse ran no insertion steps: §4.6.8.20's appropriate times are stated over an
-       element that "becomes browsing-context connected", which a stepped parse ran at each insert
-       (node_parser_insertion_steps), and running them again would fetch a link a script inserted during the parse
-       a second time, against the document base URL at the parse's end.
-       It inventories and does not trigger. §4.2.4.3 "Fetching and processing a resource from a link element" ends
-       in a fetch with no task or microtask before it, a fetch parks on a flow's own pending register, and this line
-       is the pre-boot baseline, where there is none. The image walk reaches its fetch through §4.8.4.3.5 "Updating
-       the image data"'s microtask, which the scheduler makes a flow; §4.2.4.3 has no such step, and inventing one
-       would reorder the request against the rest of the parse. So the elements are recorded and this document's
-       first flow serves them before it runs a program (core/html/html_link.h states the pair). */
-    if (unstepped) html_link_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.2.6 for the tree the parser built: "the element is popped off the stack of open elements of an HTML
        parser" is update a style block's first trigger, which an HTML parse with a realm ran at each pop
        (html_style_element_parser_popped), so this walk is the trigger for every `<style>` that has no sheet yet:
@@ -5224,6 +5217,7 @@ void document_agent_free(JSRuntime *rt)
     autofocus_free();
     focus_free();
     render_blocking_free();
+    script_blocking_free();
     page_visibility_free();
     document_load_timing_free();
     selection_free();

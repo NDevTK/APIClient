@@ -39,17 +39,7 @@
  * that creator specifies: §6.1's constructor from `CSSStyleSheetInit`'s `(MediaList or DOMString) media`
  * (step 12), and §6.2's create from the owner node's `media` content attribute, which is what HTML §4.2.6 The
  * style element's table cell specifies.
- *
- * A NAMED RESIDUAL — THE SYNC. WHAT IS NOT COVERED: §6.1's "Whenever the attribute is set, changed or removed"
- * clause, which HTML §4.2.6 defers to by name ("CSSOM defines what happens when the attribute is dynamically
- * set, changed, or removed"). The mint reads the attribute ONCE, at creation, which is correct for every sheet
- * whose `media` attribute is never touched afterwards and narrower than the reference §4.2.6 specifies — and
- * the narrowing cannot be closed by re-reading at the ask, because that would clobber a `[PutForwards]` write.
- * WHAT THE NEXT DIFF BUILDS: an attribute-change step on `<style>`'s `media` that sets the SHEET'S media's
- * `mediaText` (never re-mints it), beside HTML §4.2.6's update-a-style-block trigger list — which does NOT
- * include a `media` change, so re-running the create is not the shape of it. HOW ITS ABSENCE SHOWS:
- * `styleEl.media = "print"` after the sheet exists leaves `styleEl.sheet.media.mediaText` at its creation
- * value, where a browser reports "print". */
+ */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_STYLE_SHEET_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_STYLE_SHEET_H
 
@@ -149,6 +139,10 @@ void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled);
    already names the cascade as a caller of: C cannot fork, so it takes the arm this flow committed to and
    falls back to the modelled example. A forking read here would fork at every computed-value ask. */
 bool css_style_sheet_media_matches(JSContext *ctx, JSValueConst sheet);
+
+/* §6.1 "media": "Whenever the attribute is set, changed or removed, the media's mediaText attribute must be set to
+   the new value of the attribute", for the `media` content attribute of `owner`, the sheet's owner element. */
+void css_style_sheet_media_attribute_changed(JSContext *ctx, JSValueConst sheet, lxb_dom_element_t *owner);
 
 /* §6.1's CONSTRUCTED FLAG — set by §6.1's create a constructed CSSStyleSheet and by nothing else. It is reached
    by name for ONE reader, core/css/css_rule.c's insert, because §6.1.2's `insertRule` step 5 is the only step

@@ -627,6 +627,23 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
 STATIC_ACTIVATION static lxb_dom_document_t *g_pausable;
 STATIC_ACTIVATION static ScriptImmediate g_paused_script;
 
+/* The pausable write's tokenizer stopped after a `link` whose style sheet holds the parser. */
+STATIC_ACTIVATION static bool g_held_by_sheet;
+
+void html_parse_pause_at_sheet(lxb_dom_node_t *link)
+{
+    lxb_dom_document_t *doc = link->owner_document;
+
+    if (g_pausable != doc) {
+        DFAIL("a parse with no caller to wait inserted a style sheet's `link` in the body, which holds the parser until "
+              "the sheet has loaded (script_blocking_style_sheet.h). Give that parse's driver the pausable write "
+              "(html_parse_document_write_to_script)");
+        return;
+    }
+    g_held_by_sheet = true;
+    ((lxb_html_parser_t *)doc->parser)->tkz->pause = true;
+}
+
 void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
 {
     lxb_dom_document_t *doc;
@@ -660,7 +677,7 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
 
     DCHECK(script != NULL && !html_script_immediate_owed(script), "a pausable write was handed a report that is already full");
     DCHECK(g_pausable == NULL && !html_script_immediate_owed(&g_paused_script) && g_checkpointing == NULL &&
-           g_popped_style == NULL && (at_script_end == NULL) == (popped_style == NULL),
+           g_popped_style == NULL && !g_held_by_sheet && (at_script_end == NULL) == (popped_style == NULL),
            "a pausable write began inside another — a paused script runs after its write returns, never inside it");
     g_pausable = doc;
     g_checkpointing = at_script_end ? doc : NULL;
@@ -669,23 +686,27 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
     g_checkpointing = NULL;
     tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
     if (!tkz->pause) {
-        DCHECK(!html_script_immediate_owed(&g_paused_script) && !g_stopped_at_script_end && g_popped_style == NULL,
-               "a script paused the parse, a `script` end tag or a `style` pop stopped it, and the tokenizer did "
-               "not stop");
+        DCHECK(!html_script_immediate_owed(&g_paused_script) && !g_stopped_at_script_end && g_popped_style == NULL &&
+               !g_held_by_sheet,
+               "a script or a sheet paused the parse, a `script` end tag or a `style` pop stopped it, and the "
+               "tokenizer did not stop");
         return size;
     }
     DCHECK((int)html_script_immediate_owed(&g_paused_script) + (int)g_stopped_at_script_end +
-           (int)(g_popped_style != NULL) == 1 && tkz->paused_at >= text && tkz->paused_at <= text + size,
-           "the tokenizer stopped for none or more than one of a paused script, a `script` end tag and a `style` "
-           "pop, or outside the bytes it was handed");
-    /* HTML §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the
-       last token emitted, so the remainder resumes as a new chunk. */
+           (int)(g_popped_style != NULL) + (int)g_held_by_sheet == 1 && tkz->paused_at >= text &&
+           tkz->paused_at <= text + size,
+           "the tokenizer stopped for none or more than one of a paused script, a `script` end tag, a `style` pop "
+           "and a `link`'s sheet, or outside the bytes it was handed");
+    /* HTML §13.2.6.4.8's "just before the next input character" is a token boundary: the tag that stopped the
+       tokenizer was the last token emitted, so the remainder resumes as a new chunk. */
     DCHECK(tkz->token->attr_first == NULL && tkz->pos == tkz->start,
-           "the tokenizer paused inside a token — the pause is raised by the script end tag's own emission");
+           "the tokenizer paused inside a token — the pause is raised by a tag's own emission");
     consumed = (size_t)(tkz->paused_at - text);
     if (g_stopped_at_script_end) {
         *at_script_end = true;
         g_stopped_at_script_end = false;
+    } else if (g_held_by_sheet) {
+        g_held_by_sheet = false;   /* the Document's record states it (script_blocking_parser_held) */
     } else if (g_popped_style != NULL) {
         *popped_style = g_popped_style;
         g_popped_style = NULL;

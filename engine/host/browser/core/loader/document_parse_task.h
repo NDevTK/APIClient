@@ -5,8 +5,9 @@
  * One fill is one rest unit of a §7.4.5 load (core/loader/document_load.h). A fill stops before a `script`
  * element's preparation, and the next fill begins with the microtask checkpoint the parser owes there; a fill
  * stops after a `script` end tag whose preparation owes §13.2.6.4.8's immediate execution or made the Document's
- * pending parsing-blocking script, and the driver runs that script before the next fill, waiting for the latter's
- * fetch (HTML §13.2.7's "execute the pending parsing-blocking scripts"). The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
+ * pending parsing-blocking script, and after a `link` in the body whose sheet holds the parser; the driver runs that
+ * script, or waits, before the next fill (core/html/script_blocking_style_sheet.h states the waits).
+ * The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
  * input ended inside. The two drivers are core/frame/navigable.c's §7.4 step 14 job, which opens the load at the
  * response, and the host-load job below, whose load the host opened on the baseline. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H
@@ -24,7 +25,7 @@
 
 /* One arm's parse: its position in the load, its record of the shared parser (core/html/html_parser_snapshot.h),
    the characters document.write inserted ahead of the response that the tokenizer has not reached (an ArrayBuffer,
-   or undefined), and the script it paused at. While that script runs, the record and the kept characters are the
+   or undefined), and the script it paused at. While that script runs (not while the parser waits for it), the record and the kept characters are the
    Document's (core/html/document_open.h's document_parser_load_publish) and these hold none. `load` is NULL once
    §13.2.7 has run. `style` is HTML §4.2.6's update a style block for a `style` the parser popped, which the
    fills after that pop step before the tokenizer reads on. */
@@ -35,12 +36,15 @@ typedef struct {
     uint64_t             pepoch;
     JSValue              kept;
     ScriptExec           exec;
+    bool                 running;      /* `exec`'s wait has ended and its Document holds this arm's parser record */
+    bool                 task_owed;    /* a script the parser waited for has run: it reads on in a task of its own */
     StyleBlockUpdate     style;
 } DocumentParseTask;
 
 typedef enum {
     DOCUMENT_PARSE_FILLED,   /* a unit was filled, or of a popped `style`'s sheet built, and the parse goes on */
     DOCUMENT_PARSE_PAUSED,   /* a script is owed: document_parse_task_run until it answers 0 */
+    DOCUMENT_PARSE_SPIN,     /* the parser waits (script_blocking_style_sheet.h): return JS_STEP_SPIN, fill again */
     DOCUMENT_PARSE_CHECKPOINT,   /* parked at a microtask checkpoint: return JS_STEP_CHECKPOINT, fill again */
     DOCUMENT_PARSE_ENDED,    /* §13.2.7 ran, then document_parsed */
     DOCUMENT_PARSE_ABORTED   /* §7.5.11 step 4 aborted the parser; neither ran */

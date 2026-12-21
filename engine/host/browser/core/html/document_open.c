@@ -50,7 +50,10 @@ void document_open_free(JSRuntime *rt)
 #define REC_NESTING "nesting"   /* the parser's script nesting level */
 #define REC_KEPT    "kept"      /* input stream bytes the tokenizer has not reached (ArrayBuffer), or undefined */
 #define REC_IP      "ip"        /* the insertion point, as its distance in bytes from the end of the kept bytes */
-#define REC_PENDING "pending"   /* {el, url, slot}: a pending parsing-blocking script left to the outer parser */
+#define REC_PENDING "pending"   /* {el, url, slot, text}: a pending parsing-blocking script; `text` (ArrayBuffer)
+                                   for an inline one, whose `url` is undefined */
+#define REC_PAUSED  "paused"    /* a script-created parser waits in its own task (script_created_parser.h) */
+#define REC_EOF     "eof"       /* §8.4.2 step 4's explicit EOF character stands at the end of the kept input */
 
 /* An own-slot read, never a property lookup: a miss on a page-reachable object is the solver's absent-state seam
    (event_target.c's listener map states it). Owned: the record, or undefined while this flow holds none. */
@@ -116,6 +119,8 @@ static JSValue rec_new(JSContext *ctx, JSValue snap, uint64_t epoch, bool load, 
     rec_put(ctx, rec, REC_KEPT, kept);
     rec_put(ctx, rec, REC_IP, JS_NewInt64(ctx, (int64_t)n));
     rec_put(ctx, rec, REC_PENDING, JS_UNDEFINED);
+    rec_put(ctx, rec, REC_PAUSED, JS_FALSE);
+    rec_put(ctx, rec, REC_EOF, JS_FALSE);
     return rec;
 }
 
@@ -205,6 +210,41 @@ int64_t document_parser_nesting(JSContext *ctx, JSValueConst doc_obj)
     return n;
 }
 
+int64_t document_parser_script_nesting(JSContext *realm)
+{
+    JSValueConst doc_obj = document_object(realm);
+
+    return 1 + (document_insertion_point_defined(realm, doc_obj) ? document_parser_nesting(realm, doc_obj) : 0);
+}
+
+JSValue document_parser_record(JSContext *ctx, JSValueConst doc_obj) { return rec_get(ctx, doc_obj); }
+
+static bool rec_flag(JSContext *ctx, JSValueConst doc_obj, const char *field)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a parser state was asked of a Document with no parser record in this flow");
+    JSValue v = JS_GetPropertyStr(ctx, rec, field);
+    bool on;
+
+    DCHECK(JS_IsBool(v), "a parser record's flag is not a boolean");
+    on = JS_ToBool(ctx, v) != 0;
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, rec);
+    return on;
+}
+
+bool document_parser_paused(JSContext *ctx, JSValueConst doc_obj) { return rec_flag(ctx, doc_obj, REC_PAUSED); }
+
+bool document_parser_eof_due(JSContext *ctx, JSValueConst doc_obj) { return rec_flag(ctx, doc_obj, REC_EOF); }
+
+void document_parser_set_paused(JSContext *ctx, JSValueConst doc_obj, bool paused)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a parser was paused or continued on a Document with no parser record");
+
+    DCHECK(rec_is_script_created(ctx, rec), "the load's parser was paused in a script-created parser's task");
+    rec_put(ctx, rec, REC_PAUSED, JS_NewBool(ctx, paused));
+    JS_FreeValue(ctx, rec);
+}
+
 void document_parser_insert(JSContext *ctx, JSValueConst doc_obj, const lxb_char_t *text, size_t size)
 {
     JSValue rec = rec_held(ctx, doc_obj, "HTML §8.4.3 step 10 inserted into a Document whose insertion point is "
@@ -270,53 +310,57 @@ void document_parser_hold_pending(JSContext *ctx, JSValueConst doc_obj, ScriptIm
                                          "parser record in this flow");
     JSValue p = JS_NewObjectProto(ctx, JS_NULL);
 
-    DCHECK(script->url != NULL && script->text == NULL && script->el != NULL && script->slot > 0,
+    DCHECK(html_script_immediate_blocks(script) && script->el != NULL && (script->url != NULL) == (script->slot > 0) &&
+           (script->url != NULL) != (script->text != NULL),
            "a report that is no pending parsing-blocking script was handed to the Document as one");
     DCHECK(!document_parser_pending(ctx, doc_obj),
            "a second pending parsing-blocking script was made while one is pending — step 11 tokenizes nothing then");
     CHECK(!JS_IsException(p), "OOM holding a pending parsing-blocking script");
     rec_put(ctx, p, "el", node_wrap(ctx, lxb_dom_interface_node(script->el)));
-    rec_put(ctx, p, "url", JS_NewString(ctx, script->url));
+    rec_put(ctx, p, "url", script->url ? JS_NewString(ctx, script->url) : JS_UNDEFINED);
+    rec_put(ctx, p, "text", script->text ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)script->text, script->text_n)
+                                         : JS_UNDEFINED);
     rec_put(ctx, p, "slot", JS_NewInt64(ctx, script->slot));
     rec_put(ctx, rec, REC_PENDING, p);
     html_script_immediate_free(script);
     JS_FreeValue(ctx, rec);
 }
 
-/* Moves the record's pending script, if any, into `script` (empty on entry). */
-static void rec_take_pending(JSContext *ctx, JSValueConst rec, ScriptImmediate *script)
+void document_parser_take_pending(JSContext *ctx, JSValueConst rec, ScriptImmediate *script)
 {
-    JSValue p = JS_GetPropertyStr(ctx, rec, REC_PENDING), el, url;
-    const char *u;
+    JSValue p = JS_GetPropertyStr(ctx, rec, REC_PENDING), el, url, text;
 
     DCHECK(!html_script_immediate_owed(script), "a pending script was taken into a report that is already full");
     if (JS_IsObject(p)) {
         el = JS_GetPropertyStr(ctx, p, "el");
         url = JS_GetPropertyStr(ctx, p, "url");
-        u = JS_ToCString(ctx, url);
-        CHECK(u != NULL, "OOM reading a pending parsing-blocking script's address");
+        text = JS_GetPropertyStr(ctx, p, "text");
         script->el = lxb_dom_interface_element(node_of(el));
         script->type = SCRIPT_TYPE_CLASSIC;
-        script->url = strdup(u);
-        CHECK(script->url != NULL, "OOM reading a pending parsing-blocking script's address");
         script->slot = rec_int(ctx, p, "slot");
         DCHECK(script->el != NULL, "a pending parsing-blocking script's element wrapper names no element");
-        JS_FreeCString(ctx, u);
+        if (JS_IsUndefined(url)) {
+            const uint8_t *b = JS_GetArrayBuffer(ctx, &script->text_n, text);
+
+            DCHECK(b != NULL && script->text_n > 0, "a pending inline script holds no source text");
+            script->text = malloc(script->text_n + 1);
+            CHECK(script->text != NULL, "OOM reading a pending inline script's source text");
+            memcpy(script->text, b, script->text_n);
+            script->text[script->text_n] = '\0';
+            script->waits = true;
+        } else {
+            const char *u = JS_ToCString(ctx, url);
+
+            CHECK(u != NULL && (script->url = strdup(u)) != NULL,
+                  "OOM reading a pending parsing-blocking script's address");
+            JS_FreeCString(ctx, u);
+        }
+        JS_FreeValue(ctx, text);
         JS_FreeValue(ctx, url);
         JS_FreeValue(ctx, el);
         rec_put(ctx, rec, REC_PENDING, JS_UNDEFINED);
     }
     JS_FreeValue(ctx, p);
-}
-
-void document_parser_take_pending(JSContext *ctx, JSValueConst doc_obj, ScriptImmediate *script)
-{
-    JSValue rec = rec_held(ctx, doc_obj, "a pending parsing-blocking script was taken from a Document with no "
-                                         "parser record in this flow");
-
-    rec_take_pending(ctx, rec, script);
-    DCHECK(html_script_immediate_owed(script), "a pending parsing-blocking script was taken where none is pending");
-    JS_FreeValue(ctx, rec);
 }
 
 int64_t document_parser_script_enter(JSContext *ctx, JSValueConst doc_obj)
@@ -380,7 +424,7 @@ void document_parser_load_take(JSContext *ctx, JSValueConst doc_obj, JSValue *sn
     *snap = JS_GetPropertyStr(ctx, rec, REC_SNAP);
     *epoch = (uint64_t)rec_int(ctx, rec, REC_EPOCH);
     *kept = JS_GetPropertyStr(ctx, rec, REC_KEPT);
-    rec_take_pending(ctx, rec, pending);
+    document_parser_take_pending(ctx, rec, pending);
     JS_FreeValue(ctx, rec);
     rec_set(ctx, doc_obj, JS_UNDEFINED);
 }
@@ -502,23 +546,18 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
        because the approximations available (treating a parked host request as the navigation, or asking
        whether this flow is the one navigating) are both about the FLOW and the question is about the
        NAVIGABLE. */
-    /* The two states in which another parser than this flow's takes the document's bytes, both reached with this
-       flow holding no record. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point.
-       The first is not step 8's: a document's own load leaves no ongoing navigation (the apply the history step
-       nulls it when the document becomes active), so it is step 16's new parser replacing the load's. Chrome
-       153.0.8010.12 detaches the load's parser there without aborting it: from a timer during the load, open,
-       write and close run, the load's pending parsing-blocking script and the markup after it never run, no
-       `readystatechange` fires before step 9 erases the listeners, and the write after open is not refused. */
-    if (!document_insertion_point_defined(ctx, doc_obj) &&
-        ((realm != NULL && document_load_parser_standing(realm)) || html_parse_stream_open(dom))) {
-        if (realm != NULL && document_load_parser_standing(realm))
-            DFAIL("HTML §8.4.1 step 16: the document open steps ran while the document's load parser stands, from "
-                  "a task outside its scripts. Build the load parser's detach as step 16 replaces it: its parse "
-                  "task ends with its pending parsing-blocking script dropped and its remaining input discarded, "
-                  "with no readiness change and active parser was aborted left false, as Chrome does");
-        else
-            DFAIL("HTML §8.4.1 step 16: a sibling arm's script-created parser is open on this document and this "
-                  "flow holds none. Build this flow's own closed parser state, restored before step 16");
+    /* The load's parser still takes the document's bytes, and this flow holds no record of one: a task outside the
+       load's scripts. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point. It is not step 8's
+       case: a document's own load leaves no ongoing navigation (the apply the history step nulls it when the
+       document becomes active), so it is step 16's new parser replacing the load's. Chrome 153.0.8010.12 detaches
+       the load's parser there without aborting it: from a timer during the load, open, write and close run, the
+       load's pending parsing-blocking script and the markup after it never run, no `readystatechange` fires before
+       step 9 erases the listeners, and the write after open is not refused. */
+    if (!document_insertion_point_defined(ctx, doc_obj) && realm != NULL && document_load_parser_standing(realm)) {
+        DFAIL("HTML §8.4.1 step 16: the document open steps ran while the document's load parser stands, from a task "
+              "outside its scripts. Build the load parser's detach as step 16 replaces it: its parse task ends with "
+              "its pending parsing-blocking script dropped and its remaining input discarded, with no readiness "
+              "change and active parser was aborted left false, as Chrome does");
         hdr->stage = after;
         return;
     }
@@ -626,6 +665,8 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
         cow_capture_host_state(ctx, doc_obj, &html_doc->ready_state, sizeof html_doc->ready_state);
         html_doc->ready_state = LXB_HTML_DOCUMENT_READY_STATE_LOADING;
     }
+    /* A sibling arm's script-created parser is open on this document and this flow holds none. */
+    if (html_parse_stream_open(dom)) html_parser_arm_set_aside(ctx, lxb_html_interface_document(dom));
     st = html_parse_document_open(lxb_html_interface_document(dom), DOM_PARSE_ROOT_SHARED,
                                   scripting_parser_mode(lxb_dom_interface_node(dom)),
                                   document_allow_declarative_shadow_roots_of(dom),
@@ -747,12 +788,15 @@ void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
     }
     rec_kept(ctx, rec, &hold, &kept);
     JS_FreeValue(ctx, hold);
-    /* STEPS 4-6 — the explicit "EOF" character at the end of the input stream, and the tokenizer run to it or to
-       the parser pause flag, are lexbor's `chunk_end`, which is also §13.2.7 "The end". */
-    if (kept > 0 || document_parser_pending(ctx, doc_obj))
-        DFAIL("HTML §8.4.2 \"Closing the input stream\" steps 4-6 with written input the tokenizer has not reached, "
-              "or a pending parsing-blocking script (step 5). Build the explicit EOF character as a position after "
-              "the kept input, reached by the parser that tokenizes it");
+    /* STEP 4's explicit EOF character. STEP 5, "If this's pending parsing-blocking script is not null, then return",
+       and a parser held by a style sheet: its own task reaches the character. After a close() from a script the
+       parser executes, input that follows the script comes first, and the write that made it reaches the character. */
+    if (document_parser_paused(ctx, doc_obj) || kept > 0 || document_parser_pending(ctx, doc_obj)) {
+        rec_put(ctx, rec, REC_EOF, JS_TRUE);
+        JS_FreeValue(ctx, rec);
+        return;
+    }
+    /* STEP 6, the tokenizer run to that character, is lexbor's `chunk_end`, which is also §13.2.7 "The end". */
     rec_enter(ctx, rec, dom);
     st = html_parse_document_close(lxb_html_interface_document(dom));
     CHECK(st == LXB_STATUS_OK,

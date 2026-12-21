@@ -11,6 +11,8 @@
                                                    — and §8.4.2's close(), steps 3-6 */
 #include "core/html/document_write.h"
 #include "core/html/html_parse.h"
+#include "core/html/script_blocking_style_sheet.h"
+#include "core/html/script_created_parser.h"
 #include "core/html/trusted_type.h"
 #include "core/html/trusted_types.h"
 #include "core/idl_args.h"
@@ -143,7 +145,7 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
     X(DW_ST_FEED,    "HTML §8.4.3 document write steps step 11 (process the tokens up to the insertion point or " \
                      "a script the parser must execute)") \
     X(DW_ST_RUN,     "HTML §13.2.6.4.8 'The \"text\" insertion mode' (prepare the script element script, " \
-                     "which executes it, or execute the pending parsing-blocking scripts)")
+                     "which executes it)")
 enum { IDL_STEP_STAGE_BASE(DW_STAGES) DW_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const DW_STEPS[] = { DW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -173,6 +175,14 @@ static const char *dw_script_forbidden(int stage, const void *st)
 {
     (void)st;
     return document_open_script_forbidden(stage, DW_OPEN_ERASE);
+}
+
+/* Whether a style sheet holds the document's parser (script_blocking_style_sheet.h). */
+static bool dw_parser_held(lxb_dom_document_t *dom)
+{
+    JSContext *realm = document_active_realm_of(lxb_dom_interface_node(dom));
+
+    return realm != NULL && script_blocking_parser_held(realm);
 }
 
 static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -346,30 +356,25 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
 
         if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
-        /* A script this write executed closed the stream: its EOF followed everything written. */
-        if (!document_insertion_point_defined(ctx, hdr->this_val)) return JS_STEP_DONE;
-        if (document_parser_pending(ctx, hdr->this_val)) {
-            /* STEP 11's condition, and HTML §13.2.6.4.8's "script" end tag after a nested script made the pending
-               parsing-blocking script: at a nonzero nesting level "set the parser pause flag to true, and abort
-               the processing of any nested invocations of the tokenizer", so this write returns; at zero it
-               executes the pending parsing-blocking scripts. */
-            if (document_parser_nesting(ctx, hdr->this_val) != 0) return JS_STEP_DONE;
-            document_parser_take_pending(ctx, hdr->this_val, &imm);
-        } else {
-            document_parser_process(ctx, hdr->this_val, dom, &imm);                /* STEP 11 */
-            if (!html_script_immediate_owed(&imm)) return JS_STEP_DONE;
-            if (imm.url != NULL && document_parser_nesting(ctx, hdr->this_val) != 0) {
-                /* The outer parser (the load's parse task, or a write at nesting level 0) executes it, then
-                   tokenizes the rest of this write's string, which stays in the input stream. */
-                document_parser_hold_pending(ctx, hdr->this_val, &imm);
-                return JS_STEP_DONE;
-            }
+        /* A script this write executed closed the stream, or a paused parser reads on in its own task. */
+        if (!document_insertion_point_defined(ctx, hdr->this_val) || document_parser_paused(ctx, hdr->this_val))
+            return JS_STEP_DONE;
+        /* STEP 11, with HTML §13.2.6.4.8's "script" end tag: at a nonzero nesting level a pending parsing-blocking
+           script will "set the parser pause flag to true, and abort the processing of any nested invocations of the
+           tokenizer", so the write returns and the outer parser (the load's, or the script-created one's own turn)
+           executes it, then tokenizes the rest of this write's string, which stays in the input stream. */
+        if (!document_parser_pending(ctx, hdr->this_val) && !dw_parser_held(dom)) {
+            document_parser_process(ctx, hdr->this_val, dom, &imm);
+            if (html_script_immediate_blocks(&imm)) document_parser_hold_pending(ctx, hdr->this_val, &imm);
         }
-        /* Named residual. Not covered: a pending parsing-blocking script executed at nesting level 0 (a write from
-           a task into a script-created parser) leaves the insertion point where it was, where HTML §13.2.6.4.8's
-           execute the pending parsing-blocking scripts ends with it undefined. Next diff builds: a script-created
-           parser record whose insertion point is undefined. Absence shows as: a later write from the same task
-           appending to the document where the open steps would replace it. */
+        if (!html_script_immediate_owed(&imm)) {
+            if (document_parser_nesting(ctx, hdr->this_val) != 0) return JS_STEP_DONE;
+            if (document_parser_pending(ctx, hdr->this_val) || dw_parser_held(dom))
+                script_created_parser_pause(ctx, hdr->this_val);
+            else if (document_parser_eof_due(ctx, hdr->this_val))
+                document_close_input_stream(ctx, hdr->this_val, dom);
+            return JS_STEP_DONE;
+        }
         html_script_exec_begin(&s->exec, &imm);
         s->old_ip = document_parser_script_enter(ctx, hdr->this_val);
         hdr->stage = DW_ST_RUN;
@@ -530,6 +535,7 @@ void document_write_init(JSContext *ctx)
     /* §8.4.1's record of which parser a `close()` may end — the AGENT's key, minted beside these
        declarations because it is the same one-per-agent statement. */
     document_open_init(ctx);
+    script_created_parser_init(ctx);
 }
 
 void document_write_install(JSContext *ctx, JSValueConst proto)
@@ -554,4 +560,5 @@ void document_write_free(JSRuntime *rt)
     /* The key document_write_init minted, given back by its declarer — `rt` and not a context, because the
        Symbol outlives every realm and is freed with the runtime. */
     document_open_free(rt);
+    script_created_parser_free();
 }

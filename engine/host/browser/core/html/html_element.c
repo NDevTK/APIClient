@@ -39,6 +39,7 @@
 #include "core/html/toggle_event_task.h"
 #include "core/html/activation_behavior.h"
 #include "core/html/html_link.h"
+#include "core/html/element_load_event.h"
 #include "core/html/html_base_element.h"
 #include "core/html/autofill.h"   /* `autocomplete` */
 #include "core/html/form_submission_attributes.h"   /* `action` and `formAction` */
@@ -765,6 +766,7 @@ void html_element_init(JSContext *ctx)
     html_audio_declare(ctx);
     html_option_declare(ctx);
     html_link_declare(ctx);
+    element_load_event_init(ctx);
     html_meter_declare(ctx);
     html_progress_declare(ctx);
     html_select_declare(ctx);
@@ -1103,6 +1105,7 @@ void html_element_free(JSRuntime *rt)
     html_progress_free();
     html_meter_free();
     html_link_free(rt);
+    element_load_event_free();
     element_internals_free(rt);
     if (g_dataset_key != JS_ATOM_NULL) { JS_FreeAtomRT(rt, g_dataset_key); g_dataset_key = JS_ATOM_NULL; }
     /* The prototypes are the realms'. */

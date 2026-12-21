@@ -100,8 +100,13 @@ void html_link_free(JSRuntime *rt);
    external resource link's link element becomes browsing-context connected." An HTML ELEMENT INSERTION STEPS
    entry, so it needs the INSERTED node's document realm and not the mutating one — the same seam and the same
    position core/dom/element.c gives `<script>`, `<iframe>`, `<source>` and `<img>`. Asks for itself whether
-   `el` is a `link`, so the drain states no brand it would have to keep in step with this file. */
-void html_link_inserted(JSContext *ctx, lxb_dom_element_t *el);
+   `el` is a `link`, so the drain states no brand it would have to keep in step with this file. `by_parser`: a
+   parser's insert (core/dom/node_insert.h's node_parser_insertion_steps), whose style sheet blocks scripts,
+   rendering and, in the body, the parser (script_blocking_style_sheet.h). */
+void html_link_inserted(JSContext *ctx, lxb_dom_element_t *el, bool by_parser);
+
+/* A link removed from its document: a style sheet's load is cancelled and its sheet removed. */
+void html_link_removing_steps(JSContext *ctx, lxb_dom_element_t *el);
 
 /* The other three of §4.6.8.20's appropriate times, as one of §4.9's attribute change steps — the chokepoint
    every spelling of a write reaches (`l.href = u`, `setAttribute`, `attributes.href.value = u`), which is why
@@ -114,38 +119,8 @@ void html_link_inserted(JSContext *ctx, lxb_dom_element_t *el);
    attribute specifying an unsupported type for the request destination, is set, removed, or changed" and the
    same sentence for `media`. Those two carry a condition about the PAST, and this component answers it with one
    boolean rather than with the three reasons the prose distinguishes — see the derivation at `link_obtained`. */
-void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
-
-/* The PARSER's `<link>` elements, INVENTORIED. A parser-inserted element reaches no mutation chokepoint
-   (core/dom's drain runs for script-driven insertion), so the tree the parse produced is walked once, exactly
-   as core/html/html_image.c's `html_image_parsed` and core/html/media_element.c's walk are — but this walk
-   RECORDS the document instead of triggering, and the pair of entries is one algorithm rather than two.
-   WHY THE SPLIT EXISTS, and it is a property of §4.2.4.3 rather than of this component. Every other parsed-tree
-   walk either performs a DOM-only step or queues the SPEC'S OWN microtask before it fetches (§4.8.4.3.5
-   "Updating the image data" is the worked example, and §scheduler makes every enqueued job a flow). §4.2.4.3's
-   default fetch and process the linked resource has no such step: it ends in "Fetch request with
-   processResponseConsumeBody set to …", and this engine's fetch parks on the flow's own pending register. The
-   document a session opens over is installed at the pre-boot BASELINE, where there is no flow — so triggering
-   here aborted the engine on a `<link rel=preload>` in the head, which is what every modern bundler emits.
-   Queueing a task HERE would invent a step §4.2.4.3 does not have and reorder the request against the rest of
-   the parse, so what moves is the MOMENT the trigger is performed and never the order of its steps. */
-void html_link_parsed(JSContext *ctx, lxb_dom_node_t *root);
-
-/* …AND THE FLOW THAT SERVES THEM, as a read and a perform. html_link_connected_due answers whether any document
-   this timeline can see still owes an inventoried element §4.6.8.20's browsing-context-connected time, writing
-   nothing; html_link_connected_step, asked only on its yes, runs that time for ONE element (or records that the
-   page removed what was left). Registered with the scheduler as a work item on the ONE frontier
-   (solver/engine.h's engine_set_link_connected_hooks), asked AHEAD of the document's own programs because in a
-   browser the parser connects a `<link>` during tree construction and every script of the document is written
-   after it. A host that runs neither has documents whose own preloads are never requested, which is a
-   lazy-chunk graph that never loads. */
-int  html_link_connected_due(JSContext *ctx);
-void html_link_connected_step(JSContext *ctx);
-
-/* HTML §7.5.10 "Destroying documents" step 5 for the inventory above: the running timeline stops owing the
-   destroyed Document (`realm`'s, still installed) its parsed links' connected time. Called from the destruction
-   while the flow performing it is switched in, so the write rides that flow's delta alone. */
-void html_link_document_destroyed(JSContext *realm);
+void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
+                            const char *old_val, size_t old_len, const char *val, size_t val_len);
 
 /* §4.2.4's `rel` SUPPORTED TOKENS, one keyword at a time — DOM §7.1 "Interface DOMTokenList"'s validation
    steps, reached through core/html/supported_tokens.c. The answer is this component's own classification of

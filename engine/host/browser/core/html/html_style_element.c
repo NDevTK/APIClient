@@ -33,6 +33,7 @@
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/frame/policy_container.h"
+#include "core/html/element_load_event.h"
 #include "core/html/html_style_element.h"
 #include "core/idl_args.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -174,6 +175,8 @@ bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
         if (!policy_allows_inline(csp_reporter(realm), document_policy(realm), CSP_INLINE_STYLE, el,
                                   (const char *)content, clen)) {
             if (content) lxb_dom_document_destroy_text(n->owner_document, content);
+            /* The section returns with no event; Chrome 159.0.8154.112 fires `error`. */
+            element_load_event_queue(realm, wrap, "error", TASK_SOURCE_DOM_MANIPULATION, /*delays*/ true);
             JS_FreeValue(realm, wrap);
             return false;
         }
@@ -243,11 +246,18 @@ void html_style_element_update_finish(StyleBlockUpdate *u)
     realm = document_realm_of(node_of(u->wrap));
     css_sheet_build_release(realm, &u->build);
     style_set_sheet(realm, u->wrap, u->sheet);   /* CONSUMES the sheet */
+    /* STEP 9, the queued task's fire. Steps 7 and 8 and its steps 4 and 5 put the element in the script-blocking
+       set and the render-blocking element set until that task has run, for its critical subresources; it has none
+       here, and Chrome 159.0.8154.112 holds neither set for such a sheet: the inline script and the frame after it
+       run before `load`.
+       Named residual. Not covered: an `@import` in the sheet, a critical subresource. Next diff builds: CSSOM §6.4's
+       CSSImportRule with its fetch, and the element in both sets until it ends. Absence shows as: an inline script
+       after `<style>@import url(x)</style>` reading computed styles without x's rules.
+       Named residual. Not covered: Chrome runs these steps for each of the removal and the insertion of a
+       `textContent` write, so it queues two events where one is queued here. Next diff builds: children changed
+       steps that say which of the two they are for. Absence shows as: one `load` after such a write. */
+    element_load_event_queue(realm, u->wrap, "load", TASK_SOURCE_NETWORKING, /*delays*/ true);
     JS_FreeValue(realm, u->wrap);
-    /* STEPS 7-8 are the RENDER-BLOCKING half — "if element contributes a script-blocking style sheet, append
-       element to its node document's script-blocking style sheet set", and the render-blocking of a matching
-       `media`. Both are about when the document is allowed to paint, and this engine paints nothing; the sheet
-       they would delay is already the one built above, so nothing observable is skipped. */
     *u = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
 }
 
@@ -275,6 +285,23 @@ static void style_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
     (void)ctx;   /* the MUTATING realm; §4.2.6's steps belong to the element's own, which it resolves itself */
     if (!style_element_is(parent)) return;
     html_style_element_update(lxb_dom_interface_element(parent));
+}
+
+void html_style_element_attr_changed(lxb_dom_element_t *el, const char *ns, const char *local)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if ((ns && *ns) || !style_element_is(n) || !node_is_connected(n)) return;
+    if (!strcmp(local, "type")) {
+        html_style_element_update(el);
+    } else if (!strcmp(local, "media")) {
+        JSContext *realm = document_realm_of(n);
+        JSValue wrap = node_wrap(realm, n), sheet = style_sheet_of(realm, wrap);
+
+        if (!JS_IsNull(sheet)) css_style_sheet_media_attribute_changed(realm, sheet, el);
+        JS_FreeValue(realm, sheet);
+        JS_FreeValue(realm, wrap);
+    }
 }
 
 bool html_style_element_parser_pop_updates(lxb_dom_node_t *n)

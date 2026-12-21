@@ -71,7 +71,8 @@ void document_open_visit(JSContext *ctx, DocumentOpenState *s, JSStepVisit *v);
 const char *document_open_script_forbidden(int stage, int base);
 
 /* HTML §8.4.2 "Closing the input stream" steps 3-6 — the script-created-parser test, the explicit "EOF"
-   character and running the tokenizer to it. Steps 1 and 2 are `close()`'s own two throws and stay with the
+   character and running the tokenizer to it, which a parser that is paused or executing a script does later in its
+   own turn. Steps 1 and 2 are `close()`'s own two throws and stay with the
    member (core/html/document_write.c), which shares them with §8.4.3. */
 void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom);
 
@@ -86,6 +87,17 @@ void document_open_stream_abort(JSContext *ctx, JSValueConst doc_obj, lxb_dom_do
 bool document_insertion_point_defined(JSContext *ctx, JSValueConst doc_obj);
 /* The parser's script nesting level. The functions from here on assert this flow holds the record. */
 int64_t document_parser_nesting(JSContext *ctx, JSValueConst doc_obj);
+/* The level a script the parser of `realm`'s Document prepares now stands at (HTML §13.2.6.4.8 increments it before
+   "prepare the script element"): 1 for the load's parser, whose record is not on the Document while it tokenizes. */
+int64_t document_parser_script_nesting(JSContext *realm);
+/* The record itself, owned, undefined while this flow holds none: its identity is the parser's, which §8.4.1 step
+   16 replaces. */
+JSValue document_parser_record(JSContext *ctx, JSValueConst doc_obj);
+/* Whether a script-created parser waits in its own task (script_created_parser.h), so a write only inserts, and
+   whether the explicit EOF character (§8.4.2 step 4) stands at the end of its input. */
+bool document_parser_paused(JSContext *ctx, JSValueConst doc_obj);
+void document_parser_set_paused(JSContext *ctx, JSValueConst doc_obj, bool paused);
+bool document_parser_eof_due(JSContext *ctx, JSValueConst doc_obj);
 /* §8.4.3 step 10: insert `text` into the input stream just before the insertion point. */
 void document_parser_insert(JSContext *ctx, JSValueConst doc_obj, const lxb_char_t *text, size_t size);
 /* Is the Document's pending parsing-blocking script a write left to the outer parser not null. */
@@ -98,11 +110,12 @@ void document_parser_process(JSContext *ctx, JSValueConst doc_obj, lxb_dom_docum
                              ScriptImmediate *script);
 /* Whether the parser is inside that step, so what it parses is text a write put there and not the response's. */
 bool document_parser_writing(void);
-/* A pending parsing-blocking script made at a nonzero script nesting level, moved onto the Document for the outer
-   parser (HTML §13.2.6.4.8, "If the script nesting level is not zero"), and taken back by the one that executes
-   it into `script` (empty on entry). */
+/* A pending parsing-blocking script moved onto the Document for the parser's own task: the outer parser's when a
+   write at a nonzero script nesting level made it (HTML §13.2.6.4.8, "If the script nesting level is not zero"),
+   and a script-created parser's (script_created_parser.h). It is taken back, if there is one, from the parser's
+   record `rec` (document_parser_record) into `script` (empty on entry) by the one that executes it. */
 void document_parser_hold_pending(JSContext *ctx, JSValueConst doc_obj, ScriptImmediate *script);
-void document_parser_take_pending(JSContext *ctx, JSValueConst doc_obj, ScriptImmediate *script);
+void document_parser_take_pending(JSContext *ctx, JSValueConst rec, ScriptImmediate *script);
 /* Around a script the parser executes: "Let the old insertion point have the same value as the current insertion
    point. Let the insertion point be just before the next input character", the nesting level incremented, and
    after it decremented and the old insertion point restored. Enter answers the old one for leave. Leave over a

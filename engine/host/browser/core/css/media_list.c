@@ -233,6 +233,13 @@ static void ml_changed(JSContext *ctx, JSValueConst self)
     JS_FreeValue(ctx, owner);
 }
 
+void media_list_set_text(JSContext *ctx, JSValueConst list, const char *text)
+{
+    DCHECK(media_list_is(ctx, list), "a media text was set on something that is not a MediaList");
+    ml_set_text(ctx, list, text);
+    ml_changed(ctx, list);
+}
+
 static JSValue js_ml_set_media_text(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     const char *v;
@@ -241,9 +248,8 @@ static JSValue js_ml_set_media_text(JSContext *ctx, JSValueConst this_val, JSVal
     if (!ml_here(ctx, this_val, "mediaText")) return JS_EXCEPTION;
     v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
-    ml_set_text(ctx, this_val, v);
+    media_list_set_text(ctx, this_val, v);
     JS_FreeCString(ctx, v);
-    ml_changed(ctx, this_val);
     return JS_UNDEFINED;
 }
 

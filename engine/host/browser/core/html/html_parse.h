@@ -243,6 +243,9 @@ size_t html_parse_document_write_to_script(lxb_html_document_t *document, const 
    pauses after this token and the report moves to that parse's caller. A parse with no such caller is a missing
    capability and crashes by name; its release arm runs nothing. */
 void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm);
+/* `link`, which this parse has just inserted in the body, holds its parser (script_blocking_style_sheet.h's
+   script_blocking_hold_parser): the parse pauses after this token, with no report. */
+void html_parse_pause_at_sheet(lxb_dom_node_t *link);
 
 /* §13.2.7 "The end" — the EOF token, and the insertion point becomes undefined. Crashes on a document whose
    stream is not open, because closing twice would hand lexbor a parser in the wrong stage and the second call

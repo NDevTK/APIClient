@@ -33,5 +33,8 @@ void html_parser_arm_enter(JSContext *ctx, lxb_html_document_t *document, JSValu
 void html_parser_arm_leave(JSContext *ctx, lxb_html_document_t *document, JSValue *snap, uint64_t *epoch);
 /* …and the close one arm performed, counted so a sibling still filling puts its own open state back. */
 void html_parser_arm_closed(lxb_html_document_t *document);
+/* The parser a sibling arm holds open, closed for an arm that holds none and opens its own (HTML §8.4.1 step 16).
+   Nothing is popped: the open elements are the sibling's, whose own record puts them back at its next turn. */
+void html_parser_arm_set_aside(JSContext *ctx, lxb_html_document_t *document);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_HTML_HTML_PARSER_SNAPSHOT_H */

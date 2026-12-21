@@ -312,7 +312,7 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
             document_meta_referrer_changed(lxb_dom_interface_element(n));
             /* HTML §4.6.8.20's "becomes browsing-context connected" time for a `<link>`, whose options read the
                document base URL now, before a later `<base>` of the markup is in the tree. */
-            html_link_inserted(ctx, lxb_dom_interface_element(n));
+            html_link_inserted(ctx, lxb_dom_interface_element(n), /*by_parser*/ true);
             /* HTML §4.8.3 The img element's insertion steps, and a `source` element's: a relevant mutation
                (§4.8.4.3.2 Reacting to DOM mutations), for the parsed element whose `src` arrived before it. */
             html_image_inserted(ctx, lxb_dom_interface_element(n));

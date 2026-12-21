@@ -336,6 +336,25 @@ bool css_style_sheet_disabled(JSValueConst sheet)
     return s->disabled;
 }
 
+void css_style_sheet_media_attribute_changed(JSContext *ctx, JSValueConst sheet, lxb_dom_element_t *owner)
+{
+    CssStyleSheetData *s = JS_GetOpaque(sheet, g_sheet_class);
+    size_t n = 0;
+    const lxb_char_t *v = lxb_dom_element_get_attribute(owner, (const lxb_char_t *)"media", 5, &n);
+    char *text = NULL;
+
+    DCHECK(s != NULL && css_style_sheet_owner_node(sheet) == lxb_dom_interface_node(owner),
+           "a style sheet's media followed the attribute of an element that is not its owner node");
+    if (v) {
+        text = lexbor_malloc(n + 1);
+        CHECK(text != NULL, "§6.1: OOM reading a style sheet owner's media attribute");
+        memcpy(text, v, n);
+        text[n] = '\0';
+    }
+    media_list_set_text(ctx, s->media, text);
+    free(text);
+}
+
 /* HTML §4.2.4.1 "Processing the media attribute"'s MUST, over §6.1's media state item. See css_style_sheet.h
    for why it is asked here and not at the fetch, and for why the empty collection answers true.
    THE SET IS PARSED PER ASK RATHER THAN CACHED, which is the same decision core/html/html_link.c's

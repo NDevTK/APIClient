@@ -35,6 +35,10 @@ void media_list_free(JSRuntime *rt);
    mutation can name the document it changes (core/rendering/visual_update.h). OWNED: the caller frees. */
 JSValue media_list_new(JSContext *ctx, const char *text, JSValueConst owner);
 
+/* `mediaText = text` over a sheet's or rule's list, for its owner's `media` content attribute; NULL is the empty
+   string. */
+void media_list_set_text(JSContext *ctx, JSValueConst list, const char *text);
+
 /* Is `v` a MediaList? The brand, for a caller holding something it took off an attribute. */
 bool media_list_is(JSContext *ctx, JSValueConst v);
 

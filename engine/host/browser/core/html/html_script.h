@@ -148,11 +148,16 @@ typedef struct {
        pending parsing-blocking scripts"), so it is reported as the inline run is. */
     char              *url;
     int64_t            slot;
+    /* Inline text that is the pending parsing-blocking script all the same: its Document has a style sheet that is
+       blocking scripts. */
+    bool               waits;
 } ScriptImmediate;
-#define SCRIPT_IMMEDIATE_EMPTY { NULL, 0, NULL, SCRIPT_TYPE_NONE, NULL, 0 }
+#define SCRIPT_IMMEDIATE_EMPTY { NULL, 0, NULL, SCRIPT_TYPE_NONE, NULL, 0, false }
 
 /* Whether the report names a script the parser executes before its next input character. */
 static inline bool html_script_immediate_owed(const ScriptImmediate *imm) { return imm->el != NULL; }
+/* Whether it is the Document's pending parsing-blocking script, rather than one to execute at once. */
+static inline bool html_script_immediate_blocks(const ScriptImmediate *imm) { return imm->url != NULL || imm->waits; }
 
 /* Release what a report owns and leave it empty. Idempotent, so a caller that has already handed the text to
    the execution below may still call it. */
@@ -207,6 +212,9 @@ typedef struct {
     JSValue             url;
     int64_t             slot;
     struct DynBody     *body;
+    JSValue             reply;   /* the park's landed reply, held while style sheets still block scripts */
+    JSValue             doc;     /* the parser's Document, for a pending parsing-blocking script */
+    bool                spun;    /* the parser spun the event loop for this script */
     uint8_t             stage;   /* SX_* in html_script.c — which step of "execute the script element" */
     uint8_t             phase;   /* step_call_run's own cursor */
     JSValue             cb[SCRIPT_EXEC_CB_SLOTS];
@@ -225,6 +233,14 @@ bool html_script_exec_owed(const ScriptExec *x);
 /* Adopt a non-empty report. `imm` is MOVED (left empty); the state is asserted idle, because two nested runs on
    one machine at one time is one of them being dropped. */
 void html_script_exec_begin(ScriptExec *x, ScriptImmediate *imm);
+/* HTML §13.2.7's "execute the pending parsing-blocking scripts", its wait for a pending parsing-blocking script: a
+   spin until its fetch has landed and its parser's Document has no style sheet that is blocking scripts. Answers
+   JS_STEP_SPIN, which the driving machine returns, or 0 once the script is to be run; an aborted parser's script is
+   dropped, which leaves the state idle. Any other script answers 0 at once. The machine stands on an empty execution
+   context stack. */
+int html_script_exec_wait(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr);
+/* Whether the script begun last made its parser spin; it stands until the next begin. */
+bool html_script_exec_spun(const ScriptExec *x);
 /* The ONE list of what this state owns, forwarded from the driving machine's own `visit`. */
 void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v);
 /* The finished run's close: asserts it holds no source text. Frees nothing; its references are the visit's. */

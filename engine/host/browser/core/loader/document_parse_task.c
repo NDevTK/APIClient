@@ -6,6 +6,8 @@
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/html/document_open.h"   /* the Document's parser record, shared with document.write */
+#include "core/html/html_parse.h"
+#include "core/html/script_blocking_style_sheet.h"
 #include "core/loader/document_load_timing.h"
 
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
@@ -20,6 +22,7 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     t->pepoch = 0;
     t->kept = JS_UNDEFINED;
     html_script_exec_init(&t->exec);
+    t->running = t->task_owed = false;
     t->style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
     document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
     document_load_parser_stand(realm, true);
@@ -73,6 +76,15 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
         t->load = NULL;
         return DOCUMENT_PARSE_ABORTED;
     }
+    if (t->task_owed) {
+        t->task_owed = false;
+        script_blocking_spin_task(ctx, realm, hdr);
+        return DOCUMENT_PARSE_SPIN;
+    }
+    if (script_blocking_parser_held(realm)) {
+        script_blocking_spin(ctx, realm, hdr);
+        return DOCUMENT_PARSE_SPIN;
+    }
     if (!document_load_ended(t->load) || !JS_IsUndefined(t->kept)) {
         ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
 
@@ -107,10 +119,10 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
         }
         if (html_script_immediate_owed(&imm)) {
             html_script_exec_begin(&t->exec, &imm);
-            document_parse_task_publish(ctx, t);
             return DOCUMENT_PARSE_PAUSED;
         }
-        if (!document_load_ended(t->load) || !JS_IsUndefined(t->kept)) return DOCUMENT_PARSE_FILLED;
+        if (!document_load_ended(t->load) || !JS_IsUndefined(t->kept) || script_blocking_parser_held(realm))
+            return DOCUMENT_PARSE_FILLED;
     }
     /* §13.2.7 "The end"'s EOF, in the item that filled the last byte, then HTML §13.2.6's steps for the elements
        the parse inserted that tree construction does not run at insertion (core/dom/document.h). The scripts the
@@ -137,9 +149,19 @@ int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JS
 
         dctx = document_realm_of(lxb_dom_interface_node(t->exec.el));
         DCHECK(dctx != NULL, "the script a parse paused at has no realm — the fill prepared it in that realm");
+        if (!t->running) {
+            /* The insertion point is undefined during the wait, so the record is published after it. */
+            r = html_script_exec_wait(realm, &t->exec, hdr);
+            if (r) return r;
+            if (!html_script_exec_owed(&t->exec)) return 0;   /* dropped with its parser, or moved to another Document */
+            document_parse_task_publish(realm, t);
+            t->running = true;
+        }
         r = html_script_exec_run(dctx, &t->exec, hdr, in, out_cb, out_argc);
         if (r) return r;
         in = JS_UNDEFINED;
+        t->running = false;
+        if (html_script_exec_spun(&t->exec)) t->task_owed = true;
         /* The script's end: the nesting level back to 0 and the insertion point undefined, then HTML §13.2.6.4.8's
            "At this stage, if the parser's Document's pending parsing-blocking script is not null", which at
            nesting level 0 executes it ("execute the pending parsing-blocking scripts"), the loop repeating while a
@@ -153,7 +175,6 @@ int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JS
             return 0;
         }
         html_script_exec_begin(&t->exec, &pending);
-        document_parse_task_publish(realm, t);
     }
 }
 
@@ -233,6 +254,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->parse.kept = JS_UNDEFINED;
     }
     html_script_exec_init(&s->parse.exec);
+    s->parse.running = s->parse.task_owed = false;
     s->parse.style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
     /* The parser stands from the baseline open (document_parse_task_new), so a timeline that has not reached its
        parse yet reads its Document mid-parse; only §7.5.11 lowers it before this arm's first fill. */
@@ -246,6 +268,8 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     switch (document_parse_task_fill(ctx, &s->parse, &s->hdr)) {
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_SPIN:
+        return JS_STEP_SPIN;
     case DOCUMENT_PARSE_CHECKPOINT:
         return JS_STEP_CHECKPOINT;   /* re-entered at this stage once the microtask queue is empty */
     case DOCUMENT_PARSE_PAUSED:

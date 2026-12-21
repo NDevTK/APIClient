@@ -1837,6 +1837,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     switch (document_parse_task_fill(ctx, &s->parse, &s->hdr)) {
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_SPIN:
+        return JS_STEP_SPIN;
     case DOCUMENT_PARSE_CHECKPOINT:
         return JS_STEP_CHECKPOINT;   /* re-entered at this stage once the microtask queue is empty */
     case DOCUMENT_PARSE_PAUSED:

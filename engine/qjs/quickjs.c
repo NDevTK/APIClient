@@ -27682,6 +27682,18 @@ bool JS_ParkedFlowSpins(JSRuntime *rt, int64_t key)
     return false;
 }
 
+int64_t JS_ParkedSpinKey(JSRuntime *rt, int i)
+{
+    struct list_head *el;
+
+    list_for_each(el, &rt->parked_flows) {
+        int64_t k = js_base_spin_key(list_entry(el, JSAsyncFunctionState, park_link));
+
+        if (k != 0 && i-- == 0) return k;
+    }
+    return 0;
+}
+
 void JS_EndParkedSpin(JSRuntime *rt, int64_t key)
 {
     struct list_head *el;
