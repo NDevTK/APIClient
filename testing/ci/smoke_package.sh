@@ -2,8 +2,10 @@
 # Runs one platform's unpacked package (testing/ci/package.sh) on its own runner against the seed $2, from the
 # package directory $1, as a person would: headless, then in its window through the package's run script where
 # the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host wrote
-# a result document (@RESULT) naming the seed's host, which the network process fetched and the engine ran. The
-# result file is $4 (testing/ci/report.sh).
+# its solving root's surface naming the seed's host, which the network process fetched and the engine ran: the
+# whole result document (@RESULT), which the host prints once at the session's end, or a partial
+# (@RESULTDELTA), which is all a window run prints while the person keeps its window open. The result file is $4
+# (testing/ci/report.sh).
 set -u
 pkg="$(cd "$1" && pwd)" seed="$2" seconds="$3" out="$4"
 cd "$(dirname "$0")/../.." || exit 2
@@ -21,7 +23,8 @@ judge() {
   echo "stopped with status $? after at most $seconds s"
   grep -E '^@E |panicked|DFAIL' "$log" | head -n 20
   grep -c '^@RESULT ' "$log" | sed 's/^/@RESULT lines: /'
-  grep '^@RESULT ' "$log" | grep -q -F "$host"
+  grep -c '^@RESULTDELTA ' "$log" | sed 's/^/@RESULTDELTA lines: /'
+  grep -E '^@RESULT(DELTA)? ' "$log" | grep -q -F "$host"
 }
 export -f judge
 export log seconds host

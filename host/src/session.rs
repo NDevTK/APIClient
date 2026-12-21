@@ -3535,11 +3535,12 @@ impl Session {
         // cadence, which orders nothing the scheduler runs. Every instance's gaps and every solving instance's
         // parked searches are folded, and the solving root's surface is printed as what changed since its last
         // partial (`@RESULTDELTA`); its whole document is printed once, at the end, and a peer's and the person's
-        // world's are other documents.
+        // world's are other documents. The step that ends an instance's frontier is read whatever the cadence, so
+        // a run that ends within it states its last surface while the session lasts (a window open on it).
         // Named residual. Not covered: the engine composes the whole surface document for each partial. Next
         // diff builds: qjs_surface_document answering only the records changed since its last answer. Absence
         // shows as: the zone's time per partial growing with the surface while its delta stays small.
-        if me.last_partial.elapsed() >= Duration::from_millis(750) {
+        if step == ENGINE_STEP_DONE || me.last_partial.elapsed() >= Duration::from_millis(750) {
             let doc = result_members(&me.process.qjs_surface_document()?)?;
             fold_gaps(&mut self.store, me, &doc)?;
             if !me.observed {
