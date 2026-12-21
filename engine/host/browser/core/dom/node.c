@@ -1,44 +1,19 @@
-/* THE NODE INTERFACE — DOM §4.4, and the CharacterData nodes on top of it (§4.10).
- *
- * WHY THIS EXISTS SEPARATELY FROM element.c. The wrapper table used to be keyed on lxb_dom_element_t, so an
- * ELEMENT was the only thing this engine could hand a page. Everything else in a real tree — Text, Comment —
- * had no wrapper at all, and the consequences were four separate lines in the WPT gap list that were all this
- * one hole: `document.createTextNode` was "not a function"; appendChild and removeChild asserted on "something
- * that is not an element wrapper"; and `Text`/`Comment` were undefined globals. A tree API whose only node kind
- * is Element cannot represent the document it just parsed.
- *
- * IDENTITY IS THE INVARIANT, and it is the reason this is a table rather than a fresh object per call. A page
- * compares nodes constantly (`n === el.firstChild`, a Set of visited nodes, a WeakMap keyed by node), and a
- * fresh wrapper per lookup makes every one of those silently false — the page then re-walks, re-binds and
- * re-inserts, and the engine reports a surface built out of that confusion instead of the page's.
- *
- * ONE CLASS, PROTOTYPE BY TYPE. Every wrapper is the same JS class (so one opaque, one table, one identity
- * rule); which members it carries is decided by the node's Lexbor type. That keeps `node_of` total — any
- * wrapper answers with its node — while an Element-only member still asserts it is on an Element.
- *
- * AND THE PROTOTYPE IS A REAL PROTOTYPE. The members used to be COPIED onto every wrapper — node_wrap ran
- * JS_SetPropertyFunctionList, and element.c registered an INSTALLER callback that ran again per element. That is
- * not what an interface is, and three things followed from it. `a.getAttribute === b.getAttribute` was FALSE for
- * two elements of one document, so a page that lifts a method off one node and applies it to another (which the
- * spec guarantees) was comparing and caching against a different function every time. There was no
- * `Element.prototype`, so `Element.prototype.contains.call(x)` and every feature test spelled that way found
- * nothing. And every member cost one closure per node.
- *
- * So the interfaces are prototype objects and a wrapper is one JS_NewObjectProtoClass with nothing installed on
- * it. Which prototype a node gets is its Lexbor TYPE mapped through the DOM's own interface hierarchy: Element
- * for an element, CharacterData for Text and Comment, Node for everything else. A component that owns a derived
- * interface REGISTERS its prototype here (element.c owns Element) so that node_wrap stays the ONE place a
- * wrapper is built — two builders is two identity tables, which is no identity at all.
- *
- * READS are pure Lexbor and run no page code, so they are ordinary C. WRITES go through the solver's
- * chokepoints (dom_cow_*) because a DOM write is per-flow TIME-TRAVEL state: two forked arms mutate the same
- * tree differently and each reads back its own. */
+/* DOM §4.4 "Interface Node" and §4.10 "Interface CharacterData", with the mutation algorithms of §4.2.3 and the
+   wrapper of every node.
+
+   A node has one wrapper for as long as it exists, because a page compares nodes and keys maps by them.
+   node_wrap is the only place a wrapper is built.
+
+   A wrapper carries no members of its own. Its prototype is this realm's interface prototype object for the
+   node's Lexbor type, or for an element the one its namespace's component names.
+
+   A read is a plain Lexbor read. A write goes through solver/dom_cow.h, because the tree is per-flow state. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
-#include <lexbor/html/html.h>   /* <template>'s content fragment — see the clone walk */
+#include <lexbor/html/html.h>   /* <template>'s content fragment */
 #include <lexbor/ns/ns.h>
 
 #include "check.h"
@@ -54,60 +29,49 @@
 #include "core/dom/slot.h"
 #include "core/dom/collections.h"
 #include "core/dom/range.h"
-#include "core/dom/node_remove.h"   /* §4.2.3 remove, the machine removeChild runs */
-#include "core/dom/node_insert.h"   /* §4.2.3 insert, the machine appendChild and insertBefore run */
-#include "core/dom/node_replace.h"  /* §4.2.3 replace and replace all, which replaceChild and the mixins run */
+#include "core/dom/node_remove.h"   /* §4.2.3 remove */
+#include "core/dom/node_insert.h"   /* §4.2.3 insert */
+#include "core/dom/node_replace.h"  /* §4.2.3 replace and replace all */
 #include "core/timing/thread_work.h"
-#include "core/dom/node_iterator.h"   /* §6.1's pre-remove steps, which §4.2.3's move runs at its step 10 */
-#include "core/xml/xml_name.h"   /* §4.13 step 1's `Name` production is XML's, referenced by the DOM */
+#include "core/dom/node_iterator.h"
+#include "core/xml/xml_name.h"   /* §4.13's processing instruction target is an XML Name */
 #include "quickjs-step.h"
 #include "core/idl_args.h"
-#include "core/idl_index_arg.h"   /* §4.10 / §4.11's `unsigned long` operands, known and unknown */
-#include "core/idl_name_chain.h"   /* §4.4's namespace lookups, over an unknown the page must name */
+#include "core/idl_index_arg.h"   /* §4.10 and §4.11's `unsigned long` arguments */
+#include "core/idl_name_chain.h"   /* §4.4's namespace lookups over an unknown */
 #include "core/realm.h"
 #include "core/dom/document.h"
-#include "solver/static_guard.h"   /* STATIC_REGISTRY */
-#include "core/dom/element.h"   /* element_create_ns / element_free — §4.4 "clone a node"'s element half */
-#include "core/dom/document_type.h"   /* document_type_is — DocumentType includes ChildNode */
-#include "core/dom/node_ns.h"   /* §4.4's two namespace WALKS, which its three lookup members each call once */
-#include "core/dom/attr_list.h"    /* dom_attr_clone / dom_attr_attach — §4.4 step 2's attribute half */
-#include "core/dom/attr.h"         /* §4.9.2's Attr value, the Attr arm of nodeValue and textContent */
-#include "core/loader/data_block.h"   /* HTML §4.12.1: the two doors a data block's own text leaves by */
-#include "core/dom/name_intern.h"  /* §4.4's names in the COPY's document — see clone_element_into */
-#include "core/dom/node_heap.h"    /* …and whose arenas the node's BYTES are in, which §4.5 also decides */
-#include "core/dom/node_interface.h" /* …and which C struct those names mean, on create AND on destroy */
-#include "core/dom/text_content.h" /* §4.4's "switching on the interface node implements", answered in ONE place */
-#include "core/dom/names.h"   /* DOM §1.4 Name validation's "valid attribute local name" — §4.13's setAttribute
-                                and toggleAttribute step 1, and NOT the XML `Name` production a target is */
-#include "core/xml/xml_pseudo_attr.h" /* DOM §4.13's "update attributes from data" step 2, "the parsing result
-                                         of invoking the rules for parsing pseudo-attributes from a string" */
-/* §4.5 adopt's step 3 arm. The DOM defines a node's custom element registry and the standard states the
-   re-derivation right here, in §4.5; HTML owns what a registry IS. shadow_root.c reaches across the same
-   boundary for the same reason. */
+#include "solver/static_guard.h"
+#include "core/dom/element.h"   /* the element half of §4.4's clone a node */
+#include "core/dom/document_type.h"
+#include "core/dom/node_ns.h"   /* §4.4's namespace walks */
+#include "core/dom/attr_list.h"    /* the attribute half of §4.4's clone a node */
+#include "core/dom/attr.h"
+#include "core/loader/data_block.h"   /* HTML §4.12.1's data block text */
+#include "core/dom/name_intern.h"  /* a node's names belong to its document */
+#include "core/dom/node_heap.h"    /* and its storage to the agent */
+#include "core/dom/node_interface.h"
+#include "core/dom/text_content.h"
+#include "core/dom/names.h"   /* DOM §1.4's valid attribute local name, for §4.13's setAttribute and toggleAttribute */
+#include "core/xml/xml_pseudo_attr.h" /* §4.13's update attributes from data */
 #include "core/html/custom_elements.h"
-#include "core/html/html_form_named.h"   /* HTML §4.10.3's form wrapper class, a legacy platform object */
-#include "core/html/html_select.h"       /* HTML §4.10.7 The select element's wrapper class, likewise */
+#include "core/html/html_form_named.h"   /* HTML §4.10.3's form wrapper class */
+#include "core/html/html_select.h"       /* HTML §4.10.7's select wrapper class */
 #include "core/html/html_script.h"
-#include "core/html/nonce_attribute.h"   /* §2.5.6's cloning steps, on §4.4 step 3 beside HTML §4.12.1.1's */
+#include "core/html/nonce_attribute.h"   /* HTML §3.2.6.6's cloning steps for a nonce */
 #include "solver/engine.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/frame/window.h"
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/core/base.h>
 
 static const IdlArgType IDL_1NSTR[1] = { IDL_DOMSTRING_NULLABLE };
 
 static JSClassID g_node_class;
 
-/* THE INTERFACE PER NODE TYPE, AS A CLASS ID RATHER THAN A PROTOTYPE. Indexed by lxb_dom_node_type_t, filled
-   with Node's class at init so that a node kind no derived component claims is honestly a Node rather than a
-   bare object.
-   IT HOLDS CLASS IDS BECAUSE THE PROTOTYPES ARE PER REALM AND THIS TABLE IS NOT. §3.7 gives every realm its own
-   interface prototype objects — and here that decides ANSWERS, since a C member runs in the realm that DEFINED
-   it — so a table OF PROTOTYPES could only ever hold one document's. A class id is agent-scoped and immutable,
-   and quickjs's per-context class-proto slot is where each realm's actual prototype lives. That also dissolves
-   the registration ORDER problem: a component claims its node type ONCE per agent, and fills its own realm's
-   slot whenever that realm is built, in whatever order realms happen. */
+/* The class of each Lexbor node type, whose per-context prototype slot holds the realm's interface prototype
+   object. A type no component claims has Node's. Class ids and not prototypes, because Web IDL §3.7 gives each
+   realm its own prototypes and this table is the agent's. */
 static JSClassID g_type_class[LXB_DOM_NODE_TYPE_LAST_ENTRY];
 static JSClassID g_chardata_class, g_text_class, g_comment_class, g_cdata_class, g_pi_class;
 static int     g_protos_ready;
@@ -127,29 +91,23 @@ STATIC_REGISTRY static int g_wrap_n;   /* how many nodes hold a NodeWrap */
 
 static NodeWrap *node_wrap_rec(const lxb_dom_node_t *n) { return (NodeWrap *)n->user; }
 
-/* THE MAP'S REFERENCE IS THE WRAPPER'S REALM'S. A C table is invisible to the collector, so a reference it holds
-   reads as rooted from outside the graph, and a child realm whose Document was ever wrapped could never be
-   collected: map -> Document wrapper -> the realm's prototypes -> the realm, whose teardown is the only thing that
-   destroys the nodes whose death releases the entry. So each entry belongs to the realm that created its wrapper:
-   that realm's mark hook (document.c's document_realm_mark) reports the entry's reference as one of its own edges
-   (node_wrap_realm_mark), and its teardown (navigable.c) releases what its document's destruction did not
-   (node_wrap_realm_teardown). The creation realm is the owner because it is the wrapper's [[Realm]] in every
-   world; a node's document is time-travelled per flow, and an edge must be reported by exactly one GC object.
-   Named residual. Not covered: a browser keeps a node's wrapper alive while the node is in a live document,
-   also when the node was adopted out of the realm that created its wrapper and nothing in JS holds the wrapper.
-   Here the creation realm's teardown forgets that entry, so the node's next wrapper is a new object and its
-   internal slots start empty. Next diff builds: the edge reported from the node's current tree owner, once a
-   per-world owner can be one edge. Absence shows as: an expando or an internal slot (a scroll position) set on a
-   node adopted out of a realm since collected reads as never written. */
+/* The wrappers a realm created, which own the collector edges to them. A reference held by a C table looks like
+   a root to the collector, so a child realm whose document was ever wrapped could never be collected. The
+   realm's mark hook reports its entries (node_wrap_realm_mark) and its teardown releases them
+   (node_wrap_realm_teardown). The creating realm owns an entry because it is the wrapper's [[Realm]] in every
+   world, where a node's document differs from flow to flow.
+
+   Named residual. Not covered: a node adopted out of the realm that created its wrapper, when that realm is
+   torn down; its next wrapper is a new object with empty internal slots, where a browser keeps the wrapper of a
+   node in a live document. Next diff builds: the edge reported from the node's current tree owner, once a
+   per-world owner can be one edge. Absence shows as: an expando set on such a node reads as never written. */
 typedef struct { JSContext *realm; lxb_dom_node_t **nodes; int n, cap; } RealmWraps;
-/* The identity table's index by realm, read only by the collector's mark and the realm's teardown. */
+/* Indexed by realm, for the collector's mark and the realm's teardown. */
 STATIC_REGISTRY static RealmWraps *g_rwraps;      /* g_rwrap_cap slots, a power of two; a NULL `realm` is empty */
 STATIC_REGISTRY static int         g_rwrap_n, g_rwrap_cap;
 
-/* The agent's runtime. Every wrapper record holds strong references (see node_wrap_forget), and the site that
-   releases them is a node's destroy, which reaches this file with a lexbor node and nothing else; releasing a
-   reference is a JSRuntime operation, and the agent's nodes come out of its one node heap, so node_init names
-   the one runtime. */
+/* The agent's runtime, for the release of a wrapper record when its node is destroyed: Lexbor calls with the
+   node alone. */
 static JSRuntime *g_agent_rt;
 
 void node_wrap_stats(long *n, long *realms) { if (n) *n = g_wrap_n; if (realms) *realms = g_rwrap_n; }
@@ -275,20 +233,15 @@ static JSClassID node_wrap_class(lxb_dom_node_t *n)
     return html_form_named_class();
 }
 
-/* §4.7: A ShadowRoot IS A DocumentFragment. Lexbor gives a shadow root its own node type — which is what makes
-   "is this a shadow root" answerable with no realm in hand, and which every §4.8 algorithm needs — so the two
-   facts are stated once, here, rather than as a `||` at each of the ten places the standard says
-   "DocumentFragment" and means both. A rule written over a DocumentFragment covers a shadow root; a rule about
-   the SHADOW ROOT asks shadow_root_is. */
+/* A ShadowRoot is a DocumentFragment (DOM §4.8), though Lexbor gives it a node type of its own. A rule about
+   shadow roots alone asks shadow_root_is. */
 bool node_is_document_fragment(const lxb_dom_node_t *n)
 {
     return n != NULL && (n->type == LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT ||
                          n->type == LXB_DOM_NODE_TYPE_SHADOW_ROOT);
 }
 
-/* THE NODE TYPE THE STANDARD EXPOSES, which is not always lexbor's. §4.4's `nodeType` is an interface-level
-   fact and ShadowRoot's interface is DocumentFragment's, so a shadow root answers 11 — lexbor's own 14 is an
-   implementation detail of how this engine tells one apart and is never a number a page sees. */
+/* The node type a page sees: a shadow root is a DocumentFragment, 11, and not Lexbor's 14. */
 static int node_spec_type(const lxb_dom_node_t *n)
 {
     return (n->type == LXB_DOM_NODE_TYPE_SHADOW_ROOT) ? (int)LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT : (int)n->type;
@@ -298,7 +251,7 @@ static int node_spec_type(const lxb_dom_node_t *n)
    (idl_install_accessor_this), so a receiver that fails it never reaches one. */
 #define BRAND_SKIPPED "reaching the body means idl_install_accessor_this did not brand the receiver"
 
-/* §4.4 nodeType — the numeric constants a page switches on. */
+/* §4.4 `nodeType`. */
 static JSValue js_node_get_type(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -308,8 +261,7 @@ static JSValue js_node_get_type(JSContext *ctx, JSValueConst this_val, int magic
     return JS_NewInt32(ctx, node_spec_type(n));
 }
 
-/* §4.4 nodeName: an element's is its qualified name uppercased by the HTML serialiser Lexbor already applies;
-   a text node's is "#text" and a comment's "#comment", which the spec fixes rather than derives. */
+/* §4.4 `nodeName`. Lexbor's name of an element is its qualified name, in uppercase for an HTML element. */
 static JSValue js_node_get_name(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -320,15 +272,13 @@ static JSValue js_node_get_name(JSContext *ctx, JSValueConst this_val, int magic
     DCHECK(n != NULL, "Node.nodeName ran on a receiver that implements no Node — " BRAND_SKIPPED);
     if (n->type == LXB_DOM_NODE_TYPE_TEXT)    return JS_NewString(ctx, "#text");
     if (n->type == LXB_DOM_NODE_TYPE_COMMENT) return JS_NewString(ctx, "#comment");
-    /* §4.4's table gives a DocumentFragment "#document-fragment", and a ShadowRoot IS one — lexbor's
-       lxb_dom_node_name has no row for its own shadow-root type and would answer the empty string. */
+    /* lxb_dom_node_name has no row for a shadow root. */
     if (n->type == LXB_DOM_NODE_TYPE_SHADOW_ROOT) return JS_NewString(ctx, "#document-fragment");
     s = lxb_dom_node_name(n, &len);
     return s ? JS_NewStringLen(ctx, (const char *)s, len) : JS_NewString(ctx, "");
 }
 
-/* §4.4 the tree accessors. Pure pointer reads off the tree the running flow sees — which is the flow's own
-   tree, because every mutation went through the COW delta. */
+/* §4.4's tree accessors. */
 static JSValue js_node_tree(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -344,9 +294,7 @@ static JSValue js_node_tree(JSContext *ctx, JSValueConst this_val, int magic)
     }
 }
 
-/* §4.4 childNodes — a LIVE NodeList, [SameObject], counted off the tree at the moment it is asked. It was a
-   static array, which is wrong in the way that costs a page its render: read `.length`, append a row, read it
-   again, and the answer did not move. */
+/* §4.4 `childNodes`, a live NodeList. */
 static JSValue js_node_child_nodes(JSContext *ctx, JSValueConst this_val, int magic)
 {
     (void)magic;
@@ -354,25 +302,12 @@ static JSValue js_node_child_nodes(JSContext *ctx, JSValueConst this_val, int ma
     return collections_child_nodes(ctx, this_val);
 }
 
-/* §4.4 appendChild — the per-flow chokepoint, returning the node the spec returns (pages chain on it). */
-
-/* A newly inserted <script> is PREPARED (HTML 4.12.1) by the element component, which owns that rule; the base
-   asks for it through this hook so node.c does not have to know what a script is. */
-/* AN ELEMENT'S INTERFACE IS KEYED BY ITS TAG, which is HTML's mapping and not the DOM's — this table is keyed
-   by node TYPE and cannot answer it. So the html layer registers the answer and node_wrap ASKS, which keeps it
-   the ONE place a wrapper is built. Not a fallback and nothing to select against: there is exactly one answer
-   per element, and an element wrapped before the resolver exists is a DCHECK, not a degraded path. */
-/* WHICH INTERFACE AN ELEMENT WEARS, PER NAMESPACE — each namespace's specification answers for its own elements
-   (HTML §3.2.2 for HTML's, SVG 2 for SVG's), and it takes a REALM because the prototype it names is that realm's.
-   OWNED, like every other per-realm prototype read. A namespace with no resolver is answered by DOM §4.5's
-   default: "The element interface for any name and namespace is Element, unless stated otherwise." */
+/* Each namespace's resolver of an element's interface (HTML §3.2.2 for its own elements, SVG 2 for its). It
+   returns the given realm's prototype, owned by the caller. */
 static JSValue (*g_element_resolver[LXB_NS__LAST_ENTRY])(JSContext *ctx, lxb_dom_element_t *el);
 void node_set_element_resolver(lxb_ns_id_t ns, JSValue (*fn)(JSContext *ctx, lxb_dom_element_t *el))
 {
-    /* ONE CLAIMANT PER NAMESPACE, AND NULL GIVES IT BACK. The slot is this file's and the answer is the
-       namespace's component, so its free releases it and node_free asserts that it did — a resolver left
-       pointing into a component the cascade has already torn down is the defect core/agent_state.h found in
-       idb_transaction. */
+    /* NULL releases the slot, which node_free asserts was done. */
     DCHECK(ns > LXB_NS__UNDEF && ns < LXB_NS__LAST_ENTRY,
            "an element-interface resolver was claimed for a namespace id Lexbor does not define");
     DCHECK(fn == NULL || g_element_resolver[ns] == NULL,
@@ -383,9 +318,8 @@ void node_set_element_resolver(lxb_ns_id_t ns, JSValue (*fn)(JSContext *ctx, lxb
     g_element_resolver[ns] = fn;
 }
 
-/* The prototype an element's wrapper is built with: its namespace's resolver's answer, or DOM §4.5's Element
-   default for a namespace no resolver claims, which includes every id Lexbor allocates past its own enum for a
-   namespace URI it was handed. OWNED. */
+/* The prototype of an element's wrapper: its namespace's resolver's answer, or Element's where none is
+   registered (DOM §4.9), as for every namespace Lexbor numbers past its own enum. Owned. */
 static JSValue node_element_interface_proto(JSContext *ctx, lxb_dom_element_t *el)
 {
     lxb_ns_id_t ns = lxb_dom_interface_node(el)->ns;
@@ -395,12 +329,7 @@ static JSValue node_element_interface_proto(JSContext *ctx, lxb_dom_element_t *e
     return element_proto(ctx);
 }
 
-/* DOM §4.8's HOST OF A SHADOW ROOT, wrapped — the one climb the standard has that leaves a tree for the thing
-   containing it, and TWO §4.8 sentences make it: a shadow root's get the parent answers with its host, and
-   retargeting step 2 sets A to its root's host. Written once because the ASSERTION is the reason: node_wrap
-   answers JS_NULL for no node, so a hostless shadow root would have made both of them return "nothing above
-   this" — an event that silently stops at the shadow boundary, and an object hidden from a listener reported to
-   it as null. `n` is already established to be a shadow root by both callers. OWNED. */
+/* The wrapper of a shadow root's host. `n` is a shadow root. Owned. */
 static JSValue node_shadow_host_wrap(JSContext *ctx, const lxb_dom_node_t *n)
 {
     lxb_dom_element_t *host = shadow_root_host(n);
@@ -411,18 +340,8 @@ static JSValue node_shadow_host_wrap(JSContext *ctx, const lxb_dom_node_t *n)
     return node_wrap(ctx, lxb_dom_interface_node(host));
 }
 
-/* §2.9's GET THE PARENT, answered for the events layer one step at a time — DOM §4.4: "A node's get the parent
-   algorithm, given an event, returns the node's assigned slot, if node is assigned; otherwise node's parent",
-   and DOM §4.5 "Interface Document" overrides it for a DOCUMENT: "returns null if event's type attribute value
-   is `load` or document does not have a browsing context; otherwise the document's relevant global object."
- *
- * IT REPLACED AN "ANCESTORS" LIST, and the list could not express either override. Its caller appended the
- * running realm's window above whatever it returned, so a DETACHED div's bubbling event propagated to the
- * window, and a document's `load` propagated there too — the one type the spec stops. It could not express the
- * relevant-global half either: the window above a document is THAT DOCUMENT'S, and a list of nodes has nowhere
- * to say so, which is why the append read the realm that happened to be running.
- * NULL for anything that is not a node — an AbortSignal, a Request, a MessagePort — which is §2.7's own default
- * and gives a path of one, and which the list had to spell as "undefined, not an empty array". */
+/* DOM §2.9's get the parent for a node: its assigned slot, or its parent (§4.4). A document's is its Window,
+   but null for `load` (§4.5), and a shadow root's is its host. Null for a target that is not a node. Owned. */
 static JSValue node_get_parent(JSContext *ctx, JSValueConst target, JSValueConst ev)
 {
     lxb_dom_node_t *n = node_of(target);
@@ -439,19 +358,14 @@ static JSValue node_get_parent(JSContext *ctx, JSValueConst target, JSValueConst
         JS_FreeValue(ctx, type);
         if (is_load)
             return JS_NULL;
-        /* "the document's relevant global object" — THIS document's realm, not the running one. A same-origin
-           parent dispatching into a child's document is one agent and one flow, so the realm that is executing
-           is routinely not the one the event is travelling through. */
-        win = document_window_of(n);   /* BORROWED there; get the parent answers OWNED, like node_wrap */
+        /* The document's own Window, whose realm need not be the running one. */
+        win = document_window_of(n);   /* borrowed */
         DCHECK(JS_IsNull(win) || JS_IsObject(win),
                "a document answered its get the parent with something that is not a Window and is not null");
         return JS_DupValue(ctx, win);
     }
-    /* DOM §4.8: "A shadow root's get the parent algorithm, given an event, returns null if event's composed flag is
-       unset and shadow root is the root of event's path's FIRST event path item's invocation target; otherwise
-       shadow root's host." That condition is the whole of what stops a non-composed event escaping the tree it
-       was dispatched in — and its "first path item" half is why a non-composed event dispatched AT THE HOST
-       still reaches the document: the host's root is not this shadow root. */
+    /* §4.8: an event that is not composed stops at the root of the tree it was dispatched in. One dispatched at
+       the host is not inside that tree and goes on. */
     if (shadow_root_is(n)) {
         if (!event_composed(ctx, ev)) {
             JSValue first = event_path_first_invocation_target(ctx, ev);
@@ -464,10 +378,6 @@ static JSValue node_get_parent(JSContext *ctx, JSValueConst target, JSValueConst
         }
         return node_shadow_host_wrap(ctx, n);
     }
-    /* §4.4: "A node's get the parent algorithm, given an event, returns the node's ASSIGNED SLOT, if node is
-       assigned; otherwise node's parent." A slotted node's event therefore travels through the shadow tree that
-       renders it rather than up its own light-tree ancestors — which is the whole reason §2.9's walk carries a
-       `slottable` and a slot-in-closed-tree flag, and why it can assert that the parent it gets back is a slot. */
     {
         lxb_dom_node_t *slot = slot_assigned_slot(ctx, n);
         if (slot)
@@ -476,8 +386,7 @@ static JSValue node_get_parent(JSContext *ctx, JSValueConst target, JSValueConst
     return node_wrap(ctx, n->parent);
 }
 
-/* §4.4's ROOT as §2.9 asks it — of an EventTarget, which may be a Window. JS_NULL says "not a node", which is
-   the same answer the walk needs for step 6.9.6's "parent is a node and …". OWNED, like node_wrap. */
+/* §4.4's root, or JS_NULL for a target that is not a node. Owned. */
 static JSValue node_event_root(JSContext *ctx, JSValueConst target)
 {
     lxb_dom_node_t *n = node_of(target);
@@ -512,24 +421,18 @@ static bool node_event_is_assigned_slottable(JSContext *ctx, JSValueConst target
     return slot_assigned_slot(ctx, node_of(target)) != NULL;
 }
 
-/* DOM §4.8's relation, over EventTargets — the relation itself is shadow_root.c's, because it is a fact about the
-   tree and has three callers with nothing else in common. */
 static bool node_event_is_shadow_including_inclusive_ancestor(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
     (void)ctx;
     return shadow_root_is_shadow_including_inclusive_ancestor(node_of(a), node_of(b));
 }
 
-/* §2.7's DEFAULT PASSIVE VALUE, the half that is a tree question: is this target the Window, the node document
-   itself, its document element, or its body. The event-TYPE half is the events layer's, which is why this
-   answers only about the target. */
+/* The target half of §2.7's default passive value: the Window, the document, its document element or its body. */
 static bool node_default_passive_target(JSContext *ctx, JSValueConst target)
 {
     lxb_dom_node_t *n = node_of(target);
 
     if (!n) {
-        /* not a node — the only other target the spec's list names is a WINDOW, and a realm's global is the
-           one object that is one. */
         JSValue g = JS_GetGlobalObject(ctx);
         bool same = JS_VALUE_GET_PTR(g) == JS_VALUE_GET_PTR(target);
         JS_FreeValue(ctx, g);
@@ -538,13 +441,7 @@ static bool node_default_passive_target(JSContext *ctx, JSValueConst target)
     return document_is_passive_default_node(n);
 }
 
-/* DOM §4.8's HOST OF A SHADOW ROOT — retargeting step 2's "set A to A's root's host", and the only tree question in
-   this list whose answer is a node of a DIFFERENT tree than the node it was asked about. `root` climbs INSIDE a
-   tree and stops at the shadow root; this is the step that leaves it, so the two together are what make the
-   retargeting loop terminate at the document tree.
-   JS_NULL for anything that is not a shadow root — the same "not a shadow root" answer node_event_shadow_root_mode
-   gives, asked of an EventTarget because §2.9 hands over path entries it has not established are nodes at all.
-   OWNED, like node_wrap. */
+/* A shadow root's host (§4.8), for the retargeting algorithm; JS_NULL for anything else. Owned. */
 static JSValue node_event_shadow_host(JSContext *ctx, JSValueConst target)
 {
     lxb_dom_node_t *n = node_of(target);
@@ -575,9 +472,7 @@ static const EventTargetTree NODE_EVENT_TREE = {
     node_event_document_realm, document_global_not_fully_active
 };
 
-/* §4.2.3's CHILDREN CHANGED STEPS — see node.h for why they are their own list. Fired from the three callers
-   the standard names: `insert` and `remove` below, and §4.10's `replace data` (node_cd_replace_data, and §4.4
-   normalize's step 4, which IS a replace data written out). */
+/* §4.2.3's children changed steps (node.h), run by insert, by remove, and by §4.10's replace data. */
 #define NODE_CHILDREN_CHANGED_HOOKS_MAX 4
 static NodeChildrenChangedHook g_cc_hooks[NODE_CHILDREN_CHANGED_HOOKS_MAX];
 static int g_cc_hook_n;
@@ -586,8 +481,7 @@ void node_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
 {
     int i;
 
-    /* "If node's parent is non-null" — `replace data` on a parentless text node changes nobody's children, and
-       a removal from a fragment root that is itself detached still has a parent to tell. */
+    /* Replace data on a node with no parent changes nobody's children. */
     if (!parent) return;
     for (i = 0; i < g_cc_hook_n; i++)
         g_cc_hooks[i](ctx, parent);
@@ -602,9 +496,8 @@ void node_add_children_changed_hook(NodeChildrenChangedHook fn)
     g_cc_hooks[g_cc_hook_n++] = fn;
 }
 
-/* §4.2.3's moving steps (see node.h). A move is the one tree write that must reach neither the insertion nor
-   the removing steps, so the move algorithm calls this list by name, at its own step 24.2, and nothing else
-   can. */
+/* §4.2.3's moving steps (node.h). Only the move algorithm runs them, and it runs neither the insertion nor the
+   removing steps. */
 #define NODE_MOVING_HOOKS_MAX 4
 static NodeMovingHook g_moving_hooks[NODE_MOVING_HOOKS_MAX];
 static int g_moving_hook_n;
@@ -619,48 +512,27 @@ void node_add_moving_hook(NodeMovingHook fn)
     g_moving_hooks[g_moving_hook_n++] = fn;
 }
 
-/* ---- DOM §4.5 "ADOPT A NODE" ----------------------------------------------------------------------------
- *
- * ONLY STEP 2 OF IT EXISTED, inline in the insert helper, and step 2 is the one step that is not about
- * adoption at all — it is the removal that makes a move a move. Everything the algorithm is FOR was missing:
- * a node inserted into another document kept the node document it was created in, so `ownerDocument` lied,
- * `document.createElement` on the wrong document's behalf built attributes that disagreed with their element
- * (attr_list.c asserts exactly that pairing), a custom element moved between documents got no
- * `adoptedCallback`, its registry was never re-derived, and a `<template>` carried its contents into a
- * document that is not their owner. Nothing threw for any of it.
- *
- * The walk is iterative over a heap stack of frames (core/dom/node_adopt.h), one descendant per node_adopt_step,
- * so a step machine rests between descendants and a page's depth never reaches the C stack. A frame is one
- * invocation of adopt: step 3.4's adopting steps for a `<template>` adopt its contents into a different document,
- * a nested invocation with its own document and oldDocument. The outer frame's cursor advances before the nested
- * frame is pushed, so the nested walk runs between this descendant and the next, the order step 3.4 states. */
+/* DOM §4.5's adopt. The walk of step 3 keeps a stack of frames (core/dom/node_adopt.h) and visits one
+   descendant for each node_adopt_step, so a machine can rest between descendants. A frame is one invocation of
+   adopt: step 3.4 adopts a `<template>`'s contents into another document, which is an invocation of its own,
+   and it runs before the outer walk's next descendant. */
 
-/* §4.4's NODE DOCUMENT as a Lexbor question: a Document IS its own, and lexbor says so through the same
-   field, but reading it through one place is what keeps the assert below honest for both. */
+/* §4.4's node document. A document is its own. */
 static lxb_dom_document_t *node_document_of(lxb_dom_node_t *n)
 {
     if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) return lxb_dom_interface_document(n);
     return n->owner_document;
 }
 
-/* DOM §4.5 adopt STEP 3.1 — "set inclusiveDescendant's node document to document", and step 3.3.1's same write
-   over an element's attribute list. THE ONE PLACE A NODE'S NODE DOCUMENT CHANGES, which is what lets the two
-   obligations below be stated once instead of at every caller of every mutation algorithm.
-   A NODE DOCUMENT IS NOT ONE POINTER. Every NAME the node holds is an id into the hashes of the document it
-   is leaving — `lxb_dom_node_t.local_name`, `.ns`, `.prefix`, an element's `qualified_name`, an attribute's
-   four, a doctype's `name` — and a non-static id IS the hash entry's address, so re-pointing `owner_document`
-   alone leaves the node naming memory `lxb_dom_document_destroy` frees with the other document. The names
-   travel with the document, through the one list in core/dom/name_intern.h, BEFORE the pointer moves so the
-   source is still the source when its bytes are read. */
+/* Sets a node's node document (§4.5 adopt step 3.1), which nothing else changes. The node's names are ids in
+   its old document's hashes, and a dynamic id is the address of the hash entry, so they are interned again in
+   the new document before the pointer moves. */
 static void node_set_node_document(lxb_dom_node_t *n, lxb_dom_document_t *doc)
 {
     DCHECK(n->type != LXB_DOM_NODE_TYPE_DOCUMENT,
            "DOM §4.5 adopt step 3.1 tried to set a DOCUMENT's node document — a document IS its own node "
            "document, and `adoptNode` throws NotSupportedError rather than reaching one");
     if (n->owner_document == doc) {
-        /* THE SKIP IS ASSERTED, NOT ASSUMED. Step 3's walk visits every shadow-including inclusive descendant
-           and this is the one arm that does nothing, so a descendant that is already in `document` while
-           holding a name from somewhere else would be the single node the fix below silently misses. */
         DCHECK(dom_names_owned_by(doc, n),
                "a node already in this document holds a name id minted in another one — nothing on the adopt "
                "path will move it now, and it names hash memory that document's destroy will free");
@@ -671,17 +543,10 @@ static void node_set_node_document(lxb_dom_node_t *n, lxb_dom_document_t *doc)
         return;
     }
     dom_import_node_names(doc, n->owner_document, n);
-    /* THROUGH THE CHOKEPOINT, because a node document is shared baseline state exactly like a parent link: the
-       delta has an entry kind for it, so a flow that adopts a subtree moves those nodes in ITS timeline and a
-       sibling arm that never adopted still reads the document it knew — names included, because the delta's
-       swap re-imports them in the direction it moves the pointer. */
+    /* Captured in the flow's delta, whose swap moves the names along with the pointer. */
     dom_cow_set_node_document(n, doc);
-    /* AND THE BYTES DID NOT HAVE TO MOVE, which is a statement about the heap and not an omission. A node's
-       struct address IS its identity — its parent, its siblings, the delta's entries and the wrapper map all
-       name it — so it cannot be copied into another arena the way its names are re-interned; the fix is that
-       every document in this agent allocates out of ONE pair of arenas, so the destination's `mraw` IS the
-       source's and no document's destroy can free memory another document's nodes live in. This is the
-       assertion that says so at the one line that would otherwise have created the dangling pointer. */
+    /* The node's storage stays, since its address is its identity. Every document of the agent allocates from
+       one heap (core/dom/node_heap.h). */
     DCHECK(dom_storage_owned_by(doc, n),
            "DOM §4.5 adopt moved a node into a document whose arenas are not the ones the node's bytes are in "
            "— core/dom/node_heap.h is the agent heap that makes that impossible, so a document reaching here "
@@ -692,8 +557,7 @@ static void node_adopt_push(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *r
 {
     NodeAdoptFrame *f;
 
-    /* STEP 3's condition, asked where the invocation begins: an adopt into the document a node is already in
-       does nothing at all, so the frame is never pushed and the walk is never entered. */
+    /* Step 3's condition: a node already in the document needs no walk. */
     if (node_document_of(root) == doc) return;
     if (s->sp == s->cap) {
         int want = s->cap ? s->cap * 2 : 4;
@@ -704,31 +568,21 @@ static void node_adopt_push(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *r
     }
     f = &s->f[s->sp++];
     f->root = root;
-    f->cur = root;                       /* step 3's walk is INCLUSIVE — it starts at the node itself */
+    f->cur = root;                       /* the walk includes the node itself */
     f->doc = doc;
-    f->old = node_document_of(root);     /* STEP 1 */
+    f->old = node_document_of(root);     /* step 1 */
 }
 
-/* DOM §4.5's STEP 3.4 — "run the adopting steps with inclusiveDescendant and oldDocument". HTML defines them for
-   exactly one element: a `<template>`, whose CONTENTS are a separate tree that no child link reaches, so
-   without this an adopted template's markup keeps a node document its element no longer has.
-   HTML §4.12.3 adopts them into the new node document's APPROPRIATE TEMPLATE CONTENTS OWNER DOCUMENT — an
-   inert Document with no browsing context, created once per document and remembered on it, which is what
-   keeps a template's scripts from running.
-   IT IS PUSHED ONTO THIS WALK'S STACK, NOT CALLED. A frame is one INVOCATION of adopt, and adopting the
-   contents is a second invocation with its own `document` and its own `oldDocument` — so it belongs on the
-   stack the walk already has. Calling node_adopt here instead would be C recursion whose depth is the page's
-   template nesting, which is the page's to choose; a `<template>` inside a `<template>` inside a `<template>`
-   is ordinary markup. The push is also what makes the nested adopt run BETWEEN this walk's descendants rather
-   than after all of them, which is the order step 3.4 is stated in. */
+/* §4.5 step 3.4, the adopting steps, which HTML §4.12.3 defines for `<template>`: its contents go to the new
+   document's appropriate template contents owner document, an inert one. Pushed on the walk's stack and not
+   called, because template nesting is as deep as the page makes it. */
 static void node_adopting_steps(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *n, lxb_dom_document_t *doc)
 {
     lxb_html_template_element_t *t;
 
     if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || !lxb_html_tree_node_is(n, LXB_TAG_TEMPLATE)) return;
     t = lxb_html_interface_template(n);
-    /* A template always HAS its contents — §4.12.3 establishes them when the element is created — so an
-       element reaching here without one came from something that built a template interface by hand. */
+    /* HTML §4.12.3 gives a template its contents when it is created. */
     DCHECK(t->content != NULL, "a <template> element has no template contents at DOM §4.5 adopt step 3.4");
     if (!t->content) return;
     node_adopt_push(ctx, s, &t->content->node, document_template_contents_owner(doc));
@@ -739,9 +593,8 @@ void node_adopt_start(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *node, l
     DCHECK(node != NULL && document != NULL && node->parent == NULL,
            "DOM §4.5 adopt's steps 1 and 3 were asked of nothing, or of a node step 2 has not removed");
     DCHECK(s->sp == 0, "a second DOM §4.5 adopt was started while one was still walking");
-    node_adopt_push(ctx, s, node, document);       /* STEPS 1 and 3's condition */
-    /* Step 3 mints wrappers and reads per-flow records off them, so it needs the realm — and only step 3 does,
-       which is why an adopt into the document a node is already in is answerable without one. */
+    node_adopt_push(ctx, s, node, document);       /* steps 1 and 3 */
+    /* Only step 3 needs a realm: the shadow walk, the registry and the reaction are kept on wrappers. */
     DCHECK(s->sp == 0 || ctx != NULL,
            "DOM §4.5 adopt's step 3 walk ran with no realm — every part of it (the shadow-including walk's "
            "element→shadow-root association, the registry arm, the adoptedCallback reaction) is a per-flow "
@@ -781,21 +634,20 @@ bool node_adopt_step(JSContext *ctx, NodeAdoptState *s)
         lxb_dom_document_t *doc = f->doc, *old = f->old;
 
         if (!d) { s->sp--; continue; }
-        /* Advanced BEFORE the steps run, so step 3.4's nested invocation lands between this descendant and the
-           next rather than after the whole subtree — and so this frame's pointer may be invalidated by the
-           push below without the cursor being lost. */
+        /* Advanced first, because step 3.4's nested adopt comes before the next descendant, and its push may
+           move `f`. */
         f->cur = shadow_root_next_in_shadow_including(ctx, d, f->root);
 
         node_adopt_wrap_before_realm_change(ctx, d, old, doc);
-        node_set_node_document(d, doc);                                              /* STEP 3.1 */
-        if (d->type == LXB_DOM_NODE_TYPE_ELEMENT) {                                  /* STEP 3.3.1 */
+        node_set_node_document(d, doc);                                              /* step 3.1 */
+        if (d->type == LXB_DOM_NODE_TYPE_ELEMENT) {                                  /* step 3.3.1 */
             lxb_dom_attr_t *a;
             for (a = lxb_dom_element_first_attribute(lxb_dom_interface_element(d)); a;
                  a = lxb_dom_element_next_attribute(a))
                 node_set_node_document(&a->node, doc);
         }
-        custom_elements_node_adopted(ctx, d, doc, old);       /* STEPS 3.2, 3.3.2 and 3.3.3 */
-        node_adopting_steps(ctx, s, d, doc);                  /* STEP 3.4 */
+        custom_elements_node_adopted(ctx, d, doc, old);       /* steps 3.2, 3.3.2 and 3.3.3 */
+        node_adopting_steps(ctx, s, d, doc);                  /* step 3.4 */
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         return true;
     }
@@ -810,28 +662,14 @@ void node_adopt_visit(JSContext *ctx, NodeAdoptState *s, JSStepVisit *v)
     v->buf(ctx, (void **)&s->f, sizeof(NodeAdoptFrame) * (size_t)s->cap);
 }
 
-/* §4.2.3 "ensure pre-insert validity" — the ELEVEN steps that keep a node tree a node tree, in ONE place.
- *
- * This engine had exactly ONE of them: step 2's ancestor check, written out separately at appendChild, at
- * insertBefore and at replaceChild and absent from the seven ChildNode/ParentNode mixins entirely. Every other
- * step was missing, and each missing step is a tree a browser refuses to build and this engine built:
- * `document.appendChild(document.createTextNode("x"))` put a Text node beside <html>; `document.appendChild(el)`
- * gave a Document two element children; `el.appendChild(doctype)` put a doctype inside a <div>;
- * `text.appendChild(el)` gave a Text node children. None of them threw, so the page went on running against a
- * tree whose shape no serializer, no selector match and no walk in this engine is written for — the failure
- * surfaces far from the call that caused it, which is the whole reason the standard checks first.
- *
- * `childrenToExclude` is « » for pre-insert and « child » for replace — the ONLY two the standard ever passes —
- * so it is one node pointer rather than a list, and the DCHECK says which two it may be. Steps 9 and 11 are
- * where it is read, and reading it is the whole of the difference between the two algorithms' validity.
- *
- * STEP 2 IS HOST-INCLUDING, NOT PLAIN ANCESTOR (DOM §4.7 "Interface DocumentFragment": "An object A is a
- * host-including inclusive ancestor of an object B, if either A is an inclusive ancestor of B, or if B's root
- * has a non-null host and A is a host-including inclusive ancestor of B's root's host"). A shadow root is the only fragment this engine gives a host, so
- * shadow_root_is_shadow_including_inclusive_ancestor IS that relation here — and it is the one that matters:
- * `host.shadowRoot.appendChild(host)` is a cycle a plain parent walk answers `false` for.
- *
- * Returns false HAVING THROWN, so every caller is `if (!…) return JS_EXCEPTION;`. */
+/* DOM §4.2.3's ensure pre-insert validity. Returns false with an exception pending.
+
+   `exclude` is the one child in childrenToExclude, or NULL: `child` for replace and nothing for pre-insert. The
+   host-including relation of step 2 is the shadow-including one here, because only a shadow root has a host.
+
+   Named residual. Not covered: a template's contents, whose host is the template element (HTML §4.12.3). Next
+   diff builds: that host in the relation. Absence shows as: `template.content.appendChild(template)` succeeding
+   where a browser throws a HierarchyRequestError. */
 bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *parent,
                                   lxb_dom_node_t *child, lxb_dom_node_t *exclude)
 {
@@ -847,57 +685,51 @@ bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
            "§4.2.3's childrenToExclude is « » for pre-insert and « child » for replace, and nothing else — a "
            "third list would be an algorithm the standard does not have");
 
-    /* STEP 1 */
+    /* Step 1. */
     if (parent->type != LXB_DOM_NODE_TYPE_DOCUMENT && parent->type != LXB_DOM_NODE_TYPE_ELEMENT &&
         !node_is_document_fragment(parent))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "only a Document, DocumentFragment or Element can be a parent"), false;
-    /* STEP 2 */
+    /* Step 2. */
     if (shadow_root_is_shadow_including_inclusive_ancestor(node, parent))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "a node cannot be inserted into its own descendant"), false;
-    /* STEP 3 */
+    /* Step 3. */
     if (child && child->parent != parent)
         return JS_ThrowDOMException(ctx, "NotFoundError",
                                     "the reference child is not a child of this node"), false;
-    /* STEP 4 */
+    /* Step 4. */
     if (!node_is_document_fragment(node) && node->type != LXB_DOM_NODE_TYPE_DOCUMENT_TYPE &&
         node->type != LXB_DOM_NODE_TYPE_ELEMENT && !node_is_chardata(node))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "only a DocumentFragment, DocumentType, Element or CharacterData node can "
                                     "be inserted"), false;
-    /* STEP 5 — everything below this line is about a DOCUMENT parent, whose children the standard constrains
-       far more tightly than any other node's. */
+    /* Step 5. The rest is about a document parent. */
     if (parent->type != LXB_DOM_NODE_TYPE_DOCUMENT) {
-        if (node->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE)                                  /* STEP 5.1 */
+        if (node->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE)                                  /* step 5.1 */
             return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                         "a doctype's parent can only be a document"), false;
-        return true;                                                                        /* STEP 5.2 */
+        return true;                                                                        /* step 5.2 */
     }
-    /* STEP 6. A CDATASection IS a Text node — §4.12 Interface CDATASection is `interface CDATASection : Text`
-       — so both are the one case, and core/dom/text_content.h is where that sentence is written down. It was
-       spelled out here and again at step 8 below and again at §4.4's textContent walk, and the fourth and
-       fifth spellings of it (a `script`'s source text, a document's bundle identity) got it WRONG, which is
-       what made one question asked in five places into one component asked from them. */
+    /* Step 6. A CDATASection is a Text node (§4.12). */
     if (dom_node_is_text(node))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "a document cannot have a Text node child"), false;
-    /* STEP 7 — the CharacterData nodes step 6 did not reject (Comment, ProcessingInstruction) are legal
-       children of a Document at any position, so no further constraint applies to them. */
+    /* Step 7. */
     if (node_is_chardata(node)) return true;
-    /* STEP 8 */
+    /* Step 8. */
     if (node_is_document_fragment(node)) {
         for (c = node->first_child; c; c = c->next) {
             if (c->type == LXB_DOM_NODE_TYPE_ELEMENT) n_el++;
             else if (dom_node_is_text(c)) has_text = true;
         }
-        if (n_el > 1 || has_text)                                                           /* STEP 8.1 */
+        if (n_el > 1 || has_text)                                                           /* step 8.1 */
             return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                         "a document cannot take a fragment holding more than one element or "
                                         "any text"), false;
-        if (n_el == 0) return true;                                                         /* STEP 8.2 */
+        if (n_el == 0) return true;                                                         /* step 8.2 */
     }
-    /* STEP 9 — a document has AT MOST ONE element child, and it must follow the doctype. */
+    /* Step 9: one element child, after the doctype. */
     if (node_is_document_fragment(node) || node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         for (c = parent->first_child; c; c = c->next)
             if (c->type == LXB_DOM_NODE_TYPE_ELEMENT && c != exclude)
@@ -910,15 +742,13 @@ bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
         if (child && child->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE && child != exclude)
             return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                         "an element cannot be inserted before the doctype"), false;
-        return true;                                                                        /* STEP 9.2 */
+        return true;                                                                        /* step 9.2 */
     }
-    /* STEP 10 — the standard asserts this rather than testing it, and so does this engine: steps 4 through 9
-       have eliminated every other kind, so a node reaching here that is not a doctype means one of those steps
-       is reading the wrong type and the tree it would build is one no later step checks. */
+    /* Step 10, an assert in the standard too. */
     DCHECK(node->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE,
            "§4.2.3 step 10 asserts the node is a doctype, and it is not — steps 4-9 above have already returned "
            "or thrown for every other node kind, so reaching here with one means a step read the wrong type");
-    /* STEP 11 — at most one doctype, and it must precede the element. */
+    /* Step 11: one doctype, before the element. */
     for (c = parent->first_child; c; c = c->next)
         if (c->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE && c != exclude)
             return JS_ThrowDOMException(ctx, "HierarchyRequestError",
@@ -935,75 +765,18 @@ bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
     return true;
 }
 
-/* ---- DOM §4.2.3 "Mutation algorithms" ------------------------------------------------------------------------------------
- *
- * "To MOVE a node node into a node newParent before null or a node child" — the TWENTY-SIX steps, and the
- * algorithm §4.2.6's `moveBefore(node, child)` is three lines on top of.
- *
- * IT IS NOT A REMOVE FOLLOWED BY AN INSERT, and that is the entire feature rather than an optimisation. The
- * standard says so in its own note, at step 24.2: "Because the move algorithm is a separate primitive from
- * insert and remove, it does not invoke the insertion steps or removing steps for inclusiveDescendant." Those
- * are the steps that DESTROY the state a page uses `moveBefore` to keep — HTML §4.8.5's `iframe` removing steps
- * destroy the child navigable (so `frame.contentDocument` becomes a fresh blank document) and HTML §2.1.4's
- * removing steps clear the document's focused area. A `moveBefore` written as remove-then-insert therefore ends
- * with the tree in the right SHAPE and the state gone, and nothing throws: the plausible wrong answer, which is
- * why this is its own algorithm down to its own chokepoint pair (solver/dom_cow.h's move_out/move_in).
- *
- * A CUSTOM ELEMENT'S disconnectedCallback/connectedCallback PAIR IS NOT ON THAT LIST, AND THIS PARAGRAPH USED
- * TO PUT IT THERE. The two examples above are BROWSER-owned state, the pair is AUTHOR-owned, and the standard
- * treats the two oppositely. It is step 24.3 of this same DOM §4.2.3 algorithm that reaches it —
- * "If inclusiveDescendant is custom and newParent is connected, then enqueue a custom element callback reaction"
- * — with the callback name `connectedMoveCallback` and no arguments; and HTML §4.13.6 "Custom element
- * reactions"'s enqueue then SYNTHESIZES, at its step 3, a body calling disconnectedCallback and then
- * connectedCallback for exactly the class that declares no `connectedMoveCallback`.
- * HTML §4.13.2.1 "Preserving custom element state when moved" states the intent in its own words:
- * "by default the disconnectedCallback and connectedCallback would be called on the element one after the other"
- * and "this is done to maintain compatibility with existing custom elements that predate the moveBefore method",
- * so "by default custom elements reset their state as if they were removed and re-inserted" — and keeping it is
- * the AUTHOR'S OPT-IN, since
- * "to opt in to a state preserving behavior while moving the author can implement a connectedMoveCallback".
- * SO A `disconnectedCallback` REACHED FROM `moveBefore` IS THIS ALGORITHM WORKING RATHER THAN THE THING IT
- * EXISTS TO AVOID, and it arrives by a DIFFERENT MECHANISM from the one this note is about: a reaction step
- * 24.3 ENQUEUES, never a removing step step 24.2 declines to run. The two are INDISTINGUISHABLE IN THE
- * OBSERVABLE — a `d` then a `c`, in that order, at the same moment — and they take opposite work, which is why
- * the wrong sentence survived: it was TRUE about the mechanism it named and wrong about the consequence every
- * reader draws from it, so nothing it said could be falsified by reading it. Measured, and the reason this is a
- * paragraph rather than a one-word deletion: the sentence was quoted into a brief as evidence that a
- * `disconnectedCallback` firing under `moveBefore` was a root-level fidelity bug, and a lane was dispatched on
- * it. What tells the two apart is not prose but the ENQUEUE — the pair a move fires is ONE reaction holding two
- * calls (core/html/custom_elements.c), so it abandons its second call when the first throws, where a genuine
- * remove-then-insert would run connectedCallback anyway.
- *
- * ITS VALIDITY IS NOT `ensure pre-insert validity`, AND THE DIFFERENCE IS NOT A SUBSET. Steps 1-6 are the move's
- * own six, and three of them have no pre-insert counterpart while three pre-insert steps have no move
- * counterpart:
- *   - step 1 (shadow-including roots must be the SAME) does not exist for pre-insert at all, and it is what
- *     makes every cross-document and connected↔disconnected move a HierarchyRequestError. The standard's own
- *     note states the consequence — DOM §4.2.3: "this has the side effect of ensuring that a move is only performed if
- *     newParent's connected is node's connected."
- *   - step 4 admits ONLY an Element or a CharacterData node, where pre-insert validity step 4 also admits a
- *     DocumentFragment and a DocumentType. `moveBefore(new DocumentFragment(), null)` throws.
- *   - pre-insert validity's step 1 (the parent must be a Document, DocumentFragment or Element) is absent
- *     because §4.2.6 puts `moveBefore` only on the three interfaces that include ParentNode, so there is no
- *     receiver that could fail it; its steps 5.1, 8 and 11 are absent because steps 4 and 5 here have already
- *     rejected every doctype and every fragment those steps are about.
- * So this does NOT go through node_ensure_pre_insert_valid, and calling that entry with a `childrenToExclude` of its
- * own would be the second copy of a check rather than the reuse it looks like: the two algorithms answer
- * different questions and only three of their eleven and six steps coincide.
- *
- * What it shares with `remove` it shares by call. Steps 9-10 are §5.6's live-range pre-remove steps and §6.1's
- * NodeIterator pre-remove steps; steps 14-16 are §4.2.2's removal-side slot steps and steps 21-23 its
- * insertion-side ones — each is word-for-word the text its component already implements, so each is that
- * component's function and not a copy. What is NOT shared is remove's step 15 (the transient registered
- * observers), which move's numbering does not contain: a node moved out of a subtree an observer watches with
- * `subtree: true` stops reporting to it, and that is the standard's answer, not an omission.
- *
- * A STRAIGHT-LINE C BODY, DELIBERATELY. Nothing in the twenty-six steps runs the page's code: the slot steps
- * assign and SIGNAL (which queues §4.3's microtask), the custom-element step ENQUEUES a reaction, and the
- * records are queued. The reactions run at the member's own `[CEReactions]` epilogue, which every declared
- * member converges on — so the move is one uninterrupted operation and its chokepoint pair can assert it.
- *
- * Returns false HAVING THROWN. */
+/* DOM §4.2.3's move, behind §4.2.6's moveBefore. Returns false with an exception pending.
+
+   It is no removal followed by an insertion: it runs neither the removing nor the insertion steps, so an iframe
+   keeps its navigable and the document its focused area. A custom element that declares no
+   connectedMoveCallback gets disconnectedCallback and then connectedCallback (HTML §4.13.6 "Custom element
+   reactions"), so that pair is expected here. Nothing here runs page code; reactions and records are queued.
+
+   Its validity checks are its own: the nodes must be in one tree, and a doctype or fragment cannot be moved.
+
+   Named residual. Not covered: step 17, add transient registered observers given node and oldParent. Next diff
+   builds: mutation_observer_transient_for_removal called after step 16. Absence shows as: a MutationObserver
+   watching the old parent's subtree misses a change to the moved node made before its callback runs. */
 static bool node_move(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *new_parent, lxb_dom_node_t *child)
 {
     lxb_dom_node_t *old_parent, *old_prev, *old_next, *new_prev, *d;
@@ -1013,34 +786,28 @@ static bool node_move(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *new_
            "§4.2.3's move was asked about no node or no newParent — both are non-nullable in the algorithm's "
            "own signature, and a member reaching here with one skipped its declaration's interface conversion");
 
-    /* STEP 1 — "if newParent's shadow-including root is not the same as node's shadow-including root, then
-       throw a HierarchyRequestError." */
+    /* Step 1. */
     if (shadow_root_shadow_including_root(new_parent) != shadow_root_shadow_including_root(node))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "a node can only be moved within the tree it is already in"), false;
-    /* STEP 2 — host-including inclusive ancestor, which is the ONE step move and pre-insert share verbatim. */
+    /* Step 2. */
     if (shadow_root_is_shadow_including_inclusive_ancestor(node, new_parent))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "a node cannot be moved into its own descendant"), false;
-    /* STEP 3 */
+    /* Step 3. */
     if (child && child->parent != new_parent)
         return JS_ThrowDOMException(ctx, "NotFoundError",
                                     "the reference child is not a child of this node"), false;
-    /* STEP 4 — "if node is not an Element or a CharacterData node". NARROWER THAN PRE-INSERT'S STEP 4: a
-       DocumentFragment and a DocumentType are both legal to INSERT and neither can be moved. */
+    /* Step 4. A fragment or a doctype can be inserted but not moved. */
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT && !node_is_chardata(node))
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "only an Element or a CharacterData node can be moved"), false;
-    /* STEP 5. A CDATASection IS a Text node — §4.12 Interface CDATASection is `interface CDATASection : Text`
-       — so both are the one case, exactly as pre-insert validity step 6 has them. */
+    /* Step 5. A CDATASection is a Text node (§4.12). */
     if ((node->type == LXB_DOM_NODE_TYPE_TEXT || node->type == LXB_DOM_NODE_TYPE_CDATA_SECTION) &&
         new_parent->type == LXB_DOM_NODE_TYPE_DOCUMENT)
         return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                     "a document cannot have a Text node child"), false;
-    /* STEP 6 — "if newParent is a document, node is an Element node, and either newParent has an element child,
-       child is a doctype, or child is non-null and a doctype is following child". A document's ONE element
-       child and its position relative to the doctype, which is pre-insert validity step 9's element arm with no
-       `childrenToExclude`: move removes nothing on its way in, so there is no child to exclude. */
+    /* Step 6. */
     if (new_parent->type == LXB_DOM_NODE_TYPE_DOCUMENT && node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         lxb_dom_node_t *c;
 
@@ -1056,59 +823,41 @@ static bool node_move(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *new_
                 return JS_ThrowDOMException(ctx, "HierarchyRequestError",
                                             "an element cannot be moved before the doctype"), false;
     }
-    old_parent = node->parent;                                                             /* STEP 7 */
-    /* STEP 8 — the standard ASSERTS this rather than testing it, and so does this engine. Step 1 is what makes
-       it true: a node with no parent is its own shadow-including root, so it can only pass step 1 by BEING
-       newParent's root, and step 2 has already rejected that. A null here means step 1 read the wrong root. */
+    old_parent = node->parent;                                                             /* step 7 */
+    /* Step 8. A node without a parent is the root of its tree, which steps 1 and 2 refuse. */
     DCHECK(old_parent != NULL,
            "§4.2.3 move step 8 asserts oldParent is non-null and it is null — step 1's shadow-including-root "
            "equality is what guarantees a parentless node cannot reach here, so one of the two read a root the "
            "other did not");
-    /* THE MOVE'S ONE DOCUMENT, asserted rather than adopted. §4.5's adopt is absent from the move's numbering
-       because step 1 has already made it unnecessary: one shadow-including root is one tree, and every node in
-       a tree in this engine shares its node document (insert step 7.1 adopts on the way in). A move that found
-       two documents would be a move across a boundary step 1 was supposed to refuse. */
+    /* Why move needs no adopt: insertion adopts, so one tree has one node document, and step 1 requires one tree. */
     DCHECK(node_document_of(node) == node_document_of(new_parent),
            "§4.2.3's move found `node` and `newParent` in two different node documents — step 1's "
            "shadow-including-root equality is what makes adopt absent from this algorithm, so two documents "
            "here means a tree was built without adopting and `ownerDocument` is already wrong");
 
-    range_pre_remove(ctx, node);                                                           /* STEP 9 */
-    node_iterator_pre_remove(ctx, node);                                                   /* STEP 10 */
-    old_prev = node->prev;                                                                 /* STEP 11 */
-    old_next = node->next;                                                                 /* STEP 12 */
-    dom_cow_move_out(node);                                                                /* STEP 13 */
-    /* STEPS 14-16 — §4.2.2's removal-side slot steps, WORD FOR WORD the text `remove` runs, which is why they
-       are that component's function. They read the tree in the DETACHED state (slot_removed_steps asserts the
-       detachment), which is the whole reason step 13 is not fused with steps 19-20. */
+    range_pre_remove(ctx, node);                                                           /* step 9 */
+    node_iterator_pre_remove(ctx, node);                                                   /* step 10 */
+    old_prev = node->prev;                                                                 /* step 11 */
+    old_next = node->next;                                                                 /* step 12 */
+    dom_cow_move_out(node);                                                                /* step 13 */
+    /* Steps 14 to 16, which read the tree while the node is out of it. Step 18's offsets are over the index the
+       node lands at, which was `child`'s. */
     slot_removed_steps(ctx, node, old_parent);
-    /* STEP 17 — the live-range offsets in newParent past `child`'s index. It is stated BEFORE the insertion and
-       over `child`'s index; range_did_insert states the same arithmetic AFTER it and over the inserted node's
-       own index, which is the same number because the node lands exactly at `child`'s index. §4.2.3's insert
-       step 5 is the same pair of clauses with a `count`, so this is one implementation and not two.
-       Its "if child is non-null" guard is inside that call: with `child` null the node is APPENDED and its
-       index is the parent's last, so no offset can be greater than it. */
-    new_prev = child ? child->prev : new_parent->last_child;                               /* STEP 18 */
-    dom_cow_move_in(new_parent, node, child);                                              /* STEPS 19-20 */
-    range_did_insert(ctx, node);                                                           /* STEP 17 */
-    /* STEPS 21-23 — §4.2.2's insertion-side slot steps, again the same text `insert` runs. */
+    new_prev = child ? child->prev : new_parent->last_child;                               /* step 19 */
+    dom_cow_move_in(new_parent, node, child);                                              /* steps 20 and 21 */
+    range_did_insert(ctx, node);                                                           /* step 18 */
+    /* Steps 22 to 24. */
     slot_insert_steps(ctx, node, new_parent);
-    /* STEP 24 — "for each shadow-including inclusive descendant inclusiveDescendant of node, in shadow-
-       including tree order". The walk is the shared shadow-including successor, so `<slot>`s and shadow trees
-       inside the moved subtree are visited exactly as §4.5's adopt visits them.
-       "newParent is connected" IS READ ONCE, HERE, and not per descendant: it is a fact about the move, and a
-       per-node `isConnected` would answer the same thing N times over a tree walk of the page's own depth. */
+    /* Step 25. */
     new_parent_connected = node_is_connected(new_parent);
     for (d = node; d; d = shadow_root_next_in_shadow_including(ctx, d, node)) {
-        bool is_subtree_root = d == node;                                                  /* STEP 24.1 */
+        bool is_subtree_root = d == node;
         int i;
 
-        for (i = 0; i < g_moving_hook_n; i++)                                              /* STEP 24.2 */
+        for (i = 0; i < g_moving_hook_n; i++)                                              /* step 25.2 */
             g_moving_hooks[i](ctx, d, is_subtree_root, old_parent);
-        /* STEP 24.3. The realm is the NODE'S DOCUMENT'S, for the reason §4.2.3's other per-node steps resolve
-           theirs that way: two same-origin documents are one agent, so the flow performing the move is
-           routinely not standing in the realm whose Document the element belongs to, and a reaction enqueued
-           out of the mutating realm would name that realm's registry. */
+        /* Step 25.1, in the realm of the element's document, whose registry defines it. The running realm may
+           be another. */
         if (new_parent_connected && d->type == LXB_DOM_NODE_TYPE_ELEMENT) {
             JSContext *realm = document_realm_of(d);
 
@@ -1118,15 +867,12 @@ static bool node_move(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *new_
             custom_elements_moved(realm, lxb_dom_interface_element(d));
         }
     }
-    /* STEPS 25-26 — the TWO tree mutation records, one for each parent, with the siblings bound above. */
+    /* Steps 26 and 27. */
     mutation_observer_move_steps(ctx, node, old_parent, old_prev, old_next, new_parent, new_prev, child);
     return true;
 }
 
-/* §4.4 appendChild(node) and insertBefore(node, child): "return the result of appending node to this" and "of
-   pre-inserting node into this before child", append being pre-insert before null. §4.2.3 pre-insert steps 1-3
-   are the first stage, step 4's insert is core/dom/node_insert.h's machine, and step 5 returns node. magic 0 is
-   appendChild (one argument), 1 insertBefore (`Node? child` second); the declarations brand both positions. */
+/* §4.4's appendChild(node), magic 0, and insertBefore(node, child), magic 1, over §4.2.3's pre-insert. */
 #define NODE_PRE_INSERT_STAGES(X) \
     X(PI_CHECK,  "DOM §4.2.3 pre-insert steps 1-3 (ensure pre-insert validity; referenceChild)") \
     NODE_INSERT_ALGO_STAGES(X, PI, "DOM §4.2.3 pre-insert step 4") \
@@ -1136,7 +882,7 @@ static const char *const NODE_PRE_INSERT_STEPS[] = { NODE_PRE_INSERT_STAGES(JS_S
 
 static void node_pre_insert_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    node_insert_visit(ctx, st, v);   /* the header holds this and the arguments */
+    node_insert_visit(ctx, st, v);
 }
 
 static const char *node_pre_insert_script_forbidden(int stage, const void *st)
@@ -1177,7 +923,7 @@ static int js_node_pre_insert(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     return node_insert_run(ctx, hdr, s, PI_TAKE);
 
     STEP_ARM(PI_RETURN);
-    *presult = JS_DupValue(ctx, argv[0]);                                                       /* STEP 5 */
+    *presult = JS_DupValue(ctx, argv[0]);                                                       /* step 5 */
     return JS_STEP_DONE;
 }
 
@@ -1187,9 +933,7 @@ static const IdlStepDecl NODE_PRE_INSERT_STEP = {
     .script_forbidden = node_pre_insert_script_forbidden
 };
 
-/* §4.4 removeChild(child): "return the result of pre-removing child from this". §4.2.3 pre-remove step 1 is
-   the first stage, step 2's remove is core/dom/node_remove.h's machine, and step 3 returns child. `child` is a
-   non-nullable interface position, so the declaration brands it before step 1. */
+/* §4.4's removeChild(child), over §4.2.3's pre-remove. */
 #define NODE_REMOVE_CHILD_STAGES(X) \
     X(RC_CHECK,  "DOM §4.2.3 pre-remove step 1 (child's parent is not parent: NotFoundError)") \
     NODE_REMOVE_ALGO_STAGES(X, RC, "DOM §4.2.3 pre-remove step 2") \
@@ -1199,7 +943,7 @@ static const char *const NODE_REMOVE_CHILD_STEPS[] = { NODE_REMOVE_CHILD_STAGES(
 
 static void node_remove_child_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    (void)ctx; (void)st; (void)v;   /* lexbor nodes, the document's; the header holds this and child */
+    (void)ctx; (void)st; (void)v;   /* The nodes belong to the document, and the header holds this and child. */
 }
 
 static int js_node_remove_child(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -1250,16 +994,8 @@ static const IdlStepDecl NODE_REMOVE_CHILD_STEP = {
     "DOM §4.4 Node.removeChild (over §4.2.3 pre-remove)", NODE_REMOVE_CHILD_STEPS
 };
 
-/* DOM §4.2.8 "Mixin ChildNode" AND §4.2.6 "Mixin ParentNode" — THE CONVENIENCE MIXINS — `el.remove()`, `parent.append(a, b)`,
-   `el.before(node, 'text')`, `el.replaceWith(x)`, `parent.replaceChildren()`. They are on Element, on
-   CharacterData and on DocumentFragment, which is why they live here on the base rather than in element.c.
-   THEY ARE NOT SUGAR IN THIS ENGINE. A bundle that builds its UI with `append` and tears it down with
-   `remove()` had none of it: the page's own call threw, and every fetch behind that render never happened.
-   DOM §4.2.6's "convert nodes into a node": a STRING argument becomes a Text node, which is the whole reason these
-   take `(Node or DOMString)...` — `el.append('hello')` is the ordinary way to write text.
-   Every insertion and removal goes through the per-flow chokepoints, so the tree steps run (a custom element
-   appended this way is upgraded) and the whole thing time-travels like any other DOM write.
-   magic 0 = remove, 1 = before, 2 = after, 3 = replaceWith, 4 = append, 5 = prepend, 6 = replaceChildren. */
+/* One argument of the ChildNode and ParentNode mixins as a node: itself, or a new Text node for a string
+   (§4.2.6's convert nodes into a node, step 1). NULL with an exception pending on failure. */
 static lxb_dom_node_t *node_from_arg(JSContext *ctx, lxb_dom_node_t *owner, JSValueConst v)
 {
     lxb_dom_node_t *n = node_of(v);
@@ -1268,11 +1004,8 @@ static lxb_dom_node_t *node_from_arg(JSContext *ctx, lxb_dom_node_t *owner, JSVa
     lxb_dom_text_t *text;
 
     if (n) return n;
-    /* DOM §4.2.6 "convert nodes into a node" step 1: anything that is not a Node is a DOMString, converted by the
-       declaration, since `(Node or DOMString)...` is a variadic union the IDL machine converts; converting here
-       would run the page's toString from C. Unknown external input crosses that union as itself and is never a
-       platform object, so it is the string arm, and its shape is the Text node's data, as createTextNode and
-       CharacterData's `data` give it. */
+    /* The declaration has converted every argument that is not a node to a string. An unknown crosses it, and
+       its shape becomes the text. */
     DCHECK(JS_IsString(v) || concolic_is(v),
            "a ChildNode/ParentNode argument reached the body unconverted — the declaration is what turns a non-Node "
            "into a DOMString, and doing it here runs the page's code from C");
@@ -1288,19 +1021,13 @@ static lxb_dom_node_t *node_from_arg(JSContext *ctx, lxb_dom_node_t *owner, JSVa
         JS_FreeCString(ctx, s);
     }
     if (!text) return NULL;
-    /* THIS FLOW MADE IT, so the delta owns it and destroys it when the delta is discarded — the same record
-       `createTextNode` and `splitText` push at their own creation sites. The INSERTION that follows is a
-       different fact (an insertion also covers a baseline node being moved), so it cannot stand in for this:
-       without the entry the node was detached on revert and then leaked into the document's arena, where no
-       GC walk names it. */
+    /* Recorded as this flow's, so the delta destroys the node when it is discarded. The insertion that follows
+       does not record that, because it may also move an existing node. */
     dom_cow_note_created(lxb_dom_interface_node(text));
     return lxb_dom_interface_node(text);
 }
 
-/* §4.2.8's "is one of `nodes`" — the membership test the two viable-sibling steps are written over. A linear
-   scan of the argument list is the whole of it: the list is the call's own arguments, so it is as long as the
-   page wrote and no shorter, and a set would be a structure to build and free for a walk that is usually one
-   step. */
+/* Whether `cand` is one of the call's arguments, for the viable sibling of §4.2.8. */
 static bool mixin_names_node(int argc, JSValueConst *argv, const lxb_dom_node_t *cand)
 {
     int i;
@@ -1310,22 +1037,16 @@ static bool mixin_names_node(int argc, JSValueConst *argv, const lxb_dom_node_t 
     return false;
 }
 
-/* DOM §4.2.8 Mixin ChildNode's `remove()` steps, VERBATIM: "If this's parent is null, then return. Remove
-   this." Lifted out of the mixin body below so that HTML §4.10.7 "The select element"'s zero-argument
-   overload entry — which that section defines as its "namesake method on the ChildNode interface implemented
-   by the HTMLSelectElement ancestor interface Element" — routes to these two steps rather than carrying a
-   second copy of them. See node.h.
-   THE PARENT TEST IS STEP 1 AND NOT A GUARD. A node with no parent has nothing to be removed from and that
-   is a no-op rather than an error, which is what lets a page call `el.remove()` twice. The removal is
-   core/dom/node_remove.h's machine, as every other removal in this file is. */
+/* DOM §4.2.8's remove(): nothing for a node without a parent, so it may be called twice, else §4.2.3's remove.
+   HTML §4.10.7's select.remove() without arguments runs it too (node.h). */
 void node_child_node_remove_start(JSStepHdr *hdr, NodeRemoveState *s, lxb_dom_node_t *n, int base, int after)
 {
     DCHECK(n != NULL, "ChildNode's remove() was started on no node");
-    if (!n->parent) { hdr->stage = after; return; }                            /* STEP 1 */
-    node_remove_start(hdr, s, n, /*suppress_observers*/ false, base, after);   /* STEP 2 */
+    if (!n->parent) { hdr->stage = after; return; }                            /* step 1 */
+    node_remove_start(hdr, s, n, /*suppress_observers*/ false, base, after);   /* step 2 */
 }
 
-/* §4.2.8 remove() as a declared step member over that start. */
+/* §4.2.8's remove() as a step member. */
 #define NODE_CHILD_REMOVE_STAGES(X) \
     X(CR_CHECK, "DOM §4.2.8 remove() step 1 (this's parent is null: return)") \
     NODE_REMOVE_ALGO_STAGES(X, CR, "DOM §4.2.8 remove() step 2") \
@@ -1385,9 +1106,9 @@ enum { IDL_STEP_STAGE_BASE(NODE_MIXIN_STAGES) NODE_MIXIN_STAGES(JS_STEP_STAGE_EN
 static const char *const NODE_MIXIN_STEPS[] = { NODE_MIXIN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    lxb_dom_node_t *parent, *viable;   /* this's parent; the viable sibling */
-    lxb_dom_node_t *node;              /* convert nodes into a node's result */
-    int i;                             /* the next of nodes to convert */
+    lxb_dom_node_t *parent, *viable;
+    lxb_dom_node_t *node;              /* the result of convert nodes into a node */
+    int i;                             /* the next argument to convert */
     NodeInsertState in;
     NodeReplaceState rp;
     NodeReplaceAllState ra;
@@ -1428,8 +1149,8 @@ static int js_node_mixin(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     DCHECK(n != NULL, "a ChildNode/ParentNode member ran on a receiver that is no Node — its declaration states the including interface's idl_this_iface (NODE_HOST)");
     DCHECK(magic >= 1 && magic <= 6, "a ChildNode/ParentNode member ran with an unknown magic");
     if (magic <= 3) {
-        s->parent = n->parent;                                                  /* STEP 1 */
-        if (!s->parent) return JS_STEP_DONE;                                    /* STEP 2 */
+        s->parent = n->parent;                                                  /* step 1 */
+        if (!s->parent) return JS_STEP_DONE;                                    /* step 2 */
         s->viable = magic == 1 ? n->prev : n->next;
         hdr->stage = MX_VIABLE;
         return JS_STEP_YIELD;
@@ -1438,7 +1159,7 @@ static int js_node_mixin(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     return JS_STEP_YIELD;
 
     STEP_ARM(MX_VIABLE);
-    /* STEP 3: this's first preceding (before) or following sibling that is not in nodes. */
+    /* Step 3: the first sibling before this (before) or after it that is not an argument. */
     if (s->viable && mixin_names_node(argc, argv, s->viable)) {
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         s->viable = magic == 1 ? s->viable->prev : s->viable->next;
@@ -1448,44 +1169,44 @@ static int js_node_mixin(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     return JS_STEP_YIELD;
 
     STEP_ARM(MX_CONVERT);
-    if (argc == 1) {                                                            /* STEPS 1-2 */
+    if (argc == 1) {                                                            /* steps 1 and 2 */
         s->node = node_from_arg(ctx, n, argv[0]);
         if (!s->node) return JS_STEP_ABRUPT;
         hdr->stage = MX_INSERT;
         return JS_STEP_YIELD;
     }
-    if (!s->node) {                                                             /* STEP 3 */
+    if (!s->node) {                                                             /* step 3 */
         lxb_dom_document_fragment_t *frag = lxb_dom_document_fragment_interface_create(n->owner_document);
 
         CHECK(frag != NULL, "§4.2.6's convert nodes into a node could not create its fragment");
         s->node = lxb_dom_interface_node(frag);
-        dom_cow_note_created(s->node);                       /* this flow made it: the delta owns it */
+        dom_cow_note_created(s->node);                       /* this flow made it */
     }
-    if (s->i < argc) {                                                          /* STEP 4 */
+    if (s->i < argc) {                                                          /* step 4 */
         lxb_dom_node_t *x = node_from_arg(ctx, n, argv[s->i++]);
 
         if (!x) return JS_STEP_ABRUPT;
         return node_pre_insert_start(ctx, hdr, &s->in, x, s->node, NULL, MX_IN_TAKE, MX_CONVERT) ? JS_STEP_YIELD
                                                                                                  : JS_STEP_ABRUPT;
     }
-    hdr->stage = MX_INSERT;                                                     /* STEP 5 */
+    hdr->stage = MX_INSERT;                                                     /* step 5 */
     return JS_STEP_YIELD;
 
     STEP_ARM(MX_INSERT);
     {
         lxb_dom_node_t *into = s->parent, *ref = s->viable;
 
-        if (magic == 3 && n->parent == s->parent) {                             /* replaceWith STEP 5 */
+        if (magic == 3 && n->parent == s->parent) {                             /* replaceWith step 5 */
             if (!node_ensure_pre_insert_valid(ctx, s->node, s->parent, n, n)) return JS_STEP_ABRUPT;
             node_replace_start(hdr, &s->rp, s->node, n, s->parent, MX_RP_RM_RANGES, MX_DONE);
             return JS_STEP_YIELD;
         }
-        if (magic == 6) {                                                       /* replaceChildren STEPS 2-3 */
+        if (magic == 6) {                                                       /* replaceChildren steps 2 and 3 */
             if (!node_ensure_pre_insert_valid(ctx, s->node, n, NULL, NULL)) return JS_STEP_ABRUPT;
             node_replace_all_start(hdr, &s->ra, s->node, n, MX_RA_RM_RANGES, MX_DONE);
             return JS_STEP_YIELD;
         }
-        /* before steps 5-6, after step 5, replaceWith step 6, append and prepend step 2. */
+        /* Before steps 5 and 6, after step 5, replaceWith step 6, append and prepend step 2. */
         if (magic == 1) ref = s->viable ? s->viable->next : s->parent->first_child;
         if (magic >= 4) { into = n; ref = magic == 5 ? n->first_child : NULL; }
         if (!node_pre_insert_start(ctx, hdr, &s->in, s->node, into, ref, MX_IN_TAKE, MX_DONE)) return JS_STEP_ABRUPT;
@@ -1511,18 +1232,8 @@ static const IdlStepDecl NODE_MIXIN_STEP = {
     NODE_MIXIN_STEPS, .script_forbidden = node_mixin_script_forbidden
 };
 
-/* §4.2.6 `[CEReactions] undefined moveBefore(Node node, Node? child)` — THREE STEPS on top of §4.2.3's move.
- *
- * IT IS NOT ON Node.prototype. §4.2.6 declares it on the ParentNode mixin, so it exists on exactly the three
- * interfaces whose IDL includes ParentNode — Document, DocumentFragment and Element — and `"moveBefore" in
- * document.doctype` is FALSE. That is not a detail of where the installer is called from: a DocumentType and a
- * Text are the two node kinds §4.2.3's move can be given and can never be given TO, so a `moveBefore` on
- * Node.prototype would be a member every node advertises and two thirds of them throw from.
- *
- * ITS TWO ARGUMENTS ARE INTERFACE TYPES AND THE DECLARATION IS WHAT ENFORCES THEM: `Node node` is required and
- * non-nullable, `Node? child` is required and nullable, and neither is optional — so `body.moveBefore(t)` is a
- * TypeError for its arity and `body.moveBefore({}, null)` is a TypeError for its type, both thrown by the one
- * machine every declared member converges on rather than by a test in this body. */
+/* §4.2.6's moveBefore(node, child). It is on the three interfaces that include ParentNode and not on
+   Node.prototype, so `"moveBefore" in document.doctype` is false. */
 static JSValue js_node_move_before(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *parent = node_of(this_val), *node, *ref;
@@ -1535,14 +1246,11 @@ static JSValue js_node_move_before(JSContext *ctx, JSValueConst this_val, int ar
     node = node_of(argv[0]);
     DCHECK(node != NULL, "moveBefore's `Node node` reached the body as something that is not a node — the "
                          "declaration's IDL_INTERFACE position is what makes that a TypeError before step 1");
-    ref = node_of(argv[1]);                                             /* STEP 1 */
-    /* STEP 2 — "if referenceChild is node, then set referenceChild to node's next sibling", read BEFORE the
-       move takes the node out of its place. `a.moveBefore(b, b)` is the no-op the standard's own test names,
-       and without this step it would move `b` before itself, which is a position that stops existing at step
-       13. §4.2.3's pre-insert has the identical step for the identical reason. */
-    if (ref == node) ref = node->next;                                  /* STEP 2 */
-    if (!node_move(ctx, node, parent, ref)) return JS_EXCEPTION;        /* STEP 3 */
-    return JS_UNDEFINED;                                                /* `undefined` return type */
+    ref = node_of(argv[1]);                                             /* step 1 */
+    /* Read before the move takes the node out of its place, so `a.moveBefore(b, b)` changes nothing. */
+    if (ref == node) ref = node->next;                                  /* step 2 */
+    if (!node_move(ctx, node, parent, ref)) return JS_EXCEPTION;        /* step 3 */
+    return JS_UNDEFINED;
 }
 
 bool node_is_chardata(const lxb_dom_node_t *n)
@@ -1552,15 +1260,8 @@ bool node_is_chardata(const lxb_dom_node_t *n)
            n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION;
 }
 
-/* §4.4 Node.nodeValue and §4.10 CharacterData.data — THE SAME TEXT THROUGH TWO MEMBERS WITH DIFFERENT RULES,
-   which is why one body takes a magic rather than one member aliasing the other (magic 0 = data, 1 = nodeValue).
-   They were aliased and both lived on the character-data members, which got the hierarchy and the types wrong in
-   three ways at once. nodeValue is a member of NODE, so `element.nodeValue` must answer null and not be absent.
-   nodeValue is `DOMString?`, so `n.nodeValue = null` empties the text — writing the four characters `null` into
-   the page's DOM, which is what a ToString did, is the setter skipping its own first step. And data is
-   `[LegacyNullToEmptyString] DOMString` on CharacterData, so it is brand-checked rather than silently answering
-   for an element. DOM §4.4 Interface Node's nodeValue getter switches on three interfaces: Attr answers its
-   value, CharacterData its data, and everything else null. */
+/* The getter of §4.10's `data` (magic 0) and of §4.4's `nodeValue` (magic 1), which Node declares: an Attr
+   answers its value and a node with no character data null. */
 static JSValue js_cd_get_data(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -1575,32 +1276,19 @@ static JSValue js_cd_get_data(JSContext *ctx, JSValueConst this_val, int magic)
         return JS_NULL;
     }
     cd = lxb_dom_interface_character_data(n);
-    /* …AND THE SECOND DOOR OUT OF A §4.12.1 DATA BLOCK. `el.firstChild.data` and `el.firstChild.nodeValue`
-       deliver the same bytes `el.textContent` does, so they ask the same question — an entry that skipped it
-       would report a record the SERVER filled as one the bundle composed (HTML §4.12.1 The script element,
-       and core/loader/data_block.h).
-       ONLY WHEN THIS NODE IS THE WHOLE CONTENT, which is what makes the two doors deliver ONE value under one
-       provenance. What an author's code reads out of a data block is DOM §4.11 Interface Text's CHILD TEXT
-       CONTENT of the element — "the concatenation of the data of all the Text node children" — so a `script`
-       with several Text children (`el.appendChild(document.createTextNode(…))` after a parse) has more of it
-       than this node holds, and naming a fragment after the block would give two different values one identity — which is
-       one name for several unknowns, and every predicate over either would then decide both. */
+    /* The text of a data block (HTML §4.12.1) is marked as the server's, as the element's textContent marks it.
+       Only a node that is the element's whole content is: naming a part after the block would give two values
+       one identity. */
     if (n->parent && n->parent->first_child == n && n->next == NULL)
         return data_block_wrap_text(ctx, lxb_dom_interface_element(n->parent),
                                     JS_NewStringLen(ctx, (const char *)cd->data.data, cd->data.length));
     return JS_NewStringLen(ctx, (const char *)cd->data.data, cd->data.length);
 }
 
-/* THE SETTER IS "REPLACE DATA", NOT A RAW WRITE, and the difference is a whole class of live ranges going
-   stale. §4.10's `data` setter and §4.4's `nodeValue` setter are both defined as *replace data with node this,
-   offset 0, count this's length, and data the new value* — so `t.data = "x"` runs the same steps 8-11 that
-   `t.replaceData(0, t.length, "x")` does, and every boundary point inside `t` collapses onto 0. Writing the
-   bytes straight through skipped those steps: the text changed under a live range and the range kept pointing
-   past the end of a node that no longer had that many code units. */
 static uint32_t cd_units(const lxb_char_t *s, size_t len);
 
-/* The value arrives CONVERTED — a real string, JS_NULL for the nullable member, or a concolic that crossed as
-   itself. Nothing here runs the page's code, which is the claim the declaration in node_init makes. */
+/* The setter of `data` and `nodeValue`: §4.10's replace data over the whole node, which also moves the live
+   ranges. The value has been converted, or is JS_NULL for `nodeValue`, or is an unknown. */
 static JSValue js_cd_set_data(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -1611,8 +1299,8 @@ static JSValue js_cd_set_data(JSContext *ctx, JSValueConst this_val, JSValueCons
 
     if (!n) return JS_UNDEFINED;
     if (!node_is_chardata(n)) {
-        /* §4.4's nodeValue setter: null acts as the empty string, then Attr sets an existing attribute value and
-           every other interface but CharacterData does nothing. */
+        /* §4.4's nodeValue setter on an Attr sets its value; on any other node without character data it does
+           nothing. */
         if (magic == 1 && n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
             JSValue empty, r;
 
@@ -1628,11 +1316,9 @@ static JSValue js_cd_set_data(JSContext *ctx, JSValueConst this_val, JSValueCons
         return JS_ThrowTypeError(ctx, "CharacterData.data set on a node that holds no character data");
     }
     cd = lxb_dom_interface_character_data(n);
-    /* §4.4 the nodeValue setter's own first step; data reaches this through [LegacyNullToEmptyString]. */
     if (JS_IsNull(val))
         return node_cd_replace_data(ctx, n, 0, cd_units(cd->data.data, cd->data.length), "", 0);
-    /* Unknown external input has no bytes: its SHAPE is what the node carries, the same answer textContent
-       gives, so a source parked in the tree as text still displays as the source it came from. */
+    /* An unknown's shape becomes the text. */
     if (concolic_is(val)) {
         s = concolic_shape_c(val);
         return node_cd_replace_data(ctx, n, 0, cd_units(cd->data.data, cd->data.length), s ? s : "",
@@ -1648,18 +1334,14 @@ static JSValue js_cd_set_data(JSContext *ctx, JSValueConst this_val, JSValueCons
     return r;
 }
 
-/* The byte length of the UTF-8 sequence a lead byte opens. A continuation byte reaching here would be a
-   sequence this walk started inside, which Lexbor's storage cannot produce. */
+/* The length of the UTF-8 sequence that `c` starts. */
 static size_t cd_seq_len(unsigned char c)
 {
     return c < 0x80 ? 1 : (c < 0xE0 ? 2 : (c < 0xF0 ? 3 : 4));
 }
 
-/* §4.4's LENGTH IS IN UTF-16 CODE UNITS, AND LEXBOR STORES UTF-8 — so every offset §4.10 takes is a code-unit
-   offset into a byte string, and answering `data.length` was answering BYTES. `t.data = "é"; t.length` said 2
-   where every engine says 1, and every offset a page computed from that length then addressed the wrong place.
-   One conversion, used by `length`, by substringData and by "replace data", because three copies of a UTF-8
-   walk is three chances to disagree about where a code point ends. */
+/* §4.10's length and offsets are UTF-16 code units and Lexbor stores UTF-8. Every member converts through this
+   and cd_byte_of. */
 static uint32_t cd_units(const lxb_char_t *s, size_t len)
 {
     uint32_t u = 0;
@@ -1668,17 +1350,14 @@ static uint32_t cd_units(const lxb_char_t *s, size_t len)
     while (i < len) {
         size_t adv = cd_seq_len(s[i]);
         if (i + adv > len) adv = len - i;   /* a truncated sequence counts as the bytes that are there */
-        u += (adv == 4) ? 2 : 1;            /* a code point above the BMP is a SURROGATE PAIR: two units */
+        u += (adv == 4) ? 2 : 1;            /* a surrogate pair */
         i += adv;
     }
     return u;
 }
 
-/* The BYTE offset at which code-unit offset `want` begins, clamped to `len`.
-   A `want` that lands BETWEEN the two halves of a surrogate pair answers the byte offset of the WHOLE pair:
-   UTF-8 has no representation for half a surrogate, so a split there cannot be stored. That is a limit of the
-   store and not of this walk — it is where CharacterData-surrogates diverges from a UTF-16 engine — and it is
-   clamped rather than rounded so the split never lands mid-sequence and corrupts the text. */
+/* The byte offset at which code unit `want` begins, at most `len`. An offset between the halves of a surrogate
+   pair answers the end of the pair, since UTF-8 cannot hold half of one. */
 static size_t cd_byte_of(const lxb_char_t *s, size_t len, uint32_t want)
 {
     uint32_t u = 0;
@@ -1705,33 +1384,12 @@ static JSValue js_cd_get_length(JSContext *ctx, JSValueConst this_val, int magic
     return JS_NewInt32(ctx, (int)cd_units(cd->data.data, cd->data.length));
 }
 
-/* DOM §4.13's "update attributes from data given pi", forward-declared because §4.10's replace data is step
-   12's caller and stands above the §4.13 component that owns it. */
+/* §4.13's update attributes from data, defined below. */
 static void pi_update_attributes_from_data(JSContext *ctx, lxb_dom_node_t *n);
 
-/* §4.10 "REPLACE DATA", and the four members that ARE it with different operands — appendData is
-   (length, 0, data), insertData is (offset, 0, data), deleteData is (offset, count, "") and replaceData is
-   itself. Written once because they are one algorithm; four bodies would be four places for the IndexSizeError
-   and the count clamp to drift, and the standard states them once for the same reason.
-   WHAT IS NOT HERE, and is therefore honestly absent rather than half-done: step 4's characterData mutation
-   record (MutationObserver is not built).
-   Steps 8-11 are §5.6's and are called, not copied. They walk the live-range registry, which is range.c's, and
-   the operands they need are exactly this algorithm's: the offset and the count AFTER step 3's clamp, and the
-   replacement's length in CODE UNITS, never in bytes. That last one is why the call belongs here and not at
-   each of the five members — `insertData(0, "é")` moves a boundary point by ONE, and a member handing over
-   `data_len` would move it by two.
-
-   STEP 12 IS A PROCESSING INSTRUCTION'S, AND IT IS WHY THIS ALGORITHM HAS AN OPTIONAL BOOLEAN. DOM §4.10
-   Interface CharacterData writes the operand list as "an integer offset, integer count, string data, and an
-   optional boolean piAttributesAlreadyUpdated (default false)", and step 12 is "If node is a
-   ProcessingInstruction node and piAttributesAlreadyUpdated is false, then update attributes from data given
-   node". Every caller in the standard passes the default EXCEPT §4.13's "update data from attributes", whose
-   last step is "Replace data of pi with 0, pi's length, data, and true" — because that algorithm has just
-   BUILT the data out of the map, so re-deriving the map from it would be a round trip through a grammar the
-   map is not required to survive (see the attribute-map component below).
-   THE EXPORTED ENTRY SUPPLIES THE STANDARD'S OWN DEFAULT and the flag stays inside this file, which is what
-   keeps this ONE algorithm rather than two: `node_cd_replace_data` is §4.10's four-operand form that every
-   §4.10 member and §5.6's extract are stated over, and nothing outside this component has a `true` to pass. */
+/* §4.10's replace data. `offset` and `count` are code units. dom_cow_set_text queues step 4's characterData
+   record (mutation_observer_character_data). `pi_attrs_already_updated` is true only for §4.13's update data
+   from attributes, which has just built the data from the attribute map; the exported entry passes false. */
 static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset, uint32_t count,
                                const char *data, size_t data_len, bool pi_attrs_already_updated);
 
@@ -1755,7 +1413,7 @@ static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offse
                                     "the offset is past the end of the character data");
     if ((uint64_t)offset + count > length)                          /* step 3 */
         count = length - offset;
-    a = cd_byte_of(s, len, offset);                                 /* steps 5-7, as one splice */
+    a = cd_byte_of(s, len, offset);                                 /* steps 5 to 7 */
     b = cd_byte_of(s, len, offset + count);
     out_len = a + data_len + (len - b);
     out = lexbor_malloc(out_len + 1);
@@ -1765,64 +1423,26 @@ static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offse
     memcpy(out + a, data, data_len);
     memcpy(out + a + data_len, s + b, len - b);
     out[out_len] = 0;
-    dom_cow_set_text(n, out, out_len);   /* the chokepoint: capture-then-mutate, per flow */
+    dom_cow_set_text(n, out, out_len);
     free(out);
-    /* STEPS 8-11 — §5.6's, over the operands this algorithm settled on. */
+    /* Steps 8 to 11. */
     range_replace_data_steps(ctx, n, offset, count, cd_units((const lxb_char_t *)data, data_len));
-    /* STEP 12 — §4.13's "update attributes from data", for the one node kind that has attributes to update.
-       The data these bytes just became is the map's definition again, which is exactly the state the map
-       component reads an ABSENT slot as, so the whole of this step is to give the slot back. */
+    /* Step 12. */
     if (!pi_attrs_already_updated && n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION)
         pi_update_attributes_from_data(ctx, n);
-    /* THE LAST STEP — "if node's parent is non-null, then run the children changed steps for node's parent".
-       It is §4.2.3's third caller: nothing moved in the tree, so `styleEl.firstChild.data = '…'` reaches no
-       insert or remove and is visible here. */
+    /* Step 13. Setting a style element's text this way reaches no insertion or removal. */
     node_children_changed(ctx, n->parent);
     return JS_UNDEFINED;
 }
 
-/* AN `unsigned long` OPERAND OF §4.10 / §4.11, KNOWN AND UNKNOWN — the elimination chain
-   core/idl_index_arg.h holds, reached by the five CharacterData members and by §4.11's `splitText`.
+/* The `unsigned long` arguments of §4.10 and §4.11. Web IDL's conversion passes an unknown through, and no body
+   may coerce one itself, since ToNumber of an unknown aborts. An unknown is instead settled by
+   core/idl_index_arg.h's elimination chain, which forks over each position it could be and leaves a number in
+   every arm.
 
-   WHY THESE OPERANDS ARE UNKNOWN AT ALL, AND NOT WITH A JS_ToUint32 OF THIS FILE'S OWN, which is the shape
-   core/idl_args.h bans by name: "A BODY MAY NOT CALL JS_ToFloat64 ON ITS OWN ARGUMENT". §3.2's conversion is a
-   BOUNDARY that unknown external input crosses AS ITSELF — idl_concolic_rule answers IDL_CONCOLIC_CROSSES for
-   every integer type, IDL_UNSIGNED_LONG among them — so `t.substringData(i, 2)` with an unknown `i` reaches
-   this body still holding the unknown, and a raw coercion of it owes C a real number it cannot have. That
-   coercion does not merely return a wrong number: ToNumber hands a concolic straight back, so the engine
-   aborts INSIDE the coercion, one frame below this file. CHECKING THE COERCION'S RETURN VALUE IS NO DEFENCE
-   AND NEVER WAS — the abort happens before there is a return to check.
-
-   WHAT STOOD HERE, AND WHAT ITS "NEXT DIFF" CLAUSE PRESCRIBED — recorded at the site that made the claim,
-   because a hand-off's mechanism clause is READ ONCE, BY SOMEONE WHO HAS ALREADY DECIDED TO DO THE WORK.
-   A `CD_UNSIGNED_LONG` macro DFAILed on an unknown operand and said, in full: `BUILD THE FORK: make this
-   body an IdlStepBody (core/idl_args.h, IDL_STEP_FIRST) so it can park, then ask step 2 through
-   step_fork_run over the unknown, taking the real arm from idl_number_of's example`. The FIRST half was
-   right and is what this diff did. THE SECOND HALF WAS WRONG, and following it would have produced a machine that parks and then
-   aborts one line later: `step_fork_run` over "is offset greater than length" answers the COMPARISON and
-   leaves the operand UNKNOWN on the arm that continues, and every step after step 2 needs the NUMBER —
-   DOM §4.10 substring data step 4's `code units from the offsetth code unit to the offset+countth code
-   unit`, replace data step 5's "insert data into node's data after offset code units", and §4.11 split a
-   Text node step 3's `length − offset`. The body would have reached `cd_byte_of` still holding a concolic, which is the very
-   defect the clause was written to end, moved two lines down. §3.2.4.6 unsigned long's
-   ConvertToInt(V, 32, "unsigned") is TOTAL over [0, 2**32-1], so "is it past the end" and "which position is
-   it" are ONE question — and the elimination chain is that question's decomposition, which is why it and not a
-   bare two-armed outcome fork is what these members ask.
-
-   WHAT EACH OPERAND'S CHAIN IS DRAWN OVER, per the standards' own bounds (verified against the fetched text):
-   `offset` — DOM §4.10 substring data step 2 and replace data step 2 are both "If offset is greater than length,
-   then throw an "IndexSizeError" DOMException", and §4.11 split a Text node step 2 is the same sentence. It is
-   `>` and not `>=`, because a position at the very END is legal, so the chain runs over `length + 1` positions
-   and EXHAUSTION is step 2's throw. That is the same `npositions` parameterization CSSOM §6.4's insert a CSS
-   rule needs, which is why the count of positions is the component's parameter and the bound is not.
-   `count` — DOM §4.10 substring data step 3 returns everything from `offset` to the END of the data when
-   "offset + count is greater than length", and replace data step 3 is "If offset + count is greater than
-   length, then set count to length − offset". Every `count` above
-   `length − offset` reaches ONE answer, so the chain runs over `length − offset + 1` and exhaustion is that
-   answer. See core/idl_index_arg.c's banner for why an operand that names no position is still a member.
-
-   THE PAST-THE-END WORLD IS STATED HERE AND NEVER BY THE COMPONENT — a throw for `offset`, the clamp for
-   `count` — which is the one thing idl_index_chain_run refuses to decide for anybody. */
+   `offset` ranges over length + 1 positions, because the end is a legal one; exhausting them is step 2's
+   IndexSizeError. `count` ranges over length - offset + 1, because every larger count is clamped to one answer;
+   exhausting them is step 3's clamp. The component leaves the meaning of exhaustion to its caller. */
 #define CD_SUBSTRING_ALGORITHM "DOM §4.10 Interface CharacterData substringData(offset, count)"
 #define CD_APPEND_ALGORITHM    "DOM §4.10 Interface CharacterData appendData(data)"
 #define CD_INSERT_ALGORITHM    "DOM §4.10 Interface CharacterData insertData(offset, data)"
@@ -1830,39 +1450,9 @@ static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offse
 #define CD_REPLACE_ALGORITHM   "DOM §4.10 Interface CharacterData replaceData(offset, count, data)"
 #define CD_SPLIT_ALGORITHM     "DOM §4.11 Interface Text splitText(offset)"
 
-/* ONE STAGE PER FORKABLE OPERAND, AND THE COUNT OF THEM IS WHAT THE IDL DECLARES. Each stage is one O(1)
-   engine action over operands already settled — read a length, splice a Lexbor string, walk the live-range
-   registry — so the only point inside a stage at which the engine may have to park is that operand's own
-   elimination chain, and step_fork_run is where THAT parks, with the machine's state cloned through the visit
-   below.
-   IT WAS ONE STAGE AND THAT WAS THE DEFECT, AND THE PARAGRAPH THAT STOOD HERE IS WHY IT SURVIVED. It said, in
-   full: "RE-ENTRY RE-ASKS AND THAT IS THE MECHANISM RATHER THAN A COST … so a body that parks inside `cnt` and
-   is resumed re-runs `off` from its own cursor and is answered by the record it already made. That is why
-   neither chain needs a stage of its own." Every clause of that is true of the SEAM and false of the HEADER: a
-   re-ask does reach the flow's own record, but only by going out to the driver, and the header holds exactly
-   ONE outstanding fork. So the re-entry that follows `cnt`'s park re-asked the ANSWERED `off` chain and that
-   re-ask CONSUMED `cnt`'s arm — an arm that is real, in range, and recorded under the other chain's key. At
-   every position where the two chains stand on different numbers the ask key caught it (a `@WHY` in
-   step_fork_ask); at the position where they stand on the SAME number it did not, because an elimination
-   link's key is composed from the predicate and the member's own name and carries neither the algorithm nor
-   the operand — deliberately, so two members reached over one unknown agree — so `offset == 0` and
-   `count == 0` spell the same bytes. That silent arm is the one this split makes unreachable.
-   `substringData(offset, count)` with BOTH operands unknown is the shape, and it is the FIRST thing the five
-   members do that a single-chain member cannot: nothing else in this engine draws Web IDL §3.2.4.6's chain
-   twice in one algorithm.
-   THE COUNT STAGE IS DECLARED BY THE THREE MEMBERS THAT HAVE A SECOND OPERAND AND BY NO OTHER. appendData's
-   count is the literal 0 and insertData's is the literal 0, so neither has a second question and neither may
-   rest at a stage its algorithm does not reach — a stage past the end of a declared list is what
-   step_stage_check names. splitText declares one operand and keeps its one stage for the same reason.
-   SIX LISTS AND NOT ONE, because `algorithm` and `steps` are the ADDRESS a should-never-happen reports and the
-   label a parked flow SAYS: one declaration shared by five members would name substringData for a flow parked
-   inside replaceData, which is CLAUDE.md's assert-that-names-a-remedy-but-not-a-site defect arriving through a
-   shared declaration instead of a shared helper. The body is still one, because the algorithm is.
-   THE STEP RANGES ARE THE STANDARD'S OWN AND WERE COUNTED WITH LIST DEPTH TRACKED. §4.10's "substring data" has
-   four top-level steps and its "replace data" has THIRTEEN — the label that stood here said "steps 1-8" of
-   `replaceData`, which has no numbered steps of its own at all (its method steps are one sentence, "replace
-   data of this with offset, count, and data"), so the range named neither the member's algorithm nor the one
-   it delegates into. */
+/* One stage for each argument that can be unknown. The header holds one outstanding fork, so `count` needs its own:
+   a re-entry that asked `offset` again would consume the arm chosen for `count`. appendData and insertData have no
+   `count` and declare one stage. Each member has its own list, because a parked flow reports itself by it. */
 #define CD_OP_STAGES(X) \
     X(CD_OP_OFFSET, "DOM §4.10 / §4.11: settling the `offset` operand") \
     X(CD_OP_COUNT,  "DOM §4.10: settling the `count` operand over the offset this call settled on")
@@ -1879,14 +1469,8 @@ static const char *const CD_REPLACE_STEPS[]   = {
     CD_REPLACE_ALGORITHM " replace data steps 1-2 (settling `offset`)",
     CD_REPLACE_ALGORITHM " replace data steps 3-13 (settling `count`, then the splice)", NULL };
 
-/* THE TWO CHAINS ONE §4.10 CALL CAN RUN, IN THE ORDER THE ALGORITHM ASKS THEM. `off` is first because
-   core/idl_index_arg.h requires an IdlIndexChain to be the state's FIRST field when a member needs more than
-   one, and because `cnt`'s own bound is `length − offset + 1`: the second chain cannot be drawn until the
-   first has answered.
-   `offset` IS ON THE STATE BECAUSE THE STAGE THAT SETTLED IT IS OVER. It is the one thing the `count` stage
-   needs that a re-entry cannot recompute: recomputing it means re-running the chain that produced it, which is
-   the ask that must not happen twice. Everything else the second stage reads is a fact about the node
-   (`length`, its data) that this flow's own COW delta answers identically on every entry. */
+/* `off` comes first, as core/idl_index_arg.h requires of a state's first chain. `offset` is the settled value,
+   which the `count` stage cannot compute again without asking its chain again. */
 typedef struct {
     IdlIndexChain off;
     IdlIndexChain cnt;
@@ -1895,26 +1479,11 @@ typedef struct {
 
 static void cd_index_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    /* NOTHING IS OWNED. Both chains are IdlIndexChains, which core/idl_index_arg.h declares hold no JSValue —
-       a cursor and the buffer its constraint key is spelled into — and the settled `offset` beside them is a
-       uint32 the clone's byte copy carries as it carries a cursor. This is written out rather than pointed at
-       idl_index_chain_visit because a member EMBEDDING that state must name the rest of its own, and the rest
-       of this one is a second chain and a number, neither of which owns anything. */
+    /* Nothing is owned: an IdlIndexChain holds no JSValue. */
     (void)ctx; (void)st; (void)v;
 }
 
-/* §4.10's five members. magic: 0 substringData, 1 appendData, 2 insertData, 3 deleteData, 4 replaceData.
-   THE `DOMString` ARGUMENT ARRIVES CONVERTED OR UNKNOWN and the splice below reads both; the `unsigned long`
-   operands go through the elimination chain above for the same reason, which is the half this comment used
-   to deny. It said, in full: `Every argument arrives CONVERTED — unsigned long and DOMString are the
-   declaration's work — so nothing here runs the page's code and the body is ordinary C.` Every clause of that
-   is true of the conversion the DECLARATION performs, and the sentence was still read as a licence for a raw
-   JS_ToUint32 — on the very type it names first, and the one unknown external input crosses as itself.
-   STEPS 2 AND 3 ARE STATED HERE, ONCE, FOR BOTH KINDS OF OPERAND. `node_cd_replace_data` states them too and
-   that is not a second copy of this member's: it is the shared §4.10 replace-data algorithm's own, reached by
-   `js_cd_set_data` and by the split machine (node_split_run), which have no argument to fork. Read from here they are already
-   satisfied — the chain's exhaustion IS step 2's condition over an unknown and `offset > length` is it over a
-   converted one — so the two agree by construction rather than by being kept in step. */
+/* §4.10's substringData (magic 0), appendData (1), insertData (2), deleteData (3) and replaceData (4). */
 static int js_cd_op(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
                     JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -1934,7 +1503,7 @@ static int js_cd_op(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSVal
     JSValue r;
 
     (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
+    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
     DCHECK(hdr->stage == CD_OP_OFFSET || (hdr->stage == CD_OP_COUNT && has_count),
            "a §4.10 CharacterData method resumed into a stage its algorithm does not have — a member declares "
@@ -1946,55 +1515,38 @@ static int js_cd_op(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSVal
         return JS_STEP_ABRUPT;
     }
     cd = lxb_dom_interface_character_data(n);
-    /* EVERY ARGUMENT §4.10 DECLARES IS REQUIRED — not one of the five members writes `optional` — so a short
-       call is the DECLARATION's to refuse and a body reading past `argc` would be reading a slot the boundary
-       never filled. Asserted the way the other indexed members of this engine assert it, and named per member
-       because "2" is three different sentences here. */
     DCHECK(argc >= (magic == 1 ? 1 : magic == 4 ? 3 : 2),
            "a §4.10 CharacterData method reached its body with fewer arguments than its IDL declares, and "
            "every one of them is required — the declaration's own argument-count check is what should have "
            "refused the call");
-    length = cd_units(cd->data.data, cd->data.length);                  /* STEP 1 */
-    /* THE `offset` OPERAND, AND THE STAGE IT IS THE WHOLE OF. A re-entry that carries the count stage does not
-       run one line of this: the chain below has ANSWERED and re-asking it would consume the count chain's
-       outstanding arm, which is the defect the split exists to make unreachable. */
+    length = cd_units(cd->data.data, cd->data.length);                  /* step 1 */
     if (hdr->stage == CD_OP_OFFSET) {
-        /* appendData declares no offset — §4.10 states it as "replace data of this with this's length, 0, and
-           data" — so its offset is a fact about the node and never a fork. */
+        /* appendData replaces at the node's length. */
         if (magic == 1) {
             offset = length;
         } else if (concolic_is(argv[0])) {
-            /* `length + 1` POSITIONS, because step 2 is `>` and not `>=`: a position at the very end is legal
-               and is the one an insertData or a replaceData appends at. Exhausting them IS step 2's condition. */
             rc = idl_index_chain_run(ctx, hdr, &st->off, argv[0], length + 1, algorithm, &offset, &past_end);
             if (rc)
-                return rc;   /* parked at the fork; the resume lands back on THIS stage and re-asks this chain */
+                return rc;
         } else {
             offset = idl_index_arg_known(ctx, argv[0], algorithm);
             past_end = offset > length;
         }
-        if (past_end) {                                                 /* STEP 2 */
+        if (past_end) {                                                 /* step 2 */
             JS_ThrowDOMException(ctx, "IndexSizeError", "the offset is past the end of the character data");
             return JS_STEP_ABRUPT;
         }
         st->offset = offset;
-        /* THE STAGE ADVANCES ONLY WHERE THERE IS A SECOND QUESTION. A member with no `count` has nothing left
-           that can park, so moving it here would rest it at a stage its own declaration does not list — which
-           is what quickjs.c's step_stage_check names, and it would name it for every appendData there is. */
+        /* A member without a `count` declares no second stage to rest at. */
         if (has_count)
             hdr->stage = CD_OP_COUNT;
     }
     offset = st->offset;
-    /* THE SECOND STAGE'S ONE PRECONDITION, ASSERTED WHERE IT IS RELIED ON. Step 2 above established
-       `offset <= length` against the length THIS entry read; a resume re-reads it, and the two can only differ
-       if the node's data changed under a flow that ran none of its own code in between. The bound below is
-       arithmetic over both, so a disagreement is an underflow rather than a wrong answer. */
+    /* The node's data cannot have changed since the offset was settled, because the flow ran nothing in between. */
     DCHECK(offset <= length,
            "a §4.10 CharacterData method resumed with a settled offset past the end of the node it settled it "
            "against — the offset was fixed by step 2 over this flow's own view of the data, so a longer offset "
            "than length means the node changed under a flow that ran nothing of its own between the two reads");
-    /* THE `count` OPERAND — the three members that declare one. appendData and insertData delete nothing, so
-       §4.10 states their count as the literal 0 and there is nothing here to ask. */
     if (has_count) {
         DCHECK(hdr->stage == CD_OP_COUNT,
                "a §4.10 CharacterData method reached its `count` question at the stage that settles `offset` — "
@@ -2002,35 +1554,31 @@ static int js_cd_op(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSVal
                "other's call site");
         past_end = false;
         if (concolic_is(argv[1])) {
-            /* `length − offset + 1` POSITIONS: step 3's condition is `offset + count > length`, so every count
-               above `length − offset` reaches ONE answer and the remainder is a single world. `offset` is
-               already this world's own number — step 2 above answered it — so the bound is a real one. */
             rc = idl_index_chain_run(ctx, hdr, &st->cnt, argv[1], length - offset + 1, algorithm,
                                      &count, &past_end);
             if (rc)
-                return rc;   /* parked at the fork */
+                return rc;
         } else {
             count = idl_index_arg_known(ctx, argv[1], algorithm);
             past_end = (uint64_t)offset + count > length;
         }
-        if (past_end)                                                   /* STEP 3 */
+        if (past_end)                                                   /* step 3 */
             count = length - offset;
     }
-    if (magic == 0) {                                                   /* substring data STEP 4 */
+    if (magic == 0) {                                                   /* substring data step 4 */
         size_t a = cd_byte_of(cd->data.data, cd->data.length, offset);
         size_t b = cd_byte_of(cd->data.data, cd->data.length, offset + count);
 
         *presult = JS_NewStringLen(ctx, (const char *)cd->data.data + a, b - a);
         return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
-    if (magic != 3) {                                               /* the three that take a DOMString */
+    if (magic != 3) {                                               /* the three with a string argument */
         JSValueConst v = (magic == 1) ? argv[0] : (magic == 2 ? argv[1] : argv[2]);
         DCHECK(JS_IsString(v) || concolic_is(v),
                "a CharacterData splice reached the body with an unconverted operand — the IDL declaration is "
                "what converts it, and running the page's toString from here is the drive-to-completion the "
                "flow machinery exists to avoid");
-        /* Unknown external input has no bytes: its SHAPE is what the node carries, the same answer `data`
-           gives, so a source spliced into the tree still displays as the source it came from. */
+        /* An unknown's shape becomes the text. */
         data = concolic_is(v) ? concolic_shape_c(v) : JS_ToCStringLen(ctx, &data_len, v);
         if (!data) return JS_STEP_ABRUPT;
         if (concolic_is(v)) data_len = strlen(data);
@@ -2065,12 +1613,9 @@ static const IdlStepDecl CD_REPLACE_STEP = {
     js_cd_op, sizeof(CdIndexState), cd_index_visit, NULL, CD_REPLACE_ALGORITHM, CD_REPLACE_STEPS, 0, NULL
 };
 
-/* §4.11 "SPLIT A TEXT NODE" — the concept, exported because §5.6's `insertNode` is stated over it: a range
-   whose start node is a Text node splits that node at the start offset and inserts before the second half.
-   IT IS NOT `substringData` FOLLOWED BY `insertBefore`. Two things make it its own algorithm: the new node is
-   created on `node`'s NODE DOCUMENT (not the running realm's), and steps 7.2-7.5 move the live ranges across
-   the split — a boundary point past the split point belongs to the SECOND node afterwards, which no
-   composition of the public members does. Returns the new node, or NULL having thrown. */
+/* DOM §4.11's split a Text node, for splitText and for §5.6's insertNode. It is more than a substring and an
+   insertion: the new node belongs to `node`'s document, and boundary points after the split move to it. Returns
+   false with an exception pending, or true with the machine started. */
 bool node_split_start(JSContext *ctx, JSStepHdr *hdr, NodeSplitState *s, lxb_dom_node_t *node, uint32_t offset,
                       int base, int after)
 {
@@ -2084,8 +1629,8 @@ bool node_split_start(JSContext *ctx, JSStepHdr *hdr, NodeSplitState *s, lxb_dom
            "reaching here means one of them stopped");
     DCHECK(s->node == NULL, "a second DOM §4.11 split was started on one state");
     cd = lxb_dom_interface_character_data(node);
-    length = cd_units(cd->data.data, cd->data.length);                  /* STEP 1 */
-    if (offset > length) {                                              /* STEP 2 */
+    length = cd_units(cd->data.data, cd->data.length);                  /* step 1 */
+    if (offset > length) {                                              /* step 2 */
         JS_ThrowDOMException(ctx, "IndexSizeError", "the split offset is past the end of the Text node");
         return false;
     }
@@ -2094,18 +1639,17 @@ bool node_split_start(JSContext *ctx, JSStepHdr *hdr, NodeSplitState *s, lxb_dom
     s->node = node;
     s->offset = offset;
     s->after = after;
-    s->count = length - offset;                                         /* STEP 3 */
-    a = cd_byte_of(cd->data.data, cd->data.length, offset);             /* STEP 4 */
+    s->count = length - offset;                                         /* step 3 */
+    a = cd_byte_of(cd->data.data, cd->data.length, offset);             /* step 4 */
     b = cd_byte_of(cd->data.data, cd->data.length, length);
-    /* STEP 5 — on `node`'s NODE DOCUMENT, which is what makes a split inside an adopted subtree keep that
-       subtree's document rather than acquiring the running realm's. */
+    /* Step 5, in the node's document and not the running realm's. */
     t = lxb_dom_document_create_text_node(node->owner_document, cd->data.data + a, b - a);
     CHECK(t != NULL, "split a Text node: the Lexbor text allocation failed — half a split is a document that "
                      "disagrees with the program that wrote it");
     s->new_node = lxb_dom_interface_node(t);
-    dom_cow_note_created(s->new_node);   /* this flow made it */
-    s->parent = node->parent;                                           /* STEP 6 */
-    if (s->parent) {                                                    /* STEP 7.1 */
+    dom_cow_note_created(s->new_node);
+    s->parent = node->parent;                                           /* step 6 */
+    if (s->parent) {                                                    /* step 7.1 */
         node_insert_start(hdr, &s->in, s->new_node, s->parent, node->next, false, base + NODE_SPLIT_PHASE_IN_TAKE,
                           base + NODE_SPLIT_PHASE_TAIL);
         return true;
@@ -2123,13 +1667,12 @@ int node_split_run(JSContext *ctx, JSStepHdr *hdr, NodeSplitState *s, int base)
     if (phase >= NODE_SPLIT_PHASE_IN_TAKE && phase < NODE_SPLIT_PHASE_IN_TAKE + NODE_INSERT_PHASE_N)
         return node_insert_run(ctx, hdr, &s->in, base + NODE_SPLIT_PHASE_IN_TAKE);
     DCHECK(phase == NODE_SPLIT_PHASE_TAIL, "DOM §4.11's split resumed outside the block its caller declared");
-    if (s->parent) range_split_text_steps(ctx, s->node, s->new_node, s->offset);   /* STEPS 7.2-7.5 */
-    /* STEP 8. Its own steps 8-11 have nothing left to move: 7.2-7.3 took every boundary point past the split
-       point off this node already, which is the whole reason the standard runs them first. */
+    if (s->parent) range_split_text_steps(ctx, s->node, s->new_node, s->offset);   /* steps 7.2 to 7.5 */
+    /* Step 8. Steps 7.2 and 7.3 have already moved the boundary points it would clamp. */
     r = node_cd_replace_data(ctx, s->node, s->offset, s->count, "", 0);
     if (JS_IsException(r)) return JS_STEP_ABRUPT;
     JS_FreeValue(ctx, r);
-    hdr->stage = s->after;                                              /* STEP 9 is the caller's */
+    hdr->stage = s->after;                                              /* step 9 is the caller's */
     return JS_STEP_YIELD;
 }
 
@@ -2143,12 +1686,7 @@ const char *node_split_script_forbidden(int stage, int base)
     return node_insert_script_forbidden(stage, base + NODE_SPLIT_PHASE_IN_TAKE);
 }
 
-/* §4.11 `[NewObject] Text splitText(unsigned long offset)`.
-   IT IS A STEP MACHINE FOR THE ONE REASON EVERY MEMBER OF THIS FAMILY IS: its offset can be unknown external
-   input, and split a Text node step 2 ("If offset is greater than length, then throw an "IndexSizeError"
-   DOMException") is a comparison over it whose two completions are both feasible. The split machine above takes
-   a number, because its other caller is DOM §5.6's `insertNode` over a range offset the engine itself computed
-   — a value that was never unknown and has no fork to ask — and its step 7.1 insert rests per node. */
+/* §4.11's splitText(offset). A step machine because an unknown offset forks and the insertion rests. */
 #define CD_SPLIT_STAGES(X) \
     X(CD_SPLIT_OFFSET, CD_SPLIT_ALGORITHM " steps 1-6 (settling `offset`; the new node)") \
     NODE_SPLIT_ALGO_STAGES(X, CD_SPLIT, CD_SPLIT_ALGORITHM) \
@@ -2156,7 +1694,6 @@ const char *node_split_script_forbidden(int stage, int base)
 enum { IDL_STEP_STAGE_BASE(CD_SPLIT_STAGES) CD_SPLIT_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const CD_SPLIT_STEPS[] = { CD_SPLIT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* The offset chain first, as core/idl_index_arg.h requires of a state holding one. */
 typedef struct {
     CdIndexState cd;
     NodeSplitState sp;
@@ -2183,9 +1720,9 @@ static int js_text_split(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, 
     int rc;
 
     (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
+    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
-    if (hdr->stage == CD_SPLIT_RETURN) {                                                 /* STEP 9 */
+    if (hdr->stage == CD_SPLIT_RETURN) {                                                 /* step 9 */
         *presult = node_wrap(ctx, st->sp.new_node);
         return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
@@ -2194,22 +1731,17 @@ static int js_text_split(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, 
         JS_ThrowTypeError(ctx, "splitText ran on a node that is not a Text node");
         return JS_STEP_ABRUPT;
     }
-    /* THE ARGUMENT IS REQUIRED, so its absence is the DECLARATION's to refuse: §4.11 writes
-       `[NewObject] Text splitText(unsigned long offset)` with no `optional`, and this member is declared with
-       nargs 1, whose argument-count check runs before the body. */
     DCHECK(argc >= 1, "§4.11's `splitText` reached its body with no argument — its IDL argument is required, "
                       "so the declaration's own argument-count check is what should have refused the call");
-    length = cd_units(lxb_dom_interface_character_data(n)->data.data,                     /* STEP 1 */
+    length = cd_units(lxb_dom_interface_character_data(n)->data.data,                     /* step 1 */
                       lxb_dom_interface_character_data(n)->data.length);
     if (concolic_is(argv[0])) {
-        /* `length + 1` POSITIONS — step 2 is `>` and not `>=`, so splitting at the very end is legal and
-           yields an empty second node. node_split_start states step 2 again for its own other caller; from
-           here it is already satisfied, which is why exhausting the chain is what throws. */
+        /* length + 1 positions, as for §4.10's `offset`. */
         rc = idl_index_chain_run(ctx, hdr, &st->cd.off, argv[0], length + 1, CD_SPLIT_ALGORITHM,
                                  &offset, &past_end);
         if (rc)
-            return rc;   /* parked at the fork */
-        if (past_end) {                                                                  /* STEP 2 */
+            return rc;
+        if (past_end) {                                                                  /* step 2 */
             JS_ThrowDOMException(ctx, "IndexSizeError", "the split offset is past the end of the Text node");
             return JS_STEP_ABRUPT;
         }
@@ -2225,8 +1757,7 @@ static const IdlStepDecl CD_SPLIT_STEP = {
     .script_forbidden = cd_split_script_forbidden
 };
 
-/* §4.11 `readonly attribute DOMString wholeText` — the concatenation of the data of THIS node's contiguous
-   Text nodes in tree order, which is the run of Text siblings this node is inside. */
+/* §4.11's `wholeText`: the data of this node and of the Text siblings contiguous with it. */
 static JSValue js_text_whole(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val), *first, *p;
@@ -2258,10 +1789,7 @@ static JSValue js_text_whole(JSContext *ctx, JSValueConst this_val, int magic)
     return r;
 }
 
-/* §4.13 `ProcessingInstruction.target` — the getter whose steps are "return this's target". It is NOT the only
-   member the interface adds to CharacterData, and the sentence that said so here was true of an older edition:
-   §4.13 now also declares a constructor and seven attribute-map members. See the named residual at the
-   prototype build below for what is missing and how its absence shows. */
+/* §4.13's `target`. */
 static JSValue js_pi_target(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -2274,68 +1802,25 @@ static JSValue js_pi_target(JSContext *ctx, JSValueConst this_val, int magic)
     return JS_NewStringLen(ctx, (const char *)pi->target.data, pi->target.length);
 }
 
-/* ---- DOM §4.13 Interface ProcessingInstruction's ATTRIBUTE MAP ------------------------------------------
- *
- * §4.13's own words: "ProcessingInstruction nodes have an associated attribute map, which is a map, initially
- * empty." Seven members are stated over it — hasAttributes, getAttributeNames, getAttribute, setAttribute,
- * removeAttribute, toggleAttribute, hasAttribute — and every one of them was absent, so a page that read the
- * pseudo-attributes of an `<?xml-stylesheet href="…" type="…"?>` called `undefined` and threw.
- *
- * THE MAP IS STATE AND NOT A VIEW OF `data`, WHICH IS THE ONE THING A READER MUST NOT TALK THEMSELVES OUT OF.
- * DOM §1.4 Name validation says "A string is a valid attribute local name if its length is at least 1 and it
- * does not contain ASCII whitespace, U+0000 NULL, U+002F (/), U+003D (=), or U+003E (>)", so
- * `setAttribute("0", "x")` is legal — and `0` does not begin XML 1.0 §2.3's `Name` production, which
- * xml-stylesheet §3's [2] PseudoAtt requires, so the `0="x"` that §4.13's "update data from attributes" writes
- * into `data` does not parse back. A map re-derived at every read would answer false to a `hasAttribute("0")`
- * a browser answers true to, and it is exactly the round trip §4.10's `piAttributesAlreadyUpdated` exists to
- * skip.
- *
- * SO THE SLOT'S ABSENCE IS A POSITIVE STATEMENT AND NOT A HOLE, and it is the whole design: an ABSENT slot
- * means the map is "update attributes from data" of the node's CURRENT data, and a PRESENT slot means the map
- * is the stored list. Every writer maintains that, which is what makes deriving-on-absence exact rather than
- * the re-derivation forbidden above:
- *   — §4.13's "initialize a ProcessingInstruction" step 5 IS "update attributes from data given pi", so a node
- *     nothing has written since it was created satisfies the invariant with no slot at all;
- *   — §4.10's replace data step 12 runs the same algorithm, so it GIVES THE SLOT BACK rather than recomputing
- *     into it (pi_update_attributes_from_data);
- *   — setAttribute / removeAttribute / toggleAttribute write the slot, and each then runs "update data from
- *     attributes", whose own last step passes `piAttributesAlreadyUpdated` TRUE so step 12 does not undo it;
- *   — §4.4's "clone a single node" writes an EMPTY slot, because its per-interface switch is "Set copy's
- *     target and data to those of node" and says nothing about the map, so a copy's map is the initially-empty
- *     one and NOT a derivation of the data it just copied.
- * WHAT THIS BUYS OVER MATERIALIZING AT CREATION is every processing instruction in the engine rather than the
- * ones one component makes: the XML parser builds a PI straight from the Lexbor factory (core/xml/xml_tree.c),
- * as does §4.5's createProcessingInstruction, and neither runs an initialize this file could hook. A map
- * materialized only where §4.13's constructor runs would answer an empty map for every PI a document was
- * PARSED with — which is the entire population these members exist for.
- *
- * IT IS A JS VALUE ON THE NODE'S WRAPPER, which is the two things CLAUDE.md's platform-state rule asks for at
- * once: its mutations are property writes the per-flow COW delta already captures (so two arms of a fork read
- * their own map and a parked flow carries its own), and it parks to the cold tier with the wrapper rather than
- * as C bytes nothing can serialize. The slot key is a SYMBOL minted once per agent, so the map is not a
- * property a page can see, enumerate or overwrite.
- *
- * AND IT IS AN ARRAY OF ALTERNATING NAME, VALUE — NOT AN OBJECT — because §4.13's map is ORDERED and
- * `getAttributeNames()` is "the result of getting the keys" of it. An object's own-property order puts every
- * ARRAY-INDEX key first in numeric order, so the one name §1.4 admits and XML's `Name` production does not —
- * `0` — is also the one an object would silently move to the front. The pair layout has no such rule.
- *
- * A value is stored as the page's own JSValue rather than as bytes, for the reason an element's attribute keeps
- * its concolic value (core/dom/attr.h): `pi.setAttribute("href", location.hash)` puts unknown external input into the
- * DOM, and storing the ToString'd concrete string is what loses the provenance a later `getAttribute` read
- * needs to carry to a sink. The NAME is stored as a string because it is a KEY and is compared as one. */
+/* DOM §4.13 "Interface ProcessingInstruction"'s attribute map, the state of its seven attribute members. It is
+   no view of the node's data: `setAttribute("0", "x")` is legal and does not parse back out of the data it
+   writes.
+
+   It is stored on the wrapper under a private symbol, so a flow's delta captures it, as an array of name,
+   value, name, value, which keeps insertion order where an object would sort a key like `0` first. A value is
+   the page's own JSValue, so an unknown keeps its provenance; a name is a string.
+
+   An absent slot means the map parsed from the node's current data, which is what every node starts with
+   (initialize a ProcessingInstruction step 5) and returns to when its data is replaced (§4.10 step 12). So
+   nothing has to be stored for a node the parser made. */
 
 #define PI_ATTRS_SLOT_FLAGS (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE)
 
-/* THE SLOT KEY — one Symbol per AGENT, minted at node_init and released at node_free, exactly as
-   core/html/html_script.c's three HTML §4.12.1.1 flags are and for the same reason: a second key would leave a map
-   written under the first invisible under the second. */
+/* One symbol per agent, from node_init to node_free. */
 static JSValue g_pi_attrs_key = JS_UNDEFINED;
 static JSAtom  g_atom_pi_attrs = JS_ATOM_NULL;
 
-/* THE RECEIVER OF A §4.13 MEMBER. A TypeError and never a DCHECK: the receiver is whatever the page called
-   with, so it is INPUT, and `ProcessingInstruction.prototype.getAttribute.call(null)` must throw the way
-   Web IDL §3.7.7 Operations says rather than abort the engine. */
+/* The receiver, or NULL with a TypeError pending. */
 static lxb_dom_node_t *pi_receiver(JSContext *ctx, JSValueConst this_val)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -2347,9 +1832,8 @@ static lxb_dom_node_t *pi_receiver(JSContext *ctx, JSValueConst this_val)
     return n;
 }
 
-/* THE STORED MAP, OWNED, or JS_UNDEFINED where the slot is absent — which is the invariant's other arm and
-   never a failure. node_wrap_peek rather than node_wrap: a node nothing has written cannot have a slot, so
-   asking must not build a wrapper for every processing instruction a document was parsed with. */
+/* The stored map, owned, or JS_UNDEFINED where the slot is absent. It wraps no node: one without a wrapper has
+   no slot. */
 static JSValue pi_attrs_stored(JSContext *ctx, const lxb_dom_node_t *n)
 {
     JSValueConst wrap = node_wrap_peek(n);
@@ -2364,9 +1848,8 @@ static JSValue pi_attrs_stored(JSContext *ctx, const lxb_dom_node_t *n)
     return v;
 }
 
-/* §4.13's "update attributes from data", EVALUATED: steps 1-4 with no map to write into, so the answer is the
-   list itself. Step 3 is "If result is an error, then return" — which returns having already run step 1,
-   "Clear pi's attribute map", so an unparseable `data` yields the EMPTY map and never a partial one. */
+/* §4.13's update attributes from data, steps 1 to 4, returning the map. Data that does not parse gives an empty
+   one. */
 static JSValue pi_attrs_derive(JSContext *ctx, const lxb_dom_node_t *n)
 {
     const lxb_dom_character_data_t *cd = lxb_dom_interface_character_data((lxb_dom_node_t *)n);
@@ -2378,8 +1861,7 @@ static JSValue pi_attrs_derive(JSContext *ctx, const lxb_dom_node_t *n)
 
     CHECK(!JS_IsException(arr), "a processing instruction's attribute map could not be allocated");
     memset(&a, 0, sizeof a);
-    /* xml_pseudo_attr_parse's contract is that `s` is a valid pointer even at length zero — an empty string is
-       a thing [1a] PseudoAtts answers about (every part of it is optional) and not the absence of one. */
+    /* xml_pseudo_attr_parse needs a valid pointer even for no bytes. */
     if (xml_pseudo_attr_parse(s ? s : "", cd->data.length, &a) == XML_PSEUDO_OK) {
         for (i = 0; i < a.n; i++) {
             JS_DefinePropertyValueUint32(ctx, arr, k++, JS_NewStringLen(ctx, a.items[i].name, a.items[i].name_len),
@@ -2392,7 +1874,7 @@ static JSValue pi_attrs_derive(JSContext *ctx, const lxb_dom_node_t *n)
     return arr;
 }
 
-/* THE MAP, OWNED, either way — the stored list or the derivation the absent slot stands for. */
+/* The node's map, stored or derived. Owned. */
 static JSValue pi_attrs_read(JSContext *ctx, const lxb_dom_node_t *n)
 {
     JSValue v = pi_attrs_stored(ctx, n);
@@ -2401,8 +1883,7 @@ static JSValue pi_attrs_read(JSContext *ctx, const lxb_dom_node_t *n)
     return pi_attrs_derive(ctx, n);
 }
 
-/* WRITE THE MAP, taking `arr`. This one DOES mint the wrapper, because there is nowhere else for the map to
-   live and it is reached only for a node some member actually wrote. */
+/* Stores the map. Takes `arr`. */
 static void pi_attrs_store(JSContext *ctx, lxb_dom_node_t *n, JSValue arr)
 {
     JSValue wrap = node_wrap(ctx, n);
@@ -2416,24 +1897,23 @@ static void pi_attrs_store(JSContext *ctx, lxb_dom_node_t *n, JSValue arr)
     JS_FreeValue(ctx, wrap);
 }
 
-/* §4.13's "UPDATE ATTRIBUTES FROM DATA, given a ProcessingInstruction node pi" — §4.10's replace data step 12.
-   Giving the slot back IS the algorithm under this component's invariant: an absent slot denotes exactly the
-   parse of the node's current data, which is what steps 1-4 would have written. */
+/* §4.13's update attributes from data for a node whose data has been replaced: the slot goes, and the map is
+   again the one parsed from the data. */
 static void pi_update_attributes_from_data(JSContext *ctx, lxb_dom_node_t *n)
 {
     JSValueConst wrap = node_wrap_peek(n);
 
     DCHECK(n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION,
            "§4.13's update attributes from data was run on a node that is not a ProcessingInstruction");
-    if (!JS_IsObject(wrap)) return;   /* no wrapper is no slot, which is already the derived state */
+    if (!JS_IsObject(wrap)) return;
     JS_DeleteProperty(ctx, wrap, g_atom_pi_attrs, 0);
 }
 
-/* §4.4 "CLONE A SINGLE NODE"'s ProcessingInstruction ARM — "Set copy's target and data to those of node", and
-   NOTHING about the attribute map, so the copy keeps the initially-empty one §4.13 gives every PI node. Under
-   this component's invariant an absent slot means the map is the PARSE of the copy's data, which is what the
-   copy just inherited — so the empty map has to be written down. It is the one place a PI's map is stored
-   without a member having written it, and the one place the invariant would otherwise be false. */
+/* Stores an empty map on a clone.
+
+   Named residual. Not covered: §4.4's clone a single node step 5, which updates a processing instruction's
+   attributes from the data it copied. Next diff builds: the deletion of this function, since an absent slot already
+   means that map. Absence shows as: `pi.cloneNode().getAttributeNames()` is empty where the original's is not. */
 static void pi_attrs_note_cloned(JSContext *ctx, lxb_dom_node_t *copy)
 {
     JSValue arr;
@@ -2445,7 +1925,7 @@ static void pi_attrs_note_cloned(JSContext *ctx, lxb_dom_node_t *copy)
     pi_attrs_store(ctx, copy, arr);
 }
 
-/* THE INDEX OF `name`'s PAIR in the map, or -1. Even indices are names, odd ones their values. */
+/* The index of `name` in the array, or -1. */
 static int pi_attrs_find(JSContext *ctx, JSValueConst arr, const char *name, size_t name_len)
 {
     int64_t len = 0, i;
@@ -2466,9 +1946,7 @@ static int pi_attrs_find(JSContext *ctx, JSValueConst arr, const char *name, siz
     return -1;
 }
 
-/* REMOVE `at`'s PAIR, closing the gap — §4.13's "Remove this's attribute map[name]" over an ORDERED map, so
-   every later pair keeps its relative position and `getAttributeNames()` still answers in the order the page
-   wrote them. */
+/* Removes the pair at `at`, keeping the order of the others. */
 static void pi_attrs_splice_out(JSContext *ctx, JSValueConst arr, int at)
 {
     int64_t len = 0, i;
@@ -2482,12 +1960,8 @@ static void pi_attrs_splice_out(JSContext *ctx, JSValueConst arr, int at)
     JS_SetPropertyStr(ctx, arr, "length", JS_NewInt32(ctx, (int)(len - 2)));
 }
 
-/* ONE ATTRIBUTE VALUE'S BYTES, for §4.13's "update data from attributes" only. OWNED, freed with
-   JS_FreeCString; NULL having thrown.
-   THE TWO ARMS ARE js_cd_ctor's AND FOR ITS REASON: unknown external input reaches a body UNCONVERTED so that
-   a later branch on it still forks, and JS_ToCStringLen on one would run ToString into ToPrimitive and
-   collapse the very thing that was preserved — so an unknown denotes its SHAPE and everything else converts.
-   The stored value keeps the unknown itself; only the serialization into `data` takes the shape. */
+/* An attribute value's bytes for the node's data, or an unknown's shape. NULL with an exception pending on
+   failure; free with JS_FreeCString. */
 static const char *pi_attr_value_bytes(JSContext *ctx, JSValueConst v, size_t *len)
 {
     if (concolic_is(v)) {
@@ -2498,15 +1972,8 @@ static const char *pi_attr_value_bytes(JSContext *ctx, JSValueConst v, size_t *l
     return JS_ToCStringLen(ctx, len, v);
 }
 
-/* §4.13's "UPDATE DATA FROM ATTRIBUTES, given a ProcessingInstruction node pi" — the nine sub-steps of its
-   step 2 loop and then step 3.
-   THE ESCAPES ARE ITS OWN FOUR AND IN ITS OWN ORDER: "&" first, so the ampersand each later replacement
-   introduces is not escaped a second time. §4.13 writes the third of them as "Replace any U+003D (>) in value
-   with "&gt;"" — the code point named is U+003E and the standard's parenthesised character, `>`, and its
-   replacement, `&gt;`, both say so; the number is an upstream typo and is quoted here as written rather than
-   silently corrected, because a reader checking this against the text must find the same thing this file did.
-   STEP 3 IS "Replace data of pi with 0, pi's length, data, and TRUE" — the flag §4.10's replace data step 12
-   reads, and the reason this algorithm does not undo itself. */
+/* §4.13's update data from attributes. `&` is escaped first, so that the ampersands of the other escapes are
+   not escaped again. Step 3 passes true to replace data, which would otherwise derive the map from this data. */
 static void pi_update_data_from_attributes(JSContext *ctx, lxb_dom_node_t *n, JSValueConst arr)
 {
     int64_t len = 0, i;
@@ -2525,8 +1992,7 @@ static void pi_update_data_from_attributes(JSContext *ctx, lxb_dom_node_t *n, JS
         JS_FreeValue(ctx, kv);
         JS_FreeValue(ctx, vv);
         if (!ks || !vs) { if (ks) JS_FreeCString(ctx, ks); free(out); return; }
-        /* The worst case per value byte is the six of `&quot;`, plus the name, the space, the `=` and the two
-           quotes — grown once per pair rather than once per byte. */
+        /* Room for the longest escape of every byte. */
         want = out_len + kl + vl * 6 + 4;
         if (want > out_cap) {
             char *nb = (char *)lexbor_realloc(out, want + 1);
@@ -2535,7 +2001,7 @@ static void pi_update_data_from_attributes(JSContext *ctx, lxb_dom_node_t *n, JS
             out = nb;
             out_cap = want;
         }
-        if (out_len) out[out_len++] = ' ';                  /* "append U+0020 SPACE to data" */
+        if (out_len) out[out_len++] = ' ';
         memcpy(out + out_len, ks, kl); out_len += kl;
         out[out_len++] = '=';
         out[out_len++] = '"';
@@ -2560,9 +2026,7 @@ static void pi_update_data_from_attributes(JSContext *ctx, lxb_dom_node_t *n, JS
     free(out);
 }
 
-/* §4.13's FOUR READS over the map. magic: 0 hasAttributes, 1 getAttributeNames, 2 getAttribute,
-   3 hasAttribute. One body because they are one lookup with four answers, which is the same reason element.c
-   states §4.9's family once. */
+/* §4.13's hasAttributes (magic 0), getAttributeNames (1), getAttribute (2) and hasAttribute (3). */
 static JSValue js_pi_attr_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = pi_receiver(ctx, this_val);
@@ -2574,13 +2038,11 @@ static JSValue js_pi_attr_read(JSContext *ctx, JSValueConst this_val, int argc, 
     if (!n) return JS_EXCEPTION;
     arr = pi_attrs_read(ctx, n);
     if (magic == 0) {
-        /* "return false if this's attribute map is empty; otherwise true" */
         JS_GetLength(ctx, arr, &len);
         JS_FreeValue(ctx, arr);
         return JS_NewBool(ctx, len != 0);
     }
     if (magic == 1) {
-        /* "return the result of getting the keys of this's attribute map" — the EVEN entries, in order. */
         int64_t i;
         uint32_t k = 0;
         r = JS_NewArray(ctx);
@@ -2590,9 +2052,7 @@ static JSValue js_pi_attr_read(JSContext *ctx, JSValueConst this_val, int argc, 
         JS_FreeValue(ctx, arr);
         return r;
     }
-    /* getAttribute and hasAttribute both key on the name. The declaration passes UNKNOWN input through as
-       itself, so an unknown name denotes its SHAPE — concolic_name_cstr, the same accessor element.c's
-       §4.9 family reaches for. */
+    /* An unknown name is looked up by its shape. */
     DCHECK(argc >= 1, "§4.13's getAttribute/hasAttribute reached its body with no name — both declare a "
                       "REQUIRED DOMString, so Web IDL §3.6 Overload resolution algorithm's arity check has "
                       "already thrown for a call that passed none");
@@ -2601,21 +2061,17 @@ static JSValue js_pi_attr_read(JSContext *ctx, JSValueConst this_val, int argc, 
     at = pi_attrs_find(ctx, arr, name, strlen(name));
     JS_FreeCString(ctx, name);
     if (magic == 3) {
-        /* "return true if this's attribute map[name] exists; otherwise false" */
         JS_FreeValue(ctx, arr);
         return JS_NewBool(ctx, at >= 0);
     }
     DCHECK(magic == 2, "a §4.13 attribute-map read was declared with a magic this file does not name");
-    /* "get a processing instruction attribute ... return pi's attribute map[name] with DEFAULT NULL" */
     r = (at >= 0) ? JS_GetPropertyUint32(ctx, arr, (uint32_t)(at + 1)) : JS_NULL;
     JS_FreeValue(ctx, arr);
     return r;
 }
 
-/* §4.13's THREE WRITES. magic: 0 setAttribute, 1 removeAttribute, 2 toggleAttribute.
-   EACH ENDS IN "update data from attributes given this", so the map and `data` cannot come to disagree — and
-   that algorithm's own step 3 passes §4.10's `piAttributesAlreadyUpdated` true, which is what stops replace
-   data step 12 immediately throwing the map away again. */
+/* §4.13's setAttribute (magic 0), removeAttribute (1) and toggleAttribute (2). Each ends in update data from
+   attributes. */
 static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = pi_receiver(ctx, this_val);
@@ -2633,9 +2089,8 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
     name = concolic_name_cstr(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     name_len = strlen(name);
-    /* STEP 1 of setAttribute and of toggleAttribute — and NOT of removeAttribute, which §4.13 states with no
-       validity check at all. DOM §1.4's ATTRIBUTE predicate and not the ELEMENT one: `a=b` is a valid element
-       local name and an illegal attribute one, which is why core/dom/names.h keeps them apart. */
+    /* Step 1 of setAttribute and toggleAttribute; removeAttribute has no such check. An attribute's local name
+       is stricter than an element's (§1.4). */
     if (magic != 1 && !dom_valid_attribute_local_name(name, name_len)) {
         JS_FreeCString(ctx, name);
         return JS_ThrowDOMException(ctx, "InvalidCharacterError",
@@ -2646,8 +2101,7 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
     at = pi_attrs_find(ctx, arr, name, name_len);
     switch (magic) {
     case 0: {
-        /* "Set this's attribute map[name] to value" — an ordered map, so an existing key KEEPS its position
-           and a new one is appended. The value is the page's own, stored as itself. */
+        /* An existing name keeps its position. */
         JSValue v = JS_DupValue(ctx, argv[1]);
         if (at >= 0) {
             JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)(at + 1), v, JS_PROP_C_W_E);
@@ -2660,15 +2114,13 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
         break;
     }
     case 1:
-        /* "Remove this's attribute map[name]", then update data from attributes — UNCONDITIONALLY, which is
-           what §4.13 says and is why removing a name the map does not hold still rewrites `data`. */
+        /* The data is written even when the name was not there. */
         if (at >= 0) pi_attrs_splice_out(ctx, arr, at);
         break;
     default:
         DCHECK(magic == 2, "a §4.13 attribute-map write was declared with a magic this file does not name");
         {
-            /* STEPS 3-5. `force` not given and `force` undefined are the same absence: the declaration makes
-               position 1 optional, so an absent one never reaches here as a value. */
+            /* Steps 3 to 5. */
             bool given = (argc > 1 && !JS_IsUndefined(argv[1]));
             bool force = given && JS_ToBool(ctx, argv[1]);
 
@@ -2683,7 +2135,7 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
                     r = JS_TRUE;
                     break;
                 }
-                /* STEP 3.2: "Return false" — no write, so no update and no stored map. */
+                /* step 3.2 */
                 JS_FreeCString(ctx, name);
                 JS_FreeValue(ctx, arr);
                 return JS_FALSE;
@@ -2693,7 +2145,7 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
                 r = JS_FALSE;
                 break;
             }
-            /* STEP 5: "Return true" — the attribute is there and force is true, so nothing changes. */
+            /* step 5 */
             JS_FreeCString(ctx, name);
             JS_FreeValue(ctx, arr);
             return JS_TRUE;
@@ -2706,21 +2158,8 @@ static JSValue js_pi_attr_write(JSContext *ctx, JSValueConst this_val, int argc,
     return r;
 }
 
-/* DOM §4.13's "CREATE A PROCESSING INSTRUCTION NODE" — see node.h, which states which of "initialize a
-   ProcessingInstruction node"'s five steps land where and why step 5 is the ABSENT slot.
-   IT WAS INLINE IN document.c's `js_doc_create_xml_node` AND IS HERE BECAUSE A SECOND COPY IS FORBIDDEN, not
-   because the factory was in the wrong file: DOM §4.5 Interface Document's
-   `createProcessingInstruction(target, data)` "method steps are to return the result of creating a processing
-   instruction node given this, target, and data", so that member's whole body is this call — and §4.13's
-   constructor's step 2 is the same call once its own step 1 has chosen the document. Lifting is what let the
-   constructor be written at all.
-   THE `?>` TEST IS OVER `dlen` BYTES AND NOT OVER A C STRING, which is a REPAIR the lift carries rather than a
-   move. The inline copy asked `strstr(data, "?>")`, and a DOMString may contain U+0000 — js_cd_ctor's own
-   comment is why the byte count is read at all — so `document.createProcessingInstruction("t", "\u0000?>")`
-   answered that its data does not contain `?>` and built a node whose serialization cannot survive. `memmem`
-   is this tree's spelling of the question (core/html/form_data.c and core/html/html_encoding_sniff.c ask it
-   that way); the sibling `]]>` test in document.c asked it the same wrong way and is repaired in the same
-   diff, because one wrong way of asking a question is never one site. */
+/* DOM §4.13's create a processing instruction node, for the constructor and for §4.5's
+   createProcessingInstruction (node.h). */
 JSValue node_pi_create(JSContext *ctx, lxb_dom_document_t *document,
                        const char *target, size_t tlen, const char *data, size_t dlen)
 {
@@ -2740,70 +2179,43 @@ JSValue node_pi_create_decided(JSContext *ctx, lxb_dom_document_t *document, con
            "§4.13's create-a-processing-instruction-node was given a null string — both are required "
            "DOMStrings the CALLER has already read, so a null is this engine's own missing read and not a "
            "value the page supplied");
-    /* STEP 1. XML 1.0 §2.3 [5] `Name` — the DOM REFERENCES that production (its step links
-       https://www.w3.org/TR/xml/#NT-Name) rather than restating it, and core/dom/names.h's own §1.4 predicates
-       are a different, deliberately looser set that would accept `0` and `\A` here. core/xml/xml_name.h owns
-       the production because every name an XML parser scans is it. `xml:fail` IS a legal target — §2.3 requires
-       a processor to accept the colon as a name character, and narrowing it to an NCName is the namespace
-       layer's job, not this one's. */
+    /* Initialize step 1. The target is an XML 1.0 §2.3 Name, which is stricter than §1.4's local names and
+       allows a colon. */
     if (!target_decided && !xml_name_is_name(target, tlen))
         return JS_ThrowDOMException(ctx, "InvalidCharacterError",
                                     "a processing instruction target must match the XML Name production");
-    /* STEP 2: "If data contains the string "?>", then throw an "InvalidCharacterError" DOMException" — the
-       one sequence the node's own serialization cannot survive. */
+    /* Step 2, over the length, since the data may hold U+0000. */
     if (!data_decided && dlen >= 2 && memmem(data, dlen, "?>", 2) != NULL)
         return JS_ThrowDOMException(ctx, "InvalidCharacterError",
                                     "a processing instruction cannot contain \"?>\"");
-    /* STEPS 3 AND 4, and the node "create a processing instruction node" step 1 makes: one call, because the
-       factory takes the target and the data together. */
+    /* Steps 3 and 4. */
     pi = lxb_dom_document_create_processing_instruction(document, (const lxb_char_t *)target, tlen,
                                                         (const lxb_char_t *)data, dlen);
     CHECK(pi != NULL, "§4.13's create-a-processing-instruction-node: the Lexbor node allocation failed — "
                       "handing back a null the page cannot tell from a node it never asked for is not an "
                       "option");
     made = lxb_dom_interface_node(pi);
-    /* STEP 5 IS THE LINE THAT IS NOT HERE — see node.h. Nothing stores a map, so the slot stays absent and
-       denotes the parse of the data just written, which is what "update attributes from data given pi" would
-       have produced.
-       THERE IS NO ASSERT ON THAT, AND THE REASON IS THE ASSERT ITSELF: `pi_attrs_stored` on a node the factory
-       returned one line above reads through `node_wrap_peek`, which answers non-object for a node nothing has
-       ever wrapped — so the condition holds under every state of the program, including the one it would be
-       written to forbid. A check whose two sides cannot disagree is not a weak check, it is a NON-check that
-       reports as a passing one; the invariant is asserted where it CAN be violated, at pi_attrs_stored's own
-       DCHECK on what the slot holds. */
-    dom_cow_note_created(made);   /* this flow made it; detached until the page inserts it */
+    /* Step 5 is the absent slot. */
+    dom_cow_note_created(made);   /* this flow made it */
     return node_wrap(ctx, made);
 }
 
-/* ---- §4.4 THE NODE ALGORITHMS ---------------------------------------------------------------------------
- *
- * Every one of these is a pure walk over the flow's own tree, so they are ordinary C: no page code is reachable
- * from any of them, and the DOM-mutating pair goes through the per-flow chokepoints like every other write.
- *
- * NONE OF THEM RECURSES. isEqualNode, normalize and cloneNode's subtree are naturally written as tree recursion
- * and every one of them is a page-controlled depth — a document nests as deeply as its author nested it — so a
- * recursive C walk is an unbounded C stack in a engine whose whole point is that the C stack is flat. They are
- * explicit cursor walks with an explicit paired stack. */
+/* §4.4's algorithms over a tree. None recurses: the page chooses the depth, so each is a cursor walk. */
 
-/* DOM §1.1 "Trees" — the "root" of a node is the topmost inclusive ancestor. A node inside a shadow tree
-   roots at the SHADOW ROOT, whose own parent is null — climbing out of it is DOM §4.8's shadow-INCLUDING
-   root, which is a different question and lives in shadow_root.c beside the host it has to read. */
+/* DOM §1.1 "Trees"' root, which for a node in a shadow tree is the shadow root. */
 lxb_dom_node_t *node_root(lxb_dom_node_t *n)
 {
     while (n->parent) n = n->parent;
     return n;
 }
 
-/* DOM §4.2.2 "Shadow tree": "A node is connected if its shadow-including root is a document". The distinction is the
-   whole of what makes a custom element inside a shadow tree receive `connectedCallback`: its own root is the
-   shadow root, and only climbing to the host's root reaches the document. */
+/* DOM §4.2.2 "Shadow tree": whether the node's shadow-including root is a document. */
 bool node_is_connected(const lxb_dom_node_t *n)
 {
     return n && shadow_root_shadow_including_root((lxb_dom_node_t *)n)->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
-/* DOM §1.1's "inclusive ancestor": walk UP from the descendant, which is O(depth) with no allocation, rather than
-   down from the ancestor, which is O(subtree). */
+/* DOM §1.1's inclusive ancestor. */
 bool node_is_inclusive_ancestor(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
 {
     for (; b; b = b->parent)
@@ -2811,19 +2223,9 @@ bool node_is_inclusive_ancestor(const lxb_dom_node_t *a, const lxb_dom_node_t *b
     return false;
 }
 
-/* The PRE-ORDER successor within `root`'s subtree, or NULL at the end. This is the one traversal primitive the
-   spec's tree-order algorithms need, and having it once is what keeps them from each growing a walker.
-   THE ROOT TEST COMES BEFORE THE SIBLING TEST, AND THAT ORDER IS THE WHOLE OF THE BOUND. A hand-rolled advance
-   is naturally written the other way round — climb while there is no next sibling, and turn the root into NULL
-   ON THE WAY UP — which reads as bounded and is not: a root that HAS a next sibling never enters the climb at
-   all, so the walk steps straight out of the subtree and runs to the end of the DOCUMENT in tree order. The
-   escape is invisible wherever the root is a document or a detached tree's root, because such a node has no
-   next sibling to escape through; it appears the day a caller walks from a node the page just put in the
-   middle of a parent's child list. Measured: §4.2.3's insert walk written that way ran insert step 12's
-   post-connection steps over every element from the insertion point to the end of the document, so an
-   `insertBefore` with a non-null reference child re-prepared and re-executed every following `<script>` and
-   created every following `<iframe>`'s child navigable a second time — while the same walk after an
-   `appendChild` was correct, because an appended node is a last child. */
+/* The next node in tree order within the subtree of `root`, or NULL. The test for `root` comes before the one
+   for a sibling: a root with a next sibling would otherwise let the walk out of its subtree and on to the end
+   of the document. */
 lxb_dom_node_t *node_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root)
 {
     if (n->first_child) return n->first_child;
@@ -2835,12 +2237,7 @@ lxb_dom_node_t *node_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root)
     return NULL;
 }
 
-/* AND ITS INVERSE — the pre-order PREDECESSOR within `root`'s subtree, or NULL at the beginning. §6.1's
-   `previousNode` walks a node collection backwards and there is no other way to say that: the node before `n`
-   in tree order is the LAST DESCENDANT of its previous sibling, or, with no previous sibling, its parent.
-   It lives beside its twin for the reason the twin exists — two walkers that disagree at the edges is exactly
-   the bug a shared primitive prevents, and a backwards walk written inline gets the last-descendant descent
-   wrong the first time. */
+/* The previous node in tree order within the subtree of `root`, or NULL. */
 lxb_dom_node_t *node_prev_in(lxb_dom_node_t *n, lxb_dom_node_t *root)
 {
     if (n == root) return NULL;
@@ -2849,18 +2246,10 @@ lxb_dom_node_t *node_prev_in(lxb_dom_node_t *n, lxb_dom_node_t *root)
         while (n->last_child) n = n->last_child;
         return n;
     }
-    return n->parent;   /* NULL for a node with no parent, which is the start of any collection */
+    return n->parent;
 }
 
-/* §4.4's "length": zero for a DocumentType, the data length of a CharacterData node, and the number of children
-   for everything else. Every boundary-point check in §5 and every offset §6 hands out is stated against it.
-   IT IS IN CODE UNITS, LIKE `CharacterData.length`, AND IT WAS IN BYTES — the same defect §4.4's own length
-   getter already carries a paragraph about, one layer down and unfixed. The two answers disagreed for every
-   non-ASCII text node: `t.length` said 1 for "é" and this said 2, so `range.setStart(t, 2)` was rejected by
-   one rule and accepted by the other, and a Range's offsets were byte offsets into a string the page indexes
-   in code units. §5 is stated entirely over this function, so every boundary point in the engine inherited it.
-   ONE conversion, shared with §4.10's splices, because a second UTF-8 walk is a second place to disagree about
-   where a code point ends. */
+/* §4.4's length, in UTF-16 code units for character data, so that it agrees with every offset of §5. */
 uint32_t node_length(const lxb_dom_node_t *n)
 {
     const lxb_dom_node_t *c;
@@ -2878,9 +2267,7 @@ uint32_t node_length(const lxb_dom_node_t *n)
     return k;
 }
 
-/* THE BYTE OFFSET AT WHICH CODE-UNIT OFFSET `units` BEGINS in a CharacterData node's stored UTF-8 — the
-   translation every §5 algorithm needs to touch the bytes behind an offset node_length handed out. Exported
-   rather than re-walked in range.c for the reason above: two walks is two answers. */
+/* The byte at which code unit `units` of a character data node begins, for §5's algorithms. */
 size_t node_cd_byte_of(const lxb_dom_node_t *n, uint32_t units)
 {
     const lxb_dom_character_data_t *cd;
@@ -2904,7 +2291,7 @@ uint32_t node_index(const lxb_dom_node_t *n)
     return k;
 }
 
-/* magic 0 = isConnected, 1 = ownerDocument, 2 = parentElement, 3 = baseURI */
+/* §4.4's `isConnected` (magic 0), `ownerDocument` (1), `parentElement` (2) and `baseURI` (3). */
 static JSValue js_node_facts(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -2912,38 +2299,21 @@ static JSValue js_node_facts(JSContext *ctx, JSValueConst this_val, int magic)
     DCHECK(n != NULL, "a Node attribute ran on a receiver that implements no Node — " BRAND_SKIPPED);
     switch (magic) {
     case 0:
-        /* §4.4: connected iff the shadow-including root is a DOCUMENT. A node a page has created but not yet
-           inserted is NOT connected, which is the difference a component-mount check is asking about. The
-           comment said "shadow-including" while the code read the plain root, which for a node inside a shadow
-           tree is the shadow root and never a document — one implementation, so the two cannot disagree. */
         return JS_NewBool(ctx, node_is_connected(n));
     case 1:
-        /* §4.4: a Document's ownerDocument is null; every other node's is its node document. */
         if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) return JS_NULL;
         return node_wrap(ctx, lxb_dom_interface_node(n->owner_document));
     case 2:
-        /* §4.4: the parent, but only when it is an ELEMENT — the difference from parentNode is exactly the
-           document and the fragment, which is why a walk-up loop uses this one and stops on its own. */
         return (n->parent && n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT) ? node_wrap(ctx, n->parent) : JS_NULL;
     default:
-        /* §4.4: THE NODE DOCUMENT's DOCUMENT BASE URL, serialized — the node's own document and not the realm's
-           active one, which stopped being the same question the moment §4.5.1's factories could build a second
-           Document. `foreignDoc.createElement("a").baseURI` is `about:blank`, not the page's address. It is
-           HTML §2.4.3's answer and NOT the address: this line read the ADDRESS, so `baseURI` in a page that
-           ships `<base href>` reported a URL the page's own markup had replaced. Asked of the component that
-           owns it rather than re-derived here, because two answers to `what is this document's base URL` is
-           how they drift apart. */
+        /* The base URL of the node's own document (HTML §2.4.3 "Document base URLs"), which is neither the
+           running realm's nor the document's address. */
         DCHECK(magic == 3, "a Node fact was declared with a magic this table does not name");
         return JS_NewString(ctx, document_base_url_of(n->owner_document));
     }
 }
 
-/* §4.4 hasChildNodes / isSameNode / contains — three one-line predicates that a page uses constantly and that
-   each had to be re-implemented by the page when they were absent.
-   THE TWO THAT TAKE AN ARGUMENT ARE DECLARED MEMBERS and hasChildNodes is not, which is the split this body
-   reads as a magic: `Node? otherNode` and `Node? other` are IDL_INTERFACE_NULLABLE positions, so the IDL null
-   and a branded node wrapper are the only two things that can arrive, and `undefined boolean hasChildNodes()`
-   declares nothing to convert. */
+/* §4.4's hasChildNodes (magic 0), isSameNode (1) and contains (2). */
 static JSValue js_node_predicates(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -2955,22 +2325,21 @@ static JSValue js_node_predicates(JSContext *ctx, JSValueConst this_val, int arg
     DCHECK(argc == 1, "a §4.4 `Node?` predicate reached its body without its declared argument — the position "
                       "is not optional, so §3.6 Overload resolution algorithm's step 5 arity TypeError stands "
                       "in front of this body");
-    /* A THIRD VALUE IS WHAT THIS BODY USED TO ANSWER `false` FOR, and false is not one of §3.2.15's two
-       outcomes: a body reaching for the argument's node and finding none cannot tell "not this node" from "not
-       a Node", so `n.contains(5)` and `n.isSameNode(5)` were false where the standard throws. */
     DCHECK(JS_IsNull(argv[0]) || node_of(argv[0]) != NULL,
            "a `Node?` predicate's argument reached the body as neither the IDL null nor a node — Web IDL "
            "§3.2.20 Nullable types is what makes null and undefined the IDL null and §3.2.15 Interface types "
            "step 2 is what refuses everything else, both at the declaration");
     other = node_of(argv[0]);
-    if (magic == 1) return JS_NewBool(ctx, other == n);              /* isSameNode: `Node?`, so null is false */
+    if (magic == 1) return JS_NewBool(ctx, other == n);
     DCHECK(magic == 2, "a Node predicate was declared with a magic this table does not name");
-    return JS_NewBool(ctx, other && node_is_inclusive_ancestor(n, other));       /* contains: INCLUSIVE */
+    return JS_NewBool(ctx, other && node_is_inclusive_ancestor(n, other));
 }
 
-/* §4.4 isEqualNode — STRUCTURAL equality, which is what a page comparing two rendered subtrees means and what
-   `===` cannot answer. Written as a paired cursor walk: the two trees advance in lockstep, so a mismatch at any
-   depth stops immediately and the C stack never grows with the document's nesting. */
+/* §4.4's equals, for one pair of nodes without their children.
+
+   Named residual. Not covered: a doctype's name and identifiers, a processing instruction's target, and an
+   Attr's name and value, which are not compared. Next diff builds: those rows of the comparison. Absence shows
+   as: two different doctypes answering true to isEqualNode. */
 static bool node_shallow_equal(lxb_dom_node_t *a, lxb_dom_node_t *b)
 {
     size_t la = 0, lb = 0;
@@ -2985,14 +2354,13 @@ static bool node_shallow_equal(lxb_dom_node_t *a, lxb_dom_node_t *b)
                memcmp(ca->data.data, cb->data.data, ca->data.length) == 0;
     }
     if (a->type != LXB_DOM_NODE_TYPE_ELEMENT)
-        return true;   /* a document or a fragment: the children below carry all of the identity */
+        return true;
 
     na = lxb_dom_element_qualified_name(lxb_dom_interface_element(a), &la);
     nb = lxb_dom_element_qualified_name(lxb_dom_interface_element(b), &lb);
     if (la != lb || (la && memcmp(na, nb, la) != 0)) return false;
 
-    /* §4.4: the attribute LISTS must match as sets — same count, and each of A's present on B with the same
-       value. Order is not part of the comparison, which is why this is two passes and not a zip. */
+    /* Every attribute of `a` is on `b` with the same value, in any order. */
     {
         lxb_dom_attr_t *at;
         size_t ca = 0, cb = 0;
@@ -3011,16 +2379,8 @@ static bool node_shallow_equal(lxb_dom_node_t *a, lxb_dom_node_t *b)
     return true;
 }
 
-/* §4.4 isEqualNode — A MACHINE, and the first walk converted to one, because the size of the work is the
-   PAGE'S: two whole subtrees, node by node. Running no user code is not what made the old loop acceptable and
-   nothing else did either — it held the scheduler for as long as the page's tree was deep, inside one opcode,
-   with every other flow waiting. Running no user code only means it needs no REQUEST; it still needs to yield.
-   The cursors are the state, so a resume continues at the pair it stopped on and re-walks nothing. */
-/* WHERE THIS MACHINE RESTS, AS §4.4 NUMBERS IT. isEqualNode is one sentence — "return true if otherNode is
-   non-null and this equals otherNode" — over the `equals` concept, whose five conditions are what the paired
-   walk checks: conditions 1-4 at the pair it is standing on, condition 5 by advancing both cursors to the
-   child at the identical index. No page code can run anywhere inside it, so the pair is one stage and the
-   label says which conditions it covers. */
+/* §4.4's isEqualNode, a step machine that compares one pair of nodes per step, because the trees are as large
+   as the page makes them. */
 #define NODE_EQUAL_STAGES(X) \
     X(NODE_EQ_NONNULL, "DOM §4.4 isEqualNode (otherNode is non-null)") \
     X(NODE_EQ_PAIR,    "DOM §4.4 equals conditions 1-4 at one node pair, then condition 5's pair at the " \
@@ -3029,14 +2389,13 @@ enum { IDL_STEP_STAGE_BASE(NODE_EQUAL_STAGES) NODE_EQUAL_STAGES(JS_STEP_STAGE_EN
 static const char *const NODE_EQUAL_STEPS[] = { NODE_EQUAL_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    lxb_dom_node_t *a, *b, *ra, *rb;   /* the two cursors and the two roots they are bounded by */
+    lxb_dom_node_t *a, *b, *ra, *rb;   /* the two cursors, and the roots that bound them */
     bool result;
 } NodeEqualState;
 
 static void node_equal_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    /* NOTHING OWNED. The cursors are Lexbor nodes, which belong to the document and outlive any flow; a fork
-       mid-walk gives both arms the same two positions in the same tree, which is what they should have. */
+    /* Nothing is owned: the cursors are nodes of the document. */
     (void)ctx; (void)st; (void)v;
 }
 
@@ -3059,15 +2418,11 @@ static int js_node_is_equal(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                "Web IDL §3.2.15 Interface types step 2 under §3.2.20 Nullable types");
         s->b = node_of(argv[0]);
         s->ra = s->a; s->rb = s->b;
-        /* `Node? otherNode`: the IDL null is never equal. A value that is neither is a TypeError the
-           declaration already threw — it used to be this same `false`, which reported "these two subtrees
-           differ" for a call that never named a second subtree. */
         if (!s->a || !s->b) { *presult = JS_FALSE; return JS_STEP_DONE; }
     }
     DCHECK(hdr->stage == NODE_EQ_PAIR, "isEqualNode resumed into a stage §4.4 does not have");
     if (!node_shallow_equal(s->a, s->b)) { *presult = JS_FALSE; return JS_STEP_DONE; }
-    /* the CHILD COUNTS must match, and comparing them here rather than at the end is what lets the two
-       cursors advance in lockstep below without one running off the end of the other. */
+    /* Compared here so that neither cursor runs past the end of the other's children. */
     {
         lxb_dom_node_t *ca = s->a->first_child, *cb = s->b->first_child;
         while (ca && cb) { ca = ca->next; cb = cb->next; }
@@ -3079,8 +2434,6 @@ static int js_node_is_equal(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         *presult = JS_NewBool(ctx, s->a == NULL && s->b == NULL);
         return JS_STEP_DONE;
     }
-    /* ONE PAIR PER STEP, and the yield is asked at every one — when no flow is waiting it is a predicted call
-       and the walk continues, and when one is it parks here with both cursors intact. */
     return JS_STEP_YIELD;
 }
 
@@ -3089,40 +2442,28 @@ static const IdlStepDecl NODE_EQUAL_STEP = {
     "DOM §4.4 Node.isEqualNode (over the `equals` concept)", NODE_EQUAL_STEPS
 };
 
-/* §4.4 compareDocumentPosition — the bitmask a page uses to sort nodes into document order. */
+/* §4.4's compareDocumentPosition. */
 enum {
     NODE_POS_DISCONNECTED = 0x01, NODE_POS_PRECEDING = 0x02, NODE_POS_FOLLOWING = 0x04,
     NODE_POS_CONTAINS = 0x08, NODE_POS_CONTAINED_BY = 0x10, NODE_POS_IMPLEMENTATION_SPECIFIC = 0x20,
 };
 
-/* A MACHINE, and it has THREE walks in it rather than one, which is why the stages are numbered rather than
-   folded together. Finding a node's root is O(depth); each "is one an inclusive ancestor of the other" is
-   O(depth) again; and if neither contains the other the answer comes from a pre-order walk of the WHOLE shared
-   tree looking for whichever comes first. Only the last is obviously of the page's size, and that is exactly
-   why the other two are converted too — "a document is never that deep" is a bound, and a bound nobody wrote
-   down is the kind that is wrong on the one page that matters.
-   ONE CURSOR serves all of them: each stage sets it and the next stage consumes it, so a resume comes back to
-   the position the walk was at and never to the start of a stage it already finished. */
+/* A step machine of up to five walks, each a step per node, over one cursor. */
 typedef struct {
-    lxb_dom_node_t *a, *b;      /* node2 and node1: `this` and `other`, in §4.4's own names */
-    lxb_dom_node_t *ra, *rb;    /* their roots, once each walk has found them */
-    lxb_dom_node_t *p;          /* the cursor the running stage is advancing */
+    lxb_dom_node_t *a, *b;      /* §4.4's node2, which is `this`, and node1, which is `other` */
+    lxb_dom_node_t *ra, *rb;    /* their roots */
+    lxb_dom_node_t *p;          /* the running stage's cursor */
 } NodePosState;
 
 static void node_pos_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    /* NOTHING OWNED — every field is a Lexbor node, which belongs to the document and outlives any flow. A fork
-       mid-walk gives both arms the same position in the same tree, which is what they should have. */
+    /* Nothing is owned: every field is a node of the document. */
     (void)ctx; (void)st; (void)v;
 }
 
-/* WHERE THIS MACHINE RESTS, AS §4.4 NUMBERS IT — and the numbering caught a real disagreement with the spec:
-   the two containment tests ran in the order `is node1 a DESCENDANT of node2` then `is node1 an ANCESTOR
-   of node2`, which is step 8 before step 7. They are mutually exclusive for the nodes this engine builds, so no
-   answer changed; the ORDER of a spec's steps is the spec, and a machine whose stages run them backwards is a
-   machine whose stage numbers cannot name the step they are at. They now run 7 then 8.
-   §4.4 numbers `this` node2 and `other` node1, which is the opposite of how they read, so the state's two
-   pointers carry that mapping in their comment rather than in each reader's head. */
+/* Named residual. Not covered: §4.4's steps 4 and 5, for an Attr, which is compared as a node without a parent.
+   Next diff builds: attr1 and attr2, and the element each stands for. Absence shows as:
+   `attr.compareDocumentPosition(el)` answering disconnected for the attribute's own element. */
 #define NODE_POS_STAGES(X) \
     X(NODEPOS_SAME,       "DOM §4.4 steps 1-3 (this is other → zero; node1 is other and node2 is this)") \
     X(NODEPOS_ROOT2,      "DOM §4.4 step 6 (node2's root: one ancestor per step)") \
@@ -3145,11 +2486,6 @@ static int js_node_compare_position(JSContext *ctx, JSStepHdr *hdr, void *st, in
     switch (hdr->stage) {
     case NODEPOS_SAME:
         s->a = node_of(hdr->this_val);
-        /* `unsigned short compareDocumentPosition(Node other)` — NON-nullable, so §3.2.15 Interface types
-           refuses null, undefined and every non-node at the declaration. What is left here is the RECEIVER,
-           which §3.7.7 Operations brands before any argument is converted and which this engine still asks
-           for at the body: the two used to share one condition and one message, so a page that called the
-           member on a plain object and a page that passed one got the same sentence. */
         DCHECK(argc == 1, "compareDocumentPosition reached its body without its declared argument — `Node "
                           "other` is not optional, so §3.6 Overload resolution algorithm's step 5 arity "
                           "TypeError is what a zero-argument call gets");
@@ -3162,7 +2498,7 @@ static int js_node_compare_position(JSContext *ctx, JSStepHdr *hdr, void *st, in
             return JS_STEP_ABRUPT;
         }
         if (s->a == s->b) { *presult = JS_NewInt32(ctx, 0); return JS_STEP_DONE; }   /* step 1 */
-        s->p = s->a;                 /* step 2: node2 is `this` */
+        s->p = s->a;                 /* step 2 */
         hdr->stage = NODEPOS_ROOT2;
         return JS_STEP_YIELD;
 
@@ -3177,13 +2513,16 @@ static int js_node_compare_position(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (s->p->parent) { s->p = s->p->parent; return JS_STEP_YIELD; }
         s->rb = s->p;
         if (s->ra != s->rb)
-            /* §4.4 step 6: disconnected nodes get a consistent-but-arbitrary order, and it must be CONSISTENT —
-               the same pair must answer the same way every time or a page's sort never terminates. Pointer
-               order is stable for the lifetime of the two nodes, which is what the spec's note allows for. */
+            /* Step 6. The order of disconnected nodes is arbitrary but must be the same every time, or a page's
+               sort never ends.
+
+               Named residual. Not covered: an order that is the same on every host and after a resume, since
+               this one is by address. Next diff builds: a creation ordinal of the flow's path on each node.
+               Absence shows as: a page that sorts detached nodes takes another branch after a cold resume. */
             return *presult = JS_NewInt32(ctx, NODE_POS_DISCONNECTED | NODE_POS_IMPLEMENTATION_SPECIFIC |
                                                (s->a < s->b ? NODE_POS_FOLLOWING : NODE_POS_PRECEDING)),
                    JS_STEP_DONE;
-        s->p = s->a;                 /* step 7: walk UP from node2 looking for node1 — O(depth), not O(subtree) */
+        s->p = s->a;                 /* step 7 */
         hdr->stage = NODEPOS_ANCESTOR;
         return JS_STEP_YIELD;
 
@@ -3191,7 +2530,7 @@ static int js_node_compare_position(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (s->p == s->b)
             return *presult = JS_NewInt32(ctx, NODE_POS_CONTAINS | NODE_POS_PRECEDING), JS_STEP_DONE;
         if (s->p) { s->p = s->p->parent; return JS_STEP_YIELD; }
-        s->p = s->b;                 /* step 8: walk UP from node1 looking for node2 */
+        s->p = s->b;                 /* step 8 */
         hdr->stage = NODEPOS_DESCENDANT;
         return JS_STEP_YIELD;
 
@@ -3199,12 +2538,12 @@ static int js_node_compare_position(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (s->p == s->a)
             return *presult = JS_NewInt32(ctx, NODE_POS_CONTAINED_BY | NODE_POS_FOLLOWING), JS_STEP_DONE;
         if (s->p) { s->p = s->p->parent; return JS_STEP_YIELD; }
-        s->p = s->ra;                /* neither contains the other: tree order decides */
+        s->p = s->ra;
         hdr->stage = NODEPOS_ORDER;
         return JS_STEP_YIELD;
 
     case NODEPOS_ORDER:
-        /* Steps 9-10: whichever the pre-order walk reaches first PRECEDES. */
+        /* Steps 9 and 10. */
         if (s->p == s->a) return *presult = JS_NewInt32(ctx, NODE_POS_FOLLOWING), JS_STEP_DONE;
         if (s->p == s->b) return *presult = JS_NewInt32(ctx, NODE_POS_PRECEDING), JS_STEP_DONE;
         s->p = node_next_in(s->p, NULL);
@@ -3221,12 +2560,7 @@ static const IdlStepDecl NODE_POS_STEP = {
     "DOM §4.4 Node.compareDocumentPosition", NODE_POS_STEPS
 };
 
-/* §4.4 getRootNode(optional GetRootNodeOptions options = {}) — "return this's shadow-including root if
- * options["composed"] is true; otherwise this's root".
- *
- * Reading the option is the page's code — `getRootNode({ get composed(){ … } })` is a getter, and a Proxy makes
- * even a plain object one — so the read is a REQUEST, and the declaration is what performs it: by the time this
- * body runs the dictionary is a plain engine-built object and there is no user code left to reach. */
+/* §4.4's getRootNode(options). The declaration has read `composed`. */
 static JSValue js_node_root(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -3238,19 +2572,8 @@ static JSValue js_node_root(JSContext *ctx, JSValueConst this_val, int argc, JSV
     return node_wrap(ctx, node_root(n));
 }
 
-/* §4.4 normalize — remove empty Text nodes and merge adjacent ones. A page calls it before comparing or
-   serialising a tree it built piecemeal; each removal is DOM §4.2.3's remove machine.
-   A MACHINE with TWO cursors and two stages, because there are two loops and both are of the page's size: the
-   walk over the subtree, and the absorption of a run of adjacent Text siblings into the first of them. A page
-   that built its text a chunk at a time has runs as long as the number of chunks, so folding the inner loop
-   into one step would be a walk hiding inside a step of a walk.
-   `next` is taken BEFORE the current node can be removed, and it lives in the state for the same reason the
-   cursor does — the merge stage adjusts it when it absorbs the very node `next` was pointing at. */
-/* WHERE THIS MACHINE RESTS, AS §4.4 NUMBERS IT. normalize()'s steps 1-7 are stated FOR EACH descendant
-   exclusive Text node, so the iteration itself is a rest point (there is no step number for "the next node",
-   and the label says so), steps 1-2 are the empty-node case at the node the walk is standing on, and steps 3-4
-   with 7 are the absorption — one contiguous exclusive Text sibling per step, because a page that built its
-   text a chunk at a time has as many of them as it has chunks. Nothing here runs the page's code. */
+/* §4.4's normalize, which removes empty Text nodes and merges adjacent ones. A step machine that rests at each
+   node and at each absorbed sibling, since text built in pieces has as many siblings as it had pieces. */
 #define NODE_NORM_STAGES(X) \
     X(NODE_NORM_EACH,   "DOM §4.4 normalize() (the iteration: this's first descendant exclusive Text node)") \
     X(NODE_NORM_AT,     "DOM §4.4 normalize() steps 1-2 (length; remove the node when it is zero)") \
@@ -3262,13 +2585,12 @@ static const char *const NODE_NORM_STEPS[] = { NODE_NORM_STAGES(JS_STEP_STAGE_LA
 
 typedef struct {
     lxb_dom_node_t *root, *n, *next;
-    NodeRemoveState rm;   /* step 2's or step 7's removal in flight */
+    NodeRemoveState rm;   /* the removal in flight, of step 2 or step 7 */
 } NodeNormState;
 
 static void node_norm_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    /* Nothing owned: the cursors are positions in the document's tree, and the remove machine's state names
-       nodes only. */
+    /* Nothing is owned: the state names nodes of the document. */
     (void)ctx; (void)st; (void)v;
 }
 
@@ -3296,7 +2618,7 @@ static int js_node_normalize(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         s->next = node_next_in(s->n, s->root);
         if (s->n->type != LXB_DOM_NODE_TYPE_TEXT) { s->n = s->next; return JS_STEP_YIELD; }
         cd = lxb_dom_interface_character_data(s->n);
-        if (cd->data.length == 0) {                                          /* STEP 2 */
+        if (cd->data.length == 0) {                                          /* step 2 */
             lxb_dom_node_t *empty = s->n;
 
             s->n = s->next;
@@ -3308,7 +2630,7 @@ static int js_node_normalize(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     }
 
     DCHECK(hdr->stage == NODE_NORM_ABSORB, "normalize resumed into a stage §4.4 does not have");
-    /* ONE SIBLING PER STEP. Absorb it into `n`, drop it, and come back here for the next one. */
+    /* One sibling per step. */
     if (s->n->next && s->n->next->type == LXB_DOM_NODE_TYPE_TEXT) {
         lxb_dom_node_t *sib = s->n->next;
         lxb_dom_character_data_t *sd = lxb_dom_interface_character_data(sib);
@@ -3321,18 +2643,15 @@ static int js_node_normalize(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                            "tree it did not build");
         memcpy(buf, cd->data.data, cd->data.length);
         memcpy(buf + cd->data.length, sd->data.data, sd->data.length);
-        /* the successor was computed before this sibling was absorbed; if it WAS this sibling, move it on. */
+        /* The successor was computed before this sibling was absorbed. */
         if (s->next == sib) s->next = node_next_in(sib, s->root);
-        /* §4.4's own step 4 is `replace data of node with length, 0, data` — an APPEND, whose live-range steps
-           8-11 can move nothing (no offset is greater than the length it is being appended to), which is why
-           the raw write is the same algorithm here and the boundary points are §4.4's own steps 6.1-6.4. They
-           run with the length node had BEFORE this sibling, and while the sibling is still in the tree. */
+        /* Steps 4 and 6. Step 4 is a replace data that only appends, so its live-range steps move nothing and the
+           text is written directly. Step 6 needs the length before the append, and the sibling still in the tree. */
         {
             uint32_t before = node_length(s->n);
             dom_cow_set_text(s->n, buf, len);
             range_normalize_absorb_steps(ctx, s->n, sib, before);
-            /* §4.10 replace data's last step, for the replace data §4.4 step 4 writes out here; the removal's own
-               step 17 runs the children changed steps again, which every registrant answers idempotently. */
+            /* The end of step 4's replace data (§4.10 step 13). */
             node_children_changed(ctx, s->n->parent);
         }
         free(buf);
@@ -3349,26 +2668,17 @@ static const IdlStepDecl NODE_NORM_STEP = {
     "DOM §4.4 Node.normalize()", NODE_NORM_STEPS
 };
 
-/* §4.4 `clone a node`, as a machine: a deep clone is a walk of the page's subtree, one node per step.
-   §4.4's "clone a single node" is a per-interface switch in the standard itself, and clone_a_single_node below
-   is that switch; lexbor owns every arm but the element's and the Attr's (`lxb_dom_document_import_node(doc, n,
-   false)` is the document's own clone_interface), so what moves here is the walk.
-   It is the algorithm and not the member: cloneNode is two steps over it and §5.6's extract and
-   clone-the-contents are six more, so the state, the stage list and the body are exported (node.h).
-   The copy is the flow's own until a fork comes between two of its steps (a custom element constructor can
-   fork), so lexbor captures none of the inserts that build it and its root's creation record owns it all. An
-   insert into a copy born before such a fork is captured, since both arms hold the copy, and the node it places
-   gets its own creation record because the unapply detaches it from the tree that owned it. */
-/* THE PHASES, FROM THE SAME X-LIST THE CALLERS' LABELS COME FROM. A caller's block holds the six in this order
-   and the body is written against the OFFSET into it, so the body names no caller's constants and the order
-   cannot drift from the labels — they are one list. */
+/* §4.4's clone a node, one node per step. cloneNode and §5.6's extract and clone the contents run it (node.h).
+
+   The copy is this flow's own, so its insertions are not captured and the creation record of its root covers
+   all of it. A custom element constructor can fork between two steps. An insertion into a copy born before such
+   a fork is captured, since both arms hold the copy, and the inserted node gets a creation record of its own. */
+/* The stages of a caller's block as offsets into it, from the list the caller's labels come from. */
 enum { NODE_CLONE_ALGO_STAGES(JS_STEP_STAGE_ENUM, NODE_CLONE_PHASE, "") NODE_CLONE_PHASE_N };
 
 void node_clone_visit_state(JSContext *ctx, NodeCloneState *s, JSStepVisit *v)
 {
-    /* The cursors own nothing — every one is a Lexbor node: the originals belong to the document, and the copy
-       belongs to the document's memory pool from the moment clone_interface makes it. The template STACK is
-       plain storage, and a forked arm must not share it: each unwinds its own levels. */
+    /* The cursors are nodes and own nothing. A forked arm needs its own copy of the stack. */
     v->buf(ctx, (void **)&s->stack, sizeof(NodeCloneFrame) * (size_t)s->scap);
 }
 
@@ -3378,10 +2688,8 @@ static void node_clone_visit(JSContext *ctx, void *st, JSStepVisit *v)
     node_clone_visit_state(ctx, s, v);
 }
 
-/* Leave this level for one below it, remembering the stage this one resumes at.
-   THE RUNTIME'S ALLOCATOR, BECAUSE THE DECLARATION'S IS: node_clone_visit_state declares this stack to the
-   fork, which copies it with js_malloc and whose teardown discharges it with js_free, so a stack grown with
-   the C library's realloc is one a forked arm hands to the wrong allocator. */
+/* Saves this level and the stage it resumes at. The stack uses the runtime's allocator, since a fork copies it
+   with js_malloc. */
 static void clone_push(JSContext *ctx, NodeCloneState *s, int resume_stage)
 {
     if (s->sp == s->scap) {
@@ -3401,19 +2709,8 @@ static void clone_push(JSContext *ctx, NodeCloneState *s, int resume_stage)
     s->sp++;
 }
 
-/* A `<template>`'s content fragment, or NULL for anything else. The children of a template are NOT under it —
-   they hang off a separate fragment — so a walk that follows first_child copies the template and none of its
-   markup, which is exactly what this did before the case was added: `<template><b>tc</b></template>` cloned to
-   `<template></template>` and the page got an empty one with no error anywhere. §4.4's clone a node does not
-   state it — it DEFERS it, "Specifications may define cloning steps for all or some nodes" — and HTML §4.12.3
-   "The template element" is the specification that does: "For each child of node's template contents's
-   children, in tree order: clone a node given child with document set to copy's template contents's node
-   document, subtree set to true, and parent set to copy's template contents." A shallow clone of a template
-   already HAS its own empty fragment, because lexbor's
-   clone_interface builds the template interface, so both sides have somewhere to go.
-   EXPORTED, because other tree walks need the same question: solver/dom_cow.c's private-tree copy and
-   core/xml/xml_tree.c descend into the same second tree for the same reason. Two spellings of `where a
-   template's markup actually is` is how one of them silently stops covering it. */
+/* A `<template>`'s template contents (HTML §4.12.3 "The template element"), or NULL for any other node. They
+   are a fragment of their own that no child link reaches, so every walk of a tree must ask for them. */
 lxb_dom_node_t *node_template_content(const lxb_dom_node_t *n)
 {
     lxb_html_template_element_t *t;
@@ -3422,16 +2719,8 @@ lxb_dom_node_t *node_template_content(const lxb_dom_node_t *n)
     return t->content ? &t->content->node : NULL;
 }
 
-/* THE SAME QUESTION ASKED BACKWARDS — the `<template>` element whose template contents `n` IS, or NULL for
-   every other node. It is the way OUT of the one tree a parse builds that no child link reaches: §4.12.3's
-   contents are a DocumentFragment with no parent, and DOM §4.7 "Interface DocumentFragment" gives it "an
-   associated host (null or an element in a DIFFERENT node tree)" — which is the only pointer back.
-   IT IS THE ROUND TRIP THROUGH node_template_content AND NOT A TYPE TEST, because a shadow root is a
-   DocumentFragment with a host too: `n` is this template's contents only if the template says so, so the two
-   directions cannot answer differently about one node. Written here beside the forward question for the reason
-   that one is exported — callers had transcribed this round trip (solver/dom_cow.c's parse-root walk and HTML
-   §14.2's XML placement in core/xml/xml_tree.c), and two spellings of one rule is one of them one edit away
-   from stopping covering it. */
+/* The `<template>` whose contents `n` is, or NULL. It asks the template and not the node's type, because a
+   shadow root is a fragment with a host too. */
 lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n)
 {
     lxb_dom_element_t *host;
@@ -3442,28 +2731,14 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n)
     return node_template_content(lxb_dom_interface_node(host)) == n ? lxb_dom_interface_node(host) : NULL;
 }
 
-/* THE STAGES, and why the template case forces a LEVEL rather than a stage. A `<template>` can have BOTH: the
-   parser puts markup in its content fragment, and `t.appendChild(x)` appends to the ELEMENT — §4.10 is explicit
-   that only the parser and `t.content` reach the fragment. So a template's copy has two child lists to fill, and
-   coming back from the content walk must resume AFTER the content check and BEFORE the ordinary-children one, or
-   the template descends into its own content again and the walk never ends.
-   The invariant every stage keeps: `src` is the original being handled, `cnode` is its copy, and `dst` is the
-   copy of the node the NEXT child goes under. */
-/* WHERE THIS MACHINE RESTS, AS THE STANDARDS NUMBER IT. `clone a node`'s own steps 2, 3, 5, 6 and 7 are exactly
-   what the walk cycles through per node: clone a single node and append it (2 and 4), run the cloning steps
-   other specifications define — which for a template element is HTML §4.12.3's, the reason the template LEVEL
-   exists at all — recurse over the children (5), clone a clonable shadow root (6), and return (7). Each is its
-   own stage because each is per node and the walk is the page's subtree.
-   LEAVING A NODE IS ONE REST POINT, AND THAT IS WHAT STEP 7 IS. The cursor is flat over two trees, so the
-   moment `this node's subtree is finished` used to arrive in two unrelated places — the `src = src->next`
-   transition and the ascend loop — and neither was a stage, so there was nowhere to put a step that runs AFTER
-   step 5 (which is what step 6 is). Step 7 is that moment stated once: the walk arrives at the LEAVE phase
-   exactly when `clone a node` would RETURN for `src`, whether `src` is a leaf, the last child of its parent, or
-   the root of the whole clone. The ascend that used to be a `while` inside one opcode is now one rest point per
-   ancestor, because a page's tree is as deep as the page says and a loop bounded by "the depth already walked"
-   is bounded by the page.
-   The stage LIST is node.h's, because §5.6 declares it inside its own block too; what is here is the MEMBER's
-   two steps around it. */
+/* §4.4's clone a node, as a cursor walk over the original and the copy together. `src` is the node being
+   cloned, `cnode` its copy, and `dst` the copy that the next child goes under.
+
+   A template's contents and a shadow tree are second trees, each walked as a level of its own on the stack. A
+   level resumes at the stage after the one it left, because a template also has ordinary children.
+
+   The LEAVE stage is step 7. The walk reaches it once for each node, when the node's subtree is done, so step 6
+   has a place between the children and the return. Going back up rests at each ancestor. */
 #define NODE_CLONE_STAGES(X) \
     X(CN_CHECK,  "DOM §4.4 cloneNode step 1 (a ShadowRoot receiver throws NotSupportedError)") \
     NODE_CLONE_ALGO_STAGES(X, CN, "DOM §4.4 cloneNode step 2") \
@@ -3471,30 +2746,14 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n)
 enum { IDL_STEP_STAGE_BASE(NODE_CLONE_STAGES) NODE_CLONE_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const NODE_CLONE_STEPS[] = { NODE_CLONE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* §4.4 "CLONE A SINGLE NODE", THE DOCUMENT CASE: "creating a document that implements the same interfaces as
-   node, given document's relevant realm", followed by the additional requirements the standard lists for
-   Document — "set copy's encoding, content type, URL, origin, type, mode, and allow declarative shadow roots to
-   those of node".
-   THE REALM IS THE SOURCE DOCUMENT'S, not the running one. §4.4 names `document`'s relevant realm and
-   `document` here is the node's own node document, so `otherDoc.cloneNode()` run from a second same-origin
-   realm of this agent builds the copy in the realm that owns `otherDoc` — which is also what makes every
-   wrapper of the copy's tree resolve its prototype there (node_wrap reads the document's realm).
-   WHICH OF THE SEVEN FIELDS THIS ENGINE HAS: the URL and the mode (lexbor's compat_mode, which
-   `document.compatMode` reads) are copied; the ORIGIN is the realm's and the copy is made in the source's
-   realm, so it is the same origin by construction; the ENCODING is UTF-8 for every document this engine builds
-   (document.c's characterSet answers exactly that), so there is nothing that could differ; "allow declarative
-   shadow roots" is copied, since §8.4.1's document open steps give a copy's parser that flag. Three are real per-document state and are read back off the source's record,
-   because each is one a copy could differ in. The CONTENT TYPE: `new DOMParser().parseFromString(s,
-   "text/xml").cloneNode()` is an XML document, and a copy built with this engine's html default would answer
-   "text/html" for a document that never was one. The TYPE — §4.5's `xml`/`html`, which is what the list above
-   means by it — for the same reason, and not lexbor's dtype: a `text/plain` document is an HTML document whose
-   content type is not "text/html" (HTML §7.5.4 "Loading text documents"), so re-deriving one from the other
-   answers backwards. And the INTERFACE SET, which is NOT the type and is not in the seven-field list at all —
-   it is the algorithm's own first clause, "creating a document that implements the same interfaces as node".
-   The comment that stood here called the TYPE the interface set, and said the two documents agreed about it
-   because both were made the same way. Both halves were wrong: they are two facts (core/dom/document.h's
-   DocumentInterface), and the copy is NOT made the same way as the source — it is made HERE, by one entry,
-   for sources that six different algorithms created. */
+/* §4.4's clone a single node for a document: a new document of the same interface in the source's realm, with
+   the source's URL, mode, content type, type, and allow declarative shadow roots flag. The interface, the type
+   and the content type are three facts (core/dom/document.h) and none follows from another. The origin is the
+   realm's, and every document here is UTF-8.
+
+   Named residual. Not covered: the base URL override and a scoped custom element registry. Next diff builds:
+   both as fields of the document's record, copied here. Absence shows as: `document.cloneNode().baseURI`
+   ignores the page's `<base href>`. */
 static lxb_dom_node_t *clone_a_document(lxb_dom_document_t *src)
 {
     JSContext *realm = document_realm_of(lxb_dom_interface_node(src));
@@ -3508,63 +2767,23 @@ static lxb_dom_node_t *clone_a_document(lxb_dom_document_t *src)
     copy = dom_document_create();
     CHECK(copy != NULL, "clone a single node: OOM creating the Document copy");
     cd = lxb_dom_interface_document(copy);
-    cd->compat_mode = src->compat_mode;      /* "…and MODE": the quirks flag compatMode reports */
-    /* A LEXBOR INVARIANT AND NOT §4.4's INTERFACE CLAUSE, which is what this assert's message used to claim.
-       lexbor's `dtype` says which of ITS document structs this is; every document in this engine is built by
-       lxb_html_document_create, so the two agree, and a disagreement means one of them came from somewhere
-       else and the field copies below are being written into a struct of another shape. DOM §4.5's INTERFACE
-       is carried explicitly, at document_new below. */
+    cd->compat_mode = src->compat_mode;      /* the mode */
+    /* Both are made by dom_document_create, so Lexbor's own type cannot differ. */
     DCHECK(cd->type == src->type, "a Document copy's lexbor dtype is not the source's — one of the two was "
                                   "built by something other than lxb_html_document_create, so the record and "
                                   "the tree beneath it do not have the shape this copy is about to write");
-    /* DOM §4.4's "clone a single node" copies BOTH of the creation facts §4.5 states, and names them in
-       one list — §4.4: "Set copy's encoding, content type, URL, origin, type, mode, and allow declarative
-       shadow roots, to those of node" — so the copy takes the source's TYPE as well as its content type. Taking only the content type
-       and re-deriving the type from it would make a clone of a `text/plain` document an XML document, which
-       is the derivation DocumentKind exists to make unspellable. */
-    /* AND THE INTERFACE IS THE SOURCE'S, WHICH IS THE ALGORITHM'S OWN FIRST CLAUSE AND NOT ONE OF THE SEVEN
-       FIELDS ABOVE: "if node is a document, set copy to the result of creating a document that implements THE
-       SAME INTERFACES AS NODE, given document's relevant realm". So a clone of a §4.5.1 createDocument is an
-       XMLDocument and a clone of a DOMParser XML parse is not — the pair that a re-derivation from `type` would
-       collapse, and the pair dom/nodes/Node-cloneNode-XMLDocument.html asserts by reading `clone.constructor`.
-       It is READ OFF THE SOURCE'S RECORD for the same reason the content type below it is: the interface is
-       real per-document state that a copy could differ in, and there is nothing about an empty Document to
-       inspect that would recover it. */
     w = document_new(realm, copy, document_url_of(src), document_interface_of(src),
                      document_kind(document_is_xml_of(src), document_content_type_of(src)));
     CHECK(JS_IsObject(w), "clone a single node: the Document copy's wrapper allocation failed");
     document_set_allow_declarative_shadow_roots(cd, document_allow_declarative_shadow_roots_of(src));
-    /* The RECORD holds the wrapper (document_new dup'd it) and the record lives as long as the document, so
-       this reference has nothing left to do: the answer this algorithm returns is the NODE, and the member
-       that wants an object asks node_wrap for it exactly as it does for every other copy. */
+    /* The document's record holds the wrapper. */
     JS_FreeValue(realm, w);
     return lxb_dom_interface_node(copy);
 }
 
-/* DOM §4.4 "clone a single node", THE ELEMENT ARM: "Set copy to the result of creating an element, given
- * document, node's local name, node's namespace, node's namespace prefix, node's is value, false, and
- * registry. For each attribute of node's attribute list: Let copyAttribute be the result of cloning a single
- * node given attribute, document, and null. Append copyAttribute to copy."
- * THE STANDARD SAYS `creating an element`, so the copy is created from the source's three NAMES and not
- * produced by copying an element struct — and both halves of that turned out to matter.
- *
- * WHY IT IS NOT lxb_dom_document_import_node's, MEASURED. Its lxb_dom_element_interface_copy reaches
- * lxb_dom_node_interface_copy, which takes an early return when the two documents are the same (an exact id
- * copy — so a SAME-document clone was never folded, and the handover that sent me here was wrong about that)
- * and otherwise re-appends the namespace through lxb_ns_append and the prefix through lxb_ns_prefix_append,
- * both of which lower-case. So `document.cloneNode(true)` — whose copy IS made in a new document, because
- * §4.4 step 2 sets `document` to the copy — returned a whole tree of namespaces and prefixes the page had
- * never written, while `el.cloneNode(true)` returned the right ones. One member, two answers, decided by
- * something the page cannot see.
- *
- * The names are the thing being copied, so they are all copied in one place, name_intern.h's import, rather
- * than through a namespace repair bolted onto lexbor's copy.
- *
- * THE INTERFACE IS STILL LEXBOR'S. lxb_dom_document_create_interface picks the element struct from (tag id,
- * namespace id) exactly as element_create_ns does, and it is handed the IMPORTED ids — which is the same
- * ordering §4.5's storage step needs and for the same reason 0962568a gives: a folded namespace id chooses the
- * wrong struct, and an element whose struct disagrees with its namespace is a state this engine must not
- * reach. */
+/* §4.4's clone a single node for an element. The copy is created from the source's names, as the standard says,
+   and not with lxb_dom_document_import_node, which lowercases a namespace and a prefix when the documents
+   differ. The names are imported first, because the namespace id chooses the element's C struct. */
 static lxb_dom_node_t *clone_element_into(lxb_dom_document_t *doc, lxb_dom_element_t *src)
 {
     lxb_dom_document_t *from = lxb_dom_interface_node(src)->owner_document;
@@ -3573,19 +2792,14 @@ static lxb_dom_node_t *clone_element_into(lxb_dom_document_t *doc, lxb_dom_eleme
     lxb_dom_element_t *el;
     lxb_dom_attr_t *a;
 
-    /* §4.4 also passes node's `is` VALUE to create-an-element. It lives on the element's wrapper
-       (core/html/custom_elements.c), and clone_custom_element_steps carries it with custom_elements_cloned;
-       lexbor's own field is never written. */
+    /* The `is` value is on the wrapper, and clone_custom_element_steps copies it. */
     DCHECK(src->is_value == NULL,
            "an element carries a lexbor `is_value`, which nothing in this engine writes — the is value is "
            "custom_elements.c's wrapper slot, and a second store of it would be a second answer");
     el = lxb_dom_interface_element(dom_element_interface_create(doc, tag, ns));
     CHECK(el != NULL, "clone a single node: the element copy's interface could not be created");
-    /* THE NAMES ARE COPIED AND THEN IMPORTED AS A SET, through name_intern.h's one list of what names an
-       element has — the same list §4.5's adopt moves, so an element that grows a fifth name grows it once.
-       The two ids above stay separate only because dom_element_interface_create is CHOSEN by (tag id,
-       namespace id) and so cannot wait for them; the import that follows re-answers them identically, since
-       interning bytes a document already holds gives back the entry it already had. */
+    /* Imported together through name_intern.h's list of an element's names. Importing the two ids above again
+       gives the same ids. */
     el->node.local_name = src->node.local_name;
     el->node.ns = src->node.ns;
     el->node.prefix = src->node.prefix;
@@ -3595,30 +2809,23 @@ static lxb_dom_node_t *clone_element_into(lxb_dom_document_t *doc, lxb_dom_eleme
            "§4.4's element copy was created from one (local name, namespace) pair and imported into another — "
            "dom_element_interface_create picked the C struct from the first, so the copy's struct no longer "
            "matches its names and node_interface.c will destroy it as something it is not");
-    /* §4.13.3: a copy is created with synchronous custom elements FALSE, so it is not upgraded here — it
-       becomes "custom" when §4.13's upgrade reaction runs, which the insertion steps enqueue. `undefined` is
-       what §4.13.1 calls an element that has not been through that, and lexbor spells it UNCUSTOMIZED. */
+    /* Created with the synchronous custom elements flag unset, so the upgrade reaction defines it. */
     el->custom_state = LXB_DOM_ELEMENT_CUSTOM_STATE_UNCUSTOMIZED;
     for (a = lxb_dom_element_first_attribute(src); a; a = lxb_dom_element_next_attribute(a))
         dom_attr_attach(el, dom_attr_clone(doc, a), NULL);
     return lxb_dom_interface_node(el);
 }
 
-/* DOM §4.4 Interface Node, "clone a single node" — the per-interface switch the standard is written as. An
-   element and an Attr carry names a page chose, so their arms are this engine's own (lexbor's attribute clone
-   case-folds them in another document). The rest is lexbor's clone_interface, and the assertion is why that is
-   exact: lxb_dom_node_interface_copy re-appends a namespace or a prefix through its case-folding entry only for
-   an id at or above __LAST_ENTRY, and every other kind (Text, Comment, CDATASection, ProcessingInstruction,
-   DocumentType, DocumentFragment) is created with LXB_NS_HTML and no prefix, both static. The doctype's own
-   name goes through the raw qualified-name append, so it is exact too. */
+/* §4.4's clone a single node. An element's and an Attr's names are the page's, and Lexbor's copy lowercases
+   such a name in another document, so those kinds are copied here. Every other kind has only static names, as
+   asserted, and is Lexbor's. */
 static lxb_dom_node_t *clone_a_single_node(lxb_dom_document_t *doc, lxb_dom_node_t *n)
 {
     lxb_dom_node_t *copy;
 
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
         return clone_element_into(doc, lxb_dom_interface_element(n));
-    /* "Attr: Set copy's namespace, namespace prefix, local name, and value to those of node." The copy is
-       detached: its element is null. */
+    /* Detached from any element. */
     if (n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE)
         return lxb_dom_interface_node(dom_attr_clone(doc, lxb_dom_interface_attr(n)));
     DCHECK(n->ns < LXB_NS__LAST_ENTRY && n->prefix < LXB_NS__LAST_ENTRY,
@@ -3651,10 +2858,7 @@ void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
     DCHECK(s->src == NULL, "a second `clone a node` was started while one was still walking — the state holds "
                            "ONE walk, and the caller resumes at its `after` stage with the copy in hand");
     s->src = node;
-    /* §4.4's `document` ARGUMENT, RESOLVED ONCE: "an optional document document (default node's node
-       document)". The default is placed here rather than read as a NULL by the walk, so `s->doc` is the
-       argument at every stage and nothing downstream has to know which of the two it was — which is also what
-       lets step 1's assert be stated over the argument instead of over the default's own spelling. */
+    /* §4.4's `document` argument, whose default is the node's own document. */
     s->doc = document ? document : node->owner_document;
     s->deep = subtree;
     s->after = after;
@@ -3671,48 +2875,33 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     if (phase == NODE_CLONE_PHASE_ROOT) {
         lxb_dom_node_t *n = s->src;
 
-        /* STEP 1: "Assert: node is not a document or node is document." It is stated over `s->doc`, which is
-           the ARGUMENT — the caller's document or the default node_clone_start placed — and not over the
-           default's own spelling (`node(n->owner_document) == n`, which lexbor makes true of every document).
-           The two readings agree for the defaulted entry and part company for a caller that NAMES a document:
-           §4.5's importNode is such a caller and its own step 1 throws for a document node, so a document
-           reaching here with a foreign `document` is this engine's invariant and not a page's question. */
+        /* Step 1. */
         DCHECK(n->type != LXB_DOM_NODE_TYPE_DOCUMENT || lxb_dom_interface_document(n) == s->doc,
                "§4.4 step 1: a document is cloned only as its OWN `document` argument");
         if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
-            /* STEP 2 for a document, and the line that makes the rest of the walk build the copy's own tree:
-               "if node is a document, then set document to copy". Every descendant's `clone a single node`
-               creates its copy in the COPY, so the cloned tree's node document is the clone and not the
-               original — which is what makes `document.cloneNode(true).body` a node of the copy. */
+            /* Step 2 for a document. The rest of the walk creates its copies in the copy. */
             s->copy = clone_a_document(lxb_dom_interface_document(n));
             s->doc = lxb_dom_interface_document(s->copy);
         } else {
-            /* `s->doc` is already §4.4's `document` — node_clone_start resolved the default — so the copy is
-               built in the caller's document and not in the source's. That is the ONE line an import differs
-               from a clone in, and it is why this arm no longer names `owner_document` at all. */
             s->copy = clone_a_single_node(s->doc, n);
-            dom_cow_note_created(s->copy);   /* the clone ROOT only — its descendants are reachable through it */
+            dom_cow_note_created(s->copy);   /* covers the descendants too, which are reached through the root */
             clone_custom_element_steps(ctx, s->doc, n, s->copy);
-            pi_attrs_note_cloned(ctx, s->copy);   /* §4.4's switch copies target and data and NOT the map */
+            pi_attrs_note_cloned(ctx, s->copy);
         }
-        /* NO EARLY RETURN FOR A SHALLOW CLONE. `subtree` gates step 5 and HTML §4.12.3, and step 6 is not
-           conditioned on it at all: a clonable shadow root is cloned — deeply, because 6.7 passes TRUE — for
-           `host.cloneNode()` exactly as for `host.cloneNode(true)`. So the walk runs either way and each step
-           asks the flag itself. */
+        /* A shallow clone goes on too: step 6 clones a clonable shadow root whatever `subtree` is. */
         s->root = n;
-        s->cnode = s->dst = s->croot = s->copy;   /* the root is copied; the walk starts at its children */
+        s->cnode = s->dst = s->croot = s->copy;   /* the walk starts at the root's children */
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
     }
 
     if (phase == NODE_CLONE_PHASE_COPY) {
-        /* One node per step: copy it into `document` and hang it under the copy of its parent. That parent's node
-           document is §4.4's `document` at every level: HTML §4.12.3's cloning steps clone a template's contents
-           "with document set to copy's template contents's node document", the copy's inert owner. */
+        /* One node per step, in the document of the copy it goes under, which for a template's contents is
+           their inert owner. */
         lxb_dom_document_t *doc = s->dst->owner_document;
 
         s->cnode = clone_a_single_node(doc, s->src);
-        pi_attrs_note_cloned(ctx, s->cnode);   /* §4.4's switch copies target and data and NOT the map */
+        pi_attrs_note_cloned(ctx, s->cnode);
         if (!dom_cow_link_is_flows(s->dst, s->cnode)) dom_cow_note_created(s->cnode);
         lxb_dom_node_insert_child(s->dst, s->cnode);
         clone_custom_element_steps(ctx, doc, s->src, s->cnode);
@@ -3721,34 +2910,22 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     }
 
     if (phase == NODE_CLONE_PHASE_TEMPLATE) {
-        /* HTML §4.12.3's cloning steps, step 1: "If subtree is false, then return." */
+        /* HTML §4.12.3's cloning steps, step 1. */
         lxb_dom_node_t *content = s->deep ? node_template_content(s->src) : NULL;
-        /* STEP 3 IS EVERY ELEMENT'S CLONING STEPS AND NOT ONLY `<template>`'s. HTML §4.12.1.1 states another
-           pair on this same step — "the cloning steps for script elements given node, copy, and subtree are to
-           set copy's already started to node's already started" — and it is not bookkeeping: a script the
-           fragment parse marked inert would otherwise have a live CLONE, so
-           `host.appendChild(parsed.cloneNode(true))` runs exactly the code §13.4's Inert mode exists to stop.
-           It is unconditional on `subtree` because HTML §4.12.1.1's steps are, unlike §4.12.3's above. */
+        /* HTML §4.12.1.1's cloning steps for a script, whatever `subtree` is: a script that a fragment parse
+           made inert must have an inert clone. */
         html_script_cloned(ctx, s->src, s->cnode);
-        /* AND HTML §2.5.6 Nonce attributes STATES A THIRD PAIR ON THIS SAME STEP, over a far wider set than
-           either of the two above: "The cloning steps for elements that include HTMLOrSVGOrMathMLElement given
-           node, copy, and subtree are to set copy's [[CryptographicNonce]] to node's [[CryptographicNonce]]" —
-           every HTML element, not one tag. It is not made redundant by the attribute the clone already copied:
-           §2.5.6 exists precisely to make the slot and the attribute stop agreeing, so a copy whose nonce came
-           from the attribute is the STALE one, and under a `script-src 'nonce-…'` policy that is the difference
-           between a cloned script that runs and one that does not. Unconditional on `subtree`, like HTML §4.12.1.1's
-           above and unlike §4.12.3's. */
+        /* HTML §2.5.6's cloning steps, whatever `subtree` is. The nonce is copied from the slot, which the
+           attribute no longer matches once the document is connected. */
         nonce_attribute_cloned(ctx, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_CHILDREN;
         if (content && content->first_child) {
-            /* Leave this tree for the template's, on both sides at once. The frame is everything to come back
-               to; the copy's fragment is its own private tree, made by clone_interface a moment ago. The
-               template ELEMENT's own children are step 5's and still to come, so that is where it resumes. */
+            /* Walk the template's contents next. The template's own children come after them. */
             clone_push(ctx, s, base + NODE_CLONE_PHASE_CHILDREN);
             s->root = content;
             s->src = content->first_child;
             s->dst = s->croot = node_template_content(s->cnode);
-            s->deep = true;         /* §4.12.3: "subtree set to true" for every content child */
+            s->deep = true;         /* HTML §4.12.3 clones each content child with its subtree. */
             DCHECK(s->dst != NULL, "a cloned <template> has no content fragment to copy into — lexbor's "
                                    "clone_interface built something other than a template interface");
             hdr->stage = base + NODE_CLONE_PHASE_COPY;
@@ -3757,22 +2934,19 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     }
 
     if (phase == NODE_CLONE_PHASE_CHILDREN) {
-        /* Step 5: "If subtree is true, then for each child of node's children, in tree order …" */
+        /* Step 5. */
         if (s->deep && s->src->first_child) {
             s->src = s->src->first_child;
             s->dst = s->cnode;
             hdr->stage = base + NODE_CLONE_PHASE_COPY;
         } else {
-            /* A node with no children finishes step 5 the moment it starts it. */
             hdr->stage = base + NODE_CLONE_PHASE_SHADOW;
         }
         return JS_STEP_YIELD;
     }
 
     if (phase == NODE_CLONE_PHASE_SHADOW) {
-        /* STEP 6, AT THE ONE MOMENT STEP 5 IS FINISHED FOR `src`. Steps 6.1-6.7 belong to §4.8's record and
-           are shadow_root.c's; what is this machine's is 6.7, which is `clone a node` over each shadow child
-           and therefore this same walk one level down. */
+        /* Step 6. shadow_root.c does 6.1 to 6.6, and 6.7 is this walk over the shadow root's children. */
         JSValue sr = shadow_root_clone_onto(ctx, s->src, s->cnode);
         lxb_dom_node_t *shadow, *from;
 
@@ -3784,9 +2958,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
             DCHECK(shadow_root_is(from), "§4.4 step 6.7 has no shadow tree to clone FROM, and step 6.4 just "
                                          "attached one onto the copy — the two are read from one association");
             if (from->first_child) {
-                /* The second tree reached other than through child links, and the same descent the template
-                   content level makes. `subtree` is TRUE here whatever the caller asked for, and the host
-                   resumes at step 7: steps 5 and 6 are both behind it. */
+                /* Step 6.7 clones the subtree whatever the caller asked for. The host resumes at step 7. */
                 clone_push(ctx, s, base + NODE_CLONE_PHASE_LEAVE);
                 s->root = from;
                 s->src = from->first_child;
@@ -3800,25 +2972,19 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     }
 
     DCHECK(phase == NODE_CLONE_PHASE_LEAVE, "`clone a node` resumed into a phase §4.4 does not have");
-    /* STEP 7, "RETURN COPY" — `src` is cloned, its subtree is cloned, and this is the ONE place the walk says
-       so. Everything a specification defines to happen after step 5 happens here and nowhere earlier. */
+    /* Step 7. */
     if (s->src == s->root) {
-        /* THE LEVEL IS FINISHED. Only the OUTERMOST level's root is itself a copy — it is the node the
-           algorithm was started on, and its step 7 is the answer. An inner level's root is a `<template>`'s
-           content fragment or a shadow root, neither of which is CLONED: `clone a node` is invoked on their
-           CHILDREN, into a tree the copy already has, so arriving at one is the level ending and nothing else. */
+        /* The level is done. An inner level's root is a template's contents or a shadow root, which the copy
+           already had. */
         if (s->sp == 0) {
-            s->src = NULL;              /* the walk is over: the state is idle and may be started again */
+            s->src = NULL;              /* the state may be started again */
             hdr->stage = s->after;
             return JS_STEP_YIELD;
         }
-        /* §4.2.2.4 "assign slottables for a tree" for a shadow tree this walk just built. A browser reaches it
-           through §4.2.3's insertion steps as each shadow child is inserted; these inserts are PRIVATE — the
-           copy is a tree nothing has seen — so the slots have never been asked what they hold, exactly as
-           HTML §13.2.6.4.4's parsed shadow root had not. What they hold is the copy host's light children,
-           which step 5 cloned into place before step 6 ran. */
+        /* §4.2.2.4's assign slottables for a tree. The insertions that built this shadow tree were private and
+           ran no insertion steps, so its slots have not been assigned yet. */
         if (shadow_root_is(s->croot)) slot_assign_for_a_tree(ctx, s->croot);
-        s->sp--;                        /* back to the node that owns this level */
+        s->sp--;
         s->src = s->stack[s->sp].src;
         s->dst = s->stack[s->sp].dst;
         s->root = s->stack[s->sp].root;
@@ -3829,22 +2995,18 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         return JS_STEP_YIELD;
     }
     if (s->src->next) {
-        /* Step 5's loop advances: the next child of the parent whose copy `dst` still is. */
         s->src = s->src->next;
         hdr->stage = base + NODE_CLONE_PHASE_COPY;
         return JS_STEP_YIELD;
     }
-    /* ASCEND ONE, IN LOCKSTEP. The last child of a parent finishing means the PARENT's step 5 is finished too,
-       so the parent rests here in its turn — one rest point per ancestor rather than a loop over a depth the
-       page chose. `dst` is the copy of `src`'s parent, which is exactly the copy the parent becomes. */
+    /* The last child: the parent is done too, and rests in its turn. `dst` is the parent's copy. */
     DCHECK(s->src->parent != NULL && s->dst != NULL,
            "the clone walk ran out of ancestors before reaching its level root — the two trees are walked in "
            "lockstep and the copy is shorter than the original it was built from");
     s->src = s->src->parent;
     s->cnode = s->dst;
     s->dst = s->dst->parent;
-    /* The parent's step 6 comes next, because its step 5 has just finished — unless the parent is an inner
-       level's ROOT, which is the one node in the level that is not being cloned and so has neither step. */
+    /* An inner level's root is not being cloned, so it has no step 6. */
     hdr->stage = s->src == s->root && s->sp > 0 ? base + NODE_CLONE_PHASE_LEAVE : base + NODE_CLONE_PHASE_SHADOW;
     return JS_STEP_YIELD;
 }
@@ -3862,31 +3024,20 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     STEP_ARM(CN_CHECK);
     {
         lxb_dom_node_t *n = node_of(hdr->this_val);
-        /* `optional boolean subtree = false` — the declaration converted it, so this is a real boolean. */
         bool deep = argc > 0 && JS_ToBool(ctx, argv[0]);
 
         DCHECK(n != NULL, "cloneNode ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
-        /* STEP 1: "If this is a shadow root, then throw a NotSupportedError." A shadow root is created by
-           `attach a shadow root` and by nothing else — a copy of one would be a second root for a host that
-           already has one, which is why the standard refuses rather than answering. A DOCUMENT is not refused
-           here and never was in the standard: §4.4 defines what its copy is, and clone_a_document builds it. */
+        /* Step 1. */
         if (shadow_root_is(n)) {
             JS_ThrowDOMException(ctx, "NotSupportedError", "cloneNode on a ShadowRoot");
             return JS_STEP_ABRUPT;
         }
-        /* STEP 2: `clone a node` given this. NULL is §4.4's `document` DEFAULT — "node's node document" —
-           which is what this member is stated over: cloneNode names no document, so a copy belongs to the
-           tree the original belongs to. §4.5's importNode is the member that names one. */
+        /* Step 2, in the node's own document. */
         node_clone_start(hdr, s, n, NULL, deep, CN_ROOT, CN_RETURN);
         return JS_STEP_YIELD;
     }
 
-    /* STEP 2's `clone a node`, WHOSE SIX REST POINTS ARE THIS MEMBER'S SIX STAGES. The walk is shared, so each
-       of its stages is named here and all six enter it — `case A: case B:` and nothing else. This was
-       `if (hdr->stage != CN_RETURN)`, a negation that is a claim about every stage that is not the last: the
-       day §4.4 gains a rest point AFTER the return — or this member gains a step of its own after step 2 — the
-       new stage falls into the walk, which re-enters `clone a node` on a state whose answer is already built.
-       Named individually, a stage added to NODE_CLONE_ALGO_STAGES does not compile until it has an arm here. */
+    /* Named one by one, so that a stage added to NODE_CLONE_ALGO_STAGES needs an arm here. */
     STEP_ARM(CN_ROOT);
     STEP_ARM(CN_COPY);
     STEP_ARM(CN_TEMPLATE);
@@ -3896,7 +3047,6 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     return node_clone_run(ctx, hdr, s, CN_ROOT);
 
     STEP_ARM(CN_RETURN);
-    /* STEP 2's "return the result": the algorithm left the copy on the state and pointed the stage here. */
     DCHECK(s->copy != NULL, "`clone a node` finished without a copy — its step 7 is what sets the answer, and "
                             "the caller is only ever resumed from there");
     *presult = node_wrap(ctx, s->copy);
@@ -3904,15 +3054,11 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
 }
 
 static const IdlStepDecl NODE_CLONE_STEP = {
-    /* No release: the level stack is node_clone_visit_state's, and the teardown discharges that one list. */
     js_node_clone, sizeof(NodeCloneState), node_clone_visit, NULL,
     "DOM §4.4 Node.cloneNode (over the `clone a node` concept)", NODE_CLONE_STEPS
 };
 
-/* §4.4 replaceChild(node, child): "return the result of replacing child with node within this", §4.2.3's
-   replace. `Node child` is not nullable, so the declaration brands both positions before step 1. */
-/* §4.4 replaceChild(node, child): "return the result of replacing child with node within this". §4.2.3 replace
-   step 1 is the first stage, steps 2-10 are core/dom/node_replace.h's machine, and step 11 returns child. */
+/* §4.4's replaceChild(node, child), over §4.2.3's replace. */
 #define NODE_REPLACE_CHILD_STAGES(X) \
     X(RPC_CHECK,  "DOM §4.2.3 replace step 1 (ensure pre-insert validity, childrenToExclude « child »)") \
     NODE_REPLACE_ALGO_STAGES(X, RPC, "DOM §4.4 replaceChild") \
@@ -3950,7 +3096,7 @@ static int js_node_replace_child(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         child = node_of(argv[1]);
         DCHECK(node != NULL && child != NULL,
                "replaceChild's `Node node` or `Node child` reached the body as something that is not a node");
-        if (!node_ensure_pre_insert_valid(ctx, node, parent, child, child)) return JS_STEP_ABRUPT;   /* STEP 1 */
+        if (!node_ensure_pre_insert_valid(ctx, node, parent, child, child)) return JS_STEP_ABRUPT;   /* step 1 */
         node_replace_start(hdr, s, node, child, parent, RPC_RM_RANGES, RPC_RETURN);
         return JS_STEP_YIELD;
     }
@@ -3959,7 +3105,7 @@ static int js_node_replace_child(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     return node_replace_run(ctx, hdr, s, RPC_RM_RANGES);
 
     STEP_ARM(RPC_RETURN);
-    *presult = JS_DupValue(ctx, argv[1]);                                      /* STEP 11 */
+    *presult = JS_DupValue(ctx, argv[1]);                                      /* step 11 */
     return JS_STEP_DONE;
 }
 
@@ -3969,26 +3115,8 @@ static const IdlStepDecl NODE_REPLACE_CHILD_STEP = {
     .script_forbidden = node_replace_child_script_forbidden
 };
 
-/* DOM §4.4 "Interface Node"'s lookupPrefix / lookupNamespaceURI / isDefaultNamespace — THE THREE MEMBERS, AND
-   THE ALGORITHM IS NOT HERE. §4.4 defines two walks ("locate a namespace", "locate a namespace prefix") and
-   then three members that
-   are each a coercion plus one call into one of them, so that is what these are; core/dom/node_ns.h is the
-   walks, and its head comment says why they are a component rather than this body with a magic.
-   WHAT THIS FILE USED TO DO INSTEAD, because none of it was visible as a crash: it climbed to the NEAREST
-   ANCESTOR ELEMENT (§4.4 says PARENT element, one step, and only if that parent is an element) and then read
-   that one element's interned namespace and prefix and stopped. So there was no ancestor walk — step 6 of the
-   Element arm — and no step 4 at all, which is the `xmlns:p="…"` / `xmlns="…"` ATTRIBUTE lookup that is the
-   only thing that answers for a prefix the context element does not itself carry. `<r xmlns:p="urn:x"><q/></r>`
-   answered `q.lookupNamespaceURI("p")` as null, and an `xmlns=""` undeclaration inherited the very binding it
-   exists to remove. The two prefixes Namespaces in XML §3 binds BY DEFINITION (`xml`, `xmlns`) were absent
-   too, so `lookupNamespaceURI("xml")` was null on every element in every document.
-   magic 0 = lookupPrefix, 1 = lookupNamespaceURI, 2 = isDefaultNamespace. */
-/* THESE THREE ARE A MACHINE, AND THE REASON IS ONE SEAM RATHER THAN A WALK. Both locate algorithms are O(depth)
-   over a document's own ancestors, so nothing here is of the page's size and nothing here needs a rest point in
-   order to be preemptible. What needs one is isDefaultNamespace step 3: it is a COMPARISON, and a comparison
-   one of whose operands is unknown external input has two feasible answers over one document. Only a machine
-   can ask that question, because step_fork_run takes a JSStepHdr and a plain C body has none — so the
-   conversion IS the capability rather than scaffolding in front of it. */
+/* §4.4's lookupPrefix (magic 0), lookupNamespaceURI (1) and isDefaultNamespace (2), over the two walks of
+   core/dom/node_ns.h. A step machine because a comparison with an unknown forks. */
 #define NODE_NS_STAGES(X) \
     X(NODE_NS_ASK, "DOM §4.4 Interface Node isDefaultNamespace step 3 (the comparison with the located " \
                    "default namespace, and the outcome fork when the argument is unknown external input " \
@@ -3996,31 +3124,13 @@ static const IdlStepDecl NODE_REPLACE_CHILD_STEP = {
 enum { IDL_STEP_STAGE_BASE(NODE_NS_STAGES) NODE_NS_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const NODE_NS_STEPS[] = { NODE_NS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* WHAT THIS MACHINE RE-DERIVES AND WHAT IT MUST CARRY, WHICH ARE TWO DIFFERENT LISTS AND USED TO BE ONE.
-   Every OPERAND is re-derived on re-entry and none of them is here: the receiver off the header, the argument
-   off the machine's own argument vector — idl_args.c re-presents that vector at every resume, which is what
-   lets this body read argv[0] on the far side of a fork — and every namespace off the flow's own tree, which
-   is what a resumed flow is asked to do rather than carry.
-   WHAT IT CARRIES IS THE ELIMINATION CHAIN, and it carries it for a reason re-derivation cannot serve: the
-   chain's cursor names a position in a CANDIDATE LIST, and that list is drawn from a tree the page mutates —
-   with `setAttribute` and its six siblings, with the `Attr.value` setter, and with every tree write, since an
-   `appendChild` or a `remove()` changes which elements are in scope without touching an attribute at all. So
-   the list is snapshotted ONCE, at the first link, into storage the fork copies and the park carries; from
-   that instant the set is this machine's own and fixed, which is the only condition under which CLAUDE.md's
-   §AN-INDEX-NAMES-A-THING-ONLY-WHILE-THE-SET-IS-FIXED permits a rank to name anything. The QUESTIONS the
-   chain asks are keyed by the candidate's own NAME regardless, so a rank never crosses a session; the
-   snapshot is what makes the parent and the sibling forked at link k ask about the same string.
-   `cands` HOLDS ATOM REFERENCES and `ncands` is how many — the pair the `props` visit copies and frees, so
-   they are written together and never separately. `taken` IS NOT REDUNDANT WITH A NON-NULL `cands`, which is
-   the reading a snapshot that always holds at least one candidate invites: the props visit quickjs-step.h
-   DECLARES answers a failed fork COPY by leaving the slot NULL, and the file that SAYS SO is quickjs.c,
-   whose js_step_visit_dup_props reads "the copy walks no keys rather than sharing the original's". The
-   header's own props paragraph states what the snapshot IS — one allocation of n entries each holding an
-   atom reference — and never what a failed copy answers, so attributing that sentence to the header was a
-   claim the header does not carry. So a sibling can arrive holding `taken` and a count with no array, and a chain
-   that re-derived "have I started" from the pointer would silently re-snapshot with a cursor into the old
-   set. `taken` says the set was fixed; the array is asserted separately, where its absence is fatal rather
-   than answered. `key` is the composed constraint key and belongs to core/idl_name_chain.h. */
+/* The elimination chain over an unknown argument. The candidates are the strings of the tree that the walk
+   would compare the argument with. They are copied once, at the first link, because the page can change the
+   tree and an index into it would then name another string. The parent and the arm forked at a link ask about
+   the same candidate, and each question is keyed by the candidate's name.
+
+   `cands` holds `ncands` atom references. `taken` says the copy was made, which a NULL `cands` does not deny: a
+   fork whose copy failed to allocate leaves it NULL. */
 typedef struct {
     JSPropertyEnum         *cands;
     uint32_t                ncands;
@@ -4045,33 +3155,13 @@ static void node_ns_visit(JSContext *ctx, void *st, JSStepVisit *v)
     idl_name_chain_supplied_visit(ctx, &s->key, v);
 }
 
-/* THE PREDICATE, AND IT NAMES NEITHER MEMBER AND NEITHER WALK — which is the whole reason `lookupPrefix` and
- * `lookupNamespaceURI` share it.
- *
- * A LINK ASKS `arg === N` AND NOTHING ELSE. Both walks decide every one of their steps by comparing the
- * argument with a string out of the tree, by CODE POINTS (node_ns.c quotes Namespaces in XML §2.3 on that),
- * so the fact a link establishes is that the string this unknown denotes is exactly N — a fact about the
- * VALUE, with no member, no walk and no element in it. CLAUDE.md's §Solver-half requires a constraint to be
- * keyed by the PREDICATE's own identity, the operator and both operands, so that a flow's record of one
- * predicate decides that predicate and never its neighbour; putting either member's name in would give one
- * predicate two identities. `el.lookupNamespaceURI(x)` and `el.lookupPrefix(x)` over one `x` asking whether
- * it is the string `p` are ONE question asked twice, and the second must find the first's answer rather than
- * re-ask it and mint a sibling standing on a vector that says `x === "p"` AND `x !== "p"`.
- * IT HAS NO WIDTH, which is why there is no IDL_NAME_CHAIN_SPELLS beside it: a candidate is an attribute's
- * local name or an attribute's value, both spelled by the PAGE, so there is nothing for a static assertion to
- * check and a cap on how long one may be would be a §NO BOUNDS violation that silently merged two members'
- * questions at the limit. IdlNameChainSuppliedKey grows to the composition instead. */
+/* The predicate of every link: the argument is this string. It names neither member, so that a flow asked by
+   both lookupPrefix and lookupNamespaceURI about one unknown finds its first answer. A name has no length
+   limit, since the page wrote it. */
 #define NODE_NS_PREDICATE "DOM §4.4 Interface Node's namespace lookups (this DOMString is"
 
-/* THE CANDIDATE SNAPSHOT — taken ONCE, in one uninterrupted stretch, which is what core/dom/node_ns.h's
-   iterator requires of every caller and what makes the cursor above a sound name for a position.
-   CANDIDATE 0 IS THE EMPTY STRING AND IT IS THE MEMBER'S OWN STEP, NOT THE WALK'S. §4.4's
-   "lookupNamespaceURI(prefix)" step 1 is "If prefix is the empty string, then set it to null", and
-   "lookupPrefix(namespace)" step 1 is "If namespace is null or the empty string, then return null" — so an
-   unknown that is the empty string is a world neither walk can reach and node_ns.h deliberately does not
-   list. Folding it into the remainder would answer it for the wrong reason: the remainder's answer is null
-   BECAUSE no comparison matched, and this one is null (or the default namespace) because the member mapped
-   it before any comparison ran. */
+/* Copies the candidates, in one go because core/dom/node_ns.h's iterator requires an unchanged tree. The first
+   is the empty string, which each member's own step 1 handles before its walk. */
 static void node_ns_snapshot(JSContext *ctx, NodeNsState *st, lxb_dom_node_t *n, bool prefixes)
 {
     NodeNsCandidates it;
@@ -4094,12 +3184,7 @@ static void node_ns_snapshot(JSContext *ctx, NodeNsState *st, lxb_dom_node_t *n,
     i++;
     node_ns_candidates_begin(&it, n, prefixes);
     while ((c = node_ns_candidates_next(&it, &len)) != NULL) {
-        /* THE TWO PASSES ARE OVER ONE TREE AND NOTHING RAN BETWEEN THEM, so a disagreement is not a page
-           mutating the set — it is the iterator answering two different sequences for one node, which is the
-           one way this component can be wrong about the set it has just fixed. IT IS FATAL IN BOTH BUILDS in
-           this direction and not the other, because a second enumeration that runs LONGER writes past the
-           allocation: a guard here that merely stopped would be the truncation the assert below exists to
-           catch, silently performed. */
+        /* Fatal in a release build too: a longer second pass would write past the allocation. */
         CHECKF(i < count,
                "DOM §4.4's namespace lookups counted %u candidates and then listed more — the count and the "
                "fill are the same enumeration over the same tree with nothing between them", count);
@@ -4118,19 +3203,9 @@ static void node_ns_snapshot(JSContext *ctx, NodeNsState *st, lxb_dom_node_t *n,
     st->taken  = 1;
 }
 
-/* WHICH STRING THE UNKNOWN IS, ASKED ONE CANDIDATE AT A TIME — the elimination chain, and it is the SAME
- * elimination the walk performs rather than a second mechanism standing beside it. Every link is one of the
- * walk's own comparisons, asked of the FLOW because the flow is what holds the answer; the moment a link says
- * yes the argument is a known string and node_ns.c's ordinary walk answers the member.
- *
- * RETURNS 0 with `*ppin` holding an atom the CALLER OWNS AND FREES, or JS_ATOM_NULL for the remainder — or a
- * STEP CODE the caller must return unchanged, the flow being parked at the fork with the sibling's snapshot
- * taken there, which is why the state must be complete at the call.
- *
- * THE PARENT WALKS TO THE REMAINDER AND ONE SIBLING CARRIES EACH CANDIDATE'S WORLD. Every link is asked with
- * JS_OUTCOME_REAL_UNSTATED because this arm's own precondition is that the operand carries NO example — that
- * is a POSITIVE fact and never a value to fall back on — so neither arm is marked forced and nothing is
- * contradicted. */
+/* Which string the unknown is, one candidate per link. Returns 0 with an atom in `*ppin`, owned by the caller,
+   or JS_ATOM_NULL if it is none of them; or a step code to return, the flow being parked at a fork. The unknown
+   has no example, so neither arm is the real one. */
 static int node_ns_pin(JSContext *ctx, JSStepHdr *hdr, NodeNsState *st, JSValueConst arg,
                        const char *algorithm, JSAtom *ppin)
 {
@@ -4146,20 +3221,12 @@ static int node_ns_pin(JSContext *ctx, JSStepHdr *hdr, NodeNsState *st, JSValueC
                "rode across intact; there is no arm here that could carry on over a set it cannot read",
                algorithm);
         if (st->next >= st->ncands) {
-            /* EVERY CANDIDATE ELIMINATED, WHICH IS BOTH WALKS' OWN "Return null" AND IS DERIVED RATHER THAN
-               CHOSEN. locate a namespace reaches its end only by failing steps 1, 2, 3 and 4 at every element
-               in the chain, and those four comparisons are exactly the candidates listed for `prefixes`;
-               locate a namespace prefix reaches its "Return null" by failing its steps 1 and 2 at every
-               element, which are exactly the candidates listed for the other. So an argument that is none of
-               them makes both walks fall through, and the answer is the standard's null for both members —
-               which is the caller's to state, per core/idl_name_chain.h, and is stated at the caller. */
+            /* None matched, so either walk ends in its own "return null". */
             *ppin = JS_ATOM_NULL;
             return 0;
         }
         cand = st->cands[st->next].atom;
-        /* THE CANDIDATE'S NAME, READ OUT OF THE SNAPSHOT'S ATOM. An atom is already a string, so this runs
-           none of the page's code; it is BORROWED for the length of the ask, which copies its bytes into the
-           composed key, and released before this body returns through any arm. */
+        /* Borrowed for the question, which copies it into the key. */
         name = JS_AtomToCString(ctx, cand);
         CHECKF(name != NULL, "%s could not read the name of a candidate its own snapshot holds", algorithm);
         rc = idl_name_chain_ask_supplied(ctx, hdr, &st->key, arg, NODE_NS_PREDICATE, name,
@@ -4171,9 +3238,7 @@ static int node_ns_pin(JSContext *ctx, JSStepHdr *hdr, NodeNsState *st, JSValueC
             *ppin = JS_DupAtom(ctx, cand);
             return 0;
         }
-        /* ELIMINATED. The cursor advances AFTER the answer and never before the ask, which is what makes the
-           two arms agree: the sibling's snapshot was taken with the cursor still at `next`, so it re-asks
-           about the same candidate and answers the other way. */
+        /* Advanced after the answer, so the sibling's copy of the state asks about the same candidate. */
         st->next++;
     }
 }
@@ -4184,10 +3249,7 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     int magic = idl_step_magic(hdr);
     NodeNsState *nsst = st;
     lxb_dom_node_t *n = node_of(hdr->this_val);
-    /* TWO NAMES FOR ONE STRING, and they are not redundant. `owned` is what JS_ToCStringLen handed back and is
-       what must be freed; `arg` is the STANDARD'S ARGUMENT, which each member's step 1 may set to null without
-       the string ceasing to exist. Freeing through `arg` after that coercion frees nothing and leaks the
-       CString on every `lookupNamespaceURI("")` a page makes. */
+    /* `owned` is the string to free. A member's step 1 may set `arg` to null. */
     const char *owned = NULL, *arg = NULL;
     size_t arg_len = 0, out_len = 0;
     JSValue example = JS_UNDEFINED;
@@ -4195,29 +3257,13 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    /* ONE STAGE, AND THE BODY NEVER ASSIGNS hdr->stage — so every entry, first or resumed, rests here. A stage
-       this machine does not declare is a cross-session resume that resolved a label this build no longer spells
-       the same way, which is the one thing NODE_NS_STEPS exists to make impossible rather than silent. */
     DCHECK(hdr->stage == NODE_NS_ASK,
            "§4.4's namespace lookups were entered at a stage this machine does not declare — it has exactly "
            "one, so there is no step for any other number to be a label in");
     if (!n) { *presult = magic == 2 ? JS_FALSE : JS_NULL; return JS_STEP_DONE; }
-    /* THE ARGUMENT'S ABSENCE AND ITS IDL NULL ARE THE DECLARATION'S ANSWER AND ARE ASKED AS SUCH — never its
-       TAG. The test here was `JS_IsString(argv[0])`, and unknown external input FAILS that by construction:
-       the position is `DOMString?`, whose conversion crosses an unknown AS ITSELF (core/idl_args.h's
-       idl_concolic_rule answers IDL_CONCOLIC_CROSSES), so `el.lookupNamespaceURI(cfg.ns)` left `arg` NULL and
-       all three members then answered EXACTLY AS IF THE PAGE HAD PASSED `null` — a namespace lookup for the
-       DEFAULT namespace, a `lookupPrefix` returning null at step 1, an `isDefaultNamespace` asking whether
-       this element is in no default namespace. Three different questions, one silent substitution, and no
-       gate here can see it because a real page writes `lookupNamespaceURI(null)` too.
-       `argc` and `JS_IsNull` are sound for exactly the reason a tag test is not: a concolic is neither, and
-       those two ask what the CONVERSION produced rather than what kind of thing the page wrote. Web IDL
-       §3.2.20 Nullable types — T? is what makes the second of them total here: an explicit `null` AND an
-       explicit `undefined` are both the IDL null before any ToString runs, so there is no third spelling of
-       absence left for this test to miss.
-       LEN AND NOT strlen: a namespace name is a page-supplied DOMString and may contain a U+0000, which
-       `strlen` would truncate at — and a truncated namespace matches a DIFFERENT declaration rather than
-       failing to match, which is a wrong answer that looks like a right one. */
+    /* An unknown crosses the `DOMString?` conversion, so the test is for the null and not for a string: taking
+       an unknown for null would answer for the default namespace. The length is kept, since a namespace may
+       hold U+0000. */
     if (argc > 0 && !JS_IsNull(argv[0])) {
         DCHECK(JS_IsString(argv[0]) || concolic_is(argv[0]),
                "a `DOMString?` argument reached §4.4's namespace lookups as something that is neither a String "
@@ -4226,46 +3272,15 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                "declaration that has come apart from its body");
         if (concolic_is(argv[0])) {
             example = concolic_example(ctx, argv[0]);
-            /* AN UNKNOWN WITH NO EXAMPLE CANNOT BE ASKED ANY OF THESE QUESTIONS, and each of them has more
-               than one feasible answer over the same document. */
+            /* Without an example the comparisons have no answer, and each has more than one feasible outcome. */
             if (JS_IsUndefined(example)) {
-                /* THE THREE ASK QUESTIONS OF TWO DIFFERENT SHAPES OVER THE SAME UNKNOWN, AND THE SPLIT IS NOT
-                   A CONVENIENCE — the three
-                   ask questions of two different SHAPES over the same unknown. isDefaultNamespace step 3
-                   compares the argument with ONE located default namespace, so its completions are a FIXED
-                   pair this engine spells itself: the argument is that namespace, or it is not.
-                   lookupNamespaceURI and lookupPrefix match the argument against the SET of declarations in
-                   scope — xmlns: attribute NAMES for one, their VALUES for the other — and that is a set the
-                   page mutates with setAttribute between any two asks.
-                   THE RETIRED CLAUSE IS RECORDED HERE BECAUSE IT WAS WRONG ABOUT EXACTLY THAT, and a
-                   next-diff clause is read once, by someone who has already decided to do the work. It said,
-                   in full — de-quoted, because these are this file's own retired words and not a standard's:
-                   js_node_lookup_ns is a plain C body, so building it means declaring these three with
-                   idl_method_id_step instead of idl_method_id and asking quickjs-step.h's step_fork_run which
-                   completion the lookup reached. THE FIRST HALF WAS RIGHT and is what this diff did. THE
-                   SECOND HALF IS RIGHT FOR isDefaultNamespace AND WRONG FOR THE OTHER TWO: step_fork_run's
-                   completions are NUMBERED, and numbering the in-scope declarations is the defect
-                   CLAUDE.md's §AN-INDEX-NAMES-A-THING-ONLY-WHILE-THE-SET-IS-FIXED names — a replayed rank
-                   silently renames its referent once the page has added or removed a declaration in between,
-                   with every arm still in range and every assert on the path satisfied. What those two need
-                   is core/idl_name_chain.h, whose whole subject is that rule: a link asks whether the unknown
-                   is the member called N and files that question under a key composed of the member's own
-                   NAME. */
+                /* isDefaultNamespace compares with one string, so it forks over a fixed pair. The other two
+                   compare with a set the page can change, which takes the chain. */
                 if (magic == 2) {
                     int arm = 0, rc;
 
                     JS_FreeValue(ctx, example);
-                    /* OUTCOME 0 IS THE ORDINARY COMPLETION — the argument is NOT the default namespace, which
-                       is what a concrete run of step 3 over an arbitrary string reaches. Outcome 1 is the world
-                       in which the unknown IS that
-                       namespace, and the PIN is the solver's: this seam states the question keyed by the
-                       operand and the operation and holds no policy about either arm.
-                       REAL IS UNSTATED BECAUSE THERE IS NO EXAMPLE, which is this branch's own precondition —
-                       so the machine cannot say which completion the operand's example reaches and must not
-                       guess one from the name. Both arms still run and neither is marked forced.
-                       THE OPERAND IS BORROWED for the length of the request: the driver reads h->fork_over on
-                       the line after this machine returns, and the machine's own argument vector holds the
-                       reference for as long as this invocation lives. */
+                    /* Outcome 0 is the ordinary one, not the default namespace. */
                     rc = step_fork_run(ctx, hdr, argv[0],
                                        "DOM §4.4 isDefaultNamespace step 3: is this unknown the located "
                                        "default namespace", 2, JS_OUTCOME_REAL_UNSTATED, &arm);
@@ -4273,29 +3288,8 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                     *presult = JS_NewBool(ctx, arm == 1);
                     return JS_STEP_DONE;
                 }
-                /* THE ELIMINATION CHAIN, WHICH IS THE SAME QUESTION THE WALK ASKS, ASKED OF THE FLOW.
-                   Neither of these two members can run its walk over an operand carrying no example, because
-                   every step of both walks decides by COMPARING that operand with a string out of the tree —
-                   so the walk has no answer until the flow has one. The chain asks about each of those
-                   strings in the walk's own order, keyed by the string's own NAME, and the moment a link says
-                   yes the argument is KNOWN and the ordinary walk below answers it. Nothing here answers a
-                   namespace; core/dom/node_ns.c still does, on a real string, exactly as it does for a page
-                   that wrote one.
-                   WHY IT IS NOT step_fork_run OVER THE SET, WHICH IS THE RETIRED CLAUSE'S ERROR RECORDED
-                   ABOVE: step_fork_run's completions are NUMBERED, and this set is one the page mutates —
-                   with `setAttribute`, `setAttributeNS`, `removeAttribute`, `removeAttributeNS`,
-                   `toggleAttribute`, `setAttributeNode`, `removeAttributeNode` and the `Attr.value` setter,
-                   which renames a member of `lookupPrefix`'s set without adding or removing one, and with
-                   every TREE write (`appendChild`, `insertBefore`, `removeChild`, `replaceChild`, ChildNode's
-                   `remove`/`before`/`after`/`replaceWith`, the `innerHTML` and `outerHTML` setters), which
-                   changes WHICH ELEMENTS are in scope at all without touching an attribute. A replayed rank
-                   over that names a different declaration at the second ask, with every arm in range and
-                   every assert on the path satisfied. The NAME is what survives it. */
                 {
-                    /* THE ADDRESS THE CHAIN'S ASSERTS REPORT — the member's own spec identity, because a
-                       should-never-happen stamps the line it is WRITTEN at and every check made on this
-                       chain's behalf lives in a file shared with every other chain. Only magic 0 and 1 reach
-                       here; magic 2 returned above. */
+                    /* the member's name for the chain's asserts, whose lines are shared */
                     const char *algorithm = (magic == 1) ? "DOM §4.4 Interface Node's lookupNamespaceURI(prefix)"
                                                          : "DOM §4.4 Interface Node's lookupPrefix(namespace)";
                     JSAtom pin = JS_ATOM_NULL;
@@ -4305,16 +3299,10 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                     rc = node_ns_pin(ctx, hdr, nsst, argv[0], algorithm, &pin);
                     if (rc) return rc;
                     if (pin == JS_ATOM_NULL) {
-                        /* THE REMAINDER — see node_ns_pin: the argument is none of the strings either walk
-                           compares against, so both fall through to their own "Return null", and `DOMString?`
-                           is what each member returns it as. */
                         *presult = JS_NULL;
                         return JS_STEP_DONE;
                     }
-                    /* THE PIN IS THIS FLOW'S EXAMPLE FROM HERE ON, which is what CLAUDE.md's §Solver-half
-                       calls concretize-on-pin and is why it is written into `example` rather than into a
-                       fourth local: the flow has determined the value by running a real comparison this run
-                       made, so every step below reads it exactly as it reads a value the page computed. */
+                    /* The flow has settled the value, so it is the example from here on. */
                     example = JS_AtomToString(ctx, pin);
                     JS_FreeAtom(ctx, pin);
                     if (JS_IsException(example)) return JS_STEP_ABRUPT;
@@ -4326,21 +3314,17 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                    "over an object one runs the PAGE's toString from a C activation with no flow base under "
                    "it");
         }
-        /* THE EXAMPLE IS THIS FLOW'S OWN ANSWER, AND THAT IS A NAMED RESIDUAL. It is the value the run
-           computed by running the real operators on real operands, so the namespace this flow resolves is the
-           one a real session resolves — right for this flow, NARROWER than the spec, and the sibling worlds
-           are what the fork above builds. ITS ABSENCE SHOWS as a page whose computed prefix happens to be
-           undeclared never exploring the world in which it is bound. */
+        /* Named residual. Not covered: the worlds in which an unknown that has an example is another string.
+           Next diff builds: the chain above for such an argument too, with the example's candidate as the real
+           arm. Absence shows as: a computed prefix that happens to be undeclared never explores the world in
+           which it is bound. */
         owned = arg = JS_ToCStringLen(ctx, &arg_len, JS_IsUndefined(example) ? argv[0] : (JSValueConst)example);
         JS_FreeValue(ctx, example);
         if (!owned) return JS_STEP_ABRUPT;
     }
 
     switch (magic) {
-    /* "The lookupNamespaceURI(prefix) method steps are: 1. If prefix is the empty string, then set it to null.
-       2. Return the result of running locate a namespace for this using prefix." STEP 1 IS THE MEMBER'S and is
-       why the walk is handed a coerced argument rather than asked to coerce: the empty string and null are
-       different arguments to the walk, and only this member maps one onto the other. */
+    /* §4.4's lookupNamespaceURI(prefix) steps 1 and 2. */
     case 1: {
         const char *ns;
 
@@ -4350,9 +3334,7 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         break;
     }
 
-    /* "The lookupPrefix(namespace) method steps are: 1. If namespace is null or the empty string, then return
-       null. 2. Switch on the interface this implements: …" — and every arm of that switch reaches the same
-       algorithm over some element, which is what node_ns_start_element answers. */
+    /* §4.4's lookupPrefix(namespace) steps 1 and 2. */
     case 0: {
         lxb_dom_element_t *el;
         const char *px;
@@ -4364,12 +3346,7 @@ static int js_node_lookup_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         break;
     }
 
-    /* "The isDefaultNamespace(namespace) method steps are: 1. If namespace is the empty string, then set it to
-       null. 2. Let defaultNamespace be the result of running locate a namespace for this using NULL. 3. Return
-       true if defaultNamespace is the same as namespace; otherwise false."
-       THE COMPARISON INCLUDES THE NULL CASE, which is why it is written as one test over two possibly-null
-       slices rather than as `if (!arg)` beside it: `isDefaultNamespace(null)` is TRUE exactly when the element
-       is in no default namespace, and that is the same sentence, not an exception to it. */
+    /* §4.4's isDefaultNamespace(namespace) steps 1 to 3. Null equals null: the element is in no default namespace. */
     default: {
         const char *ns;
 
@@ -4392,45 +3369,23 @@ static const IdlStepDecl NODE_NS_STEP = {
     "DOM §4.4 Node.lookupPrefix / lookupNamespaceURI / isDefaultNamespace", NODE_NS_STEPS, 0, NULL
 };
 
-/* DOM §4.2.8 Mixin ChildNode — `Element includes ChildNode`, `CharacterData includes ChildNode` and
-   `DocumentType includes ChildNode`, which is why it is a table the interfaces that DECLARE it ask for rather
-   than members on Node.prototype: `document.remove()` is not a thing.
-   THE NUMBER AND THE INTERFACE LIST WERE BOTH WRONG HERE — "§4.2.7" is Mixin NonDocumentTypeChildNode (built
-   below), and the third includer is DocumentType, not DocumentFragment (a fragment has no parent to be
-   removed from). document_type.c really does install this table, so the comment was describing a program
-   nobody wrote; the title beside the number is what makes the next reader able to see that. */
-/* `undefined before((Node or DOMString)... nodes)` and the three beside it — the union and the variadic tail
-   are both DECLARED, so every argument is a Node or a real string by the time the body runs. */
+/* `(Node or DOMString)... nodes`, converted by the declaration. */
 static const IdlArgType MIXIN_NODES[1] = { IDL_STRING_UNLESS_IFACE };
-/* THE TABLE NO LONGER CARRIES A `length`, AND THAT COLUMN IS WHY THIS WAS WRONG. Every row here reaches ONE
-   declaration — the single idl_method_id_ext in mixin_declare below — so the members' Web IDL §3.7.7
-   Operations `length` is one number, and a per-row copy of it is a fact seven rows were each asked to
-   remember. They did not agree: `remove` and `replaceChildren` said 0 while `before`, `after`, `replaceWith`,
-   `append` and `prepend` said 1, for the same arity. See mixin_install for the derivation. */
-/* AND `remove` IS NOT ONE OF THE VARIADIC ONES — DOM §4.2.8 Mixin ChildNode writes `undefined remove();`, with
-   no argument at all, where its three siblings write `((Node or DOMString)... nodes)`. That was a comment here
-   and a shared declaration below, so `remove` was declared with the tail as well, and Web IDL converts every
-   argument a declaration LISTS: `el.remove({toString(){ … }})` ran the page's `toString` where a browser reads
-   nothing and runs nothing. Its §3.7.7 Operations `length` came out 0 either way (a variadic tail is optional),
-   which is exactly why the wrong declaration survived a length audit — the arity and the length are two facts
-   and only one of them was visible from outside. `takes_nodes` is that fact, per row, in the IDL's own terms. */
+/* DOM §4.2.8 "Mixin ChildNode", for Element, CharacterData and DocumentType. `takes_nodes` is false for
+   remove(), which declares no argument, so none is converted and no page code runs. */
 typedef struct { const char *name; int magic; bool takes_nodes; } NodeMixinMember;
 static const NodeMixinMember CHILD_NODE_MIXIN[] = {
     { "remove", 0, false }, { "before", 1, true }, { "after", 2, true }, { "replaceWith", 3, true },
 };
 
-/* DOM §4.2.6 Mixin ParentNode, its insertion half — `Document includes ParentNode`, `DocumentFragment
-   includes ParentNode`, `Element includes ParentNode`. querySelector and children are the same mixin and
-   already live on the interfaces that declare them. (The number read "§4.2.8", which is Mixin ChildNode:
-   this file cited two different sections for ParentNode and neither reader could tell which was the typo.) */
+/* DOM §4.2.6 "Mixin ParentNode"'s insertion members, for Document, DocumentFragment and Element. */
 static const NodeMixinMember PARENT_NODE_MIXIN[] = {
     { "append", 4, true }, { "prepend", 5, true }, { "replaceChildren", 6, true },
 };
 
-/* The interfaces that include this file's mixins, with the test Web IDL §3.7 Interfaces' implementation-check
-   runs on each one's receiver. §3.7.7 Operations checks against `target`, the interface whose prototype the
-   operation is defined on, so a mixin member is one declaration per including interface: Element.prototype's
-   `append` refuses a Document. */
+/* The interfaces that include the mixins, each with its brand. A mixin member is declared once per including
+   interface, because Web IDL §3.7.7 "Operations" checks the receiver against the interface whose prototype
+   holds it. */
 static bool character_data_is(JSValueConst v);
 enum { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT, NODE_HOST_FRAGMENT, NODE_HOST_CHARDATA, NODE_HOST_DOCTYPE,
        NODE_HOSTS };
@@ -4442,7 +3397,7 @@ static const struct { IdlThisIs is; const char *iface; } NODE_HOST[NODE_HOSTS] =
     { document_type_is, "DocumentType" },
 };
 
-/* The host an install names, by its identifier; the predicate must be the one the declarations carry. */
+/* The row of the interface `iface`. */
 static int node_host_of(IdlThisIs this_is, const char *iface)
 {
     int h;
@@ -4458,8 +3413,8 @@ static int node_host_of(IdlThisIs this_is, const char *iface)
     return -1;
 }
 
-/* One declaration per (including interface, member), minted at agent init and installed per realm. `mixin` is
-   indexed by the member's magic. A slot an interface does not include stays -1. */
+/* A declaration for each interface and member, made at agent init and installed in each realm. `mixin` is
+   indexed by the member's magic. A slot of a member the interface does not have is -1. */
 typedef struct {
     int mixin[7];
     int by_id, qs, qsa, move_before, by_tag, by_class, by_tag_ns;
@@ -4479,23 +3434,13 @@ static void node_host_ids_reset(void)
     }
 }
 
-/* Installs one declared member; a slot still -1 is a member this interface was never declared to include. */
 static void node_host_install(JSContext *ctx, JSValueConst proto, const char *name, int id, const char *iface)
 {
     DCHECKF(id >= 0, "%s.%s was installed with no declaration for that interface", iface, name);
     idl_install_method(ctx, proto, name, id);
 }
 
-/* §4.2.6 THE ParentNode MIXIN'S READS AND LOOKUPS, over the node the mixin is ON.
-   They were TWO implementations: element.c's, which took `elem_of(this_val)`, and document.c's, which ignored
-   its receiver entirely and scoped every lookup to the global document's root element. Two consequences, both
-   silent. `otherDoc.querySelector(s)` searched THIS document. And Document had children / firstElementChild /
-   lastElementChild / childElementCount not at all — §4.2.6 puts them on the mixin, so a page reading
-   `document.children` got undefined and took the branch behind it.
-   ONE implementation, on the receiver, is also what makes DocumentFragment's members exist rather than being a
-   third copy: the mixin is what the IDL says these are, so it is what installs them.
-   The RECEIVER is any node the mixin is included by — Element, Document, DocumentFragment. Anything else is a
-   page calling a mixin member on a Text node, which the spec answers by simply not having the member there. */
+/* Whether §4.2.6's ParentNode is on this node: an element, a document or a fragment. */
 static bool node_is_parent_node(const lxb_dom_node_t *n)
 {
     return n && (n->type == LXB_DOM_NODE_TYPE_ELEMENT ||
@@ -4503,9 +3448,8 @@ static bool node_is_parent_node(const lxb_dom_node_t *n)
                  node_is_document_fragment(n));
 }
 
-/* magic 0 = children, 1 = firstElementChild, 2 = lastElementChild, 3 = childElementCount. `children` is a LIVE
-   HTMLCollection with a NAMED getter, which is how a great deal of older code reaches its own markup
-   (`form.children.email`); the rest are plain reads of the tree. */
+/* §4.2.6's `children` (magic 0), a live HTMLCollection, `firstElementChild` (1), `lastElementChild` (2) and
+   `childElementCount` (3). */
 static JSValue js_node_element_children(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val), *c, *first = NULL, *last = NULL;
@@ -4528,11 +3472,8 @@ static JSValue js_node_element_children(JSContext *ctx, JSValueConst this_val, i
     }
 }
 
-/* §4.5/§4.9 getElementsByTagName / getElementsByClassName — over the RECEIVER, and LIVE. Document's copy did
-   neither: it searched a global root and answered with a static Array, which its own comment named as a
-   fidelity gap (`the spec's collection re-walks the tree on every read... this does not`). It also did not
-   exist on Element at all, where §4.9 puts it. The gap closed by the collection component growing a descendant
-   kind rather than by a second walk here. magic 0 = by tag name, 1 = by class name. */
+/* §4.5's and §4.9's getElementsByTagName (magic 0) and getElementsByClassName (1), live collections under the
+   receiver. */
 static JSValue js_node_by_name(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -4542,17 +3483,15 @@ static JSValue js_node_by_name(JSContext *ctx, JSValueConst this_val, int argc, 
     DCHECK(node_is_parent_node(n) && argc >= 1,
            "a by-name lookup ran on a receiver that is no Document or Element, or short of its declared argument "
            "— its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
-    name = concolic_name_cstr(ctx, argv[0]);   /* the declaration passes UNKNOWN input through as itself, so an unknown name denotes its SHAPE */
+    name = concolic_name_cstr(ctx, argv[0]);   /* an unknown name is matched by its shape */
     if (!name) return JS_EXCEPTION;
     r = collections_by_name(ctx, this_val, name, magic != 0);
     JS_FreeCString(ctx, name);
     return r;
 }
 
-/* §4.5/§4.9 getElementsByTagNameNS — the OTHER by-name algorithm, and a different one rather than the same one
-   with an extra argument: it matches the LOCAL name case-sensitively (no HTML lowercasing) and the NAMESPACE,
-   with `*` meaning "any" in each position independently. The walk lives in the collection component beside its
-   sibling; what belongs here is §4.5's step 1. */
+/* §4.5's and §4.9's getElementsByTagNameNS, which matches the local name case-sensitively, and takes `*` for
+   any namespace or any name. */
 static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -4563,9 +3502,7 @@ static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc
     DCHECK(node_is_parent_node(n) && argc >= 2,
            "getElementsByTagNameNS ran on a receiver that is no Document or Element, or short of its declared "
            "arguments — its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
-    /* §4.5 step 1: THE EMPTY STRING IS THE NULL NAMESPACE. Performed here rather than inside the walk so that
-       `getElementsByTagNameNS("", "x")` and `getElementsByTagNameNS(null, "x")` are one query by construction —
-       the standard states the conversion once and everything after it relies on having been given null. */
+    /* The empty string is the null namespace. */
     if (!JS_IsNull(argv[0])) {
         ns = JS_ToCString(ctx, argv[0]);
         if (!ns) return JS_EXCEPTION;
@@ -4580,28 +3517,11 @@ static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc
 }
 
 
-/* DOM §4.2.7 Mixin NonDocumentTypeChildNode — the sibling half of the tree walk, and the ONE mixin under
-   §4.2 Node tree this engine had none of. In DOM §4.2.7's own words the two getters return "the first preceding
-   sibling that is an element; otherwise null" and "the first following sibling that is an element; otherwise
-   null", so they are the same walk as §4.2.6's firstElementChild in the other direction, over a tree this
-   engine already holds: no layout, no device, no unknown.
-   IT IS THE SILENT KIND OF GAP, which is why it is built rather than left on a list. An absent ATTRIBUTE is
-   `undefined` — JS_GetPropertyInternal's absent hook fires only for the global object, so a miss on an element
-   is a plain undefined with nothing to say so — and real code reads these two through `?.` and `=== null`,
-   both of which swallow it: `n.nextElementSibling?.nextElementSibling` yields undefined and the feature behind
-   it returns early, and `a = t.nextElementSibling; if (a === null) throw` does NOT throw on undefined and then
-   treats it as an element. Neither leaves an error for the frontier to learn from; the flow simply explores
-   less than the page can do.
-   NOT on DocumentType, which is the whole reason this is a separate mixin from §4.2.8's ChildNode beside it —
-   DOM §4.2.7's own note: "Web compatibility prevents the previousElementSibling and nextElementSibling attributes
-   from being exposed on doctypes (and therefore on ChildNode)."
-   magic 0 = previousElementSibling, 1 = nextElementSibling. */
+/* DOM §4.2.7 "Mixin NonDocumentTypeChildNode"'s previousElementSibling (magic 0) and nextElementSibling (1). */
 static JSValue js_node_element_sibling(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val), *c;
 
-    /* `Element includes NonDocumentTypeChildNode` and `CharacterData includes NonDocumentTypeChildNode` are
-       the whole of §4.2.7's includes, and each install brands its receiver with its own interface. */
     DCHECK(n != NULL && (n->type == LXB_DOM_NODE_TYPE_ELEMENT || node_is_chardata(n)),
            "§4.2.7's element-sibling getter ran on a receiver that is neither an Element nor a CharacterData — "
            BRAND_SKIPPED);
@@ -4618,136 +3538,55 @@ void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto, Id
     idl_install_accessor_this(ctx, proto, "nextElementSibling", js_node_element_sibling, 1, -1, this_is, iface);
 }
 
-/* DOM §4.2.4 "Mixin NonElementParentNode" — getElementById, and nothing else is in it.
-   IT WAS TWO IMPLEMENTATIONS, and the second one's comment argued that it had to be: "same algorithm, different
-   scope". That was a rationalisation of a duplicate. Different scope is exactly what a mixin member over its
-   RECEIVER already is, which is what the ParentNode consolidation established — and the two had drifted in both
-   of the ways duplicates do. Document's ignored its receiver entirely and searched a global, so
-   `otherDoc.getElementById(x)` searched this one. And it reached for lxb_dom_elements_by_attr, which collects
-   EVERY match into a collection and then takes the first, so it walked the whole document after already having
-   the answer — for a member whose entire definition is "the FIRST element in tree order".
-   A MACHINE, because that walk is the document's size. One node per step, and the first match ends it. */
-/* WHERE THIS MACHINE RESTS. DOM §4.2.4 states the member as a call into one algorithm — "The getElementById(elementId)
-   method steps are to return the result of getting an element by ID given this and elementId" — and that
-   algorithm is one sentence: "return the first element, in tree order, within node's descendants, whose ID is
-   elementId; otherwise, if there is no such element, null". So the two stages are its two halves: fixing what is
-   being searched for, and the walk that answers it, which rests once per node. */
+/* DOM §4.2.4 "Mixin NonElementParentNode"'s getElementById, a step machine that rests at each node and ends at
+   the first match. */
 #define NODE_BYID_STAGES(X) \
     X(BYID_START, "DOM §4.2.4 getElementById (the id to search for; this's descendants, in tree order)") \
     X(BYID_WALK,  "DOM §4.2.4 getElementById (the first element whose ID is elementId), one node per step")
 enum { IDL_STEP_STAGE_BASE(NODE_BYID_STAGES) NODE_BYID_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const NODE_BYID_STEPS[] = { NODE_BYID_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* WHICH COMPLETION OF §4.2.4'S ID COMPARISON OVER AN UNDETERMINED `id` THIS WORLD IS IN. TWO, and OUTCOME 0
-   is "is not the id" — step_fork_run's one numbering rule, read against this comparison: 0 is the ordinary
-   completion, the arm that does NOT divert, since it advances the
-   cursor and the walk goes on exactly as it did before this seam existed. It is also the answer every build
-   gave for an undetermined `id` before the seam, and that is a fact rather than a coincidence: a concolic
-   attribute write stores concolic_shape_c's DISPLAY SHAPE in the tree (element.c's attribute write says so by
-   name — "A concolic value has no bytes to store"), so the memcmp below has been comparing elementId against
-   `{location.hash}` and answering false.
-   THE SPELLINGS ARE NAMED HERE AND NOWHERE ELSE. document.c's selector walk declares its own two for the same
-   reason and they are a DIFFERENT question's — Selectors 4 §6's, at file scope in that file — so this is not a
-   second spelling of one count but one spelling of a second count. */
+/* The outcomes of comparing an unknown `id` with elementId. Outcome 0, not the ID, is the ordinary one: the
+   walk goes on. */
 enum { BYID_NOT_THE_ID = 0, BYID_IS_THE_ID, BYID_ID_OUTCOMES };
 
-/* THE CONSTRAINT KEY OF §4.2.4'S COMPARISON — step_fork_run's `op`, and HALF THE KEY rather than a label; the
-   other half is the VALUE, which rides `over`.
-   WHAT VARIES AND WHAT DOES NOT, because that is what makes this one entry rather than a general speller.
-   §6's predicate has four fields (attribute, operator, operand, case) and selector_match.c digests all four.
-   §4.2.4 poses ONE shape: the attribute is `id`, the operator is equality, the case is sensitive, and the only
-   variable is elementId. So the key has exactly ONE variable field, at a fixed position between a fixed prefix
-   and a fixed suffix, which makes the spelling INJECTIVE in elementId by construction — `P+a+S == P+b+S`
-   implies `a == b` — and that is the whole of what concolic_ident_compose's length prefixes buy for the
-   multi-field case and this does not need.
-   AND IT CANNOT TRUNCATE, which is why there is no refusal arm here where document.c has two. The buffer is
-   sized FROM elementId's own length rather than guessed, so there is no width for a page-controlled id to
-   exceed — §Fix-the-ROOT's impossible state, in place of a `DFAILF` for a key that would merge two questions.
-   ONE SPELLER OF THE SIZE, used at the compose and at the visit, because two spellings of one length drift. */
+/* The operation of that question, which is half of its constraint key; the other half is the unknown. It holds
+   elementId whole, because two ids must never share a key. */
 #define BYID_ASK_PRE  "DOM §4.2.4 getElementById[id=\""
 #define BYID_ASK_POST "\"]"
-#define BYID_ASK_BYTES(idl) (sizeof BYID_ASK_PRE - 1 + (idl) + sizeof BYID_ASK_POST)   /* includes the NUL */
+#define BYID_ASK_BYTES(idl) (sizeof BYID_ASK_PRE - 1 + (idl) + sizeof BYID_ASK_POST)   /* with the NUL */
 
 typedef struct {
     lxb_dom_node_t *root, *cursor;
     char   *id;
     size_t  idlen;
-    /* THE NAME OF THE FORK THIS WALK ASKS, ON THE STATE because the driver reads `JSStepHdr::fork_op` AFTER the
-       machine has returned JS_STEP_FORK, by which time a local of that body is gone. Composed ONCE on the
-       first ask and not per entry, which document.c cannot do because its predicate varies per node and this
-       one's does not: every node of this walk poses the SAME question about a DIFFERENT value, so the operand
-       half of the key is `over` and this half is a constant of the call. NULL until something forks — a
-       getElementById over a document that stored no unknown never allocates it. */
+    /* The operation above, spelled at the first fork. It is on the state because the driver reads it after the
+       machine returns. */
     char   *ask;
 } NodeByIdState;
 
 static void node_byid_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     NodeByIdState *s = st;
-    /* The cursors are Lexbor nodes, which belong to the document. The id is this machine's own copy — the
-       JSString it came from is released before the first suspension, and two forked arms must not share one
-       buffer that either of them frees. The ask key is the same: `fork_ask_key` is a CONTENT HASH, so what
-       has to survive the park is the bytes rather than the address, and a sibling that shared this one would
-       free what the parent is still holding. */
+    /* The nodes belong to the document. A forked arm needs its own copy of both strings. */
     v->buf(ctx, (void **)&s->id, s->id ? s->idlen + 1 : 0);
     v->buf(ctx, (void **)&s->ask, s->ask ? BYID_ASK_BYTES(s->idlen) : 0);
 }
 
-/* §4.2.4'S ID COMPARISON, AND THE ATTRIBUTE VALUE SEAM UNDER IT — "whose ID is elementId", asked of an element
- * whose `id` THIS FLOW HAS NOT DETERMINED, which has no two-valued answer and must not be given one.
- *
- * WHAT IT WAS. The tree holds concolic_shape_c's display shape for a concolic attribute write, so the memcmp
- * compared elementId against `{location.hash}`, answered false, and the walk went past the one element whose
- * ID the page is about to decide. That is not a coarse answer, it is a DECIDED one: the arm in which the
- * source is elementId was deleted, and with it every endpoint and sink behind `document.getElementById(x).…`.
- * §Solver-half's rule is that where the domain permits both outcomes BOTH arms run.
- *
- * THE ORDER IS PIN, THEN FORK, AND IT IS THE SAME ORDER AS THE CASCADE'S VALUE READ. §Solver-half's
- * CONCRETIZE-ON-PIN is asked FIRST because the determination is made by the PAGE'S OWN predicate, in a flow the
- * interpreter's branch seam already minted, and a value pinned there is a real string by the time this asks —
- * the page that writes an unknown into `id` is very often the same page that branches on that unknown a few
- * statements later. It is asked OF THE VALUE and never of a key this file composes, for the reason concolic.h
- * gives: a pin is stored under `src`, `src` is the INJECTION identity, and a derivation inherits its first
- * unknown operand's, so a hand-spelled key would hand `'row-' + cfg.sel` back `cfg.sel`'s bytes as if they were
- * the concatenation's. NULL is the positive statement that this flow has determined nothing.
- *
- * NO IDENTITY REFUSAL, AND THAT IS A DIFFERENCE FROM THE CASCADE RATHER THAN AN OMISSION. SelectorUndet
- * declares a value with no `concolic_ident_c` unforkable, and its stated reason is a SUPPLY loop: the matcher
- * recognises a granted arm BY that identity, so without one the same predicate would decline at every re-match
- * and fork for ever. THIS WALK HAS NO RE-ASK. One predicate per node, and both arms end that node's question —
- * IS returns the element and IS NOT advances the cursor — so there is nothing to grant and nothing to loop.
- * What the solver does with an unspellable operand is then exactly what is wanted: decide.h states that such
- * an outcome walk "keeps BOTH arms and records no constraint", and decide.c files a SITE row and keys the
- * replay slot by the walk's code site. Refusing here would take ONE arm and delete the other, which is
- * strictly worse than over-exploring, so the refusal is not owed and is not made.
- *
- * IT ASSERTS NOTHING ABOUT THE VALUE'S CONTENT. An `id` attribute's bytes are the PAGE'S, and §WHOSE-BYTES-
- * STATE-THE-VALUE forbids standing an abort on a stranger's statement — a document could then abort this engine
- * by writing any id it liked. What is asserted is what this codebase computed: the completion the solver
- * handed back is one of the two this machine declared.
- *
- * NAMED RESIDUAL — `real` IS UNSTATED AND THE EXAMPLE COULD ANSWER IT. WHAT IS NOT COVERED: step_fork_run's
- * `real` asks which completion this comparison reaches on the operand's EXAMPLE, and a concolic carrying one
- * (concolic_example_state answering HELD or DETERMINED) has bytes this comparison could be run against, so the
- * answer is knowable for that population and is stated as unknown — which leaves a forced request's provenance
- * saying no arm was forced. WHAT THE NEXT DIFF BUILDS: a byte read of a STRING example that cannot throw.
- * `concolic_example` hands back a JSValue, and the only conversion to bytes in the public header is
- * JS_ToCStringLen, which can fail on page-supplied input — and both answers to that failure are forbidden
- * here, a swallow by §Offensive-programming and a release-fatal CHECK by §WHOSE-BYTES-STATE-THE-VALUE, so the
- * missing thing is the accessor and not the call. HOW ITS ABSENCE WOULD SHOW, as an observation: a request
- * emitted down one arm of this comparison whose provenance reports neither arm forced, for a document whose
- * `id` this engine holds an example for.
- *
- * NAMED RESIDUAL — THE PIN TAKEN *AT* A MATCH. WHAT IS NOT COVERED: an arm answered IS determines that the
- * value is elementId, and nothing records it, so a later read of the same source forks again where the page can
- * only be in one world. WHAT THE NEXT DIFF BUILDS: a pin of elementId against the value's own `src` on the IS
- * arm, which is the same primitive concolic_pin_bytes reads above and is the cascade's deferred item (5) in
- * this machine. HOW ITS ABSENCE WOULD SHOW: a flow holding two constraints over one source that say it is two
- * different strings.
- *
- * Returns 0 with *out_is set, or JS_STEP_FORK, which the caller returns — the state is complete at that point,
- * which is what the fork requires, and the cursor has NOT moved, so the sibling resumes at BYID_WALK and
- * re-asks this same comparison about this same node. */
+/* Whether an element's ID is elementId (§4.2.4). An `id` attribute can hold an unknown: the tree then has only
+   its display shape, so the comparison goes to the flow. A value the flow has pinned is compared as bytes, and
+   any other forks.
+
+   Returns 0 with `*out_is` set, or JS_STEP_FORK, which the caller returns with the cursor unmoved, so that the
+   sibling asks about the same element.
+
+   Named residual. Not covered: the outcome that the unknown's example would give, which is reported as
+   unstated. Next diff builds: a read of a string example's bytes that cannot throw. Absence shows as: a request
+   sent down one arm whose provenance says that no arm was forced.
+
+   Named residual. Not covered: the pin that a match implies. Next diff builds: elementId pinned to the
+   unknown's source on the matching arm. Absence shows as: a flow with two constraints that say one source is
+   two different strings. */
 static int byid_id_is(JSContext *ctx, JSStepHdr *hdr, NodeByIdState *s, lxb_dom_element_t *el, bool *out_is)
 {
     size_t vlen = 0;
@@ -4759,32 +3598,17 @@ static int byid_id_is(JSContext *ctx, JSStepHdr *hdr, NodeByIdState *s, lxb_dom_
 
     v = element_id_bytes(el, &vlen);
     a = dom_attr_get_ns(el, NULL, "id");
-    /* THE TREE'S ANSWER FIRST, which is the answer for every element of every document that stored no unknown,
-       and is also the arm each refusal below falls back to. §4.2.4's comparison is over "whose ID is
-       elementId", and §4.9's ID is NOT the `id` attribute — element_id_bytes is that read, keyed on (null
-       namespace, `id`) and answering ABSENT for the empty string, so this comparison means what §4.2.4 says
-       it means for an element carrying `setAttributeNS(ns, "id", …)` as well as for every other one.
-       THE UNSET HALF USED TO BE DERIVED FROM THE OPERAND and that argument is retired rather than deleted,
-       because a reader who re-derives it will re-add it: it read "§4.9's ID-unset step needs no test of its
-       own: BYID_START answers null for an empty elementId, so `vlen == s->idlen` implies a non-empty value,
-       which is exactly 'this element has an ID'". Both halves are still true and neither is load-bearing here
-       any more — a non-empty `v` is now a statement by the READ that this element has an ID, which holds
-       whatever elementId is, so the operand's length decides nothing about the ELEMENT. */
+    /* The tree's answer, which is final unless the attribute holds an unknown. element_id_bytes reads §4.9's
+       ID, which an empty `id` attribute does not set. */
     *out_is = (v != NULL && vlen == s->idlen && memcmp(v, s->id, s->idlen) == 0);
 
-    /* The value at §4.9's key, (null namespace, `id`), like the tree read above, so the two name one attribute.
-       BORROWED; it is read per node and never cached across a rest point, since the walk yields per node and a
-       switch can change it. */
+    /* Borrowed, and read again at each node, since a switch of flows can change it. */
     if (!a) return 0;
     taint = attr_value_concolic(a);
     if (!concolic_is(taint)) return 0;
 
     pinned = concolic_pin_bytes(taint);
     if (pinned != NULL) {
-        /* THE BYTES ARE THE ATTRIBUTE'S VALUE AND NOT A RENDERING OF IT. DOM §4.9's attribute value is a
-           string and `setAttribute` reaches it through a Web IDL DOMString conversion, which is the spelling
-           the pin store holds — so this is the byte form the tree WOULD have held had the page run with the
-           value this flow proved it has, and §4.2.4's comparison is then decided on a real string. */
         size_t plen = strlen(pinned);
 
         *out_is = (plen == s->idlen && memcmp(pinned, s->id, s->idlen) == 0);
@@ -4806,13 +3630,9 @@ static int byid_id_is(JSContext *ctx, JSStepHdr *hdr, NodeByIdState *s, lxb_dom_
                                         "byte count read that one macro, so a disagreement here means the two "
                                         "memcpys and the size have stopped agreeing");
     }
-    /* `over` IS BORROWED AND IS NOT DUP'D, which is where this parts company with document.c's walk and is the
-       one line not to copy from it. That machine KEEPS its decided record across the park so it can supply the
-       matcher on resume, so its `over` has to outlive the rest point. This one keeps nothing: the arm is
-       consumed at this call, the driver reads and resets `fork_over` before it snapshots anything, and no page
-       code runs between the read above and that reset. */
+    /* `taint` need not outlive this call: the driver takes the fork before any page code runs. */
     rc = step_fork_run(ctx, hdr, taint, s->ask, BYID_ID_OUTCOMES, JS_OUTCOME_REAL_UNSTATED, &arm);
-    if (rc) return rc;   /* parked at the fork; the sibling resumes at BYID_WALK and re-asks this comparison */
+    if (rc) return rc;
     DCHECKF(arm == BYID_NOT_THE_ID || arm == BYID_IS_THE_ID,
             "§4.2.4's id comparison was answered with a completion it never declared (%d) — it has two and the "
             "numbering is `is not the ID` first", arm);
@@ -4837,27 +3657,11 @@ static int js_node_get_element_by_id(JSContext *ctx, JSStepHdr *hdr, void *st, i
         DCHECK(self != NULL && argc >= 1,
                "getElementById ran on a receiver that is no Document or DocumentFragment, or short of its "
                "declared argument — its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
-        id = concolic_name_cstr(ctx, argv[0]);   /* the declaration passes UNKNOWN input through as itself, so an unknown name denotes its SHAPE */
+        id = concolic_name_cstr(ctx, argv[0]);   /* an unknown id is searched for by its shape */
         if (!id) return JS_STEP_ABRUPT;
         s->idlen = strlen(id);
-        /* §4.9'S ID-UNSET STEP, READ ON THE OPERAND, AND IT ENDS THE WALK BEFORE IT STARTS. §4.2.4's
-           algorithm is "the first element, in tree order, within node's descendants, whose ID is elementId",
-           and an element's ID is not its `id` ATTRIBUTE: DOM §4.9 "Interface Element" states it as "An element
-           can have an associated unique identifier (ID)" and gives the attribute change steps that maintain
-           one — "If localName is id, namespace is null, and value is null or the empty string, then unset
-           element's ID. Otherwise, if localName is id, namespace is null, then set element's ID to value." So
-           NO ELEMENT EVER HAS THE EMPTY STRING AS ITS ID, and `getElementById("")` is null for every document
-           there is. It was a MATCH here: the walk's comparison is `vlen == s->idlen && memcmp(...)`, which at
-           zero length holds for an attribute present with an empty value, and lexbor hands that back as
-           non-NULL data of length 0 (lxb_dom_attr_set_value allocates the str for a zero-length write).
-           ONE TEST IS THE WHOLE FIX, because with a non-empty elementId `vlen == s->idlen` already implies a
-           non-empty value, which is exactly "this element has an ID". The walk asserts the other half.
-           AND IT IS A PRECONDITION OF THE VALUE SEAM AT THE WALK rather than only a fidelity repair, which is
-           why it is its own diff and this one: a fork over an element whose `id` this flow has not determined
-           mints an arm saying that element's ID IS elementId, and for an empty elementId that is an arm §4.9
-           says cannot hold — a world this engine's own spec reading contradicts, which is the mirror of a
-           wrong narrowing and is not exploration. Deciding it here keeps the question out of the comparison. */
-        if (s->idlen == 0) { JS_FreeCString(ctx, id); return JS_STEP_DONE; }   /* *presult is already JS_NULL */
+        /* No element has the empty string as its ID (§4.9), so no question is asked about one. */
+        if (s->idlen == 0) { JS_FreeCString(ctx, id); return JS_STEP_DONE; }
         s->id = js_malloc(ctx, s->idlen + 1);
         CHECK(s->id != NULL, "getElementById could not copy the id it was asked for");
         memcpy(s->id, id, s->idlen + 1);
@@ -4869,12 +3673,6 @@ static int js_node_get_element_by_id(JSContext *ctx, JSStepHdr *hdr, void *st, i
     }
 
     DCHECK(hdr->stage == BYID_WALK, "getElementById resumed into a stage §4.2.4 does not have");
-    /* §4.2.4'S OWN EARLY ANSWER, ASSERTED RATHER THAN DESCRIBED. BYID_START answers null for an empty
-       elementId without walking, so the walk below never runs with one. The clause that used to justify this
-       — "it is the comparison that cannot express it, `vlen == s->idlen` being true of `id=""` at zero
-       length" — is retired by element_id_bytes carrying §4.9's unset step, and is kept because the comparison
-       it describes is still the shape a reader would re-derive the test from. The length is this machine's own
-       copy's, never the page's bytes, so this asserts what this codebase computed. */
     DCHECK(s->idlen > 0, "getElementById's walk reached an element with an EMPTY elementId — §4.9's ID-unset "
                          "step makes the empty string no element's ID, so §4.2.4 answers null at BYID_START "
                          "without walking. The comparison below can no longer be MATCHED by one: element_id_"
@@ -4886,16 +3684,10 @@ static int js_node_get_element_by_id(JSContext *ctx, JSStepHdr *hdr, void *st, i
         bool is;
         int rc = byid_id_is(ctx, hdr, s, lxb_dom_interface_element(n), &is);
 
-        /* THE CURSOR HAS NOT MOVED, which is what makes the fork's resume land on this same node's question.
-           A sibling re-enters at BYID_WALK with `fork_phase` back at ASK, re-reads the attribute and the
-           taint, re-composes nothing (the key is already on the state) and re-asks — so the arm comes from
-           its own decision vector rather than from a value baked into the clone, which is what makes a flow
-           parked today and resumed next session take the same one. It cannot short-circuit on the pin read
-           above on the way: this machine pins nothing, so the sibling's constraint chain at the resume is the
-           parent's at the fork, where that read answered NULL. */
+        /* The cursor has not moved, so the sibling asks again about this element and its decision vector answers. */
         if (rc) return rc;
         if (is) {
-            *presult = node_wrap(ctx, n);   /* the FIRST in tree order — the walk stops here */
+            *presult = node_wrap(ctx, n);   /* the first in tree order */
             return JS_STEP_DONE;
         }
     }
@@ -4904,13 +3696,11 @@ static int js_node_get_element_by_id(JSContext *ctx, JSStepHdr *hdr, void *st, i
 }
 
 static const IdlStepDecl NODE_BYID_STEP = {
-    /* No release: the id copy is node_byid_visit's, discharged with the rest. */
     js_node_get_element_by_id, sizeof(NodeByIdState), node_byid_visit, NULL,
     "DOM §4.2.4 NonElementParentNode.getElementById", NODE_BYID_STEPS
 };
 
-/* §4.2.4, installed on the interfaces whose IDL INCLUDES it: Document and DocumentFragment. Not Element —
-   `el.getElementById` is not a member of anything, which is why this is a mixin and not a Node member. */
+/* Installs §4.2.4's getElementById, which Document and DocumentFragment include and Element does not. */
 void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
     int h = node_host_of(this_is, iface);
@@ -4918,31 +3708,13 @@ void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto, Id
     node_host_install(ctx, proto, "getElementById", g_host_ids[h].by_id, iface);
 }
 
-/* The members that WALK, installed through the declaration because they are machines. */
-/* DECLARED ONCE PER AGENT, INSTALLED PER REALM. The IDL pool is SEALED after agent init precisely so that a
-   per-realm mint is caught (idl_declared_before_seal), and a shared "install these members" helper that mints
-   inline is exactly that bug: it works for the first realm and aborts on the second, naming the member. */
+/* §4.4's operations, declared once per agent and installed in each realm, since the args pool is sealed after
+   agent init. */
 static int g_w_equal = -1, g_w_pos = -1, g_w_append = -1, g_w_remove = -1, g_w_insert = -1, g_w_replace = -1,
            g_w_normalize = -1, g_w_clone = -1, g_w_same = -1, g_w_contains = -1, g_w_has_children = -1;
 
-/* EVERY ONE OF §4.4's INTERFACE-TYPED POSITIONS, STATED AS THE TYPE IT IS — and the nullability is not a
-   detail these members share, it is what tells them apart. §4.4 "Interface Node" writes
-     boolean isEqualNode(Node? otherNode);          boolean isSameNode(Node? otherNode);
-     unsigned short compareDocumentPosition(Node other);   boolean contains(Node? other);
-     [CEReactions] Node insertBefore(Node node, Node? child);   [CEReactions] Node appendChild(Node node);
-     [CEReactions] Node replaceChild(Node node, Node child);    [CEReactions] Node removeChild(Node child);
-   so `insertBefore`'s reference child is nullable and `replaceChild`'s is NOT, and one shared two-position
-   array could express neither. Web IDL §3.2.15 Interface types is two steps — "If V implements I, then return
-   the IDL interface type value that represents a reference to that platform object", then "Throw a TypeError"
-   — and §3.2.20 Nullable types is what puts null and undefined in front of it for the four that carry a `?`.
-   THESE WERE `IDL_ANY` AND THE REFUSAL WAS EACH BODY'S, which is the consumer-performs-the-type's-refusal
-   split, and here it did not merely move the TypeError — it LOST one: `n.isEqualNode(5)` answered `false`,
-   because a body that reaches for the argument's node and finds none has no way left to tell "not equal" from
-   "not a Node". The type answers that before the algorithm's step 1 and no body can forget it.
-   THE BRAND IS THE NODE WRAPPER CLASS. node_wrap builds EVERY node kind with `g_node_class` and uses the
-   claimed per-type class only to pick the PROTOTYPE, so one class id is exactly the granularity `Node` needs —
-   which is why `idl_iface_brand(node_class_id())` is what §4.2.6's moveBefore, §4.5's adoptNode and §5.6's
-   Range members already brand against. */
+/* Declares §4.4's operations. A node's wrapper has one class whatever its kind, so that class is the brand of
+   `Node`. insertBefore's reference child is nullable and replaceChild's is not. */
 static void node_declare_walkers(JSContext *ctx)
 {
     static const IdlArgType ONE_NODE[1] = { IDL_INTERFACE };
@@ -4957,10 +3729,6 @@ static void node_declare_walkers(JSContext *ctx)
     g_w_pos = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_POS_STEP, 0);
     idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
-    /* §4.4's two other `Node?` predicates. They were `JS_CFUNC_MAGIC_DEF` rows on the base table, which is a
-       member with no declaration at all — so `n.contains(5)` and `n.isSameNode(5)` answered `false` where
-       §3.2.15 step 2 throws, the same lost refusal isEqualNode had one row up. hasChildNodes() declares no
-       argument and is declared all the same, for §3.7's receiver brand. */
     g_w_same = idl_method_id(ctx, ONE_NODE_OR_NULL, 1, js_node_predicates, 1);
     idl_iface_brand(node_class_id());
     idl_this_iface(node_is_value, "Node");
@@ -4969,8 +3737,6 @@ static void node_declare_walkers(JSContext *ctx)
     idl_this_iface(node_is_value, "Node");
     g_w_has_children = idl_method_id(ctx, NULL, 0, js_node_predicates, 0);
     idl_this_iface(node_is_value, "Node");
-    /* §4.4's four MUTATING members — the section that DECLARES them and states their method steps; §4.2.3
-       Mutation algorithms is where the algorithms those steps call are written. */
     g_w_append = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_PRE_INSERT_STEP, 0);
     idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
@@ -4983,22 +3749,14 @@ static void node_declare_walkers(JSContext *ctx)
     g_w_replace = idl_method_id_step(ctx, NODE_THEN_NODE, 2, NULL, 0, &NODE_REPLACE_CHILD_STEP, 0);
     idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
-    /* `undefined normalize()` — no arguments to convert and still three loops' worth of the page's tree. */
     g_w_normalize = idl_method_id_step(ctx, NULL, 0, NULL, 0, &NODE_NORM_STEP, 0);
     idl_this_iface(node_is_value, "Node");
-    /* `[CEReactions] Node cloneNode(optional boolean subtree = false)`. ToBoolean is total and runs none of the
-       page's code, but the argument still crosses CONVERTED — a body handed the raw value would have to
-       remember to coerce it, which is the per-body mistake one declaration exists to have none of.
-       AND OVER UNKNOWN EXTERNAL INPUT THE DECLARATION IS WHAT FORKS IT. §7.1.2 ToBoolean's last step is
-       "Return true", so `cloneNode(cfg.deep)` read from a plain body would copy the subtree in every world
-       and the shallow clone would never exist; IDL_BOOLEAN is IDL_CONCOLIC_FORKS, so the coercion is asked at
-       the branch seam at the boundary and both documents are explored. */
+    /* `subtree` is an IDL_BOOLEAN, so an unknown forks at the conversion and both copies are explored. */
     g_w_clone = idl_method_id_step(ctx, ONE_BOOL, 1, NULL, 0, &NODE_CLONE_STEP, 0);
     idl_this_iface(node_is_value, "Node");
-    idl_optional_from(0);   /* §4.4: `cloneNode(optional deep = false)` */
+    idl_optional_from(0);
 }
 
-/* The members that WALK, installed through the declaration because they are machines. */
 static void node_install_walkers(JSContext *ctx, JSValueConst proto)
 {
     idl_install_method(ctx, proto, "isEqualNode", g_w_equal);
@@ -5020,9 +3778,7 @@ static void node_declare_mixins(JSContext *ctx);
 static void node_declare_move_before(JSContext *ctx, int h);
 static void node_declare_by_name(JSContext *ctx, int h);
 
-/* Declares one mixin table's members for one including interface. A member whose IDL lists no argument
-   converts none, so `remove`'s body is reached with the page's value unread, which is what §4.2.8's
-   `remove()` means. Each slot is declared agent state beside the line that sets it. */
+/* Declares a mixin's members for one including interface. */
 static void mixin_declare(JSContext *ctx, const NodeMixinMember *tab, unsigned n, int h)
 {
     unsigned k;
@@ -5046,23 +3802,8 @@ static void mixin_declare(JSContext *ctx, const NodeMixinMember *tab, unsigned n
     }
 }
 
-/* WEB IDL §3.7.7 Operations' `length` FOR EVERY MEMBER OF BOTH MIXINS, WHICH IS 0, DERIVED AND NOT REMEMBERED.
-   Web IDL §3.7.7's last three steps are verbatim: "Compute the effective overload set for regular operations … with
-   identifier id on target and with argument count 0, and let S be the result. Let length be the length of the
-   shortest argument list in the entries in S. Let F be CreateBuiltinFunction(steps, length, id, « », realm)."
-   Web IDL §2.5.8 Overloading's compute-the-effective-overload-set is what puts a length-0 entry in S here, and the
-   load-bearing half is its trailing loop rather than its variadic expansion: step 5.7 only ever appends
-   LONGER tuples (i runs n to max − 1), while step 5.9.1 breaks only when "arguments[i] is not optional (i.e.,
-   it is not marked as optional and is not a final, variadic argument)" — so for a member whose only argument
-   IS a final variadic one the loop does not break, step 5.9.5 appends the tuple its own note spells out
-   ("if i is 0, this means to add to S the tuple (X, « », « »)"), and the shortest argument list in S is empty.
-   Every row of both tables is that member: `(Node or DOMString)... nodes`, plus §4.2.8's `remove()`, which
-   declares no argument at all and is therefore 0 by step 5.6.
-   SO `el.append()` IS A LEGAL CALL AND `Element.prototype.append.length` IS 0, and the 1 that stood here made
-   the second a lie a bundle can branch on: feature detection and polyfill shims read `.length` off these
-   members precisely because the mixin post-dates the interfaces it is included by.
-   THE NUMBER IS NO LONGER WRITTEN HERE AT ALL — idl_install_method derives it (idl_member_length_of), so the
-   paragraph above is a statement of what the pool computes rather than of what this call passes. */
+/* Installs a mixin's members. The pool derives each `length`, which is 0 for a member with only a variadic
+   argument (Web IDL §3.7.7 "Operations"). */
 static void mixin_install(JSContext *ctx, JSValueConst proto, const NodeMixinMember *tab, unsigned n, int h)
 {
     unsigned k;
@@ -5078,13 +3819,8 @@ void node_install_child_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this
                   node_host_of(this_is, iface));
 }
 
-/* THE WHOLE MIXIN, in one call. An interface that includes ParentNode gets everything §4.2.6 lists — not the
-   three insertion members while its reads and lookups are re-declared per interface, which is how Document
-   ended up without `children` and with a querySelector that ignored its receiver. */
-/* §4.2.6's `moveBefore` is NOT one of the mixin table's entries above, and the reason is the table's own shape:
-   every member in it is variadic `(Node or DOMString)... nodes` over §4.2.6's "convert nodes into a node".
-   `moveBefore(Node node, Node? child)` converts nothing and inserts nothing — it is §4.2.3's move — so it is
-   its own declaration on the same three prototypes. */
+/* Installs all of §4.2.6's ParentNode mixin. moveBefore is declared apart from the table, whose members all
+   take a variadic `(Node or DOMString)... nodes`. */
 void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
     int h = node_host_of(this_is, iface);
@@ -5100,8 +3836,7 @@ void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs thi
     node_host_install(ctx, proto, "moveBefore", g_host_ids[h].move_before, iface);
 }
 
-/* §4.5 Interface Document's and §4.9 Interface Element's getElementsByTagName, getElementsByTagNameNS and
-   getElementsByClassName: the same three members on both, and on no other interface. */
+/* §4.5's and §4.9's by-name lookups, which Document and Element alone declare. */
 void node_install_by_name_lookups(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
     int h = node_host_of(this_is, iface);
@@ -5111,12 +3846,12 @@ void node_install_by_name_lookups(JSContext *ctx, JSValueConst proto, IdlThisIs 
     node_host_install(ctx, proto, "getElementsByTagNameNS", g_host_ids[h].by_tag_ns, iface);
 }
 
-/* Every mixin's declarations, once per agent — see node_declare_walkers for why this is split at all. */
+/* Declares every mixin's members, once per agent. */
 static void node_declare_mixins(JSContext *ctx)
 {
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
-    /* `includes` as DOM §4.2.4, §4.2.6 and §4.2.8 write them, plus the by-name lookups §4.5 and §4.9 both
-       declare. */
+    /* The interfaces that include each mixin (§4.2.4, §4.2.6 and §4.2.8), and those that declare the by-name
+       lookups. */
     static const int CHILD_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_CHARDATA, NODE_HOST_DOCTYPE };
     static const int PARENT_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT, NODE_HOST_FRAGMENT };
     static const int BY_NAME_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT };
@@ -5139,8 +3874,7 @@ static void node_declare_mixins(JSContext *ctx)
         idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
         agent_state_id("element", &d->qsa, "DOM §4.2.6's `querySelectorAll` pool entry");
         node_declare_move_before(ctx, h);
-        if (h == NODE_HOST_ELEMENT) continue;   /* §4.2.4: `Document includes NonElementParentNode` and
-                                                   `DocumentFragment includes NonElementParentNode` */
+        if (h == NODE_HOST_ELEMENT) continue;   /* §4.2.4 is not included by Element */
         d->by_id = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, &NODE_BYID_STEP, 0);
         idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
         agent_state_id("element", &d->by_id, "DOM §4.2.4's `getElementById` pool entry");
@@ -5150,17 +3884,10 @@ static void node_declare_mixins(JSContext *ctx)
     g_mixin_declared = 1;
 }
 
-/* §4.2.6 moveBefore, for one including interface. */
+/* §4.2.6's moveBefore, for one including interface. */
 static void node_declare_move_before(JSContext *ctx, int h)
 {
     {
-        /* §4.2.6: `[CEReactions] undefined moveBefore(Node node, Node? child)`. BOTH POSITIONS ARE INTERFACE
-           TYPES AND NEITHER IS OPTIONAL, and stating that here is what makes the two TypeErrors the standard's
-           own test asks for come out of §3.6 rather than out of this component: `moveBefore(text)` fails step
-           5's arity check, `moveBefore({}, null)` and `moveBefore(node, {})` fail the interface conversion, and
-           `moveBefore(node, null)` and `moveBefore(node, undefined)` are the nullable position's IDL null. The
-           brand is the node wrapper class — one class for every node kind, which is exactly the granularity
-           `Node` needs. */
         static const IdlArgType NODE_AND_NULLABLE_NODE[2] = { IDL_INTERFACE, IDL_INTERFACE_NULLABLE };
 
         NodeHostIds *d = &g_host_ids[h];
@@ -5172,12 +3899,10 @@ static void node_declare_move_before(JSContext *ctx, int h)
     }
 }
 
-/* §4.5's and §4.9's by-name lookups, for one of the two interfaces that declare them. */
+/* §4.5's and §4.9's by-name lookups, for one of the two interfaces. */
 static void node_declare_by_name(JSContext *ctx, int h)
 {
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
-    /* §4.5: `getElementsByTagNameNS(DOMString? namespace, DOMString localName)` — the first is NULLABLE, which is
-       what makes `null` a namespace rather than the four characters. */
     static const IdlArgType NS_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING };
     NodeHostIds *d = &g_host_ids[h];
 
@@ -5192,8 +3917,7 @@ static void node_declare_by_name(JSContext *ctx, int h)
     agent_state_id("element", &d->by_tag_ns, "DOM §4.5's `getElementsByTagNameNS` pool entry");
 }
 
-/* Web IDL §3.7 Interfaces' implementation-check, step 3's predicates for the plain C attribute getters below:
-   every node wrapper is one class, so which interface a node implements is a question about the node. */
+/* Web IDL §3.7's implementation checks. Every node wrapper has one class, so each asks the node. */
 bool node_is_value(JSValueConst v) { return node_of(v) != NULL; }
 
 static bool character_data_is(JSValueConst v)
@@ -5208,7 +3932,7 @@ bool document_fragment_is(JSValueConst v)
     return n != NULL && node_is_document_fragment(n);
 }
 
-/* §4.4 Interface Node's readonly attributes. */
+/* §4.4's readonly attributes. */
 static void node_install_reads(JSContext *ctx, JSValueConst node_p)
 {
     idl_install_accessor_this(ctx, node_p, "nodeType", js_node_get_type, 0, -1, node_is_value, "Node");
@@ -5225,9 +3949,7 @@ static void node_install_reads(JSContext *ctx, JSValueConst node_p)
     idl_install_accessor_this(ctx, node_p, "nextSibling", js_node_tree, 3, -1, node_is_value, "Node");
 }
 
-/* §4.4 the nodeType and DOCUMENT_POSITION_* constants. Web IDL puts a `const` on BOTH the interface object and
-   the prototype, so one table installs both — and a page writes `n.nodeType === Node.ELEMENT_NODE` far more
-   often than it writes the number. */
+/* §4.4's constants, which go on the interface object and on the prototype. */
 static const JSCFunctionListEntry js_node_consts[] = {
     JS_PROP_INT32_DEF("ELEMENT_NODE", 1, IDL_CONSTANT_PROP_FLAGS),
     JS_PROP_INT32_DEF("ATTRIBUTE_NODE", 2, IDL_CONSTANT_PROP_FLAGS),
@@ -5250,42 +3972,22 @@ static const JSCFunctionListEntry js_node_consts[] = {
 };
 
 
-/* §4.4 Node.textContent — a NODE member, which is where it now lives. It was an Element one, so
-   `textNode.textContent` was undefined and `document.textContent` answered a string the spec says is null; and
-   because Element was the only kind that had it, the same body had to be both the element algorithm and the
-   character-data one. Here each branch is the spec's own case, and the shared "string replace all" is written
-   once.
-   NOT A MARKUP SINK — the setter creates ONE Text node and the getter concatenates descendant text — which is
-   exactly why a page told to stop using innerHTML uses it, and why an engine lacking it saw those pages build
-   nothing. The taint travels the way an attribute's does: the assigned concolic is recorded on the element's
-   property slot, so a source parked in the DOM as text and later read back into a real sink is still solved. */
+/* Whether §4.4's textContent of the node is that of its descendants: an element or a fragment. */
 static bool node_has_children_as_text(const lxb_dom_node_t *n)
 {
     return n->type == LXB_DOM_NODE_TYPE_ELEMENT || node_is_document_fragment(n);
 }
 
-/* §4.4 textContent's READ — A MACHINE, and the same shape as §8.4's serialiser: the answer is the concatenated
-   data of every Text node under this one, so the work is the SUBTREE, and it was a plain C accessor.
-   `document.body.textContent` on a real page is the whole document inside one opcode.
-   THE COMPLETING SPELLING OF THE SAME CONCATENATION IS core/dom/text_content.h, and this walk cannot call it:
-   that one measures and copies in two passes and returns, while this one must REST between nodes, so the two
-   share the PREDICATE (dom_node_is_text) and nothing else. That is the whole of what they have to agree about
-   — which nodes count — and it is exactly what they disagreed about while this file spelled the test itself:
-   DOM §4.12 "Interface CDATASection" makes a CDATA section a Text node and a nodeType comparison does not.
-   The traversal is over CHILD LINKS, which is DOM §1.1's descendant relation — so a `<template>`'s content,
-   reached only through §4.7's host, is not part of its element's text. */
-/* WHERE THIS MACHINE RESTS. §4.4's textContent getter is `get text content`, which SWITCHES on the interface
-   `this` implements — every arm but one is O(1) and answered in the first stage — and the Element and
-   DocumentFragment arm is `descendant text content`, a concatenation over every Text descendant in tree order.
-   That concatenation is the page's subtree, so it is its own stage and rests once per node. */
-/* The magic NODE_TEXT_CHILDREN walks DOM §4.11's child text content instead, the Text children only: HTML §4.12.1
-   The script element's `text` getter (node_child_text_getter_id), whose element arm is this one's otherwise. */
+/* §4.4's textContent getter, a step machine that rests at each node. It follows child links, so a template's
+   contents are not part of its text. A CDATASection counts as Text (dom_node_is_text). */
+/* With the magic NODE_TEXT_CHILDREN it is HTML §4.12.1's `text` of a script instead, over §4.11's child text
+   content. */
 #define NODE_TEXT_STAGES(X) \
     X(NODE_TEXT_SWITCH,      "DOM §4.4 get text content (switch on the interface this implements)") \
     X(NODE_TEXT_DESCENDANTS, "DOM §4.4 descendant text content, or DOM §4.11 child text content (concatenate " \
                              "each Text descendant's or child's data, in tree order), one node per step")
 enum { IDL_STEP_STAGE_BASE(NODE_TEXT_STAGES) NODE_TEXT_STAGES(JS_STEP_STAGE_ENUM) };
-enum { NODE_TEXT_DESCENDANTS_OF = 0, NODE_TEXT_CHILDREN = 1 };   /* the getter's magic */
+enum { NODE_TEXT_DESCENDANTS_OF = 0, NODE_TEXT_CHILDREN = 1 };
 static const char *const NODE_TEXT_STEPS[] = { NODE_TEXT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
@@ -5294,8 +3996,7 @@ typedef struct {
     size_t  out_len, out_cap;
 } NodeTextState;
 
-/* THE RUNTIME'S ALLOCATOR, BECAUSE THE DECLARATION'S IS — node_text_visit hands the sibling a js_malloc'd copy
-   of this accumulator and the teardown discharges it with js_free. */
+/* Grown with the runtime's allocator, since a fork copies the buffer with js_malloc. */
 static void node_text_append(JSContext *ctx, NodeTextState *s, const char *data, size_t len)
 {
     if (s->out_len + len + 1 > s->out_cap) {
@@ -5314,8 +4015,7 @@ static void node_text_append(JSContext *ctx, NodeTextState *s, const char *data,
 static void node_text_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     NodeTextState *s = st;
-    /* The cursors are Lexbor nodes, which belong to the document. The accumulator is this machine's own: two
-       forked arms each append their own remaining text, so neither can share the other's buffer. */
+    /* The nodes belong to the document. A forked arm appends to its own copy of the buffer. */
     v->buf(ctx, (void **)&s->out, s->out_cap);
 }
 
@@ -5332,9 +4032,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         n = node_of(hdr->this_val);
         *presult = JS_NULL;
         if (!n) return JS_STEP_DONE;
-        /* Every O(1) answer is given here rather than walked to: a CharacterData node IS its data, and §4.4
-           says a node with no children-as-text has textContent null — a Document's is null, not "". */
-        if (node_is_chardata(n) || n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {   /* node's data; node's value */
+        if (node_is_chardata(n) || n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {   /* CharacterData and Attr */
             *presult = js_cd_get_data(ctx, hdr->this_val, 1);
             return JS_STEP_DONE;
         }
@@ -5343,8 +4041,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
             JSValue parked = node_internal_slot(n, "textContent");
 
             if (!JS_IsUninitialized(parked)) {
-                /* A source parked here as TEXT comes back as the same concolic, not as the bytes its shape
-                   wrote into the tree — that is what keeps it solvable at a later sink. */
+                /* An unknown assigned as text comes back as itself, and not as the shape in the tree. */
                 *presult = parked;
                 return JS_STEP_DONE;
             }
@@ -5357,19 +4054,11 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
 
     DCHECK(hdr->stage == NODE_TEXT_DESCENDANTS, "textContent resumed into a stage §4.4 does not have");
     if (!s->cursor) {
-        /* §4.4's answer, and then the one question a data block's content owes — HTML §4.12.1 The script
-           element: the concatenated Text data under a `<script>` the user agent does not process is the
-           DOCUMENT'S OWN bytes, so what leaves here is the solver triple carrying them rather than a bare
-           string (core/loader/data_block.h).
-           `s->root` is the node whose descendants were walked, which is the element these bytes belong to. */
+        /* The text of a data block (HTML §4.12.1) is marked as the server's (core/loader/data_block.h). */
         *presult = data_block_wrap_text(ctx, lxb_dom_interface_element(s->root),
                                         JS_NewStringLen(ctx, s->out ? s->out : "", s->out_len));
         return JS_STEP_DONE;
     }
-    /* §4.4's own words for what this walk counts: "To get text content with a node node, return the following,
-       switching on the interface node implements" — an INTERFACE, so a CDATASection is a Text node and its
-       data is part of §4.11's descendant text content. This tested the nodeType, which is a different question
-       that happens to agree on every document holding no CDATA section. */
     if (dom_node_is_text(s->cursor)) {
         lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(s->cursor);
         node_text_append(ctx, s, (const char *)cd->data.data, cd->data.length);
@@ -5379,15 +4068,13 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
 }
 
 static const IdlStepDecl NODE_TEXT_STEP = {
-    /* No release: the accumulator is node_text_visit's, discharged with the rest. */
     js_node_get_text_content, sizeof(NodeTextState), node_text_visit, NULL,
     "DOM §4.4 Node.textContent getter (over `get text content`)", NODE_TEXT_STEPS
 };
 
-/* §4.4 textContent's SETTER: a CharacterData node runs "replace data", an Element or DocumentFragment runs "string
-   replace all" (DOM §4.4), and any other node does nothing. String replace all creates the Text node and runs
-   core/dom/node_replace.h's replace all machine, whose stages forbid script, so a `<script>`'s children changed
-   steps run their post-connection steps once the record is queued. */
+/* §4.4's textContent setter: replace data for character data, string replace all for an element or a fragment,
+   and nothing for any other node. Script is forbidden during the replacement, so a script element's children
+   changed steps run it after the record is queued. */
 #define NODE_TEXT_SET_STAGES(X) \
     X(TCS_START,  "DOM §4.4 textContent setter (the switch on this; DOM §4.4 string replace all steps 1-2)") \
     NODE_REPLACE_ALL_ALGO_STAGES(X, TCS_RA, "DOM §4.4 string replace all step 3") \
@@ -5424,8 +4111,7 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (!n) return JS_STEP_DONE;
         DCHECK(argc == 1, "textContent= reached its body without the value its declaration converts");
         val = argv[0];
-        /* §4.4 set text content's CharacterData arm, "replace data", and its Attr arm, "set an existing attribute
-           value" — the two nodeValue's setter performs, after the same null-as-empty step. */
+        /* §4.4's CharacterData and Attr rows, as nodeValue sets them. */
         if (node_is_chardata(n) || n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
             JSValue r = js_cd_set_data(ctx, hdr->this_val, val, 1);
 
@@ -5433,8 +4119,8 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
             JS_FreeValue(ctx, r);
             return JS_STEP_DONE;
         }
-        if (!node_has_children_as_text(n)) return JS_STEP_DONE;   /* §4.4 "otherwise: do nothing" */
-        if (JS_IsNull(val)) val = JS_UNDEFINED;   /* `DOMString?`: null is the empty string */
+        if (!node_has_children_as_text(n)) return JS_STEP_DONE;
+        if (JS_IsNull(val)) val = JS_UNDEFINED;   /* null is the empty string */
         if (node_string_replace_all_start(ctx, hdr, s, val, n, TCS_RA_RM_RANGES, TCS_DONE) < 0)
             return JS_STEP_ABRUPT;
         return JS_STEP_YIELD;
@@ -5463,8 +4149,7 @@ int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAll
     if (JS_IsUndefined(val)) {
         str = "";
     } else if (concolic_is(val)) {
-        /* Unknown external input has no bytes: the SHAPE is what the Text node carries while the internal slot
-           above carries the value. */
+        /* The Text node gets the unknown's shape, and the internal slot above the unknown. */
         str = concolic_shape_c(val);
         if (!str) str = "";
         len = strlen(str);
@@ -5476,16 +4161,16 @@ int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAll
         if (!str) return -1;
         owned_cstr = true;
     }
-    if (len) {                                       /* string replace all STEPS 1-2 */
+    if (len) {                                       /* string replace all steps 1 and 2 */
         lxb_dom_text_t *t = lxb_dom_document_create_text_node(n->owner_document, (const lxb_char_t *)str,
                                                               len);
 
         CHECK(t != NULL, "string replace all could not create its Text node");
         text = lxb_dom_interface_node(t);
-        dom_cow_note_created(text);                  /* this flow made it: the delta owns it */
+        dom_cow_note_created(text);                  /* this flow made it */
     }
     if (owned_cstr) JS_FreeCString(ctx, str);
-    node_replace_all_start(hdr, s, text, n, base, after);   /* STEP 3 */
+    node_replace_all_start(hdr, s, text, n, base, after);   /* step 3 */
     return 0;
 }
 
@@ -5501,7 +4186,7 @@ int node_child_text_getter_id(JSContext *ctx)
     return idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_CHILDREN);
 }
 
-/* The interface a node TYPE wears, borrowed — what a component installing its interface object names. */
+/* The prototype of a node type's interface in this realm. Owned. */
 JSValue node_type_proto(JSContext *ctx, int node_type)
 {
     JSValue proto;
@@ -5514,7 +4199,7 @@ JSValue node_type_proto(JSContext *ctx, int node_type)
            "a node type's interface was asked for in a realm that never built it — the component that claimed "
            "the type declares a per-realm install (core/realm.h), and a realm that skipped it has no prototype "
            "for nodes of that kind to wear");
-    return proto;   /* OWNED */
+    return proto;
 }
 
 JSValue node_proto(JSContext *ctx)
@@ -5524,7 +4209,7 @@ JSValue node_proto(JSContext *ctx)
     DCHECK(g_protos_ready, "Node.prototype was asked for before node_init declared the interface");
     proto = JS_GetClassProto(ctx, g_node_class);
     DCHECK(!JS_IsNull(proto), "Node.prototype was asked for in a realm that never ran node_install_protos");
-    return proto;   /* OWNED */
+    return proto;
 }
 
 void node_claim_type(int node_type, JSClassID cls)
@@ -5538,7 +4223,6 @@ void node_claim_type(int node_type, JSClassID cls)
     g_type_class[node_type] = cls;
 }
 
-/* `n`'s record, made with no wrapper and no internal slots in realm `rctx`'s list if `n` has none. */
 static NodeWrap *node_wrap_record(lxb_dom_node_t *n, JSContext *rctx)
 {
     RealmWraps *rw;
@@ -5582,16 +4266,10 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
            "a Lexbor node carries a type the DOM does not define");
     DCHECK(n->type != LXB_DOM_NODE_TYPE_ELEMENT || g_element_resolver[LXB_NS_HTML] != NULL,
            "an Element node was wrapped before the HTML layer registered its interface resolver");
-    /* THE PROTOTYPE IS THE NODE'S DOCUMENT'S REALM'S, and the distinction is the whole reason a wrapper is
-       cached: there is ONE wrapper per node — two same-origin documents are one agent and both see the same
-       object, which is what makes `frame.contentDocument.body === frame.contentDocument.body` hold across the
-       boundary — so the realm cannot be "whichever flow touched it first". A member reached through that
-       prototype runs in the realm that DEFINED it, so a child document's `body.tagName` answered out of the
-       parent's realm for no reason but the order of the reads.
-       It is OWNED, which is the one cost this conversion adds to the hottest path in the DOM: a refcount pair
-       per wrap. */
+    /* The prototype is the one of the node's document's realm, and not of the flow that asks first: the node
+       has one wrapper for every same-origin document, and a member runs in the realm its prototype came from. */
     JSContext *rctx = document_realm_of(n);
-    uint32_t born;   /* the generation the wrapper is born at: its realm's */
+    uint32_t born;   /* the wrapper's generation is its realm's */
     {
         JSValue proto;
         uint32_t gen;
@@ -5599,32 +4277,19 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
         DCHECK(rctx != NULL,
                "a node was wrapped in a document no realm was installed for — its prototype is that document's "
                "and there is none, so build the realm rather than lending it the wrapping flow's");
-        /* TWO NODE KINDS ANSWER THIS FROM THE NODE AND NOT FROM THE TYPE TABLE, and they are the two the
-           standards say so about. An ELEMENT's interface is HTML §3.2.2 "Elements in the DOM"'s tag mapping,
-           which the html layer registers above. A DOCUMENT's is DOM §4.5 "Interface Document"'s "create a
-           document that implements an interface" — the interface its creating algorithm NAMED, which for
-           §4.5.1's createDocument is `XMLDocument` and for every other creator is `Document`. Neither question
-           is answerable by a table keyed on node TYPE, which is exactly why both are asked here rather than
-           there: `node_claim_type` admits ONE claimant per type, and it is right to, because the type is not
-           what decides. */
+        /* An element's interface depends on its name (HTML §3.2.2), and a document's on the algorithm that
+           created it (DOM §4.5). */
         proto = (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
                     ? node_element_interface_proto(rctx, lxb_dom_interface_element(n))
               : (n->type == LXB_DOM_NODE_TYPE_DOCUMENT)
                     ? document_interface_proto(rctx, lxb_dom_interface_document(n))
                     : node_type_proto(rctx, (int)n->type);
-        /* The wrapper is born at its realm's own generation, the age of the global object every node of that
-           realm's documents is younger than. The identity table below is a C map no property hook covers, so a
-           wrapper is handed to any timeline that asks for its node; cow.c's `JS_ObjFlowGen(obj) > d->fork_gen`
-           skip is sound for it only if the wrapper is no younger than the first fork that can reach the node. A
-           realm built before every fork (the root's, generation 0) makes its wrappers baseline, so a page's
-           expando on an element is captured in every arm. A realm a timeline materialized after its fork
-           (a per-timeline frame realm) is reachable only from that timeline and the forks it takes later, whose
-           fork generations are above the realm's, so its wrappers are captured there and skipped by every
-           delta forked before the realm existed. Stamping them baseline instead would capture the
-           materializing flow's own writes to its own Document as writes to shared state, and those entries
-           would hold the realm alive after its Document is destroyed. The bracket saves and restores the
-           monotonic counter and spans only the allocation: the prototype is resolved outside it, because a
-           bracket around anything that can fork would restore a value below the live one. */
+        /* The wrapper gets its realm's generation. cow.c skips the capture of an object younger than a delta's
+           fork, which is right for a wrapper only if it is no younger than the first fork that can reach the
+           node. A realm built before every fork makes its wrappers baseline, so an expando is captured in every
+           arm. A realm that a flow made after its fork is reachable from that flow alone, and baseline wrappers
+           there would capture the flow's writes to its own document and keep the realm alive. The bracket spans
+           the allocation only, because a fork inside it would restore the counter below its live value. */
         {
             JSValue global = JS_GetGlobalObject(rctx);
 
@@ -5634,8 +4299,7 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
         gen = JS_FlowGen();
         DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
         JS_SetFlowGen(born);
-        /* …and its birth is no flow's work: the first timeline to ask makes the one wrapper every timeline
-           shares, so charging it would make a path's coordinate depend on which member read the node first. */
+        /* Its birth is charged to no flow, or a path's work would depend on which flow read the node first. */
         JS_FlowRealizeBegin();
         obj = JS_NewObjectProtoClass(ctx, proto, node_wrap_class(n));
         JS_FlowRealizeEnd();
@@ -5654,20 +4318,17 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
 
         DCHECK(JS_IsUndefined(w->obj), "a node was wrapped twice — the lookup above missed a wrapper the record "
                                        "then held, which is two JS objects for one node");
-        /* A record made for internal slots alone is made in the node document's realm, and a move to another
-           realm's document wraps first (node_adopt_wrap_before_realm_change), so the two realms agree. */
+        /* A record made for internal slots alone has the node document's realm, and a move to another realm
+           wraps first. */
         DCHECK(w->realm == rctx, "a node's record was made in a realm other than the one its wrapper is born in");
-        /* Every entry is born at its realm's generation (the bracket above), the one stamp under which the
-           delta's age test is sound for a wrapper this table hands to whoever asks for its node. */
         DCHECKF(JS_ObjFlowGen(obj) == born,
                 "a node's wrapper entered the identity table at generation %u, not its realm's %u — the table is a "
                 "C map no property hook covers, so a wrapper younger than its realm is skipped as flow-private by "
                 "a delta whose sibling the table hands it to", JS_ObjFlowGen(obj), born);
-        w->obj = JS_DupValue(ctx, obj);   /* the realm's edge; node_wrap_forget releases it */
+        w->obj = JS_DupValue(ctx, obj);   /* the realm's edge, released by node_wrap_release */
     }
-    /* Web IDL §3.8's internally-create steps define the interface's unforgeable members on the new instance. They
-       are part of its birth, like the wrapper's own generation: captured as a flow's write, a sibling's switch-in
-       would delete them from the one wrapper every flow shares. */
+    /* Web IDL §3.8's unforgeable members are part of the instance's birth. Captured as one flow's write, a
+       sibling's switch-in would delete them from the wrapper they share. */
     if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
         cow_engine_write_begin();
         document_define_unforgeables(rctx, obj);
@@ -5676,11 +4337,8 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
     return obj;
 }
 
-/* THE WRAPPER THIS NODE ALREADY HAS, or JS_UNDEFINED — the same lookup node_wrap opens with, without the
-   allocation that follows it. A component asking a question whose answer is kept on a wrapper (§4.9's shadow
-   root association) must not MINT one to find out: the parser inserts every node in the document through the
-   tree walk that asks, and minting there would put a wrapper in the identity map for every node in the page.
-   BORROWED — the map's own reference outlives any caller, because it is released only when the node dies. */
+/* The wrapper the node already has, or JS_UNDEFINED. Borrowed. For a question whose answer is kept on a
+   wrapper: the parser asks some for every node, and must not wrap them all. */
 JSValueConst node_wrap_peek(const lxb_dom_node_t *n)
 {
     return n && n->user ? node_wrap_rec(n)->obj : JS_UNDEFINED;
@@ -5702,11 +4360,7 @@ JSValueConst node_internal_slots(lxb_dom_node_t *n)
            "reported by its node document's realm, so build that document's realm");
     w = node_wrap_record(n, document_realm_of(n));
     if (JS_IsUndefined(w->slots)) {
-        /* Born baseline for the wrapper's reason: the table hands it to every flow, so a young stamp would make
-           the delta skip every flow's write to it. The record is allocated in the wrapper's realm, whose mark
-           hook reports it. And, as the wrapper's, its birth is a realization: the first timeline to ask makes the
-           one record every timeline shares, so charging its birth or its creation ordinal to that timeline would
-           make a path's coordinate and the names of the values it makes later depend on which member asked first. */
+        /* Baseline and charged to no flow, for the wrapper's reasons in node_wrap. */
         gen = JS_FlowGen();
         JS_SetFlowGen(0);
         JS_FlowRealizeBegin();
@@ -5767,8 +4421,7 @@ void node_internal_slot_clear(JSContext *ctx, lxb_dom_node_t *n, const char *nam
     JS_FreeAtom(ctx, at);
 }
 
-/* Releases node `n`'s wrapper record: neuters the wrapper, drops the record's references through `rt`, and
-   takes the node out of its realm's list by moving the list's last node into its place. */
+/* Releases the node's wrapper record and takes the node out of its realm's list, whose last node fills the gap. */
 static void node_wrap_release(JSRuntime *rt, lxb_dom_node_t *n)
 {
     NodeWrap *w = node_wrap_rec(n);
@@ -5783,9 +4436,8 @@ static void node_wrap_release(JSRuntime *rt, lxb_dom_node_t *n)
         rw->nodes[w->at] = last;
         node_wrap_rec(last)->at = w->at;
     }
-    /* Neutered first: page code in the flow being discarded may still hold the wrapper, and a freed node left in
-       its opaque makes the next property access a use-after-free that reads as an out-of-bounds elsewhere;
-       NULL makes that access hit the DCHECK the accessors carry. */
+    /* The wrapper is emptied first, because the page may still hold it: a NULL node fails its accessors'
+       asserts, and a freed one would not. */
     if (JS_IsObject(w->obj)) JS_SetOpaque(w->obj, NULL);
     JS_FreeValueRT(rt, w->obj);
     JS_FreeValueRT(rt, w->slots);
@@ -5794,31 +4446,17 @@ static void node_wrap_release(JSRuntime *rt, lxb_dom_node_t *n)
     g_wrap_n--;
 }
 
-/* THE NODE OWNS ITS WRAPPER, so nothing is released here — the entry holds a reference and the DOM releases it
-   when the NODE dies (node_wrap_forget, from the destroy chokepoint). A purely weak map was the other way round
-   and it is measurably worse: the wrapper is then collected whenever no JS reference happens to be live, so the
-   next `el.firstChild` allocates a fresh object and re-resolves its prototype, and a DOM-heavy page pays that
-   on nearly every access. Measured on the smoke fixture: the same exploration went from ~200 s to over 1500 s
-   of execution. Identity is also cheaper to reason about this way — a node's wrapper is the same object for as
-   long as the node exists, which is what the DOM says. */
+/* Nothing to release: the node's record owns the wrapper, and not the other way round. A wrapper that lived
+   only while the page held it would be made again at almost every access of the tree. */
 static void node_finalizer(JSRuntime *rt, JSValue val) { (void)rt; (void)val; }
 
-/* THE NODE IS GONE, so its wrapper entry goes with it. This is what was missing: the map only ever grew, so
-   every node any of thousands of exploration flows ever created stayed in it forever — the table reached a size
-   where ONE doubling was a five-second calloc-and-rehash inside a single createElement, with no suspend point
-   in it. It was also a correctness trap, because a pool allocator reuses addresses and the next node at a dead
-   node's address inherited its wrapper and its prototype.
-   IT IS CALLED FROM THE NODE'S DEATH AND NOT FROM WHOEVER CAUSED IT. Every node in this engine is freed through
-   core/dom/node_interface.c's destroy dispatcher (an Attr is the one exception, and attr_list.c's
-   dom_attr_destroy is the point that plays the dispatcher's role for it), so the call sits inside the free
-   rather than in a sweep each caller of a destroy has to remember to run first. It used to be the second of
-   those, and the list of callers that remembered was missing the biggest one — a whole document's tree. */
+/* Releases the record of a node being destroyed. Every free of a node calls it, through
+   core/dom/node_interface.c's destroy or, for an Attr, attr_list.c's dom_attr_destroy, because the next node at
+   the same address must not inherit the wrapper. */
 void node_wrap_forget(lxb_dom_node_t *n)
 {
     if (!n || !n->user)
-        return;                       /* never wrapped: the common case for a node no script ever touched */
-    /* AN ENTRY EXISTS, SO THE RUNTIME MUST — the two-sided half of node_agent_runtime's contract, asked after
-       the lookup rather than before it because "no runtime" is legitimate exactly while the map is empty. */
+        return;                       /* never wrapped */
     DCHECK(g_agent_rt != NULL,
            "a wrapped node was destroyed with no agent runtime to release its wrapper to — the map is holding "
            "a strong reference this cannot free, so either the wrap happened before node_init named the "
@@ -5826,7 +4464,6 @@ void node_wrap_forget(lxb_dom_node_t *n)
     node_wrap_release(g_agent_rt, n);
 }
 
-/* See node.h. */
 void node_wrap_realm_mark(JSRuntime *rt, JSContext *realm, JS_MarkFunc *mark_func)
 {
     RealmWraps *rw = rwrap_of(realm, false);
@@ -5843,7 +4480,6 @@ void node_wrap_realm_mark(JSRuntime *rt, JSContext *realm, JS_MarkFunc *mark_fun
     }
 }
 
-/* See node.h. */
 void node_wrap_realm_teardown(JSContext *realm)
 {
     RealmWraps *rw = rwrap_of(realm, false);
@@ -5852,68 +4488,31 @@ void node_wrap_realm_teardown(JSContext *realm)
     while (rw->n > 0) {
         lxb_dom_node_t *n = rw->nodes[rw->n - 1];
 
-        /* A node whose wrapper's realm is dying and which outlived that realm's documents: it was adopted into a
-           document that survives. Nothing in JS reaches the wrapper (it would hold this realm), so its entry is
-           released and the node's next wrapper is a new object — the residual stated at RealmWraps. */
+        /* A node that was adopted into a document that survives this realm: the residual at RealmWraps. */
         node_wrap_release(g_agent_rt, n);
         rw = rwrap_of(realm, false);
     }
     rwrap_remove(realm);
 }
 
-/* NULL IS AN ANSWER HERE AND IT IS A POSITIVE ONE: "this agent has no runtime", which is true before node_init
-   declares the DOM and true again after node_free hands the last of it back. It is not a hole a caller fills —
-   the wrapper records this exists for are empty in both of those spans (node_free walks its own table above),
-   so there is nothing to release and a runtime would have nothing to do. node_wrap_forget asserts that after
-   its lookup, where the count that makes it true can be read.
-   main.c is why this is not hypothetical — its teardown destroys the page's document AFTER JS_FreeRuntime, so
-   the last document in the process is torn down with no runtime in existence. */
+/* NULL before node_init and after node_free, when no node has a record. main.c destroys the page's document
+   after JS_FreeRuntime. */
 JSRuntime *node_agent_runtime(void)
 {
     return g_agent_rt;
 }
 
-/* THE AGENT'S DECLARATIONS: the classes, the IDL pool entries, and which class each node type wears. The
-   PROTOTYPES those classes name are built per realm, in node_install_protos. */
-static int g_id_cd[5] = { -1, -1, -1, -1, -1 };   /* §4.10's five splice members */
+/* The args pool entries of this file's members. Their prototypes are built per realm, in node_install_protos. */
+static int g_id_cd[5] = { -1, -1, -1, -1, -1 };   /* §4.10's five operations, by magic */
 static int g_id_nodevalue = -1, g_id_textcontent = -1, g_id_textcontent_get = -1, g_id_data = -1,
            g_id_lookup_prefix = -1, g_id_lookup_ns = -1, g_id_default_ns = -1, g_id_root = -1,
            g_id_split_text = -1, g_id_text_ctor = -1, g_id_comment_ctor = -1, g_id_pi_ctor = -1;
-/* DOM §4.13's seven attribute-map members. Four reads over one body and three writes over another, each
-   declaring its own magic out of the ONE pool declaration this file makes per member. */
+/* §4.13's attribute members, by magic. */
 static int g_id_pi_read[4] = { -1, -1, -1, -1 };    /* hasAttributes, getAttributeNames, getAttribute, hasAttribute */
 static int g_id_pi_write[3] = { -1, -1, -1 };       /* setAttribute, removeAttribute, toggleAttribute */
 
-/* DOM §4.11 Interface Text's and DOM §4.14 Interface Comment's CONSTRUCTORS — "The new Text(data) constructor
- * steps are to set this's data to data and this's node document to current global object's associated
- * Document", and DOM §4.14's sentence is the same one with Comment in it. TWO SENTENCES, ONE BODY, because
- * they differ only in which Lexbor factory runs; the magic says which.
- *
- * THEY WERE THE SHARED `js_node_iface_ctor` THROW, and nothing said so. Web IDL §3.7.1 Interface object gives
- * every exposed interface a property on the global and gives it [[Construct]] steps only where the interface
- * is declared with a constructor operation — so `Text` and `Comment` were on the global, answered
- * `instanceof`, carried DOM §4.4's constants, and threw "Illegal constructor" on the one thing a page writes
- * them for. `node_install_interface` is for the interfaces that declare NO constructor, which among this
- * file's five is CDATASection and nothing else: DOM §4.12 Interface CDATASection declares none, so its throw
- * IS the spec.
- * THIS PARAGRAPH USED TO NAME ProcessingInstruction BESIDE IT, "not because it declares none" but for a
- * reason stated at its install — and that reason was that §4.13's shared initialize algorithm was inline in
- * document.c, so the constructor could not be written without lifting it. It has been lifted (node_pi_create)
- * and §4.13's constructor is js_pi_ctor below. The sentence is rewritten rather than deleted because a reader
- * who re-derives "PI reaches the shared throw" from the install will re-introduce it.
- *
- * THE DEFAULT IS THE SPEC'S AND NOT `undefined`. `constructor(optional DOMString data = "")`, so a page
- * writing `new Text()` gets a node whose data is the EMPTY STRING. Stringifying the absent argument would give
- * it the nine characters "undefined" — a real value, plausible, and wrong, which is the shape this engine
- * treats as worst. `idl_optional_from(0)` at the declaration is what makes Web IDL §3.6 Overload resolution
- * algorithm stop short of position 0 rather than convert an absent one, and the `argc >= 1` here is what
- * supplies DOM §4.11's own default in its place.
- *
- * The node is DETACHED and belongs to the flow that made it, exactly as document.c's createTextNode says of
- * its own: nothing shared has changed until the page inserts it, and the creation entry is what gives the
- * node's Lexbor bytes an owner — without it every node a page ever constructs stays in the document's arena
- * for the life of the instance, invisible to the runtime's gc_obj_list walk, which sees only GC objects.
- * magic 0 = Text (DOM §4.11), 1 = Comment (DOM §4.14). */
+/* The constructors of §4.11's Text (magic 0) and §4.14's Comment (1), whose `data` defaults to the empty
+   string. The node is in the document associated with the realm's global. */
 static JSValue js_cd_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_document_t *doc = document_associated(ctx);
@@ -5925,30 +4524,13 @@ static JSValue js_cd_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     (void)new_target;
     DCHECK(magic == 0 || magic == 1, "§4.11's and §4.14's shared constructor body was reached with a magic "
                                      "naming neither Text nor Comment");
-    /* THE OPERAND IS THE DOCUMENT AND NEVER THE DOCUMENT ELEMENT — see document_associated for what asking
-       through the root node costs on a document whose element has been removed.
-       AND IT IS A `CHECK`, BECAUSE THE POINTER IS DEREFERENCED IN THE SHIPPED BUILD. A realm with no associated
-       Document is this engine's own invariant, so the natural spelling is a should-never-happen — and a
-       should-never-happen is compiled out of exactly the build where the read below happens, which trades a
-       named dev abort for a null dereference in release. The two Lexbor allocations further down already refuse
-       to hand back a null the page cannot tell from a node it never asked for; refusing to READ through one is
-       that same refusal, one line earlier. */
+    /* The Document and not its root element, which the page may have removed. A CHECK, because a release build
+       would read through it. */
     CHECK(doc != NULL, "a CharacterData constructor ran in a realm with no associated Document — its own step "
                        "is \"set this's node document to current global object's associated Document\", and "
                        "there is no document for that step to name");
-    /* Already a STRING by the time it arrives: the position is declared IDL_DOMSTRING, so §3.2.10 DOMString's
-       ToString — and any `toString` the page hung on the argument — ran on the IDL machine, where it can
-       suspend, before this body was entered.
-       UNLESS IT IS UNKNOWN INPUT, WHICH IS THE OTHER HALF AND IS WHY THIS ASKS. idl_concolic_rule answers
-       CROSSES for IDL_DOMSTRING — an unknown value reaches the body UNCONVERTED so that a later branch on it
-       still forks — and `JS_ToCStringLen` on one runs ToString into ToPrimitive and collapses the very thing
-       that was preserved. `new Text(location.hash.slice(1))` is the case: the taint has to survive into the
-       node, so an unknown denotes its SHAPE (concolic_name_cstr, the same accessor a selector, an attribute
-       name and a class token reach for) and everything else converts normally.
-       THE TWO ARMS ARE NOT ONE CALL, and the length is why. A DOMString may contain U+0000, so the concrete
-       arm needs the REAL byte count `JS_ToCStringLen` reports and `strlen` would truncate at the NUL; a shape
-       carries none by construction, so `strlen` is exact for it. Both are OWNED and both are freed with
-       JS_FreeCString. */
+    /* An unknown crosses the conversion, and its shape becomes the node's data. A string keeps its length,
+       since it may hold U+0000. */
     if (argc >= 1) {
         if (concolic_is(argv[0])) {
             s = concolic_name_cstr(ctx, argv[0]);
@@ -5970,57 +4552,18 @@ static JSValue js_cd_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
                          "cannot tell from a node it never asked for is not an option");
         made = lxb_dom_interface_node(c);
     }
-    dom_cow_note_created(made);   /* this flow made it; detached until the page inserts it */
+    dom_cow_note_created(made);   /* this flow made it */
     if (argc >= 1) JS_FreeCString(ctx, s);
     r = node_wrap(ctx, made);
     return r;
 }
 
-/* DOM §4.13 Interface ProcessingInstruction's CONSTRUCTOR — "The new ProcessingInstruction(target, data)
- * constructor steps are: 1. Set this's node document to current global object's associated Document.
- * 2. Initialize this with target and data." Both sentences are fetched from the standard, not recalled.
- *
- * STEP 1 IS THE `document_root_node` READ AND NOTHING ELSE, and that is the whole difference from DOM §4.5
- * Interface Document's `createProcessingInstruction`, which takes its document from the RECEIVER. Two
- * members, one algorithm, and the argument that separates them is which document it is handed — which is why
- * node_pi_create takes one rather than deriving one.
- *
- * THE SPEC ALLOCATES `this` BEFORE STEP 1 AND THIS BODY ALLOCATES IT IN STEP 2, WHICH IS NOT OBSERVABLE AND IS
- * SAID HERE RATHER THAN LEFT TO BE NOTICED. Web IDL §3.7.1 Interface object's [[Construct]] gives the platform
- * object first, step 1 sets its node document, and step 2's initialize may then THROW — so the standard's
- * order leaves a node that nothing ever sees, while Lexbor's factory takes the target and the data together
- * and cannot make one before the two refusals have run. A page can tell the two apart only by observing a node
- * that was never returned and never inserted, which is no observation at all; what it CAN tell apart is which
- * document the node ends up in, and that is the same document either way.
- *
- * THERE IS NO HTML-DOCUMENT REFUSAL HERE AND THAT IS THE SPEC, not an omission. §4.5's SIBLING factory,
- * `createCDATASection`, begins "If this is an HTML document, then throw a NotSupportedError"; §4.13's
- * constructor and `createProcessingInstruction` carry no such step, so `new ProcessingInstruction("a","b")`
- * in an ordinary HTML page is a node, exactly as it is in a browser.
- *
- * `target` AND `data` ARE READ THE WAY js_cd_ctor READS ITS `data`, and for its reason: the positions are
- * declared IDL_DOMSTRING, idl_concolic_rule answers CROSSES for it, so unknown external input reaches this
- * body UNCONVERTED and `JS_ToCStringLen` on one would run ToString into ToPrimitive and collapse the very
- * thing that was preserved. `new ProcessingInstruction("x", location.hash)` is the case the DATA arm is for —
- * the taint has to survive into the node.
- *
- * NAMED RESIDUAL — AN UNKNOWN `target`.
- *   WHAT IS NOT COVERED: unknown external input at the TARGET position. §4.13's step 1 is a PREDICATE over
- * that string ("does not match the Name production"), so an unknown target stands for two worlds a page can
- * tell apart — the InvalidCharacterError and the node — and this body takes the first for every unknown,
- * because the shape a concolic denotes (`concolic_name_cstr`, the key_name rule) is bytes the `Name`
- * production refuses. That is a DEFINED narrowing and not a wrong value: the throw is what the standard says
- * of the bytes this engine actually holds, and §Solver-half names a forced-exec flow throwing on opaque input
- * as explicitly NOT a broken invariant.
- *   WHAT THE NEXT DIFF BUILDS: the two-completion ask at the seam idl_enum_fork already stands at, over §4.13
- * step 1's predicate rather than over a conversion — this is a member's OWN step branching on an unknown, so
- * it is the BRANCH seam and not the outcome seam, which is the discriminator quickjs-step.h states at both.
- * `js_doc_create_xml_node`'s target read reaches the same step and gains the same arm; it does not have this
- * body's concolic read at all today, which is a SEPARATE and smaller gap in the same step.
- *   HOW ITS ABSENCE WOULD SHOW: a page whose PI target is derived from a source this engine does not know
- * gets an InvalidCharacterError where a real session gets a node, so every endpoint and sink behind that
- * construction is unreachable — and nothing is emitted to say a world was declined, because a throw a page
- * does not catch ends the flow rather than marking it. */
+/* §4.13's constructor(target, data), in the document associated with the realm's global. An unknown argument is
+   read by its shape.
+
+   Named residual. Not covered: an unknown target, whose shape is never an XML Name, so step 1 throws in every
+   world. Next diff builds: the fork over step 1's predicate that document.c's createProcessingInstruction makes.
+   Absence shows as: such a construction throws an InvalidCharacterError where a browser may make a node. */
 static JSValue js_pi_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_document_t *doc = document_associated(ctx);
@@ -6029,8 +4572,6 @@ static JSValue js_pi_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     JSValue r;
 
     (void)new_target; (void)magic;
-    /* STEP 1's OPERAND, AND A `CHECK` FOR js_cd_ctor's REASON — the document element is a different question
-       from the Document, and the answer below is read through in release. */
     CHECK(doc != NULL, "§4.13's constructor ran in a realm with no associated Document — its own step 1 is "
                        "\"set this's node document to current global object's associated Document\", and there "
                        "is no document for that step to name");
@@ -6045,10 +4586,7 @@ static JSValue js_pi_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
         target = JS_ToCStringLen(ctx, &tlen, argv[0]);
         if (!target) return JS_EXCEPTION;
     }
-    /* §4.13's OWN DEFAULT: `optional DOMString data = ""`, so `new ProcessingInstruction("t")` is a node whose
-       data is the EMPTY STRING. Stringifying the absent argument would give it the nine characters "undefined"
-       — a real value, plausible, and wrong. idl_optional_from(1) at the declaration is what stops the machine
-       converting an absent position; this is what supplies §4.13's default in its place. */
+    /* The default is the empty string. */
     if (argc >= 2) {
         if (concolic_is(argv[1])) {
             data = concolic_name_cstr(ctx, argv[1]);
@@ -6059,7 +4597,6 @@ static JSValue js_pi_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
             if (!data) { JS_FreeCString(ctx, target); return JS_EXCEPTION; }
         }
     }
-    /* STEP 1 is `doc`; STEP 2 is the call. */
     r = node_pi_create(ctx, doc, target, tlen, data, dlen);
     if (argc >= 2) JS_FreeCString(ctx, data);
     JS_FreeCString(ctx, target);
@@ -6072,22 +4609,18 @@ void node_init(JSContext *ctx)
     JSClassDef cd_def = { "CharacterData" }, tx_def = { "Text" }, cm_def = { "Comment" },
                cs_def = { "CDATASection" }, pi_def = { "ProcessingInstruction" };
     static const IdlArgType ROOT_ARGS[1] = { IDL_DICT };
-    static const IdlDictMember ROOT_OPTS[] = { { "composed", IDL_BOOLEAN } };   /* GetRootNodeOptions */
+    static const IdlDictMember ROOT_OPTS[] = { { "composed", IDL_BOOLEAN } };
     int i;
 
     if (g_protos_ready) {
-        /* ONE AGENT IS ONE RUNTIME, and this is where that is a statement rather than an assumption. The
-           identity map below is keyed on an address out of the agent's ONE node heap, so two runtimes sharing
-           it would have each other's nodes in one table and would release each other's wrappers. */
+        /* One agent is one runtime: the wrapper records are freed through it. */
         DCHECK(g_agent_rt == JS_GetRuntime(ctx),
                "the DOM was declared a second time from a DIFFERENT runtime — the wrapper identity map is one "
                "table keyed on a raw node address, so two runtimes would be holding references into each "
                "other's heaps through it");
-        return;    /* element.c asks for the base before declaring Element on top of it */
+        return;    /* element.c asks for the base before it declares Element */
     }
     g_agent_rt = JS_GetRuntime(ctx);
-    /* DOM §4.13's ATTRIBUTE-MAP SLOT KEY — one Symbol per AGENT, so the map is not a property a page can see,
-       enumerate or overwrite, and so a map written under one key cannot read as absent under another. */
     DCHECK(g_atom_pi_attrs == JS_ATOM_NULL,
            "node_init ran twice in one runtime — §4.13's attribute-map slot key is a Symbol, so a second one "
            "would leave every map written under the first invisible under the second");
@@ -6096,19 +4629,9 @@ void node_init(JSContext *ctx)
           "§4.13's attribute-map slot key allocation failed");
     g_atom_pi_attrs = JS_ValueToAtom(ctx, g_pi_attrs_key);
     CHECK(g_atom_pi_attrs != JS_ATOM_NULL, "§4.13's attribute-map slot key could not be interned");
-    /* §2.9's dispatch walks the tree, and this is the file that has one. */
     event_target_set_tree(&NODE_EVENT_TREE);
     engine_set_wrap_stats(node_wrap_stats);
 
-    /* THE SIX ARE DECLARED BESIDE THEIR MINTS AND NOT WITH THIS FILE'S OTHER TEN AT THE END OF THIS
-       FUNCTION: the block below is grouped because three of its slots are written by a REGISTRAR rather
-       than by this function, which is the exception core/agent_state.h's rule about declaring beside the
-       setting line names. These six are set here.
-       WHAT CARRYING THEM COST, WHICH IS WHY THIS IS NOT BOOKKEEPING: nothing put them back, and g_type_class
-       is refilled from them at every node_init, so a second agent in one process would have branded every
-       wrapper it minted with six ids the live runtime never handed out — JS_NewClassID in this fork returns
-       the number it is handed when that number is not 0, and the new runtime's allocator restarts at
-       JS_CLASS_INIT_COUNT and gives the same six to somebody else. */
     JS_NewClassID(JS_GetRuntime(ctx), &g_node_class);
     JS_NewClass(JS_GetRuntime(ctx), g_node_class, &def);
     agent_state_class("element", &g_node_class, "DOM §4.4 \"Interface Node\"'s class");
@@ -6129,111 +4652,57 @@ void node_init(JSContext *ctx)
     agent_state_class("element", &g_pi_class,
                       "DOM §4.13 \"Interface ProcessingInstruction\"'s class");
 
-    /* Every node kind is a Node until a component claims it. A ProcessingInstruction wrapper answering the Node
-       members is honest; a bare object answering none of them is not.
-       THIS TABLE IS DELIBERATELY NOT DECLARED AS AGENT STATE, AND THE REASON IS NOT THAT IT IS UNIMPORTANT —
-       it is that declaring it would make core/platform.c's conservation identity report a mint nobody made.
-       Every element here is a COPY of a class id the six declarations above already hold; this loop and
-       node_claim_type only ever assign one, and JS_NewClassID is never reached from either. That registry
-       counts its SLOT_CLASS and SLOT_REALM rows as the left-hand side of `minted == declared` over the window
-       core/platform.c's declare column brackets, so N copies declared through agent_state_class would come
-       out with MORE DECLARED THAN MINTED — which is the accusing direction, and the one state that identity
-       exists to get right. agent_state_zeroed is not the answer either: its image is the zero bytes and this
-       table's content is a class id, so the read would refuse a table the loop above has just filled.
-       WHAT MAKES THAT SAFE RATHER THAN MERELY UNCHECKED is that the table carries no reference and is
-       refilled WHOLE here on every agent, and every one of its readers — node_interface_proto, Node.prototype
-       and node_claim_type — is gated on g_protos_ready, which IS declared and which the undo puts back. So a
-       carried table is unreadable between the release that leaves it and the next init that overwrites it.
-       That is a statement about THIS table and does not generalise: the paragraph above records what carrying
-       the six MASTERS cost, and they are declared. */
+    /* Every node kind is a Node until a component claims it. The table holds copies of class ids declared as
+       agent state above, so it is not declared itself: core/platform.c would count the copies as classes that
+       nothing made. Its readers are gated on g_protos_ready, and it is filled again for every agent. */
     for (i = 0; i < LXB_DOM_NODE_TYPE_LAST_ENTRY; i++)
         g_type_class[i] = g_node_class;
     g_protos_ready = 1;
-    /* Text and Comment are their own interfaces — `interface Text : CharacterData` and `Comment : CharacterData`
-       — so a page's `x instanceof Text` and `Text.prototype` have something to name, and the two do not share
-       one object that answers for both. */
     node_claim_type(LXB_DOM_NODE_TYPE_TEXT, g_text_class);
     node_claim_type(LXB_DOM_NODE_TYPE_COMMENT, g_comment_class);
-    /* §4.12 and §4.13. Unclaimed, both wore Node.prototype — a node answering `nodeType === 4` with no `data`
-       on it, which is the shape this engine treats as worst because nothing throws until the page's own read. */
     node_claim_type(LXB_DOM_NODE_TYPE_CDATA_SECTION, g_cdata_class);
     node_claim_type(LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION, g_pi_class);
 
-    /* `attribute DOMString? nodeValue` and `attribute DOMString? textContent` — both Node members. */
     g_id_nodevalue = idl_setter_id(ctx, IDL_DOMSTRING_NULLABLE, false, js_cd_set_data, 1);
     g_id_textcontent = idl_setter_id_step(ctx, IDL_DOMSTRING_NULLABLE, false, &NODE_TEXT_SET_STEP, 0);
     g_id_textcontent_get = idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_DESCENDANTS_OF);
-    /* `attribute [LegacyNullToEmptyString] DOMString data` — the extended attribute is part of the TYPE, so the
-       body never sees a null and never has to remember the rule. */
+    /* `data` is [LegacyNullToEmptyString]. */
     g_id_data = idl_setter_id(ctx, IDL_DOMSTRING, true, js_cd_set_data, 0);
     {
-        /* §4.10's five members, and their IDL is the whole of the argument handling: `unsigned long offset`,
-           `unsigned long count`, `DOMString data`. Declared here, installed per realm, like every other. */
         static const IdlArgType CD_UL_UL[2]     = { IDL_UNSIGNED_LONG, IDL_UNSIGNED_LONG };
         static const IdlArgType CD_STR[1]       = { IDL_DOMSTRING };
         static const IdlArgType CD_UL_STR[2]    = { IDL_UNSIGNED_LONG, IDL_DOMSTRING };
         static const IdlArgType CD_UL_UL_STR[3] = { IDL_UNSIGNED_LONG, IDL_UNSIGNED_LONG, IDL_DOMSTRING };
-        /* EACH DECLARES ITS OWN ALGORITHM AND STEP LIST OVER THE ONE BODY, which is what the magic is for and
-           what keeps a parked flow able to say which of the five it is inside. */
+        /* Each member has its own step list over the one body, so that a parked flow can name its member. */
         g_id_cd[0] = idl_method_id_step(ctx, CD_UL_UL,     2, NULL, 0, &CD_SUBSTRING_STEP, 0);
         g_id_cd[1] = idl_method_id_step(ctx, CD_STR,       1, NULL, 0, &CD_APPEND_STEP,    1);
         g_id_cd[2] = idl_method_id_step(ctx, CD_UL_STR,    2, NULL, 0, &CD_INSERT_STEP,    2);
         g_id_cd[3] = idl_method_id_step(ctx, CD_UL_UL,     2, NULL, 0, &CD_DELETE_STEP,    3);
         g_id_cd[4] = idl_method_id_step(ctx, CD_UL_UL_STR, 3, NULL, 0, &CD_REPLACE_STEP,   4);
-        /* §4.11 `[NewObject] Text splitText(unsigned long offset)` — one `unsigned long`, and the declaration
-           is what converts it, so an object argument runs its `valueOf` on the machine like every other. */
         g_id_split_text = idl_method_id_step(ctx, CD_UL_UL, 1, NULL, 0, &CD_SPLIT_STEP, 0);
-        /* §4.11's and §4.14's `constructor(optional DOMString data = "")` — see js_cd_ctor. One declared
-           position, optional FROM position 0, so `new Text()` is a zero-argument call that reaches the body
-           with argc 0 rather than one whose absent argument was stringified to "undefined". */
         g_id_text_ctor = idl_method_id(ctx, CD_STR, 1, js_cd_ctor, 0);
         idl_optional_from(0);
         g_id_comment_ctor = idl_method_id(ctx, CD_STR, 1, js_cd_ctor, 1);
         idl_optional_from(0);
     }
     {
-        /* DOM §4.13 Interface ProcessingInstruction's SEVEN attribute-map members, declared exactly as its IDL
-           writes them:
-             boolean hasAttributes();
-             sequence<DOMString> getAttributeNames();
-             DOMString? getAttribute(DOMString name);
-             undefined setAttribute(DOMString name, DOMString value);
-             undefined removeAttribute(DOMString name);
-             boolean toggleAttribute(DOMString name, optional boolean force);
-             boolean hasAttribute(DOMString name);
-           `force` IS DECLARED IDL_BOOLEAN AND NOT IDL_ANY, for the reason element.c's §4.9 `toggleAttribute`
-           states at its own declaration: IDL_BOOLEAN is IDL_CONCOLIC_FORKS, so `pi.toggleAttribute(n, cfg.on)`
-           explores the removed world as well, where a body's own JS_ToBool over unknown external input would
-           be pinned to the set arm by ECMAScript §7.1.2 ToBoolean's last step. */
+        /* `force` is an IDL_BOOLEAN, so an unknown forks at the conversion. */
         static const IdlArgType PI_NAME[1]   = { IDL_DOMSTRING };
         static const IdlArgType PI_NAME_VAL[2] = { IDL_DOMSTRING, IDL_DOMSTRING };
         static const IdlArgType PI_TOGGLE[2] = { IDL_DOMSTRING, IDL_BOOLEAN };
-        /* §4.13's `constructor(DOMString target, optional DOMString data = "")`. Its own array although its
-           two positions have the same types as PI_NAME_VAL's: document.c's IDL_NSSTR_STR states the rule this
-           follows — an array is read as a claim about the positions it describes, so one shared across two
-           members says whatever the members happen to agree on TODAY, and the day either moves the other is
-           silently re-declared. These two are also the only pair here that is optional from position 1. */
         static const IdlArgType PI_CTOR[2]   = { IDL_DOMSTRING, IDL_DOMSTRING };
 
-        g_id_pi_read[0]  = idl_method_id(ctx, NULL, 0, js_pi_attr_read, 0);   /* hasAttributes */
-        g_id_pi_read[1]  = idl_method_id(ctx, NULL, 0, js_pi_attr_read, 1);   /* getAttributeNames */
-        g_id_pi_read[2]  = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_read, 2);   /* getAttribute */
-        g_id_pi_read[3]  = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_read, 3);   /* hasAttribute */
-        g_id_pi_write[0] = idl_method_id(ctx, PI_NAME_VAL, 2, js_pi_attr_write, 0);   /* setAttribute */
-        g_id_pi_write[1] = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_write, 1);       /* removeAttribute */
-        g_id_pi_write[2] = idl_method_id(ctx, PI_TOGGLE, 2, js_pi_attr_write, 2);     /* toggleAttribute */
-        idl_optional_from(1);   /* §4.13: `toggleAttribute(name, optional force)` */
-        /* §4.13's CONSTRUCTOR — see js_pi_ctor. One declared position beyond the required target, optional
-           FROM position 1, so `new ProcessingInstruction("t")` reaches the body with argc 1 rather than one
-           whose absent argument was stringified to "undefined". */
+        g_id_pi_read[0]  = idl_method_id(ctx, NULL, 0, js_pi_attr_read, 0);
+        g_id_pi_read[1]  = idl_method_id(ctx, NULL, 0, js_pi_attr_read, 1);
+        g_id_pi_read[2]  = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_read, 2);
+        g_id_pi_read[3]  = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_read, 3);
+        g_id_pi_write[0] = idl_method_id(ctx, PI_NAME_VAL, 2, js_pi_attr_write, 0);
+        g_id_pi_write[1] = idl_method_id(ctx, PI_NAME, 1, js_pi_attr_write, 1);
+        g_id_pi_write[2] = idl_method_id(ctx, PI_TOGGLE, 2, js_pi_attr_write, 2);
+        idl_optional_from(1);
         g_id_pi_ctor = idl_method_id(ctx, PI_CTOR, 2, js_pi_ctor, 0);
-        idl_optional_from(1);   /* §4.13: `constructor(DOMString target, optional DOMString data = "")` */
+        idl_optional_from(1);
     }
-    /* §4.4 the three namespace lookups. Each takes a `DOMString?`, so each goes on the shared IDL machine —
-       `n.lookupPrefix({toString(){ … }})` is the page's code exactly like every other DOMString argument. */
-    /* THE THREE ARE ONE DECLARATION PER MEMBER OVER ONE MACHINE, which is what a magic is for — the three
-       algorithms share step 1's coercion and differ only in which walk they call and what they do with its
-       answer. They are STEP declarations because isDefaultNamespace's step 3 forks; see NODE_NS_STEP. */
     g_id_lookup_prefix = idl_method_id_step(ctx, IDL_1NSTR, 1, NULL, 0, &NODE_NS_STEP, 0);
     idl_this_iface(node_is_value, "Node");
     g_id_lookup_ns = idl_method_id_step(ctx, IDL_1NSTR, 1, NULL, 0, &NODE_NS_STEP, 1);
@@ -6243,21 +4712,13 @@ void node_init(JSContext *ctx)
     g_id_root = idl_method_id_dict(ctx, ROOT_ARGS, 1, ROOT_OPTS,
                                    (int)(sizeof(ROOT_OPTS) / sizeof(ROOT_OPTS[0])), js_node_root, 0);
     idl_this_iface(node_is_value, "Node");
-    idl_optional_from(0);   /* §4.4: `getRootNode(optional GetRootNodeOptions options = {})` */
+    idl_optional_from(0);
     node_declare_walkers(ctx);
     node_declare_mixins(ctx);
     realm_declare_intrinsic(node_install_protos);
-    /* THIS COMPONENT'S AGENT-LIFETIME HANDLES — core/agent_state.h. The name is core/platform.c's ROW whose
-       release reaches this one, and node.c has none of its own: element_free calls node_free as the last
-       member of the DOM group's cascade and then runs agent_state_undo("element"), so `element` is whose
-       release undoes these and that call is now what does it.
-
-       Declared here rather than beside the line that sets each one, which is that header's usual rule, because
-       two of them are not set by this function at all: a hook-list length is written by its registrar, which
-       runs once per registrant, and a declaration must run once per agent. node_init is this component's
-       once-per-agent point, latched on g_protos_ready above. A fixture brings up a second agent in one
-       process, sequentially, so the derived undo is exercised: without it the second agent appends its
-       registrations to the first agent's and a hook table fills. */
+    /* This file's agent state (core/agent_state.h), under the `element` row, because element_free calls
+       node_free and then undoes that row. Declared here and not where each is set, because the registrars of
+       the hook lists run once per registrant. */
     agent_state_flag("element", &g_protos_ready, "the DOM interface table, and this component's declaration latch");
     agent_state_ptr("element", &g_agent_rt, "the one runtime §4.4's classes and the wrapper map were declared in");
     agent_state_atom("element", &g_atom_pi_attrs, "DOM §4.13's attribute-map slot key, interned");
@@ -6268,39 +4729,14 @@ void node_init(JSContext *ctx)
     agent_state_flag("element", &g_rwrap_cap, "the per-realm wrapper list table's extent");
     agent_state_flag("element", &g_cc_hook_n, "DOM §4.2.3's children-changed-steps list, its length");
     agent_state_flag("element", &g_moving_hook_n, "DOM §4.2.3's moving-steps list, its length");
-    /* And the two lists themselves, not only their lengths (core/agent_state.h's agent_state_zeroed): a length
-       back at 0 makes a stale entry unreadable and only clearing the table makes it gone, and what a stale
-       entry holds is a function pointer into another component. */
+    /* The lists too, and not only their lengths, since a stale entry is a pointer into another component. */
     agent_state_zeroed("element", g_cc_hooks,
                        "DOM §4.2.3's children-changed-steps list — the hooks themselves");
     agent_state_zeroed("element", g_moving_hooks,
                        "DOM §4.2.3's moving-steps list — the hooks themselves");
 
-    /* THE POOL-ENTRY SLOTS, ONE ROW EACH. An array of slots of an EXISTING kind needs no kind of its own:
-       core/agent_state.h says so at agent_state_zeroed_at — this registry is keyed on a slot's ADDRESS, so
-       `&a[0]` and `&a[1]` are two rows — and this is that sentence used rather than restated.
-
-       THE KIND IS `id` AND NOT `zeroed`, AND THE REASON IS A LINE IN ANOTHER FILE RATHER THAN A PREFERENCE.
-       agent_state_id's pre-init is -1 and agent_state_zeroed's is the zero bytes, and the only reader these
-       slots have is idl_install_method_at's `DCHECK(stepid >= 0, "an IDL member was installed before it was
-       declared")`. -1 is that assert firing BY NAME at the site that would have installed the stale entry;
-       0 PASSES it, and idl_mint_step then mints whatever pool entry 0 grew into and installs it under this
-       member's name. So an undo that wrote the zero image would not undo the state, it would WRITE the
-       defect — and it would write it in the one direction nothing reports, since a page calling the member
-       reaches another member's body rather than a crash.
-
-       WHAT THIS DOES AND DOES NOT COVER, because the two windows have two different mechanisms and a reader
-       who collapses them will delete the wrong one. A declaration decides what the UNDO writes, so it covers
-       the window from element_free to the next node_init — where these slots otherwise keep AGENT ONE'S
-       POOL IDS, which are positive, which pass every assert above, and which install agent one's bodies into
-       agent two's realm. It does NOT cover the FIRST agent, because no undo has run: that window is the C
-       pre-init, which g_id_cd's, g_id_pi_read's and g_id_pi_write's `-1` initialisers cover. A WHAT table
-       drifts loudly: grow the enum and the new entry is NULL, which slot_declare refuses by name.
-
-       WHY THESE ARE NOT BESIDE THE LINES THAT SET THEM, unlike core/agent_state.h's usual rule: the setting
-       lines are inside `{ }` blocks that hold the argument-type arrays, and this function's once-per-agent
-       latch is what entitles any of them to be declared exactly once. The mixin table g_host_ids is the
-       exception: node_declare_mixins resets it whole and declares each slot where it sets it. */
+    /* Declared as ids, whose released value is -1: idl_install_method_at refuses that, where a zero would
+       install the pool's first entry under this member's name. */
     {
         static const char *const CD_WHAT[5] = {
             "DOM §4.10's `substringData` pool entry", "DOM §4.10's `appendData` pool entry",
@@ -6323,14 +4759,10 @@ void node_init(JSContext *ctx)
         for (i = 0; i < (int)(sizeof(g_id_pi_write) / sizeof(g_id_pi_write[0])); i++)
             agent_state_id("element", &g_id_pi_write[i], PI_WRITE_WHAT[i]);
     }
-    /* THE MIXIN DECLARATION LATCH. mixin_install's `DCHECK(g_mixin_declared, ...)` asks whether this agent
-       declared its mixin members, and the flag it reads was set by agent ONE and never given back — so on
-       agent two that assert answered about a previous agent and could not fire. It is the shape this file's
-       hook-list paragraph above is about, one latch further in. */
     agent_state_flag("element", &g_mixin_declared, "the node-mixin declaration latch mixin_install reads");
 }
 
-/* §4.4's INTERFACE PROTOTYPE OBJECTS, FOR ONE REALM — Node, CharacterData, Text and Comment. */
+/* Builds this realm's Node, CharacterData, Text, Comment, CDATASection and ProcessingInstruction prototypes. */
 void node_install_protos(JSContext *ctx)
 {
     JSValue node_p, cd, prev;
@@ -6340,14 +4772,7 @@ void node_install_protos(JSContext *ctx)
     DCHECK(JS_IsNull(prev), "node_install_protos ran twice in one realm");
     JS_FreeValue(ctx, prev);
 
-    /* Node.prototype. §4.4 `interface Node : EventTarget`: every node is one, and only the global was — so
-       `el.addEventListener(...)` was "not a function" on every element a page wired up, which is where
-       testharness.js stopped on eight documents. It belongs here because it is a BASE member, and here it is
-       one function shared by every node rather than a fresh closure on each. */
-    /* §4.4: `Node : EventTarget`. The three members come down the chain from EventTarget.prototype, which is
-       where §2.7 declares them — installing copies onto Node.prototype said they were declared here. Web IDL
-       §3.7.3 Interface prototype object builds the object OVER that parent, so the chain is established here
-       rather than patched on afterwards. */
+    /* §4.4's Node inherits EventTarget. */
     node_p = event_target_derived_proto(ctx);
     idl_interface_tag(ctx, node_p, "Node");
     node_install_walkers(ctx, node_p);
@@ -6362,33 +4787,19 @@ void node_install_protos(JSContext *ctx)
     idl_install_method(ctx, node_p, "getRootNode", g_id_root);
     JS_SetClassProto(ctx, g_node_class, JS_DupValue(ctx, node_p));
 
-    /* CharacterData.prototype — §4.10, `interface CharacterData : Node`, so it INHERITS from Node.prototype
-       rather than repeating its members. */
     cd = JS_NewObjectProto(ctx, node_p);
     CHECK(!JS_IsException(cd), "CharacterData.prototype could not be allocated");
     idl_interface_tag(ctx, cd, "CharacterData");
     idl_install_accessor_this(ctx, cd, "length", js_cd_get_length, 0, -1, character_data_is, "CharacterData");
     idl_install_accessor_this(ctx, cd, "data", js_cd_get_data, 0, g_id_data, character_data_is, "CharacterData");
     {
-        /* THE `length` COLUMN IS GONE FROM THIS TABLE because Web IDL §3.7.7 Operations computes it — it read
-           `{ 2, 1, 2, 2, 3 }`, which is each member's DECLARED ARITY and is what §3.7.7 explicitly is not:
-           §4.10's `replaceData(unsigned long offset, unsigned long count, DOMString data)` has three REQUIRED
-           arguments so the two numbers happen to agree here, and they stop agreeing the moment one of these
-           members gains an optional argument. See idl_member_length_of. */
         static const char *const CD_NAMES[5] = { "substringData", "appendData", "insertData",
                                                  "deleteData", "replaceData" };
         int k;
         for (k = 0; k < 5; k++)
             idl_install_method(ctx, cd, CD_NAMES[k], g_id_cd[k]);
     }
-    /* DOM §4.2.8 Mixin ChildNode: `CharacterData includes ChildNode` — `textNode.remove()` is real, and a page
-       that tears down text with it had nothing. ParentNode is NOT included: character data has no children.
-       (This cited "§4.10", which is Interface CharacterData and states no `includes` at all — every one of
-       them is written in the MIXIN's own section, which is why the number moves and the title does not.) */
     node_install_child_mixin(ctx, cd, character_data_is, "CharacterData");
-    /* DOM §4.2.7 Mixin NonDocumentTypeChildNode: `CharacterData includes NonDocumentTypeChildNode` — a Text
-       node's `nextElementSibling` is real, which is how a page walks off a text node to the element after it,
-       and how lit-html finds a part's node from a marker comment. */
     node_install_non_doctype_child_mixin(ctx, cd, character_data_is, "CharacterData");
     {
         JSValue text_proto = JS_NewObjectProto(ctx, cd);
@@ -6396,30 +4807,14 @@ void node_install_protos(JSContext *ctx)
         CHECK(!JS_IsException(text_proto) && !JS_IsException(comment_proto),
               "a CharacterData-derived prototype could not be allocated");
         idl_interface_tag(ctx, text_proto, "Text");
-        /* §4.11's OWN two members. `Text : CharacterData` adds exactly these, and a Text prototype with
-           nothing on it is what made `splitText` absent while `nodeType === 3` answered — the shape this
-           engine treats as worst, because nothing throws until the page's own call does. */
         idl_install_method(ctx, text_proto, "splitText", g_id_split_text);
         idl_install_accessor(ctx, text_proto, "wholeText", js_text_whole, 0, -1);
-        /* §4.2.9: `Text includes Slottable`, and the mixin is one member — `assignedSlot`. A Text node is a
-           slottable exactly like an element, which is what makes an unnamed `<slot>` collect a host's text. */
+        /* §4.2.9 "Mixin Slottable", which Text includes. */
         slot_install_slottable_mixin(ctx, text_proto);
         idl_interface_tag(ctx, comment_proto, "Comment");
         {
-            /* §4.12 `interface CDATASection : Text` — no members of its own.
-               §4.13 Interface ProcessingInstruction — `target` and the SEVEN attribute-map members, which is
-               everything §4.13 declares on the prototype. The map itself is the component above.
-               The map is per-node state held as a JS value on a hidden slot, which the per-flow delta captures
-               like any property write. It is not materialized at creation: a processing instruction is created
-               by the Lexbor factory at three places, two of them (core/xml/xml_tree.c's XML parse and
-               document.c's createProcessingInstruction) outside this component, so the component above states
-               the invariant that makes an absent slot exact instead.
-               WHAT IS STILL NOT COVERED, and is a residual of its own at the interface object below:
-               §4.13's `constructor(DOMString target, optional DOMString data = "")`. It is NOT blocked on
-               anything here — see node_install_interfaces.
-               `sheet` IS A DIFFERENT QUESTION AND NEVER WAS PART OF THIS ONE: it is not DOM's at all. CSSOM
-               declares `ProcessingInstruction includes LinkStyle`, so it is a mixin member owned by the
-               stylesheet component, and it would be absent here even with every §4.13 member built. */
+            /* §4.12's CDATASection has no members of its own. §4.13's `sheet` is CSSOM's LinkStyle, which the
+               stylesheet component owns. */
             JSValue cdata_proto = JS_NewObjectProto(ctx, text_proto);
             JSValue pi_proto = JS_NewObjectProto(ctx, cd);
             CHECK(!JS_IsException(cdata_proto) && !JS_IsException(pi_proto),
@@ -6451,17 +4846,10 @@ JSValue node_chardata_proto(JSContext *ctx)
 {
     JSValue proto = JS_GetClassProto(ctx, g_chardata_class);
     DCHECK(!JS_IsNull(proto), "CharacterData.prototype was asked for in a realm that never ran its install");
-    return proto;   /* OWNED */
+    return proto;
 }
 
-/* THE INTERFACE OBJECTS — `Node`, `CharacterData`, `Text`, `Comment` as globals with their prototypes. Without
-   them `Node.ELEMENT_NODE` (which is how a page spells a nodeType test) and `x instanceof Text` had nothing to
-   read, and the platform-names list made reading the global a THROW rather than app state, so a page that
-   feature-tested this way stopped there. §4.4's constants live on the interface object as well as the
-   prototype, which is why one table installs both.
-   None of the four is CONSTRUCTIBLE — the DOM gives Node and CharacterData no constructor at all, and Text and
-   Comment take a `DOMString data` this engine creates through document.createTextNode. Calling one is a
-   TypeError, which is what an interface object with no [Constructor] does. */
+/* The interface object of an interface that declares no constructor. */
 static JSValue js_node_iface_ctor(JSContext *ctx, JSValueConst nt, int argc, JSValueConst *argv)
 {
     (void)nt; (void)argc; (void)argv;
@@ -6479,12 +4867,9 @@ void node_install_interface_ctor(JSContext *ctx, JSValueConst global, const char
 {
     DCHECK(JS_IsObject(proto), "a DOM interface object was installed with no prototype behind it");
     CHECK(!JS_IsException(ctor), "a DOM interface object could not be allocated");
-    JS_SetConstructor(ctx, ctor, proto);   /* .prototype and .constructor, both directions, one call */
-    /* Web IDL §3.7.1 Interface object: an interface object whose interface inherits another has that
-       interface's object as its [[Prototype]], which is what makes `Text.ELEMENT_NODE` read §4.4's constants
-       off Node's object and `HTMLDivElement.__proto__` be HTMLElement. Every interface installed here inherits
-       one (Node inherits EventTarget). Which constants an object carries is stated by the caller that names the
-       interface (node_install_interfaces), not here. */
+    JS_SetConstructor(ctx, ctor, proto);
+    /* Web IDL §3.7.1 "Interface object": its [[Prototype]] is the inherited interface's object, which is how
+       `Text.ELEMENT_NODE` finds Node's constant. */
     idl_interface_object_inherit(ctx, ctor, proto);
     idl_define_global_property_reference(ctx, global, name, ctor);
 }
@@ -6496,23 +4881,12 @@ void node_install_interfaces(JSContext *ctx, JSValueConst global)
         JSValue np = node_proto(ctx), cdp = node_chardata_proto(ctx);
         JSValue tp = node_type_proto(ctx, LXB_DOM_NODE_TYPE_TEXT);
         JSValue cmp = node_type_proto(ctx, LXB_DOM_NODE_TYPE_COMMENT);
-        /* §4.4's constants, on the ONE interface object Web IDL §3.7.5 Constants also puts them on — built
-           here by the same §3.7.1 call every other interface object in this engine is built by, so that which
-           interface they belong to is the argument beside them rather than a run-time comparison inside a
-           shared helper. media_element.c states §4.8.11's the same way. */
+        /* Web IDL §3.7.5 "Constants" puts them on the interface object too. */
         JSValue node_ctor = idl_interface_object(ctx, "Node", np);
         JS_SetPropertyFunctionList(ctx, node_ctor, js_node_consts,
                                    (int)(sizeof(js_node_consts) / sizeof(js_node_consts[0])));
         node_install_interface_ctor(ctx, global, "Node", np, node_ctor);
         node_install_interface(ctx, global, "CharacterData", cdp);
-        /* §4.11 AND §4.14 DECLARE CONSTRUCTORS, so their interface objects are built with §3.7.1's
-           [[Construct]] steps rather than with the shared throw — see js_cd_ctor. Everything else about the
-           object is unchanged: node_install_interface_ctor is the same call the throwing ones reach, so
-           `Text.ELEMENT_NODE` still reads §4.4's constants off Node's interface object exactly as before.
-           CharacterData and CDATASection keep the throw because their IDL declares no constructor, which is
-           what makes `node_install_interface` the right call for them and not a default. §4.13's
-           ProcessingInstruction WAS listed beside them and is not one: its IDL declares a constructor and it
-           now gets one — see the install below, and js_pi_ctor. */
         DCHECK(g_id_text_ctor >= 0 && g_id_comment_ctor >= 0,
                "Text and Comment were installed before node_init declared §4.11's and §4.14's constructors");
         node_install_interface_ctor(ctx, global, "Text", tp,
@@ -6522,16 +4896,6 @@ void node_install_interfaces(JSContext *ctx, JSValueConst global)
         node_install_interface_ctor(ctx, global, "Comment", cmp,
                                     idl_step_constructor(ctx, "Comment", g_id_comment_ctor));
         node_install_interface(ctx, global, "CDATASection", csp);
-        /* DOM §4.12 Interface CDATASection declares no constructor, so its throw is the SPEC — which is what
-           makes `node_install_interface` the right call for it and not a default.
-           DOM §4.13 Interface ProcessingInstruction's IS NOT, AND THE RESIDUAL THAT SAID SO IS RETIRED HERE
-           BECAUSE ITS THING IS BUILT. It named the block: §4.13 shares "initialize a ProcessingInstruction
-           node pi, with target and data" between its own constructor and §4.5's createProcessingInstruction,
-           this engine had that algorithm INLINE in document.c's js_doc_create_xml_node, and a second copy is
-           what CLAUDE.md forbids — so the constructor could not be written until the lift was. It is
-           node_pi_create, node.h states which of the algorithm's five steps land where, and its step 5 is
-           discharged by the ABSENT attribute-map slot exactly as that residual's own recorded correction said
-           it would be: nothing here stores a map, and that is the whole of what the lift owed. */
         DCHECK(g_id_pi_ctor >= 0,
                "ProcessingInstruction was installed before node_init declared §4.13's constructor");
         node_install_interface_ctor(ctx, global, "ProcessingInstruction", pip,
@@ -6546,11 +4910,7 @@ void node_install_interfaces(JSContext *ctx, JSValueConst global)
 void node_free(JSRuntime *rt)
 {
     int i;
-    /* The two slots this file claimed in other components, given back. Each is a C function pointer that
-       another component holds and that names code in this one, so a release that kept it would leave the
-       solver and the events layer calling into a DOM group the cascade above has already torn down. The
-       claimant releases, the receiver asserts; core/platform.c's reverse-declaration order is what runs
-       `element` before `event_target`, and solver_agent_free runs after the whole platform. */
+    /* Both are pointers into this file. The claimant releases them, and the receivers assert it. */
     event_target_set_tree(NULL);
     engine_set_wrap_stats(NULL);
     for (int ns = 0; ns < LXB_NS__LAST_ENTRY; ns++)
@@ -6558,20 +4918,13 @@ void node_free(JSRuntime *rt)
                "a namespace's element-interface resolver was still registered when the node layer was released — "
                "core/html/html_element.c and core/svg/svg_element.c claim theirs and give them back at their "
                "frees, which the DOM group's own cascade runs first");
-    /* §4.2.3's two hook-list lengths are not reset here: both are declared to core/agent_state.h in node_init,
-       so agent_state_undo("element") puts them back and agent_state_check_released asserts it. */
-    /* BEFORE the walk, because the walk is what would do the damage: every entry below holds a reference
-       belonging to the runtime that declared this layer, and freeing them through a different one is a heap
-       corruption the walk cannot report afterwards. `g_agent_rt == NULL` is the idempotent second call
-       element_free's own comment records. */
+    /* Before the walk below, which frees every record through `rt`. */
     DCHECK(g_agent_rt == NULL || g_agent_rt == rt,
            "the node layer is being released by a runtime that is not the one that declared it — the identity "
            "map holds a reference per node belonging to that other runtime, and this release would free them "
            "through this one");
     g_agent_rt = NULL;
-    /* §4.13's attribute-map slot key, given back BELOW the runtime assert above and beside the wrapper walk
-       below, because both are the same kind of release: a reference belonging to the runtime that declared
-       this layer. A map written under it lives on a wrapper the walk releases. */
+    /* A map stored under this key is on a wrapper that the walk below releases. */
     JS_FreeAtomRT(rt, g_atom_pi_attrs);
     g_atom_pi_attrs = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_pi_attrs_key);
@@ -6584,10 +4937,7 @@ void node_free(JSRuntime *rt)
     DCHECK(g_wrap_n == 0, "a wrapper record survived the walk over every realm's list — a record no list names");
     free(g_rwraps);
     g_rwraps = NULL; g_rwrap_n = g_rwrap_cap = 0;
-    /* The prototypes are the REALMS' — each is released with its context. What the AGENT holds is the table of
-       CLASS IDS, which is not a reference to anything. */
     g_protos_ready = 0;
-    /* AND THE CASCADE REACHED THIS FILE — what entitles element_free's last line to put back the three
-       hook-list lengths and the rest of this file's ten. See core/agent_state.h's agent_state_reached. */
+    /* Lets element_free undo this file's agent state (core/agent_state.h's agent_state_reached). */
     agent_state_reached("element");
 }
