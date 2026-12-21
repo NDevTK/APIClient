@@ -72,16 +72,17 @@ void input_value_user_edit(JSContext *ctx, JSValueConst wrap, const char *src, c
    ITS ONE CALL SITE is core/dom/element.c's element_attr_changed, beside media_element_attr_changed and
    html_option_attr_changed.
 
-   NAMED RESIDUAL — the steps built here are HTML §4.10.5's 1, 2, 3, 6 and 7-9; its steps 4 and 5 are NOT
-   built, and each needs a component this file does not own:
-     - HTML §4.10.5 step 4 ("Update the element's rendering and behavior to the new state's") has no renderer
-       to tell.
-     - HTML §4.10.5 step 5 ("Signal a type change for the element. (The Radio Button state uses this, in
-       particular.)") has no site anywhere in this engine — grep finds no radio button group at all — so the
-       next diff builds §4.10.5.1.16's group beside this call. Its absence shows as two `type=radio` controls
-       of one name both reporting `checked` after one is switched to radio last. */
+   Step 5 ("Signal a type change for the element. (The Radio Button state uses this, in particular.)") is
+   core/html/input_checkedness.h's input_checkedness_attr_changed, called beside this. */
 void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
                               const char *old_val, size_t old_len);
+
+/* §4.10.5's reset algorithm: the dirty value flag and dirty checkedness flag false, the value and checkedness the
+   content attributes', the list of selected files empty. */
+void input_value_reset(JSContext *ctx, JSValueConst wrap);
+/* §4.10.5's cloning steps for the value and its dirty value flag, for any two nodes; the checkedness is
+   input_checkedness_cloned's. */
+void input_value_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy);
 
 /* §4.10.5.4's `files`, declared once per AGENT and installed on HTMLInputElement.prototype — the same three
    calls §4.10.21's constraint validation makes, from the same places, because the member goes on a prototype

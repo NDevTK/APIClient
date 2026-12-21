@@ -401,6 +401,19 @@ bool ui_event_reinit(JSContext *ctx, JSValueConst ev, JSValueConst type, bool bu
     return true;
 }
 
+void ui_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init)
+{
+    JSValue slots = ue_slots(ctx, ev);
+    unsigned i;
+
+    DCHECK(JS_IsObject(slots), "a UIEvent's state was read from something with no UIEvent slots");
+    JS_SetPropertyStr(ctx, (JSValue)init, "detail", JS_GetPropertyStr(ctx, slots, "detail"));
+    JS_FreeValue(ctx, slots);
+    for (i = 0; i < UI_MODIFIER_N; i++)
+        if (ui_event_modifier_state(ctx, ev, UI_MODIFIER[i].modifier))
+            JS_SetPropertyStr(ctx, (JSValue)init, UI_MODIFIER[i].member, JS_TRUE);
+}
+
 void ui_event_set_detail(JSContext *ctx, JSValueConst ev, int32_t detail)
 {
     JSValue slots = ue_slots(ctx, ev);

@@ -28,6 +28,7 @@
 #include "core/html/declarative_shadow.h"
 #include "solver/concolic.h"
 #include "core/html/html_parse.h"    /* the ONE place an HTML parser is made — that header owns the token bytes */
+#include "core/html/html_details.h"
 #include "core/html/html_script.h"
 #include "core/html/media_element.h"
 #include "core/html/event_handler_attribute.h"
@@ -528,6 +529,8 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
            here, not at insertion. The target's node document decides whether its image is fetched, so a
            template's contents fetch nothing. */
         image_input_parsed(ctx, s->frag, fragment_target(s));
+        /* HTML §4.11.1's details attribute change steps for the fragment's `open` attributes, at creation too. */
+        html_details_parsed(ctx, s->frag);
         /* NO §4.8.4.3.2 WALK OVER THIS FRAGMENT, and that is a statement rather than an omission. An `img`'s
            mutation list already contains "the img HTML element insertion steps", and every node of this
            fragment that reaches a document goes through §4.2.3 insert step 7's shadow-including inclusive

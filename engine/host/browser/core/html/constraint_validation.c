@@ -39,6 +39,7 @@
 #include "core/html/custom_elements.h"
 #include "core/html/element_internals.h"
 #include "core/html/html_form.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/input_number.h"
 #include "core/html/input_value.h"
 #include "core/idl_args.h"
@@ -287,40 +288,21 @@ static bool cv_multiple_values(JSContext *ctx, JSValueConst wrap)
     return html_form_input_state(n) == INPUT_STATE_EMAIL && cv_has(cv_elem(wrap), "multiple");
 }
 
-/* §4.10.5.1.16's RADIO BUTTON GROUP: every `input` in the Radio Button state, in the same tree, with the same
-   form owner (or both none), whose non-empty `name` attributes are equal. `*pany_required` is the group's own
-   required-ness, which is a property of the GROUP and not of the element — "if AN element in the radio button
-   group is required, and all of the input elements in the group have a checkedness that is false". */
+/* What §4.10.5.1.16's constraint validation asks of the radio button group: whether any member, `wrap` included, is
+   required, and whether any is checked. */
 static void cv_radio_group(JSContext *ctx, JSValueConst wrap, bool *pany_required, bool *pany_checked)
 {
-    lxb_dom_node_t *n = node_of(wrap), *c, *root = node_root(node_of(wrap));
-    lxb_dom_element_t *el = cv_elem(wrap);
-    size_t namelen = 0, olen = 0;
-    const char *name = cv_attr(el, "name", &namelen);
-    JSValue owner = html_form_owner_of(ctx, wrap);
+    lxb_dom_element_t *el = cv_elem(wrap), *m;
+    RadioGroupWalk w;
 
     *pany_required = cv_has(el, "required");
-    *pany_checked = html_form_control_checked(ctx, wrap);
-    if (!name || !namelen) { JS_FreeValue(ctx, owner); return; }   /* an unnamed radio's group is itself */
-    for (c = root; c; c = node_next_in(c, root)) {
-        if (c != n && c->type == LXB_DOM_NODE_TYPE_ELEMENT && cv_tag_is(c, "input") &&
-            html_form_input_state(c) == INPUT_STATE_RADIO) {
-            lxb_dom_element_t *ce = lxb_dom_interface_element(c);
-            const char *cname = cv_attr(ce, "name", &olen);
-
-            if (cname && olen == namelen && memcmp(cname, name, namelen) == 0) {
-                JSValue w = node_wrap(ctx, c), co = html_form_owner_of(ctx, w);
-
-                if (JS_VALUE_GET_PTR(co) == JS_VALUE_GET_PTR(owner)) {
-                    if (cv_has(ce, "required")) *pany_required = true;
-                    if (html_form_control_checked(ctx, w)) *pany_checked = true;
-                }
-                JS_FreeValue(ctx, co);
-                JS_FreeValue(ctx, w);
-            }
+    *pany_checked = input_checkedness(el);
+    if (radio_group_begin(ctx, &w, el))
+        while ((m = radio_group_next(ctx, &w)) != NULL) {
+            if (cv_has(m, "required")) *pany_required = true;
+            if (input_checkedness(m)) *pany_checked = true;
         }
-    }
-    JS_FreeValue(ctx, owner);
+    radio_group_end(ctx, &w);
 }
 
 /* ---- §4.10.5.3.6's COMPILED PATTERN REGULAR EXPRESSION -------------------------------------------------------

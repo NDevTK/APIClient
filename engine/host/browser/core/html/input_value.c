@@ -82,6 +82,7 @@
 #include "core/html/date_time_microsyntax.h"
 #include "core/html/enumerated_attribute.h"
 #include "core/html/html_form.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/input_number.h"
 #include "core/html/input_value.h"
 #include "core/html/number_microsyntax.h"
@@ -942,6 +943,28 @@ void input_files_clear(JSContext *ctx, JSValueConst wrap)
     fresh = file_list_new_empty(ctx);
     iv_files_store(ctx, el, fresh);
     JS_FreeValue(ctx, fresh);
+}
+
+void input_value_reset(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_element_t *el;
+    HtmlInputState st = iv_state_of(wrap, &el);
+
+    DCHECK(st != INPUT_STATE_NONE, "§4.10.5's reset algorithm ran on an element that is not an `input`");
+    node_internal_slot_clear(ctx, lxb_dom_interface_node(el), IV_VALUE);
+    input_checkedness_reset(ctx, el);
+    if (st == INPUT_STATE_FILE) input_files_clear(ctx, wrap);
+    text_control_selection_value_changed(ctx, wrap);
+}
+
+void input_value_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy)
+{
+    JSValue v;
+
+    if (html_form_input_state(src) == INPUT_STATE_NONE) return;
+    v = node_internal_slot(src, IV_VALUE);
+    if (!JS_IsUninitialized(v)) node_internal_slot_set(ctx, copy, IV_VALUE, v);
+    JS_FreeValue(ctx, v);
 }
 
 /* §4.10.5.1.17's UPDATE THE FILE SELECTION for `wrap`, given the files the user's selection produced:

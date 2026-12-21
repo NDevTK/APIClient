@@ -84,6 +84,9 @@ void    event_set_target(JSContext *ctx, JSValueConst ev, JSValueConst target);
 void    event_set_current(JSContext *ctx, JSValueConst ev, JSValueConst current);
 /* isTrusted; §2.7's dispatchEvent step 2 sets it to false. */
 void    event_set_trusted(JSContext *ctx, JSValueConst ev, bool trusted);
+/* §2.9's invoke step 11, which gives the event a legacy type for one inner invoke and its own type back. `type` is
+   a String, borrowed. */
+void    event_set_type(JSContext *ctx, JSValueConst ev, JSValueConst type);
 /* §2.2's isTrusted, read. */
 bool    event_is_trusted(JSContext *ctx, JSValueConst ev);
 /* §2.9 steps 7 to 10 together: eventPhase NONE, currentTarget null, the path empty, and the dispatch and the

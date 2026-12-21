@@ -22,6 +22,9 @@ bool pointer_event_is_value(JSContext *ctx, JSValueConst v);
    is the algorithm's flag, which `click()` sets (HTML §6.5). Its pointerId is -1 and its pointerType empty, as
    in Chrome 159. A person's click is pointer_event_new_trusted's. Owned; JS_EXCEPTION with the throw live. */
 JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view, bool not_trusted);
+/* The click HTML §4.10.4's label makes on its labeled control, a MouseEvent `underlying` being the label's own: its
+   position, `detail`, key modifier state and isTrusted, as Chrome 159.0.8154.112 copies them. */
+JSValue pointer_event_new_simulated_click(JSContext *ctx, JSValueConst view, JSValueConst underlying);
 
 /* A trusted event of a pointing device, named `type`. `init` is a converted PointerEventInit (idl_slots_new)
    filled from the device's state, borrowed. core/input/mouse_event_manager.c is the caller. Owned; JS_EXCEPTION

@@ -510,19 +510,30 @@ void event_target_erase_all(JSContext *ctx, JSValueConst target);
    an activation target while it builds the propagation path (the nearest entry, target first, that has one) and
    runs it after the walk, only if nothing called preventDefault, which is the whole of what `preventDefault`
    means on a click.
-   The two halves are declared by whoever owns the element, as the tree walk is: `has` answers whether that
-   element has one; `run` performs it as a step (§4.6.5's is a navigation, and a fetch suspends the asking flow),
-   with a step's return contract (JS_STEP_YIELD to be re-entered, JS_STEP_DONE when finished) and its own state on
-   the dispatch machine, which holds the suspension: `phase` and `req`, and `ua_phase`, its byte for a question
-   over §6.4.1's activation state (user_activation.h), which forks on `h`, the dispatch machine's header, as
+   The members are declared by whoever owns the element, as the tree walk is: `has` answers whether that element
+   has one; `run` performs it as a step (§4.6.5's is a navigation, and a fetch suspends the asking flow), with a
+   step's return contract (JS_STEP_YIELD to be re-entered, JS_STEP_DONE when finished) and its own state on the
+   dispatch machine, which holds the suspension: `phase` and `req`, and `ua_phase`, its byte for a question over
+   §6.4.1's activation state (user_activation.h), which forks on `h`, the dispatch machine's header, as
    §7.3.1.7 step 8's popup blocker does. A behaviour that runs the page's code parks on a call (step_call_run)
    in the request buffer `cb` (`cb_cap` slots) under `call_phase`, answering JS_STEP_CALL with `out_cb` and
-   `out_argc` set; `in` is the answer a re-entry carries, which `run` consumes on every entry. One claimant, and
-   a null pair gives it back (see event_target_set_tree). */
-typedef int (*EventActivationRun)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
-                                  uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
-                                  uint32_t *req, JSValue **out_cb, int *out_argc);
-void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el), EventActivationRun run);
+   `out_argc` set; `in` is the answer a re-entry carries, which `run` consumes on every entry. */
+typedef int (*EventActivationRun)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
+                                  JSValueConst pre_state, uint8_t *phase, uint8_t *ua_phase, uint8_t *call_phase,
+                                  JSValue *cb, int cb_cap, JSValue in, uint32_t *req, JSValue **out_cb,
+                                  int *out_argc);
+/* `pre` is the legacy-pre-activation behavior (step 6.12), before any listener runs, and `canceled` the
+   legacy-canceled-activation behavior (step 12.2), in place of `run` for a canceled event. `pre` returns what
+   the other two need of the state it changed (owned; JS_UNDEFINED for an element with no such behavior), which
+   the dispatch holds and hands them as `pre_state`. Neither runs the page's code. */
+typedef struct {
+    bool (*has)(JSContext *ctx, JSValueConst el);
+    JSValue (*pre)(JSContext *ctx, JSValueConst el);
+    void (*canceled)(JSContext *ctx, JSValueConst el, JSValueConst pre_state);
+    EventActivationRun run;
+} EventActivation;
+/* `ops` is static storage. One claimant, and NULL gives it back (see event_target_set_tree). */
+void event_target_set_activation(const EventActivation *ops);
 /* The ENGINE firing its own event at `target`, ON A TASK SOURCE. One §2.9 dispatch, and the caller's standard
    is what selects this reach rather than the request one below: it is for a caller whose spec says "QUEUE a
    task … to fire an event named X" and for no other. A fire the standard states as a bare synchronous step —
@@ -579,5 +590,10 @@ typedef JSValue EventFireCb[EVENT_FIRE_CB_SLOTS];
 int  event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst target,
                            JSValueConst ev, JSValueConst target_override, JSValue in,
                            bool *pnot_canceled, JSValue **out_cb, int *out_argc);
+/* The same request for the click `ev` that the engine performs on `target` for another element's activation
+   behavior (HTML §4.10.4's label), under HTML §6.5's click() steps 1 to 3 and 5: nothing on a disabled form
+   control or while a click on `target` is in progress. */
+int  event_target_simulated_click_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst target,
+                                      JSValueConst ev, JSValue in, JSValue **out_cb, int *out_argc);
 
 #endif

@@ -2208,6 +2208,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/actsdispatch.h"
 #include "fixture/actskey.h"
 #include "fixture/actspress.h"
+#include "fixture/checkact.h"
+#include "fixture/checkclick.h"
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
@@ -2900,6 +2902,8 @@ TF_DOCS[] = {
     { "actsdispatch", HTML_ACTSDISPATCH },
     { "actskey", HTML_ACTSKEY },
     { "actspress", HTML_ACTSPRESS },
+    { "checkact", HTML_CHECKACT },
+    { "checkclick", HTML_CHECKCLICK },
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },

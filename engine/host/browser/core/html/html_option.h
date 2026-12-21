@@ -71,6 +71,9 @@ JSValue html_option_text(JSContext *ctx, lxb_dom_element_t *opt);
    `select.value` and `select.selectedIndex` setters and the user's "pick an option" are its other three writers
    and none of them exists here yet. */
 bool html_option_dirtiness(const lxb_dom_element_t *opt);
+/* The option's part of §4.10.7's reset algorithm for select elements: its selectedness is that of its `selected`
+   attribute again, and its dirtiness false. */
+void html_option_reset(JSContext *ctx, lxb_dom_element_t *opt);
 
 /* §4.10.10's ATTRIBUTE CHANGE STEPS for `selected`: "Whenever an option element's selected attribute is added,
    if its dirtiness is false, its selectedness must be set to true. Whenever an option element's selected

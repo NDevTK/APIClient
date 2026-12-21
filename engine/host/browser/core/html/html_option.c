@@ -121,6 +121,16 @@ static void option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt)
     node_internal_slot_set(ctx, lxb_dom_interface_node(opt), OPT_DIRTINESS, JS_TRUE);
 }
 
+void html_option_reset(JSContext *ctx, lxb_dom_element_t *opt)
+{
+    static const char *const SLOT[] = { OPT_DIRTINESS, OPT_SELECTEDNESS };
+    size_t i;
+
+    for (i = 0; i < sizeof SLOT / sizeof SLOT[0]; i++)
+        if (!JS_IsUninitialized(node_internal_slot(lxb_dom_interface_node(opt), SLOT[i])))
+            node_internal_slot_clear(ctx, lxb_dom_interface_node(opt), SLOT[i]);
+}
+
 /* §4.10.10's attribute change steps — see the header for the sentence they are. */
 void html_option_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
                               const char *old_val, const char *val)

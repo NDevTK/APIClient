@@ -10,8 +10,9 @@
 
 /* The act that runs `fn` as an event listener in this realm's document, as one step of a PoC envelope's
    `acts` list — `{"kind":"click","target":"#id","type":"click"}` — or NULL when no node of the document and not
-   its Window holds `fn` as a listener of a type a page user can cause. `kind` is `click` for a click and
-   `dispatch` for another user-interface event, `input` for a person typing into the text control whose
+   its Window holds `fn` as a listener of a type a page user can cause. `kind` and `type` are `click` for a click,
+   which is also what runs an `input` or `change` listener of a checkbox or radio button, and `kind` is `dispatch`
+   for another user-interface event, `input` for a person typing into the text control whose
    `input`, `keyup` or `change` listener `fn` is, `drop` for a person dropping a file on the target, `message`
    for a postMessage to the Window; `target` is a locator a page script can resolve (`#id` for a unique
    identifier, otherwise a tag path from the document element, or `document` / `window`); `handler` is the

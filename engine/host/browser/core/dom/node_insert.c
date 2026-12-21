@@ -26,10 +26,12 @@
 #include "core/dom/slot.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
+#include "core/html/html_details.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_image.h"
 #include "core/html/html_link.h"
+#include "core/html/input_checkedness.h"
 #include "core/svg/svg_uri_reference.h"
 #include "core/timing/thread_work.h"
 #include "solver/observed_world.h"
@@ -316,6 +318,11 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
             html_image_inserted(ctx, lxb_dom_interface_element(n));
             /* SVG 2 §16.1.7's processing time for a parsed `use` element's `href`: it is connected now. */
             svg_uri_reference_inserted(ctx, lxb_dom_interface_element(n));
+            /* HTML §4.10.5.1.16's radio button group, whose last checked member of the markup stays checked. */
+            input_checkedness_group_changed(ctx, lxb_dom_interface_element(n));
+            /* HTML §4.11.1's details attribute change steps for the markup's `open`, then its insertion steps. */
+            html_details_parser_attributes(ctx, n);
+            html_details_insertion_steps(ctx, lxb_dom_interface_element(n));
             /* HTML §4.11.4's dialog HTML element insertion steps: a parsed `<dialog open>` is set up here, since
                its attribute arrived before the insert and the attribute change steps saw it disconnected. */
             if (html_dialog_is_dialog(n)) {

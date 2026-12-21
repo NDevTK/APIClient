@@ -25,7 +25,6 @@
 #include "solver/solve.h"
 #include "solver/concolic.h"
 #include "core/html/hyperlink.h"
-#include "core/html/activation_behavior.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/html/html_base_element.h"
 #include "core/dom/element.h"
@@ -555,8 +554,6 @@ void hyperlink_declare(JSContext *ctx)
         g_hl_set[i] = HL_M[i].readonly ? -1
                                        : idl_setter_id(ctx, IDL_USVSTRING, false, js_link_set, HL_M[i].member);
     g_hl_tostring = idl_method_id(ctx, NULL, 0, js_link_tostring, 0);
-    /* DOM §2.9 "Dispatching events" asks one pair of functions for every element's activation behavior. */
-    event_target_set_activation(activation_behavior_has, activation_behavior_run);
 }
 
 void hyperlink_free(void)
@@ -564,9 +561,6 @@ void hyperlink_free(void)
     int i;
 
     DCHECK(g_hl_tostring >= 0, "§4.6.3 was released in an agent that never declared it");
-    /* event_target.c would otherwise keep a pointer into this component; event_target_free asserts that it does
-       not. */
-    event_target_set_activation(NULL, NULL);
     for (i = 0; i < HL_N; i++) g_hl_set[i] = -1;
     g_hl_tostring = -1;
 }

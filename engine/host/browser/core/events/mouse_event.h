@@ -21,6 +21,9 @@ JSValue mouse_event_new(JSContext *ctx);
 /* Whether `v` is a MouseEvent or of an interface that inherits it: the brand of the members, and what DOM §2.9
    step 6.4 asks of an activation event. */
 bool mouse_event_is(JSContext *ctx, JSValueConst v);
+/* Writes `ev`'s position, `detail` and key modifier state onto `init`, a converted MouseEventInit (idl_slots_new),
+   as the members that initialize them. */
+void mouse_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init);
 
 /* The Event, UIEvent and MouseEvent halves of an event of an interface that inherits this one (DOM §2.5).
    `init` is the converted dictionary, or JS_UNDEFINED for un-initialized values, and `proto` is consumed.

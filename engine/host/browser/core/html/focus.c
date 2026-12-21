@@ -36,6 +36,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/html/focus.h"
 #include "core/html/global_attributes.h"
+#include "core/html/html_details.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_element.h"
 #include "core/html/html_form.h"
@@ -305,19 +306,6 @@ static bool node_is_inert(JSContext *ctx, const lxb_dom_node_t *n)
     return html_dialog_node_is_blocked_by_modal_dialog(ctx, n);
 }
 
-/* §4.11.2 "The summary element"'s summary for its parent details. */
-static bool el_is_summary_for_parent_details(const lxb_dom_node_t *n)
-{
-    const lxb_dom_node_t *p, *c;
-
-    if (!el_is(n, "summary")) return false;
-    p = n->parent;
-    if (!el_is(p, "details")) return false;                       /* step 3 */
-    for (c = p->first_child; c; c = c->next)                      /* step 4 */
-        if (el_is(c, "summary")) return c == n;
-    return false;
-}
-
 /* The elements §6.6.3 suggests as focusable areas. Not the getter's list (el_tabindex_default_is_zero), which
    has no conditions. An element with `draggable` is not here, since this user agent starts no drag without a
    pointing device.
@@ -335,7 +323,7 @@ static bool el_is_ua_focusable(const lxb_dom_node_t *n)
         const lxb_char_t *t = el_attr(n, "type", &len);
         return !(t && len == 6 && !strncasecmp((const char *)t, "hidden", 6));
     }
-    if (el_is(n, "summary")) return el_is_summary_for_parent_details(n);
+    if (el_is(n, "summary")) return html_summary_is_for_parent_details(n);
     if (html_element_is_editing_host(lxb_dom_interface_element((lxb_dom_node_t *)n))) return true;
     return el_is(n, "iframe");   /* a navigable container */
 }
@@ -1901,7 +1889,7 @@ static bool el_tabindex_default_is_zero(const lxb_dom_node_t *n)
     if (n->ns == LXB_NS_SVG) return el_is(n, "a");
     for (i = 0; i < sizeof ZERO / sizeof ZERO[0]; i++)
         if (el_is(n, ZERO[i])) return true;
-    return el_is_summary_for_parent_details(n);
+    return html_summary_is_for_parent_details(n);
 }
 
 /* The getter. A value out of the long range goes to the default, so this parses rather than asking tabindex_value. */

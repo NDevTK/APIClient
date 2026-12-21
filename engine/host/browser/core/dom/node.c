@@ -58,7 +58,10 @@
 #include "core/html/event_handler_attribute.h"
 #include "core/html/html_form_named.h"   /* HTML §4.10.3's form wrapper class */
 #include "core/html/html_select.h"       /* HTML §4.10.7's select wrapper class */
+#include "core/html/html_form.h"
 #include "core/html/html_script.h"
+#include "core/html/input_checkedness.h"
+#include "core/html/input_value.h"
 #include "core/html/nonce_attribute.h"   /* HTML §3.2.6.6's cloning steps for a nonce */
 #include "solver/engine.h"
 #include "core/events/event.h"
@@ -2920,6 +2923,10 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
            attribute no longer matches once the document is connected. */
         nonce_attribute_cloned(ctx, s->src, s->cnode);
         event_handler_attribute_cloned(ctx, s->cnode);
+        /* HTML §4.10.5's cloning steps for `input` and §4.10.11's for `textarea`. */
+        input_value_cloned(ctx, s->src, s->cnode);
+        input_checkedness_cloned(ctx, s->src, s->cnode);
+        html_form_textarea_cloned(ctx, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_CHILDREN;
         if (content && content->first_child) {
             /* Walk the template's contents next. The template's own children come after them. */
@@ -3992,12 +3999,6 @@ enum { IDL_STEP_STAGE_BASE(NODE_TEXT_STAGES) NODE_TEXT_STAGES(JS_STEP_STAGE_ENUM
 enum { NODE_TEXT_DESCENDANTS_OF = 0, NODE_TEXT_CHILDREN = 1 };
 static const char *const NODE_TEXT_STEPS[] = { NODE_TEXT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-typedef struct {
-    lxb_dom_node_t *root, *cursor;
-    char   *out;
-    size_t  out_len, out_cap;
-} NodeTextState;
-
 /* Grown with the runtime's allocator, since a fork copies the buffer with js_malloc. */
 static void node_text_append(JSContext *ctx, NodeTextState *s, const char *data, size_t len)
 {
@@ -4014,11 +4015,39 @@ static void node_text_append(JSContext *ctx, NodeTextState *s, const char *data,
     s->out_len += len;
 }
 
-static void node_text_visit(JSContext *ctx, void *st, JSStepVisit *v)
+void node_text_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     NodeTextState *s = st;
     /* The nodes belong to the document. A forked arm appends to its own copy of the buffer. */
     v->buf(ctx, (void **)&s->out, s->out_cap);
+}
+
+JSValue node_text_begin(NodeTextState *s, lxb_dom_node_t *n, bool children_only)
+{
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+        JSValue parked = node_internal_slot(n, "textContent");
+
+        /* An unknown assigned as text comes back as itself, and not as the shape in the tree. */
+        if (!JS_IsUninitialized(parked)) return parked;
+    }
+    s->root = n;
+    s->children_only = children_only;
+    s->cursor = children_only ? n->first_child : node_next_in(n, n);
+    return JS_UNINITIALIZED;
+}
+
+int node_text_run(JSContext *ctx, NodeTextState *s, JSValue *ptext)
+{
+    if (!s->cursor) {
+        *ptext = JS_NewStringLen(ctx, s->out ? s->out : "", s->out_len);
+        return 0;
+    }
+    if (dom_node_is_text(s->cursor)) {
+        lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(s->cursor);
+        node_text_append(ctx, s, (const char *)cd->data.data, cd->data.length);
+    }
+    s->cursor = s->children_only ? s->cursor->next : node_next_in(s->cursor, s->root);
+    return JS_STEP_YIELD;
 }
 
 static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -4026,6 +4055,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
 {
     NodeTextState *s = st;
     lxb_dom_node_t *n;
+    JSValue text;
 
     (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
@@ -4039,34 +4069,20 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
             return JS_STEP_DONE;
         }
         if (!node_has_children_as_text(n)) return JS_STEP_DONE;
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            JSValue parked = node_internal_slot(n, "textContent");
-
-            if (!JS_IsUninitialized(parked)) {
-                /* An unknown assigned as text comes back as itself, and not as the shape in the tree. */
-                *presult = parked;
-                return JS_STEP_DONE;
-            }
+        text = node_text_begin(s, n, idl_step_magic(hdr) == NODE_TEXT_CHILDREN);
+        if (!JS_IsUninitialized(text)) {
+            *presult = text;
+            return JS_STEP_DONE;
         }
-        s->root = n;
-        s->cursor = idl_step_magic(hdr) == NODE_TEXT_CHILDREN ? n->first_child : node_next_in(n, n);
         hdr->stage = NODE_TEXT_DESCENDANTS;
         return JS_STEP_YIELD;
     }
 
     DCHECK(hdr->stage == NODE_TEXT_DESCENDANTS, "textContent resumed into a stage §4.4 does not have");
-    if (!s->cursor) {
-        /* The text of a data block (HTML §4.12.1) is marked as the server's (core/loader/data_block.h). */
-        *presult = data_block_wrap_text(ctx, lxb_dom_interface_element(s->root),
-                                        JS_NewStringLen(ctx, s->out ? s->out : "", s->out_len));
-        return JS_STEP_DONE;
-    }
-    if (dom_node_is_text(s->cursor)) {
-        lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(s->cursor);
-        node_text_append(ctx, s, (const char *)cd->data.data, cd->data.length);
-    }
-    s->cursor = idl_step_magic(hdr) == NODE_TEXT_CHILDREN ? s->cursor->next : node_next_in(s->cursor, s->root);
-    return JS_STEP_YIELD;
+    if (node_text_run(ctx, s, &text)) return JS_STEP_YIELD;
+    /* The text of a data block (HTML §4.12.1) is marked as the server's (core/loader/data_block.h). */
+    *presult = data_block_wrap_text(ctx, lxb_dom_interface_element(s->root), text);
+    return JS_STEP_DONE;
 }
 
 static const IdlStepDecl NODE_TEXT_STEP = {

@@ -46,12 +46,14 @@
 #include "core/html/form_data.h"
 #include "core/html/form_data_event.h"
 #include "core/html/form_entry_list.h"
+#include "core/html/form_reset.h"
 #include "core/html/html_base_element.h"   /* §4.2.3's get an element's target, which step 18 runs */
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
 #include "core/html/html_form_named.h"
 #include "core/html/hyperlink.h"   /* §4.6.5's get an element's noopener, which step 21 runs */
 #include "core/html/html_option.h"   /* §4.10.10's SELECTEDNESS, which §4.10.7's algorithm below is the writer of */
+#include "core/html/input_checkedness.h"
 #include "core/html/input_picker.h"
 #include "core/html/input_value.h"
 #include "core/html/submit_event.h"
@@ -649,6 +651,24 @@ void html_form_textarea_set_raw_value(JSContext *ctx, JSValueConst wrap, JSValue
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), "value", val);
 }
 
+void html_form_textarea_reset(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_node_t *n = node_of(wrap);
+
+    DCHECK(html_form_is_textarea(n), "§4.10.11's reset algorithm ran on an element that is not a `textarea`");
+    node_internal_slot_clear(ctx, n, "value");
+}
+
+void html_form_textarea_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy)
+{
+    JSValue v;
+
+    if (!html_form_is_textarea(src)) return;
+    v = node_internal_slot(src, "value");
+    if (!JS_IsUninitialized(v)) node_internal_slot_set(ctx, copy, "value", v);
+    JS_FreeValue(ctx, v);
+}
+
 /* §4.10.11 step 4's "IF THE NEW API VALUE IS DIFFERENT FROM oldAPIValue" — a comparison of two strings this
    engine produced, decided here rather than through the interpreter's equality because neither operand is the
    page's. AN UNKNOWN ON EITHER SIDE IS UNDECIDABLE AND COUNTS AS DIFFERENT: uncertainty keeps the arm, and the
@@ -738,42 +758,6 @@ static JSValue js_input_set_value(JSContext *ctx, JSValueConst this_val, JSValue
     return input_value_set(ctx, this_val, val);
 }
 
-/* §4.10.5.1.15 checkedness, defaulting to the `checked` content attribute. */
-bool html_form_input_checkedness(const lxb_dom_element_t *el)
-{
-    JSValue v;
-
-    DCHECK(el != NULL, "§4.10.5.1.15's checkedness was asked of no element");
-    v = node_internal_slot(lxb_dom_interface_node(el), "checked");
-    if (JS_IsUninitialized(v)) return has_attr((lxb_dom_element_t *)el, "checked");
-    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_BOOL,
-           "an input's checkedness slot holds something other than a boolean — js_ctrl_set_checked writes the "
-           "ToBoolean of the page's value, so another writer of the slot stored an unconverted one");
-    return JS_VALUE_GET_BOOL(v);
-}
-
-static JSValue js_ctrl_get_checked(JSContext *ctx, JSValueConst this_val, int magic)
-{
-    lxb_dom_element_t *el = form_elem_of(this_val);
-
-    (void)magic;
-    if (!el) return JS_FALSE;
-    return JS_NewBool(ctx, html_form_input_checkedness(el));
-}
-
-static JSValue js_ctrl_set_checked(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
-{
-    lxb_dom_element_t *el = form_elem_of(this_val);
-    JSValue b;
-
-    (void)magic;
-    if (!el) return JS_UNDEFINED;
-    b = JS_NewBool(ctx, JS_ToBool(ctx, val));
-    node_internal_slot_set(ctx, lxb_dom_interface_node(el), "checked", b);
-    JS_FreeValue(ctx, b);
-    return JS_UNDEFINED;
-}
-
 /* ---- the form's controls ---------------------------------------------------------------------------------
  *
  * §4.10.18.4 and §4.10.22.4 step 3 ask the SAME question of two different categories: which elements of the
@@ -847,6 +831,31 @@ bool html_form_is_named_listed(JSContext *ctx, JSValueConst wrap)
 JSValue html_form_submittable_controls(JSContext *ctx, JSValueConst form)
 {
     return form_members(ctx, form, html_form_is_submittable);
+}
+
+/* §4.10.18.1's user validity, absent for false. Submitting the form sets it. */
+#define SLOT_USER_VALIDITY "userValidity"
+
+void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_node_t *n = node_of(wrap);
+
+    if (!JS_IsUninitialized(node_internal_slot(n, SLOT_USER_VALIDITY)))
+        node_internal_slot_clear(ctx, n, SLOT_USER_VALIDITY);
+}
+
+/* §4.10.2's resettable elements: "input, output, select, textarea, form-associated custom elements". */
+static bool form_is_resettable(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_node_t *n = node_of(wrap);
+
+    return tag_is(n, "input") || tag_is(n, "output") || tag_is(n, "select") || tag_is(n, "textarea") ||
+           custom_elements_is_form_associated(ctx, wrap);
+}
+
+JSValue html_form_resettable_controls(JSContext *ctx, JSValueConst form)
+{
+    return form_members(ctx, form, form_is_resettable);
 }
 
 /* A STATIC array — the same named gap childNodes and querySelectorAll carry; the live
@@ -2276,7 +2285,7 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             JSValue el = JS_GetPropertyUint32(ctx, s->controls, s->i++);
             lxb_dom_element_t *e = form_elem_of(el);
 
-            if (e) node_internal_slot_set(ctx, lxb_dom_interface_node(e), "userValidity", JS_TRUE);
+            if (e) node_internal_slot_set(ctx, lxb_dom_interface_node(e), SLOT_USER_VALIDITY, JS_TRUE);
             JS_FreeValue(ctx, el);
             return JS_STEP_YIELD;   /* a walk of the PAGE's size offers a suspend point per element */
         }
@@ -2391,9 +2400,9 @@ static const JSTrampStepDef js_actsubmit_def = {
 static int g_id_actsubmit = -1;
 
 /* Which activation behaviour a form control has, by Chrome's reading: HTML gives every `button` one (§4.10.6
-   steps 1-4), and Chrome 155.0.8059.84 runs a link's around a `type=button` button and around a button with no
-   form owner (measured headless, the button inside `<a href>`: the link navigates), so only a submit or reset
-   button with a form owner claims the click. */
+   steps 1-4), and Chrome 159.0.8154.112 runs a link's around a `type=button` button, a disabled one and one with no
+   form owner (the button inside `<a href>`: the link navigates), so only an enabled submit or reset button with a
+   form owner claims the click. */
 enum { FORM_ACTIVATION_NONE = 0, FORM_ACTIVATION_SUBMIT, FORM_ACTIVATION_RESET };
 
 static int form_activation_kind(JSContext *ctx, JSValueConst el)
@@ -2407,7 +2416,7 @@ static int form_activation_kind(JSContext *ctx, JSValueConst el)
     else if (tag_is(n, "input")) kind = html_form_input_state(n) == INPUT_STATE_RESET ? FORM_ACTIVATION_RESET : 0;
     else if (tag_is(n, "button")) kind = button_type_state(n) == BUTTON_TYPE_RESET ? FORM_ACTIVATION_RESET : 0;
     else kind = FORM_ACTIVATION_NONE;
-    if (kind == FORM_ACTIVATION_NONE) return kind;
+    if (kind == FORM_ACTIVATION_NONE || html_form_control_is_disabled(ctx, el)) return FORM_ACTIVATION_NONE;
     owner = html_form_owner_of(ctx, el);
     if (JS_IsNull(owner) || JS_IsUndefined(owner)) kind = FORM_ACTIVATION_NONE;
     JS_FreeValue(ctx, owner);
@@ -2427,10 +2436,12 @@ int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phas
     lxb_dom_node_t *n = node_of(el);
     int r;
 
+    int kind;
+
     DCHECK(cb_cap >= HTML_FORM_ACTIVATION_CB_SLOTS,
            "a submit button's activation behaviour was handed a request buffer narrower than step_call_run's "
            "[this, func, submitter] shape");
-    if (*call_phase != 0) {                       /* the submission, parked on the page's `submit` listeners */
+    if (*call_phase != 0) {             /* the submission or the reset, parked on the page's listeners */
         r = step_call_run(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 1, NULL, in, &out, out_cb,
                           out_argc);
         JS_FreeValue(ctx, out);
@@ -2441,22 +2452,15 @@ int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phas
        document is not fully active do nothing. */
     if (html_form_control_is_disabled(ctx, el)) return 0;
     if (n->owner_document != document_associated(ctx) || !document_fully_active(ctx)) return 0;
-    switch (form_activation_kind(ctx, el)) {
-    case FORM_ACTIVATION_SUBMIT:
-        break;
-    case FORM_ACTIVATION_RESET:
-        DFAIL("HTML §4.10.22.6 Resetting a form is not built: a reset button's activation behaviour resets its form "
-              "owner, firing a cancelable `reset` event and running each resettable element's reset algorithm. "
-              "Build it beside HTMLFormElement.reset(), which runs the same algorithm");
-        return 0;
-    default:
-        return 0;                                 /* the form owner changed while the click's listeners ran */
-    }
+    kind = form_activation_kind(ctx, el);
+    if (kind == FORM_ACTIVATION_NONE) return 0;   /* the form owner changed while the click's listeners ran */
     /* Step 3: "submit element's form owner from element with userInvolvement set to event's user navigation
-       involvement" — "activation", as Chrome reports it for a script click() too (submit_involvement). */
+       involvement" — "activation", as Chrome reports it for a script click() too (submit_involvement). For a
+       reset button, "reset element's form owner", which takes no argument and ignores the element. */
     owner = html_form_owner_of(ctx, el);
-    fn = JS_NewCFunction2(ctx, NULL, "submit", 1, JS_CFUNC_step, g_id_actsubmit);
-    CHECK(!JS_IsException(fn), "form: OOM making a submit button's submission");
+    fn = kind == FORM_ACTIVATION_RESET ? form_reset_function(ctx)
+                                       : JS_NewCFunction2(ctx, NULL, "submit", 1, JS_CFUNC_step, g_id_actsubmit);
+    CHECK(!JS_IsException(fn), "form: OOM making a button's submission or reset");
     argv[0] = el;
     r = step_call_run(ctx, call_phase, cb, cb_cap, fn, owner, 1, argv, JS_UNDEFINED, &out, out_cb, out_argc);
     JS_FreeValue(ctx, fn);
@@ -2694,12 +2698,12 @@ static bool form_is_form_associated(JSContext *ctx, lxb_dom_node_t *n)
    NOTE WHAT A SPECIFIED-BUT-UNRESOLVED `for` DOES: nothing. The second sentence's condition is "not
    specified", so a `for` naming no labelable element leaves the label with NO control and does not fall back
    to the descendant walk — which is why the `for` arm below returns rather than breaking out of it. */
-static lxb_dom_node_t *form_label_control(JSContext *ctx, lxb_dom_node_t *lab)
+lxb_dom_node_t *html_form_label_control(JSContext *ctx, lxb_dom_node_t *lab)
 {
     size_t len = 0;
     const char *f;
 
-    if (!lab || lab->type != LXB_DOM_NODE_TYPE_ELEMENT) return NULL;
+    if (!lab || lab->type != LXB_DOM_NODE_TYPE_ELEMENT || !tag_is(lab, "label")) return NULL;
     f = attr_of(lxb_dom_interface_element(lab), "for", &len);
     if (f) {
         lxb_dom_node_t *e = form_first_by_id(node_root(lab), f, len);
@@ -2731,7 +2735,7 @@ static lxb_dom_node_t *form_label_control(JSContext *ctx, lxb_dom_node_t *lab)
    `control` below is that reader. */
 static bool form_label_controls(JSContext *ctx, lxb_dom_node_t *lab, lxb_dom_node_t *n)
 {
-    return n != NULL && form_label_control(ctx, lab) == n;
+    return n != NULL && html_form_label_control(ctx, lab) == n;
 }
 
 JSValue html_form_labels_of(JSContext *ctx, JSValueConst wrap)
@@ -2934,7 +2938,7 @@ static JSValue js_label_control(JSContext *ctx, JSValueConst this_val, int magic
 
     (void)magic;
     if (!form_label_receiver(ctx, this_val, "control")) return JS_EXCEPTION;
-    c = form_label_control(ctx, node_of(this_val));
+    c = html_form_label_control(ctx, node_of(this_val));
     return c ? node_wrap(ctx, c) : JS_NULL;
 }
 
@@ -2953,7 +2957,7 @@ static JSValue js_label_form(JSContext *ctx, JSValueConst this_val, int magic)
 
     (void)magic;
     if (!form_label_receiver(ctx, this_val, "form")) return JS_EXCEPTION;
-    c = form_label_control(ctx, node_of(this_val));
+    c = html_form_label_control(ctx, node_of(this_val));
     if (c == NULL) return JS_NULL;
     if (!form_is_form_associated(ctx, c)) return JS_NULL;
     cw = node_wrap(ctx, c);
@@ -3155,11 +3159,10 @@ JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap)
 
 bool html_form_control_checked(JSContext *ctx, JSValueConst wrap)
 {
-    JSValue v = js_ctrl_get_checked(ctx, wrap, 0);
-    bool b = JS_ToBool(ctx, v);
+    lxb_dom_element_t *el = form_elem_of(wrap);
 
-    JS_FreeValue(ctx, v);
-    return b;
+    (void)ctx;
+    return el != NULL && input_checkedness(el);
 }
 
 const char *html_form_control_name(JSValueConst wrap, size_t *plen)
@@ -3493,7 +3496,7 @@ JSValue html_form_selected_options(JSContext *ctx, JSValueConst select)
 
 /* Declared once per AGENT, installed per realm — see hyperlink.c for why the split exists at all. */
 static int g_id_submit = -1, g_id_reqsubmit = -1, g_id_val_input = -1, g_id_val_textarea = -1,
-           g_id_val_option = -1, g_id_checked = -1, g_id_button_type = -1, g_id_option_label = -1;
+           g_id_val_option = -1, g_id_button_type = -1, g_id_option_label = -1;
 
 void html_form_declare(JSContext *ctx)
 {
@@ -3561,12 +3564,9 @@ void html_form_declare(JSContext *ctx)
     g_id_val_input = idl_setter_id(ctx, IDL_DOMSTRING, false, js_input_set_value, 0);
     g_id_val_textarea = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctrl_set_value, CTRL_TEXTAREA);
     g_id_val_option = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctrl_set_value, CTRL_OPTION);
-    /* §4.10.5's `boolean checked`, declared as what the IDL declares. IDL_ANY was here on the ground that
-       "ToBoolean is total", which is true of the conversion and silent about the value: §7.1.2's last step
-       ("Return true") made `input.checked = cfg.on` the checked world for every unknown, and the body's own
-       `JS_NewBool(JS_ToBool(val))` destroyed the taint one line later, so the crossing bought nothing it was
-       kept for. IDL_BOOLEAN is IDL_CONCOLIC_FORKS and both worlds are submitted. */
-    g_id_checked = idl_setter_id(ctx, IDL_BOOLEAN, false, js_ctrl_set_checked, 0);
+    /* §4.10.5's checkedness members and §4.10.3's reset(), whose interfaces §4.10 owns the prototypes of. */
+    input_checkedness_declare(ctx);
+    form_reset_declare(ctx);
     /* §4.10.6's `type` and §4.10.10's `label` — both `[CEReactions, ReflectSetter] DOMString`, so each
        setter is §2.6.1's one step and each getter is its own section's algorithm. Declared here because
        §4.10 is declared here, and installed below on the prototypes core/html/html_element.c hands over. */
@@ -3587,7 +3587,8 @@ void html_form_install(JSContext *ctx, JSValueConst form_proto, JSValueConst inp
     idl_install_accessor(ctx, input_proto, "value", js_input_get_value, 0, g_id_val_input);
     idl_install_accessor(ctx, textarea_proto, "value", js_ctrl_get_value, CTRL_TEXTAREA, g_id_val_textarea);
     idl_install_accessor(ctx, option_proto, "value", js_ctrl_get_value, CTRL_OPTION, g_id_val_option);
-    idl_install_accessor(ctx, input_proto, "checked", js_ctrl_get_checked, 0, g_id_checked);
+    input_checkedness_install(ctx, input_proto);
+    form_reset_install(ctx, form_proto);
     /* §4.10.6's `type` and §4.10.10's `label`, each on the interface whose IDL declares it. Neither is a
        reflection row: both getters read state the attribute alone does not decide — the submit-button
        predicate's `command`/`commandfor`/parent for one, the option's collected text for the other. */
@@ -3609,6 +3610,8 @@ void html_form_free(JSRuntime *rt)
     form_entry_list_free(rt);
     constraint_validation_free(rt);
     input_value_free();
+    input_checkedness_free();
+    form_reset_free();
     input_picker_free();
     text_control_selection_free(rt);
     user_activation_free();

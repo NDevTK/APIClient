@@ -104,6 +104,15 @@ JSValue event_type(JSContext *ctx, JSValueConst ev)
     return t;
 }
 
+void event_set_type(JSContext *ctx, JSValueConst ev, JSValueConst type)
+{
+    JSValue slots = event_slots(ctx, ev);
+
+    DCHECK(JS_IsObject(slots) && JS_IsString(type), "a dispatched event was given a type that is not a string");
+    JS_SetPropertyStr(ctx, slots, "type", JS_DupValue(ctx, type));
+    JS_FreeValue(ctx, slots);
+}
+
 bool event_type_is(JSContext *ctx, JSValueConst ev, const char *want)
 {
     JSValue type = event_type(ctx, ev);

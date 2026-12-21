@@ -35,7 +35,9 @@
 #include "core/html/html_image.h"
 #include "core/html/image_input_type.h"
 #include "core/html/html_link.h"
+#include "core/html/html_details.h"
 #include "core/html/html_dialog.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/html_style_element.h"
 #include "core/html/dom_string_list.h"   /* §3.1.3's ancestor origins list is a DOMStringList */
 #include "core/html/html_script.h"   /* §4.12.1.1's `force async`: the stamp every parser makes */
@@ -5134,6 +5136,18 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     /* HTML §4.11.4: the dialog insertion steps, which give a `<dialog open>` its close watcher. The walk
        includes shadow trees. */
     if (unstepped) html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
+    /* HTML §4.10.5.1.16's radio button groups and §4.11.1's details steps, in the order a stepped parse runs them
+       at each insert. */
+    if (unstepped) {
+        lxb_dom_node_t *root = lxb_dom_interface_node(dom), *n;
+
+        for (n = root; n; n = node_next_in(n, root)) {
+            if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+            input_checkedness_group_changed(ctx, lxb_dom_interface_element(n));
+            html_details_parser_attributes(ctx, n);
+            html_details_insertion_steps(ctx, lxb_dom_interface_element(n));
+        }
+    }
     /* The `on…` attributes. Before the iframe walk, whose child can fire a `load` at an element of this tree. */
     if (unstepped) event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
     /* The iframe post-connection steps. Every wrapper and prototype must exist by now. */

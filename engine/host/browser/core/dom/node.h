@@ -29,6 +29,19 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n);
    -1 when the String could not be read. */
 int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s, JSValueConst val,
                                   lxb_dom_node_t *n, int base, int after);
+/* DOM §4.4's descendant text content of `n`, or with `children_only` §4.11's child text content, as a walk that rests
+   at each node on the caller's zeroed state. node_text_begin answers the unknown that string replace all put there
+   (owned), or JS_UNINITIALIZED when the walk is to run; node_text_run answers JS_STEP_YIELD at each rest and 0 with
+   the string (owned). */
+typedef struct {
+    lxb_dom_node_t *root, *cursor;
+    char   *out;
+    size_t  out_len, out_cap;
+    bool    children_only;
+} NodeTextState;
+JSValue node_text_begin(NodeTextState *s, lxb_dom_node_t *n, bool children_only);
+int node_text_run(JSContext *ctx, NodeTextState *s, JSValue *ptext);
+void node_text_visit(JSContext *ctx, void *s, JSStepVisit *v);
 /* A getter id over DOM §4.11's child text content, the textContent getter's element arm walking Text children
    only: HTML §4.12.1 The script element's `text` getter. Declared per agent. */
 int node_child_text_getter_id(JSContext *ctx);

@@ -49,6 +49,9 @@ void ui_event_set_modifier_state(JSContext *ctx, JSValueConst ev, const char *na
 /* The key modifier state (Pointer Events 4 §11.2.2, UI Events §3.5.3): whether `name` is active, and
    getModifierState's body for MouseEvent and KeyboardEvent, whose caller has checked its own receiver. */
 bool    ui_event_modifier_state(JSContext *ctx, JSValueConst ev, const char *name);
+/* Writes `ev`'s `detail` and key modifier state onto `init`, a converted dictionary (idl_slots_new), as the members
+   that initialize them. */
+void    ui_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init);
 JSValue ui_event_get_modifier_state(JSContext *ctx, JSValueConst ev, JSValueConst key_arg);
 
 /* The two shared levels of the dictionaries, spliced into each derived list in Web IDL §3.2.17's read order: a

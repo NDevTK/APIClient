@@ -16,6 +16,8 @@
 #include "core/dom/shadow_root.h"
 #include "core/events/event_target.h"
 #include "core/events/listener_act.h"
+#include "core/html/html_form.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
 #include "core/timing/thread_work.h"
 #include "solver/reclaim.h"
@@ -224,6 +226,25 @@ static char *node_locator(JSContext *ctx, lxb_dom_node_t *u, lxb_dom_node_t *doc
     return (loc = locator_by_id(ctx, u, doc)) ? loc : locator_by_path(u);
 }
 
+/* Whether a person causes a `type` event on node `u` by clicking `u`: a `click`, and the `input` and `change` that
+   HTML §4.10.5's input activation behavior fires at a checkbox, or at a radio button that is not checked.
+
+   Named residual. Not covered: an `input` or `change` listener on an ancestor of such a control, and a `toggle`
+   listener on a `details`, whose event a click on the control or the summary fires. Next diff builds: the pointer
+   element of such a listener, the first control or summary in its holder that a click changes. Absence shows as: a
+   delegated `change` listener driven with an unknown event where a click would hand it the control. */
+static bool click_causes(JSContext *ctx, lxb_dom_node_t *u, const char *type)
+{
+    HtmlInputState st;
+
+    if (!strcmp(type, "click")) return true;
+    if (strcmp(type, "input") && strcmp(type, "change")) return false;
+    st = html_form_input_state(u);
+    return (st == INPUT_STATE_CHECKBOX ||
+            (st == INPUT_STATE_RADIO && !input_checkedness(lxb_dom_interface_element(u)))) &&
+           !html_form_control_is_disabled(ctx, node_wrap_peek(u));
+}
+
 /* The act a person causing a `type` event on node `u`, located by `loc`, states for its listener `fn`, or NULL
    where `type` is no act's. malloc'd. */
 static char *node_act_at(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, const char *loc, const char *type)
@@ -231,7 +252,8 @@ static char *node_act_at(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, con
     const char *kind;
 
     if (!act_type_ok(type)) return NULL;
-    kind = !strcmp(type, "click") ? "click" : !strcmp(type, "drop") ? "drop"
+    if (click_causes(ctx, u, type)) return act_json(ctx, fn, "click", "click", loc);
+    kind = !strcmp(type, "drop") ? "drop"
          : typing_type(type) && input_value_user_types(ctx, node_wrap_peek(u)) ? "input" : "dispatch";
     return act_json(ctx, fn, kind, type, loc);
 }
@@ -401,7 +423,7 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
 
         if (!loc) return false;
         act = node_act_at(w->ctx, cb, w->u, loc, type);
-        key = !strcmp(type, "click") ? click_key(loc) : NULL;
+        key = click_causes(w->ctx, w->u, type) ? click_key(loc) : NULL;
         free(loc);
     } else {
         act = window_act(w->ctx, cb, type);

@@ -15,11 +15,11 @@
    in each realm. */
 void hyperlink_declare(JSContext *ctx);
 void hyperlink_install(JSContext *ctx, JSValueConst proto);
-/* Agent teardown, from html_element.c. It also takes back the activation behavior registered with
-   event_target.c, which asserts so. */
+/* Agent teardown, from html_element.c. */
 void hyperlink_free(void);
 /* Whether `el` has §4.6.2's activation behavior (an `a` or `area` with an `href`), and the behavior, under the
-   contract of event_target.h's EventActivationRun. activation_behavior.c calls both. */
+   contract of event_target.h's EventActivationRun without `pre_state`, since a link has no legacy-pre-activation
+   behavior. activation_behavior.c calls both. */
 bool hyperlink_has_activation(JSContext *ctx, JSValueConst el);
 int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
                              uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,

@@ -63,8 +63,7 @@ static int g_ready;
    does not link the DOM. With none registered a target has no parent, no shadow tree and no Window. */
 static const EventTargetTree *g_tree;
 /* DOM §2.9's activation behavior, registered by the element's owner (event_target_set_activation). */
-static bool (*g_has_activation)(JSContext *ctx, JSValueConst el);
-static EventActivationRun g_run_activation;
+static const EventActivation *g_activation;
 /* The test in step 1 of HTML §6.5's click(), registered through event_target_set_click_terms. */
 static bool (*g_is_disabled_form_control)(JSContext *ctx, JSValueConst el);
 /* Whether an object implements WorkerGlobalScope, the second implementer of HTML §8.2 "The
@@ -87,7 +86,7 @@ static const EventHandlerTerms *g_handler_terms;
 static int g_dispatch_pair_stepid = -1;
 /* Step machines rather than C functions, because converting `type` runs the page's ToString. */
 static int g_add_stepid = -1, g_remove_stepid = -1, g_dispatch_stepid = -1;
-static int g_click_stepid = -1;
+static int g_click_stepid = -1, g_simulated_click_stepid = -1;
 /* The class of a plain EventTarget, whose per-context prototype slot holds the realm's EventTarget.prototype.
    Every interface that inherits EventTarget chains to it. It is per realm because a C function runs in the
    realm that made it, and an unqualified `addEventListener` registers on that realm's global. */
@@ -124,7 +123,7 @@ static IdlDictMember ADD_OPTS[] = {
 enum { ADD_OPTS_SIGNAL = 3 };
 static const IdlDictMember REMOVE_OPTS[] = { { "capture", IDL_BOOLEAN, false, NULL, 0 } };
 
-static const JSTrampStepDef js_dispatch_def, js_dispatch_pair_def, js_click_def;
+static const JSTrampStepDef js_dispatch_def, js_dispatch_pair_def, js_click_def, js_simulated_click_def;
 
 void event_target_init(JSContext *ctx)
 {
@@ -180,15 +179,17 @@ void event_target_init(JSContext *ctx)
     g_dispatch_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_def);
     g_dispatch_pair_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_pair_def);
     g_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_click_def);
-    CHECK(g_dispatch_stepid >= 0 && g_dispatch_pair_stepid >= 0 && g_click_stepid >= 0,
+    g_simulated_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_simulated_click_def);
+    CHECK(g_dispatch_stepid >= 0 && g_dispatch_pair_stepid >= 0 && g_click_stepid >= 0 &&
+              g_simulated_click_stepid >= 0,
           "§2.9's dispatch machines could not be registered with this runtime");
     agent_state_id("event_target", &g_dispatch_stepid, "§2.7's dispatchEvent machine");
     agent_state_id("event_target", &g_dispatch_pair_stepid, "§2.9's internal dispatch machine");
     agent_state_id("event_target", &g_click_stepid, "§2.9's synthetic-click dispatch machine");
+    agent_state_id("event_target", &g_simulated_click_stepid, "§2.9's dispatch machine for a label's click");
     /* Slots other components claim. Each claimant clears its own at its release, which event_target_free asserts. */
     agent_state_ptr("event_target", &g_tree, "§2.9's tree walk, claimed by core/dom/node.c");
-    agent_state_ptr("event_target", &g_has_activation, "§2.9's activation predicate, claimed by core/html/hyperlink.c");
-    agent_state_ptr("event_target", &g_run_activation, "§2.9's activation behaviour, claimed by core/html/hyperlink.c");
+    agent_state_ptr("event_target", &g_activation, "§2.9's activation behavior, claimed by core/html/activation_behavior.c");
     agent_state_ptr("event_target", &g_handler_set_hook, "§9.4.2's handler-set hook, claimed by core/events/message_port.c");
     agent_state_ptr("event_target", &g_handler_terms,
                     "HTML §8.1.8.1's defined terms, claimed by core/html/html_element.c");
@@ -293,18 +294,16 @@ bool event_target_implements_window_or_worker_global_scope(JSContext *ctx, JSVal
            (g_is_worker_global_scope != NULL && g_is_worker_global_scope(ctx, target));
 }
 
-void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el), EventActivationRun run)
+void event_target_set_activation(const EventActivation *ops)
 {
-    DCHECK((has != NULL) == (run != NULL),
-           "half an activation behaviour was registered — a predicate with nothing to perform picks an "
-           "activation target the dispatch then cannot run, and a performer with no predicate is never picked");
-    DCHECK(has == NULL || g_has_activation == NULL,
+    DCHECK(ops == NULL || (ops->has && ops->pre && ops->canceled && ops->run),
+           "an activation behavior was registered with a member missing — the dispatch asks each of them");
+    DCHECK(ops == NULL || g_activation == NULL,
            "a second component registered §2.9's activation behaviour — there is one pair, and the second "
            "claim silently decides what every activation target does");
-    DCHECK(has != NULL || g_has_activation != NULL,
+    DCHECK(ops != NULL || g_activation != NULL,
            "§2.9's activation behaviour was released by a component that never registered one");
-    g_has_activation = has;
-    g_run_activation = run;
+    g_activation = ops;
 }
 
 void event_target_set_click_terms(bool (*is_disabled_form_control)(JSContext *ctx, JSValueConst el))
@@ -353,7 +352,7 @@ void event_target_free(JSRuntime *rt)
     DCHECK(g_tree == NULL,
            "§2.9's tree walk was still registered when the event machinery was released — core/dom/node.c "
            "claimed it and must give it back at node_free, which reverse-declaration order runs first");
-    DCHECK(g_has_activation == NULL && g_run_activation == NULL,
+    DCHECK(g_activation == NULL,
            "§2.9's activation behaviour was still registered when the event machinery was released — "
            "core/html/hyperlink.c claimed it and must give it back at hyperlink_free");
     DCHECK(g_handler_set_hook == NULL,
@@ -1291,7 +1290,6 @@ static void eh_assert_types(void)
            "member being there legitimately");
 }
 
-
 /* The index of the attribute that handles `type`, or -1. The processing algorithm (HTML §8.1.8.1) chooses the
    callback's Web IDL type by attribute name. Prepending `on` would misname the four legacy webkit types. */
 static int eh_index_of_type(const char *type)
@@ -2134,6 +2132,49 @@ static JSValue listener_snapshot(JSContext *ctx, JSValueConst target, const char
     return copy;
 }
 
+/* Whether the record holds an event handler's place in the list. */
+static bool rec_is_handler(JSContext *ctx, JSValueConst rec)
+{
+    JSValue cb = rec_cb(ctx, rec);
+    bool is = JS_VALUE_GET_PTR(cb) == JS_VALUE_GET_PTR(g_handler_marker);
+
+    JS_FreeValue(ctx, cb);
+    return is;
+}
+
+/* Whether the target's event handler for `type` has a value other than null, compiled or not. */
+static bool handler_is_set(JSContext *ctx, JSValueConst target, JSValueConst type)
+{
+    JSValue map = handler_map(ctx, target, 0), h = JS_UNDEFINED;
+    const char *t = event_type_cstr(ctx, type);
+    bool set;
+
+    if (JS_IsObject(map) && t) h = JS_GetPropertyStr(ctx, map, t);
+    set = JS_IsObject(h);
+    JS_FreeValue(ctx, h);
+    if (t) JS_FreeCString(ctx, t);
+    JS_FreeValue(ctx, map);
+    return set;
+}
+
+/* DOM §2.9 invoke step 11's table: the legacy event type of `type`, or NULL. */
+static const char *legacy_event_type(JSContext *ctx, JSValueConst type)
+{
+    static const struct { const char *type, *legacy; } LEGACY[] = {
+        { "animationend", "webkitAnimationEnd" },
+        { "animationiteration", "webkitAnimationIteration" },
+        { "animationstart", "webkitAnimationStart" },
+        { "transitionend", "webkitTransitionEnd" },
+    };
+    const char *t = event_type_cstr(ctx, type), *legacy = NULL;
+    size_t i;
+
+    for (i = 0; t && i < sizeof LEGACY / sizeof LEGACY[0]; i++)
+        if (!strcmp(t, LEGACY[i].type)) legacy = LEGACY[i].legacy;
+    if (t) JS_FreeCString(ctx, t);
+    return legacy;
+}
+
 /* DOM §2.9's inner invoke removes a `once` listener before calling it: from the live list, not from the copy
    that the walk is reading. */
 static void listener_remove_record(JSContext *ctx, JSValueConst target, const char *type, JSValueConst rec)
@@ -2155,7 +2196,6 @@ static void listener_remove_record(JSContext *ctx, JSValueConst target, const ch
     JS_FreeValue(ctx, arr);
     JS_FreeValue(ctx, map);
 }
-
 
 /* HTML §6.5's click in progress flag. An absent slot is an unset flag. Read as an own slot, as in listener_map. */
 static bool click_in_progress(JSContext *ctx, JSValueConst el)
@@ -2203,8 +2243,9 @@ static void click_in_progress_set(JSContext *ctx, JSValueConst el, bool on)
    on, and the listener runs as ordinary preemptible page code.
 
    DISPATCH_ARG is dispatchEvent, CLICK_SYNTH is HTML §6.5's click() and DISPATCH_PAIR is an event the engine
-   fires. */
-enum { DISPATCH_ARG = 0, CLICK_SYNTH = 1, DISPATCH_PAIR = 2 };
+   fires. CLICK_SIMULATED fires the engine's click under click()'s steps 1 to 3 and 5, as Chromium's
+   Element::DispatchSimulatedClick does. */
+enum { DISPATCH_ARG = 0, CLICK_SYNTH = 1, DISPATCH_PAIR = 2, CLICK_SIMULATED = 3 };
 
 /* It rests between the ancestors of the path walk, inside a listener, and inside the activation behavior. */
 #define DISPATCH_STAGES(X) \
@@ -2278,6 +2319,12 @@ typedef struct JSDispatchState {
     JSValue   slottable;
     /* §2.9's activation target: the first path entry, from the target outward, with an activation behavior. Owned. */
     JSValue   act;
+    JSValue   act_pre;   /* what the target's legacy-pre-activation behavior left for step 12 (owned) */
+    /* §2.9's inner invoke: the current path item's, its `found`, and invoke step 11's originalEventType while the
+       item's second inner invoke runs under the legacy type (owned), or undefined. */
+    uint8_t   invoking;
+    uint8_t   found;
+    JSValue   original_type;
     JSValue   arr;       /* the copy of `cur`'s listener list (owned) */
     JSValue   ev;        /* the event (owned) */
     JSValue   result;    /* !canceled (owned) */
@@ -2302,6 +2349,8 @@ static void js_dispatch_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->tgt);
     v->val(ctx, &s->slottable);
     v->val(ctx, &s->act);
+    v->val(ctx, &s->act_pre);
+    v->val(ctx, &s->original_type);
     v->val(ctx, &s->arr);
     v->val(ctx, &s->ev);
     v->val(ctx, &s->result);
@@ -2601,7 +2650,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         cb_result = JS_UNDEFINED;
         s->path = s->type = s->lcb = s->exc = s->cur = s->act = s->arr = s->ev = s->result = JS_UNDEFINED;
         s->tgt = s->slottable = s->click_el = JS_UNDEFINED;
-        s->cur_event_saved = JS_UNDEFINED;
+        s->cur_event_saved = s->act_pre = s->original_type = JS_UNDEFINED;
         {
             int k;
             STEP_CB_FOREACH(s->cb, k)
@@ -2613,11 +2662,11 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         s->eh_index = -1;
         /* dispatchEvent and click() have the target as their receiver. An event the engine fires has both as
            arguments. */
-        target = (s->hdr.arg == DISPATCH_PAIR) ? step_arg(&s->hdr, 0)
-                                              : event_target_receiver(ctx, s->hdr.this_val);
+        target = (s->hdr.arg == DISPATCH_PAIR || s->hdr.arg == CLICK_SIMULATED)
+                     ? step_arg(&s->hdr, 0) : event_target_receiver(ctx, s->hdr.this_val);
         /* HTML §6.5's click() steps 1 to 3. Every exit returns undefined to the page, or the result would tell
            it whether an element is disabled. */
-        if (s->hdr.arg == CLICK_SYNTH) {
+        if (s->hdr.arg == CLICK_SYNTH || s->hdr.arg == CLICK_SIMULATED) {
             /* Step 1. A host that registered no test has no form controls. */
             if (g_is_disabled_form_control != NULL && g_is_disabled_form_control(ctx, target))
                 return JS_STEP_DONE;
@@ -2630,7 +2679,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         }
         s->ev = (s->hdr.arg == CLICK_SYNTH)
                     ? dispatch_synthetic_click(ctx, target)
-                    : JS_DupValue(ctx, step_arg(&s->hdr, s->hdr.arg == DISPATCH_PAIR ? 1 : 0));
+                    : JS_DupValue(ctx, step_arg(&s->hdr, s->hdr.arg == DISPATCH_ARG ? 0 : 1));
         /* Only making the click can throw; the other two take an argument. */
         if (JS_IsException(s->ev))
             return JS_STEP_ABRUPT;
@@ -2653,7 +2702,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         event_set_dispatch_flag(ctx, s->ev, true);
         /* §2.7's dispatchEvent(event) step 2, which HTML's click() asks for too. An event the engine fires
            stays trusted. */
-        if (s->hdr.arg != DISPATCH_PAIR)
+        if (s->hdr.arg == DISPATCH_ARG || s->hdr.arg == CLICK_SYNTH)
             event_set_trusted(ctx, s->ev, false);
         s->type = event_type(ctx, s->ev);
         s->clear_targets = 0;         /* step 5 */
@@ -2689,7 +2738,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                    WheelEvent pass mouse_event_is. */
                 s->is_activation = mouse_event_is(ctx, s->ev) && event_type_is(ctx, s->ev, "click");
                 /* Step 6.5. */
-                if (s->is_activation && g_has_activation && g_has_activation(ctx, target))
+                if (s->is_activation && g_activation && g_activation->has(ctx, target))
                     s->act = JS_DupValue(ctx, target);
                 /* Step 6.6. */
                 if (dispatch_is_assigned_slottable(ctx, target))
@@ -2741,7 +2790,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                     /* Step 6.9.6: still in the target's tree, so the entry gets no target of its own. An
                        ancestor becomes the activation target only for an event that bubbles. */
                     if (s->is_activation && !JS_IsObject(s->act) && event_bubbles(ctx, s->ev) &&
-                        g_has_activation && g_has_activation(ctx, parent))
+                        g_activation && g_activation->has(ctx, parent))
                         s->act = JS_DupValue(ctx, parent);
                     event_path_append(ctx, s->path, parent,
                                       dispatch_root_is_shadow_root(ctx, parent, /*want_closed*/ false),
@@ -2755,8 +2804,8 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                        the target. It can become the activation target even for an event that does not bubble. */
                     JS_FreeValue(ctx, s->tgt);
                     s->tgt = JS_DupValue(ctx, parent);
-                    if (s->is_activation && !JS_IsObject(s->act) && g_has_activation &&
-                        g_has_activation(ctx, parent))
+                    if (s->is_activation && !JS_IsObject(s->act) && g_activation &&
+                        g_activation->has(ctx, parent))
                         s->act = JS_DupValue(ctx, parent);
                     event_path_append(ctx, s->path, parent,
                                       dispatch_root_is_shadow_root(ctx, parent, /*want_closed*/ false),
@@ -2812,6 +2861,8 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                     break;
             }
         }
+        /* Step 6.12. */
+        if (JS_IsObject(s->act)) s->act_pre = g_activation->pre(ctx, s->act);
         s->ti = 0;
         s->n = s->i = 0;
         STEP_GOTO(s->hdr.stage, DISPATCH_CAPTURE, &s->aphase, &s->cphase, &s->hdr.get_phase, NULL);
@@ -2865,6 +2916,10 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 s->i++;
                 continue;
             }
+            /* Inner invoke step 2.2. A handler whose value is null is no listener, so a marker counts once its
+               handler resolves, or here when this phase does not run it. */
+            if (!rec_is_handler(ctx, rec) || (s->hdr.stage == DISPATCH_CAPTURE && handler_is_set(ctx, s->cur, s->type)))
+                s->found = 1;
             /* Inner invoke steps 2.3 and 2.4, at the target too. */
             if (rec_flag(ctx, rec, "capture") != (s->hdr.stage == DISPATCH_CAPTURE)) {
                 JS_FreeValue(ctx, rec);
@@ -2899,6 +2954,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                     s->i++;
                     continue;
                 }
+                s->found = 1;
                 DCHECK(s->eh_index >= 0,
                        "an event handler slot resolved for an event type HTML §8.1.8.2's tables do not name — "
                        "the marker and the attribute list are placed by one mechanism and have disagreed");
@@ -3067,12 +3123,34 @@ report_throw:
             }
             s->i++;
         }
-        /* The next path entry, then the next pass. `ti` is advanced once an entry's listeners are set up.
+        /* §2.9's invoke step 11: a trusted event that found no listener at this item gets a second inner invoke
+           under its legacy type, and its own type back afterwards. */
+        if (s->invoking) {
+            const char *legacy = NULL;
 
-           Named residual. Not covered: §2.9's invoke step 11, which gives a trusted event that found no
-           listener a second inner invoke under its legacy type (`webkitTransitionEnd` for `transitionend`).
-           Next diff builds: that second pass over the same listener list. Absence shows as: an
-           `onwebkittransitionend` handler that never runs. */
+            s->invoking = 0;
+            if (!JS_IsUndefined(s->original_type)) {
+                event_set_type(ctx, s->ev, s->original_type);
+                JS_FreeValue(ctx, s->type);
+                s->type = s->original_type;
+                s->original_type = JS_UNDEFINED;
+            } else if (!s->found && event_is_trusted(ctx, s->ev)) {
+                legacy = legacy_event_type(ctx, s->type);
+            }
+            if (legacy != NULL) {
+                s->original_type = s->type;
+                s->type = JS_NewString(ctx, legacy);
+                CHECK(!JS_IsException(s->type), "a legacy event type could not be allocated");
+                event_set_type(ctx, s->ev, s->type);
+                JS_FreeValue(ctx, s->arr);
+                s->arr = listener_snapshot(ctx, s->cur, legacy);
+                s->n = arr_len(ctx, s->arr);
+                s->i = 0;
+                s->invoking = 1;
+                continue;
+            }
+        }
+        /* The next path entry, then the next pass. `ti` is advanced once an entry's listeners are set up. */
         for (;;) {
             uint32_t idx;
             const char *type;
@@ -3146,6 +3224,8 @@ report_throw:
             if (type) JS_FreeCString(ctx, type);
             s->n = arr_len(ctx, s->arr);
             s->i = 0;
+            s->invoking = 1;
+            s->found = 0;
             s->ti++;
             break;
         }
@@ -3160,23 +3240,19 @@ walked:
         event_clear_targets(ctx, s->ev);
 
 activation:
-    /* Step 12, after the event's fields are reset, so a behavior reads `currentTarget` as null.
-
-       Named residual. Not covered: legacy-pre-activation behavior (step 6.12) and legacy-canceled-activation
-       behavior (step 12.2). Next diff builds: both as members of the registered activation behavior, for HTML's
-       checkbox and radio inputs. Absence shows as: a checkbox's click listener reads `checked` before the click
-       changes it. */
-    if (JS_IsObject(s->act) && !event_canceled(ctx, s->ev)) {
+    /* Step 12, after the event's fields are reset, so a behavior reads `currentTarget` as null. */
+    if (JS_IsObject(s->act) && (s->hdr.stage == DISPATCH_ACTIVATION || !event_canceled(ctx, s->ev))) {
         int ar;
-        DCHECK(g_run_activation != NULL, "an activation target was picked with nothing to perform");
+        DCHECK(g_activation != NULL, "an activation target was picked with nothing to perform");
         /* The behavior may wait on the host, and resumes here. */
         STEP_GOTO(s->hdr.stage, DISPATCH_ACTIVATION, &s->aphase, &s->uaphase, &s->cphase, &s->hdr.get_phase,
                   NULL);
-        ar = g_run_activation(ctx, &s->hdr, s->act, s->ev, &s->aphase, &s->uaphase, &s->cphase, STEP_CB(s->cb),
-                              activation_in, &s->areq, out_cb, out_argc);
+        ar = g_activation->run(ctx, &s->hdr, s->act, s->ev, s->act_pre, &s->aphase, &s->uaphase, &s->cphase,
+                               STEP_CB(s->cb), activation_in, &s->areq, out_cb, out_argc);
         if (ar != JS_STEP_DONE) return ar;
     } else {
         JS_FreeValue(ctx, activation_in);
+        if (JS_IsObject(s->act)) g_activation->canceled(ctx, s->act, s->act_pre);   /* step 12.2 */
     }
     /* The last step returns whether the event was not canceled. HTML's `undefined click()` returns nothing. */
     s->result = (s->hdr.arg == CLICK_SYNTH) ? JS_UNDEFINED
@@ -3196,6 +3272,13 @@ static const JSTrampStepDef js_click_def = {
     .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 
+/* The click of HTML §4.10.4's label on its labeled control. Page code never reaches this function. */
+static const JSTrampStepDef js_simulated_click_def = {
+    sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, CLICK_SIMULATED, .catches_abrupt = 1, .visit = js_dispatch_visit,
+    .onerror = js_dispatch_onerror,
+    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1, .host_steps = 1
+};
+
 void event_target_install_click(JSContext *ctx, JSValueConst target)
 {
     DCHECK(JS_IsObject(target), "click was installed on something that is not an object");
@@ -3203,18 +3286,55 @@ void event_target_install_click(JSContext *ctx, JSValueConst target)
     idl_install_step_method(ctx, target, "click", 0, g_click_stepid);
 }
 
-/* The function through which the engine fires an event, made in the firing realm because the machine reads the
-   window from its function's realm. Owned by the caller. */
-JSValue event_target_dispatcher_new(JSContext *ctx)
+/* An internal dispatcher of `stepid`, made in the firing realm because the machine reads the window from its
+   function's realm. Owned by the caller. */
+static JSValue dispatcher_new(JSContext *ctx, int stepid)
 {
     JSValue fn;
 
-    DCHECK(g_dispatch_pair_stepid >= 0,
+    DCHECK(stepid >= 0,
            "the engine fired an event before event_target_init declared the dispatcher — there is one dispatch, "
            "and this is the only way a C caller reaches it");
-    fn = JS_NewCFunction2(ctx, NULL, "dispatch", 2, JS_CFUNC_step, g_dispatch_pair_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "dispatch", 2, JS_CFUNC_step, stepid);
     CHECK(!JS_IsException(fn), "the internal event dispatcher could not be allocated");
     return fn;
+}
+
+/* The function through which the engine fires an event. Owned by the caller. */
+JSValue event_target_dispatcher_new(JSContext *ctx)
+{
+    return dispatcher_new(ctx, g_dispatch_pair_stepid);
+}
+
+/* Calls the internal dispatcher of `stepid` on `target` and `ev`; event_target_fire_run states the contract. */
+static int dispatcher_run(JSContext *ctx, int stepid, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst target,
+                          JSValueConst ev, JSValueConst target_override, JSValue in,
+                          bool *pnot_canceled, JSValue **out_cb, int *out_argc)
+{
+    JSValueConst argv[3];
+    JSValue out = JS_UNDEFINED;
+    int r;
+
+    DCHECK(cb_cap >= EVENT_FIRE_CB_SLOTS,
+           "a fire request was handed a buffer narrower than §2.9's three-argument dispatch — declare it "
+           "EventFireCb rather than counting the slots");
+
+    if (*phase == 0) {
+        JSValue fn = dispatcher_new(ctx, stepid);
+        DCHECK(JS_IsObject(ev), "a synchronous fire was handed no event — §2.9 dispatches one that exists");
+        argv[0] = target;
+        argv[1] = ev;
+        argv[2] = target_override;   /* step 2's targetOverride */
+        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 3, argv, in, &out, out_cb, out_argc);
+        JS_FreeValue(ctx, fn);
+        DCHECK(r == JS_STEP_CALL, "the dispatch request answered without parking");
+        return r;
+    }
+    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 3, NULL, in, &out, out_cb, out_argc);
+    DCHECK(r == 0, "a synchronous fire resumed into something other than its answer");
+    if (pnot_canceled) *pnot_canceled = JS_ToBool(ctx, out);
+    JS_FreeValue(ctx, out);
+    return 0;
 }
 
 /* Queues a task on `src` that dispatches `ev` at `target`, for an algorithm that queues a task to fire an event
@@ -3247,30 +3367,15 @@ int event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_ca
                           JSValueConst ev, JSValueConst target_override, JSValue in,
                           bool *pnot_canceled, JSValue **out_cb, int *out_argc)
 {
-    JSValueConst argv[3];
-    JSValue out = JS_UNDEFINED;
-    int r;
+    return dispatcher_run(ctx, g_dispatch_pair_stepid, phase, cb, cb_cap, target, ev, target_override, in,
+                          pnot_canceled, out_cb, out_argc);
+}
 
-    DCHECK(cb_cap >= EVENT_FIRE_CB_SLOTS,
-           "a fire request was handed a buffer narrower than §2.9's three-argument dispatch — declare it "
-           "EventFireCb rather than counting the slots");
-
-    if (*phase == 0) {
-        JSValue fn = event_target_dispatcher_new(ctx);
-        DCHECK(JS_IsObject(ev), "a synchronous fire was handed no event — §2.9 dispatches one that exists");
-        argv[0] = target;
-        argv[1] = ev;
-        argv[2] = target_override;   /* step 2's targetOverride */
-        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 3, argv, in, &out, out_cb, out_argc);
-        JS_FreeValue(ctx, fn);
-        DCHECK(r == JS_STEP_CALL, "the dispatch request answered without parking");
-        return r;
-    }
-    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 3, NULL, in, &out, out_cb, out_argc);
-    DCHECK(r == 0, "a synchronous fire resumed into something other than its answer");
-    if (pnot_canceled) *pnot_canceled = JS_ToBool(ctx, out);
-    JS_FreeValue(ctx, out);
-    return 0;
+int event_target_simulated_click_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst target,
+                                     JSValueConst ev, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    return dispatcher_run(ctx, g_simulated_click_stepid, phase, cb, cb_cap, target, ev, JS_UNDEFINED, in, NULL,
+                          out_cb, out_argc);
 }
 
 /* Page code never reaches this function, so its frame is no execution context (host_steps). */

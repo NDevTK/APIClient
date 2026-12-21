@@ -35,6 +35,9 @@
 #include "core/html/image_input_type.h"
 #include "core/html/html_audio.h"
 #include "core/html/html_option.h"
+#include "core/html/html_output.h"
+#include "core/html/toggle_event_task.h"
+#include "core/html/activation_behavior.h"
 #include "core/html/html_link.h"
 #include "core/html/html_base_element.h"
 #include "core/html/autofill.h"   /* `autocomplete` */
@@ -742,11 +745,14 @@ void html_element_init(JSContext *ctx)
     /* The components whose members go on these prototypes. Each owns its members' steps; the installs are per
        realm. */
     hyperlink_declare(ctx);
+    activation_behavior_declare();
     iframe_declare(ctx);
     html_form_declare(ctx);
     html_dialog_declare(ctx);
     html_canvas_element_declare(ctx);
+    toggle_event_task_declare(ctx);
     popover_declare(ctx);
+    html_output_declare(ctx);
     media_element_declare(ctx);
     html_image_declare(ctx);
     image_input_declare(ctx);
@@ -886,6 +892,7 @@ void html_element_install_protos(JSContext *ctx)
             dom_token_list_install_reflection(ctx, p, "sandbox");
         if (!strcmp(HTML_IFACE[i].iface, "HTMLOutputElement"))
             dom_token_list_install_reflection(ctx, p, "htmlFor");
+        if (!strcmp(HTML_IFACE[i].iface, "HTMLOutputElement")) html_output_install(ctx, p);
         /* §8.1.8.2's Window event handlers. HTMLElement already has the others that a body acts on for its Window. */
         if (!strcmp(HTML_IFACE[i].iface, "HTMLBodyElement") ||
             !strcmp(HTML_IFACE[i].iface, "HTMLFrameSetElement"))
@@ -1062,6 +1069,7 @@ void html_element_free(JSRuntime *rt)
     /* First what this file and hyperlink.c claimed in event_target.c and node.c, which assert at their own
        release that it is gone. */
     hyperlink_free();
+    activation_behavior_free();
     node_set_element_resolver(LXB_NS_HTML, NULL);
     event_target_set_handler_terms(NULL);
     event_target_set_click_terms(NULL);
@@ -1076,6 +1084,8 @@ void html_element_free(JSRuntime *rt)
     html_form_free(rt);
     html_dialog_free(rt);
     html_canvas_element_free(rt);
+    html_output_free();
+    toggle_event_task_free();
     popover_free(rt);
     media_element_free(rt);
     image_input_free(rt);

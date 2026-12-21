@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/crypto/secure_hash.h"   /* the predicate key's digest */
+#include "core/dom/attr_list.h"
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
@@ -16,6 +17,7 @@
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/popover.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the value the attribute holds */
 #include "solver/concolic.h"
@@ -74,7 +76,31 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         if (node->ns != LXB_NS_HTML) return false;
         st = html_form_input_state(node);
         return (st == INPUT_STATE_CHECKBOX || st == INPUT_STATE_RADIO) &&
-               html_form_input_checkedness(lxb_dom_interface_element((lxb_dom_node_t *)node));
+               input_checkedness(lxb_dom_interface_element((lxb_dom_node_t *)node));
+    }
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_INDETERMINATE) {
+        /* `:indeterminate`: "input elements whose type attribute is in the Checkbox state and whose indeterminate
+           IDL attribute is set to true", "input elements whose type attribute is in the Radio Button state and whose
+           radio button group contains no input elements whose checkedness state is true", and "progress elements with
+           no value content attribute". */
+        lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)node), *m;
+        HtmlInputState st;
+        RadioGroupWalk w;
+        bool any;
+
+        if (host_html_element_is(node, LXB_TAG_PROGRESS)) return dom_attr_get_ns(el, NULL, "value") == NULL;
+        if (node->ns != LXB_NS_HTML) return false;
+        st = html_form_input_state(node);
+        if (st == INPUT_STATE_CHECKBOX) return input_indeterminateness(el);
+        if (st != INPUT_STATE_RADIO) return false;
+        any = input_checkedness(el);
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        if (any || realm == NULL) return !any;
+        if (radio_group_begin(realm, &w, el))
+            while (!any && (m = radio_group_next(realm, &w)) != NULL) any = input_checkedness(m);
+        radio_group_end(realm, &w);
+        return !any;
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE) {
         /* `:focus`: an element that has the focus (focus.c states the definition). Focus is a fully active

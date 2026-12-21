@@ -58,6 +58,7 @@
 #include "core/html/html_element.h"
 #include "core/html/popover.h"
 #include "core/html/toggle_event.h"
+#include "core/html/toggle_event_task.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 
@@ -89,8 +90,6 @@ enum {
     PS_VISIBILITY = 0,   /* present and true is showing */
     PS_TRIGGER,
     PS_HIDING,
-    PS_TRACKER,          /* the popover toggle task tracker's old state */
-    PS_TRACKER_TASK,     /* and its task, a JSTaskHandle in a BigInt */
     PS_OPENED_MODE,      /* a POPOVER_STATE_*, Auto or Hint */
     PS_CLOSE_WATCHER,
     PS_DOC_SHOWING,      /* the three of a Document */
@@ -99,8 +98,7 @@ enum {
     PS_SLOT_N
 };
 static const char *const PS_SLOT_NAME[PS_SLOT_N] = {
-    "popoverVisibilityState", "popoverTrigger", "popoverHiding", "popoverToggleTaskTracker",
-    "popoverToggleTaskTrackerTask", "openedInPopoverMode", "popoverCloseWatcher",
+    "popoverVisibilityState", "popoverTrigger", "popoverHiding", "openedInPopoverMode", "popoverCloseWatcher",
     "documentShowingPopover", "documentHidingPopoverNestingCount",
     "documentHintStackParent"
 };
@@ -108,7 +106,6 @@ static JSValue g_slot_key[PS_SLOT_N];
 static JSAtom  g_slot_atom[PS_SLOT_N];
 
 static int g_id_show = -1, g_id_hide = -1, g_id_toggle = -1;
-static int g_toggle_task_stepid = -1;
 /* Hide a popover: its step-def id, the runtime's, and the per-realm slot of its function object. */
 static int g_hide_stepid = -1;
 static JSClassID g_hide_fn_slot = JS_INVALID_CLASS_ID;
@@ -467,140 +464,6 @@ static JSValue popover_topmost_ancestor(JSContext *ctx, JSValueConst subject, JS
                                : JS_GetPropertyUint32(ctx, combined, (uint32_t)ancestor_index);  /* step 10 */
     JS_FreeValue(ctx, combined);
     return found;
-}
-
-/* §6.12's queue a popover toggle event task: step 2's task, a call-root flow, since the event runs page code.
-   Its arguments are the element, the old state, the new state and the source. */
-typedef struct {
-    JSStepHdr hdr;
-    uint8_t   fphase;
-    JSValue   ev;       /* the ToggleEvent, held across the suspension (owned) */
-    EventFireCb cb;
-} PopoverToggleTask;
-
-#define POPOVER_TOGGLE_STAGES(X) \
-    X(PT_ENTER, "HTML §6.12 The popover attribute's queue a popover toggle event task step 2 (the queued " \
-                "element task begins: build the ToggleEvent with oldState, newState and source initialized)") \
-    X(PT_FIRE,  "HTML §6.12 The popover attribute's queue a popover toggle event task step 2 (fire an event " \
-                "named toggle at element using that ToggleEvent, then set the element's popover toggle task " \
-                "tracker to null)")
-enum { POPOVER_TOGGLE_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const POPOVER_TOGGLE_STEPS[] = { POPOVER_TOGGLE_STAGES(JS_STEP_STAGE_LABEL) NULL };
-
-static int js_popover_toggle_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
-{
-    PopoverToggleTask *s = st;
-    JSValueConst element = step_arg(&s->hdr, 0);
-    int r;
-
-    if (s->hdr.stage == PT_ENTER) {
-        const char *old_state, *new_state;
-        int k;
-
-        JS_FreeValue(ctx, cb_result);
-        cb_result = JS_UNDEFINED;
-        /* Every owned field before the first thing that can fail: the failure path runs the visit over them. */
-        s->ev = JS_UNDEFINED;
-        STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
-        s->fphase = 0;
-        old_state = JS_ToCString(ctx, step_arg(&s->hdr, 1));
-        new_state = JS_ToCString(ctx, step_arg(&s->hdr, 2));
-        if (!old_state || !new_state) {
-            JS_FreeCString(ctx, old_state);
-            JS_FreeCString(ctx, new_state);
-            return JS_STEP_ABRUPT;
-        }
-        /* The event neither bubbles nor can be canceled. */
-        s->ev = toggle_event_new(ctx, "toggle", old_state, new_state, step_arg(&s->hdr, 3),
-                                 /*bubbles*/ false, /*cancelable*/ false);
-        JS_FreeCString(ctx, old_state);
-        JS_FreeCString(ctx, new_state);
-        if (JS_IsException(s->ev)) {
-            s->ev = JS_UNDEFINED;
-            return JS_STEP_ABRUPT;
-        }
-        STEP_GOTO(s->hdr.stage, PT_FIRE, &s->fphase, NULL);
-    }
-    DCHECK(s->hdr.stage == PT_FIRE, "the popover toggle task resumed at a stage §6.12 does not have");
-    r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), element, s->ev, JS_UNDEFINED, cb_result,
-                              NULL, out_cb, out_argc);
-    if (r > 0) return r;
-    if (r < 0) return JS_STEP_ABRUPT;
-    ps_clear(ctx, element, PS_TRACKER);   /* the end of step 2 */
-    return JS_STEP_DONE;
-}
-
-static void js_popover_toggle_visit(JSContext *ctx, void *st, JSStepVisit *v)
-{
-    PopoverToggleTask *s = st;
-    int k;
-
-    v->val(ctx, &s->ev);
-    STEP_CB_FOREACH(s->cb, k)
-        v->val(ctx, &s->cb[k]);
-}
-
-static const JSTrampStepDef js_popover_toggle_def = {
-    sizeof(PopoverToggleTask), js_popover_toggle_step, NULL, 0,
-    .visit = js_popover_toggle_visit,
-    .algorithm = "HTML §6.12 The popover attribute's popover toggle event task",
-    .steps = POPOVER_TOGGLE_STEPS,
-    .host_steps = 1   /* only ever a queued task's callee */
-};
-
-static void popover_queue_toggle_task(JSContext *ctx, JSValueConst element, const char *old_state,
-                                      const char *new_state, JSValueConst source)
-{
-    JSValueConst argv[4];
-    JSValue fn, ov, nv, pending;
-    JSTaskHandle handle;
-
-    /* Step 1. A pending task is taken off its queue and its old state kept, so a show and a hide in one turn
-       fire one `toggle` with the state the turn began in. The removal finds nothing when that task is the one
-       running now. */
-    ov = JS_UNDEFINED;
-    if (JS_GetOwnSlot(ctx, &pending, element, g_slot_atom[PS_TRACKER]) > 0) {
-        JSValue task;
-
-        DCHECK(JS_IsString(pending), "the popover toggle task tracker's OLD STATE slot held something that is "
-                                     "not a string — the only writer is step 3 below, which places one of "
-                                     "§6.12's two state strings");
-        ov = pending;
-        if (JS_GetOwnSlot(ctx, &task, element, g_slot_atom[PS_TRACKER_TASK]) > 0) {
-            uint64_t h = 0;
-
-            JS_ToBigUint64(ctx, &h, task);
-            JS_FreeValue(ctx, task);
-            JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)h);
-        } else {
-            DFAIL("§6.12's popover toggle task tracker held an OLD STATE with no TASK — the two slots are one "
-                  "struct and step 3 writes both, so one without the other means a write went missing and the "
-                  "superseded `toggle` cannot be taken off its queue");
-        }
-        ps_clear(ctx, element, PS_TRACKER);
-        ps_clear(ctx, element, PS_TRACKER_TASK);
-    }
-    if (JS_IsUndefined(ov)) {
-        ov = JS_NewString(ctx, old_state);
-        CHECK(!JS_IsException(ov), "the popover toggle task's old state could not be allocated");
-    }
-    DCHECK(g_toggle_task_stepid >= 0, "a popover toggle task was queued before popover_declare registered it");
-    /* Step 2. A C function runs in the realm that made it, so the callee is made in this one. */
-    fn = JS_NewCFunction2(ctx, NULL, "popoverToggle", 4, JS_CFUNC_step, g_toggle_task_stepid);
-    CHECK(!JS_IsException(fn), "the popover toggle task's callee could not be allocated");
-    nv = JS_NewString(ctx, new_state);
-    CHECK(!JS_IsException(nv), "the popover toggle task's new state could not be allocated");
-    argv[0] = element;
-    argv[1] = ov;
-    argv[2] = nv;
-    argv[3] = source;
-    handle = JS_EnqueueCallTask(ctx, fn, 4, argv, TASK_SOURCE_DOM_MANIPULATION);
-    /* Step 3: the tracker's two fields. */
-    ps_set(ctx, element, PS_TRACKER, JS_DupValue(ctx, ov));
-    ps_set(ctx, element, PS_TRACKER_TASK, JS_NewBigUint64(ctx, (uint64_t)handle));
-    JS_FreeValue(ctx, nv);
-    JS_FreeValue(ctx, ov);
-    JS_FreeValue(ctx, fn);
 }
 
 /* §6.12's hide popover stack until, as a cursor its holder embeds: hide a popover step 11, show popover step 15
@@ -1214,7 +1077,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
             JS_FreeValue(ctx, hints);
         }
         if (s->fire_events)                                                                      /* step 18 */
-            popover_queue_toggle_task(ctx, element, POPOVER_OPEN, POPOVER_CLOSED, source);
+            toggle_event_task_queue(ctx, element, TOGGLE_TASK_POPOVER, POPOVER_OPEN, POPOVER_CLOSED, source);
         s->prev_focused = html_dialog_previously_focused_element(ctx, element);                  /* step 19 */
         if (JS_IsNull(s->prev_focused)) { JS_FreeValue(ctx, s->prev_focused); s->prev_focused = JS_UNDEFINED; }
         /* Step 20. The transition is the stage's last statement, because STEP_GOTO falls through to what
@@ -1800,7 +1663,7 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
         html_dialog_set_previously_focused_element(ctx, s->el, s->originally_focused);
     }
     popover_cleanup_showing(ctx, s);                                                              /* step 25 */
-    popover_queue_toggle_task(ctx, s->el, POPOVER_CLOSED, POPOVER_OPEN, s->source);               /* step 26 */
+    toggle_event_task_queue(ctx, s->el, TOGGLE_TASK_POPOVER, POPOVER_CLOSED, POPOVER_OPEN, s->source);   /* step 26 */
     *presult = popover_member_result(ctx, magic, s->el);
     return JS_STEP_DONE;
 }
@@ -1855,9 +1718,7 @@ void popover_declare(JSContext *ctx)
     top_layer_declare(ctx);
     /* The two machines, registered here and not at first use, which would be inside a flow. */
     g_hide_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_popover_hide_def);
-    g_toggle_task_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_popover_toggle_def);
-    CHECK(g_hide_stepid >= 0 && g_toggle_task_stepid >= 0,
-          "§6.12's hide and toggle task machines could not be registered with this runtime");
+    CHECK(g_hide_stepid >= 0, "§6.12's hide machine could not be registered with this runtime");
     g_hide_fn_slot = realm_value_declare(ctx, "HTML §6.12 hide a popover (spec prose)");
     /* The slot belongs to the `element` row of core/agent_state.h: element_free is the release that reaches
        this file. */
@@ -1905,7 +1766,6 @@ void popover_free(JSRuntime *rt)
         g_slot_key[i] = JS_UNDEFINED;
     }
     g_id_show = g_id_hide = g_id_toggle = -1;
-    g_toggle_task_stepid = -1;
     g_hide_stepid = -1;
     /* g_hide_fn_slot is reset by element_free, through agent_state_undo. */
     agent_state_reached("element");

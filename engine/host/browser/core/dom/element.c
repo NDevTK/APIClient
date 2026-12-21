@@ -60,6 +60,8 @@
 #include "core/html/image_input_type.h"
 #include "core/html/html_link.h"
 #include "core/html/html_option.h"
+#include "core/html/html_details.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/html_dialog.h"   /* HTML §4.11.4's attribute change, insertion and removing steps */
 #include "core/timing/thread_work.h"
 #include "core/rendering/visual_update.h"   /* an attribute change is a visible effect */
@@ -1788,6 +1790,8 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
         JS_FreeValue(ctx, html_form_reset_owner(ctx, wrap, NULL));
     JS_FreeValue(ctx, owner);
     JS_FreeValue(ctx, wrap);
+    /* A moved radio button may be in another group (HTML §4.10.5.1.16). */
+    input_checkedness_group_changed(ctx, lxb_dom_interface_element(n));
 }
 
 /* Whether a node's document has a realm to run its steps in. A tree that is parsed before its realm exists has
@@ -1828,6 +1832,10 @@ void element_insertion_steps(lxb_dom_node_t *n)
         /* HTML §4.2.6 "The style element", update a style block: the rules apply before a script of the same
            insert runs. */
         html_style_element_update(el);
+        /* HTML §4.10.5.1.16's radio button group, which the element joins when it "becomes connected". */
+        input_checkedness_group_changed(ctx, el);
+        /* HTML §4.11.1's details insertion steps: an open element closes when its group has an open member. */
+        html_details_insertion_steps(ctx, el);
         /* HTML §4.11.4 "The dialog element", for a dialog that arrives open. */
         w = node_wrap(ctx, n);
         html_dialog_insertion_steps(ctx, w);
@@ -2411,8 +2419,13 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     html_option_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §4.11.4 "The dialog element": `open`, likewise. This makes and destroys a dialog's close watcher. */
     html_dialog_attr_changed(rctx, el, ns, local, old_val, val);
+    /* HTML §4.11.1 "The details element": `open` and `name`. */
+    html_details_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §4.10.5 "The input element": a change of `type`, whose steps depend on the state before it. */
     input_value_attr_changed(rctx, el, ns, local, old_val, old_len);
+    /* HTML §4.10.5's checkedness as `checked` is added or removed, and §4.10.5.1.16's radio button group as `name`,
+       `form` or `type` changes it, which is also step 5 of the type change steps above. */
+    input_checkedness_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §2.5.6 "Nonce attributes": the `nonce` attribute sets the slot the member answers from. Last,
        because it reads the attribute back, and the steps above may write it. */
     nonce_attribute_attr_changed(rctx, el, ns, local);

@@ -41,6 +41,12 @@ JSValue html_form_textarea_api_value(JSContext *ctx, JSValueConst wrap);
    about to contradict). */
 void html_form_textarea_set_raw_value(JSContext *ctx, JSValueConst wrap, JSValueConst val);
 
+/* §4.10.11's reset algorithm: the raw value is the child text content again and the dirty value flag false. The text
+   entry cursor is the caller's to move. */
+void html_form_textarea_reset(JSContext *ctx, JSValueConst wrap);
+/* §4.10.11's cloning steps, which propagate the raw value and the dirty value flag, for any two nodes. */
+void html_form_textarea_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy);
+
 /* ---- §4.10.18.3 THE FORM OWNER -----------------------------------------------------------------------------
  *
  * A form-associated element's relationship with a form element. It is STORED state and not a lookup: the spec
@@ -140,6 +146,8 @@ void html_form_install_control_members(JSContext *ctx, JSValueConst button_proto
    they are one call and not two, and the algorithm is here rather than in a label component because there is
    no label component and the relation's other direction (`labels`) is already this file's. */
 void html_form_install_label_members(JSContext *ctx, JSValueConst label_proto);
+/* §4.10.4's labeled control of `label`, or NULL; also NULL for a node that is not a label. */
+lxb_dom_node_t *html_form_label_control(JSContext *ctx, lxb_dom_node_t *label);
 
 /* HTML §4.10.16 "The legend element"'s `form` — the same split for the same reason: a `legend` carries no
    §4.10.2 row either, and its one member DELEGATES rather than answering, "the same value as the form IDL
@@ -155,7 +163,7 @@ bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap);
 /* §2.9's activation behaviour of a form control, by Chrome's reading: whether `el` is a submit or reset button with
    a form owner (html_form.c says why only those), and the behaviour itself, HTML §4.10.6 steps 1-3 (and
    §4.10.5.1.18-20's input states): a submit button submits its form owner from itself with userInvolvement
-   "activation", parked on the submission as a call (step_call_run) in `cb` (at least
+   "activation" and a reset button resets it, parked on either as a call (step_call_run) in `cb` (at least
    HTML_FORM_ACTIVATION_CB_SLOTS) under `call_phase`. Answers 0 when done, or a step code to return; `in` is the
    re-entry's completion, consumed on every entry. */
 #define HTML_FORM_ACTIVATION_CB_SLOTS 3
@@ -263,6 +271,10 @@ bool html_form_is_submit_button(JSContext *ctx, JSValueConst wrap);
 /* §4.10.22.4 step 3's CONTROLS: every submittable element whose form owner is `form`, in tree order, as a JS
    Array of wrappers. OWNED. */
 JSValue html_form_submittable_controls(JSContext *ctx, JSValueConst form);
+/* The resettable elements (§4.10.2) whose form owner is `form`, in tree order: a new Array (owned). */
+JSValue html_form_resettable_controls(JSContext *ctx, JSValueConst form);
+/* §4.10.18.1's user validity to false, as each reset algorithm does first. */
+void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap);
 
 /* §4.10.22.4 STEP 5'S BRANCH CHAIN, AS THE ONE QUESTION IT IS. The chain asks a mixture of tag and `type`-state
    questions, and every one of them is a Lexbor read — so the classification happens HERE, where §4.10's element
@@ -367,9 +379,6 @@ bool html_form_is_telephone_input(const lxb_dom_node_t *n);
    typeMismatch no browser reports). */
 JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap);
 bool    html_form_control_checked(JSContext *ctx, JSValueConst wrap);
-/* The same checkedness, of an element rather than a wrapper: the per-flow slot `checked` writes, or the content
-   attribute until one is written. For a reader with no wrapper, such as §4.16.3's :checked. */
-bool    html_form_input_checkedness(const lxb_dom_element_t *el);
 
 /* Is this an HTMLFormElement — the narrowing predicate a class-id brand cannot express (§16.5a's gap: every
    node wrapper is one class). XHR §5's `optional HTMLFormElement form` declares it. */

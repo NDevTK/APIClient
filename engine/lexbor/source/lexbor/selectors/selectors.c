@@ -1920,6 +1920,7 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_INDETERMINATE:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL:
@@ -1979,9 +1980,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_IN_RANGE:
-            break;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_INDETERMINATE:
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_INVALID:

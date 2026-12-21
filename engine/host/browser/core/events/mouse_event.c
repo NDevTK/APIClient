@@ -222,6 +222,20 @@ static JSValue js_md_get(JSContext *ctx, JSValueConst this_val, int magic)
     return v;
 }
 
+void mouse_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init)
+{
+    static const int POSITION[] = { MD_SCREEN_X, MD_SCREEN_Y, MD_CLIENT_X, MD_CLIENT_Y };
+    JSValue slots = md_slots(ctx, ev);
+    size_t i;
+
+    DCHECK(JS_IsObject(slots), "a MouseEvent's state was read from something that is not one");
+    for (i = 0; i < sizeof POSITION / sizeof POSITION[0]; i++)
+        JS_SetPropertyStr(ctx, (JSValue)init, MD_SLOT[POSITION[i]],
+                          JS_GetPropertyStr(ctx, slots, MD_SLOT[POSITION[i]]));
+    JS_FreeValue(ctx, slots);
+    ui_event_state_to_init(ctx, ev, init);
+}
+
 /* CSSOM View §10's pageX and pageY: the client coordinate plus the scroll offset of the event's Window. The
    branch on the dispatch flag states the same number, since clientX is relative to the viewport and scrollX is
    the viewport's place in the initial containing block. `magic` is the client coordinate of the axis. offsetX
