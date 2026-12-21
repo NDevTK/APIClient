@@ -27,4 +27,8 @@ typedef struct {
 bool grid_explicit_tracks(lxb_dom_element_t *container, bool vertical, bool intrinsic, GridExplicitTracks *out);
 void grid_explicit_tracks_free(GridExplicitTracks *t);
 
+/* Whether `container`'s block size is indefinite while its rows are sized: its height behaves as auto and is not
+   css-sizing-4 §4.2's ratio-dependent one, which its width makes definite. */
+bool grid_explicit_tracks_height_is_indefinite(lxb_dom_element_t *container);
+
 #endif

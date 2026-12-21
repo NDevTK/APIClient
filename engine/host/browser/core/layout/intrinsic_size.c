@@ -11,6 +11,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/html/html_form.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/block_flow.h"
@@ -26,6 +27,7 @@
 #include "core/layout/layout_theme.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/scroll_container.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
@@ -110,6 +112,12 @@ static CssPx is_intrinsic_pad_border_px(lxb_dom_element_t *el, IntrinsicAxis axi
        core/layout/used_value.c's padding arm. Margins are not clamped ("negative values for margin properties
        are allowed"). */
     return css_px_add(css_px_max(pad, css_px(0.0)), is_edge_border_px(el, side[IS_EDGE_BORDER]));
+}
+
+CssPx intrinsic_border_padding(lxb_dom_element_t *el, IntrinsicAxis axis)
+{
+    DCHECK(el != NULL, "an intrinsic pass's border and padding were asked for with no element");
+    return css_px_add(is_intrinsic_pad_border_px(el, axis, false), is_intrinsic_pad_border_px(el, axis, true));
 }
 
 /* Question one: css-sizing-3 §5.2.1's intrinsic contribution at one side, where a percentage is cyclic and
@@ -219,7 +227,7 @@ static IntrinsicInlineSizes is_declared_inline_sizes(lxb_dom_element_t *ch, Intr
 
 /* Whether `el` is css-sizing-3 §5.1's "undefined case of a replaced element whose height and width both behave
    as auto" with a preferred aspect ratio and no natural size, which §5.1's first replaced arm sizes. */
-static bool is_replaced_ratio_only_auto(lxb_dom_element_t *el)
+bool intrinsic_is_ratio_only(lxb_dom_element_t *el)
 {
     ReplacedElement rep = replaced_element_of(el);
 
@@ -252,7 +260,7 @@ static bool is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
     for (i = 0; i < sizeof CYCLIC / sizeof CYCLIC[0]; i++) is_require_acyclic(el, CYCLIC[i]);
     lead = is_intrinsic_edge_px(el, INTRINSIC_AXIS_HORIZONTAL, false);
     trail = is_intrinsic_edge_px(el, INTRINSIC_AXIS_HORIZONTAL, true);
-    if (is_replaced_ratio_only_auto(el)) {
+    if (intrinsic_is_ratio_only(el)) {
         /* css-sizing-3 §5.1's first replaced arm is the one whose two sizes differ, and §5.2's contribution of
            a box with an `auto` preferred size is its pair under the box's own limits. is_declared_pair takes a
            cyclic `max-width` as its initial value, which is §5.2.1's max-content answer, and §5.1's min-content
@@ -261,7 +269,7 @@ static bool is_atomic_replaced(TextRunMeasure *m, lxb_dom_element_t *el)
 
         is_require_acyclic(el, "min-width");
         if (!intrinsic_inline_sizes_ask(el)) return false;
-        in = is_declared_inline_sizes(el, intrinsic_inline_sizes(el));
+        in = is_declared_inline_sizes(el, intrinsic_contribution_inline_sizes(el));
 
         min = in.min_content;
         max = in.max_content;
@@ -1247,12 +1255,22 @@ IntrinsicInlineSizes intrinsic_outer_contribution(lxb_dom_element_t *el, Intrins
                                             is_intrinsic_edge_px(el, INTRINSIC_AXIS_HORIZONTAL, true)));
 }
 
+IntrinsicInlineSizes intrinsic_contribution_inline_sizes(lxb_dom_element_t *el)
+{
+    IntrinsicInlineSizes in = intrinsic_inline_sizes(el);
+
+    if (intrinsic_is_ratio_only(el) && css_computed_length(el, "min-width").kind != CSS_LENGTH_ABSOLUTE &&
+        css_computed_length(el, "min-height").kind != CSS_LENGTH_ABSOLUTE)
+        in.max_content = in.min_content;
+    return in;
+}
+
 /* §5.2's order: §5.1's measurement, then the box's `width`/`min-width`/`max-width`, then §2.2's outer size;
    a declaration applied after the outer step would clamp a margin box by a content-box property. */
 IntrinsicInlineSizes intrinsic_inline_contributions(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-sizing-3 §5.2's contributions were asked of no element");
-    return intrinsic_outer_contribution(el, is_declared_inline_sizes(el, intrinsic_inline_sizes(el)));
+    return intrinsic_outer_contribution(el, is_declared_inline_sizes(el, intrinsic_contribution_inline_sizes(el)));
 }
 
 CssPx intrinsic_outer_block_contribution(lxb_dom_element_t *el, CssPx inner)
@@ -1287,7 +1305,9 @@ bool intrinsic_size_keyword(CssKeyword k)
 
 IntrinsicInlineSizes intrinsic_keyword_inline_sizes(lxb_dom_element_t *el, CssKeyword k)
 {
-    IntrinsicInlineSizes in = intrinsic_inline_sizes(el), out = in;
+    bool through;
+    IntrinsicInlineSizes in = aspect_ratio_inline_sizes(el, ASPECT_RATIO_USED, intrinsic_inline_sizes(el), &through);
+    IntrinsicInlineSizes out = in;
 
     DCHECKF(intrinsic_size_keyword(k), "`%s` is not one of css-sizing-3 §3.2's intrinsic size keywords",
             css_keyword_name(k));
@@ -1313,8 +1333,13 @@ bool intrinsic_declared_sizing_px(lxb_dom_element_t *ch, IntrinsicAxis axis, con
 
     if (len.kind == CSS_LENGTH_KEYWORD && intrinsic_size_keyword(len.keyword)) {
         if (axis == INTRINSIC_AXIS_VERTICAL || len.keyword == CSS_KEYWORD_FIT_CONTENT) return false;
-        *out = len.keyword == CSS_KEYWORD_MIN_CONTENT ? intrinsic_inline_sizes(ch).min_content
-                                                     : intrinsic_inline_sizes(ch).max_content;
+        {
+            bool through;
+            IntrinsicInlineSizes in = aspect_ratio_inline_sizes(ch, ASPECT_RATIO_CONTRIBUTION,
+                                                                intrinsic_inline_sizes(ch), &through);
+
+            *out = len.keyword == CSS_KEYWORD_MIN_CONTENT ? in.min_content : in.max_content;
+        }
         return true;
     }
     if (len.kind == CSS_LENGTH_KEYWORD) {
@@ -1381,38 +1406,27 @@ static bool is_declared_pair(lxb_dom_element_t *ch, const char *name, CssKeyword
     return true;
 }
 
-/* css-sizing-4 §4.2 and §4.4 on a contribution: a child with a preferred aspect ratio whose height is definite, or
-   whose `min-height` or `max-height` transfers, has an inline size taken through the ratio rather than the one
-   measured from its content, refused. */
-static void is_require_no_ratio_transfer(lxb_dom_element_t *ch)
-{
-    CssLength mn = css_computed_length(ch, "min-height");
-    char nbuf[160];
-
-    if (!used_value_has_preferred_aspect_ratio(ch)) return;
-    if (used_value_height_behaves_as_auto(ch) && css_computed_length(ch, "max-height").kind == CSS_LENGTH_KEYWORD &&
-        (mn.kind == CSS_LENGTH_KEYWORD || (mn.kind == CSS_LENGTH_ABSOLUTE && mn.px.px <= 0.0)))
-        return;
-    DFAILF("%s has a preferred aspect ratio and a definite height or a transferring `min-height`/`max-height`, so "
-           "css-sizing-4 §4.2 and §4.4 take its inline-size contribution through the ratio. BUILD that "
-           "contribution here from used_value.c's transfer, floored by §4.3's min-content size",
-           box_subject(ch, nbuf, sizeof nbuf));
-}
-
 static IntrinsicInlineSizes is_declared_inline_sizes(lxb_dom_element_t *ch, IntrinsicInlineSizes measured)
 {
-    IntrinsicInlineSizes out = measured, d;
+    bool through;
+    /* css-sizing-4 §4.2 and §4.4: the content sizes a box with a preferred aspect ratio takes through it, which
+       `width: auto` and the intrinsic keywords mean. */
+    IntrinsicInlineSizes content = aspect_ratio_inline_sizes(ch, ASPECT_RATIO_CONTRIBUTION, measured, &through);
+    IntrinsicInlineSizes out = content, d;
+    bool automatic_min = through && css_computed_length(ch, "width").kind == CSS_LENGTH_KEYWORD &&
+                         css_computed_length_is(ch, "min-width", CSS_KEYWORD_AUTO) && !scroll_container_is(ch);
 
-    is_require_no_ratio_transfer(ch);
-
-    if (is_declared_pair(ch, "width", CSS_KEYWORD_AUTO, measured, &d)) out = d;
-    if (is_declared_pair(ch, "max-width", CSS_KEYWORD_NONE, measured, &d)) {
+    if (is_declared_pair(ch, "width", CSS_KEYWORD_AUTO, content, &d)) out = d;
+    /* css-sizing-4 §4.3 "Automatic Content-based Minimum Sizes": the min-content size "capped by its maximum size". */
+    if (automatic_min) out = (IntrinsicInlineSizes){ css_px_max(out.min_content, measured.min_content),
+                                                        css_px_max(out.max_content, measured.min_content) };
+    if (is_declared_pair(ch, "max-width", CSS_KEYWORD_NONE, content, &d)) {
         out.min_content = css_px_min(out.min_content, d.min_content);
         out.max_content = css_px_min(out.max_content, d.max_content);
     }
-    /* §3.2's `auto` minimum is a used 0, and §5.2.1 resolves a cyclic min size against zero, so the floor runs
-       on both arms. It is on the content box, before a possibly negative margin is added by the caller. */
-    if (!is_declared_pair(ch, "min-width", CSS_KEYWORD_AUTO, measured, &d))
+    /* §3.2's `auto` minimum is otherwise a used 0, and §5.2.1 resolves a cyclic min size against zero, so the floor
+       runs on both arms. It is on the content box, before a possibly negative margin is added by the caller. */
+    if (!is_declared_pair(ch, "min-width", CSS_KEYWORD_AUTO, content, &d))
         d.min_content = d.max_content = css_px(0.0);
     out.min_content = css_px_max(out.min_content, d.min_content);
     out.max_content = css_px_max(out.max_content, d.max_content);
@@ -1561,7 +1575,8 @@ static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
    percentage height in a fixed-height parent contributing its natural width instead of the transferred one. */
 static CssPx is_replaced_float_width(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
-    CssPx h, v;
+    CssPx sv = intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL);
+    CssPx sh = intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL), h, v;
 
     DCHECK(rep->has_width || rep->has_height,
            "css-sizing-3 §5.1's float width was asked for a replaced box with neither natural size; §5.1's own "
@@ -1571,10 +1586,10 @@ static CssPx is_replaced_float_width(lxb_dom_element_t *el, const ReplacedElemen
             h = css_px_min(h, v);
         if (intrinsic_declared_sizing_px(el, INTRINSIC_AXIS_VERTICAL, "min-height", CSS_KEYWORD_AUTO, &v))
             h = css_px_max(h, v);
-        return css_px_scale(h, rep->ratio);
+        return replaced_element_transfer(rep, h, sv, sh, false);
     }
     if (rep->has_width) return rep->width;
-    if (rep->has_ratio) return css_px_scale(rep->height, rep->ratio);
+    if (rep->has_ratio) return replaced_element_transfer(rep, rep->height, sv, sh, false);
     return used_value_default_replaced_size(false);
 }
 
@@ -1603,8 +1618,7 @@ static bool is_replaced_min_length_px(lxb_dom_element_t *el, IntrinsicAxis axis,
    used_value_replaced_auto_width_px does through CSS 2.2 §10.3.2's suggested equation. The second takes a
    <length> `min-width`, or a `min-height` "using the aspect ratio", and of both "the one that results in the
    larger overall size"; the third "an inline size matching the corresponding dimension of the initial
-   containing block". The ratio is width over height of the content box (css-sizing-3 §2 "Terminology": a
-   preferred aspect ratio "is applied to its content box"). */
+   containing block". */
 static IntrinsicInlineSizes is_replaced_ratio_sizes(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
     IntrinsicInlineSizes out;
@@ -1616,7 +1630,9 @@ static IntrinsicInlineSizes is_replaced_ratio_sizes(lxb_dom_element_t *el, const
            "non-degenerate ratio");
     has_w = is_replaced_min_length_px(el, INTRINSIC_AXIS_HORIZONTAL, &w);
     has_h = is_replaced_min_length_px(el, INTRINSIC_AXIS_VERTICAL, &h);
-    if (has_h) h = css_px_scale(h, rep->ratio);
+    if (has_h)
+        h = replaced_element_transfer(rep, h, intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL),
+                                      intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL), false);
     out.min_content = css_px(0.0);
     if (has_w && has_h) out.max_content = css_px_max(w, h);
     else if (has_w) out.max_content = w;
@@ -1643,12 +1659,8 @@ static IntrinsicInlineSizes is_replaced_sizes(lxb_dom_element_t *el, const Repla
        Terminology": each "may or may not exist"); an object with only a natural height takes §10.3.2's
        second arm. */
     if (!rep->has_width && !rep->has_height) {
-        /* §5.1's first arm, "if it has a preferred aspect ratio". css-sizing-3 §2.3 "Intrinsic Size Constraints":
-           "unless otherwise specified, a box's preferred aspect ratio is its natural aspect ratio if it has
-           one"; Lexbor's registry has no `aspect-ratio` property, so `rep->ratio` is the answer. The wording is
-           the committed corpus's (`engine/specindex/csssizing3.json`); the live draft now says
-           "non-degenerate preferred aspect ratio", the same in substance because core/layout/replaced_element.c
-           never sets `has_ratio` for a degenerate ratio (css-images-3 §4.1 "Object-Sizing Terminology"). */
+        /* §5.1's first arm, "if it has a non-degenerate preferred aspect ratio": css-sizing-4 §4.1's, which
+           core/layout/replaced_element.h answers, never a degenerate one. */
         if (rep->has_ratio) return is_replaced_ratio_sizes(el, rep);
         /* §5.1's second arm, "if it has no preferred aspect ratio": "for both the min-content size and max-content
            size: if the box has a <length> as its computed minimum size (min-width/min-height) in that

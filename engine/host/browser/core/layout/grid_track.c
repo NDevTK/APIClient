@@ -6,6 +6,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_display.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* the style ask placement makes of the items before it reads them */
@@ -72,8 +73,13 @@ static CssPx gt_content_size_suggestion(lxb_dom_element_t *item, const CssPx *ar
         m = used_value_replaced_content_based_minimum(item, &rep, false);
     } else {
         IntrinsicInlineSizes edges = { css_px(0.0), css_px(0.0) };
+        bool through;
 
+        /* css-sizing-4 §4.2: an item with a preferred aspect ratio takes a definite height through it, and §4.3's
+           minimum keeps it as wide as its min-content size. */
         m = intrinsic_inline_sizes(item).min_content;
+        m = css_px_max(aspect_ratio_inline_sizes(item, ASPECT_RATIO_CONTRIBUTION, intrinsic_inline_sizes(item),
+                                                 &through).min_content, through ? m : css_px(0.0));
         /* css-sizing-3 §4.2's stretch fit: the area's size less the item's margins, border and padding. */
         if (area_max != NULL)
             m = css_px_min(m, css_px_max(css_px_sub(*area_max, intrinsic_outer_contribution(item, edges).min_content),
@@ -145,7 +151,7 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
     rep = replaced_element_of(item);
     if (rep.replaced && used_value_height_behaves_as_auto(item)) {
         if (!used_value_replaced_auto_height_ask(item, &rep)) return false;
-        content = used_value_replaced_auto_height_px(item, &rep);
+        content = used_value_replaced_row_height_px(item, &rep);
     } else {
         /* The one ask that can stop: the item's own content-based block size, held once answered. */
         if (used_value_height_behaves_as_auto(item) && !block_flow_auto_height_ask(item, &unused)) return false;
@@ -344,6 +350,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
                             GridSizingConstraint constraint, bool as_if_empty)
 {
     char buf[160];
+    bool ratio_first;
 
     DCHECK(g != NULL && container != NULL, "css-grid-1 §11.3 was begun with no state or no grid container");
     DCHECKF(css_computed_display_is(container, CSS_KEYWORD_GRID) ||
@@ -354,6 +361,12 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     DCHECK(!as_if_empty || constraint != GRID_SIZING_AVAILABLE,
            "a grid axis was laid out as if empty, but css-contain-2 §3.1 sizes only the intrinsic sizes that way "
            "and lays the content out in place in the box they give");
+    /* The content height of a container sized through its aspect ratio, css-sizing-4 §4.3's automatic minimum, is its
+       rows' over the height §4.2 makes definite, not §5.2's max-content size: Chrome 155 gives `1fr 1fr` rows over a
+       150px item at `aspect-ratio: 2` and 200px a 150px container and not a 300px one. */
+    ratio_first = vertical && constraint == GRID_SIZING_MAX_CONTENT && !as_if_empty &&
+                  used_value_height_is_ratio_dependent(container);
+    if (ratio_first) constraint = GRID_SIZING_AVAILABLE;
     g->container = container;
     g->vertical = vertical;
     g->constraint = constraint;
@@ -376,7 +389,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
        use the size of its content box." A container whose size depends on its tracks is sized under the
        max-content constraint its §5.2 auto size is defined by. */
     if (constraint == GRID_SIZING_AVAILABLE) {
-        if (vertical && used_value_height_behaves_as_auto(container)) {
+        if (vertical && grid_explicit_tracks_height_is_indefinite(container)) {
             CssLength m = css_computed_length(container, "min-height");
 
             g->constraint = GRID_SIZING_MAX_CONTENT;
@@ -395,7 +408,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
                        box_subject(container, buf, sizeof buf));
             }
         } else {
-            g->avail = used_value_content_px(container, vertical);
+            g->avail = ratio_first ? used_value_ratio_height_px(container) : used_value_content_px(container, vertical);
         }
     }
     g->gap = gt_used_gap(g, constraint == GRID_SIZING_AVAILABLE);
@@ -1223,7 +1236,7 @@ bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a)
        resolves against the max-content height (`gt_used_gap`). */
     if ((as_if_empty || box_tree_children_style_ask(q.element)) &&
         (constraint != GRID_SIZING_AVAILABLE ||
-         (vertical && used_value_height_behaves_as_auto(q.element)
+         (vertical && grid_explicit_tracks_height_is_indefinite(q.element)
               ? !gt_gap_has_percentage(q.element, true) ||
                     grid_container_max_content_block_size_ask(q.element, false, &avail)
               : used_value_content_ask(q.element, vertical, &avail)))) {

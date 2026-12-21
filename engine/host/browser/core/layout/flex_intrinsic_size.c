@@ -8,6 +8,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
@@ -119,6 +120,7 @@ static IntrinsicInlineSizes fis_item_cross_contribution(lxb_dom_element_t *conta
    core/layout/flex_item.h's `flex_container_axis_is_vertical`. `flex-basis` is not on the table (one spelling
    on both axes, css-flexbox-1 §7.2.3 "The flex-basis property"). */
 typedef struct {
+    const char *overflow;   /* css-flexbox-1 §4.5's "computed overflow value" */
     const char *size;       /* §9.9.3's "outer preferred size" — §7.1's "main size property" */
     const char *min_size;
     const char *max_size;
@@ -129,6 +131,7 @@ static FisMainProps fis_main_props(bool vertical)
 {
     FisMainProps p;
 
+    p.overflow = vertical ? "overflow-y" : "overflow-x";
     p.size     = vertical ? "height"     : "width";
     p.min_size = vertical ? "min-height" : "min-width";
     p.max_size = vertical ? "max-height" : "max-width";
@@ -143,25 +146,62 @@ static FisMainProps fis_main_props(bool vertical)
 typedef struct {
     CssPx min_content;
     CssPx max_content;
+    CssPx floor;       /* §4.5's content-based minimum of an item sized through its preferred aspect ratio */
+    bool  has_floor;
 } FisMainSizes;
 
 /* One item's own css-sizing-3 §5.1 pair in the main axis, which §9.9.3's first step takes "the larger of"
    against a declared size. On the block axis it is one number twice (css-sizing-3 §3.2: "for a box's block
    size, unless otherwise specified, this is equivalent to its automatic size"), from
-   core/layout/intrinsic_block_size.h, shared with §9.2's step 3 in the used pass. */
-static FisMainSizes fis_measure_item(lxb_dom_element_t *item, bool vertical)
+   core/layout/intrinsic_block_size.h, shared with §9.2's step 3 in the used pass. An item with a preferred aspect
+   ratio (css-sizing-4 §4.1) takes both through it, from a definite height on the horizontal axis and on the vertical
+   one from its width: its used one, read in the lines context, where `pass` is the container's block size
+   (ASPECT_RATIO_USED), and its max-content contribution where that is still being sized. */
+static FisMainSizes fis_measure_item(lxb_dom_element_t *item, bool vertical, AspectRatioPass pass)
 {
+    IntrinsicInlineSizes m, zero = { css_px(0.0), css_px(0.0) };
+    UsedAspectRatio r;
     FisMainSizes out;
+    CssPx w;
 
+    memset(&out, 0, sizeof out);
+    out.floor = css_px(0.0);
     if (!vertical) {
-        IntrinsicInlineSizes m = intrinsic_inline_sizes(item);
+        IntrinsicInlineSizes c;
 
-        out.min_content = m.min_content;
-        out.max_content = m.max_content;
+        m = intrinsic_contribution_inline_sizes(item);
+        c = aspect_ratio_inline_sizes(item, ASPECT_RATIO_CONTRIBUTION, m, &out.has_floor);
+        out.min_content = c.min_content;
+        out.max_content = c.max_content;
+        if (out.has_floor) out.floor = css_px_max(c.min_content, m.min_content);
         return out;
     }
     out.min_content = out.max_content = intrinsic_block_size(item);
+    if (!used_value_aspect_ratio(item, &r)) return out;
+    if (pass == ASPECT_RATIO_USED)
+        w = used_value_content_px(item, false);
+    else
+        w = css_px_max(css_px_sub(intrinsic_inline_contributions(item).max_content,
+                                  intrinsic_outer_contribution(item, zero).max_content), css_px(0.0));
+    out.has_floor = aspect_ratio_item_block_sizes(item, pass, w, out.min_content, &out.max_content, &out.floor);
+    out.min_content = out.max_content;
     return out;
+}
+
+/* `v` floored by an automatic minimum main size taken through a preferred aspect ratio: css-flexbox-1 §4.5 "Automatic
+   Minimum Size of Flex Items"' content-based minimum, "capped by the specified size suggestion" and "clamped by the maximum
+   main size", for an item that is no scroll container on the axis. */
+static CssPx fis_ratio_floor(lxb_dom_element_t *item, const FisMainProps *prop, const FisMainSizes *m, CssPx v)
+{
+    CssPx f = m->floor, cap;
+
+    if (!m->has_floor || !css_computed_length_is(item, prop->min_size, CSS_KEYWORD_AUTO)) return v;
+    if (!css_computed_keyword_is(item, prop->overflow, CSS_KEYWORD_VISIBLE) &&
+        !css_computed_keyword_is(item, prop->overflow, CSS_KEYWORD_CLIP))
+        return v;
+    if (intrinsic_declared_sizing_px(item, prop->axis, prop->size, CSS_KEYWORD_AUTO, &cap)) f = css_px_min(f, cap);
+    if (intrinsic_declared_sizing_px(item, prop->axis, prop->max_size, CSS_KEYWORD_NONE, &cap)) f = css_px_min(f, cap);
+    return css_px_max(v, f);
 }
 
 /* The same pair for §4's anonymous child text sequence, which has no element; no edge is added (see
@@ -170,6 +210,7 @@ static FisMainSizes fis_measure_run(lxb_dom_element_t *container, BlockFlowRun r
 {
     FisMainSizes out;
 
+    memset(&out, 0, sizeof out);
     if (!vertical) {
         IntrinsicInlineSizes m = intrinsic_inline_run_sizes(container, run);
 
@@ -190,6 +231,7 @@ static FisMainSizes fis_outer_main(lxb_dom_element_t *el, bool vertical, FisMain
 {
     FisMainSizes out;
 
+    memset(&out, 0, sizeof out);
     if (!vertical) {
         IntrinsicInlineSizes p;
 
@@ -288,16 +330,24 @@ static CssPx fis_flex_base_size(lxb_dom_element_t *item, bool vertical, FisMainS
    as a container whose intrinsic main size is below Chrome's for an item whose flex base size or max main size
    sits under its min-content size. WPT's flex-container-min-content-001.html expects the zero floor's 0.2ch
    for a `flex: 0 1 0.2ch` item of 1ch min-content. */
+static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_element_t *item, AspectRatioPass pass);
+
 static FisMainSizes fis_item_main_contribution(lxb_dom_element_t *container, lxb_dom_element_t *item,
-                                               bool vertical)
+                                               bool vertical, AspectRatioPass pass)
 {
     FisMainProps prop = fis_main_props(vertical);
     FisMainSizes measured, out;
     CssPx base, v;
 
     fis_require_parallel(container, item);
-    measured = fis_measure_item(item, vertical);
+    measured = fis_measure_item(item, vertical, pass);
     out = measured;
+    /* Chrome 155 sizes a `column` container to its items' hypothetical main sizes, which for an item sized through a
+       ratio §9.9.3's larger-of would exceed: a stretched item with a height is not as tall as its width's ratio. */
+    if (vertical && measured.has_floor) {
+        out.min_content = out.max_content = fis_item_hypothetical_main(container, item, pass);
+        return out;
+    }
 
     /* Step one: "the larger of its outer min-content size and outer preferred size if that is not an
        automatic size". The preferred size is the main size property (`fis_main_props`); css-sizing-3 §3.2
@@ -329,6 +379,8 @@ static FisMainSizes fis_item_main_contribution(lxb_dom_element_t *container, lxb
         out.min_content = css_px_max(out.min_content, v);
         out.max_content = css_px_max(out.max_content, v);
     }
+    out.min_content = fis_ratio_floor(item, &prop, &measured, out.min_content);
+    out.max_content = fis_ratio_floor(item, &prop, &measured, out.max_content);
     return fis_outer_main(item, vertical, out);
 }
 
@@ -350,7 +402,7 @@ static FisMainSizes fis_item_main_contribution(lxb_dom_element_t *container, lxb
    for margin properties are allowed", CSS 2.1 §8.3 "Margin properties"), and a zero would floor §9.9.1.3's
    maximum. */
 static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lxb_dom_node_t *child,
-                                                FlexItemChildKind kind, bool vertical,
+                                                FlexItemChildKind kind, bool vertical, AspectRatioPass pass,
                                                 lxb_dom_node_t **next, bool *counts)
 {
     /* The kind is the caller's and is not re-asked (see the cross walk). */
@@ -377,11 +429,12 @@ static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lx
             FisMainSizes none;
 
             *counts = false;
+            memset(&none, 0, sizeof none);
             none.min_content = css_px(0.0);
             none.max_content = css_px(0.0);
             return none;
         }
-        return fis_item_main_contribution(container, item, vertical);
+        return fis_item_main_contribution(container, item, vertical, pass);
     }
     case FLEX_ITEM_CHILD_NONE:
         break;
@@ -395,6 +448,7 @@ static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lx
               "two readings of one child list disagreed — which means the child list changed under the walk");
         /* The release fall-through is excluded rather than zeroed, keeping §9.9.1.3's maximum honest. */
         *counts = false;
+        memset(&none, 0, sizeof none);
         none.min_content = css_px(0.0);
         none.max_content = css_px(0.0);
         *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(child)));
@@ -402,7 +456,7 @@ static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lx
     }
 }
 
-static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool multi_line)
+static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool multi_line, AspectRatioPass pass)
 {
     /* §4's child list is css-display-3 §2.5 "Box Generation: the none and contents keywords"' spliced
        sequence, enumerated as core/layout/flex_line.c collects the line. Every member is a node
@@ -413,6 +467,7 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
     CssPx gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL);
     bool any = false;
 
+    memset(&out, 0, sizeof out);
     /* An empty container answers zero (§6 "Flex Lines": "unless the flex container itself is completely
        empty"). `any` exists because §9.9.1.3's maximum over negative contributions can be below zero, which a
        maximum seeded at zero would hide. */
@@ -425,7 +480,7 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
         bool counts;
 
         if (kind == FLEX_ITEM_CHILD_NONE) { c = next; continue; }
-        one = fis_child_main_contribution(el, c, kind, vertical, &next, &counts);
+        one = fis_child_main_contribution(el, c, kind, vertical, pass, &next, &counts);
         DCHECK(next != c,
                "css-flexbox-1 §4's item walk did not advance past the child it had just measured, so this walk "
                "would measure the same flex item for ever. A text sequence always contains at least the node "
@@ -466,30 +521,33 @@ static int fis_line_item_compare(const void *a, const void *b)
 /* §9.2's step 3 for an element item of a `column` container: "The hypothetical main size is the item's flex base
    size clamped according to its used min and max main sizes (and flooring the content box size at zero)", max
    first and min last as §9.9.3's step four clamps, then outer. The automatic minimum is read as zero, as
-   §9.9.3's residual above states. */
-static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_element_t *item)
+   §9.9.3's residual above states, except through a preferred aspect ratio (`fis_ratio_floor`). */
+static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_element_t *item, AspectRatioPass pass)
 {
     FisMainProps prop = fis_main_props(true);
     FisMainSizes m;
     CssPx h, v;
 
     fis_require_parallel(container, item);
-    m = fis_measure_item(item, true);
+    m = fis_measure_item(item, true, pass);
     h = fis_flex_base_size(item, true, m);
     if (intrinsic_declared_sizing_px(item, prop.axis, prop.max_size, CSS_KEYWORD_NONE, &v)) h = css_px_min(h, v);
     if (intrinsic_declared_sizing_px(item, prop.axis, prop.min_size, CSS_KEYWORD_AUTO, &v)) h = css_px_max(h, v);
+    h = fis_ratio_floor(item, &prop, &m, h);
     m.min_content = m.max_content = css_px_max(h, css_px(0.0));
     return fis_outer_main(item, true, m).max_content;
 }
 
 /* `el`'s items as §9.3's step 5 collects them, sorted into order-modified document order, into a malloc'd
    `*out` the caller frees (NULL when there are none); returns how many. Each carries its outer hypothetical main
-   size and, when `with_cross`, its outer max-content cross contribution (zero otherwise). */
+   size and, when `with_cross`, in `el`'s own inline sizing, its outer max-content cross contribution (zero
+   otherwise). */
 static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem **out)
 {
     lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
     FisLineItem *items = NULL;
     size_t n = 0, cap = 0, doc_index = 0;
+    AspectRatioPass pass = with_cross ? ASPECT_RATIO_CONTRIBUTION : ASPECT_RATIO_USED;
 
     while (c != NULL) {
         lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
@@ -508,13 +566,13 @@ static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem
         if (kind == FLEX_ITEM_CHILD_TEXT) {
             /* §4's anonymous item: `order` initial, and its hypothetical main size is its measurement. */
             it.order = 0;
-            it.main = fis_child_main_contribution(el, c, kind, true, &next, &counts).max_content;
+            it.main = fis_child_main_contribution(el, c, kind, true, pass, &next, &counts).max_content;
         } else {
             lxb_dom_element_t *item = lxb_dom_interface_element(c);
 
             /* §4.4 "Collapsed Items" keeps a collapsed item's cross-axis strut and gives it no main size. */
             it.order = flex_item_order(item);
-            it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item);
+            it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item, pass);
             next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
         }
         DCHECK(next != c, "css-flexbox-1 §4's item walk did not advance past the child it had just collected");
@@ -536,7 +594,7 @@ static CssPx fis_column_inner_main(lxb_dom_element_t *el)
     CssPx h, v;
 
     if (!used_value_height_behaves_as_auto(el)) return used_value_definite_content_height_px(el);
-    h = fis_main_sizes(el, true, true).max_content;
+    h = fis_main_sizes(el, true, true, ASPECT_RATIO_CONTRIBUTION).max_content;
     if (intrinsic_declared_sizing_px(el, prop.axis, prop.max_size, CSS_KEYWORD_NONE, &v)) h = css_px_min(h, v);
     if (intrinsic_declared_sizing_px(el, prop.axis, prop.min_size, CSS_KEYWORD_AUTO, &v)) h = css_px_max(h, v);
     return h;
@@ -619,7 +677,7 @@ static IntrinsicInlineSizes fis_inline_sizes(lxb_dom_element_t *el)
     /* §9.9.1 on the horizontal axis, which for this container is both main and inline ("has the same
        orientation as the inline axis of the current writing mode"), so converting `FisMainSizes` to
        `IntrinsicInlineSizes` is sound; a `column` container returned above. */
-    main = fis_main_sizes(el, false, flex_container_is_multi_line(el));
+    main = fis_main_sizes(el, false, flex_container_is_multi_line(el), ASPECT_RATIO_CONTRIBUTION);
     out.min_content = main.min_content;
     out.max_content = main.max_content;
     return out;
@@ -765,7 +823,7 @@ static CssPx fis_max_content_main_block_size(lxb_dom_element_t *el)
        returned: only css-sizing-3 §3.2's `min-content` keyword on a `min-height` would ask, and the cascade has
        no computed-value rule for it. */
     DCHECK(!flex_container_is_multi_line(el), "§9.9.1's sum was asked as a multi-line container's block size");
-    return fis_main_sizes(el, true, false).max_content;
+    return fis_main_sizes(el, true, false, ASPECT_RATIO_USED).max_content;
 }
 
 /* The longest line of `el`'s items broken against its content-box `max-height`, gaps included; with no maximum
@@ -807,13 +865,20 @@ bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
 
 bool flex_intrinsic_main_block_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
+    unsigned outer = 0;
+    bool context, ready;
+
     DCHECKF(q.kind == LAYOUT_Q_FLEX_MAIN_BLOCK && q.element != NULL && q.code == 1u,
             "a column container's block size body was handed a question of kind %d with parameter %u",
             (int)q.kind, q.code);
-    if (!fis_item_heights_ask(q.element) ||
-        (flex_container_is_multi_line(q.element) && !used_value_limits_ask(q.element, true)))
-        return false;
-    a->flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
-                                                                : fis_max_content_main_block_size(q.element);
-    return true;
+    /* An item measured through its ratio reads its cross size before flexing, which the lines context gives; the
+       lines themselves are broken against this answer. */
+    context = flex_line_needs_context(q.element);
+    if (context) outer = layout_job_flex_lines_enter(q.element);
+    ready = fis_item_heights_ask(q.element);
+    if (ready)
+        a->flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
+                                                                    : fis_max_content_main_block_size(q.element);
+    if (context) layout_job_flex_lines_leave(q.element, outer);
+    return ready;
 }

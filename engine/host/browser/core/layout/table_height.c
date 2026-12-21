@@ -11,6 +11,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_property_applies.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/layout_job.h"
@@ -306,6 +307,7 @@ static CssPx th_declared_term(lxb_dom_element_t *el)
 static bool th_declared_minimum(TableRef ref, CssPx *out)
 {
     lxb_dom_element_t *table = ref.element;
+    UsedAspectRatio ratio;
     CssLength h;
     /* Initialised so the release arm under the assert is defined: a zero basis resolves to zero, which
        §17.5.3 reads like `auto` (the row sum is never negative). */
@@ -315,7 +317,14 @@ static bool th_declared_minimum(TableRef ref, CssPx *out)
 
     *out = css_px(0.0);
     /* An anonymous table's `height` is the initial `auto`. */
-    if (table == NULL || used_value_height_behaves_as_auto(table)) return false;
+    if (table == NULL) return false;
+    if (used_value_height_behaves_as_auto(table)) {
+        /* css-sizing-4 §4.2: an automatic height is the table's used width through its preferred aspect ratio, which
+           the rows' sum floors as §4.3's automatic minimum would. */
+        if (!used_value_aspect_ratio(table, &ratio)) return false;
+        *out = aspect_ratio_block_size(table, used_value_content_px(table, false));
+        return true;
+    }
     h = css_computed_length(table, "height");
     if (h.kind == CSS_LENGTH_ABSOLUTE) {
         *out = css_px_max(h.px, css_px(0.0));

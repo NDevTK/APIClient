@@ -58,6 +58,11 @@ size_t flex_line_members(lxb_dom_element_t *container, FlexLineMember **out);
    ("not yet") with the deferred questions suspended on the current job for the caller's drive. */
 bool flex_line_members_ask(lxb_dom_element_t *container, FlexLineMember **out, size_t *n);
 
+/* Whether `container`'s items are measured in its lines context (core/layout/layout_job.h): a multi-line container's,
+   where a stretched item's cross size is fit-content, and a `column` container's holding an item with a preferred
+   aspect ratio, whose cross size is otherwise its flexed main size through that ratio. */
+bool flex_line_needs_context(lxb_dom_element_t *container);
+
 /* The lines as an ask, for a body or an operand pass that can propagate "not yet": true once the container's
    LAYOUT_Q_FLEX_LINES answer is memoized, false with it suspended on the current job for the caller's drive. */
 bool flex_line_lines_ask(lxb_dom_element_t *container);

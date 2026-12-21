@@ -1,6 +1,7 @@
 /* HTML §15.4 "Replaced elements" over css-images-3 §4.1 "Object-Sizing Terminology". See replaced_element.h. */
 #include <math.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
@@ -9,6 +10,7 @@
 
 #include "check.h"
 #include "core/dom/flat_tree.h"
+#include "core/css/css_aspect_ratio.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/dom/document.h"
@@ -547,6 +549,25 @@ ReplacedElement replaced_element_content_of(lxb_dom_element_t *el)
     return rep_classify(el);
 }
 
+/* css-sizing-4 §4.1's preferred aspect ratio over natural dimensions `r`. */
+static void rep_apply_aspect_ratio(lxb_dom_element_t *el, ReplacedElement *r)
+{
+    char *v = css_computed_value(el, "aspect-ratio");
+    bool with_auto = false, has;
+    double ratio = 0.0;
+
+    has = css_aspect_ratio_preferred(v, &with_auto, &ratio);
+    free(v);
+    if (!has || (with_auto && r->has_ratio)) return;
+    r->has_ratio = true;
+    r->ratio = ratio;
+    r->ratio_border_box = !with_auto && css_computed_keyword_is(el, "box-sizing", CSS_KEYWORD_BORDER_BOX);
+    if (r->has_width) {
+        r->has_height = false;
+        r->height = css_px(0.0);
+    }
+}
+
 ReplacedElement replaced_element_of(lxb_dom_element_t *el)
 {
     ReplacedElement r = rep_classify(el);
@@ -562,12 +583,25 @@ ReplacedElement replaced_element_of(lxb_dom_element_t *el)
         r.width = css_px(0.0);
         r.height = css_px(0.0);
         r.ratio = 0.0;
-        return r;
-    }
-    if (containment_inline_size(el))
+    } else if (containment_inline_size(el)) {
         DFAILF("%s is a replaced element under css-contain-2 §3.2 \"Inline-Size Containment\", which applies size "
                "containment \"to the inline-axis sizing\" and states no natural dimensions for a replaced "
                "element. BUILD the inline-axis half of §3.1's replaced-element sentence, decided against Chrome",
                box_subject(el, nbuf, sizeof nbuf));
+    }
+    rep_apply_aspect_ratio(el, &r);
     return r;
+}
+
+CssPx replaced_element_transfer(const ReplacedElement *rep, CssPx from, CssPx from_surround, CssPx to_surround,
+                                bool to_block)
+{
+    CssPx x = from;
+
+    DCHECK(rep != NULL && rep->has_ratio && rep->ratio > 0.0,
+           "a size was transferred through the ratio of a replaced element without one");
+    if (rep->ratio_border_box) x = css_px_add(x, from_surround);
+    x = css_px_scale(x, to_block ? 1.0 / rep->ratio : rep->ratio);
+    if (rep->ratio_border_box) x = css_px_max(css_px_sub(x, to_surround), css_px(0.0));
+    return x;
 }

@@ -35,15 +35,25 @@ typedef struct {
     bool   replaced;
     bool   has_width;    /* css-images-3 §4.1's natural width is present */
     bool   has_height;   /* its natural height is present */
-    bool   has_ratio;    /* its natural aspect ratio is present and is not degenerate */
+    bool   has_ratio;    /* its aspect ratio is present and is not degenerate */
+    bool   ratio_border_box; /* the ratio is the border box's rather than the content box's (css-sizing-4 §4.1) */
     CssPx  width;
     CssPx  height;
     double ratio;        /* the ratio between the width and height (§4.1), so width = height * ratio */
 } ReplacedElement;
 
-/* `el`'s classification and natural dimensions, the latter as css-contain-2 §3.1 "Size Containment" leaves them
-   ("a natural width and height of 0 and no natural aspect ratio" for a size containment box). */
+/* `el`'s classification and the dimensions its box is sized from: the natural ones as css-contain-2 §3.1 "Size
+   Containment" leaves them ("a natural width and height of 0 and no natural aspect ratio" for a size containment
+   box), under css-sizing-4 §4.1 "Preferred Aspect Ratios: the aspect-ratio property"'s preferred aspect ratio. A
+   `<ratio>` replaces the natural one, unless `auto` beside it leaves that in place; the block size is then the
+   ratio-dependent one, so a natural height beside a natural width is absent. */
 ReplacedElement replaced_element_of(lxb_dom_element_t *el);
+
+/* css-sizing-4 §4.2 "Effects of Preferred Aspect Ratio on Automatic Sizes"' transfer of content extent `from`
+   through `rep`'s ratio to the other axis (`to_block`: from a width to a height), a content extent. The surrounds
+   are the box's border and padding on the two axes, read only where `ratio_border_box`. */
+CssPx replaced_element_transfer(const ReplacedElement *rep, CssPx from, CssPx from_surround, CssPx to_surround,
+                                bool to_block);
 
 /* The same before css-contain-2 §3.1: the natural dimensions of the replaced content itself, which css-images-3
    §4.5's object-fit sizes the object from whatever containment does to the box (Chrome 155 measured). */

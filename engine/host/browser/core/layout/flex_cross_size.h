@@ -90,6 +90,13 @@ bool flex_cross_size_used_item_cross_ask(lxb_dom_element_t *container, lxb_dom_e
    container's items, including anonymous flex items". */
 CssAlign flex_cross_size_resolved_align(lxb_dom_element_t *container, lxb_dom_element_t *item);
 
+/* Whether `container` stretches element item `item` (css-flexbox-1 §8.3 "Cross-axis Alignment: the align-items and
+   align-self properties"): its cross size computes to `auto`, neither cross margin does, and it aligns `stretch`. */
+bool flex_cross_size_item_stretches(lxb_dom_element_t *container, lxb_dom_element_t *item);
+/* The single-line flex container that stretches box `el`'s `auto` height, or NULL: where that container's height is
+   definite, §9.8 "Definite and Indefinite Sizes" makes `el`'s definite too. */
+lxb_dom_element_t *flex_cross_size_stretching_container(lxb_dom_element_t *el);
+
 /* §9.4's step 7 for §4's anonymous item `m` of `container`: its line boxes laid out at its used main size,
    as the content height CSS 2.1 §10.6.3's first bullet gives, with `*first_baseline` and `*last_baseline` the
    distances from its top to its first and last line box's baseline (core/layout/line_box.h). The item always

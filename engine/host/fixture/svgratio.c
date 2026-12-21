@@ -17,8 +17,8 @@ static void probes_svgratio(const char *js, Probe *tab, int *n) {
              "css-sizing-3 §5.1: an inline-block around an inline 2:1 svg is not the svg's 60px max-content size");
     fold_row(&sr_tt, &sr_why, param_value_is(js, "/api/svgratio", "g", "0") &&
                               param_value_is(js, "/api/svgratio", "z", "0"),
-             "css-sizing-3 §5.1: a float around a 2:1 svg with no min size is not the initial containing block's "
-             "width, or a min-content box around one is not its zero min-content size");
+             "Chrome 155: a float around a 2:1 svg with no min size is not 0px wide, or a min-content box around one "
+             "is not css-sizing-3 §5.1's zero min-content size");
     const Probe rows[] = {
         { "replaced-ratio-only-size", sr_tt, "/api/svgratio", SESS_EXPLORE, sr_why },
     };

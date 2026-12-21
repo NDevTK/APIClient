@@ -9,6 +9,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
@@ -114,6 +115,28 @@ static bool fx_is_stretched(lxb_dom_element_t *container, lxb_dom_element_t *ite
            !css_computed_length_is(item, prop.margin_end, CSS_KEYWORD_AUTO);
 }
 
+bool flex_cross_size_item_stretches(lxb_dom_element_t *container, lxb_dom_element_t *item)
+{
+    DCHECK(container != NULL && item != NULL, "the stretched test was asked with no container or no item");
+    return fx_is_stretched(container, item, flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS));
+}
+
+lxb_dom_element_t *flex_cross_size_stretching_container(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *container;
+
+    DCHECK(el != NULL, "a stretching flex container was asked for with no element");
+    if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||
+        css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED))
+        return NULL;
+    container = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
+    if (container == NULL || !flex_item_display_is_flex_container(css_computed_display(container)) ||
+        flex_container_is_multi_line(container) || !flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS) ||
+        !fx_is_stretched(container, el, true))
+        return NULL;
+    return container;
+}
+
 /* Whether step 11's stretched arm answers `item` now: not while its multi-line container's lines are being built,
    where css-flexbox-1 §9.8 "Definite and Indefinite Sizes" leaves the stretched size indefinite and §9.2 "Line
    Length Determination" step 3 item E measures the item at "fit-content as the flex item's cross size", which
@@ -165,10 +188,17 @@ static CssPx fx_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element
 {
     CssPx inner;
 
-    if (vertical || !css_computed_length_is(item, "width", CSS_KEYWORD_AUTO)) {
+    if (vertical && used_value_height_is_stretched_definite(item)) {
+        /* §9.8 "Definite and Indefinite Sizes": the container's cross size is definite, so step 7 lays the item out
+           over it already. Its line is sized by content all the same where the container's height is a ratio's. */
+        inner = used_value_ratio_source_height_px(item);
+    } else if (vertical || !css_computed_length_is(item, "width", CSS_KEYWORD_AUTO)) {
         inner = used_value_block_level_content_px(item, vertical);
     } else {
-        IntrinsicInlineSizes in = intrinsic_inline_sizes(item);
+        /* An item with a preferred aspect ratio takes the used main size through it (css-sizing-4 §4.2). */
+        bool through;
+        IntrinsicInlineSizes in = aspect_ratio_inline_sizes(item, ASPECT_RATIO_USED, intrinsic_inline_sizes(item),
+                                                            &through);
         CssPx surround = css_px_add(item_edges_border_padding(item, false),
                                     fx_cross_margins_stretch_fit(item, false));
         CssPx avail = css_px_max(css_px_sub(fx_line_cross_size(container, false), surround), css_px(0.0));
@@ -619,7 +649,6 @@ CssPx flex_cross_size_used_item_cross(lxb_dom_element_t *container, lxb_dom_elem
 {
     bool vertical;
     CssPx line, surround;
-    char nbuf[160];
 
     fx_require_supported_container(container);
     /* Which physical axis the cross axis is, asked once of the container (css-writing-modes-4 §7.4

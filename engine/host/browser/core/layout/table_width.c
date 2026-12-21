@@ -12,6 +12,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_property_applies.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flow_placement.h"
@@ -131,7 +132,15 @@ static bool tw_declared_content_width(TableRef ref, CssPx edges, CssPx *out)
            "width: the 'width' property\"' Applies-to line excludes table rows and row groups and no other "
            "table box, so a table reaching this is a `display` this component classified as a table box and the "
            "cascade classifies otherwise");
-    if (css_length_is_keyword(w, CSS_KEYWORD_AUTO)) return false;
+    if (css_length_is_keyword(w, CSS_KEYWORD_AUTO)) {
+        /* css-sizing-4 §4.2 "Effects of Preferred Aspect Ratio on Automatic Sizes": a table with a preferred aspect
+           ratio and a definite height is that height's width through it, floored as a declared one is. */
+        IntrinsicInlineSizes none = { css_px(0.0), css_px(0.0) };
+        bool through;
+
+        *out = aspect_ratio_inline_sizes(table, ASPECT_RATIO_CONTRIBUTION, none, &through).min_content;
+        return through;
+    }
     if (w.kind == CSS_LENGTH_ABSOLUTE) {
         declared = w.px;
     } else if (w.kind == CSS_LENGTH_PERCENTAGE || w.kind == CSS_LENGTH_CALCULATED) {

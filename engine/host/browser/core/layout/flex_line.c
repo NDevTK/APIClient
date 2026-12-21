@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
@@ -100,35 +101,6 @@ typedef struct {
     CssPx max_content;
 } FlMainSizes;
 
-/* The pair for one element item.
-   Named residual: §9.2's step 3 ends "If a cross size is needed to determine the main size (e.g. when the flex
-   item's main size is in its block axis, or when it has a preferred aspect ratio) and the flex item's cross
-   size is auto and not definite, in this calculation use fit-content as the flex item's cross size", and this
-   walk states no cross size, so line boxes break at whatever the item's cross-size route answers. Next:
-   `line_box_content_height`'s `avail` threaded through CSS 2.1 §10.6.3's walk so a caller can state the
-   width, over css-flexbox-1 §9.8 "Definite and Indefinite Sizes"' cross-axis definiteness test. Absence would
-   show as a `column` item with an auto, indefinite cross size whose used height changes with its cross-size
-   route rather than its content. */
-static FlMainSizes fl_measure_element(lxb_dom_element_t *el, bool vertical)
-{
-    FlMainSizes out;
-
-    if (!vertical) {
-        IntrinsicInlineSizes m = intrinsic_inline_sizes(el);
-
-        out.min_content = m.min_content;
-        out.max_content = m.max_content;
-        return out;
-    }
-    /* The block arm is core/layout/intrinsic_block_size.h, which states the css-sizing-3 §3.2 derivation, the
-       choice of `block_flow_auto_height`, the replaced-element refusal and the writing-mode precondition once
-       for both this pass and core/layout/flex_intrinsic_size.c's §9.9.3 "Flex Item Intrinsic Size
-       Contributions" (the two diverge over declarations and percentages, not this measurement). Both fields
-       carry the one block size. */
-    out.min_content = out.max_content = intrinsic_block_size(el);
-    return out;
-}
-
 /* The pair for §4's anonymous child text sequence, which has no element. An anonymous block container of a
    text sequence "establishes an inline formatting context and thus contains only inline-level boxes" (CSS 2.2
    §9.2.1 "Block-level elements and block boxes"), so the block arm is CSS 2.1 §10.6.3's first item, "the bottom
@@ -175,6 +147,64 @@ static CssPx fl_main_margins(lxb_dom_element_t *el, bool vertical)
     if (el == NULL) return css_px(0.0);
     if (vertical) return css_px_add(fl_main_margin(el, "margin-top"), fl_main_margin(el, "margin-bottom"));
     return css_px_add(fl_main_margin(el, "margin-left"), fl_main_margin(el, "margin-right"));
+}
+
+static bool fl_transferred_main(lxb_dom_element_t *el, bool vertical, CssPx *out);
+
+/* The pair for one element item.
+   Named residual: §9.2's step 3 ends "If a cross size is needed to determine the main size (e.g. when the flex
+   item's main size is in its block axis, or when it has a preferred aspect ratio) and the flex item's cross
+   size is auto and not definite, in this calculation use fit-content as the flex item's cross size", and this
+   walk states no cross size, so line boxes break at whatever the item's cross-size route answers. Next:
+   `line_box_content_height`'s `avail` threaded through CSS 2.1 §10.6.3's walk so a caller can state the
+   width, over css-flexbox-1 §9.8 "Definite and Indefinite Sizes"' cross-axis definiteness test. Absence would
+   show as a `column` item with an auto, indefinite cross size whose used height changes with its cross-size
+   route rather than its content.
+   An item with a preferred aspect ratio (css-sizing-4 §4.1) is measured through it: `max_content` is step 3's flex base
+   size of a used flex basis of content, taken from a definite cross size, and `min_content` §4.5's content-based
+   minimum before its caps, "the larger of the content size suggestion and the transferred size suggestion". On the
+   block axis the cross size is the item's own before flexing, which the lines context gives (`flex_line_needs_context`).
+   A replaced item with a ratio and no natural or declared size takes css-sizing-3 §5.1 "Intrinsic Sizes"' stretch fit
+   into `inner_main`, which is definite here. */
+static FlMainSizes fl_measure_element(lxb_dom_element_t *el, CssPx inner_main, bool vertical)
+{
+    UsedAspectRatio r;
+    FlMainSizes out;
+
+    if (!vertical) {
+        IntrinsicInlineSizes m = intrinsic_inline_sizes(el), c;
+        CssLength h = css_computed_length(el, "height");
+        bool through;
+
+        /* A replaced item's inline sizes under a definite percentage height are that height's through its ratio, which
+           css-sizing-3 §5.1's measurement, with no containing block, takes as an automatic one. */
+        if ((h.kind == CSS_LENGTH_PERCENTAGE || h.kind == CSS_LENGTH_CALCULATED) &&
+            fl_transferred_main(el, false, &out.max_content)) {
+            out.min_content = out.max_content;
+            return out;
+        }
+
+        if (intrinsic_is_ratio_only(el)) {
+            out.min_content = css_px_max(css_px_sub(css_px_sub(inner_main, fl_main_border_padding(el, false)),
+                                                    fl_main_margins(el, false)), css_px(0.0));
+            out.max_content = out.min_content;
+            return out;
+        }
+        c = aspect_ratio_inline_sizes(el, ASPECT_RATIO_USED, m, &through);
+        out.min_content = through ? css_px_max(c.min_content, m.min_content) : c.min_content;
+        out.max_content = c.max_content;
+        return out;
+    }
+    /* The block arm is core/layout/intrinsic_block_size.h, which states the css-sizing-3 §3.2 derivation, the
+       choice of `block_flow_auto_height`, the replaced-element refusal and the writing-mode precondition once
+       for both this pass and core/layout/flex_intrinsic_size.c's §9.9.3 "Flex Item Intrinsic Size
+       Contributions" (the two diverge over declarations and percentages, not this measurement). Both fields
+       carry the one block size. */
+    out.min_content = out.max_content = intrinsic_block_size(el);
+    if (used_value_aspect_ratio(el, &r))
+        (void)aspect_ratio_item_block_sizes(el, ASPECT_RATIO_USED, used_value_content_px(el, false), out.min_content,
+                                            &out.max_content, &out.min_content);
+    return out;
 }
 
 /* One declared main-axis size of `el` as a content-box extent: true when the property states a size, false
@@ -283,13 +313,18 @@ static bool fl_transferred_main(lxb_dom_element_t *el, bool vertical, CssPx *out
     if (el == NULL) return false;
     rep = replaced_element_of(el);
     if (!rep.replaced || !rep.has_ratio) return false;
-    if (!fl_definite_cross_px(el, vertical, vertical ? "width" : "height", CSS_KEYWORD_AUTO, &cross)) return false;
+    /* css-flexbox-1 §9.8 "Definite and Indefinite Sizes"' third rule: a stretched cross size is definite where the
+       container's is. A `column` item's stretched width is an operand of `measured` already. */
+    if (!vertical && used_value_height_is_stretched_definite(el))
+        cross = used_value_ratio_source_height_px(el);
+    else if (!fl_definite_cross_px(el, vertical, vertical ? "width" : "height", CSS_KEYWORD_AUTO, &cross))
+        return false;
     if (fl_definite_cross_px(el, vertical, vertical ? "max-width" : "max-height", CSS_KEYWORD_NONE, &v))
         cross = css_px_min(cross, v);
     if (fl_definite_cross_px(el, vertical, vertical ? "min-width" : "min-height", CSS_KEYWORD_AUTO, &v))
         cross = css_px_max(cross, v);
-    /* The ratio is width / height (core/layout/replaced_element.h). */
-    *out = vertical ? css_px_scale(cross, 1.0 / rep.ratio) : css_px_scale(cross, rep.ratio);
+    *out = replaced_element_transfer(&rep, cross, item_edges_border_padding(el, !vertical),
+                                     item_edges_border_padding(el, vertical), vertical);
     return true;
 }
 
@@ -539,7 +574,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             if (out != NULL) {
                 fl_require_horizontal_tb(it.el, "FLEX ITEM");
                 it.order = flex_item_order(it.el);
-                fl_fill(&it, inner_main, fl_measure_element(it.el, vertical), vertical);
+                fl_fill(&it, inner_main, fl_measure_element(it.el, inner_main, vertical), vertical);
             }
             break;
         case FLEX_ITEM_CHILD_NONE:
@@ -563,6 +598,24 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
         c = next;
     }
     return n;
+}
+
+bool flex_line_needs_context(lxb_dom_element_t *container)
+{
+    BoxTreeChild c;
+
+    DCHECK(container != NULL, "a flex container's lines context was asked of no element");
+    if (flex_container_is_multi_line(container)) return true;
+    if (!flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN)) return false;
+    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
+        lxb_dom_node_t *n = box_tree_child_node(c);
+        UsedAspectRatio r;
+
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && flex_item_child_kind(container, n) == FLEX_ITEM_CHILD_ELEMENT &&
+            used_value_aspect_ratio(lxb_dom_interface_element(n), &r))
+            return true;
+    }
+    return false;
 }
 
 /* fl_collect's measurements asked, over the same child list and the same two kinds, so the walk that follows
@@ -901,25 +954,24 @@ bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     CssPx inner;
     unsigned outer = 0;
-    bool vertical, multi, ready;
+    bool vertical, context, ready;
 
     DCHECKF(q.kind == LAYOUT_Q_FLEX_LINES && q.element != NULL && q.code == 1,
             "a flex lines body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     vertical = flex_container_axis_is_vertical(q.element, FLEX_AXIS_MAIN);
-    multi = flex_container_is_multi_line(q.element);
     /* §9.2's step 2 reads the container's main-axis content box, whose containing-block chain can cross an
-       enclosing container's lines or a grid's columns, and step 3 each item's measurement. A multi-line
-       container's items are measured in its lines context, where a stretched item's cross size is fit-content
-       (core/layout/layout_job.h); the lines are built from those measurements there too. */
-    ready = used_value_content_ask(q.element, vertical, &inner);
-    if (multi) outer = layout_job_flex_lines_enter(q.element);
-    ready = ready && fl_measures_ask(q.element, vertical);
+       enclosing container's lines or a grid's columns, and step 3 each item's measurement, in the lines context
+       where `flex_line_needs_context` says so; the lines are built from those measurements there too. */
+    inner = used_value_content_px(q.element, vertical);
+    context = flex_line_needs_context(q.element);
+    if (context) outer = layout_job_flex_lines_enter(q.element);
+    ready = fl_measures_ask(q.element, vertical);
     if (!ready) {
-        if (multi) layout_job_flex_lines_leave(q.element, outer);
+        if (context) layout_job_flex_lines_leave(q.element, outer);
         return false;
     }
     a->flex_lines = fl_answer_of(q.element, inner);
-    if (multi) layout_job_flex_lines_leave(q.element, outer);
+    if (context) layout_job_flex_lines_leave(q.element, outer);
     return true;
 }
 

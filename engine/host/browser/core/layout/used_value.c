@@ -19,6 +19,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/frame/display.h"
 #include "core/frame/viewport.h"
+#include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
@@ -2029,21 +2030,32 @@ static bool uv_grid_item_has_auto_margin(lxb_dom_element_t *el, bool vertical)
            css_computed_length_is(el, vertical ? "margin-bottom" : "margin-right", CSS_KEYWORD_AUTO);
 }
 
+/* Grid item `el`'s self-alignment on one axis with `auto` resolved against `container`'s `*-items` (css-align-3 §6.1
+   and §6.2), whose `legacy` alone behaves as `normal`. */
+static CssKeyword uv_grid_item_self(lxb_dom_element_t *el, lxb_dom_element_t *container, bool vertical)
+{
+    CssAlign self = css_computed_align(el, vertical ? "align-self" : "justify-self");
+
+    if (self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, vertical ? "align-items" : "justify-items");
+    return self.value == CSS_KEYWORD_LEGACY && !self.legacy ? CSS_KEYWORD_NORMAL : self.value;
+}
+
+static bool uv_has_ratio(lxb_dom_element_t *el);
+
 /* css-grid-1 §6.2 "Grid Item Sizing"'s partition of a grid item's self-alignment for an automatic size on one
    axis: `normal` and `stretch` take the stretch-fit size, and "all other values" size the item as fit-content.
    css-align-3 §6.1's `stretch` stretches only when "neither of its margins (in the appropriate axis) are auto",
    and `normal` sizes a non-replaced item "as for align-self: stretch", so an `auto` margin on the axis fits the
-   content too. `auto` self-alignment is `container`'s `*-items`, whose `legacy` alone behaves as `normal`. One
-   predicate for the sizes (`uv_grid_item_auto_width`, `uv_grid_item_auto_height`) and for the ask of their
+   content too. `normal` stretches only an item with "no preferred aspect ratio"; one with a ratio takes "the size
+   calculation rules for block-level elements for the corresponding axis", whose inline size is the stretch fit and
+   whose block size is its automatic one. One predicate for the sizes (`uv_grid_item_auto_width`, `uv_grid_item_auto_height`) and for the ask of their
    operands. */
 static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *container, bool vertical)
 {
-    CssAlign self = css_computed_align(el, vertical ? "align-self" : "justify-self");
+    CssKeyword self = uv_grid_item_self(el, container, vertical);
 
     if (uv_grid_item_has_auto_margin(el, vertical)) return true;
-    if (self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, vertical ? "align-items" : "justify-items");
-    return !(self.value == CSS_KEYWORD_NORMAL || self.value == CSS_KEYWORD_STRETCH ||
-             (self.value == CSS_KEYWORD_LEGACY && !self.legacy));
+    return !(self == CSS_KEYWORD_STRETCH || (self == CSS_KEYWORD_NORMAL && !(vertical && uv_has_ratio(el))));
 }
 
 /* The used content width of CSS 2.1 §17.2.1's anonymous cell `cb` names (UV_CB_ANON_CELL), over the columns
@@ -2262,21 +2274,15 @@ bool used_value_containing_block_ends_at_leading(lxb_dom_element_t *el, bool ver
     return css_logical_side_of(mode, axis, true) == (vertical ? CSS_PHYSICAL_TOP : CSS_PHYSICAL_LEFT);
 }
 
-/* css-sizing-4 §4.1's preferred aspect ratio of a non-replaced box as §4.2's sizing rules read it: `ratio` is
-   width over height, on the border box where `border_box` is set (a bare `<ratio>` under `box-sizing:
-   border-box`) and on the content box otherwise ("auto && <ratio>" sizes through the content box always). */
-typedef struct {
-    double ratio;
-    bool   border_box;
-} UvRatio;
-
-/* Whether non-replaced box `el` of kind `box` has a preferred aspect ratio (§4.1), with `*out` filled. §4.1's
-   "Applies to: all elements except inline boxes and internal ruby or table boxes"; a replaced element's ratio is
-   its natural one (`uv_replaced_ratio_refuse`). The box kinds whose sizing rules this file does not yet carry
-   the ratio through refuse it. */
-static bool uv_ratio(lxb_dom_element_t *el, UvBox box, UvRatio *out)
+/* Whether non-replaced box `el` of kind `box` has a preferred aspect ratio (css-sizing-4 §4.1), with `*out` filled: on
+   the border box for a bare `<ratio>` under `box-sizing: border-box`, and on the content box otherwise ("auto &&
+   <ratio>" sizes through the content box always). §4.1's "Applies to: all elements except inline boxes and internal
+   ruby or table boxes"; a replaced element's ratio is core/layout/replaced_element.h's. A table box's bare ratio is of
+   its border box whatever `box-sizing` is, as Chrome 155 sizes it (`display: table; aspect-ratio: 2; width: 100px;
+   padding: 10px` is 120x60). */
+static bool uv_ratio(lxb_dom_element_t *el, UvBox box, UsedAspectRatio *out)
 {
-    char *v, nbuf[160];
+    char *v;
     bool with_auto, has;
     double ratio = 0.0;
 
@@ -2286,62 +2292,110 @@ static bool uv_ratio(lxb_dom_element_t *el, UvBox box, UvRatio *out)
     has = css_aspect_ratio_preferred(v, &with_auto, &ratio);
     free(v);
     if (!has) return false;
-    if (box == UV_BOX_TABLE || box == UV_BOX_ITEM || box == UV_BOX_ABS) {
-        DFAILF("%s has css-sizing-4 §4.1's preferred aspect ratio %g, and its box is %s, whose sizing does not "
-               "carry it yet. BUILD §4.2's transfer in that algorithm: %s",
-               box_subject(el, nbuf, sizeof nbuf), ratio,
-               box == UV_BOX_TABLE ? "a table box" : box == UV_BOX_ITEM ? "a flex or grid item"
-                                                                       : "absolutely positioned",
-               box == UV_BOX_TABLE ? "CSS 2.1 §17.5.2 and §17.5.3 with the ratio's size as each one's input"
-               : box == UV_BOX_ITEM ? "css-flexbox-1 §9.2 step 3B's ratio base size, §9.4's cross size and "
-                                      "§4.5's transferred size suggestion, and css-grid-1 §6.2's stretch"
-                                    : "CSS 2.1 §10.3.7 and §10.6.4 with an `auto` size taken through the ratio "
-                                      "from the other axis's solved size");
-        return false;
-    }
     out->ratio = ratio;
-    out->border_box = !with_auto && uv_is_border_box(el);
+    out->border_box = !with_auto && (box == UV_BOX_TABLE || uv_is_border_box(el));
     return true;
 }
 
 /* §4.2's transfer: `from`, a size in `el`'s box-sizing box (css-sizing-3 §3.3) on one axis, through `r` into the
    box-sizing box of the other (`to_block` names the direction), on the box §4.1 names for the ratio. */
-static CssPx uv_ratio_transfer(lxb_dom_element_t *el, const UvRatio *r, CssPx from, bool to_block)
+static CssPx uv_ratio_transfer(lxb_dom_element_t *el, const UsedAspectRatio *r, CssPx from, bool to_block)
 {
     bool border_sized = uv_is_border_box(el);
     CssPx sf = uv_surround_total(uv_surround(el, !to_block)), st = uv_surround_total(uv_surround(el, to_block));
     CssPx x = from;
 
-    DCHECK(r->ratio > 0.0 && (!r->border_box || border_sized),
-           "a preferred aspect ratio css_aspect_ratio_preferred did not call degenerate is not positive, or sizes "
-           "the border box of a box whose box-sizing box is its content box");
+    DCHECK(r->ratio > 0.0, "a preferred aspect ratio css_aspect_ratio_preferred did not call degenerate is not positive");
     if (border_sized && !r->border_box) x = css_px_max(css_px_sub(x, sf), css_px(0.0));
+    if (!border_sized && r->border_box) x = css_px_add(x, sf);
     x = css_px_scale(x, to_block ? 1.0 / r->ratio : r->ratio);
     if (border_sized && !r->border_box) x = css_px_add(x, st);
+    if (!border_sized && r->border_box) x = css_px_max(css_px_sub(x, st), css_px(0.0));
     return border_sized ? css_px_max(x, st) : x;
 }
 
-/* §4.2's ratio-dependent axis of `el`: the block axis where its height behaves as auto (css-sizing-3 §3.2.1),
-   and otherwise the inline axis where its `width` is `auto`. False where it has no preferred aspect ratio or
-   neither size is automatic, in which case §4.2's note says the ratio has no effect on its preferred sizes. */
-static bool uv_ratio_dependent(lxb_dom_element_t *el, UvBox box, bool vertical, UvRatio *r)
+static lxb_dom_element_t *uv_flex_item_container(lxb_dom_element_t *el, UvBox box);
+static bool uv_abs_height_from_insets(lxb_dom_element_t *el);
+
+/* The `column` flex container whose main axis is `el`'s height, or NULL. */
+static lxb_dom_element_t *uv_column_container(lxb_dom_element_t *el, UvBox box)
+{
+    lxb_dom_element_t *flex = uv_flex_item_container(el, box);
+
+    return flex != NULL && flex_container_axis_is_vertical(flex, FLEX_AXIS_MAIN) ? flex : NULL;
+}
+
+/* Whether `el`'s flex or grid container stretches it on `vertical`'s axis whatever its ratio, where its `auto` size is
+   the line's or the grid area's: a flex item on the cross axis (css-flexbox-1 §9.4 "Cross Size Determination" step
+   11), and a grid item aligned `stretch`, which "can distort the aspect ratio" (css-grid-1 §6.2 "Grid Item
+   Sizing"). */
+static bool uv_item_stretches(lxb_dom_element_t *el, UvBox box, bool vertical)
+{
+    lxb_dom_element_t *flex = uv_flex_item_container(el, box), *grid;
+
+    if (box != UV_BOX_ITEM) return false;
+    grid = uv_grid_item_container(el);
+    if (grid != NULL)
+        return css_computed_length_is(el, vertical ? "height" : "width", CSS_KEYWORD_AUTO) &&
+               !uv_grid_item_has_auto_margin(el, vertical) &&
+               uv_grid_item_self(el, grid, vertical) == CSS_KEYWORD_STRETCH;
+    return flex != NULL && flex_container_axis_is_vertical(flex, FLEX_AXIS_CROSS) == vertical &&
+           flex_cross_size_item_stretches(flex, el);
+}
+
+static bool uv_has_ratio(lxb_dom_element_t *el)
+{
+    UsedAspectRatio r;
+
+    return uv_ratio(el, uv_box_kind(el), &r);
+}
+
+/* Whether grid item `el`'s height is its grid area's, stretched over it by `align-self: stretch`: definite once the
+   rows are sized ("Each grid area's width and height are considered definite for this purpose", css-grid-1 §11 "Grid
+   Layout Algorithm") and an automatic size while they are. */
+static bool uv_grid_item_stretched_by_area(lxb_dom_element_t *el, UvBox box)
+{
+    if (box != UV_BOX_ITEM || uv_grid_item_container(el) == NULL || !uv_item_stretches(el, box, true)) return false;
+    layout_job_context_taint();
+    return !layout_job_grid_rows_sizing(uv_grid_item_container(el));
+}
+
+/* §4.2's ratio-dependent axis of `el`: the block axis where its height behaves as auto (css-sizing-3 §3.2.1), and
+   otherwise the inline axis where its `width` is `auto`. False where it has no preferred aspect ratio or neither size
+   is automatic, in which case §4.2's note says the ratio has no effect on its preferred sizes. A flex item's main size
+   is css-flexbox-1 §9.7's, which core/layout/flex_line.h takes through the ratio, and a stretched cross size is its
+   line's, so neither is dependent here; a `column` item's other cross size is that main size's through the ratio. A
+   grid item's stretched size is its area's. An absolutely positioned box whose sizes are both automatic depends on
+   the inline axis where that alone has an `auto` inset (css-position-3 §4.1 "Automatic Sizes of Absolutely-Positioned
+   Boxes": "if only one axis has an auto inset then that axis is the ratio-dependent axis, else the block axis"). */
+static bool uv_ratio_dependent(lxb_dom_element_t *el, UvBox box, bool vertical, UsedAspectRatio *r)
 {
     if (!uv_ratio(el, box, r)) return false;
-    if (used_value_height_behaves_as_auto(el)) return vertical;
+    if (box == UV_BOX_ITEM) {
+        bool main_axis = uv_flex_item_container(el, box) != NULL && vertical == (uv_column_container(el, box) != NULL);
+
+        if (main_axis || (vertical && uv_grid_item_container(el) != NULL ? uv_grid_item_stretched_by_area(el, box)
+                                                                        : uv_item_stretches(el, box, vertical)))
+            return false;
+        if (vertical) return used_value_height_behaves_as_auto(el);
+        return uv_len_is_auto(css_computed_length(el, "width")) && used_value_height_is_definite_for_ratio(el);
+    }
+    if (used_value_height_behaves_as_auto(el) &&
+        !(box == UV_BOX_ABS && uv_len_is_auto(css_computed_length(el, "width")) && uv_abs_height_from_insets(el) &&
+          (uv_len_is_auto(css_computed_length(el, "left")) || uv_len_is_auto(css_computed_length(el, "right")))))
+        return vertical;
     return !vertical && uv_len_is_auto(css_computed_length(el, "width"));
 }
 
-bool used_value_has_preferred_aspect_ratio(lxb_dom_element_t *el)
+bool used_value_aspect_ratio(lxb_dom_element_t *el, UsedAspectRatio *out)
 {
-    UvRatio r;
-
-    DCHECK(el != NULL, "a preferred aspect ratio was asked of no element");
-    return uv_ratio(el, uv_box_kind(el), &r);
+    DCHECK(el != NULL && out != NULL, "a preferred aspect ratio was asked of no element");
+    return uv_ratio(el, uv_box_kind(el), out);
 }
 
 bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el)
 {
-    UvRatio r;
+    UsedAspectRatio r;
 
     DCHECK(el != NULL, "the ratio-dependent axis was asked of no element");
     return uv_ratio_dependent(el, uv_box_kind(el), true, &r);
@@ -2379,14 +2433,14 @@ bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el)
  * of declarations above it, and §4.1 "Percentage Sizing"'s own worked example says so — a percentage height "is
  * itself definite because it's a percentage resolved against a definite length". A size-computing answer would
  * re-run each ancestor's layout once per level. */
-static lxb_dom_element_t *uv_flex_item_container(lxb_dom_element_t *el, UvBox box);
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
+static bool uv_grid_replaced_stretches(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical);
 
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
 {
     CssLength h;
     UvCb cb;
-    UvRatio ratio;
+    UsedAspectRatio ratio;
 
     DCHECK(el != NULL, "the behaves-as-auto question was asked with no element");
     h = css_computed_length(el, "height");
@@ -2457,7 +2511,7 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        a containing block whose OWN height is a percentage is definite "because it's a percentage resolved
        against a definite length" one level further up. The recursion terminates at the root above.
        css-sizing-4 §4.2: a containing block whose height is ratio-dependent has a definite height, computed
-       through its preferred aspect ratio (`uv_ratio_basis`). Chrome 155 resolves against it under a float's
+       through its preferred aspect ratio (`uv_ratio_percentage_basis`). Chrome 155 resolves against it under a float's
        shrink-to-fit width too, so its width's definiteness is not asked. */
     if (!used_value_height_behaves_as_auto(cb.element)) return false;
     return !uv_ratio(cb.element, uv_box_kind(cb.element), &ratio);
@@ -2496,12 +2550,12 @@ static bool uv_abs_height_from_insets(lxb_dom_element_t *el)
            !uv_len_is_auto(css_computed_length(el, "top")) && !uv_len_is_auto(css_computed_length(el, "bottom"));
 }
 
-static CssPx uv_ratio_basis(lxb_dom_element_t *el, const UvRatio *r);
+static CssPx uv_ratio_percentage_basis(lxb_dom_element_t *cb, const UsedAspectRatio *r);
 
 bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
 {
     UvCb cb = uv_cb(el);
-    UvRatio ratio;
+    UsedAspectRatio ratio;
 
     /* §10.1's first case: the INITIAL containing block, whose height is the viewport's and is therefore as
        explicitly specified as a height gets — the one containing block that is definite without a layout. */
@@ -2564,8 +2618,8 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
        own example is a `50%` height that is definite "because it's a percentage resolved against a definite
        length". The arm that used to crash here asked for §10.5 as a COMPUTED-value rule, which css-sizing-3
        §3.2.1 withdrew; the predicate is that withdrawal. */
-    if (uv_ratio_dependent(cb.element, uv_box_kind(cb.element), true, &ratio)) {
-        *out = uv_ratio_basis(cb.element, &ratio);
+    if (used_value_height_behaves_as_auto(cb.element) && uv_ratio(cb.element, uv_box_kind(cb.element), &ratio)) {
+        *out = uv_ratio_percentage_basis(cb.element, &ratio);
         return true;
     }
     if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return false;
@@ -2678,7 +2732,6 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
         if (uv_is_border_box(el)) m = css_px_add(m, uv_surround_total(uv_surround(el, vertical)));
-        return m;
     }
     if (uv_limit(el, box, vertical, true, UV_CYCLIC_NONE, &mx)) m = css_px_min(m, mx);
     return m;
@@ -2803,6 +2856,12 @@ static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_ma
         if (box == UV_BOX_ITEM) {
             lxb_dom_element_t *grid = uv_grid_item_container(el);
 
+            /* An item with a ratio stretched over its area reads no content for its height: the area's rows already
+               hold the item's §6.6 minimum where they are sized by content. */
+            if (grid != NULL && vertical && uv_has_ratio(el) && uv_grid_item_stretched_by_area(el, box)) {
+                *out = css_px(0.0);
+                return true;
+            }
             if (grid != NULL) {
                 *out = uv_grid_item_automatic_min(el, grid, box, vertical);
                 return true;
@@ -2878,9 +2937,11 @@ static void uv_ratio_transferred_limits(lxb_dom_element_t *el, UvBox box, UvLimi
     bool own_min = !css_computed_length_is(el, "min-width", CSS_KEYWORD_AUTO);
     bool own_max = !css_computed_length_is(el, "max-width", CSS_KEYWORD_NONE);
     CssPx v, tmin = css_px(0.0), floor = own_min ? lim->min : css_px(0.0);
-    UvRatio r;
+    UsedAspectRatio r;
 
-    if (!uv_ratio(el, box, &r) || !uv_len_is_auto(css_computed_length(el, "width"))) return;
+    if (!uv_ratio(el, box, &r) || !uv_len_is_auto(css_computed_length(el, "width")) ||
+        uv_item_stretches(el, box, false))
+        return;
     if (css_computed_length(el, "min-height").kind != CSS_LENGTH_KEYWORD &&
         uv_limit(el, box, true, false, UV_CYCLIC_NONE, &v)) {
         tmin = uv_ratio_transfer(el, &r, v, false);
@@ -2902,12 +2963,21 @@ static void uv_ratio_transferred_limits(lxb_dom_element_t *el, UvBox box, UvLimi
 static void uv_ratio_automatic_min(lxb_dom_element_t *el, UvBox box, bool vertical, const CssPx *content,
                                    UvLimits *lim)
 {
-    UvRatio r;
+    UsedAspectRatio r;
     CssPx m;
 
     if (!css_computed_length_is(el, vertical ? "min-height" : "min-width", CSS_KEYWORD_AUTO) ||
-        !uv_ratio_dependent(el, box, vertical, &r) || scroll_container_is(el))
+        scroll_container_is(el))
         return;
+    /* A `width` of an intrinsic keyword is a content size through the ratio too, where the height is definite. */
+    if (!uv_ratio_dependent(el, box, vertical, &r) &&
+        (vertical || !uv_len_is_intrinsic_keyword(css_computed_length(el, "width")) || !uv_ratio(el, box, &r) ||
+         !used_value_height_is_definite_for_ratio(el)))
+        return;
+    /* A `column` flex item whose width is its flexed main size through the ratio: Chrome 155 applies this minimum only
+       where the item's `height` is not `auto` (100px of content in an 80px container, `aspect-ratio: 1; min-height: 0`:
+       80px wide under `flex: 1`, 100px under `height: 100px`). */
+    if (!vertical && box == UV_BOX_ITEM && css_computed_length_is(el, "height", CSS_KEYWORD_AUTO)) return;
     m = content != NULL ? *content : vertical ? block_flow_auto_height(el) : intrinsic_inline_sizes(el).min_content;
     if (uv_is_border_box(el)) m = css_px_add(m, uv_surround_total(uv_surround(el, vertical)));
     if (lim->has_max) m = css_px_min(m, lim->max);
@@ -2953,8 +3023,9 @@ static UvLimits uv_limits(lxb_dom_element_t *el, UvBox box, bool vertical, UvCyc
    elements with an intrinsic ratio and both width and height specified as auto", the limits of both axes
    resolve together through its table, which preserves the ratio where two per-axis clamps would not; §10.7
    delegates both axes' limits to it. True with `*rep` for that element under a limit on either axis, the only
-   case in which the table and the per-axis steps can disagree. A flex or grid item's tentative sizes are its
-   container's algorithm's, which the table's `w` and `h` are not, so it is refused. */
+   case in which the table and the per-axis steps can disagree. A flex item is laid out at its container's used main
+   size (css-flexbox-1 §9.4 "Cross Size Determination" step 7), so its width is not `auto` there, and a grid item
+   stretched on an axis has its area's size on it: their limits apply per axis. */
 static bool uv_ratio_table_applies(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len,
                                    const UvLimits *lim, UvCyclic cyc, ReplacedElement *rep)
 {
@@ -2964,13 +3035,24 @@ static bool uv_ratio_table_applies(lxb_dom_element_t *el, UvBox box, bool vertic
         return false;
     *rep = replaced_element_of(el);
     if (!rep->replaced || !rep->has_ratio) return false;
+    if (box == UV_BOX_ITEM &&
+        (uv_grid_item_container(el) == NULL || uv_grid_replaced_stretches(el, rep, false) ||
+         uv_grid_replaced_stretches(el, rep, true)))
+        return false;
     other = uv_limits(el, box, !vertical, cyc);
-    if (!lim->has_max && lim->min.px <= 0.0 && !other.has_max && other.min.px <= 0.0) return false;
-    if (box == UV_BOX_ITEM)
-        DFAIL("CSS 2.1 §10.4's constraint-violation table over a flex or grid item: its `w` and `h` are \"the "
-              "results of the width and height computations ignoring\" the limits, which for an item are its "
-              "container's algorithm's. BUILD the table over those tentative sizes");
-    return true;
+    return lim->has_max || lim->min.px > 0.0 || other.has_max || other.min.px > 0.0;
+}
+
+/* `from`, a content extent of replaced `el`, through its ratio to the other axis. */
+static CssPx uv_replaced_transfer(lxb_dom_element_t *el, const ReplacedElement *rep, CssPx from, bool to_block)
+{
+    CssPx sf = css_px(0.0), st = css_px(0.0);
+
+    if (rep->ratio_border_box) {
+        sf = uv_surround_total(uv_surround(el, !to_block));
+        st = uv_surround_total(uv_surround(el, to_block));
+    }
+    return replaced_element_transfer(rep, from, sf, st, to_block);
 }
 
 /* One limit pair in the content box, which the table's ratio is over (css-sizing-3 §2 "Terminology": a
@@ -2989,7 +3071,7 @@ static void uv_limits_to_content(lxb_dom_element_t *el, UvLimits *lim, bool vert
    its used width through `r`, clamped by a `min-height` or `max-height` that is no keyword, but not by §4.3's
    automatic minimum, which reads the content those percentages size (Chrome 155 resolves a child's `50%` against
    the unfloored size). The content box. */
-static CssPx uv_ratio_basis(lxb_dom_element_t *el, const UvRatio *r)
+static CssPx uv_ratio_basis(lxb_dom_element_t *el, const UsedAspectRatio *r)
 {
     UvBox box = uv_box_kind(el);
     CssPx h = uv_ratio_transfer(el, r, used_value_px(el, "width"), true), v;
@@ -3004,6 +3086,129 @@ static CssPx uv_ratio_basis(lxb_dom_element_t *el, const UvRatio *r)
     return css_px_max(css_px_sub(h, uv_surround_total(uv_surround(el, true))), css_px(0.0));
 }
 
+/* The flex container whose definite height stretches `el`'s `auto` one, or NULL: css-flexbox-1 §9.8 "Definite and
+   Indefinite Sizes"' third rule, "If a single-line flex container has a definite cross size, the automatic preferred
+   outer cross size of any stretched flex items is the flex container's inner cross size ... and is considered
+   definite". The container's own height is definite where it does not behave as auto, is solved from both insets, goes
+   through a preferred aspect ratio, or is itself stretched so.
+   Named residual. Not covered: a flex container that is a grid item stretched over its area, whose area is definite
+   once its rows are sized. Next: uv_grid_item_auto_height's height as that definite size, with css-grid-1 §6.6's
+   automatic minimum kept out of it. Absence shows as such a container's item with an `aspect-ratio` as wide as its
+   content instead of its row's height through the ratio. */
+static lxb_dom_element_t *uv_definite_stretching_container(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *own = flex_cross_size_stretching_container(el), *c;
+    UsedAspectRatio r;
+
+    for (c = own; c != NULL; c = flex_cross_size_stretching_container(c))
+        if (!used_value_height_behaves_as_auto(c) || uv_abs_height_from_insets(c) || uv_ratio(c, uv_box_kind(c), &r))
+            return own;
+    return NULL;
+}
+
+/* The content height of flex container `container`, definite as above, which its items stretch over: through its
+   ratio, without css-sizing-4 §4.3's automatic minimum. Chrome 155 stretches the items of a container whose content is
+   taller than its ratio's height to that height (`aspect-ratio: 4/1` at 200px over a 70px item gives both 50px). */
+static CssPx uv_stretching_height(lxb_dom_element_t *container)
+{
+    UsedAspectRatio r;
+
+    if (uv_ratio_dependent(container, uv_box_kind(container), true, &r)) return uv_ratio_basis(container, &r);
+    return uv_content_size(container, true, uv_surround(container, true));
+}
+
+bool used_value_height_is_stretched_definite(lxb_dom_element_t *el)
+{
+    DCHECK(el != NULL, "a stretched height's definiteness was asked of no element");
+    return uv_definite_stretching_container(el) != NULL;
+}
+
+bool used_value_height_is_definite_for_ratio(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *column = uv_column_container(el, uv_box_kind(el));
+
+    if (column != NULL) {
+        layout_job_context_taint();
+        return !layout_job_flex_lines_sizing(column);
+    }
+    return !used_value_height_behaves_as_auto(el) || uv_definite_stretching_container(el) != NULL ||
+           uv_grid_item_stretched_by_area(el, uv_box_kind(el));
+}
+
+CssPx used_value_ratio_source_height_px(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *container = uv_definite_stretching_container(el);
+    UvLimits lim;
+    CssPx h;
+
+    if (container == NULL) return used_value_content_px(el, true);
+    h = css_px_sub(uv_stretching_height(container),
+                   css_px_add(item_edges_border_padding(el, true),
+                              css_px_add(used_value_px(el, "margin-top"), used_value_px(el, "margin-bottom"))));
+    lim = uv_limits(el, UV_BOX_ITEM, true, UV_CYCLIC_NONE);
+    uv_limits_to_content(el, &lim, true);
+    if (lim.has_max) h = css_px_min(h, lim.max);
+    return css_px_max(h, lim.min);
+}
+
+bool used_value_height_basis_is_flow(lxb_dom_element_t *el, lxb_dom_element_t **cb)
+{
+    UvCb c = uv_cb(el);
+
+    DCHECK(cb != NULL, "a percentage height's basis was asked for with nowhere to put it");
+    if (c.box == UV_CB_INITIAL || c.box == UV_CB_VIEWPORT) {
+        *cb = NULL;
+        return true;
+    }
+    if (c.box != UV_CB_PRINCIPAL) return false;
+    *cb = c.element;
+    return true;
+}
+
+/* Whether absolutely positioned `el`'s `auto` height is §10.6.4's rule 5, solved from its insets: not where it is the
+   ratio-dependent axis. */
+static bool uv_abs_height_is_solved(lxb_dom_element_t *el, UvBox box)
+{
+    UsedAspectRatio r;
+
+    return uv_abs_height_from_insets(el) && !uv_ratio_dependent(el, box, true, &r);
+}
+
+/* Whether `cb`'s container fixes the `auto` height its content's percentages resolve against, whatever its ratio: a
+   `column` flex item's main size outside its lines context, a grid item stretched over its area, or an absolutely
+   positioned box whose height its insets solve. */
+static bool uv_ratio_height_is_fixed(lxb_dom_element_t *cb)
+{
+    UvBox box = uv_box_kind(cb);
+
+    if (uv_column_container(cb, box) != NULL) return used_value_height_is_definite_for_ratio(cb);
+    return uv_grid_item_stretched_by_area(cb, box) || uv_abs_height_is_solved(cb, box);
+}
+
+/* The content height a percentage resolves against in `cb`, whose height behaves as auto and which has the preferred
+   aspect ratio `r`: css-sizing-4 §4.2 makes it definite. An item's is the size its container fixed, where that is
+   definite: a stretched flex item's cross size, or `uv_ratio_height_is_fixed`'s.
+   Named residual. Not covered: a `row` item stretched by a line whose size its items decide, where the percentage
+   resolves against the ratio's height and Chrome lays the content out again over the line's. Next: a second layout
+   round of the item's content over step 11's size. Absence shows as `height: 50%` inside an item stretched past its
+   ratio's height being half the ratio's height. */
+static CssPx uv_ratio_percentage_basis(lxb_dom_element_t *cb, const UsedAspectRatio *r)
+{
+    if (uv_definite_stretching_container(cb) != NULL) return used_value_ratio_source_height_px(cb);
+    if (uv_ratio_height_is_fixed(cb))
+        return uv_content_size(cb, true, uv_surround(cb, true));
+    return uv_ratio_basis(cb, r);
+}
+
+CssPx used_value_ratio_height_px(lxb_dom_element_t *el)
+{
+    UsedAspectRatio r;
+    bool dependent = uv_ratio_dependent(el, uv_box_kind(el), true, &r);
+
+    DCHECK(dependent, "the height a box's ratio gives was asked of a box whose height is not ratio-dependent");
+    return uv_ratio_percentage_basis(el, &r);
+}
+
 static CssPx uv_min_of_max(CssPx v, const UvLimits *lim)
 {
     return lim->has_max ? css_px_min(v, lim->max) : v;
@@ -3014,7 +3219,8 @@ static CssPx uv_min_of_max(CssPx v, const UvLimits *lim)
    value". `w` and
    `h` are §10.3.2's and §10.6.2's arms with both sizes `auto`, taken here rather than through used_value_px,
    whose other axis would ask this table back. Every `h/w` and `w/h` is the ratio: each tentative pair is a
-   natural pair or one natural size and the ratio. The two-violation rows are tested first, so the eleven rows
+   natural pair or one natural size and the ratio. The table runs on the box the ratio is of, the border box for a
+   bare `<ratio>` under `box-sizing: border-box` (css-sizing-4 §4.1), whose limits are in it already. The two-violation rows are tested first, so the eleven rows
    partition; their `max-width/w ≤ max-height/h` is compared cross-multiplied, which a zero `w` cannot divide. */
 static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, UvBox box, bool vertical,
                             UvCyclic cyc)
@@ -3026,11 +3232,16 @@ static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, U
 
     DCHECK(rep->has_ratio && r > 0.0, "CSS 2.1 §10.4's table was asked of a replaced element without a ratio");
     if (rep->has_width) w = rep->width;
-    else if (rep->has_height) w = css_px_scale(rep->height, r);
+    else if (rep->has_height) w = uv_replaced_transfer(el, rep, rep->height, false);
     else w = used_value_replaced_auto_width_px(el, rep);
-    h = rep->has_height ? rep->height : css_px_scale(w, 1.0 / r);
-    uv_limits_to_content(el, &lw, false);
-    uv_limits_to_content(el, &lh, true);
+    h = rep->has_height ? rep->height : uv_replaced_transfer(el, rep, w, true);
+    if (rep->ratio_border_box) {
+        w = css_px_add(w, uv_surround_total(uv_surround(el, false)));
+        h = css_px_add(h, uv_surround_total(uv_surround(el, true)));
+    } else {
+        uv_limits_to_content(el, &lw, false);
+        uv_limits_to_content(el, &lh, true);
+    }
     /* "Take the max-width and max-height as max(min, max) so that min ≤ max holds true." */
     if (lw.has_max) lw.max = css_px_max(lw.min, lw.max);
     if (lh.has_max) lh.max = css_px_max(lh.min, lh.max);
@@ -3077,6 +3288,7 @@ static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, U
     }
     out = vertical ? rh : rw;
     DCHECK(out.px >= 0.0, "CSS 2.1 §10.4's table resolved a negative size from non-negative operands");
+    if (rep->ratio_border_box) return css_px_max(out, uv_surround_total(uv_surround(el, vertical)));
     if (!uv_is_border_box(el)) return out;
     return css_px_add(out, uv_surround_total(uv_surround(el, vertical)));
 }
@@ -3686,7 +3898,9 @@ static CssPx uv_shrink_to_fit_width(lxb_dom_element_t *el, CssLength size_len, U
    below are NOT part of what is exported. */
 CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
-    bool h_auto = css_computed_length_is(el, "height", CSS_KEYWORD_AUTO);
+    /* A grid item's height stretched over its sized area is definite, so not one of §10.3.2's `auto` heights. */
+    bool h_auto = css_computed_length_is(el, "height", CSS_KEYWORD_AUTO) &&
+                  !uv_grid_item_stretched_by_area(el, uv_box_kind(el));
 
     /* "If 'height' and 'width' both have computed values of 'auto' and the element also has an intrinsic
        width, then that intrinsic width is the used value of 'width'." */
@@ -3706,7 +3920,7 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
                "height, which is the one shape that would make it and §10.6.2's ratio arm ask each other for "
                "the answer forever — the arm's own condition names the intrinsic height, so reaching here "
                "without one is that condition and this test having come apart");
-        return css_px_scale(uv_content_size(el, true, uv_surround(el, true)), rep->ratio);
+        return uv_replaced_transfer(el, rep, uv_content_size(el, true, uv_surround(el, true)), false);
     }
     /* "If 'height' and 'width' both have computed values of 'auto' and the element has an intrinsic ratio but
        no intrinsic height or width, then the used value of 'width' is undefined in CSS 2.1. However, it is
@@ -3728,7 +3942,8 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
            suggestion does not apply and css-sizing-3 §5.1 does: it "applies the rules above to the
            undefined case of a replaced element whose height and width both behave as auto", whose
            max-content size under an indefinite available space is core/layout/intrinsic_size.h's. */
-        if (cb != NULL && !used_value_width_is_definite(cb)) return intrinsic_inline_sizes(el).max_content;
+        if (cb != NULL && !used_value_width_is_definite(cb))
+            return intrinsic_contribution_inline_sizes(el).max_content;
         box = uv_box_kind(el);
         /* A block-level box takes the equation with §9.5's float avoidance; any other solves the same equation
            with its own section's margins, which an inline box's §10.3.2 states without a width. */
@@ -3752,6 +3967,17 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
     return used_value_default_replaced_size(false);
 }
 
+/* Whether replaced item `el`'s `auto` width is its container's stretch-fit one, which §10.6.2's first arm ("If
+   'height' and 'width' both have computed values of 'auto'") does not describe: a single-line `column` flex
+   container's cross size, definite by css-flexbox-1 §9.8 "Definite and Indefinite Sizes", or a grid area's width. */
+static bool uv_replaced_width_is_stretched(lxb_dom_element_t *el)
+{
+    UvBox box = uv_box_kind(el);
+    lxb_dom_element_t *flex = uv_flex_item_container(el, box);
+
+    return uv_item_stretches(el, box, false) && (flex == NULL || !flex_container_is_multi_line(flex));
+}
+
 /* CSS 2.1 §10.6.2's FOUR ARMS, in its order and reached only with a computed `height` of `auto`. The section's
    title names four box types — "Inline replaced elements, block-level replaced elements in normal flow,
    'inline-block' replaced elements in normal flow and floating replaced elements" — and §10.6.5 "Absolutely
@@ -3761,7 +3987,7 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
    states. It is exported for a grid row's contribution, css-sizing-3 §5.1's block-axis size of the item. */
 static CssPx uv_replaced_height(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
-    bool w_auto = css_computed_length_is(el, "width", CSS_KEYWORD_AUTO);
+    bool w_auto = css_computed_length_is(el, "width", CSS_KEYWORD_AUTO) && !uv_replaced_width_is_stretched(el);
 
     /* "If 'height' and 'width' both have computed values of 'auto' and the element also has an intrinsic
        height, then that intrinsic height is the used value of 'height'." */
@@ -3774,7 +4000,7 @@ static CssPx uv_replaced_height(lxb_dom_element_t *el, const ReplacedElement *re
                "css-images-3 §4.1 states that an object with a degenerate ratio — \"at least one part being "
                "zero or infinity\" — is treated as having NO natural aspect ratio, so a ratio that reached a "
                "division is one core/layout/replaced_element.c's own test let through");
-        return css_px_scale(uv_content_size(el, false, uv_surround(el, false)), 1.0 / rep->ratio);
+        return uv_replaced_transfer(el, rep, uv_content_size(el, false, uv_surround(el, false)), true);
     }
     /* "Otherwise, if 'height' has a computed value of 'auto', and the element has an intrinsic height, then
        that intrinsic height is the used value of 'height'." */
@@ -3790,13 +4016,24 @@ CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedEl
     return uv_replaced_height(el, rep);
 }
 
+CssPx used_value_replaced_row_height_px(lxb_dom_element_t *el, const ReplacedElement *rep)
+{
+    DCHECK(rep != NULL && rep->replaced && uv_grid_item_container(el) != NULL,
+           "a row's contribution of a replaced grid item was asked of another box");
+    if (uv_grid_replaced_stretches(el, rep, true)) return uv_replaced_height(el, rep);
+    return uv_content_size(el, true, uv_surround(el, true));
+}
+
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
 
 bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
     DCHECK(rep != NULL && rep->replaced, "a replaced element's auto height was asked of a box that is not one");
     /* `uv_replaced_height`'s arms in its order: only the ratio arm reads the used width. */
-    if ((css_computed_length_is(el, "width", CSS_KEYWORD_AUTO) && rep->has_height) || !rep->has_ratio) return true;
+    if ((css_computed_length_is(el, "width", CSS_KEYWORD_AUTO) && !uv_replaced_width_is_stretched(el) &&
+         rep->has_height) ||
+        !rep->has_ratio)
+        return true;
     return uv_edge_ask(el, false);
 }
 
@@ -3805,7 +4042,9 @@ CssPx used_value_replaced_content_based_minimum(lxb_dom_element_t *el, const Rep
     IntrinsicAxis other = vertical ? INTRINSIC_AXIS_HORIZONTAL : INTRINSIC_AXIS_VERTICAL;
     const char *size = vertical ? "width" : "height";
     const char *min = vertical ? "min-width" : "min-height", *max = vertical ? "max-width" : "max-height";
-    double through = rep->has_ratio ? (vertical ? 1.0 / rep->ratio : rep->ratio) : 0.0;
+    /* A grid track's sizing reads this while the width the paddings are percentages of is unknown. */
+    CssPx sf = intrinsic_border_padding(el, other);
+    CssPx st = intrinsic_border_padding(el, vertical ? INTRINSIC_AXIS_VERTICAL : INTRINSIC_AXIS_HORIZONTAL);
     CssPx m, v;
 
     DCHECK(rep != NULL && rep->replaced, "§6.6's replaced arm was asked of a box that is not replaced");
@@ -3816,19 +4055,24 @@ CssPx used_value_replaced_content_based_minimum(lxb_dom_element_t *el, const Rep
     if (rep->has_ratio && intrinsic_declared_sizing_px(el, other, size, CSS_KEYWORD_AUTO, &m)) {
         if (intrinsic_declared_sizing_px(el, other, max, CSS_KEYWORD_NONE, &v)) m = css_px_min(m, v);
         if (intrinsic_declared_sizing_px(el, other, min, CSS_KEYWORD_AUTO, &v)) m = css_px_max(m, v);
-        return css_px_scale(m, through);
+        return replaced_element_transfer(rep, m, sf, st, vertical);
     }
     /* The content size suggestion, "the min-content size in the relevant axis": css-sizing-3 §5.1 gives a
        replaced element without natural sizes and with a ratio zero ("For the min-content size, use zero"),
        and any other one CSS 2.1 §10.3.2's or §10.6.2's size. */
     if (!rep->has_width && !rep->has_height && rep->has_ratio) m = css_px(0.0);
+    /* §10.4's table reads this minimum to resolve the used width, so a natural width beside an `auto` one is taken
+       through the ratio here and not from that used width. */
+    else if (vertical && rep->has_ratio && !rep->has_height && !uv_replaced_width_is_stretched(el) &&
+             css_computed_length_is(el, "width", CSS_KEYWORD_AUTO))
+        m = replaced_element_transfer(rep, rep->width, sf, st, true);
     else m = vertical ? uv_replaced_height(el, rep) : used_value_replaced_auto_width_px(el, rep);
     /* "clamped, if it has a preferred aspect ratio, by any definite opposite-axis minimum and maximum sizes
        converted through the aspect ratio". */
     if (rep->has_ratio && intrinsic_declared_sizing_px(el, other, max, CSS_KEYWORD_NONE, &v))
-        m = css_px_min(m, css_px_scale(v, through));
+        m = css_px_min(m, replaced_element_transfer(rep, v, sf, st, vertical));
     if (rep->has_ratio && intrinsic_declared_sizing_px(el, other, min, CSS_KEYWORD_AUTO, &v))
-        m = css_px_max(m, css_px_scale(v, through));
+        m = css_px_max(m, replaced_element_transfer(rep, v, sf, st, vertical));
     return m;
 }
 
@@ -3852,48 +4096,27 @@ static CssPx uv_grid_item_auto_width(lxb_dom_element_t *el, UvBox box);
    size in the relevant axis"; otherwise `normal` is "sized consistent with the size calculation rules for
    block-level elements", and every other value is the table's "Use natural size" — CSS 2.1 §10.3.2's and
    §10.6.2's replaced rules either way. An `auto` margin on the axis disables both stretching arms (css-align-3
-   §6.1's `stretch`). True with `*out` for the stretch-fit arm. */
+   §6.1's `stretch`). The predicate, and the arm: true with `*out` where it is the stretch-fit one. */
+static bool uv_grid_replaced_stretches(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical)
+{
+    CssKeyword self = uv_grid_item_self(el, uv_grid_item_container(el), vertical);
+    bool natural = vertical ? rep->has_height : rep->has_width;
+
+    return !uv_grid_item_has_auto_margin(el, vertical) &&
+           (self == CSS_KEYWORD_STRETCH || (self == CSS_KEYWORD_NORMAL && !rep->has_ratio && !natural));
+}
+
 static bool uv_grid_replaced_stretch(lxb_dom_element_t *el, const ReplacedElement *rep, UvBox box, bool vertical,
                                      CssPx *out)
 {
-    lxb_dom_element_t *container = uv_grid_item_container(el);
-    CssAlign self = css_computed_align(el, vertical ? "align-self" : "justify-self");
-    bool natural = vertical ? rep->has_height : rep->has_width;
-
-    if (self.value == CSS_KEYWORD_AUTO) {
-        self = css_computed_align(container, vertical ? "align-items" : "justify-items");
-        if (self.value == CSS_KEYWORD_LEGACY && !self.legacy) self.value = CSS_KEYWORD_NORMAL;
-    }
-    if (uv_grid_item_has_auto_margin(el, vertical) ||
-        (self.value != CSS_KEYWORD_STRETCH && !(self.value == CSS_KEYWORD_NORMAL && !rep->has_ratio && !natural)))
-        return false;
+    if (!uv_grid_replaced_stretches(el, rep, vertical)) return false;
     *out = vertical ? uv_grid_item_auto_height(el) : uv_grid_item_auto_width(el, box);
     return true;
-}
-
-/* css-sizing-4 §4.1 on a replaced element: `auto`, and `auto && <ratio>` where the element has a natural aspect
-   ratio, keep that ratio, which is what this file sizes by; any other `aspect-ratio` replaces it, refused. */
-static void uv_replaced_ratio_refuse(lxb_dom_element_t *el, const ReplacedElement *rep)
-{
-    char *v = css_computed_value(el, "aspect-ratio"), nbuf[160];
-    bool with_auto = false, has;
-    double ratio = 0.0;
-
-    has = css_aspect_ratio_preferred(v, &with_auto, &ratio);
-    free(v);
-    if (has && !(with_auto && rep->has_ratio))
-        DFAILF("%s: css-sizing-4 §4.1 gives this replaced element its `aspect-ratio` %g as its preferred aspect "
-               "ratio in place of its natural one. BUILD it as the ratio CSS 2.1 §10.3.2, §10.6.2 and §10.4's "
-               "table read here and css-sizing-3 §5.1 reads in core/layout/intrinsic_size.c, on the box §4.1 "
-               "names (the box-sizing box for a bare <ratio>)",
-               box_subject(el, nbuf, sizeof nbuf), ratio);
 }
 
 static CssPx uv_replaced_size(lxb_dom_element_t *el, const ReplacedElement *rep, UvBox box, bool vertical)
 {
     CssPx content;
-
-    uv_replaced_ratio_refuse(el, rep);
 
     if (box == UV_BOX_TABLE)
         DFAIL("a REPLACED element whose computed `display` makes it a TABLE BOX. CSS 2.1 §17.5 owns a table's "
@@ -4931,11 +5154,12 @@ static CssPx uv_pass_size(lxb_dom_element_t *el, CssLength len, UvBox box, bool 
     /* css-sizing-4 §4.2: an automatic size in the ratio-dependent axis is "calculated the same as for a replaced
        element with a natural aspect ratio and no natural size in that axis" (CSS 2.1 §10.6.2's and §10.3.2's
        ratio arms): the other axis's used size through the ratio. That replaces §10.6.3's content height, which
-       §4.3's automatic minimum reads instead, and on the inline axis §10.3.3's equation and shrink-to-fit. */
+       §4.3's automatic minimum reads instead, and on the inline axis §10.3.3's equation and shrink-to-fit. A table's
+       is an input to §17.5.2, which core/layout/table_width.c reads there. */
     {
-        UvRatio r;
+        UsedAspectRatio r;
 
-        if (uv_ratio_dependent(el, box, vertical, &r))
+        if (box != UV_BOX_TABLE && uv_ratio_dependent(el, box, vertical, &r))
             return uv_ratio_transfer(el, &r, used_value_px(el, vertical ? "width" : "height"), vertical);
     }
     if (vertical) {
@@ -5151,6 +5375,14 @@ static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssL
             r.used = flexed;
             goto done;
         }
+    }
+    /* An absolutely positioned box's automatic size through its ratio is the size §10.3.7's or §10.6.4's equation is
+       solved with, as css-sizing-4 §4.2 has it, so its offsets and `auto` margins are solved from it. */
+    if (box == UV_BOX_ABS && uv_len_is_auto(r.len)) {
+        UsedAspectRatio ratio;
+
+        if (uv_ratio_dependent(el, box, vertical, &ratio))
+            r.len = uv_len_px(uv_ratio_transfer(el, &ratio, used_value_px(el, vertical ? "width" : "height"), vertical));
     }
     r.used = uv_pass_size(el, r.len, box, vertical);
     /* §10.4's THREE STEPS DO NOT RUN OVER A TABLE BOX, and that is the section's own sentence rather than a
@@ -5636,14 +5868,13 @@ static bool uv_cb_height_ask(lxb_dom_element_t *el)
 {
     UvCb cb = uv_cb(el);
     LayoutAnswer a;
-    UvRatio r;
+    UsedAspectRatio r;
 
     if (cb.box == UV_CB_POSITIONED_PADDING)
         return uv_content_question_ask(cb.element, true, &a) && used_value_surround_ask(cb.element, true);
     if (cb.box != UV_CB_PRINCIPAL) return true;
-    /* A ratio-dependent height's basis is `uv_ratio_basis`'s, over the containing block's width and limits. */
-    if (uv_ratio_dependent(cb.element, uv_box_kind(cb.element), true, &r))
-        return uv_edge_ask(cb.element, false) && used_value_limits_ask(cb.element, true);
+    if (used_value_height_behaves_as_auto(cb.element) && uv_ratio(cb.element, uv_box_kind(cb.element), &r))
+        return true;   /* read where it is used (`uv_ratio_percentage_basis`) */
     if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return true;
     return uv_content_question_ask(cb.element, true, &a);
 }
@@ -5984,7 +6215,7 @@ static CssPx uv_flex_replaced_hypothetical_cross(lxb_dom_element_t *el, const Re
     CssPx w = uv_content_size(el, false, uv_surround(el, false)), h;
     UvLimits lim = uv_limits(el, UV_BOX_BLOCK_FLOW, true, UV_CYCLIC_NONE);
 
-    if (rep->has_ratio) h = css_px_scale(w, 1.0 / rep->ratio);
+    if (rep->has_ratio) h = uv_replaced_transfer(el, rep, w, true);
     else if (rep->has_height) h = rep->height;
     else h = used_value_default_replaced_size(true);
     uv_limits_to_content(el, &lim, true);
@@ -6280,7 +6511,7 @@ CssPx used_value_border_edge_from_content_px(lxb_dom_element_t *el, CssPx conten
        §4.2's transfer of the used width, and the extent handed in is §4.3's minimum above instead. */
     used = uv_is_border_box(el) ? css_px_add(content, uv_surround_total(s)) : content;
     {
-        UvRatio r;
+        UsedAspectRatio r;
 
         if (uv_ratio_dependent(el, box, vertical, &r))
             used = uv_ratio_transfer(el, &r, used_value_px(el, vertical ? "width" : "height"), vertical);

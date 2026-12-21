@@ -344,8 +344,11 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
 /* CSS 2.1 §10.6.2's used `height` of the replaced element `el` with a computed `height` of `auto`, as a
    content-box extent: its natural height, its used width through its ratio, or 150px. */
 CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedElement *rep);
-/* The used lengths the entry above reads, asked: the width and horizontal paddings where its ratio arm reads the
-   used width. False ("not yet") when one was deferred. */
+/* The content height with which replaced grid item `el` of `auto` height contributes to its row: that size, and for an
+   item its row does not stretch the used height, under CSS 2.1 §10.4's constraint-violation table. */
+CssPx used_value_replaced_row_height_px(lxb_dom_element_t *el, const ReplacedElement *rep);
+/* The used lengths `used_value_replaced_auto_height_px` reads, asked: the width and horizontal paddings where its ratio
+   arm reads the used width. False ("not yet") when one was deferred. */
 bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedElement *rep);
 
 /* css-grid-1 §6.6's content-based minimum of the replaced grid item `el` on one axis when it has no specified
@@ -529,9 +532,34 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el);
    content, and css-sizing-4 §4.2.1 does not count it as an `auto` block size for §8.3.1's collapsing pairs. */
 bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el);
 
-/* Whether non-replaced box `el` has css-sizing-4 §4.1's preferred aspect ratio, which this file's sizing carries
-   through §4.2's transfer (a replaced element's is its natural ratio, core/layout/replaced_element.h). */
-bool used_value_has_preferred_aspect_ratio(lxb_dom_element_t *el);
+/* The content height of ratio-dependent `el` as css-sizing-4 §4.2 makes it definite, without §4.3's automatic minimum,
+   which reads `el`'s content. */
+CssPx used_value_ratio_height_px(lxb_dom_element_t *el);
+
+/* css-sizing-4 §4.1's preferred aspect ratio of non-replaced box `el`: width over height, of the border box where
+   `border_box` and of the content box otherwise. False, writing nothing, where it has none (a replaced element's is
+   core/layout/replaced_element.h's). */
+typedef struct {
+    double ratio;
+    bool   border_box;
+} UsedAspectRatio;
+bool used_value_aspect_ratio(lxb_dom_element_t *el, UsedAspectRatio *out);
+
+/* Whether `el`'s height is definite before its width is known, so that an automatic width of a box with a preferred
+   aspect ratio is that height through the ratio (css-sizing-4 §4.2): a height that does not behave as auto, a height a
+   flex container of definite height stretches, or a `column` flex item's main size, except while its container's lines
+   are being sized (core/layout/layout_job.h's flex lines context), where that size is what is being computed. */
+bool used_value_height_is_definite_for_ratio(lxb_dom_element_t *el);
+/* Whether that is so because a flex container of definite height stretches `el`'s `auto` height (css-flexbox-1 §9.8
+   "Definite and Indefinite Sizes"' third rule). */
+bool used_value_height_is_stretched_definite(lxb_dom_element_t *el);
+/* The definite height as a content-box extent under `el`'s own limits. */
+CssPx used_value_ratio_source_height_px(lxb_dom_element_t *el);
+
+/* What a percentage `height` on `el` resolves against, where that is a principal box in normal flow (`*cb`) or the
+   initial containing block (`*cb` NULL). False for any other: a positioned ancestor's padding box, a grid area, a
+   table's wrapper or an anonymous cell. */
+bool used_value_height_basis_is_flow(lxb_dom_element_t *el, lxb_dom_element_t **cb);
 
 /* Whether `el`'s used width is css-sizing-3 §2's definite size: "A size that can be determined without
    performing layout; that is, a <length>, ... or a <percentage> or other formula (such the “stretch-fit” sizing

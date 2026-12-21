@@ -14,6 +14,11 @@
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
+bool grid_explicit_tracks_height_is_indefinite(lxb_dom_element_t *container)
+{
+    return used_value_height_behaves_as_auto(container) && !used_value_height_is_ratio_dependent(container);
+}
+
 /* §7.2.3.2's "definite preferred size" of the container's content box on the axis. A row's is a height that does
    not behave as auto. A column's is a `width` other than `auto`, or an `auto` one on a block-level box in a block
    container's flow, which CSS 2.1 §10.3.3 sizes from its containing block alone; a float, an absolutely
@@ -28,8 +33,10 @@ static bool get_preferred(lxb_dom_element_t *container, bool vertical, bool intr
         return intrinsic_declared_sizing_px(container, vertical ? INTRINSIC_AXIS_VERTICAL : INTRINSIC_AXIS_HORIZONTAL,
                                             vertical ? "height" : "width", CSS_KEYWORD_AUTO, out);
     if (vertical) {
-        if (used_value_height_behaves_as_auto(container)) return false;
-        *out = used_value_content_px(container, true);
+        if (grid_explicit_tracks_height_is_indefinite(container)) return false;
+        /* A ratio's height without its automatic minimum, which is a height of these rows. */
+        *out = used_value_height_is_ratio_dependent(container) ? used_value_ratio_height_px(container)
+                                                               : used_value_content_px(container, true);
         return true;
     }
     if (!css_computed_length_is(container, "width", CSS_KEYWORD_AUTO)) {

@@ -190,9 +190,18 @@ void intrinsic_size_record_shed(IntrinsicSizeRecord *r);
    the min-content contribution"), so neither inner size is asserted ordered.
    `el` is NULL for an anonymous box, whose edges are zero (CSS 2.2 §9.2.1.1: "the margins will be 0";
    css-flexbox-1 §4: "the anonymous item's box is unstyleable, since there is no element to assign style rules
-   to"), so callers cannot substitute the container's edges. The edge itself is not exported: its §5.2.1 zero is
-   wrong at any used-value site. */
+   to"), so callers cannot substitute the container's edges. */
 IntrinsicInlineSizes intrinsic_outer_contribution(lxb_dom_element_t *el, IntrinsicInlineSizes inner);
+/* Whether `el` is css-sizing-3 §5.1's "undefined case of a replaced element whose height and width both behave as
+   auto" with a preferred aspect ratio and no natural size. */
+bool intrinsic_is_ratio_only(lxb_dom_element_t *el);
+/* `intrinsic_inline_sizes` as a contribution to a containing block being sized reads them: with no definite available
+   space, a replaced box with a preferred aspect ratio, no natural size and no <length> minimum takes zero, as Chrome
+   155 does (a float around `<video style="aspect-ratio: 2">` is 0px wide), where css-sizing-3 §5.1 "Intrinsic Sizes"
+   says "an inline size matching the corresponding dimension of the initial containing block". */
+IntrinsicInlineSizes intrinsic_contribution_inline_sizes(lxb_dom_element_t *el);
+/* `el`'s border and padding on `axis` at css-sizing-3 §5.2.1's zero basis, which is wrong at any used-value site. */
+CssPx intrinsic_border_padding(lxb_dom_element_t *el, IntrinsicAxis axis);
 
 /* css-sizing-3 §5.2 "Intrinsic Contributions" of `el`'s box: its min-content and max-content contributions,
    §5.1's measurement with the box's own `width`, `min-width` and `max-width` applied and then §2.2's outer
