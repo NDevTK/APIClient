@@ -711,6 +711,12 @@ function compare(a, b) {
       if (JSON.stringify(FA[k]) !== JSON.stringify(FB[k])) diffs.push(`request ${i} field ${k}: A ${JSON.stringify(FA[k])} B ${JSON.stringify(FB[k])}`);
     }
   }
+  // A capture without a request holds nothing to compare the other's requests with.
+  const without = [[a, RA], [b, RB]].filter(([, r]) => !r.length).map(([f]) => f);
+  if (without.length) {
+    console.error(`no comparison: ${without.join(' and ')} holds no request`);
+    process.exit(2);
+  }
   diffs.push(`connections: A ${CA.length} (${CA.filter((c) => !carries.has(c)).length} without a request) ` +
              `B ${CB.length} (${CB.filter((c) => !carries.has(c)).length} without a request); ` +
              `requests: A ${RA.length} B ${RB.length}`);
@@ -735,7 +741,8 @@ function compareHellos(a, b) {
 
 // Real Chrome's navigation to the endpoint (chrome_launch.mjs), wire.test mapped to loopback so the hello carries
 // SNI, and the certificate error ignored. Chrome is stopped once its requests have had time to arrive, counted from
-// its first connection; a Chrome that never connects fails the capture.
+// the first of them, or from its first connection for --quic, whose requests this endpoint does not read; a Chrome
+// that never sends one fails the capture.
 async function captureChrome(chrome, out, port) {
   serve(port, out);
   const m = managedPolicies(chrome);
@@ -745,10 +752,12 @@ async function captureChrome(chrome, out, port) {
                          ['--no-proxy-server', '--ignore-certificate-errors',
                           '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
                           ...(QUIC ? ['--enable-quic', '--origin-to-force-quic-on=' + hosts.map((h) => `${h}:${port}`).join(',')] : [])]);
-  const took = await watchFromStart(() => nextSeq > 0, SITE ? SITE.wait : 8000);
+  const sign = QUIC ? 'connection' : 'request';
+  const started = QUIC ? () => nextSeq > 0 : () => requests(connections(out)).length > 0;
+  const took = await watchFromStart(started, SITE ? SITE.wait : 8000);
   await c.stop();
-  console.error(took === null ? 'Chrome made no connection to the endpoint'
-                              : `Chrome's first connection came ${took} ms after its launch`);
+  console.error(took === null ? `Chrome made no ${sign} to the endpoint`
+                              : `Chrome's first ${sign} came ${took} ms after its launch`);
   process.exit(took === null ? 1 : 0);
 }
 

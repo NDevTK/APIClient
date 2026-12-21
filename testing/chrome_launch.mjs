@@ -60,9 +60,20 @@ export async function watchFromStart(started, wait, startWait = 120000) {
   return took;
 }
 
+// The browser process of the Chrome that `child` runs: `child` itself, or under Linux's xvfb-run its child without
+// a --type switch, which every other Chrome process has.
+function browserPid(child, profile) {
+  if (process.platform !== 'linux') return child.pid;
+  const rows = spawnSync('ps', ['-o', 'pid=,args=', '--ppid', String(child.pid)], { encoding: 'utf8' }).stdout.split('\n');
+  const browsers = rows.filter((l) => l.includes(`--user-data-dir=${profile}`) && !l.includes(' --type='));
+  if (browsers.length !== 1) throw new Error(`xvfb-run ${child.pid} runs ${browsers.length} browser processes: ${rows}`);
+  return parseInt(browsers[0], 10);
+}
+
 // Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `stop()`, which ends
-// Chrome with its process tree (its process group, or taskkill on Windows, which has none) and removes the
-// profile once none of its processes is left.
+// Chrome and removes the profile once none of its processes is left. Only the browser process is signalled, and it
+// ends the others: a browser that outlives its network process starts another, whose StartNetLog opens the
+// --log-net-log file with FLAG_CREATE_ALWAYS and so empties it (content/browser/network_service_instance_impl.cc).
 export function launchChrome(chrome, url, flags = []) {
   reportManagedPolicies(chrome);
   const profile = mkdtempSync(join(tmpdir(), 'chrome-launch-profile-'));
@@ -76,11 +87,11 @@ export function launchChrome(chrome, url, flags = []) {
   const exited = new Promise((r) => child.on('exit', r));
   const stop = async () => {
     if (windows) {
-      const k = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { encoding: 'utf8' });
+      const k = spawnSync('taskkill', ['/PID', String(child.pid), '/F'], { encoding: 'utf8' });
       if (k.status !== 0) throw new Error('taskkill of Chrome ' + child.pid + ' failed: ' + k.stdout + k.stderr);
       await exited;
     } else {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(browserPid(child, profile), 'SIGTERM');
       await exited;
       // The group outlives its leader while Chrome's own processes exit.
       const alive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } };
