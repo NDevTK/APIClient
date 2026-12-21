@@ -27,14 +27,18 @@ unsafe extern "C" {
 
 const COMMON: &str = include_str!("profiles/common.sb");
 
-/// `role`'s profile: common.sb for every role. The engine and the chrome hold nothing beyond it, as Chromium's
-/// utility.sb adds nothing to it. The network role holds none of Chromium's network.sb either: the zone resolves
-/// and connects every socket it speaks over and hands it in (socket.rs), so it makes no socket, connect, bind
-/// or name lookup of its own, and XNU checks a TCP socket's sends and receives against no Seatbelt operation
-/// once it is connected (the probe's row "network role sealed: a handed socket sends and receives").
+const NETWORK: &str = include_str!("profiles/network.sb");
+
+/// `role`'s profile. The engine and the chrome hold nothing beyond common.sb, as Chromium's utility.sb adds
+/// nothing to it. The network role adds reads of the files its spawner names, and holds none of the network
+/// allowances of Chromium's network.sb: the zone resolves and connects every socket it speaks over and hands it in
+/// (socket.rs), so it makes no socket, connect, bind or name lookup of its own, and XNU checks a TCP socket's
+/// sends and receives against no Seatbelt operation once it is connected (the probe's row "network role sealed: a
+/// handed socket sends and receives").
 fn profile(role: Role) -> String {
     match role {
-        Role::Network | Role::Engine | Role::Chrome => COMMON.to_owned(),
+        Role::Network => [COMMON, NETWORK].concat(),
+        Role::Engine | Role::Chrome => COMMON.to_owned(),
     }
 }
 
@@ -47,6 +51,10 @@ pub(super) fn sandboxed() -> bool {
 /// Applies `role`'s profile, granting reads of `read` (canonical paths, each with everything beneath).
 pub(super) fn apply(role: Role, read: &[&Path]) {
     assert!(!sandboxed(), "a process applies its Seatbelt profile once");
+    assert!(
+        role == Role::Network || read.is_empty(),
+        "the {role:?} role is granted no file: only the network role's profile takes a grant"
+    );
     let mut params: Vec<CString> = vec![
         c"READ_PATH_COUNT".to_owned(),
         CString::new(read.len().to_string()).expect("no NUL"),

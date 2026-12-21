@@ -1,0 +1,9 @@
+; What the network role holds beyond common.sb: reads of the files its spawner names (Spec::read), canonical
+; paths each with everything beneath, passed as READ_PATH_COUNT and READ_PATH_0 onwards, the shape the
+; NETWORK_SERVICE_STORAGE_PATH_ parameters of Chromium's sandbox/policy/mac/network.sb take, there with writes.
+(let ((count (string->number (param "READ_PATH_COUNT"))))
+  (let loop ((i 0))
+    (if (< i count)
+      (begin
+        (allow file-read* (subpath (param (string-append "READ_PATH_" (number->string i)))))
+        (loop (+ i 1))))))
