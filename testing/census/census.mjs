@@ -134,8 +134,7 @@ function build(sha, artifactsRoot) {
   const r = spawnSync(join(ROOT, 'engine', 'frozen_snapshot.sh'),
                       [head, 'census', 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
                       { cwd: ROOT, stdio: 'inherit',
-                        env: { ...process.env, APICLIENT_OBJ_STORE: STORE,
-                               CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || '/tmp/apiclient-frozen/census-target' } });
+                        env: { ...process.env, APICLIENT_OBJ_STORE: STORE } });
   const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', 'snap-census-' + head.slice(0, 8));
   const files = { 'apiclient-host': 'engine/host/out/apiclient-host', 'apiclient-net-process': 'engine/host/out/apiclient-net-process',
                   'qjs.wasm': 'engine/host/out/abi/qjs.wasm', 'qjs.mjs.build.json': 'engine/host/out/abi/qjs.mjs.build.json' };
