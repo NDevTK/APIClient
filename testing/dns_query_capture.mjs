@@ -8,8 +8,8 @@
 //   node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] <url>...
 //
 // Prints `<hostname>\t<query types>\t<attempt kinds>` per hostname a transaction asked, then
-// `system tasks\t<count>` and `dns tasks\t<count>`, and exits 1 if Chrome wrote no log or the log holds no
-// resolver event at all (a lookup that never ran measured nothing).
+// `system tasks\t<count>` and `dns tasks\t<count>`, and exits 1 if any address's log holds no events, naming the
+// address, or the logs hold no resolver event at all (a lookup that never ran measured nothing).
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,10 +35,15 @@ async function capture(url) {
   const c = launchChrome(chrome, url, [`--log-net-log=${log}`, '--net-log-capture-mode=Default']);
   await new Promise((r) => setTimeout(r, wait));
   await c.stop();
-  // A NetLog file Chrome ends cleanly is one JSON object; one cut short lacks the closing `]}`.
+  // A NetLog file Chrome ends cleanly is one JSON object; one cut short lacks the closing `]}`. One with no
+  // events array yet (Chrome had written nothing, or only part of its constants) measured nothing.
   let text = readFileSync(log, 'utf8').trimEnd();
-  if (!text.endsWith('}')) text = text.replace(/,?\s*$/, ']}');
   rmSync(dir, { recursive: true, force: true });
+  if (!/"events":\s*\[/.test(text)) {
+    console.error(`${url}: Chrome's NetLog holds no events array (${text.length} bytes written in ${wait} ms)`);
+    return null;
+  }
+  if (!text.endsWith('}')) text = text.replace(/,?\s*$/, ']}');
   return JSON.parse(text);
 }
 
@@ -74,7 +79,12 @@ function read(netlog) {
   }
 }
 
-for (const url of urls) read(await capture(url));
+let unlogged = 0;
+for (const url of urls) {
+  const netlog = await capture(url);
+  if (netlog) read(netlog);
+  else unlogged++;
+}
 for (const [host, h] of [...byHost].sort()) {
   console.log(`${host}\t${[...h.types].sort((a, b) => a - b).join(',')}\t${[...h.attempts].sort().join(',')}`);
 }
@@ -82,5 +92,9 @@ console.log(`system tasks\t${system}`);
 console.log(`dns tasks\t${dnsTasks}`);
 if (system === 0 && dnsTasks === 0) {
   console.error('the log holds no resolver task: no lookup was measured');
+  process.exit(1);
+}
+if (unlogged) {
+  console.error(`${unlogged} of ${urls.length} addresses left no NetLog events, so their lookups were not measured`);
   process.exit(1);
 }
