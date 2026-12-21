@@ -1471,7 +1471,7 @@ static ConsSeg *g_pins_base = NULL;                                        /* th
 static int     *g_pins_wit = NULL;  static int g_pins_wit_n = 0, g_pins_wit_cap = 0;
 /* Whether the running flow's path has contradicted an example: a one-way latch over the path, inherited at a fork
    and carried by the blob like `mint` (cold.c's empty blob clears it and the replay raises it again). It
-   spares every example read (two per `+` over an unknown) a cons_lookup, which is charged as work, so it answers
+   spares every example read (two per `+` over an unknown) a cons_find, which is charged as work, so it answers
    for this path only: an agent-wide latch would charge a
    flow for what another flow did, at whatever point the schedule interleaved the two. */
 static int g_ex_contra_any;
@@ -1498,14 +1498,6 @@ static uint32_t cons_hash(const char *k) {
     uint32_t h = 2166136261u;
     while (*k) { h ^= (unsigned char)*k++; h *= 16777619u; }
     return h;
-}
-/* A constraint ask the running flow's execution makes (cons_lookup, cons_entry), charged by its key's bytes,
-   which grow with the path that spelled the key. Only the ask is charged: the store's layout (how many frozen
-   segments a lookup probes, a copy-up, a re-index, a shadowed copy an enumeration skips) follows where the path
-   forked, and a member replaying the path consumes those slots without forking, so work charged by layout would
-   reach each move at another coordinate. */
-static void cons_ask_charge(const char *key) {
-    thread_work_charge(THREAD_WORK_CONSTRAINT, (uint64_t)strlen(key));
 }
 /* The one probe, over the head's index or a segment's (a segment's index is the head's, handed over unchanged
    at the freeze), with `kh` the key's cons_hash. Returns the entry index or -1. */
@@ -1662,17 +1654,15 @@ static const Cons *cons_chain_find(const char *key, uint32_t kh) {
     }
     return NULL;
 }
-/* The visible entry for `key`, uncharged: the store's own reads. */
+/* The visible entry for `key`. An ask is the solver's bookkeeping, so it charges nothing: which asks a branch makes
+   follows what the solver tracks, not what the page ran. It hashes one key, which concolic_ident_compose keeps short
+   however long the path that spelled it, and probes the head and one index per span of the chain. A domain's search
+   reads what the page grew, and is charged where it runs (THREAD_WORK_STRING_DOMAIN). */
 static const Cons *cons_find(const char *key) {
     uint32_t kh = cons_hash(key);
     int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     return cons_chain_find(key, kh);
-}
-/* …and the running flow's ask for it, charged (cons_ask_charge). */
-static const Cons *cons_lookup(const char *key) {
-    cons_ask_charge(key);
-    return cons_find(key);
 }
 /* The writable entry for `key`: the head's, copying the chain's fact up into the head the first time this flow
    narrows one it inherited. Every field copies up: a fact dropped here would vanish whenever a context switch
@@ -1682,7 +1672,6 @@ static Cons *cons_entry(const char *key) {
     uint32_t kh;
     int i;
 
-    cons_ask_charge(key);
     kh = cons_hash(key);
     i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
@@ -2054,7 +2043,7 @@ const char *const *concolic_excluded(const char *ident, int *n) {
                       "count is an array the caller has to guess the end of");
     if (ident) {
         char *key = DOMAIN_KEY("excl", ident);
-        c = cons_lookup(key);
+        c = cons_find(key);
         free(key);
     }
     if (!c || !c->nexcl) { *n = 0; return NULL; }
@@ -2108,7 +2097,7 @@ const ConcolicLooseEq *concolic_looseeq_read(const char *ident, int *n) {
                       "with no count is an array the caller has to guess the end of");
     if (ident) {
         char *key = DOMAIN_KEY("looseeq", ident);
-        c = cons_lookup(key);
+        c = cons_find(key);
         free(key);
     }
     if (!c || !c->nleq) { *n = 0; return NULL; }
@@ -2170,7 +2159,7 @@ int concolic_bound_read(const char *ident, ConcolicBound *out) {
     out->lo_txt = out->hi_txt = NULL;
     if (ident) {
         char *key = DOMAIN_KEY("bound", ident);
-        c = cons_lookup(key);
+        c = cons_find(key);
         free(key);
     }
     if (!c || !c->bnd) return 0;
@@ -2244,7 +2233,7 @@ const ConcolicPred *concolic_strpred_read(const char *ident, int *n) {
                       "with no count is an array the caller has to guess the end of");
     if (ident) {
         char *key = DOMAIN_KEY("strpred", ident);
-        c = cons_lookup(key);
+        c = cons_find(key);
         free(key);
     }
     if (!c || !c->npred) { *n = 0; return NULL; }
@@ -2259,7 +2248,7 @@ static const SubFacet *sub_read(const char *recv, int *n)
     char *key = DOMAIN_KEY("substr", recv);
     const Cons *c;
 
-    c = cons_lookup(key);
+    c = cons_find(key);
     free(key);
     *n = c ? c->nsub : 0;
     return *n ? c->sub : NULL;
@@ -2309,11 +2298,11 @@ void concolic_constrain_branch(const char *key, int truth, int seen) {
     if (seen) e->truth_seen = 1;
 }
 int concolic_branch_decided(const char *key) {
-    const Cons *c = cons_lookup(key);
+    const Cons *c = cons_find(key);
     return c ? c->truth : -1;
 }
 int concolic_branch_seen(const char *key) {
-    const Cons *c = cons_lookup(key);
+    const Cons *c = cons_find(key);
     return c && c->truth >= 0 && c->truth_seen;
 }
 
@@ -3115,7 +3104,7 @@ static JSValue concolic_random_hook(JSContext *ctx) {
    they cannot decide differently what bytes mean. JS_UNINITIALIZED = no pin, distinct from a pin of
    `undefined`, which must answer undefined. */
 static JSValue pin_of(JSContext *ctx, const char *src) {
-    const Cons *c = cons_lookup(src);
+    const Cons *c = cons_find(src);
     if (!c || !c->val) return JS_UNINITIALIZED;
     return pin_mint(ctx, (ConcolicLit)c->valkind, c->val);
 }
@@ -3252,7 +3241,7 @@ static void rx_file(const char *recv, const uint8_t *prog, uint32_t len, int hol
 static const RxFacet *rx_read(const char *recv, int *n)
 {
     char *key = DOMAIN_KEY("substr", recv);
-    const Cons *c = cons_lookup(key);
+    const Cons *c = cons_find(key);
 
     free(key);
     *n = c ? c->nrx : 0;
@@ -3656,11 +3645,11 @@ const char *concolic_pin_bytes(JSValueConst v) {
        asserted: a derived value is ordinary page code (`el.setAttribute('t', 'x-' + cfg.theme)` carries
        `cfg.theme`'s `src`), so its pin is its operand's and answers nothing here. */
     if (c->src_self && CSRC(c)) {
-        e = cons_lookup(CSRC(c));
+        e = cons_find(CSRC(c));
         if (e && e->val) return e->val;
     }
     /* What any value with an identity can have instead: its ToString, determined by a holding test over it. */
-    e = c->ident ? cons_lookup(c->ident) : NULL;
+    e = c->ident ? cons_find(c->ident) : NULL;
     /* Both answers are borrowed from the constraint entry, which bounds how long they may be held: only
        concolic_pin, concolic_clear_pins and concolic_pins_resume replace or release one (a write, a fresh flow,
        a context switch), none of which happens inside a caller that runs no page code and reaches no rest
@@ -3671,7 +3660,7 @@ const char *concolic_pin_bytes(JSValueConst v) {
 /* The same question asked of a source path rather than a value (concolic.h says which to reach for). The same
    lookup and test as `pin_of`, spelled once so a caller outside this file gets the mint's answer. */
 int concolic_src_pin(const char *src, ConcolicLit *kind, const char **val) {
-    const Cons *e = src ? cons_lookup(src) : NULL;
+    const Cons *e = src ? cons_find(src) : NULL;
 
     if (!e || !e->val) return 0;
     *kind = (ConcolicLit)e->valkind;
@@ -3683,11 +3672,11 @@ int concolic_src_pinned(const char *src) {
     const Cons *e;
 
     if (!src) return 0;
-    e = cons_lookup(src);
+    e = cons_find(src);
     return (e && e->val) ? 1 : 0;
 }
 /* One entry of an enumeration over the constraint (concolic.h's concolic_truths_each). `e` is entry `i` of the segment whose index is `hash`; the head is one such
-   segment. The visible copy of a key is the one cons_lookup answers, so a shadowed entry is skipped and its
+   segment. The visible copy of a key is the one cons_find answers, so a shadowed entry is skipped and its
    key is visited where the nearer copy stands. Asserts the store's invariants on every entry it reads. */
 typedef void (*ConsVisit)(const Cons *e, void *ud);
 static void cons_each_entry(const Cons *seg, int i, const int *hash, int cap, ConsVisit visit, void *ud) {
@@ -4389,7 +4378,7 @@ int concolic_principal_pins(void (*cb)(void *user, const char *src, const Concol
     for (i = 0; i < g_srcs_n; i++) {
         const Cons *c;
         if (!g_srcs[i].principal) continue;
-        c = cons_lookup(g_srcs[i].src);
+        c = cons_find(g_srcs[i].src);
         if (!c || !c->nppin) continue;
         DCHECK(c->ppin != NULL, "a principal's pin count stands over no pins");
         found++;
@@ -5045,7 +5034,7 @@ static int tuple_delivered(const char *root, int base, const char *name)
         if (!g_srcs[i].key || !g_srcs[i].parent || strcmp(g_srcs[i].parent, g_srcs[base].src) ||
             strcmp(g_srcs[i].key, name))
             continue;
-        c = cons_lookup(g_srcs[i].src);
+        c = cons_find(g_srcs[i].src);
         if (c && c->val) return 1;
     }
     return 0;
@@ -5247,7 +5236,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
         for (int k = 0; k < g_srcs_n && !pin; k++)
             if (g_srcs[k].key && g_srcs[k].parent && !strcmp(g_srcs[k].parent, g_srcs[row].src) &&
                 !strcmp(g_srcs[k].key, ts[i].tok))
-                pin = cons_lookup(g_srcs[k].src);
+                pin = cons_find(g_srcs[k].src);
         if (pin && pin->val && pin->valkind == (signed char)CONCOLIC_LIT_STRING) {
             DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
             t->val = g_tuple_serialize(pin->val, strlen(pin->val));
@@ -5597,7 +5586,7 @@ int concolic_read_facets(const char *read)
 /* The proposal this path filed for `src`, dropped. */
 static void prop_drop(const char *src)
 {
-    const Cons *e = cons_lookup(src);
+    const Cons *e = cons_find(src);
     Cons *w;
 
     if (!e || !e->prop) return;
@@ -5787,7 +5776,7 @@ static JSValue prop_of(JSContext *ctx, const char *src)
     const Cons *e;
     JSValue v;
 
-    if (!g_prop_any || !src || !(e = cons_lookup(src)) || !e->prop) return JS_UNINITIALIZED;
+    if (!g_prop_any || !src || !(e = cons_find(src)) || !e->prop) return JS_UNINITIALIZED;
     v = JS_NewString(ctx, e->prop);
     CHECK(!JS_IsException(v), "concolic: OOM spelling a proposal");
     return v;
@@ -5983,7 +5972,7 @@ int concolic_path_gates(const char *root,
         if (g_srcs[i].principal || g_srcs[i].deliver == SRC_DELIVER_CROSS_DOCUMENT_MESSAGE) continue;
         for (int m = 0; root_member(root, m, &p, &n); m++) own |= src_row(p, n) == i;
         if (own) continue;
-        c = cons_lookup(g_srcs[i].src);
+        c = cons_find(g_srcs[i].src);
         if (!c || !c->val) continue;
         /* URL §5.1's parse yields no tuple for a name the list does not carry, which `get` answers null; a null
            component (URL §4.1) is one the reproduction's address leaves absent, as the observed one is. */
@@ -6119,9 +6108,9 @@ int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, 
         const Cons *c;
 
         if (i == own || !cobase_row(i) || !base_faceted(i, NULL)) continue;
-        c = cons_lookup(g_srcs[i].src);
+        c = cons_find(g_srcs[i].src);
         if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
-        c = cons_lookup(g_srcs[facet_row(i)].src);
+        c = cons_find(g_srcs[facet_row(i)].src);
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
         /* A base row's gate is its component's bytes, which its composition answers. */
         found++;
@@ -6152,7 +6141,7 @@ char *concolic_gate_beside(const char *own, const char *src, const char *payload
 const char *concolic_path_precondition(void)
 {
     for (int j = 0; j < g_pres_n; j++) {
-        const Cons *c = g_pres[j].observed ? NULL : cons_lookup(g_pres[j].src);
+        const Cons *c = g_pres[j].observed ? NULL : cons_find(g_pres[j].src);
 
         /* A null or undefined pin is the state's absence, which a victim who never ran this app's own write
            holds; only a present value is a link the PoC rests on. */
@@ -6507,7 +6496,7 @@ void concolic_principal_tokens_each(const char *src, void (*cb)(void *ud, const 
     const Cons *c;
 
     DCHECK(src && cb, "a principal's operands were enumerated with no principal or no visitor");
-    c = cons_lookup(src);
+    c = cons_find(src);
     if (!c) return;
     for (int i = 0; i < c->nptok; i++) cb(ud, c->ptok[i]);
 }
@@ -6535,7 +6524,7 @@ int concolic_principal_decided(void) {
     const Cons *c;
 
     CHECK(key, "concolic: OOM naming a principal decision");
-    c = cons_lookup(key);
+    c = cons_find(key);
     free(key);
     return c && c->truth == 1;
 }
@@ -7447,7 +7436,7 @@ static unsigned tyf_out_of(const Concolic *c)
     const Cons *e;
 
     if (!g_type_facet_any || !c || c->src_own != 1 || !CSRC(c)) return 0;
-    e = cons_lookup(CSRC(c));
+    e = cons_find(CSRC(c));
     return e ? e->types_out : 0;
 }
 
@@ -7688,7 +7677,7 @@ void concolic_lang_file(JSValueConst v, const ConcolicLang *lang, int member)
 
 int concolic_lang_admits(const char *subject, const char *tok)
 {
-    const Cons *e = subject && g_nlangs ? cons_lookup(subject) : NULL;
+    const Cons *e = subject && g_nlangs ? cons_find(subject) : NULL;
     size_t len = strlen(tok);
     int b;
 
@@ -7704,7 +7693,7 @@ int concolic_lang_admits(const char *subject, const char *tok)
 
 int concolic_lang_exemplars(const char *src, const char **out, int cap)
 {
-    const Cons *e = src && g_nlangs ? cons_lookup(src) : NULL;
+    const Cons *e = src && g_nlangs ? cons_find(src) : NULL;
     int b, n = 0;
 
     for (b = 0; e && b < g_nlangs && n < cap; b++) {
@@ -7750,7 +7739,7 @@ int concolic_cmp_is_typeof(JSValueConst cond)
 
 unsigned concolic_types(const char *src)
 {
-    const Cons *e = src && g_type_facet_any ? cons_lookup(src) : NULL;
+    const Cons *e = src && g_type_facet_any ? cons_find(src) : NULL;
 
     return CONCOLIC_TYF_ALL & ~(e ? e->types_out : 0u);
 }
@@ -10074,7 +10063,7 @@ static const SubFacet *tuple_read(const char *base, int *n)
     const Cons *c;
 
     CHECK(key, "concolic: OOM composing a tuple facet key");
-    c = cons_lookup(key);
+    c = cons_find(key);
     free(key);
     *n = c ? c->nsub : 0;
     return *n ? c->sub : NULL;
@@ -12996,7 +12985,7 @@ int concolic_branch_neg(JSValueConst v) {
  * concolic_pin_bytes. Where nothing is pinned the cost is two predicates (`g_pin_any`, `src_self`). */
 /* Which of the four the accessor will answer: one decision, read by `concolic_example` to mint and by
    `concolic_example_state` to report, so the value and the fact about it cannot disagree (concolic.h says
-   what each answer obliges). The pin entry is handed back from the same `cons_lookup` that decided DETERMINED.
+   what each answer obliges). The pin entry is handed back from the same `cons_find` that decided DETERMINED.
    What this flow has proved is asked before what it was handed. No candidate guard is needed: a substituted
    source is never a concolic (concolic_deliver returns plain bytes), so there is no record to ask about.
    `*ppin` is borrowed from the constraint chain and dead at the next `cons_entry` (the head grows by realloc);
@@ -13006,7 +12995,7 @@ static ConcolicExState example_state_of(const Concolic *c, const Cons **ppin)
     *ppin = NULL;
     if (!c) return CONCOLIC_EX_NONE;
     if (g_pin_any && c->src_self && CSRC(c)) {
-        const Cons *p = cons_lookup(CSRC(c));
+        const Cons *p = cons_find(CSRC(c));
         /* `val` is the determination and `ppin` is not: concolic_pin files a loose equality's holding
            arm without writing a value, so an entry is often present with nothing pinned (`pin_of`'s test). */
         if (p && p->val) { *ppin = p; return CONCOLIC_EX_DETERMINED; }
@@ -13014,13 +13003,13 @@ static ConcolicExState example_state_of(const Concolic *c, const Cons **ppin)
     /* A source this path's string domain proposed an example for answers it in place of the one it contradicted
        (concolic_propose_step), handed back as the entry holding it. */
     if (g_prop_any && c->src_self && CSRC(c)) {
-        const Cons *p = cons_lookup(CSRC(c));
+        const Cons *p = cons_find(CSRC(c));
 
         if (p && p->prop) { *ppin = p; return CONCOLIC_EX_HELD; }
     }
     if (!c->ex_has) return CONCOLIC_EX_NONE;
     if (g_ex_contra_any && c->ident) {
-        const Cons *e = cons_lookup(c->ident);
+        const Cons *e = cons_find(c->ident);
         if (e && e->ex_contra) return CONCOLIC_EX_CONTRADICTED;
     }
     /* The source's type facet is this path's proof too: a gate that excluded the example's type disproved it. */

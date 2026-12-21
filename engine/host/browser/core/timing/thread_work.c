@@ -143,7 +143,6 @@ static const uint64_t PER_KIB[THREAD_WORK_N] = {
     [THREAD_WORK_HTML_PARSE] = THREAD_WORK_UNITS_PER_KIB_HTML,
     [THREAD_WORK_CSS_PARSE] = THREAD_WORK_UNITS_PER_KIB_CSS,
     [THREAD_WORK_XML_PARSE] = THREAD_WORK_UNITS_PER_KIB_XML,
-    [THREAD_WORK_CONSTRAINT] = THREAD_WORK_UNITS_PER_KIB_CONSTRAINT,
     [THREAD_WORK_ORPHAN_WALK] = THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES,
     [THREAD_WORK_INTL] = THREAD_WORK_UNITS_PER_KIB_INTL,
     [THREAD_WORK_LAYOUT_BOX] = THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES,
@@ -162,8 +161,7 @@ uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes)
     DCHECK(kind != THREAD_WORK_SCRIPT_PARSE && kind < THREAD_WORK_N,
            "a price was asked for script parse or no kind — quickjs's tokenizer prices script parse itself");
     /* Rounded up per call: a step over a non-empty input costs at least the one unit an opcode does, and a
-       remainder carried between calls would make one flow's charge depend on the flow that ran before it. Rounding
-       down would make every constraint probe under 171 bytes free, and a lookup is one probe per frozen segment. */
+       remainder carried between calls would make one flow's charge depend on the flow that ran before it. */
     return (bytes * PER_KIB[kind] + 1023) / 1024;
 }
 

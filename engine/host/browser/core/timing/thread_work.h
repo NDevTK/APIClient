@@ -24,10 +24,6 @@
 #define THREAD_WORK_UNITS_PER_KIB_HTML 78
 #define THREAD_WORK_UNITS_PER_KIB_CSS 490
 #define THREAD_WORK_UNITS_PER_KIB_XML 364  /* HTML's rate times XML's CPU per byte over HTML's, one sample */
-/* A constraint-store ask hashes its whole key (solver/concolic.c's cons_ask_charge): 1.25 ns per byte at -O1 on
-   the calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
-   it, which is why an ask is priced by its bytes and not per call. */
-#define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
 /* The orphan take marks the running flow's world and tests each closure it marks (quickjs.c's JS_OrphanWalkStep)
    in an analysis span, so this rate sets only how often the take offers the host its turn and spends the slice,
    per 1024 objects marked and constants read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234
@@ -122,7 +118,6 @@ typedef enum {
     THREAD_WORK_HTML_PARSE,     /* bytes fed to an HTML parser (core/html/html_parse.c, fragment_parser.c) */
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
-    THREAD_WORK_CONSTRAINT,     /* a path-constraint key asked (solver/concolic.c's cons_ask_charge) */
     THREAD_WORK_ORPHAN_WALK,    /* objects an orphan take's reach of its world marked and constants it read
                                    (solver/engine.c's engine_orphan_take), in an analysis span */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
