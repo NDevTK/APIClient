@@ -90,12 +90,9 @@
 #include "solver/reclaim.h"
 #include "solver/rest_unit.h"   /* the load task's walk rests in stints of DOM nodes */
 
-/* Every member here takes DOMStrings; createElementNS takes two. Declared, not masked. */
 static const IdlArgType IDL_1STR[1] = { IDL_DOMSTRING };
 static const IdlArgType IDL_2STR[2] = { IDL_DOMSTRING, IDL_DOMSTRING };
-/* `Element createElementNS(DOMString? namespace, DOMString qualifiedName, …)`: the first argument is nullable,
-   and `createElementNS(null, "div")` is how a page asks for the null namespace, so it must not be ToString'd to
-   `null`. Not shared with IDL_2STR, because createProcessingInstruction's two arguments are both non-nullable. */
+/* The namespace of createElementNS is nullable, so null is not converted to a string. */
 static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING };
 #include "core/dom/node_insert.h"
 #include "core/dom/node_replace.h"
@@ -110,63 +107,45 @@ static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRI
 #include "core/dom/range.h"
 #include "core/dom/selection.h"        /* Selection API §2's per-document selection, §4.1's getSelection */
 #include "core/dom/node_interface.h"   /* the one place a Document is made; see that header */
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/core/base.h>   /* lexbor_realloc, lexbor_malloc */
 #include "core/timing/hr_time.h"
 
-/* The document's own state, held on the document, not the file. A similar-origin window agent's documents are
- * JSContexts of one runtime: HTML puts every same-origin document of one browsing-context group in one similar-origin window agent (one
- * heap) and gives each its own global, and the corpus relies on the shared heap
- * (`iframe.contentDocument.body.appendChild(subframe)` moves a node this document created into the other one, with
- * the same wrapper). What the whole agent shares (class ids, prototypes, interface objects, and the origin, since
- * an agent is origin-keyed) does not live here.
- *
- * A realm is the active document of one navigable, but not the only document in it: §4.5's createHTMLDocument,
- * createDocument and `new Document()` build a Document with no browsing context (no navigable, Window, WindowProxy
- * or scripts), a second tree in this heap whose nodes are this realm's objects (`foreignDoc.createElement("p")
- * instanceof Element` holds). So the record is per document, on the Lexbor document's embedder slot (the
- * document-to-realm answer §4.2.3 needs), and holds the address `baseURI` reads, the content type and §4.5's
- * `[SameObject] implementation`; the realm's context opaque names its active document, the answer to "the API base
- * URL" and "who fires load". Per-navigable fields are UNDEFINED on a document with no browsing context, which is
- * what §3.1.1's `location` returning null for one means. */
+/* The record of one document, on the Lexbor document's embedder slot. Documents of one agent share a heap, so
+   what the whole agent shares (class ids, prototypes, the origin) is not here.
 
-/* A document's address: DOM §4.5 "Interface Document"'s `URL`, not its base URL. Two fields because an address is a
- * value, not a string (core/dom/document.h's document_url_value): a router computes where it goes from a value the
- * run learned, so the address carries a concrete example that solver/route_seed.h's declaration takes verbatim and
- * an unconstrained domain a later `location.pathname` branch must still fork on.
- * `bytes` is the example, interned (doc_addr_intern), because "The URL and documentURI getter steps are to return
- * this's URL, serialized" and a serialization has no bound a fixed array could hold. Never NULL; the empty string
- * is "no address" (a realm whose install returned before it had one), which readers test for.
- * `value` is what the bytes came from: a plain JS string where the address is a concrete fact (a response was
- * fetched from it), the run's concolic otherwise. Never JS_UNDEFINED (both writers assert it); `concolic_is` tells
- * the two apart.
- * `nav` is the address's provenance per component (DOCUMENT_URL_NAV_QUERY, DOCUMENT_URL_NAV_FRAGMENT): the components
- * that still hold the bytes of the navigation that created this Document, which the page has not written since.
- * They are one struct because they are one capture, so a delta unapplies all three or none. It cannot use the byte
- * arm: solver/cow.h reserves that for a POD scalar latch, and a memcpy of a JSValue makes an uncounted reference. */
+   A realm is the active document of one navigable, and its context opaque names that record. The realm may hold
+   other documents, from createHTMLDocument, createDocument or `new Document()`: they have no browsing context,
+   their nodes are this realm's objects, and their per-navigable fields are UNDEFINED. */
+
+/* A document's address: DOM §4.5 "Interface Document"'s `URL`, not its base URL.
+
+   `bytes` is its serialization, interned by doc_addr_intern and never NULL; the empty string is no address yet.
+   `value` is what the bytes came from: a string, or an unknown whose example they are, so that a branch on
+   `location.pathname` still forks. It is never UNDEFINED. `nav` says which components (DOCUMENT_URL_NAV_QUERY,
+   DOCUMENT_URL_NAV_FRAGMENT) still hold the bytes of the navigation that made the document.
+
+   One struct, so that a delta captures all three or none. It takes solver/cow.h's record arm, since a byte copy
+   of a JSValue would be an uncounted reference. */
 typedef struct DocAddress {
     const char *bytes;
     JSValue     value;
     unsigned    nav;
 } DocAddress;
 
-/* The layout saying which field is counted: solver/cow.h's CowRecord, the delta's counterpart of doc_rec_refs for the
-   collector. One entry, for the one JSValue; the capture dups it and the delta frees it, and cow.c asserts the offset
-   is in range, aligned and not repeated. */
+/* The counted field, for the delta's capture, as doc_rec_refs is for the collector. */
 static const uint16_t DOC_ADDR_VALS[] = { (uint16_t)offsetof(DocAddress, value) };
 static const CowRecord DOC_ADDR_REC = { sizeof(DocAddress), DOC_ADDR_VALS, 1 };
 
-/* The Document's `selection` slot as a record of its own, one counted value: Selection API §2's replacement at HTML
-   §8.4.1's document open steps is a flow's write, so it is captured into that flow's delta. */
+/* The `selection` slot as a record of one counted value: HTML §8.4.1's document open steps replace it within a
+   flow. */
 static const uint16_t DOC_SELECTION_VALS[] = { 0 };
 static const CowRecord DOC_SELECTION_REC = { sizeof(JSValue), DOC_SELECTION_VALS, 1 };
 
-/* A Document record's bookkeeping that grows after the record's birth and that every world reads alike, kept beside
-   the record rather than in it so the record arena (solver/static_guard.h) holds only fields a flow writes through a
-   capture. Allocated with the record, freed with it.
-   `addrs`: every address the record has held (doc_addr_intern). An interned string is immutable, and a world reads
-   one only through a field it captured, so another world's intern is a string it never names.
-   `created`: the realm's chain of documents it created at baseline, newest first, on the realm's active record; read
-   only by the collector's walk and the realm's teardown, which see every world's documents alike. */
+/* The part of a record that grows after its birth and is alike in every world. It is outside the record, whose
+   arena holds only fields that a flow writes through a capture. Allocated and freed with the record.
+
+   `addrs` is every address the record has held (doc_addr_intern). `created` is on a realm's active record: the
+   documents the realm created at baseline, newest first. */
 typedef struct DocBook {
     char            **addrs;
     int               n_addrs;
@@ -180,115 +159,75 @@ typedef struct Document {
     lxb_html_document_t *dom;
     int                  owned;    /* this record destroys `dom`: a baseline creation, or a child navigable's tree */
     PolicyContainer     *policy;    /* owned; NULL for a document with no browsing context */
-    /* Permissions Policy §9.5's permissions policy for the navigable this Document was created in: owned, NULL for
-       a document with no browsing context (HTML §4.8.5's step 1). Separate from the container, which holds §7.1.7's
-       CSP list, embedder policy, referrer policy and integrity policies; Permissions Policy §10.1 puts this on the
-       Document, and §9.5 computes it from the navigable's container element. */
+    /* Permissions Policy §9.5's policy for the navigable the Document was created in: owned, NULL with no
+       browsing context. It is the Document's and not the policy container's (Permissions Policy §10.1). */
     PermissionsPolicy   *permissions_policy;
-    /* Permissions Policy §10.1's report-only permissions policy: "Every Document has a report-only permissions
-       policy, which is a permissions policy, which is initially empty", set by §9.6 with report-only true (the
-       `Permissions-Policy-Report-Only` header). A second policy, not a flag: Permissions Policy §9.10 reads both
-       answers ("if result is `Disabled`" reports an enforced violation, "else if report-only result is `Disabled`"
-       a report-only one), and §9.6 re-runs §9.5 for it so a report-only header never narrows the enforced answer. */
+    /* Permissions Policy §10.1's report-only policy, a second policy: §9.10 asks both, and the report-only
+       header must not narrow the enforced one. */
     PermissionsPolicy   *report_only_permissions_policy;
-    /* HTML §7.1.5's active sandboxing flag set: a field of the Document, not the policy container (§7.5.1's creation
-       table lists them on separate rows). Written once, by the install below; no standard writes it again, so it is
-       a plain word rather than a captured record. */
+    /* HTML §7.1.5's active sandboxing flag set. Written once, by document_install, so it is not captured. */
     SandboxFlags         sandbox_flags;
     JSValue              doc_obj;   /* the `document` object: held, released by document_free */
     JSValue              win_obj;   /* this document's Window: held, UNDEFINED with no browsing context */
-    /* §7.2.3's one WindowProxy for this navigable: `window`, `self`, and the `source` of every message this document
-       posts, so `e.source` compares equal across messages. It lives on the realm; a table keyed by document would be
-       an immortal root holding one proxy per navigable the frontier ever created. Held, released with the realm,
-       UNDEFINED with no browsing context. */
+    /* The navigable's one WindowProxy (HTML §7.2.3), held; UNDEFINED with no browsing context. The realm
+       releases it. */
     JSValue              proxy;
-    /* §4.5's `[SameObject] readonly attribute DOMImplementation implementation`: a page holds and compares it. */
+    /* §4.5's `implementation`, [SameObject]. */
     JSValue              impl;
-    /* Selection API §2's unique selection: "Every document with a browsing context has a unique selection associated
-       with it … This one selection must be shared by all the content of the document (though not by nested
-       documents)". A field, since §3's state is on that object. UNDEFINED with no browsing context, which is §4.1's
-       "must return null otherwise", so document_install builds it, not doc_rec_new. */
+    /* Selection API §2's unique selection. UNDEFINED with no browsing context, for which §4.1 answers null. */
     JSValue              selection;
-    /* HTML §3.1.3 "Ancestor origins": every Document has an ancestor origins list and an internal ancestor origin
-       objects list. The internal one is origins, which a child reads to build its own; the public one is the
-       DOMStringList §7.2.4's `ancestorOrigins` hands to script, [SameObject] for the Document's life
-       (`location-ancestor-origins-new-object.html` asserts the identity). Both are a snapshot taken at §7.3.2.1
-       "Creating browsing contexts", not a walk at the read, so removing the frame empties the answer (§7.2.4 finds no
-       relevant Document) rather than the list. The internal list is held as serialized origins, which a child
-       appends verbatim and a peer-instance child receives as text. An opaque origin serializes to `null`, so step
-       10's masking compares the parent's origin record, and a cross-instance child's list is composed in the
-       creator: two opaque origins serialize alike and are not same origin. */
-    JSValue              ancestor_origins;          /* §7.2.4's DOMStringList — [SameObject], UNDEFINED with no browsing context */
-    JSValue              ancestor_origin_strings;   /* the internal list, as an Array of serialized origins */
-    /* The document's address (see DocAddress): bytes and value are one capture, and a component record block of
-       its own (c_alloc_record), so the record guard sees a write that skips the capture. */
+    /* HTML §3.1.3 "Ancestor origins", a snapshot taken when the browsing context is created: the DOMStringList
+       that `location.ancestorOrigins` returns ([SameObject]), and the internal list, serialized, which a child
+       appends to its own. Removing the frame empties what `location` answers and not the list.
+
+       An opaque origin serializes to `null`, so masking compares the parent's origin record; a peer instance's
+       child has its list composed by its creator. */
+    JSValue              ancestor_origins;
+    JSValue              ancestor_origin_strings;
+    /* In a block of its own (c_alloc_record), so the record guard sees a write that skips the capture. */
     DocAddress          *addr;
-    /* HTML §8.1.3.1 "Environments"' creation URL of this Document's environment: the address its navigation
-       answered, which pushState, replaceState and a fragment navigation leave as it was. Interned with the address
-       (one of `addrs`), written once by document_install, NULL for a document with no browsing context. */
+    /* HTML §8.1.3.1 "Environments"' creation URL: the address the navigation answered, which pushState does not
+       change. One of the interned addresses, written once; NULL with no browsing context. */
     const char          *creation;
-    /* HTML §2.4.3's document base URL, which is not the address. Two algorithms: `frozen`/`frozen_el` are §4.2.3's
-     * frozen base URL and its base element; `about` is §7.4's about base URL, which the fallback base URL answers
-     * with for a Document a creator made at `about:blank` or `about:srcdoc` (without it a relative URL in a srcless
-     * frame would resolve against `about:blank`). The address is the fallback's last step.
-     * `frozen_el` is compared, never dereferenced: it answers whether the element now first in tree order is the
-     * one this URL was frozen for, and §4.2.3's removing steps replace it when the element leaves the document.
-     * Each field is a pointer, a POD scalar captured on its own (solver/cow.h's byte arm is for scalar latches);
-     * `frozen_el` and `frozen` are one fact captured as two entries, which a wholly unapplied delta keeps together.
-     * A flow that appends a `<base href>` changes where URLs resolve in its world only. */
+    /* HTML §2.4.3's document base URL. `frozen` is the frozen base URL of §4.2.3 and `frozen_el` its `base`
+       element, which is compared and never dereferenced. `about` is §7.4's about base URL, which a document
+       made at `about:blank` or `about:srcdoc` falls back to.
+
+       Each is a scalar pointer that a flow captures on its own, so a flow that appends a `<base href>` moves
+       only its own URLs. */
     struct {
         lxb_dom_element_t *frozen_el;
         const char        *frozen;   /* NULL exactly when `frozen_el` is — the pair is one fact */
         const char        *about;    /* NULL is §7.4's null about base URL */
     } base;
-    /* The record's growing bookkeeping (DocBook): owned, written once by doc_rec_new. The address fields above point
-       into its list, and nothing in it is freed before the record. */
+    /* Owned, written once by doc_rec_new. The addresses above point into it. */
     DocBook             *book;
-    char                 content_type[32];   /* §4.5 contentType: what this document was created as */
-    /* §4.5's other creation fact: "A document is said to be an XML document if its type is `xml`; otherwise an HTML
-       document." A field, not a compare against the bytes above, because HTML §7.5.4's text document is an HTML
-       document whose content type is not "text/html" (see DocumentKind in document.h). */
+    char                 content_type[32];   /* §4.5's content type */
+    /* §4.5's type. It does not follow from the content type: HTML §7.5.4 makes an HTML document of a text response. */
     bool                 is_xml;
-    /* DOM §4.5's allow declarative shadow roots: true for a Document a navigation (HTML §7.5.1) or a browsing
-       context's creation (HTML §7.3.2.1) makes, false for every other (document_new), and read by HTML §8.4.1's
-       document open steps for the parser they create. */
+    /* §4.5's allow declarative shadow roots: true when a navigation or a browsing context's creation makes the
+       document. HTML §8.4.1's document open steps read it. */
     bool                 allow_declarative_shadow_roots;
-    /* DOM §4.5 "Interface Document"'s third creation fact: which interface this document implements, the argument of
-       "create a document that implements an interface" (§4.5.1's createDocument answers XMLDocument, every other
-       creating algorithm Document). A field, not a test on `is_xml`, because a DOMParser `text/xml` parse and a
-       createDocument agree about `type` and disagree about the interface (document.h's DocumentInterface). node_wrap
-       reads it for the wrapper's prototype. */
+    /* The interface the document implements. It does not follow from the type: DOMParser and createDocument
+       both make an XML document, and only the second makes an XMLDocument. */
     DocumentInterface    iface;
-    /* HTML §4.8.5 "The `iframe` element"'s class, carried because it is a fact about the creating operation that
-     * nothing the document holds can recover: "Navigate an iframe or frame given element, about:srcdoc, the empty
-     * string, and the value of element's srcdoc attribute. The resulting Document must be considered an iframe
-     * srcdoc document." §2.4.3 "Document base URLs"' fallback base URL step 1 is its only reader. Settled by the
-     * creating algorithm and never written again, so it takes no COW capture.
-     * The address is not a substitute. A Document created by document_new takes its source's URL (HTML §8.5.1 for
-     * DOMParser, DOM §4.4 for a clone) with no about base URL, so inside a srcdoc frame a parsed or cloned document
-     * is addressed `about:srcdoc` without being one. And `<iframe src="about:srcdoc">` is not an iframe srcdoc
-     * document (no srcdoc attribute, so §4.8.5's `Otherwise` arm), though §7.4.2.2 "Beginning navigation" gives it an
-     * about base URL; the standard's answer for it is step 3, its own address. */
+    /* HTML §4.8.5 "The iframe element"'s class: whether a `srcdoc` attribute's navigation made this document.
+       The address cannot tell, since a DOMParser document inside a srcdoc frame copies it and `<iframe
+       src="about:srcdoc">` has it too. Written once. */
     bool                 is_iframe_srcdoc;
-    /* DOM §4.5 "Interface Document"'s "Each document has an associated encoding (an encoding)": an id in the
-       Encoding registry (core/encoding), which HTML §4.12.1.1 falls back to for a `<script>` with no `charset`
-       ("let encoding be el's node document's the encoding"). Per-document state a navigation's response decides,
-       written from HTML §13.2.3.2's encoding sniffing over the response's bytes and `Content-Type` charset. */
+    /* §4.5's encoding, an id of core/encoding's registry, from the sniffing of the response. */
     int                  encoding;
-    /* HTML §7.7's input (document_state_x_frame_options): the split `X-Frame-Options`, NULL when the response
-       carried none; `xfo_stated` once the creating operation said so. Owned, set once. */
+    /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
+       said which. Owned, set once. */
     char               **xfo;
     size_t               n_xfo;
     bool                 xfo_stated;
-    /* The next document on the realm's baseline chain (DocBook's `created`). A document a flow creates is owned by
-       that flow's COW delta (dom_cow_note_created_document) and dies with it; one created with capture off is the
-       realm's. Written by doc_realm_owns as the record is born. */
+    /* The next document on the realm's `created` chain. A document that a flow creates is on no chain: its
+       delta owns it. */
     struct Document     *next_created;
 } Document;
 
-/* The running realm's active document: the context opaque, because a JSContext is one navigable's document, so
- * there is no table to consult and no way to answer with another document. NULL before install, a state only the
- * accessors that tolerate it may see. */
+/* The running realm's active document. NULL before the install. */
 static Document *doc_of(JSContext *ctx)
 {
     return (Document *)JS_GetContextOpaque(ctx);
@@ -303,24 +242,12 @@ typedef struct WorkerEnvironment {
 } WorkerEnvironment;
 static WorkerEnvironment *worker_env_of(JSContext *ctx);
 
-/* The same pointer for the readers that dereference it, guarded by a CHECK because they dereference it in every
- * build. Two kinds of realm have no Document: a WorkerGlobalScope realm, which core/realm.h's per-realm column
- * builds without document_install and on which every `[Exposed]` member is placed (core/xhr/xml_http_request.c
- * reaches `document_doc` and `document_fully_active` from XHR §3.5.1 "The open() method" step 1, whose condition
- * "relevant global object is a Window object and its associated Document is not fully active" has its first
- * conjunct dropped here); and the first realm of an agent a host brought up with no navigable. The invariant is
- * stated once at the pointer every entry takes rather than per reader. It is a CHECK, not a DFAIL, because a
- * missing capability must abort in dev and `document_doc`'s answer is the handle a program is compiled under
- * (solver/engine.h), so a wild one compiles a page into another document's global. It adds no default: 0 is the
- * world registry's NONE, which would put a whole realm kind on one value. The macro passes the caller's site. */
-/* Named residual: a realm that is not a Document cannot be named to the scheduler. Not covered: every route from
- * source text to a frontier flow is an `engine_queue_` entry taking a `uint32_t doc` handle (solver/flow.h refuses a
- * JSContext, since a handle survives a park), and the handle is a field of the Document record. Next diff builds the
- * decision of whether and how an environment has a world-registry name, before any field: the handle is an index
- * one step from HTML §8.1.3.1's environment id (`world_doc_name(handle)`), a Window realm may have a name or none
- * (the declaration-cycle fixture builds one with none), and minting a child-document name for a worker (§10.2.6.2
- * "Script settings for workers" sets up no Document) would misstate its creator. How its absence shows: a realm with
- * no Document reaches this line and aborts with `@E`, naming the asking component's file and line. */
+/* The same for a reader that needs one, by a CHECK, since every build dereferences it. A worker's realm has no
+   Document, nor has the first realm of an agent that was brought up without a navigable. The macro passes the
+   caller's site. */
+/* Named residual. Not covered: naming a realm that has no Document to the scheduler, whose queue entries take a
+   document's handle in the world registry. Next diff builds: the decision whether such an environment has a
+   name there, and in which table. Absence shows as: this CHECK, with the asking component's file and line. */
 static Document *doc_here_at(JSContext *ctx, const char *at_file, int at_line)
 {
     Document *d = doc_of(ctx);
@@ -343,19 +270,9 @@ static Document *doc_here_at(JSContext *ctx, const char *at_file, int at_line)
 }
 #define doc_here(ctx_) doc_here_at((ctx_), IDL_SITE)
 
-/* ---- The record's addresses: one producer, one release, nothing freed between ------------------------------
- *
- * A Document's URL, frozen base URL and about base URL are each a URL record's serialization, unbounded, so each is
- * an allocated string this record owns. An address is never freed on a change, which makes the pointer a legal COW
- * field: a flow that ran `history.pushState(s, "", "/b")` captured the old pointer as its baseline, and a context
- * switch writes it back, so the old string stays reachable from this list for the record's life (the capture's
- * target `d->addr` is freed with the record, so it is valid only that long too). The value beside it is counted, since
- * solver/cow.h's record arm dups it.
- * The record's life bounds the list: one string per distinct address, freed once each by doc_rec_release. Distinct
- * matters because §4.2.3 re-freezes a base URL on every situation that could change the first base element, so the
- * same serialization recurs, and an interned address is immutable, so returning the existing string is sound.
- * Refcounting strings by the delta entries naming them would need a new COW entry kind and would only reclaim the
- * addresses of a document that outlives its own navigations. */
+/* The record's addresses. An address is never freed before the record, so its pointer can be captured: a
+   context switch may write an old one back. The list holds each distinct address once, since §4.2.3 freezes the
+   same base URL again and again. */
 static const char *doc_addr_intern(Document *d, const char *s)
 {
     DocBook *b = d->book;
@@ -382,9 +299,7 @@ static const char *doc_addr_intern(Document *d, const char *s)
     return copy;
 }
 
-/* Whether this pointer is one of this record's own addresses: the two-sided half of the intern, which lets the
-   release free every slot without asking whether a field still points at it, and refuses a field holding a
-   borrowed pointer. Linear, and it runs at address writes only. */
+/* Whether the pointer is one of this record's addresses. */
 static int doc_addr_owned(const Document *d, const char *p)
 {
     int i;
@@ -394,9 +309,7 @@ static int doc_addr_owned(const Document *d, const char *p)
     return 0;
 }
 
-/* Every address this record held, given back from doc_rec_release, the one place a record dies. The slots are
-   distinct by construction (the intern returns an existing slot and adds only fresh allocations), so freeing the
-   list frees each address once even when two fields name one string; the NULL-out makes a second pass visible. */
+/* Frees each address once, when the record dies. */
 static void doc_addrs_free(Document *d)
 {
     DocBook *b = d->book;
@@ -422,42 +335,32 @@ static void doc_addrs_free(Document *d)
     b->n_addrs = b->cap_addrs = 0;
 }
 
-/* ---- The record's counted references: one list, two consumers --------------------------------------------- */
-
-/* A Document record is malloc'd C, so its references are invisible to the runtime's own walks, and two of them
-   (`win_obj`, `proxy`) point back into the realm the record hangs off. Without telling the collector, gc_decref
-   never subtracts them, the WindowProxy reads as externally rooted, the realm can never be collected, and since the
-   realm's teardown hook is what releases the record, every child navigable's realm would live to JS_FreeRuntime.
-   The list is written once because the release and the mark must agree exactly: a field the release frees and the
-   mark omits leaks the realm, and one the mark reports and the release does not own over-subtracts a refcount. */
+/* The record's counted references, for its release and for the collector's mark, which must agree. The record
+   is C memory the collector does not see, and `win_obj` and `proxy` point back into the realm that owns it, so
+   without the mark no child navigable's realm would be collected. */
 typedef void DocRefFn(JSContext *ctx, JSValue *pv, void *arg);
 
 static void doc_rec_refs(Document *d, DocRefFn *fn, void *arg)
 {
     fn(d->realm, &d->impl, arg);
     fn(d->realm, &d->selection, arg);
-    /* §3.1.1's two ancestor-origins fields, both held and created together at §7.3.2.1. */
     fn(d->realm, &d->ancestor_origins, arg);
     fn(d->realm, &d->ancestor_origin_strings, arg);
     fn(d->realm, &d->proxy, arg);
     fn(d->realm, &d->win_obj, arg);
     fn(d->realm, &d->doc_obj, arg);
-    /* The address's value, the counted half of DocAddress. The COW record arm dups it into a parked flow's delta, so
-       a value this list forgot would be over-released at the record's death while a delta names it. DOC_ADDR_VALS
-       is the same statement for the delta. */
+    /* DOC_ADDR_VALS says the same to the delta. */
     fn(d->realm, &d->addr->value, arg);
 }
 
-/* The slot is left as it is: the record is freed right after, and a teardown inside a flow writes into no world.
-   doc_rec_release unlinks the record before this runs, so no reader reaches the stale slot. */
+/* The slot is left as it is: the record is unlinked already and is freed next. */
 static void doc_ref_release(JSContext *ctx, JSValue *pv, void *arg)
 {
     (void)arg;
     JS_FreeValue(ctx, *pv);
 }
 
-/* A struct, not the function pointer itself through `void *`, because C does not define converting a function
-   pointer to an object pointer. */
+/* A struct, because C does not define converting a function pointer to `void *`. */
 typedef struct { JSRuntime *rt; JS_MarkFunc *mark; } DocMarkArg;
 
 static void doc_ref_mark(JSContext *ctx, JSValue *pv, void *arg)
@@ -471,18 +374,16 @@ static void doc_ref_mark(JSContext *ctx, JSValue *pv, void *arg)
 static Document *doc_inert_rec(const Document *d);
 static void doc_rec_inert(Document *d);
 
-/* One record's references and those of its inert template document's record, which no chain names. */
+/* A record's references, and those of its inert template document's record, which is on no chain. */
 static void doc_rec_mark(Document *c, DocMarkArg *m)
 {
     doc_rec_refs(c, doc_ref_mark, m);
     if (doc_inert_rec(c)) doc_rec_refs(doc_inert_rec(c), doc_ref_mark, m);
 }
 
-/* What this realm's records hold, answered to the collector: quickjs.h's JS_SetContextMarkHook, asked about every
-   realm from inside a collection. It walks exactly what document_free walks: the realm's active record and the
-   chain of documents it created at baseline. A record a flow created is owned by that flow's COW delta and reachable
-   from no realm, so it is neither walked here nor released there; until the delta destroys it, its references
-   correctly read as rooted from outside. */
+/* JS_SetContextMarkHook's hook: the references of the realm's active record and of the documents it created at
+   baseline. Those of a document that a flow created belong to the flow's delta, and read as rooted from outside
+   until it destroys them. */
 static void document_realm_mark(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark_func)
 {
     DocMarkArg m;
@@ -516,11 +417,7 @@ static Document *doc_inert_rec(const Document *d)
     return d->dom ? doc_rec(lxb_dom_interface_document(d->dom)->template_contents_owner) : NULL;
 }
 
-/* Whether this value implements `Document`: Web IDL §3.7 "Interfaces"' implementation check step 3 ("If object does
-   not implement interface, then throw a TypeError."), as the predicate core/idl_args' idl_this_iface takes. §3.7.7
-   "Operations"' create an operation function asks it before computing the effective overload set, so a member that
-   states it at its declaration refuses a foreign receiver before §3.6 converts an argument (a conversion runs the
-   page's own `toString`). doc_receiver's refusal is this same predicate. */
+/* Whether the value is a Document, as the predicate of core/idl_args's idl_this_iface (Web IDL §3.7 "Interfaces"). */
 bool document_is(JSValueConst v)
 {
     const lxb_dom_node_t *n = node_of(v);
@@ -528,18 +425,13 @@ bool document_is(JSValueConst v)
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
-/* The record for the document a member was called on. Every §4.5 member is `Document.prototype`'s, so its receiver
-   names which document it is about: `foreignDoc.createElement` builds its element in foreignDoc, and reading the
-   realm's active document instead would be wrong for every second Document. */
+/* The record of the document a member was called on, which need not be the realm's active one. Throws a
+   TypeError, and returns NULL, for a receiver that is no Document. */
 static Document *doc_receiver(JSContext *ctx, JSValueConst this_val)
 {
     lxb_dom_node_t *n = node_of(this_val);
     Document *d;
 
-    /* Web IDL §3.7.6 "Attributes" and §3.7.7 "Operations" state the same step for both member kinds this serves: a
-       receiver that does not implement the interface is a TypeError at the read
-       (`Object.getOwnPropertyDescriptor(Document.prototype, "URL").get.call(null)` is something the corpus does on
-       purpose), so it is a throw, not a DCHECK. */
     if (!document_is(this_val)) {
         JS_ThrowTypeError(ctx, "this is not a Document");
         return NULL;
@@ -551,24 +443,15 @@ static Document *doc_receiver(JSContext *ctx, JSValueConst this_val)
     return d;
 }
 
-/* §4.2.6 / §4.9 the selector members as one machine: querySelector, querySelectorAll, matches, closest. Each
- * compiles once and then walks, so the compiled list is what survives a suspension and the cursor is the resume
- * point; the four differ in where the cursor goes and what a match does, declared as a magic.
- * core/dom/selector_match.c makes the walk equivalent to lxb_selectors_find: a combinator is resolved by walking up
- * from the candidate through the whole document, so §4.2.6's scoped matching holds (`el.querySelectorAll('div p')`
- * finds a <p> under `el` whose <div> ancestor is outside `el`, since only the results are filtered to the subtree).
- * Across a rest point the machine holds the compiled selector and a cursor, nothing else, so it is forkable: the
- * parser finishes compiling before the first rest, the matching arena cleans itself after every match, and the
- * compiled list is shared by reference between forked arms. */
+/* querySelector, querySelectorAll, matches and closest (DOM §4.2.6, §4.9) as one machine. The members differ in
+   where the cursor goes and in what a match does.
+
+   A combinator is matched through the whole document and only the results are limited to the subtree, as §4.2.6's
+   scoped matching is. Between rests the machine holds the compiled selector and a cursor, so it can be forked. */
 enum { QS_FIRST = 0, QS_ALL, QS_MATCHES, QS_CLOSEST };
 
-/* Where this machine rests, as the standard numbers it: parse the selector, then match it (§1.3 for querySelector
- * and querySelectorAll through scope-match a selectors string, §4.9 for matches and closest). The match walks the
- * page's tree, so it rests at every node. The parse is one stage, because Lexbor's selector parser has no smaller
- * entry, so its length is the page's to choose. Splitting it means feeding the CSS tokenizer through
- * lxb_css_syntax_tokenizer_next_chunk and holding a live tokenizer across rests, which a fork could only shed and
- * re-feed, as core/html/fragment_parser.c does its HTML parser; until that is built this machine keeps the
- * forkable walk. */
+/* The parse is one stage, because Lexbor's selector parser has no smaller entry, so its length is the page's to
+   choose. */
 #define QS_STAGES(X) \
     X(QS_PARSE, "DOM §1.3 steps 1-2 / §4.9 steps 1-2 (parse a selector; SyntaxError if it is failure)") \
     X(QS_MATCH, "DOM §1.3 step 3 (match a selector against a tree) / §4.9 matches step 3 / closest steps 3-5, " \
@@ -576,26 +459,21 @@ enum { QS_FIRST = 0, QS_ALL, QS_MATCHES, QS_CLOSEST };
 enum { IDL_STEP_STAGE_BASE(QS_STAGES) QS_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const QS_STEPS[] = { QS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* Which completion of a §6 predicate over an undetermined value this world is in. Two, and outcome 0 is "does not
-   hold", by step_fork_run's numbering rule: 0 is the ordinary completion, which is the arm the matcher's control
-   flow already realises (an undetermined read behaves as no-match). */
+/* The two completions of a predicate over an undetermined value. 0 is step_fork_run's ordinary one, does not hold. */
 enum { QS_PRED_FALSE = 0, QS_PRED_TRUE, QS_PRED_OUTCOMES };
 
 typedef struct {
-    SelectorList *compiled;   /* Selectors 4 §17.1's parsed selector, shared by reference with every forked arm */
-    lxb_dom_node_t *root, *cursor;   /* `root` is `this`: the query's subtree and Selectors 4 §8.4's scoping root */
+    SelectorList *compiled;   /* the parsed selector, shared by reference with every arm of a fork */
+    lxb_dom_node_t *root, *cursor;   /* `root` is the receiver: the query's subtree and the scoping root */
     JSValue arr;      /* QS_ALL's collected matches (owned) */
     uint32_t n;
-    /* The fork this walk is asking, kept until the cursor moves: the predicate and its key, step_fork_run's
-       `op`, which the driver reads after the machine returns JS_STEP_FORK. Once the arm is settled the flow's
-       constraint answers the predicate and a re-run match no longer declines on it. */
+    /* The predicate this walk is asking, kept until the cursor moves: the driver reads its key after the
+       machine has returned. */
     SelectorPred asking;
 } QsState;
 
-/* Everything this machine owns, which is what makes it forkable. The compiled selector is refcounted and read-only
-   after selector_list_compile, so the sibling takes a reference and interior pointers stay valid in both arms; the
-   cursor and root are tree pointers the COW delta isolates; the kept predicate's key is inline bytes the fork's
-   byte copy carries. */
+/* The compiled selector is read-only and shared by reference, so interior pointers stay valid in both arms of a
+   fork. */
 static void qs_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     QsState *s = st;
@@ -612,9 +490,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     bool matched;
 
     (void)out_cb; (void)out_argc;
-    /* This machine issues no request that delivers a value, so `cb_result` is always the driver's filler (on an
-       ordinary re-entry and on both of a fork's entries), and releasing it unconditionally leaves no
-       `step_fork_pending` question to get wrong. */
+    /* This machine makes no request that delivers a value. */
     JS_FreeValue(ctx, cb_result);
 
     if (hdr->stage == QS_PARSE) {
@@ -627,8 +503,6 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                "closest) and §3.6's arity");
         sel = concolic_name_cstr(ctx, argv[0]);   /* an unknown argument passes as itself, so its name is its shape */
         if (!sel) return JS_STEP_ABRUPT;
-        /* Selectors 4 §17.1, finished before the first rest point: the parser lives and dies inside
-           selector_list_compile, and what comes back is the read-only list the walk reads. */
         s->compiled = selector_list_compile(sel);
         JS_FreeCString(ctx, sel);
         if (!s->compiled) {
@@ -638,8 +512,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         }
         s->root = n;
         selector_pred_init(&s->asking);
-        /* Where the cursor goes is all the four members differ in: a subtree for the two queries, the node for
-           matches, the node and its ancestors for closest. */
+        /* A subtree for the two queries, the node for matches, the node and its ancestors for closest. */
         s->cursor = (magic == QS_FIRST || magic == QS_ALL) ? node_next_in(n, n) : n;
         if (magic == QS_ALL) {
             s->arr = JS_NewArray(ctx);
@@ -654,8 +527,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         /* Ran out without a match. */
         switch (magic) {
         case QS_ALL:
-            /* §4.2.6: a static NodeList, since the result does not track the tree, and a real one, so
-               `instanceof NodeList` holds and `.map` is absent as in a browser. */
+            /* A static NodeList. */
             *presult = collections_static(ctx, s->arr);
             s->arr = JS_UNDEFINED;
             break;
@@ -665,26 +537,21 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         return JS_STEP_DONE;
     }
 
-    /* Selectors 4 §17.3 against this one node, and a fork where its answer is Kleene's third value. The loop
-     * walks this node's questions, not the tree (the cursor does not move inside it): the matcher abandons a
-     * compound at the first simple selector it cannot decide, so answers arrive one at a time (fork one
-     * predicate, run the match again, and it concludes or declines on the next), and the flow ends up holding a
-     * constraint on every undetermined member. Re-running is sound because a match runs no page code: it reads
-     * the tree and this flow's constraint, where the value seam finds every predicate a fork has answered. */
+    /* Match this one node, and fork where the answer is undetermined. The matcher stops at the first simple
+       selector it cannot decide, so each turn of the loop settles one predicate, which the next match reads
+       from the flow's constraint. Matching again runs no page code. */
     for (;;) {
         SelectorUndet u;
         int arm, rc;
 
         if (!step_fork_pending(hdr)) {
             matched = selector_match_node(s->cursor, s->root, s->compiled->list, NULL, &u);
-            /* A definite answer: every node of every document that put no unknown in an attribute. */
+            /* A definite answer. */
             if (!u.undetermined) break;
-            /* An undetermined answer this fork cannot realise, which selector_match_node has already aborted on
-               in dev (see SelectorUndet::forkable). This is that abort's release arm: `matched` is the answer
-               under "the test does not hold". */
+            /* What selector_match_node has already aborted on in dev. `matched` is the answer when the test
+               does not hold. */
             if (!u.forkable) break;
-            /* A predicate this flow answered is read back at the value seam, so declining on it again means the
-               seam did not find the answer the fork settled, and this loop would fork it for ever. */
+            /* The constraint should have answered it. Without this the loop would fork it for ever. */
             if (s->asking.held && selector_pred_same(ctx, &s->asking, &u)) {
                 DFAILF("DOM §1.3 step 3's walk answered `[%.*s\"%.*s\"]` and the next match declined on that "
                        "same predicate: core/dom/selector_match.c's host_attr_value_read reads a settled fork "
@@ -696,29 +563,22 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             selector_pred_release(ctx, &s->asking);
             selector_pred_keep(ctx, &s->asking, &u);   /* owned: the park and a fork carry it */
         }
-        /* `real` is JS_OUTCOME_REAL_UNSTATED: which completion the predicate reaches on the operand's example is
-           not computable here, because host_attr_value_read answers undetermined rather than handing over unproved
-           bytes, so both arms run and neither is marked forced.
-           Named residual. Not covered: a concolic with a concrete example has bytes the matcher could decide against,
-           so `real` is knowable for that population. Next diff builds: a probe answer at the value seam supplying
-           the example for one ask, so this machine can run the predicate on it. How its absence would show: a
-           forced request whose provenance says no arm was forced, on a page whose attribute has an example. */
+        /* Named residual. Not covered: which arm the operand's example takes, so neither arm is marked forced. Next
+           diff builds: a probe at host_attr_value_read that hands over the example for one ask. Absence shows as: a
+           forced request whose provenance says that no arm was forced, on a page whose attribute has an example. */
         rc = step_fork_run(ctx, hdr, s->asking.over, s->asking.key, QS_PRED_OUTCOMES, JS_OUTCOME_REAL_UNSTATED,
                            &arm);
         if (rc) return rc;   /* parked at the fork; the sibling resumes at this stage with the other completion */
         DCHECKF(arm == QS_PRED_FALSE || arm == QS_PRED_TRUE,
                 "DOM §1.3 step 3's walk was answered with a completion it never declared (%d) — a §6 predicate "
                 "has two and the numbering is `does not hold` first", arm);
-        /* Either arm: the next match reads it from the flow's constraint and concludes or declines on the next
-           question. */
         selector_pred_settle(ctx, &s->asking, arm == QS_PRED_TRUE);
     }
 
     if (matched) {
         switch (magic) {
         case QS_ALL:
-            /* The list is the walk's own, so an element is defined (ECMA-262 §7.3.6 CreateDataPropertyOrThrow)
-               rather than set: a [[Set]] past its end would consult %Array.prototype%, which the page owns. */
+            /* Defined and not set: a [[Set]] past the end would reach %Array.prototype%, which is the page's. */
             CHECK(JS_DefinePropertyValueUint32(ctx, s->arr, s->n++, node_wrap(ctx, s->cursor), JS_PROP_C_W_E) >= 0,
                   "querySelectorAll could not grow its result");
             break;
@@ -731,8 +591,6 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         }
     }
 
-    /* The answered predicate is spent when the cursor moves: the knowledge is in the flow's constraint, and the
-       record only guards this node's loop. */
     selector_pred_release(ctx, &s->asking);
     switch (magic) {
     case QS_FIRST:
@@ -743,19 +601,14 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     return JS_STEP_YIELD;
 }
 
-/* No `release`: everything this machine owns is a reference qs_visit names, so teardown discharges it. The parser
-   dies in the compile and the matching arena is the agent's. */
+/* No `release`: qs_visit names everything the machine owns. */
 static const IdlStepDecl QS_STEP = { js_document_qs, sizeof(QsState), qs_visit, NULL,
                                      "DOM §1.3 scope-match a selectors string / §4.9 Element.matches, closest",
                                      QS_STEPS };
 
 const IdlStepDecl *document_qs_decl(void) { return &QS_STEP; }
 
-/* §3.1.7 "DOM tree accessors"' element shortcuts: forms, images, scripts, embeds and links. Each is a live
-   HTMLCollection of the elements of a type in the document, so each is the by-name collection with a tag baked in;
-   `links` is a predicate instead (`a`/`area` with an href). Bundle scanners read `document.scripts` and
-   `document.forms` in particular.
-   magic 0 = forms, 1 = images, 2 = scripts, 3 = embeds, 4 = links. */
+/* HTML §3.1.7 "DOM tree accessors"' forms, images, scripts, embeds and links: magic 0 to 4. */
 static JSValue js_doc_shortcut(JSContext *ctx, JSValueConst this_val, int magic)
 {
     static const char *const TAGS[] = { "form", "img", "script", "embed" };
@@ -765,12 +618,7 @@ static JSValue js_doc_shortcut(JSContext *ctx, JSValueConst this_val, int magic)
     return collections_by_name(ctx, this_val, TAGS[magic], false);
 }
 
-/* HTML §3.1.7 "DOM tree accessors"' `NodeList getElementsByName(DOMString elementName)`: "return a live NodeList
-   containing all the HTML elements in that document that have a name attribute whose value is identical to the
-   elementName argument, in tree order". A Document member only (DOM §4.5 and §4.9 declare the other by-name walks
-   on both interfaces), so it is not beside js_node_by_name. Every read of it in the committed site corpus is
-   unguarded (Next.js's AppRouterAnnouncer on every app-router mount, and its hash-scroll path), so its absence
-   would end the flow with a TypeError. The walk is the collection component's. */
+/* HTML §3.1.7's getElementsByName: a live NodeList. */
 static JSValue js_doc_by_element_name(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                       int magic)
 {
@@ -781,9 +629,7 @@ static JSValue js_doc_by_element_name(JSContext *ctx, JSValueConst this_val, int
     DCHECK(argc >= 1, "getElementsByName reached its body with no argument — its declaration states one "
                       "REQUIRED DOMString and no idl_optional_from, so Web IDL §3.6's argument-count "
                       "TypeError did not run for it");
-    /* The argument may be unknown, and an unknown denotes its shape, as for getElementsByTagName:
-       `getElementsByName(decodeURIComponent(location.hash))` is an ordinary spelling, and a plain ToString would
-       spend its provenance on bytes no run computed. */
+    /* An unknown name stands as its shape. */
     name = concolic_name_cstr(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     r = collections_by_element_name(ctx, this_val, name);
@@ -791,8 +637,6 @@ static JSValue js_doc_by_element_name(JSContext *ctx, JSValueConst this_val, int
     return r;
 }
 
-/* §4.5 createDocumentFragment(): the same object `new DocumentFragment()` builds, under its member name. A page
-   batches inserts into one and attaches it once. */
 static JSValue js_doc_create_fragment(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                       int magic)
 {
@@ -805,28 +649,14 @@ static JSValue js_doc_create_fragment(JSContext *ctx, JSValueConst this_val, int
                       "idl_implementation_check did not run for it");
     frag = lxb_dom_document_fragment_interface_create(n->owner_document);
     CHECK(frag != NULL, "createDocumentFragment: the Lexbor fragment allocation failed");
-    /* This flow made it, as its siblings on this interface say of theirs. A fragment is emptied by the insertion
-       that consumes it and never becomes reachable from the tree, so without an owner its node would stay in the
-       document's Lexbor arena, invisible to gc_obj_list. */
+    /* The delta owns it: no tree ever reaches a fragment. */
     dom_cow_note_created(lxb_dom_interface_node(frag));
     return node_wrap(ctx, lxb_dom_interface_node(frag));
 }
 
-/* The HTML namespace, spelled once for this file; core/html/trusted_types.c, core/html/sanitizer.c and
-   core/xml/xml_serialize.c each keep their own, since it is a constant of the standards. */
 #define DOC_NS_HTML "http://www.w3.org/1999/xhtml"
 
-/* DOM §4.5 createElement. The element is created in this document and returned detached, since a page builds a
- * subtree and attaches it later; nothing observable changes until appendChild, which is a per-flow write.
- * Its namespace is §4.5's step 4, which is conditional, so this body states it rather than using
- * lxb_dom_document_create_element, which reads `lxb_dom_document_t::type`; §4.5's `type` is on this engine's record
- * and never mirrored there. Step 4: "Let namespace be the HTML namespace, if this is an HTML document or this's
- * content type is "application/xhtml+xml"; otherwise null." An XHTML document is an XML document that creates in the
- * HTML namespace, so neither term alone is the rule. Step 2 ("If this is an HTML document, then set localName to
- * localName in ASCII lowercase") is the same question, since `lxb_tag_append_lower` folds every name it interns;
- * both are asked once, of the record. The answer comes from `d`, §4.5's "this": `foreignDoc.createElement("p")` is
- * `foreignDoc`'s question. */
-/* DOM §4.5 createElement step 1's predicate over a string value: whether it is a valid element local name. */
+/* DOM §4.5 createElement step 1: whether the string is a valid element local name. */
 static bool doc_string_is_valid_local_name(JSContext *ctx, JSValueConst v)
 {
     size_t len = 0;
@@ -852,15 +682,10 @@ static JSValue js_doc_create_element(JSContext *ctx, JSValueConst this_val, int 
     JSValue r;
 
     if (argc < 1) return JS_NULL;
-    /* §4.5 createElement over an unknown tag name. Lexbor needs real bytes, and `createElement(someParameter)` is a
-       real and XSS-relevant pattern (the tag decides whether the node executes), so the answer is an unknown derived
-       from the source rather than a node of a guessed name, about which every later query and sink would be wrong. */
+    /* An unknown name, in the arm where it is valid: js_doc_create_element_step has forked step 1. The answer
+       derives from the name, and its example is the element that the name's example creates, if that is a valid
+       name. */
     if (concolic_is(argv[0])) {
-        /* The arm in which the name is valid (js_doc_create_element_step forked step 1's two completions first).
-           The creation runs on the tag this source concretely is: an example propagates only because the engine
-           performs the real operation on the concrete, so this re-enters with the example and the element it builds
-           becomes the derived value's example. An example that is not a valid name does not belong to this arm, and
-           with none the answer is unknown, a non-answer, not a guess. */
         JSValue ex = concolic_example(ctx, argv[0]), real = JS_UNDEFINED;
         if (JS_IsString(ex) && doc_string_is_valid_local_name(ctx, ex)) {
             JSValueConst a2[1];
@@ -871,12 +696,10 @@ static JSValue js_doc_create_element(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeValue(ctx, ex);
         return concolic_builtin_hook(ctx, argv[0], "createElement", real);
     }
-    /* Length-carrying, as in createElementNS: §1.4 decides what a name may contain, and `strlen` would stop at a
-       U+0000, which is a different name. */
+    /* With its length: a name may hold a U+0000. */
     tag = JS_ToCStringLen(ctx, &tag_len, argv[0]);
     if (!tag) return JS_EXCEPTION;
-    /* §4.5 step 5's "create an element given this": the node document is the receiver's, never the realm's active
-       one (`foreignDoc.createElement("p")` builds a node of foreignDoc). */
+    /* Step 5: the element is the receiver's document's. */
     d = doc_receiver(ctx, this_val);
     if (!d) { JS_FreeCString(ctx, tag); return JS_EXCEPTION; }
     dom = lxb_dom_interface_document(d->dom);
@@ -892,35 +715,26 @@ static JSValue js_doc_create_element(JSContext *ctx, JSValueConst this_val, int 
         folded[tag_len] = '\0';
         local = folded;
     }
-    /* Step 4, both terms: §4.5's "A document is said to be an XML document if its type is `xml`; otherwise an HTML
-       document", and a compare against the content type, a separate field because HTML §7.5.4 "Loading text
-       documents" makes an HTML document whose content type is `text/plain` (see DocumentKind). */
+    /* Step 4. */
     ns = (!d->is_xml || strcmp(d->content_type, "application/xhtml+xml") == 0) ? DOC_NS_HTML : NULL;
     el = element_create_ns(dom, ns, ns ? sizeof(DOC_NS_HTML) - 1 : 0, local, tag_len, NULL, 0);
     js_free(ctx, folded);
     JS_FreeCString(ctx, tag);
-    /* Two-sided: element_create_ns interns the namespace and picks the element's C struct from the id it gets
-       back, so a namespace other than the one step 4 chose would give a struct and a namespace from two different
-       elements (core/dom/element.c records a case-folding probe answering LXB_NS_HTML for
-       `HTTP://WWW.W3.ORG/1999/XHTML`). Asked here, where step 4's choice was made. */
+    /* element_create_ns picks the element's C struct from the namespace id it interns. */
     DCHECK(lxb_dom_interface_node(el)->ns == (ns != NULL ? LXB_NS_HTML : LXB_NS__UNDEF),
            "DOM §4.5 \"Interface Document\"'s createElement step 4 chose a namespace and the element came back "
            "in another one — the element's C struct is picked from the interned namespace id, so the two "
            "disagreeing means the node reports a namespace its own interface does not implement");
-    dom_cow_note_created(lxb_dom_interface_node(el));   /* this flow made it: the delta owns it */
+    dom_cow_note_created(lxb_dom_interface_node(el));   /* the delta owns it */
     r = element_wrap(ctx, el);
     return r;
 }
 
-/* DOM §4.5 createElement as the algorithm it delegates to: §4.9 "create an element" with
- * `synchronousCustomElements` true, so a custom element's constructor runs inside document.createElement.
- * It is a machine because step 5.1.4.1 is "constructing C with no arguments" and C is the page's class, whose body
- * can loop, await and mutate the DOM, so a construct is a request the machine rests on.
- * Step 5.1.4 is "run these steps while catching any exceptions", so a throwing constructor answers with an element,
- * not a propagating throw: the construct and the checks after it are inside the catch, so a constructor that
- * throws, or returns the wrong node, reports (fires `error` at the global) and answers with an HTMLUnknownElement of
- * the requested local name whose custom element state is "failed". The capability is declared
- * (IdlStepDecl::catches_abrupt), because the abrupt then arrives at this body's own request site. */
+/* DOM §4.5 createElement over §4.9 "create an element" with synchronousCustomElements true. Step 5.1.4.1
+   constructs the page's class, so the construct is a request this machine rests on.
+
+   A constructor that throws, or that returns the wrong node, is caught (IdlStepDecl::catches_abrupt): its
+   exception is reported and the answer is an HTMLUnknownElement whose custom element state is "failed". */
 #define DCE_STAGES(X) \
     X(DCE_LOOKUP,    "DOM §4.5 steps 1-5 into §4.9 steps 1-3 (the local name, and looking up a custom element " \
                      "definition for it), §4.9 step 6 when there is none, and §4.9 steps 5.1.1-5.1.3 (the " \
@@ -939,16 +753,10 @@ static const char *const DCE_STEPS[] = { DCE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 /* The question §4.5 step 1 asks of an unknown local name; completion 0 is the valid name, 1 InvalidCharacterError. */
 #define DCE_NAME_OP "DOM §4.5 createElement step 1 (localName is a valid element local name)"
 
-/* DOM §4.5's "flatten element creation options", given `options` and the document the creation is for. It answers
- * two things ("Return registry and is"), one algorithm because step 3.2.1 makes naming both an `is` and a
- * `customElementRegistry` a NotSupportedError. `*pis` is JS_NULL for step 2's "let is be null" (an absent member)
- * or the string step 3.1 found, set on every exit including the throwing ones.
- * Step 1 is per document: "Let registry be the result of looking up a custom element registry given document",
- * which answers NULL for a document that is not a Window's (createHTMLDocument, DOMParser, `new Document()`), so the
- * receiver names the document; this realm's registry would answer for the wrong one under
- * `otherDoc.createElement("x-y")`. `is` drives HTML §4.13.3's lookup step 4 and DOM §4.9's customized-built-in arm.
- * Returns the registry (a CustomElementRegistry or JS_NULL, owned), or JS_EXCEPTION with the step's exception
- * pending, in which case `*pis` is JS_NULL and owns nothing. Otherwise `*pis` is the is value, owned. */
+/* §4.5's flatten element creation options. It returns the registry, a CustomElementRegistry or JS_NULL, and in
+   `*pis` the is value, a string or JS_NULL; both owned. On JS_EXCEPTION `*pis` is JS_NULL.
+
+   Step 1 looks the registry up on the receiver's document, which has none unless it is a Window's. */
 static JSValue flatten_creation_options(JSContext *ctx, JSValueConst doc_wrap, JSValueConst options,
                                         JSValue *pis)
 {
@@ -957,20 +765,15 @@ static JSValue flatten_creation_options(JSContext *ctx, JSValueConst doc_wrap, J
 
     *pis = JS_NULL;                                                    /* step 2: "Let is be null" */
 
-    /* Step 3, "if options is a dictionary". §3.2.25's union was resolved by the declaration (null, undefined and
-       every Object take the dictionary arm), so a converted dictionary object is the answer, and both members
-       below were read as rest points. Unknown external input crosses the declaration as itself, with no members
-       this algorithm can name, so the answer is an absent options'. */
+    /* Step 3. The declaration has made a dictionary of everything but an unknown, which counts as absent. */
     if (!JS_IsObject(options) || concolic_is(options)) return registry;
     is_v = idl_dict_get(ctx, options, "is");                           /* step 3.1 */
     reg_v = idl_dict_get(ctx, options, "customElementRegistry");
-    /* Web IDL §3.2.15 on the member's declared type `CustomElementRegistry?`, before the algorithm's steps as a
-       conversion is, so `{is:"x-y", customElementRegistry:5}` is a TypeError, not step 3.2.1's NotSupportedError.
-       Named residual: the check is in the body, not the declaration. Not covered: a browser throws inside
-       §3.2.17's member walk, before `is` (which sorts after this member) is read. Next diff builds: the member
-       declared with IdlDictMember's `iface_is`/`iface_name` and `custom_elements_is_registry`, the shared diff
-       §4.9's attachShadow names for the identical member. How its absence shows: an `is` getter that runs before
-       the TypeError. */
+    /* The brand of the member's declared type, before step 3.2.1. */
+
+    /* Named residual. Not covered: the order, since a browser throws this before it reads `is`. Next diff
+       builds: the member declared with IdlDictMember's `iface_is` and `iface_name`. Absence shows as: an `is`
+       getter that runs before the TypeError. */
     if (!JS_IsUndefined(reg_v) && !JS_IsNull(reg_v) && !custom_elements_is_registry(reg_v)) {
         JS_FreeValue(ctx, is_v);
         JS_FreeValue(ctx, reg_v);
@@ -988,16 +791,14 @@ static JSValue flatten_creation_options(JSContext *ctx, JSValueConst doc_wrap, J
                                         "`customElementRegistry`");
         }
         JS_FreeValue(ctx, registry);
-        registry = reg_v;                                              /* step 3.2.2 (the reference moves) */
+        registry = reg_v;                                              /* step 3.2.2; the reference moves */
     } else {
         JS_FreeValue(ctx, reg_v);
     }
-    /* Step 3.1's answer, "If options["is"] exists, then set is to it". The member is declared DOMString, so the
-       converted value is the string DOM §4.9 takes; an absent member is JS_UNDEFINED, step 2's null. */
+    /* Step 3.1's answer. */
     if (JS_IsUndefined(is_v)) JS_FreeValue(ctx, is_v);
     else *pis = is_v;
-    /* Step 3.3. A creation may name a scoped registry or the document's own; any other is one this document resolves
-       nothing in, and every later lookup on the element would answer from it. */
+    /* Step 3.3: a registry that is neither scoped nor the document's own. */
     if (JS_IsObject(registry) && !custom_elements_registry_is_scoped(ctx, registry)) {
         JSValue doc_reg = custom_elements_node_registry(ctx, doc_wrap);
         bool same = JS_VALUE_GET_PTR(doc_reg) == JS_VALUE_GET_PTR(registry);
@@ -1017,26 +818,22 @@ static JSValue flatten_creation_options(JSContext *ctx, JSValueConst doc_wrap, J
 
 typedef struct {
     uint8_t phase;      /* the construct request's own cursor */
-    JSValue cb[1];      /* [ctor] — §4.9 step 5.1.4.1 passes no arguments, so the buffer is one slot */
+    JSValue cb[1];      /* [ctor] */
     JSValue def;        /* step 3's definition (owned) */
-    /* §4.9's "create an element internal" result, made before step 3's lookup (see DCE_LOOKUP): the element step 6
-       answers with and step 5.1.4's failure arm answers with; only a constructor that returns discards it. Owned. */
+    /* The element made before step 3's lookup, which reads it. It is the answer unless a constructor returns
+       one. Owned. */
     JSValue el;
-    JSValue local;      /* the local name the operation was given (owned); step 5.1.4.8 compares against it */
+    JSValue local;      /* the local name (owned), for step 5.1.4.8 */
     JSValue result;     /* what the page's constructor answered (owned) */
-    JSValue exc;        /* step 5.1.4's caught exception (owned), held across the report's own park */
-    /* Step 5.1.1's `C`, held because step 5.1.4 constructs it across a park, and a `define` inside the page's
-       constructor may have replaced the definition's entry, while the class step 5.1.4 resumes into must be the one
-       step 5.1.1 named, and the key the restore after the catching list gives back. Owned. */
+    JSValue exc;        /* step 5.1.4's caught exception (owned) */
+    /* Step 5.1.1's C, held across the construct because a `define` may replace the definition's entry
+       meanwhile. Owned. */
     JSValue ctor;
-    /* Whether the map holds this creation's entry: set when it is entered and cleared when the restore after the
-       catching list runs. The construct asserts it, since an unentered map means HTML §3.2.3 "HTML element
-       constructors" step 3 would answer from the document's registry for a creation that may have named a scoped
-       one. A flag, not `JS_IsObject(s->ctor)`, because the two are different facts. */
+    /* Whether the active custom element constructor map holds this creation's entry. The construct asserts it:
+       HTML §3.2.3 "HTML element constructors" step 3 reads the registry there. */
     uint8_t entered;
     ReportExceptionWork rw;
-    /* HTML §4.13.5's cursor, for DOM §4.9 step 4.3, the customized-built-in arm, which upgrades rather than
-       constructs; the same record the reaction drain embeds (custom_elements.h says why it is a struct). */
+    /* HTML §4.13.5's upgrade, for a customized built-in element (step 4.3). */
     CeUpgrade up;
 } DocCreateElState;
 
@@ -1054,10 +851,8 @@ static void doc_create_el_visit(JSContext *ctx, void *st, JSStepVisit *v)
     custom_elements_upgrade_visit(ctx, &s->up, v);
 }
 
-/* DOM §4.9 create an element, the restore after the catching list: "If previousRegistry is null, then remove the
-   surrounding agent's active custom element constructor map[C]. Otherwise, set … map[C] to previousRegistry" —
-   which the map's stack form does by dropping the entry this creation pushed. Run on every live exit after the
-   enter, in the world that entered. */
+/* DOM §4.9's restore of the active custom element constructor map, which is a stack here. It runs on every live
+   exit after the entry was made. */
 static void dce_restore(JSContext *ctx, DocCreateElState *s)
 {
     DCHECK(s->entered, "DOM §4.9's restore of the active custom element constructor map ran for a creation that "
@@ -1077,21 +872,16 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* Every owned field before the first thing that can throw: the failure path tears the state down through
-           doc_create_el_visit, which names exactly what the state holds. */
+        /* Every owned field before the first thing that can throw: the failure path runs the visit over them. */
         s->cb[0] = s->def = s->el = s->local = s->result = s->exc = s->ctor = JS_UNDEFINED;
         s->entered = 0;
         report_exception_work_start(&s->rw);
         custom_elements_upgrade_init(&s->up);
-        /* §4.5 createElement step 3, whatever the local name: `{is, customElementRegistry}` refuses itself before
-           any element is created. */
+        /* §4.5 step 3, whatever the local name. */
         registry = flatten_creation_options(ctx, hdr->this_val, argc > 1 ? argv[1] : JS_UNDEFINED, &is);
         if (JS_IsException(registry)) return -1;      /* `is` is JS_NULL on that exit and owns nothing */
-        /* §4.9 step 3 needs a name to look a definition up by, and a concolic tag has none. §4.5 step 1 ("If
-           localName is not a valid element local name, then throw an InvalidCharacterError") has two feasible
-           completions over an unknown name, and the element arm is the creation below, over the source's
-           example. The state is complete at the fork (every field set above), and a re-entry re-runs this stage
-           to here with nothing done twice: the options were converted before the body ran. */
+        /* Step 1 over an unknown name forks: it is valid, or an InvalidCharacterError. The state is complete
+           here, and a re-entry comes back to this point having done nothing twice. */
         if (concolic_is(argv[0])) {
             JSValue ex = concolic_example(ctx, argv[0]);
             int real = JS_IsString(ex) ? !doc_string_is_valid_local_name(ctx, ex) : JS_OUTCOME_REAL_UNSTATED;
@@ -1111,13 +901,7 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
             *presult = js_doc_create_element(ctx, hdr->this_val, argc, argv, 0);
             return JS_IsException(*presult) ? -1 : 0;
         }
-        /* An `is` that is unknown external input is resolved, where its source carries an example, the way the
-           local name is: the engine runs the real operation on the concrete, so
-           `createElement("button", {is: location.hash.slice(1)})` looks up the definition the example names. Where
-           there is none, the two differ: an unknown local name leaves nothing to create (§4.9 step 3 and step 6.1
-           need it), while an unknown is value still creates the same element and leaves only the definition
-           unknown. The member's declared type is DOMString, and §3.2.17's member loop hands a concolic member
-           across uncoerced. */
+        /* An unknown `is` is looked up by its example. */
         if (concolic_is(is)) {
             JSValue ex = concolic_example(ctx, is);
 
@@ -1125,18 +909,13 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
                 JS_FreeValue(ctx, is);
                 is = ex;
             } else {
-                /* No example is not the null is value: a source with no example still holds a string whose bytes
-                   this run has not learned, and DOM §4.9 passes whatever `is` holds to create an element internal
-                   step 2. Null would claim no customized built-in (step 6.3 skipped, `<button>` "uncustomized",
-                   `:defined` true, attachInternals allowed). The unknown rides through; readers of its bytes carry
-                   their own residuals in custom_elements.c. */
+                /* Without one it stays unknown. Null would say that the element is no customized built-in;
+                   custom_elements.c's readers of the bytes have residuals of their own. */
                 JS_FreeValue(ctx, ex);
             }
         }
-        /* §4.9's "create an element internal", performed before step 3's lookup, because the lookup over
-           (registry, namespace, local name, is) that can answer from a scoped registry reads them off an element.
-           Step 6 answers with this element, as does step 5.1.4's failure arm; only a constructor returning its own
-           element leaves it unused. */
+        /* Create an element internal, before step 3's lookup, which reads the registry, the namespace and the
+           names off an element. */
         s->el = js_doc_create_element(ctx, hdr->this_val, argc, argv, 0);
         if (JS_IsException(s->el)) {
             s->el = JS_UNDEFINED;
@@ -1144,15 +923,9 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
             JS_FreeValue(ctx, is);
             return -1;
         }
-        /* "…custom element registry to registry", through the component that owns the association (the once-only
-           rule and the scoped-registry latch belong with the slot). */
         custom_elements_node_associate_registry(ctx, s->el, registry);
-        /* "…and is value to is": create an element internal step 2, before step 3's lookup, whose step 4 reads it
-           (`<button is="my-btn">` is found by name `my-btn` and local name `button`). The same entry HTML §13.2.6.1's
-           create an element for the token step 5 writes through. The namespace is not asked here: create an element
-           internal sets the is value unconditionally, and the HTML-namespace condition is DOM §4.9's step 6.3,
-           which that entry applies, so `new Document()`'s null-namespace element keeps "uncustomized" (and HTML
-           §4.13.3's lookup step 2 refuses a non-HTML namespace). */
+        /* The is value, before the lookup's step 4 reads it. That entry also applies step 6.3's test of the
+           namespace. */
         if (JS_IsString(is) || concolic_is(is)) {
             lxb_dom_node_t *made = node_of(s->el);
             size_t ilen = 0;
@@ -1162,9 +935,8 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
                    "DOM §4.9 create an element internal answered with something that is not an element, and "
                    "the is value about to be written is a fact about an ELEMENT — the cast below would "
                    "otherwise read another node kind's struct as one");
-            /* Two spellings of one write: a known is value goes as bytes, so the entry can own the realm resolution
-               the markup producer also needs; an unknown one goes as itself, uncoerced, since ToString would store
-               its shape as a plausible string. */
+            /* A known value goes as bytes. An unknown one goes as itself, since a conversion would store its
+               shape as a plausible string. */
             if (concolic_is(is)) {
                 custom_elements_created_with_is_value(lxb_dom_interface_element(made), NULL, 0, is);
             } else {
@@ -1182,38 +954,28 @@ static int js_doc_create_element_step(JSContext *ctx, JSStepHdr *hdr, void *st, 
             s->el = JS_UNDEFINED;
             return 0;
         }
-        /* §4.9 step 4: "If definition is non-null, and definition's name is not equal to its local name (i.e.,
-           definition represents a customized built-in element)". Steps 4.1-4.2 are the element this stage made
-           (the interface for localName and the HTML namespace; state "undefined" from the is-value write). This arm
-           upgrades rather than constructs: step 4.3 runs "Upgrade result using definition" while catching
-           exceptions, and HTML §4.13.5 steps 8-9 push their own map entry keyed on the element's registry and give it
-           back in step 10, so steps 5.1.1-5.1.3's bracket is not entered here. */
+        /* §4.9 step 4: a customized built-in element, whose element this stage has made already. It is upgraded
+           and not constructed, and HTML §4.13.5 enters and restores its own map entry, so steps 5.1.1 to 5.1.3
+           are not for it. */
         if (custom_elements_definition_is_customized_builtin(ctx, s->def)) {
             JS_FreeValue(ctx, registry);
             STEP_GOTO(hdr->stage, DCE_UPGRADE, &s->phase, NULL);
             goto upgrade;
         }
-        /* §4.9 step 5.1.1: `C` is the definition's constructor, held on the state because step 5.1.6 names it from
-           an exit this stage cannot see. */
+        /* Step 5.1.1. */
         s->ctor = custom_elements_definition_constructor(ctx, s->def);
-        /* §4.9 steps 5.1.2-5.1.3, which bracket step 5.1.4's construct: `previousRegistry` is read and map[C] set to
-           `registry`, the only thing telling HTML §3.2.3 "HTML element constructors" step 3 which registry the
-           element its `super()` mints belongs to (without it a class defined in a scoped registry cannot find its
-           own definition). */
+        /* Steps 5.1.2 and 5.1.3: how HTML §3.2.3 "HTML element constructors" step 3 finds the registry of the
+           element that `super()` makes. */
         custom_elements_active_ctor_enter(ctx, s->ctor, registry);
         s->entered = 1;
         JS_FreeValue(ctx, registry);
-        /* Step 5.1.4.8 compares what the constructor made against the name this operation was given, already
-           converted to a string by the declaration. */
+        /* The name that step 5.1.4.8 compares with. */
         s->local = JS_DupValue(ctx, argv[0]);
         STEP_GOTO(hdr->stage, DCE_CONSTRUCT, &s->phase, NULL);
     }
 upgrade:
-    /* DOM §4.9 step 4.3's catching list, "Upgrade result using definition": HTML §4.13.5 "Upgrades", which parks on
-       the page's constructor at its own step 10.3. It is the implementation the §4.13.6 reaction drain runs, called
-       now rather than enqueued, which is what `synchronousCustomElements` true means here (step 4.4's "Otherwise"
-       arm is unreachable). The cursor is a CeUpgrade this state embeds and the park is an ordinary
-       JS_STEP_CONSTRUCT. */
+    /* Step 4.3's catching list: HTML §4.13.5 "Upgrades", run now rather than queued, since
+       synchronousCustomElements is true. */
     if (hdr->stage == DCE_UPGRADE) {
         JSValue thrown = JS_UNDEFINED;
 
@@ -1224,17 +986,15 @@ upgrade:
             s->exc = thrown;
             STEP_GOTO(hdr->stage, DCE_UP_REPORT, &s->phase, NULL);
         } else {
-            /* §4.9 step 7, "Return result": the element this stage created, which the upgrade ran the page's class
-               over, the same node the markup form would give. */
+            /* Step 7: the element this stage made. */
             *presult = s->el;
             s->el = JS_UNDEFINED;
             return 0;
         }
     }
     if (hdr->stage == DCE_UP_REPORT) {
-        /* DOM §4.9 step 4.3's threw-list, both entries. The report is HTML §8.1.4.6, which fires `error` at the
-           global (page code, so it parks); and the element returned is the one being upgraded, with state
-           "failed", not a fresh HTMLUnknownElement: a customized built-in whose class threw is still a `button`. */
+        /* Step 4.3's threw-list. The answer is the element being upgraded, in the state "failed", and not an
+           HTMLUnknownElement. */
         r = report_exception_run(ctx, &s->rw, s->exc, cb_result, out_cb, out_argc);
         if (r > 0) return r;                          /* parked inside the `error` event's own dispatch */
         JS_FreeValue(ctx, s->exc);
@@ -1249,9 +1009,7 @@ upgrade:
         return 0;
     }
     if (hdr->stage == DCE_CONSTRUCT) {
-        /* §4.9 step 5.1.4.1: constructing C, the value step 5.1.1 named and steps 5.1.2-5.1.3 entered, constructed
-           from the state so it matches what step 5.1.6 restores even if a `define` inside the constructor replaced
-           the definition's entry. */
+        /* Step 5.1.4.1. C comes from the state, so step 5.1.6 restores the entry it was entered under. */
         JSValue made = JS_UNDEFINED;
 
         DCHECK(s->entered, "DOM §4.9 step 5.1.4 was reached without steps 5.1.2-5.1.3 — the Construct below is "
@@ -1262,8 +1020,7 @@ upgrade:
                                out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r > 0) return r;                          /* parked on the page's constructor */
-        /* Step 5.1.4's catch: the construct threw, synchronously (r < 0) or delivered as JS_EXCEPTION, which this
-           member's catches_abrupt asks the driver for. */
+        /* Step 5.1.4's catch: thrown at once, or delivered as JS_EXCEPTION. */
         if (r < 0 || JS_IsException(made)) {
             JS_FreeValue(ctx, made);
             s->exc = JS_GetException(ctx);
@@ -1284,8 +1041,7 @@ upgrade:
         r = custom_elements_created_check(ctx, s->result,
                                           lxb_dom_interface_document(d->dom), local, len);
         JS_FreeCString(ctx, local);
-        /* The checks are inside step 5.1.4's catch too: a constructor that gave its element an attribute, a child,
-           a parent or the wrong local name throws a NotSupportedError that is reported. */
+        /* The checks are inside the catch too. */
         if (r < 0) {
             s->exc = JS_GetException(ctx);
             STEP_GOTO(hdr->stage, DCE_REPORT, &s->phase, NULL);
@@ -1302,12 +1058,9 @@ report:
     if (r > 0) return r;                              /* parked inside the `error` event's own dispatch */
     JS_FreeValue(ctx, s->exc);
     s->exc = JS_UNDEFINED;
-    /* "Set result to the result of creating an element internal given document, HTMLUnknownElement, localName,
-       the HTML namespace, prefix, "failed", null, and registry." The interface is named by the step, so the page
-       gets an HTMLUnknownElement with the local name it asked for. */
+    /* Step 5.1.4's failure arm: an element with the requested name that implements HTMLUnknownElement. */
     {
-        /* The element the lookup stage created: §4.9's create an element internal in the receiver's document (§4.5
-           step 5's "given this") with the registry step 3 flattened, which this step names too. */
+        /* The element the lookup stage made, with the registry this step names. */
         JSValue el = s->el;
         JSValue proto;
 
@@ -1328,23 +1081,16 @@ report:
 static const IdlStepDecl DOC_CREATE_EL_STEP = {
     js_doc_create_element_step, sizeof(DocCreateElState), doc_create_el_visit, NULL,
     "DOM §4.5 Document.createElement, over §4.9 create an element", DCE_STEPS,
-    /* DOM §4.9 step 5.1.4 is "run these steps while catching any exceptions", so the construct's abrupt completion
-       is this algorithm's value: it reports it and answers with a failed HTMLUnknownElement. */
+    /* The construct's exception is this algorithm's value. */
     .catches_abrupt = 1
 };
 
-/* DOM §4.9 "create an element internal" for this realm's document (see document.h). Separate from the member above
-   because they name different documents: `createElement` creates in its receiver's (§4.5 step 5's "given this"),
-   HTML §3.2.3 step 9.2 in the current global's. */
+/* DOM §4.9's create an element internal in this realm's document, where HTML §3.2.3 step 9.2 creates. The
+   member above creates in its receiver's. */
 JSValue document_create_element_internal(JSContext *ctx, const char *local, size_t len)
 {
-    /* The HTML namespace, named: §4.13.3 "Core concepts" admits a custom element name only in the HTML namespace
-       (see document.h's document_create_element_html). §4.5 step 2's ASCII-lowercase fold is absent, which is a
-       claim about the callers and is asserted: §4.13.3's production is lowercase, §4.13.4 step 7.3 admits an
-       `extends` only when HTML §3.2.2 gives it an element interface (every such tag is lowercase ASCII, and step
-       7.4 makes it the local name), and literals from this engine's C (§4.8.3's `new Image()` passes "img") are
-       written lowercase. A caller breaking it would create an element no selector, parser or interface lookup
-       matches. */
+    /* In the HTML namespace, the only one a custom element name is for. The callers pass a name already in
+       lowercase, which is asserted, since §4.5 step 2's folding is not done here. */
     lxb_dom_element_t *el;
     size_t i;
 
@@ -1358,24 +1104,8 @@ JSValue document_create_element_internal(JSContext *ctx, const char *local, size
     return element_wrap(ctx, el);
 }
 
-/* §4.5 createElementNS(namespace, qualifiedName): createElement plus "validate and extract", so a qualified name may
-   carry a prefix (`svg:rect`) and the element is created in the named namespace. Lexbor carries the namespace on the
-   element, so `el.namespaceURI` is what the page asked for. testharness.js reaches it on every completed document
-   (`output_document.createElementNS(xhtml_ns, "style")` in Output.show_results). */
-/* Bytes for a DOMString a factory is about to put in the tree, when the value may be unknown external input.
-   Lexbor stores bytes, and quickjs's `js_force_tostring` asserts by design that a concolic never becomes a
-   `const char *` ("the fix is never here"), so the edge that asked answers. The answer is the shape, as
-   core/dom/node.c's `js_cd_set_data` gives for DOM §4.10's `CharacterData.data` (node.c: unknown external input has
-   no bytes, and its shape is what the node carries), so a source parked in the tree as text reads back as that
-   source. It invents nothing: a shape displays a value the run has, and the attribute keeps the value itself
-   (core/dom/attr.h). `*owned` says who frees it: a shape is borrowed from the concolic, a converted string is
-   this function's.
-   Named residual. Not covered: §4.5's `createProcessingInstruction(target, data)` and `createCDATASection(data)`
-   take bytes from a byte consumer, so an unknown reaching either dies at that assertion; each runs a step over the
-   bytes (§4.5 step 2's `]]>` refusal, the target's match against `xml`) that a shape would decide about a string the
-   page never wrote. Next diff builds: those steps asked of the value (refusing only what they can see, admitting an
-   unknown as unknown), then both route here. How its absence would show: a run building an XML document from
-   forced input aborts at the byte consumer on document.c's processing-instruction or CDATA line. */
+/* The bytes of a DOMString a factory puts in the tree. An unknown gives its shape, which is what such a node
+   carries (node.c's js_cd_set_data does the same). `*owned` says whether the caller frees the string. */
 static const char *doc_domstring_bytes(JSContext *ctx, JSValueConst v, size_t *len, int *owned)
 {
     const char *s;
@@ -1393,9 +1123,7 @@ static const char *doc_domstring_bytes(JSContext *ctx, JSValueConst v, size_t *l
     return JS_ToCStringLen(ctx, len, v);
 }
 
-/* §4.5 createTextNode / createComment, the two non-element nodes a page builds by hand
-   (testharness.js's make_dom_single does `output_document.createTextNode(template[i])`). Detached, like
-   createElement: nothing is observable until appendChild, the per-flow write. */
+/* §4.5's createTextNode and, below, createComment. */
 static JSValue js_doc_create_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     (void)magic;
@@ -1415,11 +1143,7 @@ static JSValue js_doc_create_text(JSContext *ctx, JSValueConst this_val, int arg
     return node_wrap(ctx, lxb_dom_interface_node(t));
 }
 
-/* §4.5 `new Document()`: "set this's origin to the origin of current global object's associated Document", and
-   nothing else, so the document has no tree, doctype or document element, URL `about:blank` and content type
-   `application/xml`. It is the one way a page gets an XML document without DOMImplementation (dom/common.js opens
-   with it). Built here because §4.5's IDL declares a constructor; `node_install_interface` is for interfaces that
-   declare none. */
+/* §4.5's `new Document()`: no tree, URL about:blank, content type application/xml, type xml. It is no XMLDocument. */
 static JSValue js_doc_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     lxb_html_document_t *dom;
@@ -1427,24 +1151,14 @@ static JSValue js_doc_ctor(JSContext *ctx, JSValueConst new_target, int argc, JS
     (void)new_target; (void)argc; (void)argv; (void)magic;
     dom = dom_document_create();
     CHECK(dom != NULL, "new Document(): OOM building a second Document");
-    /* The origin is the constructing realm's document's, which document_new takes from the realm it runs in, as
-       createDocument's step 6 states. The other facts are §4.5's defaults verbatim ("Unless stated otherwise, a
-       document's … content type is `application/xml`, URL is `about:blank`, … type is `xml`"), and `xml` is what
-       lets `new Document().createCDATASection(…)` succeed. The interface is `Document`, as §4.5 says: "Unlike
-       createDocument(), this constructor does not return an XMLDocument object, but a document (Document
-       object)", an `xml` document that is not an XMLDocument, which is why DocumentInterface is an argument. */
+    /* document_new takes the origin from the constructing realm's document. */
     return document_new(ctx, dom, "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(/*is_xml*/true, "application/xml"));
 }
 
-/* DOM §4.5 "Interface Document"'s `createCDATASection(data)` and `createProcessingInstruction(target, data)`: the
-   node factories an XML document has and an HTML one does not (dom/common.js builds `paras[5]` from two CDATA
-   sections and `xmlDoc` from two processing instructions, so every DOM §5 and §6 test file that includes it needs
-   them). The processing-instruction arm is one call: "return the result of creating a processing instruction node
-   given this, target, and data", the §4.13 algorithm core/dom/node.c owns (node_pi_create), shared with
-   `new ProcessingInstruction(target, data)`. createCDATASection has its own HTML-document refusal and `]]>` test
-   and is defined nowhere else. One body, so a parked flow can say which member it is in.
-   magic 0 = createCDATASection, 1 = createProcessingInstruction. */
+/* §4.5's createCDATASection and createProcessingInstruction, once their tests over unknown strings are decided.
+   The second is node.c's create a processing instruction node, in the receiver's document. magic 0 =
+   createCDATASection, 1 = createProcessingInstruction. */
 static JSValue doc_create_xml_node(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                    int magic, bool target_decided, bool data_decided)
 {
@@ -1463,9 +1177,7 @@ static JSValue doc_create_xml_node(JSContext *ctx, JSValueConst this_val, int ar
            "position REQUIRED, so Web IDL §3.6 Overload resolution algorithm's arity check has already thrown "
            "for a call that passed fewer");
     if (magic == 1) {
-        /* "Return the result of creating a processing instruction node given this, target, and data". `this` is
-           the receiver's document, the one thing separating this from §4.13's constructor; §4.13 carries no
-           HTML-document refusal, so a processing instruction in an HTML page is a node, as in a browser. */
+        /* The second has no refusal of an HTML document. */
         target = JS_ToCStringLen(ctx, &tlen, argv[0]);
         if (!target) return JS_EXCEPTION;
         data = JS_ToCStringLen(ctx, &dlen, argv[1]);
@@ -1475,18 +1187,12 @@ static JSValue doc_create_xml_node(JSContext *ctx, JSValueConst this_val, int ar
         JS_FreeCString(ctx, target);
         return r;
     }
-    /* Step 1: `createCDATASection` on an HTML document is a NotSupportedError, "if this is an HTML document", which
-       §4.5 defines over the type alone ("A document is said to be an XML document if its type is `xml`; otherwise an
-       HTML document"), not the content type: HTML §7.5.4 "Loading text documents" creates an HTML document whose
-       content type is the response's. */
+    /* Step 1. §4.5 defines an HTML document over the type, not the content type. */
     if (!d->is_xml)
         return JS_ThrowDOMException(ctx, "NotSupportedError", "an HTML document has no CDATA sections");
     data = JS_ToCStringLen(ctx, &dlen, argv[0]);
     if (!data) return JS_EXCEPTION;
-    /* Step 2: "If data contains the string "]]>", then throw an "InvalidCharacterError" DOMException", the one
-       sequence the node's serialization cannot survive. Over `dlen` bytes, since a DOMString may contain U+0000,
-       which would end a C-string search early; `memmem` is this tree's spelling (core/html/form_data.c,
-       core/html/html_encoding_sniff.c). */
+    /* Step 2, over the whole length, since a DOMString may hold a U+0000. */
     if (!data_decided && dlen >= 3 && memmem(data, dlen, "]]>", 3) != NULL) {
         JS_FreeCString(ctx, data);
         return JS_ThrowDOMException(ctx, "InvalidCharacterError",
@@ -1501,12 +1207,9 @@ static JSValue doc_create_xml_node(JSContext *ctx, JSValueConst this_val, int ar
     return r;
 }
 
-/* The two factories as the page calls them: step machines, because a string they test may be unknown external
- * input, and each test then has both completions — createProcessingInstruction's §4.13 step 1 (the target matches
- * XML's Name) and step 2 (the data contains `?>`), createCDATASection's step 2 (the data contains `]]>`) — so each
- * forks, one stage per test in the algorithm's order. A passing arm creates the node over the unknown's shape, as
- * createTextNode does; known strings run the factory directly. createCDATASection's step 1, the HTML-document
- * refusal, reads no string and runs before its fork. magic 0 = createCDATASection, 1 = createProcessingInstruction. */
+/* The two factories as the page calls them. Each test of a string forks when the string is unknown: the target
+   against XML's Name and the data against `?>`, or the data against `]]>`. A passing arm makes the node over
+   the unknown's shape. createCDATASection's refusal of an HTML document reads no string and comes first. */
 #define XN_ALGORITHM "DOM §4.5 Interface Document createCDATASection / createProcessingInstruction"
 #define XN_STAGES(X)                                                                                         \
     X(XN_TARGET, "DOM §4.13 create a processing instruction node step 1 (the target matches XML's Name)")     \
@@ -1641,13 +1344,7 @@ static JSValue js_doc_create_comment(JSContext *ctx, JSValueConst this_val, int 
     return node_wrap(ctx, lxb_dom_interface_node(c));
 }
 
-/* §4.5 createElementNS(namespace, qualifiedName): createElement's creation over the validated triple, so the element
-   carries the namespace the page asked for. testharness.js reaches it on every completed document
-   (`createElementNS(xhtml_ns, "style")` in Output.show_results). §1.4's "validate and extract" is core/dom/names.c's,
-   length-carrying, and given the element context (`a=b` is a valid element local name and not a valid attribute
-   one): it validates the local name (§1.4 step 6), treats U+0000 as an ordinary code point, and applies §1.4 step
-   4.3's valid-namespace-prefix predicate. The first argument is declared `DOMString?`, so `createElementNS(null,
-   "div")` arrives as JS_NULL; §4.5.1's createDocument calls the internal steps with a real JS_NULL too. */
+/* §4.5's internal createElementNS steps. core/dom/names.c validates and extracts, with an element's rules. */
 static JSValue js_doc_create_element_ns(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     (void)magic;
@@ -1664,7 +1361,7 @@ static JSValue js_doc_create_element_ns(JSContext *ctx, JSValueConst this_val, i
         ns = JS_ToCStringLen(ctx, &ns_len, argv[0]);
         if (!ns) return JS_EXCEPTION;
     }
-    /* Length-carrying on both, because §1.4 decides about U+0000 and `strlen` would stop at it (names.h). */
+    /* With their lengths: §1.4 decides about a U+0000. */
     qname = JS_ToCStringLen(ctx, &qname_len, argv[1]);
     if (!qname) { if (ns) JS_FreeCString(ctx, ns); return JS_EXCEPTION; }
 
@@ -1673,14 +1370,10 @@ static JSValue js_doc_create_element_ns(JSContext *ctx, JSValueConst this_val, i
         JS_FreeCString(ctx, qname);
         return JS_EXCEPTION;          /* the DOMException §1.4's step names is already thrown */
     }
-    /* §4.5's storage step, not lxb_dom_element_create, which interns the namespace and local name through lexbor's
-       case-folding hashes; the element is created from the three slices validate-and-extract returned, which are
-       what the page passed (element.c says which standard makes case significant for each). */
+    /* Not lxb_dom_element_create, whose name tables fold case. */
     el = element_create_ns(lxb_dom_interface_document(d->dom),
                            qn.ns, qn.ns_len, qn.local, qn.local_len, qn.prefix, qn.prefix_len);
-    /* This flow made it, as every creating member on this interface says. Ownership is the caller's fact, not
-       element_create_ns's: §4.4's clone builds a subtree with the same creator and notes only its root, because
-       dom_release_created destroys deep and a second entry under a freed parent would be a double free. */
+    /* The caller notes it, not element_create_ns: §4.4's clone notes only the root of what it creates. */
     dom_cow_note_created(lxb_dom_interface_node(el));
     if (ns) JS_FreeCString(ctx, ns);
     JS_FreeCString(ctx, qname);
@@ -1688,27 +1381,24 @@ static JSValue js_doc_create_element_ns(JSContext *ctx, JSValueConst this_val, i
     return r;
 }
 
-/* DOM §4.5 createElementNS as the page calls it: a step machine, because its qualified name may be unknown
- * external input and §1.4's validate-and-extract then has three feasible completions — an element,
- * InvalidCharacterError and NamespaceError — which a plain C body could only collapse into one. Each is
- * feasible for every namespace (`xmlns` fails step 10 or step 11 whichever namespace is given, and `` fails step
- * 6), so the fork always declares three. The element arm is a value derived from the name, whose example is the
- * element the example name creates when that name is valid. A known name runs the internal steps directly.
- *
- * Named residual. Not covered: an unknown namespace beside the name, §4.5.1 createDocument's qualified name and
- * createDocumentType's name, each a byte consumer of its name. Next diff builds: the same fork
- * at each, asking dom_qname_outcome or the entry's own name predicate. Absence shows as: a @WHY naming ToString
- * over unknown external input at one of those entries' conversions. */
+/* DOM §4.5 createElementNS as the page calls it. An unknown qualified name forks over what §1.4's validate and
+   extract can answer: an element, an InvalidCharacterError or a NamespaceError, each possible under every
+   namespace. The element arm derives from the name, and its example is the element that the name's example
+   creates. */
+
+/* Named residual. Not covered: an unknown namespace beside the name, and the names of §4.5.1's createDocument
+   and createDocumentType. Next diff builds: the same fork at each, over dom_qname_outcome or the entry's own
+   test. Absence shows as: a @WHY that names ToString over unknown external input at one of them. */
 #define CEN_ALGORITHM "DOM §4.5 Interface Document createElementNS(namespace, qualifiedName)"
 #define CEN_OP "DOM §1.4 validate and extract a namespace and qualifiedName"
 #define CEN_STAGES(X) X(CEN_CREATE, CEN_ALGORITHM " (the internal createElementNS steps)")
 enum { IDL_STEP_STAGE_BASE(CEN_STAGES) CEN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const CEN_STEPS[] = { CEN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-typedef struct { int unused; } CenState;   /* the fork's request lives on the header; nothing is owned here */
+typedef struct { int unused; } CenState;   /* the header holds the fork's request */
 static void cen_visit(JSContext *ctx, void *state, JSStepVisit *v) { (void)ctx; (void)state; (void)v; }
 
-/* Which completion the example name reaches under the given namespace, for step_fork_run's `real`. */
+/* Which completion the name's example reaches, for step_fork_run's `real`. */
 static int cen_real(JSContext *ctx, JSValueConst ns_v, JSValueConst name)
 {
     JSValue ex = concolic_example(ctx, name);
@@ -1784,18 +1474,14 @@ static const IdlStepDecl CEN_DECL = {
     js_doc_create_element_ns_step, sizeof(CenState), cen_visit, NULL, CEN_ALGORITHM, CEN_STEPS, 0, NULL
 };
 
-/* §4.5's "internal createElementNS steps", named as the spec names them because §4.5.1's createDocument step 3 calls
-   them "given document" (the new document, not the one whose implementation was asked); one implementation of
-   validate-and-extract and the creation. */
+/* See document.h. */
 JSValue document_create_element_ns(JSContext *ctx, JSValueConst doc, int argc, JSValueConst *argv)
 {
     return js_doc_create_element_ns(ctx, doc, argc, argv, 0);
 }
 
-/* §4.5's `[CEReactions] Node adoptNode(Node node)`: steps 1-2 refuse a Document (NotSupportedError) and a shadow
- * root (HierarchyRequestError); step 3 adopts node into this, its step 2 removal through core/dom/node_remove.h's
- * machine and its step 3 walk one node per step (core/dom/node_adopt.h); step 4 returns node. The realm is the
- * receiver document's: adopt's step 3 mints wrappers and reads per-flow records about the document adopted into. */
+/* §4.5's adoptNode, over node_remove.h's and node_adopt.h's machines. It runs in the receiver document's realm:
+   adopt step 3 makes wrappers and reads records of the document adopted into. */
 #define DOC_ADOPT_STAGES(X) \
     X(DAN_CHECK,  "DOM §4.5 adoptNode steps 1-2 (a Document or a shadow root is refused)") \
     NODE_REMOVE_ALGO_STAGES(X, DAN_RM, "DOM §4.5 adoptNode step 3 → adopt step 2") \
@@ -1832,15 +1518,15 @@ static int js_doc_adopt_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     STEP_DISPATCH(DOC_ADOPT_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(DAN_CHECK);
-    if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) {                               /* STEP 1 */
+    if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT) {                               /* step 1 */
         JS_ThrowDOMException(ctx, "NotSupportedError", "a Document cannot be adopted");
         return JS_STEP_ABRUPT;
     }
-    if (shadow_root_is(n)) {                                                    /* STEP 2 */
+    if (shadow_root_is(n)) {                                                    /* step 2 */
         JS_ThrowDOMException(ctx, "HierarchyRequestError", "a shadow root cannot be adopted");
         return JS_STEP_ABRUPT;
     }
-    if (n->parent) {                                                            /* STEP 3: adopt step 2 */
+    if (n->parent) {                                                            /* step 3: adopt step 2 */
         node_remove_start(hdr, &s->rm, n, /*suppress_observers*/ false, DAN_RM_RANGES, DAN_ADOPT);
         return JS_STEP_YIELD;
     }
@@ -1861,7 +1547,7 @@ static int js_doc_adopt_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     return JS_STEP_YIELD;
 
     STEP_ARM(DAN_RETURN);
-    *presult = JS_DupValue(ctx, argv[0]);                                      /* STEP 4 */
+    *presult = JS_DupValue(ctx, argv[0]);                                      /* step 4 */
     return JS_STEP_DONE;
 }
 
@@ -1870,17 +1556,8 @@ static const IdlStepDecl DOC_ADOPT_STEP = {
     "DOM §4.5 Document.adoptNode (over §4.5 adopt)", DOC_ADOPT_STEPS
 };
 
-/* §4.5's `[CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options =
- * false)`: seven steps over DOM §4.4's `clone a node`, distinguished from cloneNode by step 7: "Return the result of
- * cloning a node given node with document set to this, subtree set to subtree, and fallbackRegistry set to
- * registry." A clone defaults to node's own document; an import names the receiver.
- * It is a machine because `clone a node` is one: it rests at every node (core/dom/node.h's NODE_CLONE_ALGO_STAGES),
- * so this member declares that stage block, embeds NodeCloneState and hands node_clone_run its base, as cloneNode
- * and §5.6's extract do, keeping §4.4 step 3's cloning steps and step 6's clonable shadow root.
- * Two refusals, both NotSupportedError: step 1 refuses a document or a shadow root (cloneNode refuses only the
- * shadow root, since §4.4 defines a document's copy), and step 5.3 refuses a registry that is neither scoped nor
- * this document's. Every refusal is the spec's throw: the node, options and registry are page-supplied, and only
- * what this codebase computed (the receiver's record, the argument machine's output) is asserted. */
+/* §4.5's importNode: node_clone_run's machine with the receiver as the document. It refuses a document or a
+   shadow root (step 1) and a registry that is neither scoped nor the receiver's (step 5.3). */
 #define DIN_STAGES(X) \
     X(DIN_CHECK, "DOM §4.5 importNode steps 1-6 (refuse a document or a shadow root, then resolve `subtree` " \
                  "and `registry` from the `(boolean or ImportNodeOptions)` union)") \
@@ -1894,22 +1571,15 @@ static void doc_import_visit(JSContext *ctx, void *st, JSStepVisit *v)
     node_clone_visit_state(ctx, st, v);
 }
 
-/* §4.5's importNode steps 3-5 as one answer: "Let registry be null", the boolean arm's `subtree`, and the
-   dictionary arm's three sub-steps. It answers `subtree` through `*psubtree` and the refusal through its return,
-   as flatten_creation_options does, because both come from one reading of one argument. The registry is computed
-   only to be refused (a residual, named at step 7). Returns true to proceed, false with the exception pending. */
+/* Steps 2 to 5: `subtree`, and the refusal of a registry. True to go on, false with an exception live. */
 static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueConst options, bool *psubtree)
 {
     JSValue reg_v, registry, doc_reg;
     bool same;
 
     *psubtree = false;                                                 /* step 2: "Let subtree be false" */
-    /* Step 4, "if options is a boolean, then set subtree to options". §3.2.25 "Union types" converted to exactly
-       one member type and IDL_BOOL_OR_DICT places it, so `JS_IsBool` is the union's output. The omitted call is
-       this arm, which is why the declaration states `= false`: §3.6 step 16.1 places a declared default, and this
-       member's default is the boolean `false` where other union-with-dictionary positions default to `{}`, so
-       `document.importNode(n)` is shallow (an all-defaults ImportNodeOptions would be deep, since step 5.1 negates
-       `selfOnly`). An explicit `null` takes the dictionary arm (§3.2.25 step 4) and is deep. */
+    /* Step 4. An omitted argument arrives here as false, so the import is shallow; a null is the dictionary
+       arm, which is deep. */
     if (JS_IsBool(options)) { *psubtree = JS_ToBool(ctx, options) != 0; return true; }
     if (concolic_is(options)) {
         DFAIL("DOM §4.5's importNode reached step 4 with UNKNOWN EXTERNAL INPUT that Web IDL §3.2.25 \"Union "
@@ -1926,33 +1596,24 @@ static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueCon
               "the IDL_BOOL_OR_DICT branch of idl_dict_walk_run's position loop");
         return false;
     }
-    /* Step 5, the dictionary arm. Its sub-steps are siblings (5.3 is not under 5.2), so a registry still null from
-       step 3 reaches 5.3 and passes, since the condition is about a non-null one. */
+    /* Step 5. Its sub-steps are siblings, so a null registry reaches step 5.3 and passes. */
     DCHECK(JS_IsObject(options),
            "§3.2.25's union placed something at importNode's `options` that is neither the boolean it converted "
            "nor the dictionary it built — the two member types are all the algorithm has, and a third value "
            "means the position is no longer declared IDL_BOOL_OR_DICT");
-    /* Step 5.1, "set subtree to the negation of options[\"selfOnly\"]". `boolean selfOnly = false`, so the dictionary
-       arm defaults to a deep import. §3.2.17's member loop asks step_tobool_run for a declared boolean, so an unknown
-       `selfOnly` is forked at the conversion and arrives here as a real truth value. */
+    /* Step 5.1. An unknown `selfOnly` was forked at the conversion. */
     *psubtree = !idl_dict_bool(ctx, options, "selfOnly");
-    /* Step 5.2, "if options[\"customElementRegistry\"] exists, then set registry to it": existence, since §3.2.17
-       makes `undefined` the absence (the member declares no default). */
+    /* Step 5.2. */
     reg_v = idl_dict_get(ctx, options, "customElementRegistry");
-    /* Web IDL §3.2.15 "Interface types" on the member's declared type `CustomElementRegistry`, before the algorithm's
-       steps, so `{customElementRegistry: 5}` is a TypeError, not step 5.3's NotSupportedError. It is in the body for
-       the reason §4.5's ElementCreationOptions and §4.9's ShadowRootInit give (the member is IDL_ANY until an
-       IdlDictMember has `iface_is`/`iface_name` for it); core/dom/shadow_root.c names that residual once for all
-       three. Until then a browser throws inside §3.2.17's walk before `selfOnly` is read, and this after. */
+    /* The brand of the member's declared type. It is tested after `selfOnly` was read, where a browser tests it
+       before: core/dom/shadow_root.c's residual covers this member too. */
     if (!JS_IsUndefined(reg_v) && !custom_elements_is_registry(reg_v)) {
         JS_FreeValue(ctx, reg_v);
         JS_ThrowTypeError(ctx, "ImportNodeOptions's customElementRegistry is not a CustomElementRegistry");
         return false;
     }
-    registry = reg_v;                                                  /* step 5.2 (the reference moves) */
-    /* Step 5.3: an import may name a scoped registry or this document's; any other is one the receiver resolves
-       nothing in. It is the receiver's, as in flatten_creation_options step 1: `otherDoc.importNode(n)` asks about
-       otherDoc's registry. */
+    registry = reg_v;                                                  /* step 5.2; the reference moves */
+    /* Step 5.3, over the receiver's registry. */
     if (JS_IsObject(registry) && !custom_elements_registry_is_scoped(ctx, registry)) {
         doc_reg = custom_elements_node_registry(ctx, this_val);
         same = JS_VALUE_GET_PTR(doc_reg) == JS_VALUE_GET_PTR(registry);
@@ -1985,9 +1646,7 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         lxb_dom_node_t *n;
         bool subtree;
 
-        /* The declaration's `idl_this_iface` has already refused a foreign receiver at Web IDL §3.7.7 "Operations"'
-           position, before the argument conversions; doc_receiver here answers which Document, the record holding
-           the tree this import copies into. */
+        /* The receiver was branded before the arguments were converted. */
         if (!d) return JS_STEP_ABRUPT;
         DCHECK(argc == 2, "§4.5 declares `importNode(Node node, optional (boolean or ImportNodeOptions) "
                           "options = false)` — two positions, with the default materialized by the argument "
@@ -1996,9 +1655,7 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         DCHECK(n != NULL, "importNode was handed something that is not a Node — the argument is an INTERFACE "
                           "type and the declaration brands it, so a non-Node is a TypeError before this body "
                           "runs");
-        /* Step 1, both kinds, one exception. A document is refused because an import puts the copy in this document
-           and §4.4's document arm puts it in one of its own; a shadow root because only `attach a shadow root`
-           creates one, so a copy would be a second root for a host that has one. */
+        /* Step 1. */
         if (n->type == LXB_DOM_NODE_TYPE_DOCUMENT || shadow_root_is(n)) {
             JS_ThrowDOMException(ctx, "NotSupportedError",
                                  n->type == LXB_DOM_NODE_TYPE_DOCUMENT
@@ -2008,21 +1665,17 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         }
         if (!doc_import_options(ctx, hdr->this_val, argv[1], &subtree))   /* steps 2-5 */
             return JS_STEP_ABRUPT;
-        /* Step 7, `clone a node` given `document` set to this, which is the member.
-           Named residual. Not covered: step 6 ("if registry is null, then set registry to the result of looking up
-           a custom element registry given this") and step 7's `fallbackRegistry`: node.c's clone threads no
-           registry, so a copy's registry is derived as an ordinary insertion derives it. The copy is created
-           uncustomized and §4.13's upgrade reaction runs on insertion, as for cloneNode. Next diff builds:
-           `registry` as a third argument of node_clone_start, carried on NodeCloneState beside `doc`, read by
-           clone_element_into and handed to the element creation. How its absence would show: an element imported
-           with a scoped registry resolves its definition from the document's set, so the wrong constructor runs on
-           an inserted copy. */
+        /* Step 7. */
+
+        /* Named residual. Not covered: step 6 and the fallbackRegistry of step 7, since node.c's clone takes no
+           registry. Next diff builds: the registry as an argument of node_clone_start, used where
+           clone_element_into creates the element. Absence shows as: an element imported with a scoped registry
+           upgraded by the document's definition. */
         node_clone_start(hdr, s, n, lxb_dom_interface_document(d->dom), subtree, DIN_ROOT, DIN_RETURN);
         return JS_STEP_YIELD;
     }
 
-    /* Step 7's `clone a node`, whose six rest points are this member's six stages, named individually as cloneNode
-       names them, so a stage added to NODE_CLONE_ALGO_STAGES does not compile without an arm here. */
+    /* Step 7's stages, named one by one, so that a stage added to NODE_CLONE_ALGO_STAGES needs an arm here. */
     STEP_ARM(DIN_ROOT);
     STEP_ARM(DIN_COPY);
     STEP_ARM(DIN_TEMPLATE);
@@ -2039,13 +1692,11 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
 }
 
 static const IdlStepDecl DOC_IMPORT_NODE_STEP = {
-    /* No release: the level stack is node_clone_visit_state's, and teardown discharges that one list. */
     js_doc_import_node, sizeof(NodeCloneState), doc_import_visit, NULL,
     "DOM §4.5 Document.importNode (over §4.4's `clone a node` concept)", DIN_STEPS
 };
 
-/* §4.5's `[SameObject] readonly attribute DOMImplementation implementation`, held on the record so a page that
-   kept it compares equal later. */
+/* §4.5's `implementation`. */
 static JSValue js_doc_implementation(JSContext *ctx, JSValueConst this_val, int magic)
 {
     Document *d = doc_receiver(ctx, this_val);
@@ -2058,22 +1709,15 @@ static JSValue js_doc_implementation(JSContext *ctx, JSValueConst this_val, int 
     return JS_DupValue(ctx, d->impl);
 }
 
-/* The document's load lifecycle. Stage 0 is DOMContentLoaded, fired at the document and bubbling to window; stage 1
-   is load, fired at window. `readyState` moves with them, for a page that missed the event. Both are per flow: the
-   scheduler asks once per stage for each flow that ran everything the document gave it, so each arm fires its own
-   listeners in its own world. */
-/* The document element of the realm's parsed document, read from the tree (DOM §4.2.1 "Document tree"). NULL before
-   the install, which `window.document` may see, and NULL once the page removes its root. */
+/* The document element of the realm's document. NULL before the install, and once the page has removed its root. */
 lxb_dom_node_t *document_root_node(JSContext *ctx)
 {
     Document *d = doc_of(ctx);
     return d ? document_document_element_of(lxb_dom_interface_node(d->dom)) : NULL;
 }
 
-/* This realm's associated document, not reached through the root node above: `document_root_node` answers with the
-   document element, which is null once the page removes it (`document.documentElement.remove()`) while the realm,
-   its global and its Document remain. A caller that wants the Document asks for it. NULL means the realm never had
-   one, an engine invariant rather than a page state. */
+/* This realm's associated document, which is there when its document element is not. NULL when the realm never
+   had one. */
 lxb_dom_document_t *document_associated(JSContext *ctx)
 {
     Document *d = doc_of(ctx);
@@ -2081,15 +1725,10 @@ lxb_dom_document_t *document_associated(JSContext *ctx)
     return d ? lxb_dom_interface_document(d->dom) : NULL;
 }
 
-/* ---- HTML §2.4.3 "Document base URLs" -------------------------------------------------------------------
- *
- * Three algorithms: §2.4.3's fallback base URL (the srcdoc case, the about:blank case, then the address) and document
- * base URL (the first base element's frozen URL, else the fallback), and HTML §4.2.3 "The base element"'s freeze,
- * which lives in core/html/html_base_element.c because it is about an element; this file stores what a Document has,
- * as it does for §4.12.1's scripts and §4.8.5's iframes. */
+/* HTML §2.4.3 "Document base URLs". core/html/html_base_element.c decides when §4.2.3 freezes one; the record
+   stores it. */
 
-/* §2.4.3's fallback base URL of one Document: the URL HTML §4.2.3 freezes a `<base href>` against, a separate answer
-   from the document base URL ("Thus, the base element isn't affected by itself"). Borrowed. */
+/* The fallback base URL of a Document, against which §4.2.3 freezes a `<base href>`. Borrowed. */
 const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
 {
     const Document *d = doc_rec(dom);
@@ -2097,12 +1736,7 @@ const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
     DCHECK(d != NULL, "§2.4.3's fallback base URL was asked of a document with no record — a tree that came "
                       "from neither document_install nor document_new has no address, no about base URL and "
                       "no way to answer");
-    /* Step 1: "if document is an iframe srcdoc document: assert document's about base URL is non-null; return
-       document's about base URL." The condition is a class, so it reads a creation fact, not the address. HTML
-       §4.8.5 "The `iframe` element" makes the class a membership rule ("the resulting Document must be considered
-       an iframe srcdoc document"), and its URL matching about:srcdoc is a consequence (HTML §2.4.1's note: "the set
-       of all URLs that match about:srcdoc only vary in their fragment"), so the class is contained in the match set,
-       not equal to it; §2.4.3 names the class here and spells a URL match in step 2. See the record's field. */
+    /* Step 1 asks how the document was made and not what its URL is; see the record's field. */
     if (d->is_iframe_srcdoc) {
         DCHECK(d->base.about != NULL,
                "§2.4.3 step 1's assert failed: an iframe srcdoc Document has a NULL about base URL. A srcdoc "
@@ -2113,9 +1747,7 @@ const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
                "one call every load converges on, where §4.8.5's resource and that base URL are both in hand");
         return d->base.about;
     }
-    /* Step 2: "if document's URL matches about:blank and document's about base URL is non-null, then return
-       document's about base URL." A URL test, asked only when there is an about base URL, which a document created
-       from a response never has, so ordinary documents do not pay for the parse. */
+    /* Step 2. A document made from a response has no about base URL, so it is spared the parse. */
     if (d->base.about) {
         UrlRecord u;
         bool about;
@@ -2124,28 +1756,21 @@ const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
         CHECK(url_parse(&u, d->addr->bytes, strlen(d->addr->bytes), NULL),
               "a document's own address is not a URL — §2.4.3 asks whether it MATCHES about:blank, which is a "
               "question about a URL record, and this record's address never parsed");
-        /* HTML §2.4.1's match relation, the about:blank one only. A document created at about:blank whose address
-           later moved (§7.4.4's URL and history update steps, `history.pushState` from an inherited origin) stops
-           matching, and step 3's address answers though the about base URL remains: the standard tests both. */
+        /* A document made at about:blank whose address history.pushState has moved no longer matches. */
         about = url_matches_about(&u, "blank", /*query_must_be_null*/ false);
         url_record_free(&u);
         if (about) return d->base.about;
     }
-    return d->addr->bytes;   /* step 3: "return document's URL" */
+    return d->addr->bytes;   /* step 3 */
 }
 
-/* §2.4.3's document base URL of one Document: what DOM §4.4's `baseURI`, HTML §2.4.2's parse-a-URL and §8.1.5.1's API
-   base URL name. A fact about that document, not the running realm, since §4.5.1's factories build other Documents.
-   Borrowed. */
+/* The document base URL of a Document. Borrowed. */
 const char *document_base_url_of(const lxb_dom_document_t *dom)
 {
     const Document *d = doc_rec(dom);
 
     DCHECK(d != NULL, "§2.4.3's document base URL was asked of a document with no record");
-    /* Step 1: "if document has no descendant base element that has an href attribute, then return document's
-       fallback base URL." Step 2: "otherwise, return the frozen base URL of the first base element in document that
-       has an href attribute, in tree order", the element this record names, kept current by §4.2.3's situations
-       (core/html/html_base_element.c). */
+    /* Step 1, then step 2. */
     if (!d->base.frozen_el) return document_fallback_base_url_of(dom);
     DCHECK(d->base.frozen != NULL && d->base.frozen[0] != '\0',
            "a document names a base element whose FROZEN BASE URL is absent or empty — §4.2.3's set the "
@@ -2165,10 +1790,7 @@ const char *document_base_url(JSContext *ctx)
     return document_base_url_of(lxb_dom_interface_document(d->dom));
 }
 
-/* This realm's active document's address, §4.5's `document.URL`, a different question from the base URL. §7.2.4's
- * "this Location object's relevant Document's URL", §7.2.5's can-have-its-URL-rewritten, §7.4.4's "let newURL be
- * document's URL" and §8.1's blob origin read this; with `<base href>` in effect, the base URL would make
- * `location.href` answer the markup's base and a blob URL carry a CDN's origin. A caller says which it asks. */
+/* The address of this realm's active document (§4.5's `document.URL`), which a `<base href>` does not change. */
 const char *document_url(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
@@ -2194,8 +1816,7 @@ lxb_dom_element_t *document_frozen_base_element(const lxb_dom_document_t *dom)
     return d->base.frozen_el;
 }
 
-/* §4.2.3's frozen base URL, stored (see the field; core/html/html_base_element.c decides when). `el` and `url` both
-   NULL means no base element with an href, which §2.4.3 step 1 answers with the fallback base URL. */
+/* Stores §4.2.3's frozen base URL and its element. Both NULL is no `base` element with an `href`. */
 void document_set_frozen_base_url(lxb_dom_document_t *dom, lxb_dom_element_t *el, const char *url)
 {
     Document *d = doc_rec(dom);
@@ -2212,13 +1833,11 @@ void document_set_frozen_base_url(lxb_dom_document_t *dom, lxb_dom_element_t *el
            "§4.2.3's frozen base URL was set before the document's `document` object existed — the object is "
            "what owns the storage the flow's delta captures, so there would be nothing to keep the address "
            "alive for a parked flow");
-    /* Two scalar captures for one fact (see the field): each is a pointer-sized latch, the byte arm's purpose, and
-       the pair reverts together because a delta unapplies wholly. */
+    /* Two captures of one fact; a delta reverts both. */
     cow_capture_host_state(d->realm, d->doc_obj, &d->base.frozen_el, sizeof d->base.frozen_el);
     cow_capture_host_state(d->realm, d->doc_obj, &d->base.frozen, sizeof d->base.frozen);
     d->base.frozen_el = el;
-    /* The old frozen URL is not freed: a flow that captured it above names it, and §4.2.3 re-freezes on every tree
-       change. It stays on the record's address list until the record dies. */
+    /* The old URL stays on the record's list, since a delta may name it. */
     d->base.frozen = url ? doc_addr_intern(d, url) : NULL;
     DCHECK((d->base.frozen_el == NULL) == (d->base.frozen == NULL),
            "§4.2.3's frozen base URL and the element it belongs to disagree about whether this document has "
@@ -2226,14 +1845,10 @@ void document_set_frozen_base_url(lxb_dom_document_t *dom, lxb_dom_element_t *el
            "pair has had one of them written outside this setter");
 }
 
-/* §7.4's about base URL has no setter: it is an argument of doc_rec_new, so the record is born with it, before
- * its parse inserts anything. Two readers of §2.4.3 "Document base URLs" follow: §4.2.3's freeze (the fallback
- * base URL, at a `<base>`'s insertion) and §4.8.5's iframe walk (the document base URL for a nested `src`), and for an iframe srcdoc document a
- * null about base URL would fire §2.4.3 step 1's assert on ordinary markup such as `<iframe srcdoc="<base
- * href=/x/>">`, or in release resolve every relative URL against `about:srcdoc`, whose parse fails. */
+/* §7.4's about base URL has no setter: doc_rec_new takes it, because the parse asks for the base URL at the
+   first `<base>` or `<iframe>` it inserts. */
 
-/* DOM §4.5's encoding of this realm's active document (see document.h). One component owns what a document's
-   encoding is, as for its URL; it decides how a `<script src>`'s bytes become source text. */
+/* DOM §4.5's encoding of this realm's active document. See document.h. */
 int document_encoding(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
@@ -2244,9 +1859,7 @@ int document_encoding(JSContext *ctx)
     return d->encoding;
 }
 
-/* The same fact asked of a Document rather than a realm: HTML §4.10.22.5 "Selecting a form submission encoding"
-   step 1, "let encoding be the document's character encoding", means the form's node document, and a realm holds
-   several (an inert template document, a `createHTMLDocument` result). Same shape as document_base_url_of. */
+/* The same of any Document: a form's node document need not be the realm's active one. */
 int document_encoding_of(const lxb_dom_document_t *dom)
 {
     const Document *d = doc_rec(dom);
@@ -2288,8 +1901,8 @@ bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
 
     DCHECK(d->xfo_stated, "a Document's embeddability was asked before its creating operation stated the "
                           "response's X-Frame-Options (document_state_x_frame_options)");
-    /* HTML §7.7 steps 2.1-2.2: an enforced frame-ancestors decides, by CSP §6.4.2.1's per-ancestor match, whose
-       step 1 allows a response at a local URL outright. */
+    /* HTML §7.7 "The `X-Frame-Options` header" steps 2.1 and 2.2: an enforced frame-ancestors decides, by CSP
+       §6.4.2.1. A local URL is always allowed. */
     {
         UrlRecord own;
         const char *u = document_url(ctx);
@@ -2326,10 +1939,12 @@ bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
     return true;
 }
 
-/* Named residual: a nested navigable's Document has no obtained opener policy (§7.4.5 obtains it only for a
-   top-level traversable), so `opener` is not stated for it. The next diff obtains every response's opener
-   policy, so a top-level load of its address is judged. Its absence shows as a framed document's message
-   offering `frame` alone. */
+/* See document.h. */
+
+/* Named residual. Not covered: the opener policy of a nested navigable's Document, which §7.4.5 obtains only
+   for a top-level one, so `opener` is false for it. Next diff builds: the policy of every response, so that a
+   top-level load of the same address can be judged. Absence shows as: a framed document's message sink with a
+   frame route and no opener route. */
 void document_message_routes(JSContext *ctx, bool *frame, bool *opener)
 {
     JSValueConst proxy = document_window_proxy(ctx);
@@ -2343,8 +1958,7 @@ void document_message_routes(JSContext *ctx, bool *frame, bool *opener)
     *opener = window_proxy_is_top_level(proxy) && window_proxy_opener_policy(proxy) == OPENER_POLICY_UNSAFE_NONE;
 }
 
-/* Writes DOM §4.5 "Interface Document"'s encoding, which doc_rec_new made utf-8. The value is per flow, through the
-   byte capture, and the `document` object owns the record's storage for a flow parked in a load. */
+/* Writes §4.5's encoding, which doc_rec_new made UTF-8. Per flow. */
 static void doc_write_encoding(JSContext *ctx, Document *d, int encoding)
 {
     DCHECK(encoding >= 0,
@@ -2372,13 +1986,9 @@ void document_set_encoding_of(JSContext *ctx, const lxb_dom_document_t *dom, int
     doc_write_encoding(ctx, d, encoding);
 }
 
-/* The bytes an address value stands for (see core/dom/document.h). One function, not an `if` at each arrival
- * (§7.2.5's `pushState`, §7.2.4's members, §7.2.2.1's window open steps), since a dispatch that decides what bytes
- * are is one component every entry calls; a concolic's own ToString would name the JavaScript coercion boundary
- * for a value that is a good address with a domain. A source's own read holding no example was given its domain's
- * proposal by document_address_propose before the arrival asked, so it answers that, and the arrival hands a
- * concatenation of such reads derived again over them (concolic_rederive); a concolic still holding none crashes
- * here once, since its display shape (`…/admin/%7Bstate%7D.id`) is an address no server has. */
+/* The bytes an address value stands for, for every arrival. See document.h. document_address_propose has given
+   an example to a read that had none, so an unknown without one stops here: its display shape is an address no
+   server has. */
 const char *document_address_example(JSContext *ctx, JSValueConst address)
 {
     const char *bytes;
@@ -2399,10 +2009,8 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
             return bytes;
         }
         JS_FreeValue(ctx, ex);
-        /* An address unknown in its fragment alone stands for its page bytes with the fragment empty where it is
-           non-null in every world and null otherwise: a load, a request and an origin read no fragment,
-           §7.4.2.2's fragment-navigation test reads only whether it is null, and every reader of its units reads
-           the value. */
+        /* Unknown in its fragment alone: the page's own bytes, with an empty fragment where it is non-null in every
+           world. A load, a request and an origin read no fragment, and a reader of its units reads the value. */
         {
             char *page = url_unknown_in_fragment_alone(ctx, address);
 
@@ -2427,8 +2035,7 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
                concolic_shape_c(address) ? concolic_shape_c(address) : "{}");
     }
     bytes = JS_ToCString(ctx, address);
-    /* Fatal, not "the address is absent": the two causes are OOM and a release build, where the arm above is
-       compiled out and a concolic's ToString throws, which must not silently leave a Document where it was. */
+    /* Fatal: an allocation failure, or a release build, where the arm above does not stop. */
     CHECK(bytes != NULL,
           "a Document address value would not convert to bytes: either the allocation failed, or this is a "
           "release build and the address is unknown external input, whose ToString has no concolic semantics — "
@@ -2436,22 +2043,19 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
     return bytes;
 }
 
-/* See document.h. The proposal is made at the source the address is read from, so every later read of it on this
-   path answers the same bytes and the page's own operations decide each arm over them.
-   Named residual. Not covered: an arrival's own questions over the address (§7.2.2.1 step 3's empty string, a
-   parse's failure, `pushState`'s can-have-its-URL-rewritten test) are answered by the one proposal the read's
-   domain makes, never forked. Next diff builds: each question asked as a decision over the value before the
-   proposal, so the proposal is made per arm. Absence shows as: a window.open over a read whose domain admits ""
-   never navigating, and no arrival over a proposed address reaching its SyntaxError or SecurityError arm. */
+/* See document.h. The proposal is made at the source, so every later read on this path gives the same bytes. */
+
+/* Named residual. Not covered: the questions an arrival asks of the address (§7.2.2.1 step 3's empty string, a
+   failed parse, pushState's can have its URL rewritten), which the one proposal answers and nothing forks. Next
+   diff builds: each question as a decision over the value before the proposal. Absence shows as: a window.open
+   over such a read that never reaches its SyntaxError. */
 bool document_address_propose(JSValueConst address, unsigned *asked)
 {
     if (!concolic_is(address) || concolic_example_present(address)) return false;
     return concolic_propose_hole(address, asked) != 0;
 }
 
-/* The two halves of an address agree, asserted at every writer: `bytes` is what every byte consumer resolves
-   against and the trusted zone loads, `value` what a branch forks on. One call writes both, so a disagreement is a
-   writer that computed one from something other than the other. */
+/* The two halves of an address agree, asserted at every write. */
 static void doc_addr_assert_agrees(JSContext *ctx, const Document *d)
 {
 #if APICLIENT_DEV
@@ -2473,17 +2077,10 @@ static void doc_addr_assert_agrees(JSContext *ctx, const Document *d)
 #endif
 }
 
-/* HTML §2.4.3 "Document base URLs"' set the URL, step 1: "Set document's URL to url", the only way a Document's
- * address changes without a new Document; HTML §7.4.4 "Non-fragment synchronous \"navigations\""'s URL and history
- * update steps step 8 performs it.
- * It takes a value (core/dom/document.h's document_url_value): this is the one door through which a Document gets an
- * address, and the bytes are derived from the value here rather than passed beside it.
- * It is per flow, through the record arm: a flow that called `history.pushState(s, "", "/b")` is the only one whose
- * `location.pathname` is `/b`. The pair holds a JSValue, which the byte arm (solver/cow.h, POD scalar latches only)
- * would copy uncounted, and one entry for the pair means a context switch restores both or neither. The unapply is
- * sound because the old string stays on this record's address list; the old value was dup'd by the capture, so the
- * record's own reference is released here and the delta keeps its. The owner is the `document` object, which holds
- * the record's storage alive for a parked flow. */
+/* HTML §2.4.3's set the URL, step 1. The bytes are derived here from the value.
+
+   Per flow, through the record arm, so a context switch restores all fields of the address or none. The old
+   string stays on the record's list; the old value is released here, and the delta holds its own reference. */
 void document_set_url(JSContext *ctx, JSValue address, unsigned nav)
 {
     Document *d = doc_here(ctx);
@@ -2505,9 +2102,8 @@ void document_set_url(JSContext *ctx, JSValue address, unsigned nav)
     cow_capture_host_record(d->doc_obj, d->addr, &DOC_ADDR_REC);
     d->addr->bytes = doc_addr_intern(d, url);
     d->addr->nav = nav;
-    /* Published before the old value is released: doc_rec_refs walks this slot for the collector, and releasing a
-       concolic address runs that class's finalizer, which may allocate (and an allocation may collect), so freeing
-       first would let the walk decref a freed object. */
+    /* Stored before the old value is released: the release may run a finalizer that allocates and so collects,
+       and the collector walks this slot. */
     {
         JSValue prev = d->addr->value;
 
@@ -2526,8 +2122,7 @@ unsigned document_url_nav(JSContext *ctx)
     return doc_here(ctx)->addr->nav;
 }
 
-/* This realm's active document's address as a value (see core/dom/document.h): what core/frame/location.c derives
-   §7.2.4's members through, so `location.pathname` on a computed address still forks. */
+/* The address as a value, so that a branch on `location.pathname` forks. See document.h. */
 JSValue document_url_value(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
@@ -2540,12 +2135,9 @@ JSValue document_url_value(JSContext *ctx)
     return JS_DupValue(ctx, d->addr->value);
 }
 
-/* HTML §3.1.5's current document readiness, the internal slot, not the member: `readyState` is a readonly accessor
- * on Document.prototype (core/dom/document_metadata.c) that returns this, so a page cannot assign it (the load
- * lifecycle and §8.1.7.3 step 3's render-blocked test both read it). It lives in this realm's own baseline record,
- * the shape §8.12 "Animation frames"'s map and §7.4.6.3's has-been-revealed use: unreachable from the page, and its
- * `stage` is an ordinary property write the heap COW captures, so one arm of a fork advances its lifecycle alone. A
- * private Symbol would be agent-wide and freed by a per-realm teardown (document_free runs per realm). */
+/* The slot of a realm's load record: HTML §3.1.5's current document readiness (`stage`), and the flags and
+   times read below. It is a baseline record that no page reaches, written with ordinary property writes, so
+   each arm of a fork has its own load. */
 static JSClassID g_ready_slot = JS_INVALID_CLASS_ID;
 
 /* HTML §3.1.5's three readiness values, in the enum's order: the strings `readyState` answers with. */
@@ -2555,10 +2147,8 @@ static int document_readiness(JSContext *ctx);
 static void document_set_dcl_queued(JSContext *ctx, bool on);
 static void ready_flag_set(JSContext *ctx, const char *name, bool on);
 
-/* HTML §3.1.5 "Reporting document loading status"' update the current document readiness, steps 1 to 3: false
-   when step 1 returns because the readiness already equals `stage` (a realm's record starts at "loading" before
-   its Document exists, so step 4 is reachable only where there is a document). Step 3 is
-   core/loader/document_load_timing.h's. */
+/* §3.1.5's update the current document readiness, steps 1 to 3. False when the readiness is `stage` already. A
+   realm's record starts at "loading", before its Document exists. */
 static bool document_ready_write(JSContext *ctx, int stage)
 {
     JSValue rec;
@@ -2576,10 +2166,9 @@ static bool document_ready_write(JSContext *ctx, int stage)
     return true;
 }
 
-/* §3.1.5's update as a sub-sequence of a machine that owns `fphase`, `cb` and `*ev`: steps 1 to 3 on entry, then
-   step 4's "fire an event named readystatechange at document" dispatched in place (event_target_fire_run), so its
-   listener runs inside the algorithm that moved the readiness. `realm` is the Document's realm and `doc` its
-   object. Returns what the caller returns while parked (> 0), 0 when done, -1 having thrown; `in` is consumed. */
+/* The whole update, inside a machine that owns `fphase`, `cb` and `*ev`: step 4's `readystatechange` is
+   dispatched in place, so its listeners run within the algorithm that asked. Returns above 0 while parked, 0
+   when done, -1 having thrown. `in` is consumed. */
 static int doc_ready_update_run(JSContext *realm, uint8_t *fphase, JSValue *cb, int cb_cap, JSValue *ev, int stage,
                                 JSValue in, JSValue **out_cb, int *out_argc)
 {
@@ -2603,8 +2192,7 @@ static int doc_ready_update_run(JSContext *realm, uint8_t *fphase, JSValue *cb, 
     return r;
 }
 
-/* §3.1.5's update as a machine of its own. Arguments: the Document object, and the readiness value as an
-   integer. */
+/* The update as a machine of its own, over the Document object and the readiness as an integer. */
 #define DOC_READY_STAGES(X) \
     X(DOC_READY_FIRE, "HTML §3.1.5 \"Reporting document loading status\" update the current document readiness")
 enum { DOC_READY_STAGES(JS_STEP_STAGE_ENUM) };
@@ -2681,10 +2269,8 @@ static JSValue *document_readiness_run(JSContext *realm, int stage)
     return base;
 }
 
-/* HTML §8.4.1 "Opening the input stream" step 18, "Update the current document readiness of document to 'loading'",
- * the one readiness transition another algorithm may ask for. A named entry, not a general setter: every other move
- * belongs to §13.2.7 "The end" and the lifecycle below, and §8.4.1 is the single case where a finished Document goes
- * back to loading, so the reopened stream reaches §13.2.7's two tasks again. */
+/* HTML §8.4.1 step 18: document.open() makes a finished Document load again, so §13.2.7's two tasks are owed
+   once more. */
 int document_readiness_loading_run(JSContext *realm, uint8_t *fphase, JSValue *cb, int cb_cap, JSValue *ev,
                                    JSValue in, JSValue **out_cb, int *out_argc)
 {
@@ -2695,8 +2281,8 @@ int document_readiness_loading_run(JSContext *realm, uint8_t *fphase, JSValue *c
     return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 0, in, out_cb, out_argc);
 }
 
-/* See document.h. It is its own fact because §13.2.7 step 4 makes the readiness "interactive" before step 7 runs
-   the deferred scripts, so the readiness cannot say it. */
+/* See document.h. The readiness cannot say it: §13.2.7 step 4 makes it "interactive" before step 7 runs the
+   deferred scripts. */
 bool document_dcl_queued(JSContext *ctx)
 {
     JSValue rec = realm_value_get(ctx, g_ready_slot), v;
@@ -2720,7 +2306,7 @@ static void document_set_dcl_queued(JSContext *ctx, bool on)
     JS_FreeValue(ctx, rec);
 }
 
-/* A boolean of this realm's readiness record, which every realm's record is built holding. */
+/* A boolean of the realm's load record. */
 static bool ready_flag(JSContext *ctx, const char *name)
 {
     JSValue rec = realm_value_get(ctx, g_ready_slot), v;
@@ -2818,10 +2404,8 @@ static int document_readiness(JSContext *ctx)
     return r;
 }
 
-/* §3.1.5's readyState getter steps, "return this's current document readiness", for the receiver's document.
-   §3.1.5: "Each Document has a current document readiness, a string, initially 'complete'"; only a Document the
-   create-and-initialize algorithm produced (document_install, the realm's active one) is reset to "loading", so a
-   createHTMLDocument, a DOMParser parse or an XHR responseXML answers "complete". */
+/* The readiness of the receiver's document. One with no browsing context is "complete", §3.1.5's initial value;
+   document_install starts the others at "loading". */
 const char *document_readiness_of(const lxb_dom_node_t *doc)
 {
     JSContext *realm = document_active_realm_of(doc);
@@ -2829,12 +2413,8 @@ const char *document_readiness_of(const lxb_dom_node_t *doc)
     return realm ? DOC_READINESS[document_readiness(realm)] : DOC_READINESS[2];
 }
 
-/* HTML §7.5.9's page showing, a Document's, kept where its readiness is. It is the boolean "used to ensure that
- * scripts receive pageshow and pagehide events in a consistent manner (e.g., that they never receive two pagehide
- * events in a row without an intervening pageshow, or vice versa)", the condition on both fires: §13.2.7 sets it
- * true before `pageshow`, and §7.5.9 step 9 fires `pagehide` only if it is true, clearing it first. It lives in this
- * realm's baseline record, as the readiness and §6.2's visibility state do: unreachable from the page, and an
- * ordinary property write the heap COW captures, so one arm of a fork can unload its document alone. */
+/* HTML §7.5.9's page showing, which keeps `pageshow` and `pagehide` in turn. In a baseline record, like the
+   readiness. */
 static JSClassID g_showing_slot = JS_INVALID_CLASS_ID;
 
 bool document_page_showing(JSContext *ctx)
@@ -2859,17 +2439,8 @@ void document_page_showing_set(JSContext *ctx, bool showing)
     JS_FreeValue(ctx, rec);
 }
 
-/* HTML §7.5.8 "Finishing the loading process": "to completely finish loading a Document document":
- *
- *   1. Assert: document's browsing context is non-null.
- *   2. Set document's completely loaded time to the current time.
- *   3. Let container be document's node navigable's container.
- *   4. If container is an `iframe` element, then queue an element task on the DOM manipulation task source
- *      given container to run the iframe load event steps given container.
- *   5. Otherwise, if container is non-null, then queue an element task on the DOM manipulation task source
- *      given container to fire an event named `load` at container.
- *
- * This is where an iframe's `load` comes from (`frame.onload`, `frame.addEventListener('load', …)`). */
+/* HTML §7.5.8 "Finishing the loading process"' completely finish loading: this is where the `load` of an
+   `iframe` comes from. */
 /* Step 2's time is the engine's one current time value (core/timing/hr_time.h); the host's tab reads whether it
  * is set (document_completely_loaded). §7.2.4's location-object navigate reads it too, and core/frame/location.c
  * answers that from the session history's initial-about:blank test.
