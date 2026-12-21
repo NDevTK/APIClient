@@ -7,54 +7,54 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/frame/navigable.h"
-#include "core/frame/navigable_notice.h"   /* the provisioning notices' field tables */
-#include "core/frame/navigable_provision.h"   /* and the rendezvous a provision record is asked by */
-#include "core/frame/document_abort.h"   /* §7.4.2.2 step 24.3's abort of the outgoing document */
+#include "core/frame/navigable_notice.h"
+#include "core/frame/navigable_provision.h"
+#include "core/frame/document_abort.h"
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/sandboxing.h"
-#include "core/scripting.h"   /* scripting_parser_mode */
+#include "core/scripting.h"
 #include "core/frame/window_features.h"
-#include "core/frame/opener_policy.h"   /* §7.1.3's policy and §7.1.3.2's group-switch decision */
-#include "core/frame/embedder_policy.h" /* §7.1.4's obtain, which §7.1.7 step 4 makes a container's own item */
-#include "core/frame/browsing_context_group.h"   /* and §7.1.3.2's swap, which is what that decision reaches */
-#include "core/frame/remote_object.h"   /* the ONE grammar a navigable's IDENTITY crosses an instance in */
-#include "core/frame/secure_context.h"  /* §8.1.3.5, which §7.1.3 step 2 asks of the reserved environment */
-#include "core/frame/session_history.h" /* §7.4.2.2 step 15's test — the arm THIS function must never serve */
-#include "core/fetch/headers.h"         /* the response's header list, as the field lines it crosses the ABI in */
+#include "core/frame/opener_policy.h"
+#include "core/frame/embedder_policy.h"
+#include "core/frame/browsing_context_group.h"
+#include "core/frame/remote_object.h"
+#include "core/frame/secure_context.h"
+#include "core/frame/session_history.h"
+#include "core/fetch/headers.h"
 #include "core/dom/document.h"
-#include "solver/dom_cow.h"         /* dom_cow_note_created_document — a flow-made child tree is its delta's */
-#include "core/dom/node.h"           /* §7.3.1.3's container is an ELEMENT, and §7.1.4.2 wants its node document */
-#include "core/dom/element.h"   /* §7.4.2.1's snapshot re-parses the container's `sandbox` */
-#include "core/css/css_presentational_hints.h"   /* HTML §15.3.2's container frame element margins cross to a peer */
-#include "core/html/html_base_element.h"  /* §4.2.3 step 2's shape, which the rules below assert an element's
-                                             target has already been through — see navigable_open */
-#include "core/html/html_iframe.h"   /* §7.2.2.2's document-tree child navigables — §7.1's walk descends them */
-#include "core/html/html_parse.h"    /* the ONE place a Document is parsed — that header owns the token bytes */
-#include "core/html/html_script.h"   /* "execute the script element", for the script a load's parse pauses at */
-#include "core/html/user_activation.h"   /* §7.3.1.7 step 8's transient activation and its consumption */
-#include "core/frame/navigation_sandboxing.h"   /* §7.4.2.2 step 6 */
-#include "core/loader/document_load_decode.h"  /* §13.2.3.2: WHICH DECODER a navigated response's bytes need */
-#include "core/loader/document_load_type.h"  /* §7.4.5: a response's COMPUTED TYPE, and which document it loads as */
-#include "core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection that arm runs */
-#include "core/loader/document_parse_task.h"   /* and §7.5.2's fill of its parser, a rest unit per entry */
-#include "core/loader/cookie_jar.h"          /* the agent's jar, which a navigation response's Set-Cookie writes */
-#include "core/storage/storage_shed.h"   /* §7.3.1.2's legacy-clone of an opener's traversable's storage shed */
-#include "quickjs-step.h"            /* §7.4 step 14's load is a step machine on the one frontier */
+#include "solver/dom_cow.h"
+#include "core/dom/node.h"
+#include "core/dom/element.h"
+#include "core/css/css_presentational_hints.h"   /* HTML §15.3.2's container frame element margins, which cross
+                                                    to a peer */
+#include "core/html/html_base_element.h"
+#include "core/html/html_iframe.h"
+#include "core/html/html_parse.h"
+#include "core/html/html_script.h"
+#include "core/html/user_activation.h"
+#include "core/frame/navigation_sandboxing.h"
+#include "core/loader/document_load_decode.h"
+#include "core/loader/document_load_type.h"
+#include "core/loader/document_load.h"
+#include "core/loader/document_parse_task.h"
+#include "core/loader/cookie_jar.h"
+#include "core/storage/storage_shed.h"
+#include "quickjs-step.h"
 #include "core/url/url.h"
-#include "core/encoding/encoding.h"   /* §6's UTF-8 decode, which §7.4.2.3.2 step 3 runs on a percent-decoding */
-#include "core/fetch/fetch.h"          /* §2.2.5's body: a response's bytes, which is what a Document is parsed from */
+#include "core/encoding/encoding.h"
+#include "core/fetch/fetch.h"
 #include "core/idl_args.h"
-#include "core/realm.h"              /* §8.1.3.1's environment: the creator's top-level creation URL */
+#include "core/realm.h"
 #include "solver/engine.h"
-#include "solver/flow.h"             /* the realm teardown's assert: what the frontier still names by HANDLE */
+#include "solver/flow.h"
 #include "solver/world.h"
-#include "solver/paged.h"            /* the live child realms, a list as long as the frontier makes them */
-#include "solver/endpoint.h"         /* the @H surface, which records every destination a navigation names */
-#include "solver/solve.h"           /* the @S URL class's ONE detector — §7.2.2.1 step 4 is an arrival at it */
-#include "solver/concolic.h"         /* and the ONE predicate that asks whether a destination was computed */
-#include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "solver/paged.h"
+#include "solver/endpoint.h"
+#include "solver/solve.h"
+#include "solver/concolic.h"
+#include "core/dom/node_interface.h"
+#include <lexbor/core/base.h>
 #include "solver/reclaim.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
@@ -68,82 +68,28 @@ static void nav_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue 
 
 static RealmBuilder g_realm_builder;
 
-/* THE CHILD REALMS THIS AGENT HAS LIVE, and it BORROWS every one of them. A realm is kept alive by its own
-   function objects — each holds a counted reference to the realm that defined it (js_call_c_function reads
-   `p->u.cfunc.realm`) — and those are reachable from the Window that the navigable's WindowProxy holds. So a
-   realm lives exactly as long as its NAVIGABLE is reachable, which is the spec's answer, and when the navigable
-   goes the realm is a garbage CYCLE that the collector breaks.
-   THAT LAST CLAUSE IS THE DESIGN AND IT IS NOT WHAT A RUN DOES — stated here because a reader takes it for a
-   statement about this engine. A removed frame's realm stands through a collection that demonstrably RAN in
-   the same run; the evidence, what it eliminates and what is left to find are beside navigable_realm_ref_sites
-   in navigable.h, and the command that produces them is realm_reclaim_probe.html in this directory.
-   THE AGENT MUST NOT OWN ONE, and that is the whole mechanism rather than a preference. An agent-held reference
-   is an EXTERNAL ROOT: gc_decref answers "reachable" for the realm and therefore for everything the realm can
-   reach — which includes, through the child Document's own `proxy` field, the very WindowProxy whose collection
-   would have said the navigable was gone. A design that owns the realm and watches for its proxy to die is
-   waiting for something it is itself preventing. Ownership is handed to the navigable in navigable_realm, and
-   what is left here is a list of borrowed pointers whose only jobs are counting and answering "is this one
-   mine" at teardown.
-   THIS LIST IS NOT WHAT KEEPS A REALM ALIVE AND NOT WHAT TEARS ONE DOWN. A realm's teardown reaches the host
-   through JS_SetContextTeardownHook, because the last reference to a realm is normally released by the
-   COLLECTOR and no host call precedes it. The teardown is SPLIT BY PHASE in quickjs.c for that reason: the
-   reference releases (this hook among them) run inside the collection, the table and memory frees run in the
-   post-collection sweep. Measured before any of that existed: one src'd iframe in a forced-execution fixture
-   asks for one child realm per flow, the list only grew, and at 4022 flows the next child Document could not
-   allocate.
-   IT WAS NEVER WHERE THIS ENGINE'S MEMORY GOES — measured, because the paragraph above reads like an
-   explanation of the whole heap and was taken for one. The default smoke fixture builds ZERO child realms over
-   14003 flows (`childRealms` on the @HEAP line) while the C allocator goes from 4.6 MB to 3.39 GB, of which
-   quickjs's own allocator holds 1.27 GB in 7.4 MILLION live blocks that no JS object, property, shape, string
-   or bytecode accounts for. So that growth is ~500 leaked allocations per CREATED flow in two places — inside
-   the runtime and in the host's own malloc — and none of it is here. A reader who arrives with "why does this
-   run take gigabytes" is told so here rather than after a day spent on realms.
-   THE LAST INVISIBLE EDGE OF THAT CYCLE IS CLOSED, and this paragraph records what it was because the shape
-   recurs: a realm's Document record is reached through JS_GetContextOpaque and holds `doc_obj`, `win_obj`,
-   `proxy` and `impl` as COUNTED references, and a malloc'd record is not a GC object, so JS_MarkContext used to
-   walk a realm without ever naming them. gc_decref therefore never subtracted the record's reference to its own
-   WindowProxy, the proxy read as externally rooted, and the cycle record→proxy→Window→function objects→realm
-   survived a collection that had nothing else holding it — while the ONLY thing that releases the record is the
-   realm's teardown, so the record was preventing the event that frees the record. Every child navigable's realm
-   in this engine was therefore immortal, which the gc_obj_list walk reported as a whole page leaked with no
-   owner named. The mechanism is quickjs's JS_SetContextMarkHook, the mirror of the teardown hook declared
-   below; core/dom/document.c declares its records through it and asserts at each record's BIRTH that the hook
-   is there. Any host record holding counted references of its realm must do the same.
-   §scheduler's cold tier is a further sentence again, and its own mechanism: a realm is not a snapshot, so
-   paging one is not a rewording of paging a flow. */
+/* The child realms this agent has live, each borrowed. A realm is held by its own function objects, which are
+   reachable from the Window its navigable's WindowProxy holds, so it lives as long as the navigable is
+   reachable and is then a cycle for the collector. The agent must not hold a reference, which would root the
+   WindowProxy whose collection says that the navigable is gone. The list only counts realms and answers, at
+   teardown, whether one is this component's.
+
+   A realm's teardown arrives through JS_SetContextTeardownHook, because the collector usually drops the last
+   reference. A host record that holds counted references of its realm must be marked through
+   JS_SetContextMarkHook, as core/dom/document.c's is, or its realm is never collected.
+
+   A removed frame's realm can nevertheless survive a collection. navigable.h, at navigable_realm_ref_sites,
+   says what is known of its holder, and realm_reclaim_probe.html shows it. */
 PAGED_DEFINE(RealmList, JSContext *)
 /* A registry read only by the session and the collector (solver/realm_holders.c, solver/result.c's census, and
    test_forced.c's childRealmCount): no page-reachable member enumerates it, and each realm is its builder's
    (realm_building_world). */
 STATIC_REGISTRY static RealmList g_realms = { PAGED_INIT(JSContext *, reclaim_calloc) };   /* [0, g_realms_n) */
 STATIC_REGISTRY static int       g_realms_n;
-/* AND THE TWO NUMBERS A LIVE COUNT CANNOT STATE, WITHOUT WHICH THE ONE ABOVE ANSWERS TWO QUESTIONS WITH ONE
-   BIT. `g_realms_n` is how many child realms are live RIGHT NOW, and a small one is the answer for "this run
-   built none" and for "this run built a hundred thousand and reclaimed every one of them" alike — which are
-   opposite facts about the ceiling, and the second is the whole of what the reclamation below is for. Both
-   this file's OOM CHECK and the fixture that exercises the removal draw a conclusion from that number that a
-   live count is not entitled to support: the CHECK tells its reader "if it is small, this OOM is a bystander",
-   which is false of a run whose realms churned, and the fixture's own note asks a reader to compare the count
-   against how many flows have run, which nothing emitted.
-   MADE is monotone — every realm this component has ever recorded — and PEAK is the high-water live. Together
-   they make reclamation a MEASUREMENT rather than an argument: `made` equal to `peak` says every realm this
-   run ever built was live at one instant, so not one was ever reclaimed, and `made` above `peak` says at least
-   one realm died while others were being made. It is a fact about a RUN rather than about a state, which is
-   why it is read by a fixture row (test_forced.c's `realm-reclaim`) and not by a DCHECK: there is no instant
-   at which "a realm has been reclaimed by now" is an invariant, so a should-never-happen here would fire on a
-   run that had merely not got there yet.
-   AND IT IS NOT "THE ASSERTION THE RECLAMATION OWES", WHICH IS WHAT THIS PARAGRAPH USED TO CALL IT. The
-   comparison is a census of the OUTCOME of an operation whose gate may DECLINE FOR A GOOD REASON: a realm is
-   given back only once nothing holds it, and on a forking run a parked arm's COW delta legitimately holds the
-   child's Window (window_proxy.c's `PROXY_VALS`), an arm §NO BOUNDS never terminates. So `made == peak` is the
-   EXPECTED steady state there until the frontier drains, and a row asserting the comparison fires on every
-   correct refusal — which is what the fixture row did, on every forking run, until it was changed. What IS
-   assertable is the ASK: whether HTML §7.5.10 "Destroying documents" step 7's release ran at all, counted at
-   the site that performs it (window_proxy.h's window_proxy_destroy_releases) and published beside these two as
-   `destroyStep9Releases`. That is the discriminator saying which of the comparison's two readings applies, and
-   it is a fact about this codebase's own components, which is the only kind an assert may stand on.
-   NEITHER IS A BOUND. Nothing reads them to decide whether a realm may be built, and no code path branches on
-   either — they are counted and published, which is what §NO BOUNDS distinguishes from a cap. */
+/* How many child realms were ever recorded, and the most live at once. The live count alone cannot tell a run that
+   built none from one that built many and reclaimed them all; `made` above `peak` says at least one was reclaimed.
+   Not asserted, because a parked arm's delta may rightly hold a child's Window. Whether the release ran is counted
+   where it is performed (window_proxy_destroy_releases). Published only, and no code branches on them. */
 STATIC_INSTRUMENT static int g_realms_made, g_realms_peak;
 
 void navigable_set_realm_builder(RealmBuilder b) { g_realm_builder = b; }
@@ -156,8 +102,7 @@ JSContext *navigable_realm_at(int i) {
 int navigable_realm_made(void)  { return g_realms_made; }
 int navigable_realm_peak(void)  { return g_realms_peak; }
 
-/* WHO IS HOLDING THE REALMS THE THREE COUNTERS ABOVE SAY ARE HELD — see navigable.h for what the reading is
-   for and which two hypotheses it separates. It asks the collector's own number and decides nothing. */
+/* See navigable.h. */
 void navigable_realm_refs(int *live, int *min, int *max, long *total)
 {
     int i, lo = -1, hi = -1;
@@ -165,11 +110,8 @@ void navigable_realm_refs(int *live, int *min, int *max, long *total)
 
     for (i = 0; i < g_realms_n; i++) {
         int n = JS_ContextRefCount(*RealmList_at(&g_realms, (size_t)i));
-        /* A MEMBER OF THIS LIST CANNOT BE AT ZERO, and that is what makes -1 usable as the empty-set answer
-           rather than a value the data could collide with: the list holds a RAW pointer and takes no reference
-           of its own, so the only thing that removes a realm from it is navigable_realm_teardown, which the
-           collector reaches only after the count has already fallen to zero. A zero here is therefore a realm
-           that was freed with this list still naming it, which is a dangling pointer this loop just read. */
+        /* The list holds no reference, and the teardown that removes a realm runs only when its count is zero,
+           so a realm still listed cannot be at zero. */
         DCHECK(n > 0,
                "a live child realm reports no references at all — this list holds a raw pointer and takes no "
                "reference of its own, so a realm leaves it only through the teardown the collector runs once "
@@ -179,9 +121,7 @@ void navigable_realm_refs(int *live, int *min, int *max, long *total)
         if (n > hi) hi = n;
         sum += n;
     }
-    /* THE EMPTY SET IS STATED AND NOT DEFAULTED. `lo`/`hi` stay -1 for a run that built no child realm, which
-       is 19 of the 66 measured runs — a min of 0 there would read as a realm held by nobody, which is the
-       absence-and-zero-read-alike defect in the one field whose whole job is to say who holds one. */
+    /* -1 for a run with no child realm: a 0 would read as a realm nobody holds. */
     if (live)  *live  = g_realms_n;
     if (min)   *min   = lo;
     if (max)   *max   = hi;
@@ -191,9 +131,7 @@ void navigable_realm_refs(int *live, int *min, int *max, long *total)
            "min, max or total that is not the empty-set answer came from somewhere other than this walk");
 }
 
-/* HOW MANY OF THIS REALM'S REFERENCES ONE ORIGIN TOOK — 0 for an origin this realm never reached, which is a
-   real answer and not a missing one: the origins are a union over every live realm, so a realm that took none
-   from one of them holds zero of it. */
+/* How many of this realm's references one origin took; 0 for an origin it never reached. */
 static int realm_taken_at(JSContext *c, const char *site)
 {
     int j, n = JS_ContextRefSiteCount(c);
@@ -207,8 +145,7 @@ static int realm_taken_at(JSContext *c, const char *site)
     return 0;
 }
 
-/* WHICH EDGES HOLD THE REALMS — see navigable.h for what the breakdown is for and what it may not be read as.
-   It asks the engine for what it already counted and decides nothing, exactly like the census above. */
+/* See navigable.h. */
 int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *released)
 {
     int i, j, k, n = 0;
@@ -219,17 +156,14 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
            "live realm at this instant, so a call with no room is a reading nobody can receive");
     if (released) *released = 0;
     if (g_realms_n == 0) return 0;
-    /* A BUILD THAT DOES NOT WATCH REFERENCES SAYS SO, and says it with a value a population cannot take — see
-       quickjs.h. The alternative is 0 rows, which is exactly what a run whose realms nobody holds would
-       produce, and those are opposite facts. */
+    /* A build that does not count references says so with -1, because no rows would mean that nobody holds a realm. */
     if (JS_ContextRefSiteCount(*RealmList_at(&g_realms, 0)) < 0) {
         if (released) *released = -1;
         return -1;
     }
 
-    /* PASS ONE — the UNION of origins and the gross takes. A row is found by pointer first and by `strcmp`
-       behind it, for the reason the engine interns them that way: one image gives each function its own
-       literal, so the pointer hits, and the compare is what stops a duplicated one opening a second row. */
+    /* Pass one: the union of the origins, and their gross takes. Matched by pointer, then by strcmp for a
+       duplicated literal. */
     for (i = 0; i < g_realms_n; i++) {
         JSContext *c  = *RealmList_at(&g_realms, (size_t)i);
         int        sn = JS_ContextRefSiteCount(c);
@@ -255,9 +189,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
                        "Raise NAVIGABLE_REALM_REF_SITES_MAX at every caller; nothing is derived from it");
                 out[n].site  = site;
                 out[n].total = 0;
-                /* THE IMPOSSIBLE VALUE UNTIL PASS TWO WRITES IT — a spread is a fact about every live realm
-                   and pass one has only reached some of them, so a row published from here would state a
-                   plausible 0 for a question nothing had asked yet. */
+                /* -1 until pass two, because pass one has not reached every realm. */
                 out[n].min   = -1;
                 out[n].max   = -1;
                 n++;
@@ -266,10 +198,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
         }
     }
 
-    /* PASS TWO — the SPREAD of each origin across the realms, which pass one cannot accumulate: a row opened
-       at the third realm knows nothing about the two before it, and their answer for it is 0 rather than
-       absent. Two passes over a handful of realms and a handful of origins, and the alternative is a
-       back-fill whose correctness depends on the order the rows were opened in. */
+    /* Pass two: each origin's spread over every live realm, a realm that never reached the origin answering 0. */
     for (k = 0; k < n; k++) {
         int lo = -1, hi = 0;
 
@@ -282,10 +211,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
         out[k].max = hi;
     }
 
-    /* THE PARTS AGAINST THE TOTAL, WITH BOTH IN ONE HAND. A realm's count is `1 + taken - released` and this
-       file's census publishes the SUM of those counts, so the breakdown is reconciled and never merely
-       plausible: an origin whose takes went uncounted, or a release nobody charged, breaks this and nothing
-       else would. A reader of the published census can redo the same addition from the same three rows. */
+    /* The parts against the total: a realm's count is one plus its takes less its releases. */
     DCHECK(live_sum == (long)g_realms_n + gross - rel,
            "the per-origin realm breakdown does not add up to the reference total beside it — a live realm's "
            "count is one (its birth) plus every reference taken minus every one given back, so the sum over "
@@ -296,22 +222,15 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
     return n;
 }
 
-/* A REALM OF THIS AGENT IS BEING TORN DOWN — quickjs's realm-teardown hook, and the one moment a Document can
-   be released. It is reached from the phase-safe half of the realm's own teardown, which is where a host's
-   reference releases belong; document_free releases exactly that (the Document object, the Window, the
-   WindowProxy, the Lexbor trees this realm created) and frees its own record.
-   IT IS ASKED ABOUT EVERY REALM, this agent's first one included, because a Document dying with its realm is a
-   fact about realms rather than about children — and document_free answers for a realm that never had one. The
-   list below is consulted only to stop counting a child realm that is gone; a realm that is not in it is not an
-   error, it is the root, or a realm some other part of the host built. */
+/* quickjs's realm-teardown hook, the one moment a Document can be released: document_free drops the realm's
+   Document, Window, WindowProxy and trees. It is called for every realm, and one that is not listed is the
+   root's or another component's. */
 static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
 {
     int i;
 
     (void)rt;
-    /* THE LIST IS WALKED FIRST NOW, AND document_free LAST, because the ASSERT below reads the record that
-       call releases and is only answerable for a realm this component built. A realm that is not in the list
-       is the root's, or one some other part of the host made, and neither has a navigable behind it. */
+    /* The list first, because the asserts below read the record document_free releases. */
     for (i = 0; i < g_realms_n; i++) {
         if (*RealmList_at(&g_realms, (size_t)i) != cctx) continue;
         /* The collector proved this realm unreachable, so no flow is suspended inside it: frames, jobs, parked
@@ -326,13 +245,8 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
                "row names its realm by serial and holds no reference, so compiling it afterwards asks for a "
                "realm this teardown has released. The timeline that left the document has to drop its rows "
                "(flow_programs_remove_for_document) where it leaves");
-        /* AND THE THREE-NUMBER LAW, AT THE ONE SITE THAT LOWERS THE LIVE COUNT. It is asserted at both
-           mutation sites rather than in a helper the two share, because a helper would report ITS line for
-           whichever of them broke and these are the only two there are: a realm is recorded in
-           nav_create and forgotten here. A member reaching this line means at least one was recorded,
-           so `made` cannot be zero and `peak` cannot be below the count that is about to drop — if either is,
-           the recording site ran without counting and every reading built on these numbers, the fixture's
-           reclamation row included, is a reading of a register nothing maintains. */
+        /* Asserted at both sites that change the live count, this one and nav_create, so that each reports its
+           own line. */
         DCHECK(g_realms_made > 0 && g_realms_peak >= g_realms_n,
                "a child realm reached its teardown while this component's own census disagreed that it had "
                "ever been recorded — `made` is monotone and `peak` is the high-water of the live count, so a "
@@ -341,20 +255,10 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
                "reader of these three numbers (this file's OOM CHECK, the result document's `_heap`, the "
                "fixture row that asks whether reclamation ever ran) is then reporting a register that is not "
                "being kept");
-        /* AND THE PROXY SIDE OF §7.5.10 STEP 7, WHICH IS THE OTHER HALF OF A BRACKET. The first half is inside
-           window_proxy_set_destroyed: after the write it asserts that the record names NEITHER a realm nor a
-           Window. This is the same pairing asked from the far end — at the one instant a realm actually dies,
-           no record may still name it while having already given the Window back. The two fields are a pair
-           because the Window is what KEEPS a child realm alive (its C function objects each hold the realm
-           that defined them), so `realm` is a raw borrow valid only while `window` is set; the other
-           combination is a live navigable holding a JSContext this hook is freeing, and the very next read
-           through that navigable — proxy_realm returns the borrow without materialising anything when it is
-           non-NULL — answers out of freed memory with nothing anywhere to say so.
-           IT IS ASKED HERE, AT THE ORIGIN, and there is exactly ONE call site that can reach this abort, which
-           is why the question is a predicate and the assert is not inside it: a DCHECK stamps the line it is
-           WRITTEN at, and the line that has to be named is the teardown, not the reader.
-           IT IS NOT "the proxy no longer names this realm" and it is not `window_proxy_destroyed` — see
-           core/frame/window_proxy.h, which states which routes into this hook leave each of those false. */
+        /* The other half of window_proxy_set_destroyed's pairing (HTML §7.5.10 step 7): no WindowProxy may
+           still name this realm having given back the Window that kept it alive, or the next read through that
+           navigable uses freed memory. It is neither "the proxy no longer names this realm" nor
+           window_proxy_destroyed (window_proxy.h). */
         DCHECK(!window_proxy_realm_dangling(document_window_proxy(cctx), cctx),
                "a realm was torn down while its navigable's §7.2.3 WindowProxy still BORROWED it with the "
                "Window already given back — HTML §7.5.10 \"Destroying documents\" step 7 (\"Set document's "
@@ -374,50 +278,17 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
 }
 
 
-/* THE CHILD'S ADDRESS AND ORIGIN, from ONE parse. HTML §7.3.2.1 "Creating browsing contexts"' DETERMINE THE
-   ORIGIN decides the second: an `about:blank` navigable — which is what `open()` with no URL creates, and what
-   an `<iframe>` with no `src` creates — gets the CREATOR'S ORIGIN RECORD, the same record and therefore the
-   same identity, which is the whole reason a same-origin popup or frame can be scripted at all AND the reason
-   a `data:` document's about:blank child is same origin with it (both hold one opaque origin, and §7.1.1 step 1
-   compares identity). Any other URL contributes URL §4.7 "Origin"'s answer for itself.
-   IT IS RESOLVED HERE, not by the host. `open("/admin")` and `<iframe src=a.html>` are how most real uses are
-   written, and a relative reference has neither an origin nor a meaning outside the document that wrote it —
-   handing the host the raw text would make it resolve against something, and the only base it could pick is a
-   guess. Returns false when the reference does not parse; `*out_url` is owned and `*out_origin` is BORROWED
-   (an origin lives for the agent).
-   `sandbox_flags` IS THE FLAG SET OF THE DOCUMENT BEING CREATED, NOT OF THE CREATOR — §7.3.2.1's determine the
-   origin takes `sandboxFlags`, and §7.3.2.1's create passes it the NEW browsing context's creation sandboxing
-   flags, whose SANDBOXED ORIGIN BROWSING CONTEXT FLAG is what mints a fresh opaque origin. Handing it the
-   creator's set instead would make `<iframe sandbox>` leave the child same-origin with its embedder (the
-   creator is not itself sandboxed) and would make a `sandbox allow-same-origin` frame of a sandboxed page
-   opaque (the creator is). It is an input of the operation, which is why it is a parameter here and not a read
-   off anything.
+/* The child's address and origin, from one parse. The origin is HTML §7.3.2.1's determine the origin:
+   about:blank takes the creator's origin record, so an opaque origin's child stays same origin with it, and any
+   other URL takes URL §4.7's. A relative reference is resolved here, against the document that wrote it.
+   Returns false when it does not parse. `*out_url` is owned and `*out_origin` borrowed.
 
-   `out_javascript` IS THE SCHEME DISPATCH, ANSWERED BY THE COMPONENT THAT PARSES AND NEVER BY A CALLER'S `if`.
-   HTML §7.4.2.2 "Beginning navigation" branches on the scheme — "if url's scheme is `javascript`: queue a
-   global task on the navigation and traversal task source … to navigate to a javascript: URL" and RETURN — so
-   §7.3.2.1's determine-the-origin never sees one, and `*out_origin` is NULL for that arm rather than an origin
-   nobody may use. Each caller then either SERVES the arm (navigable_navigate does) or asserts it is
-   unreachable (navigable_create does), which is the shape a dispatch over "what is this destination" has to
-   have: an entry that skips the question does not report an absent capability, it reports an unrelated
-   subsystem failing on input that subsystem should never have been shown.
-   WHICH ANSWER IT WOULD OTHERWISE PRODUCE IS WHY THIS IS WORSE THAN A MISSING BRANCH. URL §4.7 "Origin"
-   switches on the scheme and its last arm is "Otherwise: Return a new opaque origin", with the standard's own
-   note: "This does indeed mean that these URLs cannot be same origin with themselves." So a `javascript:` URL
-   run through the determine below is given an OPAQUE origin, child_in_this_agent compares it against this
-   agent's and answers false, and §7.4's create provisions the popup as a CROSS-ORIGIN PEER INSTANCE — a second
-   engine, for a URL that was never a document. Everything after that is a correct consequence of the one wrong
-   answer, which is what makes it hard to read backwards: the page's own handle is a REMOTE WindowProxy, so
-   §7.2.1's cross-origin member list rejects a property set on it where the spec has a same-realm write, and
-   every read of it is a cross-instance suspend where the spec has a synchronous one. None of those symptoms
-   names a scheme.
-   IT IS ASKED OF THE PARSED SCHEME AND NEVER OF THE CALLER'S BYTES, which is why it is here and not one line
-   above the parse where it used to be. `<a href="JavaScript:x()">` is a `javascript:` URL — URL §4.4's scheme
-   state lowercases as it appends — and so is one written with leading C0 controls or spaces, which §4.4 step 1
-   strips; core/html/hyperlink.c hands this the RAW attribute value, so a byte compare on the argument answered
-   NO for both and sent them into the determine. The SERIALIZED url is the exact operand: URL §4.5's serializer
-   opens with "Let output be url's scheme and U+003A (:) concatenated", so the prefix test below is the
-   scheme comparison written once. */
+   `sandbox_flags` is the flag set of the document being created, never the creator's. */
+
+/* `*out_javascript` answers §7.4.2.2's scheme branch, and `*out_origin` is then NULL, since a `javascript:` URL
+   never reaches determine the origin. Each caller serves that arm or asserts it away. Given an origin, the URL
+   would be opaque and the create would provision a second instance for something that is no document. It is
+   asked of the serialized parse, because the raw attribute may have leading spaces or another case. */
 static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_flags, char **out_url,
                           const Origin **out_origin, bool *out_javascript)
 {
@@ -426,17 +297,11 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
     bool have_base, ok = false;
 
     *out_javascript = false;
-    /* THE about:blank CASE ANSWERS WITHOUT A BASE, and must be checked FIRST. Reading the document's address
-       up here evaluated it even for `open()` with no argument — the one call that needs no address at all —
-       and in a host with no document installed that is an assert, not a value. It aborted sixteen spec files
-       whose only sin was calling open(). */
+    /* First, because about:blank needs no base and a host with no document has none. */
     if (!url || !*url || !strcmp(url, "about:blank")) {
         *out_url = strdup("about:blank");
         CHECK(*out_url != NULL, "navigable: OOM naming an about:blank child");
-        /* §7.3.2.1's determine-the-origin STEP 4, WITHOUT A PARSE: this IS `about:blank` with a non-null source
-           origin, so the answer is the source origin — this agent's — and no URL record is needed to say so.
-           The sandbox flag is asked first because that algorithm's step 1 comes first and would mint instead of
-           inherit. */
+        /* Determine the origin step 4 with a source origin, or step 1's fresh opaque origin under the sandbox flag. */
         *out_origin = (sandbox_flags & SANDBOX_ORIGIN) ? origin_determine(NULL, true, NULL) : origin_agent();
         return true;
     }
@@ -447,10 +312,6 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
     if (url_parse(&rec, url, strlen(url), have_base ? &base : NULL)) {
         *out_url = url_serialize(&rec, false);
         ok = *out_url != NULL;
-        /* §7.4.2.2's SCHEME DISPATCH, over the parse this function already made. `*out_origin` stays NULL for
-           it because §7.4.2.2 returns before §7.3.2.1's determine-the-origin is ever reached — the value does
-           not exist, which is a different fact from an origin that could not be computed, and a caller that
-           read one would be reading the opaque origin URL §4.7 mints for a URL that is not a document. */
         if (ok && strncmp(*out_url, "javascript:", sizeof "javascript:" - 1) == 0) {
             *out_javascript = true;
             *out_origin = NULL;
@@ -494,16 +355,8 @@ static void navigable_record_destination(JSContext *ctx, const char *addr, const
     JS_FreeValue(ctx, v);
 }
 
-/* §7.4's CREATE A NEW NAVIGABLE, as ONE operation with ONE result — see navigable.h for why it is synchronous
-   and why the host is told rather than asked. Both callers are here: `window.open` below, and §4.8.5's iframe
-   insertion steps. They differed only in which fields they filled into the request, which is exactly the kind
-   of duplication that lets two call sites drift into two protocols. */
-/* WHERE THE CHILD LIVES, and it is decided by its ORIGIN because an instance is an ORIGIN-KEYED AGENT. It is
-   §7.1.1's SAME ORIGIN and nothing else — so two DISTINCT opaque origins are two instances (a sandboxed
-   document must not share a heap with the document that sandboxed it, the same rule SECURITY.md states for the
-   credentialed-read principal) while ONE opaque origin held by two Documents is ONE agent, which is what
-   §7.3.2.1's inheritance cases produce and what a serialized comparison could not express: it answered "another
-   instance" for a `data:` document's own about:blank child, and no host provisions that peer. */
+/* Whether the child lives in this instance: its origin is HTML §7.1.1's same origin with this agent's. Two
+   opaque origins are two instances, and one opaque origin held by two Documents is one agent. */
 static bool child_in_this_agent(const Origin *child_origin)
 {
     return origin_same(origin_agent(), child_origin);
@@ -757,8 +610,6 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     lxb_html_document_t *dom;
     JSContext *cctx;
 
-    /* A realm this agent builds is a document of this agent's principal (§7.1.1), which is what lets the builder
-       below be handed only a serialization of it. */
     DCHECK(origin != NULL && origin_same(origin, origin_agent()),
            "a realm was built for a document whose origin is not this agent's — an instance is an ORIGIN-KEYED "
            "agent cluster, so a cross-origin document is a second INSTANCE the host provisions and never a "
@@ -856,7 +707,6 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
         *out_entity = e;
     } else {
         free(decoded);
-        /* HTML §13.2.6's steps for the elements the about:blank parse inserted. */
         document_parsed_unstepped(cctx, dom);
     }
     /* The builder's reference is handed to the navigable: what holds the realm afterwards is its own graph (the
@@ -869,7 +719,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     return cctx;
 }
 
-/* THE ONE-CALL FORM, for `proxy_realm` materializing §7.4's initial about:blank, whose markup is a constant of
+/* The one-call form, for `proxy_realm` materializing §7.4's initial about:blank, whose markup is a constant of
    this build. A response is the load job's: its parse is O(document) and is stepped by the machine that parks. */
 JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
                            const Origin *origin, JSValueConst nav_proxy, const char *body, size_t body_len,
@@ -900,45 +750,21 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
     return cctx;
 }
 
-/* §7.4 STEP 14's NAVIGATE IS A SCHEDULED WORK ITEM, and it has to be one because NOT ONE of its three callers
- * can wait. §4.8.5's iframe insertion runs inside the tree-construction steps, which are plain C with no flow
- * to suspend; `window.open()` hands back a WindowProxy at its own call site; §4.6.3's activation behaviour runs
- * inside a dispatch. The spec says the same thing from the other end — `open()` RETURNS before the destination
- * loads, and a page that reads `contentDocument` in the creating turn sees the initial about:blank rather than
- * where the frame is going.
- *
- * SO THE LOAD IS A JOB, which in this engine is a call-root FLOW: preemptible, forkable, parkable. That last
- * one is the point, and it is what the fetch needs. §7.4 step 14 FETCHES the destination, the network belongs
- * to the host, and §7.4.2.2 step 24.9 fetches in parallel — so the job asks `document.fetch<TAB><provenance><TAB><url>`
- * without blocking and ends, other tasks run meanwhile, and the response is a task of the same machine. That is
- * why none of the three callers could have done this themselves: each of them is a place where nothing can
- * suspend, and the job is a place where everything can.
- *
- * A host that does not answer leaves the flow owed, which is the honest state and a visible one — the
- * navigable exists, named and counted, showing the document it had. The alternative this replaced was a
- * SYNCHRONOUS fetcher the host installed, which only a host with a synchronous network could implement: the
- * product host's network is the trusted zone's and parks on every request, so it installed none and a DCHECK
- * fired the moment anything navigated. One shape now serves both, because it is the shape every other
- * host-owed answer in this engine already has.
- *
- * ONE OPERATION, AND THE JOB CARRIES ITS DESTINATION. The job is handed the ADDRESS and the ORIGIN it is
- * loading, never the ones already on the proxy: a navigation's destination is not the navigable's current
- * address, and a first version of this read the address off the proxy whenever the proxy had no realm yet.
- * That is right for §7.4's create — the navigable's address IS the destination there — and silently WRONG for
- * §7.1's choose-an-existing-navigable, where `window.open("post-to-top.html","iExist")` navigates a srcless
- * `<iframe name=iExist>` whose own address is about:blank and whose realm nothing has touched. The destination
- * was discarded and the navigable materialized empty; the test timed out waiting for a message from a document
- * that was never loaded. The address travels with the job.
- *
- * A navigation supersedes its navigable's document (§7.4.2.2), so the Document a fetch creates gets a new name,
- * minted when the fetch is asked so the zone records its response under it — the world registry names documents
- * rather than navigables, and a flow parked in the superseded one must still be able to say where it is. Only a
- * destination that fetches nothing into a navigable with no realm yet takes the name §7.4 minted and adopted
- * when it created the navigable. Either way the realm is built at the job's address and all five facts of the
- * binding move together.
- *
- * THE CALLEE IS MINTED IN THE ENQUEUING REALM. A C function runs in the realm that DEFINED it, and this one
- * reads §7.2.6's inherited policy off `ctx` — one held in a static would clone the wrong document's. */
+/* HTML §7.4 step 14's load as a job, which is a flow of its own, because none of its callers can wait: iframe
+   insertion runs in tree construction, `window.open()` returns a WindowProxy, and an activation runs inside a
+   dispatch. The job asks the host for the document (`document.fetch`) and ends, since §7.4.2.2 step 24.9
+   fetches in parallel, and the response is a task of the same machine. A host that never answers leaves the
+   navigable showing the document it had.
+
+   The job carries its destination, because the navigable's own address is a different one when an existing
+   navigable is navigated.
+
+   A navigation gets a new document name, minted when the fetch is asked, so a flow parked in the superseded
+   document can still say where it is. A destination that fetches nothing, into a navigable with no realm yet,
+   keeps the name §7.4 minted at the create.
+
+   The callee is minted in the enqueuing realm, since a C function runs in the realm that defined it and this
+   one reads that realm's policy container. */
 typedef struct {
     JSStepHdr hdr;
     /* The decoded response every arm's parse reads, and this arm's parse of the Document §7.5.1 created at the
@@ -949,16 +775,9 @@ typedef struct {
     DocumentAbortRun abort;   /* §7.4.2.2 step 24.3's abort, which fires `readystatechange` in place */
 } NavLoadState;
 
-/* WHERE THIS MACHINE RESTS. It is §7.4 step 14's load as a JOB, and it rests in TWO places because the
-   standard's own §7.4.5 hands off to a §7.5 subsection whose work is O(DOCUMENT). The wait for the host's
-   answer is no rest of this machine: the job task asks and ends, and the response task enters the first stage
-   with the answer as its argument.
-   THE SECOND STAGE IS A STAGE PER ITEM AND NOT A SPAN, which is JSTrampStepDef.steps' own rule: "a span over
-   anything of the PAGE'S SIZE (a list, a tree, a string, a collection, a PARSE) is not a range at all: it is a
-   stage per step, and the stage that walks returns JS_STEP_YIELD at every turn, so the scheduler is ASKED at
-   each one and answers from the frontier rather than from the algorithm". It used to be inside the first
-   stage, which made that stage a declaration this machine could not keep: a response-sized parse with no rest
-   point in it, inside a flow's slice, unpreemptible and unparkable. */
+/* The load rests in two places, the response and one stage per item of the parse, which is as long as the
+   document. The wait for the host is no stage: the job task asks and ends, and the response task enters the
+   first stage with the answer as its argument. */
 #define NAV_LOAD_ALGORITHM "HTML §7.4 step 14's load"
 #define NAV_LOAD_STAGES(X) \
     X(NAV_LOAD_ABORT, "HTML §7.4.2.2 \"Beginning navigation\" step 24.3's global task (abort a document and its " \
@@ -974,18 +793,8 @@ typedef struct {
 enum { NAV_LOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const NAV_LOAD_STEPS[] = { NAV_LOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* WHAT §7.4 STEP 14's JOB CARRIES, NAMED ONCE FOR BOTH OF ITS ENDS — the writer is navigable_load_enqueue and
-   the reader is js_nav_load_step below, and until this list existed the two agreed by counting. THE COUNT IS
-   THE LAST MEMBER, so the array the enqueue declares, the argc it passes and the highest slot the step reads
-   are ONE declaration: an argument added here reaches all three, and an argument added to only one of them
-   does not compile. That is the construction CLAUDE.md §Fix-the-ROOT asks for in place of the assertion this
-   replaces — the state is impossible rather than checked.
-   THE INCIDENT IT CLOSES, KEPT WITHOUT ITS COORDINATES: a slot was added to the writer and to the reader and
-   NOT to the array's declared size, so the last assignment wrote one JSValue past the end of a stack array and
-   the enqueue then read past it too. `-Warray-bounds` names exactly that and this build silences it (see
-   build.mjs's quiet list), so nothing between the edit and the crash could see it. A hand-written extent and a
-   hand-written enumeration are two copies of one number, and the one that drifts is the extent, because it is
-   the copy no reader of the record ever looks at. */
+/* What the job carries, one name per slot for navigable_load_enqueue and js_nav_load_step. The count is the
+   last member, so the enqueue's array, its argc and the last slot read are one declaration. */
 enum {
     NAV_LOAD_ARG_PROXY,                        /* the WindowProxy being navigated */
     NAV_LOAD_ARG_URL,                          /* §7.4.5's ENTRY'S URL — the address this job was enqueued with */
@@ -1157,21 +966,11 @@ static char *nav_request_referrer_policy(JSContext *ctx, const NavLoadState *s)
     return out;
 }
 
-/* HTML §7.1.4.2 "Embedder policy checks"' STEPS 1 AND 2 — the half of check-a-navigation-response's-adherence-
- * to-its-embedder-policy that is about the NAVIGABLE — and then the check itself, which is §7.1.4's
- * (core/frame/embedder_policy.h states why the algorithm is split exactly here).
- *
- * BOTH READS HAPPEN AT THE CHECK, OFF THE NAVIGABLE THE STANDARD HANDS THE ALGORITHM, and neither is taken
- * from the job. That is the one thing to get right here. The load job carries an INITIATOR's policy container
- * — §7.1.7's clone, whose owner the OPERATION decides — and reading its embedder policy as parentPolicy would
- * be right for every navigation a parent starts in its own frame and WRONG for `frames[0].location = …` or a
- * `target`ed form, where the initiator is a third document and the container document is whoever's element
- * presents this navigable. §7.1.4.2 dereferences the navigable, so the answer is the container document THIS
- * MOMENT: an arm of a fork that removed the `<iframe>` reaches no container at all, and its sibling still does,
- * out of the one per-flow relation window_proxy_container already answers.
- *
- * WHAT THE NAVIGABLE'S OWN STATE DECIDES IS EXACTLY THIS — which tree it hangs in — and nothing about the
- * response, which is why the response's policy arrives as an argument from the frame that fetched it. */
+/* HTML §7.1.4.2 "Embedder policy checks" steps 1 and 2, the half of check a navigation response's adherence to
+   its embedder policy that is about the navigable; the rest is core/frame/embedder_policy.h's. The parent
+   policy is read here, off the navigable's container document, and never off the job, whose policy container is
+   the initiator's: a third document may have started this navigation. The container relation is per flow, so an
+   arm that removed the `<iframe>` finds none. */
 static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst proxy,
                                                 SerializedEmbedderPolicy response_policy)
 {
@@ -1180,22 +979,15 @@ static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst pro
     const PolicyContainer *container_policy;
     bool adheres;
 
-    /* Step 1: "If navigable is not a child navigable, then return true." §7.3.1.3 "Child navigables" defines
-       the term over the PARENT — a navigable "is a child navigable", "which means that its parent is non-null"
-       — not over the container, so this is asked of the parent link. The two agree for everything §7.3 creates
-       (§7.3.1.3's create-a-new-child-navigable is the only algorithm handed an element, and §7.3.1.7 step 8's
-       auxiliary navigable is a top-level traversable nested through nothing), and asking the one the definition
-       names is what keeps them from having to. */
+    /* Step 1. §7.3.1.3 "Child navigables" defines a child navigable by its parent being non-null, so the parent
+       is asked. */
     parent_nav = window_proxy_parent_navigable(ctx, proxy);
     if (!window_proxy_is(parent_nav)) {
         JS_FreeValue(ctx, parent_nav);
         return;
     }
     JS_FreeValue(ctx, parent_nav);
-    /* Step 2: "Let parentPolicy be navigable's CONTAINER DOCUMENT's policy container's embedder policy."
-       §7.3.1.3's container document is "navigable's container's node document" — the active document of the
-       navigable this one is nested in, reached through the element rather than through the parent navigable
-       because that is what the definition says and because the element is what a per-flow detach clears. */
+    /* Step 2: the policy container of the container's node document (§7.3.1.3). */
     container = window_proxy_container(ctx, proxy);
     DCHECK(!JS_IsNull(container),
            "§7.1.4.2 step 2 needs the CONTAINER DOCUMENT of a navigable whose parent is non-null, and "
@@ -1224,13 +1016,9 @@ static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst pro
        inside a DCHECK's condition — a release build compiles the condition away and the check would then never
        run at all. It is made here, unconditionally, and its answer is read below. */
     (void)adheres;
-    /* §7.1.4.2 step 6's FALSE, which §7.4.5 turns into a blocked navigation: "set entry's document state's
-       document to the result of creating a document for INLINE CONTENT THAT DOESN'T HAVE A DOM … make document
-       unsalvageable given … \"navigation-failure\"". None of that exists here — §7.5.7 is named by
-       core/loader/document_load_type.c's DOC_LOAD_EXTERNAL arm and built by nothing — so a false answer would
-       otherwise fall through to child_document below and load the frame a browser refuses.
-       IT SITS BEHIND THE CRASH INSIDE THE CHECK, and that is §7.1.4.2's own order rather than dead code: step 5
-       queues the enforce report before step 6 returns, so whoever builds Reporting arrives here next. */
+    /* HTML §7.4.5 blocks the navigation when this is false and shows a document for inline content that doesn't
+       have a DOM (HTML §7.5.7), which core/loader/document_load_type.c names and nothing builds. The report of
+       HTML §7.1.4.2 step 5 comes first and crashes inside the check. */
     DCHECK(adheres,
            "HTML §7.4.5 \"Populating a session history entry\" BLOCKS this navigation — §7.1.4.2's check a "
            "navigation response's adherence to its embedder policy returned false, because the container "
@@ -1420,34 +1208,14 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
     return JS_STEP_DONE;
 }
 
-/* THE RESPONSE IS `{url, body, headers}` — one answer, because everything §7.5.1 creates a Document from is a
-   property of THE RESPONSE and asking for any of it separately is asking a second time and may get a second
-   answer. It was `{body, csp}`, one policy the trusted zone had pulled out of the list, and that is why a
-   navigated Document could not have an opener policy, an embedder policy or an `Origin-Agent-Cluster` answer
-   at all: the seam had thrown the rest away. `headers` is the HTTP field lines the response delivered, which
-   is the same form qjs_init takes for the root document's response — one shape, one parse (core/fetch/
-   headers.h), and Fetch's own `get` is then what decides what a REPEATED header means. A missing or null
-   `body` is a fetch that did not load, which is a document the navigable still gets (an error page is a
-   document).
+/* The response is `{url, body, headers}`: every fact §7.5.1 creates a Document from comes from one answer.
+   `headers` is the field lines as received, in the form qjs_init takes for the root document, and Fetch's own
+   `get` decides what a repeated one means. A missing or null `body` is a fetch that did not load, and the
+   navigable still gets a document.
 
-   `url` IS Fetch §2.2.6 "Responses"' RESPONSE URL — "a pointer to the last URL in response's URL list" — AND
-   IT IS NOT THE ADDRESS THIS JOB REQUESTED. Every algorithm below that this frame runs over the destination
-   is written by the standard over the RESPONSE's URL and not over the request's: §7.4.5's determine-the-origin
-   ("given response's URL, finalSandboxFlags, and entry's document state's initiator origin"), §7.1.7's
-   determine-navigation-params-policy-container ("given a URL responseURL"), CSP §2.2.2's self-origin
-   ("self-origin is response's URL's origin"), and §7.5.1's Document address. A redirect is what separates the
-   two, and it separates them by ORIGIN: a request to this instance's own origin that 302s off it produced a
-   Document this frame determined the origin of from the address it ASKED for, so the cross-agent question one
-   algorithm down was answered `true` for a Document that belongs to a PEER, and the Document was created in
-   this heap under a principal the response contradicts. That is the defect the origin's move from the enqueue
-   to this job was made to fix, and it was only half fixed: the move corrected the TIME the question is asked
-   and left it reading the wrong URL, which is silent in both hosts because a request that does not redirect
-   makes the two strings equal.
-   IT IS THE RESPONSE'S AND NOT THE LOCATION URL, which §7.4.5 states in its own note beside the step: "if
-   response is a redirect, then response's URL will be the URL that led to the redirect to response's location
-   URL; it will not be the location URL itself." A host that FOLLOWS redirects reports the URL of the response
-   it finally received, which is that same URL for the response this frame is handed; a host that follows none
-   reports the request's, which is a positive statement about its own network and not an absence. */
+   `url` is Fetch §2.2.6 "Responses"' response URL, not the address requested. The origin (§7.4.5), the policy
+   container (§7.1.7), CSP §2.2.2's self-origin and the Document's address (§7.5.1) are all defined over it, and
+   a redirect can change its origin. */
 static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     NavLoadState *s = st;
@@ -1462,27 +1230,18 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        out of. It is released beside `about_base` at the one exit past the creation, because `body` points INTO
        it and §13.2.3.2's decode does not run until nav_create. NULL for every other destination. */
     const char *resource = NULL;
-    /* AND THE URL EVERY ALGORITHM BELOW IS RUN OVER, BORROWED from one of the two above. §7.4.5 builds
-       navigation params three ways and only create-navigation-params-BY-FETCHING has a response: its
-       responseURL is the response's, while the srcdoc and non-fetch-scheme constructors are written over
-       ENTRY'S URL, which is the address this job was enqueued with. So the `about:` arm taking `addr` is the
-       standard's own other constructor and not this frame defaulting past an absent field. */
+    /* The URL every algorithm below runs over, borrowed: the response's when there was one, else the entry's
+       URL, which is what §7.4.5's srcdoc and non-fetch-scheme constructors use. */
     const char *dest_url;
     const uint8_t *body = NULL;
-    /* §7.4.5's `responseOrigin` and §7.4.2.2's `initiatorOriginSnapshot`, which are TWO values and were one.
-       The second rides the job (navigable_load_enqueue); the first is DETERMINED below, at the response, out
-       of the second and the final sandboxing flag set — which is the order §7.4.5 states and the only order in
-       which both of §7.3.2.1's inputs exist. */
+    /* §7.4.5's responseOrigin, determined below from the response, and §7.4.2.2's initiatorOriginSnapshot,
+       which the job carries. */
     const Origin *origin = NULL, *initiator, *tlo;
-    /* §4.7's RECORD FOR THE DESTINATION, because §7.3.2.1's determine-the-origin reads the URL and not its
-       serialization: its steps 3 and 4 are §2.4.1's two match relations over a parsed record, and step 5 is
-       §4.7 over one. */
+    /* The destination's URL record, which §7.3.2.1's determine the origin reads. */
     UrlRecord dest;
     bool dest_parsed;
-    /* CSP §2.2's SELF-ORIGIN FOR THE RESPONSE'S OWN LIST, which §2.2.2 defines as "response's URL's origin" —
-       a URL's origin SERIALIZED, and never the origin §7.3.2.1's determine-the-origin answered. The two agree
-       for every response that sends no `sandbox` directive, and that is exactly the coincidence this frame
-       used to rest on. */
+    /* CSP §2.2.2's self-origin for the response's own list: the origin of the response's URL, which a `sandbox`
+       directive does not change as it does the Document's. */
     char *response_self = NULL;
     JSValue bodyv = JS_UNDEFINED, cookiesv = JS_UNDEFINED;
     /* The zone's token for the response it holds for this load, or `-` (a host that holds none, or a load that
@@ -1490,18 +1249,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        the instance's life, because every arm forked after the one send names the same token. */
     JSValue heldv = JS_UNDEFINED;
     const char *held = "-";
-    /* §7.1.7's CLONE OF THE INITIATOR'S CONTAINER, carried on the job because whose clone it is belongs to the
-       OPERATION — the CREATOR's when §7.4 creates a navigable, the INITIATOR's when §7.4.2.2 navigates one —
-       and by the time this job runs the only document it could ask is the one being replaced. It is ALWAYS
-       there: every operation that enqueues a load has a document, and every document has a container. */
+    /* §7.1.7's clone of the initiator's container, from the job, since the only document left to ask here is
+       the one being replaced. Always present. */
     SerializedPolicyContainer inherited;
-    /* AND §7.1.7's create-a-policy-container-from-a-fetch-response for THIS load's own response. Its CSP list
-       is §2.2.2's pair — the response's policies and the destination's origin — which is also the right answer
-       when the destination had no response at all, since §7.1.7 step 5's new container needs a self-origin too
-       and this Document's own address's origin is what §2.2.2 would have given. */
+    /* §7.1.7's container for this load's own response. */
     SerializedPolicyContainer response;
-    /* §7.1.7's DETERMINE NAVIGATION PARAMS POLICY CONTAINER over those two — the container this Document is
-       actually created with, and the one §7.4.5 reads the CSP-derived sandboxing flags off. */
     SerializedPolicyContainer policy;
     const char *inherited_csp = NULL;
     const char *inherited_csp_report_only = NULL;
@@ -1516,37 +1268,26 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     const char *inherited_coep_report_only = NULL;
     const char *inherited_coep_report_only_endpoint = NULL;
     SerializedEmbedderPolicy inherited_ep;
-    /* §7.1.7's create-a-policy-container-from-a-fetch-response step 4's OWN item for THIS load's response —
-       "the result of obtaining an embedder policy given response and environment". FILLED WHERE THE ANSWER IS
-       DECIDABLE rather than here: §7.1.4's obtain needs the environment's secure-context answer, which is not
-       known until `tlu` is, and the record OWNS two strings so an init above this frame's two yields would
-       allocate a pair on every resume. */
+    /* Its embedder policy item. Filled only once `tlu` is known, because §7.1.4's obtain needs the
+       environment's secure-context answer and the record owns two strings. */
     EmbedderPolicy response_ep;
     const char *about_base = NULL;
-    /* THE RESPONSE'S WHOLE HEADER LIST, because several standards read different names out of ONE list and
-       Fetch's own `get` is what decides what a repeated header means — the same sentence main.c's qjs_init
-       makes about the root document's response, and the reason this seam carries the whole list rather than one
-       extracted policy. It carried `{body, csp}`, one policy pulled out by the trusted zone, so §7.1.3's
-       opener policy and §7.1.4's embedder policy could not be obtained for a navigated Document at all. */
+    /* The response's whole header list, since several standards each read their own names from it. */
     HeaderList response_headers;
     /* §7.4.5's "let responseCOOP be a NEW opener policy" — the value every arm keeps except a top-level
        traversable's fetch, which is the only place §7.4.5 obtains one. See below. */
     OpenerPolicy response_coop;
-    char *resp_csp = NULL;   /* owned by header_list_get and freed with free(), NOT a JS_ToCString */
-    char *resp_csp_report_only = NULL;   /* §2.2.2's second get, owned the same way */
-    /* SUBRESOURCE INTEGRITY §3.8.1 "Parse Integrity-Policy headers"' enforcing header, read off THIS response
-       beside its CSP for the same reason and with the same ownership. */
+    char *resp_csp = NULL;   /* owned by header_list_get, so free() and not JS_FreeCString */
+    char *resp_csp_report_only = NULL;   /* as above */
+    /* SRI §3.8.1's enforcing header, owned as the CSP is. */
     char *resp_integrity = NULL;
     /* Referrer Policy §8.1's parse of this response's `Referrer-Policy`, owned. */
     char *resp_referrer_policy = NULL;
-    /* PERMISSIONS POLICY §9.1 step 1 and Fetch's half of its step 2, for BOTH names — §7.5.1 runs §9.6 with the
-       enforced value and §10.1 inserts a second call with the report-only one, so one response feeds two
-       policies and this frame reads both. Same ownership as `resp_csp`, and freed with it. */
+    /* Permissions Policy §9.1 step 1's value for both names, since §9.6 is run with each (§10.1). Owned as the
+       CSP is. */
     char *resp_pp = NULL, *resp_pp_report_only = NULL;
-    /* §7.4.5's COMPUTED TYPE for this response — a record this frame owns and frees on every path.
-       `computed_defined` is "there was a response to compute it from" as a positive statement: a fetch that
-       did not load has no resource, which is a DIFFERENT fact from a response that carried no `Content-Type`
-       (that one HAS bytes and is exactly what MIME Sniffing §7 exists to answer for). */
+    /* §7.4.5's computed type of the response. `computed_defined` is false for a fetch that did not load, which
+       has no bytes to type; a response with no `Content-Type` has bytes and gets one. */
     MimeType computed;
     bool computed_defined = false;
     /* §7.1.3.2's `swapGroup`, once its arm has RUN — so the whole of the load below it is skipped. It is not a
@@ -1572,10 +1313,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     memset(&response_headers, 0, sizeof response_headers);
     opener_policy_init(&response_coop);   /* §7.4.5: "Let responseCOOP be a new opener policy" */
     DCHECK(window_proxy_is(proxy), "the document-load job was given something that is not a WindowProxy");
-    /* THE ENTRY-STAGE TRANSFER, GENERATED FROM THE STAGE LIST — there is no `else` and no un-named span, so a
-       stage added to the declaration with no arm does not link and an arm naming no stage does not compile.
-       Everything above it runs on EVERY entry, which is a statement about those lines rather than an accident
-       of where a guard happened to land. */
     STEP_DISPATCH(NAV_LOAD_STAGES, s->hdr.stage, NAV_LOAD_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(NAV_LOAD_ABORT);
@@ -1599,37 +1336,17 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_JUMP(NAV_LOAD_FETCH);
 
     STEP_ARM(NAV_LOAD_FETCH);
-    /* §7.4.2.2's in-parallel steps and §7.4.5's fetch abort a navigation whose navigable's "ongoing navigation is
-       no longer navigationId": a later navigation of the navigable, begun since this one, replaces it. Asked at
-       both entries, before the request is asked and when its response arrives, so a superseded load neither
-       fetches nor commits. */
+    /* A later navigation of this navigable replaces this one (§7.4.2.2, §7.4.5: the ongoing navigation "is no
+       longer navigationId"). Asked at both entries, so a superseded load neither fetches nor commits. */
     if (window_proxy_ongoing_navigation(proxy) != nav_load_navigation_id(ctx, s)) return JS_STEP_DONE;
     if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL))) return nav_load_fetch_unaddressed(ctx, s, proxy);
     addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
     if (!addr) return JS_STEP_ABRUPT;
-    /* IS THERE ANYTHING TO FETCH — one spec fact about the SCHEME, asked where the fetch is. `about:blank` has
-       no response and no content, so navigating to it produces a Document from nothing: asking the host for it
-       would be a GET of the literal text `about:blank`, and every host would answer 404 or nothing at all.
-       It reaches here because §7.4.2.2 navigates to `about:blank` for real (the corpus does it while an
-       initial load is still pending); §7.4's create skips the job entirely for such an address, which is a
-       different decision — deferring materialization — made for a different reason. */
+    /* Whether there is anything to fetch: an `about:` destination has no response. */
     fetches = strncmp(addr, "about:", 6) != 0;
-    /* AND `about:` IS NOT THE ONLY NON-FETCHING SCHEME, WHICH IS WHY THE QUESTION ABOVE IS ASSERTED AND NOT
-       JUST ANSWERED. §7.4.2.2 "Beginning navigation" branches on the scheme BEFORE anything this job does —
-       "if url's scheme is `javascript`: queue a global task on the navigation and traversal task source …
-       to navigate to a javascript: URL … " and RETURN — and §7.4.2.3.2 "The javascript: URL special case"
-       says of the only request it ever builds: "This is a synthetic request solely for plumbing into the next
-       step. It will never hit the network."
-       SO A `javascript:` URL ARRIVING HERE IS A NAVIGATION THAT SKIPPED THAT BRANCH, and what this job would
-       do with it is put the PROGRAM ITSELF on the wire: a `javascript:` URL has an opaque path and no host, so
-       the request target is the script source — spaces, quotes and all — and the authority falls back to a
-       default. The reply cannot be a document, and the popup that was supposed to run the program instead
-       reports a load that failed, which is a symptom with no `javascript:` anywhere in it.
-       WHERE THE ROUTE IS: navigable_navigate serves §7.4.2.2 step 21's arm and every navigation converges
-       there, so a `javascript:` URL reaching THIS job is one that got here without passing through it — which
-       today means a navigable created at its destination (a child or a noopener traversable), which
-       navigable_create crashes on with its own message rather than enqueuing a load. This assert is what keeps a THIRD route from being
-       added without the branch. */
+    /* A `javascript:` URL would be sent as a request whose target is the program. navigable_navigate serves
+       §7.4.2.2 step 21's arm, where every navigation converges, and navigable_create refuses one, so none may
+       reach this job. */
     DCHECK(strncmp(addr, "javascript:", sizeof "javascript:" - 1) != 0,
            "§7.4 step 14's document-load job reached its FETCH with a `javascript:` URL — §7.4.2.2 "
            "\"Beginning navigation\" step 21 routes that scheme to §7.4.2.3.2 \"The javascript: URL special "
@@ -1661,48 +1378,21 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                "a document load's response task was delivered something other than the zone's reply record or a "
                "network error's null");
     }
-    /* §7.4.5's `return null` ARM, WHICH IS THE FIRST THING ASKED OF AN ANSWER BECAUSE EVERY FIELD READ
-       BELOW IS A FIELD ONLY A RESPONSE HAS. "Create navigation params by fetching" ends its redirect loop
-       with HTML §7.4.5 "Populating a session history entry": "If any of the following are true: response
-       is a network error, locationURL is failure, or locationURL is a URL whose scheme is a fetch scheme,
-       then return null" — and a null navigation params is a navigation that CREATES NO DOCUMENT, so the
-       navigable keeps the one it has. For a child navigable that is the initial `about:blank`
-       §7.3.1.3 "Child navigables" created it holding, which is exactly what the refusal this arm serves
-       asked for.
-       JS_NULL IS FETCH §2.2.6 "Responses"' NETWORK ERROR AND THAT SPELLING IS NOT THIS FILE'S CHOICE:
-       (§2.2.6 is where the term is DEFINED, which is the number this cites. Several sites in this tree write
-       `§5.6` beside the words `network error`, and that is NOT swept here: §5.6 is "Fetch methods", whose
-       `fetch()` REJECTS on one, so a citation of the algorithm that makes it OBSERVABLE is a different and
-       plausible claim. `node engine/citegen.mjs --since origin/main` is what caught this one, by its TITLE
-       rather than its number.)
-       core/fetch/fetch.h documents it as one, and solver/engine.c's `flow_decline_fork` writes exactly it
-       onto the arm that carries a trusted-zone REFUSAL forward — with ENGINE_COMPLETION_NORMAL beside it,
-       because a refusal is not a program that threw. So ONE arm answers both populations and neither is
-       special-cased: whatever hands this job §5.6's network error gets §7.4.5's `return null`.
-       WHAT IT REPLACES IS AN ABORT, MEASURED RATHER THAN ARGUED. The decline landed before this arm did, so a
-       same-origin child navigable the default egress policy refuses reached the `url` DCHECK below with a
-       JS_NULL answer and took the engine down: one drive of a two-iframe control fixture, `crashedRuns 1`,
-       `@WHY ... "cond":"JS_IsString(urlv)"` at this function. The assert was RIGHT — a response with no URL
-       is a producer that stopped writing one — and what was missing is that a NETWORK ERROR IS NOT A
-       RESPONSE, so it must never reach a line written over one.
-       HOW ITS ABSENCE WOULD SHOW: a dev run that aborts at this function's own `url` assert on a document the
-       chokepoint refused, which is a crash naming a MISSING RESPONSE FIELD for a request that never got a
-       response at all.
-       RETIREMENT: this record goes when §7.4.5's OTHER two `return null` conditions are asked here too — a
-       `locationURL` of failure and one whose scheme is a fetch scheme — because the arm is then keyed on the
-       standard's whole condition rather than on the one disjunct this engine can currently produce. */
+    /* §7.4.5's create navigation params by fetching returns null for a network error (Fetch §2.2.6 "Responses"),
+       so no Document is created and the navigable keeps the one it has. JS_NULL is that network error, and the
+       trusted zone's refusal is delivered as one. Asked before any field of the response is read. */
     if (fetches && JS_IsNull(answer)) {
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
-    /* A RESPONSE OF ANOTHER ORIGIN IS NEVER HANDED TO THIS INSTANCE. The trusted zone fetched it and judged its
-       response URL against its own record of this instance's agent cluster; for another origin it answers here
-       with that origin and the token of the response it holds (`peer`, `held`), and hands that response to the
-       destination's instance, as a browser process commits a cross-site navigation to the destination's
-       renderer. The decision is the response's, so a request of this origin redirected elsewhere lands here.
-       Named residual: the response's opener policy is not seen here, so §7.1.3.2's swap is not covered for a
-       cross-origin destination. The next diff has the zone run §7.1.3.2's enforce over its own load and state
-       the swap in this answer. Its absence shows as a COOP page opened cross-origin keeping its opener. */
+    /* A response of another origin never reaches this instance. The zone judges the response URL's origin, and
+       for another one answers with that origin and the token of the response it holds (`peer`, `held`), which
+       it gives the destination's own instance. The response decides, so a redirect away from this origin
+       arrives here.
+
+       Named residual. Not covered: that response's opener policy, so §7.1.3.2's swap for a cross-origin
+       destination. Next diff builds: the zone enforcing §7.1.3.2 over its own load and stating the swap in this
+       answer. Absence shows as: a COOP page opened cross-origin keeps its opener. */
     if (fetches) {
         JSValue peerv = JS_GetPropertyStr(ctx, answer, "peer");
 
@@ -1726,11 +1416,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             return JS_STEP_DONE;
         }
     }
-    /* §7.4.2.2's initiatorOriginSnapshot, CARRIED AS A HANDLE. It is an INPUT of the operation — the origin of
-       the document whose script ran — and a handle is what preserves its identity across a JSValue: §7.3.2.1's
-       determine-the-origin steps 3 and 4 return this record ITSELF for an `about:` destination, and a
-       serialization would mint a second one and make the loaded document cross-origin to the document that
-       navigated it. */
+    /* §7.4.2.2's initiatorOriginSnapshot, as a handle, because §7.3.2.1 steps 3 and 4 return this record itself
+       for an `about:` destination and a serialization would make a different origin. */
     orc = JS_ToUint32(ctx, &oid, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_ORIGIN));
     (void)orc;
     DCHECK(orc == 0 && oid != 0, "the document-load job carried no INITIATOR ORIGIN handle — §7.4.2.2 snapshots "
@@ -1757,80 +1444,32 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                "response it holds for this load, or `-`, and a swap or a peer would otherwise be loaded again");
         held = JS_ToCString(ctx, heldv);
         CHECK(held != NULL && *held, "navigable: OOM reading a document load's held-response token");
-        /* Fetch §2.2.2's `get`, which JOINS repeated headers with ", " — CSP §2.2's own serialization of a
-           policy LIST, which policy_container.c splits apart again. The zone that used to extract this read
-           one map entry and could not express two `Content-Security-Policy` headers at all. */
+        /* Fetch §2.2.2's get joins repeated headers with ", ", which is how CSP §2.2 serializes a policy list. */
         resp_csp = header_list_get(&response_headers, "content-security-policy");
         resp_csp_report_only = header_list_get(&response_headers, "content-security-policy-report-only");
         resp_integrity = header_list_get(&response_headers, "integrity-policy");
         resp_referrer_policy = fetch_referrer_policy_of_response(&response_headers);
-        /* THE SAME `get`, FOR THE HEADER THAT DECIDES WHAT THIS DOCUMENT MAY USE. It is read HERE, at the child
-           navigable's own response, because §9.6 takes navigationParams's RESPONSE and this frame is where a
-           child's response is read — the framing document's copy of this question is answered at
-           core/frame/navigation_params.c and says nothing about the framed document's own headers. */
+        /* The child's own response decides what its document may use (Permissions Policy §9.6). */
         resp_pp = header_list_get(&response_headers, "permissions-policy");
         resp_pp_report_only = header_list_get(&response_headers, "permissions-policy-report-only");
-        /* THE RESPONSE'S `Content-Type` IS READ TWICE, BY TWO STANDARDS, AND NEITHER READ IS THIS FRAME'S ANY
-           MORE. Fetch §2.2.2 "Headers"' `get` JOINS every value with a comma and a space, which is what HTML
-           §13.2.3.2 "Determining the character encoding" runs on; MIME Sniffing §5.1 "Interpreting the
-           resource metadata" takes the LAST value UNJOINED, because §5's check-for-apache-bug flag is a
-           byte-exact comparison a joined list can never satisfy. Each read now lives inside the component
-           whose algorithm defines it — core/loader/document_load_decode.h and
-           core/loader/document_load_type.h — and this frame carries the LIST, so no entry can hand one
-           algorithm the other one's operand. It used to read the joined value here and pass it down, which is
-           the shape that let two of the three entries that build a Document out of a response never ask this
-           question at all. */
-        /* THE RESPONSE'S BYTES, WHICH IS WHAT A DOCUMENT IS PARSED FROM. This was `JS_ToCStringLen` over a
-           field the trusted zone had built with Fetch §5.3 "Body mixin"'s `text()` — a UTF-8 decode run before
-           HTML could run its own (§5.2 stood on this sentence and is "BodyInit unions", which EXTRACTS a body
-           rather than consuming one, so the number named the opposite direction while reading as checked)
-           — so a document served in any other encoding reached lexbor already replaced with U+FFFD
-           and the algorithm that decides its encoding had nothing left to decide. §2.2.5's body is a byte
-           sequence and the host now hands one over (core/fetch/fetch.h), and HTML §13.2.3.2 "Determining the
-           character encoding" runs on it in nav_create — the BOM sniff, then the transport layer's
-           charset, then the prescan of the first 1024 bytes — with Encoding §6.1 Legacy hooks for standards'
-           `decode` producing the UTF-8 lexbor's tokenizer takes. So the pair that travels from here is the
-           BYTES AND THE HEADER VALUE, never a string somebody already decoded: reinstating a decode on this
-           side would put the answer back out of §13.2.3.2's reach. */
+        /* The body as bytes, never decoded here: HTML §13.2.3.2 "Determining the character encoding" runs on
+           them in nav_create. */
         if (!JS_IsUndefined(bodyv) && !JS_IsNull(bodyv)) body = fetch_body_bytes(ctx, bodyv, &body_len);
-        /* §7.4.5's "Let type be the COMPUTED TYPE of navigationParams's response" — MIME Sniffing §7's MIME
-           type sniffing algorithm, which §8.1 "Sniffing in a browsing context" names as the one a navigation
-           runs. It is computed HERE, where the response is, and travels to the realm builder as a value: it is
-           a fact about this response and about nothing the navigable holds, which is the split CLAUDE.md's
-           "an operation that becomes a work item takes its inputs with it" is about.
-           ONLY WHEN THERE ARE BYTES. A fetch that did not load has no resource to sniff and gets §7.4's
-           initial-about:blank treatment below; that is a different fact from a response that carried no
-           `Content-Type`, which HAS bytes and is exactly what §7 exists to answer for. */
+        /* §7.4.5's computed type (MIME Sniffing §7), computed here because it is a fact of this response, and
+           only when there are bytes. */
         if (body) {
             document_load_computed_type(&computed, &response_headers, body, body_len);
             computed_defined = true;
         }
     }
-    /* HTML §7.4.5 "Populating a session history entry"'s CREATE NAVIGATION PARAMS FROM A SRCDOC RESOURCE — the
-       standard's OTHER response, and the reason this frame needs no second entry to serve it. That constructor
-       builds one out of the value the job carries: "Let documentResource be entry's document state's resource.
-       Let response be a new response with URL about:srcdoc, header list « (`Content-Type`, `text/html`) », body
-       the UTF-8 encoding of documentResource, as a body." So a srcdoc navigation is a load whose RESPONSE this
-       instance states instead of a host, and every algorithm below it — §7.1.7's determine step, §7.3.2.1's
-       determine the origin, §13.2.3.2's decode, §7.5.2's parse, §7.4.6.2's update the document — runs over it
-       unchanged. THE PARSE IS WHY IT IS A LOAD AND NOT navigable_realm's ONE-CALL FORM: a srcdoc document is
-       the page's own markup, so its tree construction is O(DOCUMENT) and belongs to the stage that can park
-       between items, which is exactly what that entry's own assert refuses a response for.
-       ITS HEADER LIST IS THE SECTION'S AND CARRIES ONE FIELD, so `Content-Type` is STATED rather than absent:
-       §7.4.5 hands §7.5's document-type dispatch the COMPUTED TYPE of its response, and a resource with no
-       type at all would reach core/loader/document_load_type.c as a response that sent none — which is a
-       different fact about a different kind of load.
-       AND THE CHARSET IS STATED, WHICH §7.4.5 DOES NOT STATE, because it is a fact about THESE BYTES rather
-       than a guess about a server's: the section says the body is "the UTF-8 encoding of documentResource", and
-       these bytes are what JS_ToCString produced, so the transport-layer charset §13.2.3.2 "Determining the
-       character encoding" reads at its own step is something this frame KNOWS. Leaving it out would send that
-       algorithm past the transport step to the prescan and then to the CONTAINER document's encoding, so a
-       `<meta charset>` inside the srcdoc — or a parent this engine parsed as windows-1252 — would decode UTF-8
-       bytes as something else and replace every non-ASCII character in a document this engine generated itself.
-       NO REQUEST, NO RESPONSE URL, NO RESERVED ENVIRONMENT: `fetches` is false for `about:srcdoc`, and that one
-       answer is already what makes `dest_url` the ADDRESS below (§7.4.5's srcdoc constructor is written over
-       entry's URL), leaves §7.1.4.2's embedder check unasked (its condition is a reserved environment, which
-       only create-navigation-params-by-fetching has) and takes the about-base-URL arm. */
+    /* §7.4.5's create navigation params from a srcdoc resource: the response is the resource the job carries,
+       with URL about:srcdoc and one `Content-Type` header. It is a load, and not navigable_realm's one-call
+       form, because its parse is as long as the page's markup and must rest.
+
+       The charset is stated, although §7.4.5 does not state it, because these bytes are JS_ToCString's UTF-8.
+       Without it §13.2.3.2 would go on to the markup's own `<meta charset>` or the container document's
+       encoding. `fetches` is false for this address, which leaves the embedder check unasked and takes the
+       about base URL arm. */
     else if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
         resource = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
         CHECK(resource != NULL, "navigable: OOM taking §7.4.5's document resource off the load job");
@@ -1840,31 +1479,17 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         document_load_computed_type(&computed, &response_headers, body, body_len);
         computed_defined = true;
     }
-    /* AND THE URL EVERYTHING BELOW IS RUN OVER, DECIDED ONCE, HERE. §7.4.5's three constructors differ in
-       exactly this: create-navigation-params-by-fetching has a response and states its URL, while the srcdoc
-       and non-fetch-scheme ones have none and are written over ENTRY'S URL. `fetches` is that same split
-       already made — a destination with a response has one, an `about:` destination does not — so the arm is
-       the standard's own and not this frame reading past an absent field. */
+    /* The response's URL for a fetched destination, else the entry's. */
     dest_url = fetches ? resp_url : addr;
-    /* §7.1.7's TWO CANDIDATE CONTAINERS, ASSEMBLED HERE AND CHOSEN BETWEEN BY §7.1.7'S OWN ALGORITHM BELOW.
-       This site used to make the choice itself, with the predicate "did the response carry a policy" — which is
-       precisely the approximation core/frame/policy_container.h names: it puts a cross-origin child whose
-       response sent no CSP under its EMBEDDER's policy, which is the common shape on any CSP-bearing page that
-       frames a third party. The standard's predicate is `responseURL is local`, and there is one function that
-       applies it; a rule spelled at three entries is three rules.
-       THE INHERITED HALF IS ALWAYS PRESENT. §7.1.7's `initiatorPolicyContainer is not null` is a question about
-       a CONTAINER, not about policy text, and every operation that enqueues a load has a document to clone
-       from — so the job carries one whether or not it holds any policies. */
+    /* §7.1.7's two candidates, which policy_container_determine_navigation_params chooses between. The
+       inherited one is always present: §7.1.7 asks whether the initiator's container is null, never whether it
+       holds policies. */
     DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_CSP)) && JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_SELF_ORIGIN)),
            "a document load carried no §7.1.7 POLICY CONTAINER for its initiator — the operation that enqueued "
            "it had a document, every document has a container, and §7.1.7 step 3 asks whether that container "
            "is null rather than whether it holds any policies; a load without one gives an `about:blank` "
            "destination an empty container of its own instead of the clone its creator's CSP travels in");
-    /* AND §7.1.4'S ITEM OF THAT SAME CONTAINER, ON THE SAME JOB AND FOR THE SAME SENTENCE. §7.1.7's clone
-       moves EVERY item of the initiator's container, so an inherited container whose embedder policy was left
-       behind at the enqueue is a clone that silently downgrades a `require-corp` creator's `about:blank` child
-       to `unsafe-none` — the item is exactly as much a fact about the OPERATION as the CSP list is, and by the
-       time this job runs the only document it could ask is the one being replaced. */
+    /* The same container's embedder policy (§7.1.4): a clone moves every item. */
     DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_INTEGRITY)),
            "a document load ran with no §7.1.7 INTEGRITY POLICY item on its job — the enqueue writes the "
            "creator's as a string and the EMPTY one for a creator that stated none, so a non-string here is "
@@ -1897,12 +1522,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         inherited_referrer_policy = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY));
     {
         EmbedderPolicyValue v = EMBEDDER_POLICY_UNSAFE_NONE, ro = EMBEDDER_POLICY_UNSAFE_NONE;
-        /* §7.1.4's THREE STRINGS, READ BACK. A token this job carries was written by embedder_policy_value_token
-           at the enqueue, so a token that names no value is not a fail-open of §7.1.4.1's kind (that one is
-           about a HEADER a server sent) — it is this engine's own record disagreeing with itself, which is the
-           two-readers-of-one-format defect and crashes rather than defaulting.
-           THE PARSE IS A STATEMENT AND THE ASSERT ONLY READS IT: a DCHECK condition is compiled out in release,
-           so a parse inside one is a parse the shipped build does not perform. */
+        /* §7.1.4's tokens, which this engine wrote at the enqueue, so one that names no value is a crash.
+           Parsed outside the DCHECK, which release compiles out. */
         bool ok = embedder_policy_value_of_token(inherited_coep, &v);
         bool ok_ro = embedder_policy_value_of_token(inherited_coep_report_only, &ro);
 
@@ -1914,98 +1535,47 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         inherited_ep = serialized_embedder_policy(v, inherited_coep_endpoint, ro,
                                                   inherited_coep_report_only_endpoint);
     }
-    /* §7.1.7's INTEGRITY POLICY ITEM, OFF THE JOB'S OWN ARGUMENT — the creator's, carried because §7.1.7's
-       clone moves a container WHOLE and this is one of the two wires such a clone crosses on. THE EMPTY
-       STRING AND AN ABSENT ITEM ARE ONE STATE HERE and deliberately so: SRI §3.8 answers a document that
-       stated no header with "a new integrity policy", which is what policy_container_new parses an empty text
-       into, so neither end has to tell them apart. This used to pass NULL, which dropped the item for exactly
-       the documents whose container is INHERITED rather than obtained from a response — a `data:` or
-       cross-origin child would load a script its creator's policy refuses while a SAME-INSTANCE sibling of
-       the same document was refused it, and the two disagreeing was the only way to see it. */
+    /* §7.1.7's integrity policy item. An empty text and no header are the same policy (SRI §3.8). */
     inherited = serialized_policy_container(inherited_csp, inherited_csp_report_only, inherited_self,
                                             inherited_ep, inherited_integrity, inherited_referrer_policy);
-    /* §7.4.2.2 "Beginning navigation"'s ABOUT BASE URL for THIS navigation. For a url that matches
-       `about:blank` or is `about:srcdoc`, its step is "Set documentState's about base URL to
-       initiatorBaseURLSnapshot" — which is why the INITIATOR's base URL rides the job and is used only when
-       the destination is an `about:` URL. `fetches` is exactly that test already made, from the other side: a
-       destination with a response has one, and §2.4.3 gives its Document a null about base URL. */
+    /* §7.4.2.2's about base URL, the initiator's base URL, for an `about:` destination only (§2.4.3). */
     if (!fetches) {
-        /* ASKED OF THE VALUE AND NOT OF THE STRING IT CONVERTS TO. `JS_ToCString(JS_NULL)` answers "null" —
-           a five-character URL that parses — so a job that carried no base would have set one silently. The
-           absent case is a JS_NULL slot, which is a question about the slot. */
+        /* The slot is tested and not its string, since JS_ToCString(JS_NULL) is "null", which parses as a URL. */
         DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_ABOUT_BASE)),
                "§7.4.2.2 navigated to an `about:` destination with no INITIATOR base URL on the job — §7.4.5 "
                "takes the about base URL from the initiator, and without it every relative URL in the loaded "
                "Document resolves against `about:blank`, whose opaque path makes the parse FAIL");
         about_base = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_ABOUT_BASE));
     }
-    /* WHERE THE NEW DOCUMENT'S ENVIRONMENT SITS, which HTML §8.1.3.1 answers by asking what this navigable IS
-       rather than what it is loading. Navigating a TOP-LEVEL TRAVERSABLE moves the top-level environment to
-       the address being loaded — it IS the top. Navigating a NESTED navigable does not: its environment's
-       top-level creation URL is the one it was created with and belongs to its ancestor chain, which is why
-       loading an `https` document into an `http` page's iframe leaves it a non-secure context (Secure Contexts
-       §4.2 — otherwise an iframe plus postMessage is a shim around every gated API).
-       This is the one thing about the operation the TARGET legitimately decides, exactly like the document's
-       identity below: whether a navigable is nested is a fact about the navigable and not about the load.
-       AND THE ADDRESS IT MOVES TO IS THE RESPONSE'S, not the one requested: §7.5.1 "Shared document creation
-       infrastructure" sets a top-level environment's top-level creation URL to the SAME `creationURL` it gives
-       the Document ("let topLevelCreationURL be creationURL"), so the two are one string by the standard's own
-       step — and a top-level traversable whose request redirected would otherwise decide Secure Contexts §4.2
-       for a document at an address it is not at. */
+    /* The new Document's top-level creation URL (HTML §8.1.3.1). Navigating a top-level traversable makes it
+       the loaded document's address, by HTML §7.5.1 the response's. A nested navigable keeps the one it was
+       created with, so an https document in an http page's frame is not a secure context. */
     tlu = window_proxy_is_top_level(proxy) ? dest_url : window_proxy_top_level_url(proxy);
     DCHECK(tlu != NULL && *tlu,
            "a nested navigable was navigated with no top-level creation URL on its proxy — §7.4 gives every "
            "navigable one when it creates it, so a proxy without one was minted somewhere that did not");
-    /* THE FINAL SANDBOXING FLAG SET, which is what §7.5.1 hands the new Document as its ACTIVE SANDBOXING
-       FLAG SET. §7.4.5 "Populating a session history entry" computes it: "Set finalSandboxFlags to the union
-       of targetSnapshotParams's sandboxing flags and responsePolicyContainer's CSP list's CSP-derived
-       sandboxing flags". The first half is this navigable's creation
-       sandboxing flags (§7.4.2.1 snapshots them off the target), the second is the `sandbox` directive of the
-       CONTAINER this Document is created with, which is §7.1.7's determine step's answer and not a third
-       reading of "did the response carry a policy" — the flags follow the container, so they are read off the
-       container rather than off whichever half of it this frame happened to hold. */
-    /* §7.1.7's CREATE-A-POLICY-CONTAINER-FROM-A-FETCH-RESPONSE, ASSEMBLED HERE RATHER THAN AT THE HEADER READ
-       ABOVE, because its step 4 needs an ENVIRONMENT and the environment's answer is not known until `tlu` is.
-       §7.1.4's obtain step 2 returns the default policy for a NON-SECURE CONTEXT whatever the response sent,
-       and §8.1.3.5 answers that over the environment's TOP-LEVEL CREATION URL — which for a nested navigable
-       is its ancestor's and not this address, the same fact the opener-policy arm below reads the same way.
-       Building the container where `resp_csp` was read would have had to answer it from `addr`, and an https
-       document in an http page's iframe would then have obtained a `require-corp` a browser refuses it.
-       ONLY WHERE THERE IS A RESPONSE. §7.1.7 runs this algorithm on one; a destination with no response gets
-       step 5's new container, whose embedder policy item §7.1.4 makes "a new embedder policy" — the else arm.
-       IT IS INITIALISED HERE AND NOT AT THE TOP OF THIS FRAME, unlike `response_coop` beside it, and that is a
-       fact about the two records rather than a style: §7.1.4's endpoints are STRINGS whose initial value is the
-       empty one, so an init ALLOCATES — and this step machine re-enters from the top on every resume, so an
-       init above the two yields would allocate a pair per park and free one pair at the end. §7.1.3's endpoint
-       is initially NULL, which is why the line above may stand where it does. */
+    /* The final sandboxing flag set, the new Document's active one: §7.4.5's union of this navigable's snapshot
+       flags (§7.4.2.1) with the CSP-derived flags of the container §7.1.7 chose. */
+    /* §7.1.7's create a policy container from a fetch response. Here and not where the CSP is read, because step
+       4's embedder policy depends on `tlu` (§7.1.4's obtain step 2 ignores the header in a non-secure context).
+       Not initialized at the top of this frame, because its endpoints allocate and a resume re-enters there. */
     if (fetches)
         embedder_policy_obtain(&response_ep, &response_headers,
                                secure_context_url_potentially_trustworthy(tlu));
     else
         embedder_policy_init(&response_ep);
-    /* §4.7's RECORD FOR THE DESTINATION, PARSED ONCE AND READ BY BOTH OF THE ALGORITHMS BELOW. `dest_url` is an
-       ABSOLUTE serialization — the trusted zone's report of Fetch §2.2.6's response URL, or url_serialize's
-       output at the enqueue for a destination that made no request — so it parses with no base, and a failure
-       here is a serializer and a parser disagreeing about one string rather than anything a page can cause. */
+    /* The destination's URL record, for both algorithms below. `dest_url` is an absolute serialization, so it
+       has no base, and a failure is this engine's serializer and parser disagreeing. */
     url_record_init(&dest);
     dest_parsed = url_parse(&dest, dest_url, strlen(dest_url), NULL);
-    (void)dest_parsed;   /* the parse is the STATEMENT; a DCHECK condition is compiled out in release */
+    (void)dest_parsed;   /* parsed outside the DCHECK, which release compiles out */
     DCHECK(dest_parsed,
            "a document load's destination would not re-parse — it is either §4.4's own serializer's output from "
            "the enqueue or the URL the trusted zone reported the response arrived from, so a URL record that "
            "cannot be recovered from it is a parser and a serializer disagreeing about one string, and "
            "§7.3.2.1's determine the origin has no URL to answer over");
-    /* CSP §2.2.2's SELF-ORIGIN FOR THIS RESPONSE'S OWN LIST, WHICH IS THE RESPONSE URL'S ORIGIN AND NOT THE
-       ORIGIN §7.3.2.1 DETERMINES. §2.2.2 "Parse response's Content Security Policies" states it from outside
-       the bytes — "self-origin is response's URL's origin" — and the determined origin can differ from it by
-       exactly one header: a `sandbox` directive without `allow-same-origin` mints a fresh OPAQUE origin for the
-       Document while `'self'` still resolves against the URL it came from. This frame used to pass the
-       determined origin and assert the difference away; the assert is gone because the difference is REAL and
-       §2.2.2's own sentence is what stands in its place.
-       AND "RESPONSE'S URL" IS NOW THE RESPONSE'S. `dest` is parsed from the reported response URL, so a policy
-       delivered by a redirected response resolves `'self'` against the origin that delivered it rather than
-       against the address the navigation asked for — which for a cross-origin redirect is a `'self'` naming a
-       server that sent no policy at all. */
+    /* CSP §2.2.2's self-origin is the origin of the response's URL, which differs from the origin determined
+       below when a `sandbox` directive makes that one opaque. */
     response_self = origin_serialize_of_url(&dest);
     CHECK(response_self != NULL, "navigable: OOM stating CSP §2.2.2's self-origin for a navigation response");
     /* §2.2.2's pair for this load's own response: its policies and that self-origin, beside §7.1.4's item
@@ -2013,63 +1583,23 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     response = serialized_policy_container(resp_csp, resp_csp_report_only, response_self,
                                            serialized_embedder_policy_of(&response_ep), resp_integrity,
                                            resp_referrer_policy ? resp_referrer_policy : "");
-    /* §7.1.7's DETERMINE NAVIGATION PARAMS POLICY CONTAINER, WHOSE FIRST ARGUMENT THE SECTION NAMES
-       `responseURL` — "to determine navigation params policy container given a URL responseURL and four policy
-       container-or-nulls". Its two remaining predicates are `responseURL is about:srcdoc` and `responseURL is
-       local`, and both change answer under a redirect: a request for a `data:`-or-`about:` local URL cannot
-       redirect, but a request for an http URL that redirects TO one would have been judged non-local off the
-       address requested and handed the response's container where §7.1.7 clones the INITIATOR's. */
+    /* §7.1.7's determine navigation params policy container, given the response's URL: whether that is local
+       decides if the initiator's container is cloned. */
     policy = policy_container_determine_navigation_params(dest_url, response, inherited);
     csp_flags = policy_csp_derived_sandboxing_flags(policy.csp, policy.csp ? strlen(policy.csp) : 0);
     final_flags = nav_load_sandbox_flags(ctx, s) | csp_flags;
-    /* HTML §7.3.2.1 "Creating browsing contexts"' DETERMINE THE ORIGIN, RUN HERE BECAUSE HERE IS WHERE ITS
-       INPUTS EXIST. §7.4.5 "Populating a session history entry", inside create-navigation-params-by-fetching:
-       "Set responsePolicyContainer to the result of creating a policy container from a fetch response … Set
-       finalSandboxFlags to the union of targetSnapshotParams's sandboxing flags and responsePolicyContainer's
-       CSP list's CSP-derived sandboxing flags. Set responseOrigin to the result of determining the origin given
-       RESPONSE'S URL, finalSandboxFlags, and entry's document state's initiator origin." All three lines are
-       the three above, in that order, and the order is the whole point: the flag set is a fact about the
-       RESPONSE, so the origin cannot be known before one exists.
-       AND SO IS THE URL. The section names the argument RESPONSE'S URL, and this call ran over the address the
-       job REQUESTED until `dest` was parsed from the reported response URL — two strings that a redirect makes
-       different and that a same-origin request makes equal, which is why nothing said so. The move of this
-       call from the enqueue to the job fixed the TIME the question is asked; this fixes the VALUE, and both
-       halves were named by the same sentence of §7.4.5.
-       IT USED TO BE ANSWERED AT THE ENQUEUE, and a `Content-Security-Policy: sandbox` was the header that made
-       that observable — the Document ran under a principal the response had revoked. That is fixed by position
-       rather than by a check, which is why the check that named it is deleted rather than moved.
-       THE `about:` ARM IS THE SAME CALL AND NOT AN EXCEPTION: a destination that fetched nothing reaches
-       step 4, which returns the INITIATOR's record itself, so the inheritance that used to be performed at the
-       enqueue is performed here by the same algorithm with the same source. */
+    /* §7.4.5's responseOrigin, by §7.3.2.1's determine the origin over the response's URL and the final flags,
+       so it cannot be known before the response is. For an `about:` destination step 4 returns the initiator's
+       record. */
     origin = origin_determine(&dest, (final_flags & SANDBOX_ORIGIN) != 0, initiator);
-    /* AND WHICH INSTANCE THE INCOMING DOCUMENT BELONGS TO IS ASKED OF THAT ANSWER — the first point in this
-       navigation at which the question has one. An instance is an ORIGIN-KEYED AGENT CLUSTER, so a Document whose
-       §7.3.2.1 origin is not this agent's is a PEER's and this side may not build its realm. The answer is the
-       server's to choose (a redirect picks it), so it is a branch and not an assert: the peer arm is taken below,
-       after §7.1.3.2's group-switch decision, because a switch moves the Document to a NEW group and that wins. */
+    /* Which instance the incoming Document belongs to. The server chooses it, by a redirect or a sandbox
+       directive, so it is a branch. The peer arm is taken after §7.1.3.2's group switch, which takes precedence. */
     in_agent = child_in_this_agent(origin);
-    /* AND §8.1.3.1's TOP-LEVEL ORIGIN, asked of the same fact about the navigable that `tlu` is: §7.11 gives a
-       TOP-LEVEL traversable's new environment the origin of the document it is loading — this document IS the
-       top-level environment, and §7.3.2.1's answer for the response is the one just computed — while a NESTED
-       navigable keeps the pair its creation gave it, which is what makes a cross-origin frame's permission key
-       its EMBEDDER's (Permissions §4 "Specifying a powerful feature": "Most powerful features grant
-       permission to the top-level origin and delegate access to the requesting document via Permissions
-       Policy").
-       IT IS READ HERE AND NOT BESIDE `tlu` BECAUSE ITS INPUT IS NOW THE RESPONSE'S ORIGIN, which does not
-       exist until the line above; the pair is still one decision and the two halves still answer the same
-       question about the navigable. */
+    /* §8.1.3.1's top-level origin, as `tlu` is chosen: this Document's for a top-level traversable, else the
+       one the navigable was created with, which is what a cross-origin frame's permissions are keyed by. */
     tlo = window_proxy_is_top_level(proxy) ? origin : window_proxy_top_level_origin(proxy);
-    /* HTML §7.4.5's OPENER-POLICY ARM, and its CONDITION is the whole shape of it: "If navigable is a TOP-LEVEL
-       TRAVERSABLE: set responseCOOP to the result of obtaining an opener policy given response and request's
-       reserved client. Set coopEnforcementResult to the result of ENFORCING the response's opener policy …".
-       A child navigable never obtains one, which is why an `<iframe src>` that happens to be served a COOP
-       header keeps §7.4.5's "new opener policy" — and it is the same fact §7.1.3.2's obtain-a-browsing-context-
-       to-use-for-a-navigation-response states from the other end in its step 2 ("if browsingContext is not a
-       top-level browsing context, then return browsingContext"). The `about:` arms of §7.4.5 keep it too, each
-       under its own "let coop be a NEW opener policy".
-       §8.1.3.5's SECURE-CONTEXT ANSWER IS OVER THE TOP-LEVEL CREATION URL, which for a top-level traversable
-       is the address being loaded — §7.1.3 step 2 returns the default policy for a non-secure context, so a
-       COOP header served over plain http decides nothing. */
+    /* §7.4.5 obtains and enforces an opener policy for a top-level traversable only. §7.1.3 step 2 returns the
+       default for a non-secure context, judged by the top-level creation URL. */
     if (fetches && window_proxy_is_top_level(proxy)) {
         opener_policy_obtain(&response_coop, &response_headers,
                              secure_context_url_potentially_trustworthy(tlu));
@@ -2094,15 +1624,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         if (opener_policy_switch_required(!window_proxy_ever_navigated(proxy), origin,
                                           window_proxy_origin(proxy), response_coop.value,
                                           window_proxy_opener_policy(proxy))) {
-            /* §7.1.3.2's SWAP ARM, performed by core/frame/browsing_context_group.c — a new top-level browsing
-               context in a NEW group, announced to the host as a SECOND INSTANCE, and this navigable's browsing
-               context discarded. THIS NAVIGATION THEN CREATES NO DOCUMENT HERE, which is what `swapped` gates
-               below: nav_create would build the swapped Document's realm in this heap, which is the
-               second agent cluster in one JSRuntime SECURITY.md's key forbids, and `window_proxy_navigate`
-               would move this navigable's binding onto it — precisely the update §7.1.3.2 withholds, and the
-               update whose ABSENCE is what makes the opener's handle answer `closed`. The document NAME is not
-               minted either: §7.5.1's own note says the Window, Document and agent on the swapped-past side
-               "will not end up being used". */
+            /* §7.1.3.2's swap: core/frame/browsing_context_group.c creates a top-level browsing context in a
+               new group, which the host provisions as a second instance, and discards this one. This navigation
+               then creates no Document here, and the navigable's binding does not move, which is what makes the
+               opener's handle answer `closed`. */
             swapped = true;
             /* It carries this load's held response, because §7.1.3.2's swap is not a second act: it is this
                load, arriving at a host that must build its Document in another instance from the response it
@@ -2124,17 +1649,12 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             }
         }
     }
-    /* THE PEER ARM: §7.1.3.2 kept the browsing context and §7.4.5's response origin is another agent's, so the
+    /* The peer arm: §7.1.3.2 kept the browsing context and §7.4.5's response origin is another agent's, so the
        incoming Document is built in a peer instance. The zone answered `peer` above for a response URL of
        another origin, so what reaches here is a response of this origin whose final sandboxing flags make its
        origin opaque. */
     if (!swapped && !in_agent)
         nav_load_to_peer(ctx, s, proxy, dest_url, origin, final_flags, held);
-    /* THE RESPONSE'S HEADER LIST OUTLIVES THIS POINT NOW, and it has to: HTML §13.2.3.2 "Determining the
-       character encoding" reads the `Content-Type` header in a form of its own (Fetch §2.2.2 "Headers"' get,
-       joined) and that read belongs INSIDE the component that runs the algorithm, not to this frame. The list
-       is therefore released beside the other bytes this frame owns, after the creation below has taken what
-       it needs — see the free at the end of this function. */
     /* Fetch §4.7 "HTTP-network fetch" stores a credentialed response's Set-Cookie before anything reads the
        response. The trusted zone hands this answer only the pairs whose URL is this agent's origin and routes
        every other pair to its own origin's instance, so they are this jar's whichever agent the Document is
@@ -2143,22 +1663,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     if (fetches)
         cookie_jar_receive_http_pairs(ctx, cookiesv);
     if (!swapped && in_agent) {
-        /* HTML §7.4.5 "Populating a session history entry", from the list of conditions that block a navigation
-           before its Document is created: "navigationParams's RESERVED ENVIRONMENT is non-null and the result
-           of checking a navigation response's adherence to its embedder policy given navigationParams's
-           response, navigable, and navigationParams's POLICY CONTAINER's embedder policy is false".
-           `fetches` IS THE RESERVED-ENVIRONMENT TEST. §7.4.5 builds navigation params three ways and only
-           create-navigation-params-BY-FETCHING states one ("reserved environment … request's reserved client");
-           its srcdoc and non-fetch-scheme constructors both state null. An `about:` destination here made no
-           request and has no response, which is the same fact from the other side — and also why there would be
-           nothing for the violation this check reports to name.
-           THE POLICY IS THE CONTAINER'S, NEVER `response_ep`. §7.1.7's determine step above may have chosen the
-           INITIATOR's container for a local URL, and §7.4.5 names the container the Document is created WITH;
-           judging a Document against a policy it is not created under is the same substitution one item along
-           that the self-origin travelling beside the CSP text exists to prevent.
-           IT RUNS AFTER §7.1.3.2's SWAP, in the standard's order: the swap happens while navigationParams is
-           being built and this list is asked of the finished params — and a swapped navigation creates no
-           Document in this heap for the check to be about. */
+        /* §7.4.5 blocks the navigation when its response fails §7.1.4.2's embedder policy check. `fetches` is
+           the test for a non-null reserved environment, which only the fetching constructor sets. The policy is
+           the container's that the Document is created with, not the response's. After the swap, because a
+           swapped navigation creates no Document here. */
         if (fetches) nav_check_embedder_policy_adherence(ctx, proxy, policy.embedder);
         if (fetches) {
             doc = nav_load_incoming(ctx, s);   /* the name the fetch stated */
@@ -2169,16 +1677,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         } else {
             doc = window_proxy_doc(proxy);   /* §7.4 minted and adopted it when it created the navigable */
         }
-        /* AND THE DOCUMENT'S ADDRESS IS §7.5.1 "Shared document creation infrastructure"'s `creationURL`, which
-           the section builds out of exactly the two URLs a redirect separates: "let creationURL be
-           navigationParams's response's URL. If navigationParams's request is non-null, then set creationURL to
-           navigationParams's request's CURRENT URL" — and Fetch §2.2.5 "Requests" makes a request's current URL
-           "a pointer to the last URL in request's URL list", which the redirect loop appends the new address
-           to. So both arms name the address the response came from, and the address the navigation ASKED for is
-           the FIRST item of that list. It is what `document.URL`, `location.href` and every relative URL this
-           Document resolves are read off. */
-        /* §7.5.1's CREATION, WHOLE, HERE: everything §7.4.5 determined is read in this one call, and what
-           crosses into the next stage is the parse alone. `navigates` is TRUE: this is a navigation, so the
+        /* The Document's address is §7.5.1's creationURL, the request's current URL, so after a redirect it is
+           the last one. */
+        /* §7.5.1's creation, whole: everything §7.4.5 determined is read in this one call, and what
+           crosses into the next stage is the parse alone. `navigates` is true: this is a navigation, so the
            navigable takes the Document as its active one.
            Named residual. Not covered: §7.5.1 gives a navigated Document "navigation start time set to
            navigationParams's response's timing info's start time", and this load records no fetch timing, so the
@@ -2193,16 +1695,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                      policy,
                                      serialized_response_permissions_policy(resp_pp, resp_pp_report_only),
                                      about_base, final_flags,
-                                     /* HTML §4.8.5 "The `iframe` element"'s CLASS, CONFERRED HERE BECAUSE
-                                        THIS IS WHERE THE ARM THAT CONFERS IT WAS TAKEN. "Navigate an iframe
-                                        or frame given element, about:srcdoc, the empty string, and the value
-                                        of element's srcdoc attribute. The resulting Document must be
-                                        considered an iframe srcdoc document" — and `resource` is non-NULL
-                                        exactly when this load took §7.4.5's create-navigation-params-from-a-
-                                        srcdoc-resource constructor above, which is that navigation and no
-                                        other. It is the SAME operand navigable_load_enqueue already pairs
-                                        with the address and with the about base URL, read here off the slot
-                                        the job carried rather than off the address it produced. */
+                                     /* A load that has a document resource creates an iframe srcdoc document
+                                        (HTML §4.8.5 "The iframe element"). */
                                      /*is_iframe_srcdoc*/ resource != NULL, proxy, JS_UNDEFINED,
                                      &created_dom, &created_load, &s->entity);
 
@@ -2247,9 +1741,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     }
     opener_policy_free(&response_coop);
     embedder_policy_free(&response_ep);
-    /* THE INHERITED CONTAINER'S BYTES, WHICH THIS FRAME OWNS AND THE REALM HAS ALREADY COPIED. They are freed
-       unconditionally because the job always carries a container: the conversions above are the only
-       producers of these pointers and none of them is conditional. */
     JS_FreeCString(ctx, inherited_csp);
     JS_FreeCString(ctx, inherited_csp_report_only);
     JS_FreeCString(ctx, inherited_integrity);
@@ -2269,9 +1760,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     free(resp_referrer_policy);
     free(resp_pp);
     free(resp_pp_report_only);
-    /* AND THE LIST ITSELF, HERE RATHER THAN BEFORE THE CREATION ABOVE — see the note at the site it moved
-       from. The creation reads it through core/loader/document_load_decode.h at its OPEN and never after, so
-       the list owes nothing to the far side of a suspension. */
     header_list_free(&response_headers);
     /* CSP §2.2.2's self-origin bytes, which this frame owns and the realm has copied, freed after nav_create
        for `resp_csp`'s reason: the serialized container the creation was handed borrows them. */
@@ -2282,23 +1770,16 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        url_record_init'd before the parse, so it is freeable whether or not the parse filled it. */
     url_record_free(&dest);
     mime_type_free(&computed);
-    /* NO `JS_FreeCString(ctx, body)`: `body` points INTO `bodyv`'s own buffer and owns nothing, so its whole
-       lifetime is that value's — which is why the release below must stay AFTER nav_create, which is where
-       §13.2.3.2's decode copies the bytes into the entity the load owns. */
+    /* `body` points into `bodyv`, so `bodyv` is freed only after nav_create has copied the bytes. */
     JS_FreeValue(ctx, cookiesv);
     if (!JS_IsUndefined(heldv)) JS_FreeCString(ctx, held);
     JS_FreeValue(ctx, heldv);
     JS_FreeValue(ctx, bodyv);
-    /* THE TWO ADDRESSES THIS FRAME OWNS — the one the navigation asked for and the one the response came from.
-       `resp_url` is NULL for a destination that made no request, which is the same fact `fetches` states and
-       the reason `dest_url` borrows rather than owns: one of these two is what it points at, and a free of the
-       borrow would be a double free of whichever it was. */
+    /* `dest_url` borrows one of these two. */
     free(resp_url);
     JS_FreeCString(ctx, addr);
-    /* AND THE STAGE ENDS WITH EVERYTHING THIS FRAME OWNED ALREADY RELEASED, which is what makes the rest point
-       below a rest point at all: the creation record is the only thing left alive, and a flow parked here holds no
-       borrowed string and no unanswered request. A load
-       that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
+    /* A flow parked at the next stage holds only the creation record: everything this frame owned is released.
+       A load that swapped groups has no creation to finish. */
     if (s->parse.load == NULL)
         return JS_STEP_DONE;
     /* The transfer is made in this same entry and is not itself a rest point; the rest point is inside the arm, at
@@ -2392,35 +1873,15 @@ static bool nav_address_has_prefix(JSContext *ctx, JSValueConst address, const c
     return has;
 }
 
-/* `inherit_policy` is HTML §7.1.7's CLONE OF THE INITIATING DOCUMENT'S POLICY CONTAINER, and WHOSE it is
-   depends on the OPERATION rather than on the navigable's state — the CREATOR's when §7.4 creates a navigable,
-   the INITIATOR's when §7.4.2.2 navigates one. So the caller states it and it travels with the job, which is
-   the same sentence as the address travelling: everything about where this load is going belongs to the
-   operation that started it, and nothing about it can be read back off the navigable being loaded.
-   IT IS ALWAYS STATED, EVEN WHEN THE CONTAINER HOLDS NO POLICIES. §7.1.7 step 3 asks whether the initiator's
-   container IS NULL, not whether it holds anything, and this seam used to answer that question from the POLICY
-   TEXT — so a creator with an empty CSP list crossed as "there is no container", and its `about:blank` child
-   got a new container of its own instead of the clone. Nothing observable turned on it while the CSP list was
-   the container's only item, which is exactly why it had to be fixed before there was a second one.
- *
- * IT IS A TASK ON THE NAVIGATION AND TRAVERSAL TASK SOURCE, WHICH IS WHAT §7.4.2.2 SAYS — "queue a global task
- * on the navigation and traversal task source" — and it was a MICROTASK, which is a different position in the
- * event loop and not a smaller one. A microtask runs inside the enqueuing flow's own checkpoint, so a load
- * jumped ahead of every task already queued (a timer that had expired, a delivered message, an event fire) and
- * ran before the script that called `open()` had reached its next task; §8.1.7's two queues exist so that
- * cannot happen, and quickjs.c states the same rule at the queues themselves.
- * IT IS ALSO WHAT MAKES A DOCUMENT'S OWN MARKUP WORK. §4.8.5's insertion steps run for every `<iframe>` in the
- * INITIAL MARKUP — at document install, before this agent's frontier is seeded — so this call happens with no
- * flow to own the callback. A TASK queued with no owner is BASELINE work that the session adopts when it opens
- * (quickjs.c's baseline_call_list); a MICROTASK queued with no owner is a should-never-happen, because a
- * microtask is queued by running script. Queueing this one as a microtask therefore did not merely mis-order
- * it: it put §7.4 step 14's load on quickjs's global list, which this engine never drains, so every page whose
- * own markup carried an `<iframe src>` aborted at the first line of the scheduler's session — which asserts
- * exactly that a job may not already be queued when a session begins. */
-/* `about_base` is §7.4.5's INITIATOR BASE URL, carried for the same reason the inherited policy beside it is:
-   a destination that matches `about:blank` has no response to take a base from, and by the time the JOB runs
-   the only document it could ask is the one being replaced. §CLAUDE.md's "an operation that becomes a work
-   item takes its inputs with it" is exactly this field. NULL for a destination that fetches. */
+/* Enqueues §7.4 step 14's load as a task on the navigation and traversal task source (§7.4.2.2). A task may be
+   queued with no owning flow, as it is for an `<iframe>` in the initial markup, and waits for the session to
+   adopt it; a microtask may not, and would also run ahead of tasks already queued.
+
+   `inherit_policy` is §7.1.7's clone of the initiating document's container: the creator's when §7.4 creates a
+   navigable, the initiator's when §7.4.2.2 navigates one. It is always stated, even with no policies, because
+   §7.1.7 asks only whether the container is null. */
+/* `about_base` is §7.4.5's initiator base URL, or NULL for a destination that fetches. It is carried because
+   the only document the job could ask is the one being replaced. */
 /* The job carries no provenance or marks: the request is made at the job, on the path of the flow running it
    (nav_path_marks), which descends from the enqueuing flow and so holds every mark it held. */
 /* And §7.4.2.2's `documentResource` rides for the base URL's reason above. That algorithm's own first
@@ -2436,9 +1897,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
                                      const char *document_resource, const PostResource *post,
                                      const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
 {
-    /* THE SIZE IS THE SLOT LIST'S LAST MEMBER AND EVERY ASSIGNMENT BELOW NAMES ITS SLOT — see the enum beside
-       NAV_LOAD_STEPS for the incident that cost, and for why a hand-written extent standing beside a
-       hand-written enumeration is two copies of one number with only one of them ever read. */
+    /* Sized by the slot list's last member, and every slot is assigned by name (NAV_LOAD_ARG_COUNT). */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
     JSValue fn, url, org, csp, self, about, res;
     JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
@@ -2453,38 +1912,22 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
            "a document load was enqueued with an address that is neither bytes nor an unknown, or with an unknown "
            "beside a resource or an about base URL, which only an `about:` destination of bytes carries");
     url = JS_DupValue(ctx, address);
-    /* §7.4.2.2's initiatorOriginSnapshot — "set initiatorOriginSnapshot to sourceDocument's origin" — WHICH IS
-       NOT THE DESTINATION'S. The job determines the destination's with §7.3.2.1 when the response arrives, out
-       of this value and the response's own final sandboxing flag set (§7.4.5); what rides here is the INPUT
-       that determination takes, and it is an input of the OPERATION in exactly §scheduler's sense — the
-       initiator is the document whose script ran, and by the time the job runs the only document it could ask
-       is the one being replaced.
-       IT TRAVELS AS A HANDLE, NOT AS ITS SERIALIZATION, because §7.3.2.1's steps 3 and 4 return sourceOrigin
-       ITSELF: a serialization would mint a second record for an inherited origin, and an `about:blank` child
-       would come back cross-origin to the document that navigated it. */
+    /* §7.4.2.2's initiatorOriginSnapshot, not the destination's origin, which the job determines from the
+       response. A handle, because §7.3.2.1 steps 3 and 4 return this record itself. */
     DCHECK(origin != NULL, "a document load was enqueued with no §7.4.2.2 INITIATOR ORIGIN — every operation "
                            "that enqueues a load has a source document, and §7.3.2.1 steps 3 and 4 return that "
                            "document's origin record for an `about:` destination");
-    /* AND IT IS THIS AGENT'S, WHICH IS §7.4.2.2's OWN AGENT STEP READ FROM THE OTHER SIDE: the algorithm
-       continues in the agent of the navigable's active document, and an instance is an ORIGIN-KEYED agent
-       cluster (SECURITY.md), so every document that can reach this call has this agent's principal. Asserted
-       rather than assumed because the value now DECIDES something — it is what §7.3.2.1 inherits for an `about:`
-       destination — where before it was merely carried. */
+    /* Every document here has this agent's origin. Asserted because §7.3.2.1 inherits this one for an `about:`
+       destination. */
     DCHECK(origin_same(origin, origin_agent()),
            "a document load was enqueued with an INITIATOR ORIGIN that is not this agent's — an instance is an "
            "origin-keyed agent cluster, so a document at another principal is another INSTANCE and its "
            "navigations are that instance's to begin (§7.4.2.2 queues them onto its event loop, not ours)");
     org = JS_NewUint32(ctx, origin_id(origin));
     CHECK(!JS_IsException(org), "the document-load job's origin could not be allocated");
-    /* §7.1.7'S CONTAINER, ITEM BY ITEM, ONTO THE JOB. A container with no policies crosses as the EMPTY STRING
-       and never as null: the reader reconstitutes a container from these slots, and a null slot would say
-       "there was no container" — §7.1.7 step 3's question, answered from the wrong field.
-       CSP §2.2's SELF-ORIGIN travels as its SERIALIZATION and not as a handle, unlike the destination's origin
-       above. That origin travels as a handle because §7.3.2.1's answer for the destination is an IDENTITY a
-       re-derivation would lose; this one is measured only against a URL's origin (§6.7.2.8's `'self'` arm is
-       its sole reader), and both bullets of that arm read components an OPAQUE origin has none of — so the
-       identity a serialization drops decides nothing here, and the bytes are what the realm boundary below
-       takes anyway. */
+    /* §7.1.7's container, item by item. A list with no policies is the empty string, since a null would say
+       that there is no container. The self-origin goes as its serialization: only CSP §6.7.2.8's `'self'`
+       comparison reads it, and an opaque origin matches nothing there. */
     DCHECK(serialized_policy_container_exists(inherit_policy),
            "a document load was enqueued with NO §7.1.7 policy container for its initiator — the operation that "
            "enqueued it has a document and every document has a container, so an absence here is an operation "
@@ -2495,10 +1938,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     CHECK(!JS_IsException(cspro), "the document-load job's inherited report-only policy could not be allocated");
     self = JS_NewString(ctx, inherit_policy.self_origin);
     CHECK(!JS_IsException(self), "the document-load job's inherited self-origin could not be allocated");
-    /* §7.1.4'S ITEM, ALL FOUR OF IT, BECAUSE §7.1.7'S CLONE MOVES A CONTAINER WHOLE. The two VALUES ride as the
-       section's own TOKENS rather than as the enum's integers: a job is a record like the `navigable.create`
-       notice is, and a record carrying `1` for `require-corp` is a contract whose two ends agree only by
-       accident of declaration order (embedder_policy.h states the rule for both). */
+    /* §7.1.4's item, its values as the standard's tokens and not this enum's integers. */
     coep = JS_NewString(ctx, embedder_policy_value_token(inherit_policy.embedder.value));
     CHECK(!JS_IsException(coep), "the document-load job's inherited embedder policy could not be allocated");
     coep_endpoint = JS_NewString(ctx, inherit_policy.embedder.endpoint);
@@ -2510,63 +1950,28 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     coep_ro_endpoint = JS_NewString(ctx, inherit_policy.embedder.report_only_endpoint);
     CHECK(!JS_IsException(coep_ro_endpoint),
           "the document-load job's inherited report-only embedder endpoint could not be allocated");
-    /* …AND §7.1.7's INTEGRITY POLICY ITEM, ON THE SAME ARGUMENT VECTOR AND FOR THE SAME REASON THE EMBEDDER
-       POLICY IS ALL FOUR OF IT: §7.1.7's clone moves a container WHOLE, so an item this job does not carry is
-       an item the loaded Document does not inherit. It rides as the header TEXT, which is the form
-       core/frame/policy_container.h says a container travels in, and the EMPTY STRING is a creator that
-       stated no policy — the same spelling `csp` uses two screens up, so neither end has to tell an absent
-       item from an empty one. */
+    /* §7.1.7's integrity policy item, as header text; empty for a creator that states none. */
     integ = JS_NewString(ctx, inherit_policy.integrity_policy ? inherit_policy.integrity_policy : "");
     CHECK(!JS_IsException(integ), "the document-load job's inherited integrity policy could not be allocated");
-    /* …AND ITS REFERRER POLICY ITEM, where "" is a stated policy and JS_NULL is a creator that states none. */
+    /* Its referrer policy, where "" is a stated policy and JS_NULL is none. */
     refpol = inherit_policy.referrer_policy ? JS_NewString(ctx, inherit_policy.referrer_policy) : JS_NULL;
     CHECK(!JS_IsException(refpol), "the document-load job's inherited referrer policy could not be allocated");
-    /* THE INITIATOR'S BASE URL, RESOLVED NOW AND NOT IN THE JOB — the same sentence the address above is
-       resolved by: by the time the job runs, the document it would ask is the one being replaced. */
     DCHECK(about_base == NULL || *about_base,
            "a document load was enqueued with an EMPTY about base URL — §7.4.5's null is the absence of the "
            "value, which is what a destination that fetches has, and an empty string is neither");
     about = about_base ? JS_NewString(ctx, about_base) : JS_NULL;
     CHECK(!JS_IsException(about), "the document-load job's about base URL could not be allocated");
-    /* §7.4.2.2's `documentResource`, AND THE ONE ADDRESS IT MAY ARRIVE WITH. §7.4.5 reads a resource in exactly
-       one constructor — create navigation params from a SRCDOC resource, whose response it gives the URL
-       `about:srcdoc` — so a resource riding any other destination is a document body nothing would parse, and
-       an `about:srcdoc` carrying none is the empty frame §4.8.5's arm used to produce. The pair is asserted
-       HERE because this is the one place all three callers converge, and it is ASSERTED rather than described
-       because the step reads the resource off one slot and the ADDRESS off another: a disagreement between the
-       two makes a Document whose body came from one navigation and whose origin, base URL and policy container
-       were determined for a different one. */
+    /* §7.4.5 reads a document resource only for `about:srcdoc`, so the two must arrive together: the job takes
+       the body from one slot and the address from another. Asserted here, where every caller converges. */
     DCHECK(document_resource == NULL || nav_address_has_prefix(ctx, address, "about:srcdoc"),
            "a document load was enqueued with §7.4.2.2's DOCUMENT RESOURCE on a destination that is not "
            "`about:srcdoc` — §7.4.5 \"Populating a session history entry\" reads a resource in exactly one "
            "constructor, create navigation params from a srcdoc resource, and that constructor states its own "
            "response's URL; a resource on any other address is a document body this load would hand to a frame "
            "whose origin, base URL and policy container were determined for somewhere else");
-    /* …AND §7.4.5's OTHER OPERAND OF THAT SAME CONSTRUCTOR, WHICH IS THE HALF NOTHING ASSERTED. create
-       navigation params from a srcdoc resource returns navigation params with TWO rows read off the entry and
-       not one: its response body is "the UTF-8 encoding of documentResource" and its about base URL is
-       "entry's document state's about base URL". §2.4.3 "Document base URLs"' fallback base URL makes the
-       second REQUIRED for exactly this Document — its first step is "if document is an iframe srcdoc
-       document", whose own steps are "Assert: document's about base URL is non-null" and "return document's
-       about base URL" — and core/dom/document.c states that assert from the other side. So a load carrying
-       the markup and no base URL does not show an EMPTY frame: it builds a Document that ABORTS the first time
-       anything in it resolves a relative URL, in a file that composed neither slot, under a message naming
-       whoever created the Document as at fault.
-       THE PAIR HOLDS TODAY BY TWO EXPRESSIONS HAPPENING TO AGREE, WHICH IS WHY IT IS ASSERTED RATHER THAN
-       DESCRIBED. All three callers spell the about base URL `strncmp(addr, "about:", 6) == 0 ?
-       document_base_url(ctx) : NULL`, and the assert above forces a resource's address to be `about:srcdoc`,
-       which starts with `about:` — so the consistency is a coincidence of two independent derivations, and a
-       fourth caller is all it takes to end it. The fourth is ALREADY NAMED, at this function's cross-instance
-       arm: that `DFAIL` says a peer handed §7.4.5's resource ALONE aborts in the peer's own §2.4.3, and a
-       peer's host routes the load it provisions back through THIS call — so the refusal lands here, where both
-       slots were composed, naming the field the notice would still not carry.
-       A DCHECK AND NOT A CHECK, because the asserted value is this codebase's own and a page cannot reach it:
-       `srcdoc` being specified forces the address, the address forces that ternary's live arm, and what the
-       arm answers is this engine's computation. What reaches it is a CALLER that stopped stating one.
-       RETIREMENT: this argument goes when the about base URL is read off ONE slot instead of re-derived per
-       caller. §7.4.1.2 "Document state" declares it as a row of the entry — "an about base URL, which is a
-       URL or null, initially null", "a snapshot of the initiator Document's document base URL" — and an entry
-       that holds it makes the two derivations one and this coincidence a construction. */
+    /* The srcdoc constructor also takes the entry's about base URL, which §2.4.3 "Document base URLs" requires
+       of an iframe srcdoc document. Every caller derives the base from the address, so the two agree today only
+       by coincidence, and a missing one would abort later in core/dom/document.c. */
     DCHECK(document_resource == NULL || about_base != NULL,
            "a document load was enqueued with §7.4.2.2's DOCUMENT RESOURCE and NO ABOUT BASE URL — §7.4.5 "
            "\"Populating a session history entry\"'s create navigation params from a srcdoc resource reads BOTH "
@@ -2578,11 +1983,8 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
            "initiatorBaseURLSnapshot: for a load this instance began it is the initiator's document base URL, "
            "and for a child whose document BODY crossed from another INSTANCE it is the field that has to "
            "cross beside the resource");
-    /* JS_NULL AND NOT THE EMPTY STRING, because `<iframe srcdoc="">` is a real and DIFFERENT destination: the
-       attribute is SPECIFIED, so §4.8.5's step 1 takes its arm and the frame shows an empty HTML document with
-       this document's origin and base URL. An absent resource is the other constructor entirely. The step asks
-       the SLOT (JS_IsString) and never the string, for the reason the about-base-URL slot beside it is asked
-       that way — `JS_ToCString(JS_NULL)` answers "null", which is four bytes of document. */
+    /* JS_NULL for no resource, because `<iframe srcdoc="">` has a real, empty one. The slot is tested and never
+       the string. */
     /* A POST resource rides as the pair [body, content-type], the body an ArrayBuffer copy of its bytes. */
     DCHECK(document_resource == NULL || post == NULL,
            "§7.4.2.2's documentResource is a string, a POST resource or null, and this load was given two arms");
@@ -2673,21 +2075,10 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JS_FreeValue(ctx, address);
 }
 
-/* §7.4.2.2's NAVIGATE, for a navigable this agent already holds. It RESOLVES the destination and ENQUEUES the
- * load; the document arrives later, which is what the spec says from both ends — `open()` hands back a
- * WindowProxy at its own call site, and the navigable it names is still showing what it was showing.
- *
- * THE ADDRESS IS RESOLVED AGAINST THE NAVIGATING DOCUMENT, not against the target's — §8.1.3.2 "Environment
- * settings objects"' API base URL (§4.4 stood here and is "Grouping content")
- * belongs to the document whose script ran, which for `open("/x", "_self")` happens to be the same document
- * and for `open("/x", "someFrame")` is not. Resolving it HERE and not in the job is that sentence: by the time
- * the job runs, the only document it could resolve against is the one being replaced.
- *
- * `documentResource` IS §7.4.2.2's OWN THIRD INPUT AND NOT AN ADDITION HERE — see navigable.h for what the
- * value is. It is CARRIED rather than read off the frame being navigated for the same sentence the address
- * above is resolved by: §4.8.5's *navigate an iframe or frame* passes "the value of element's srcdoc attribute"
- * off the ELEMENT in the initiating flow's DOM delta, and by the time the job runs the only document this
- * function could ask is the one being replaced. */
+/* §7.4.2.2's navigate for a navigable this agent holds: it resolves the destination and enqueues the load. The
+   address is resolved here, against the navigating document (§8.1.3.2's API base URL) and not the target's,
+   since when the job runs the only document left to ask is the one being replaced. `document_resource` is
+   carried for the same reason. */
 const char *navigable_history_handling(JSContext *ctx, const char *url, const char *requested)
 {
     const char *resolved = requested;
@@ -2738,18 +2129,14 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
 {
     char *addr = NULL;
     const Origin *origin = NULL;
-    /* §7.4.2.2 step 21's scheme test, answered by the one component that parses this destination — see
-       child_address, and the branch below for why it is served HERE and asserted unreachable at the create. */
+    /* §7.4.2.2 step 21's scheme test, from child_address. */
     bool is_javascript = false;
     int prov, driven;
     SandboxFlags target_flags;
 
     DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
-    /* AND IT IS ONE OF THIS AGENT'S, asked BEFORE anything is read off it. §7.1's rules for choosing a
-       navigable can hand this a navigable whose active document a PEER instance holds, and every fact the
-       navigation needs — its target snapshot params, its policy container, the Document it creates — belongs
-       to that instance. The check that used to catch this stood after the destination was resolved and spoke
-       about the DESTINATION's origin, which is a different question with a different answer. */
+    /* Asked before anything is read off the navigable: a remote one's snapshot params, container and Document
+       are its own instance's. */
     DCHECK(!window_proxy_is_remote(proxy),
            "§7.4.2.2's navigate was asked to navigate a navigable whose ACTIVE DOCUMENT a PEER instance holds "
            "— the navigation's target snapshot params, its policy container and the Document it creates are "
@@ -2761,29 +2148,19 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
         free(addr);
         return JS_UNDEFINED;   /* §7.4 step 4: the caller turns this into a SyntaxError */
     }
-    /* §7.4.2.2 step 21: "If url's scheme is `javascript`: … queue a global task on the navigation and traversal
-     * task source given navigable's active window to navigate to a javascript: URL … Return." Steps are counted
-     * over navigate's top-level list (16 is is-delaying-load-events, 17 the target snapshot). Nothing is fetched
-     * and no session history entry names the URL. Every navigation reaches §7.4.2.2 through this function
-     * (core/frame/location.c, core/html/hyperlink.c, core/html/html_iframe.c), so the branch is written once.
-     * It stands above step 15's fragment test, which no javascript: URL can satisfy: no entry's URL is one.
-     *
-     * §7.4.2.3.2 navigate to a javascript: URL, against this build:
-     * - Step 1's historyHandling is "replace" by navigable_history_handling (§7.4.2.1's must-be-a-replace).
-     * - Step 4, a security return, is asked here: `ctx` is the initiator, and window_proxy_same_origin_domain_of
-     *   compares it with the target's active document, document.domain included.
-     * - Step 5's CSP check answers "Allowed": only `form-action` (CSP §6.4.1.1) defines a pre-navigation check,
-     *   and it acts on cspNavigationType "form-submission", which no navigation through here has.
-     * - Step 6 evaluates in the target navigable's active document (evaluate a javascript: URL step 3), not
-     *   always `ctx`'s: `<a href="javascript:x=1" target="frame">` writes the frame's global. Its String arm (a
-     *   new Document) is a DFAIL in solver/engine.c, where the completion value exists.
-     * - Step 7's null arm runs the iframe load event steps for initialInsertion (navigable_javascript_url_null);
-     *   `initial_insertion` rides the queued row, true only from §4.8.5's post-connection steps.
-     * Named residual. Not covered: steps 2-3 (the ongoing navigation, set before the scheme branch by §7.4.2.2
-     * and tested by the task) and step 4 asked when the task runs, against the initiator origin snapshot. Next
-     * diff hands the navigation ID and that snapshot to the task's row. Absence shows as a load begun before a
-     * javascript: navigation of the same navigable committing after it, or a document.domain write between the
-     * two deciding nothing. */
+    /* §7.4.2.2 step 21: a `javascript:` URL is queued as a global task that navigates to it (§7.4.2.3.2), and
+       nothing is fetched. Every navigation comes through this function, so the branch is written once.
+
+       Of §7.4.2.3.2: step 1's historyHandling is "replace" (navigable_history_handling). Step 4 is asked here,
+       comparing the initiator with the target's active document. Step 5's CSP check allows, since only
+       `form-action` defines one and it acts on form submissions. Step 6 evaluates in the target's active
+       document, and its String result is a DFAIL in solver/engine.c. Step 7's null arm runs the iframe load
+       event steps for an initial insertion, which `initial_insertion` carries on the queued row. */
+
+    /* Named residual. Not covered: steps 2-3, the ongoing navigation, and step 4 asked when the task runs
+       against the initiator origin snapshot. Next diff builds: the navigation ID and that snapshot on the
+       task's row. Absence shows as: a load begun before a `javascript:` navigation of the same navigable
+       commits after it, or a document.domain write between the two decides nothing. */
     if (is_javascript) {
         if (!window_proxy_same_origin_domain_of(ctx, proxy)) {
             free(addr);
@@ -2799,64 +2176,23 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
         free(addr);
         return JS_DupValue(ctx, proxy);
     }
-    /* HTML §7.3.2.1 "Creating browsing contexts"' DETERMINE THE ORIGIN IS NOT ASKED HERE, AND THAT IS
-       §7.4.5's ORDER RATHER THAN A DEFERRAL.
-       §7.4.2.2 "Beginning navigation" never determines the destination's origin — it snapshots the INITIATOR's
-       ("set initiatorOriginSnapshot to sourceDocument's origin") and puts it on the document state. The
-       destination's origin is born one algorithm later, inside §7.4.5 "Populating a session history entry"'s
-       create-navigation-params-by-fetching: "set responseOrigin to the result of determining the origin given
-       RESPONSE'S URL, finalSandboxFlags, and entry's document state's initiator origin" — after the manual
-       redirect loop, and out of a flag set that the response's own CSP contributes to.
-       ASKING IT HERE ASKED A QUESTION WHOSE ANSWER DID NOT EXIST YET, and the answer it got was wrong in two
-       ways that are not edge cases: a request to this origin that 302s off it is a cross-instance document
-       this side would have called local, and a response carrying `Content-Security-Policy: sandbox` mints a
-       fresh opaque origin that no reading of the REQUEST url can produce. The load job below is where both
-       inputs exist, so §7.3.2.1 runs there, once, and the cross-agent question is asked of ITS answer.
-       WHAT THE JOB CARRIES IS THEREFORE THE INITIATOR'S ORIGIN — §7.4.2.2's initiatorOriginSnapshot, which is
-       an INPUT of this operation in the sense §scheduler means (this realm's document is the one whose script
-       ran, and by the time the job runs the only document it could ask is the one being replaced), where the
-       destination's origin is an OUTPUT of the fetch the job performs. */
-    /* AND THE ONE ARM WHERE THE TWO RUNS OF §7.3.2.1 MUST AGREE IS ASSERTED, so `child_address`'s answer is read
-       rather than discarded: an `about:` destination has no response, so the job's run sees the same null-URL/
-       about:blank case with the same source origin and must reach the same RECORD — steps 3 and 4 return
-       `sourceOrigin` itself, and that identity is what makes a `data:` document's about:blank child same origin
-       with it. Step 1 mints a fresh opaque origin under the sandboxed origin flag, which the two runs read from the
-       one snapshot, so only that case may answer two records. */
+    /* The destination's origin is not determined here. §7.4.2.2 only snapshots the initiator's, which the job
+       carries, and §7.4.5 determines the destination's from the response's URL and flags, since a redirect or a
+       sandbox directive changes it. */
+    /* For an `about:` destination this parse and the job's must give the same record, the initiator's own,
+       except under the sandboxed origin flag, which mints a new one each time. */
     DCHECK(strncmp(addr, "about:", 6) != 0 || (target_flags & SANDBOX_ORIGIN) || origin == origin_agent(),
            "§7.3.2.1's determine-the-origin answered something other than the INITIATOR's origin record for an "
            "`about:` destination — steps 3 and 4 return sourceOrigin ITSELF, and the load job re-runs the same "
            "algorithm over the same URL with the same source, so a second answer here means the two runs have "
            "come apart and the loaded Document would be cross-origin to the document that navigated it");
-    /* §7.1.7's INITIATOR POLICY CONTAINER — this document's, because THIS realm is the one whose script ran.
-       It is the whole container and never one of its items: §7.1.7's clone moves every item at once, and the
-       operation is what says whose clone it is. */
-    /* §7.4.2.2 "Beginning navigation" STEP 15 IS ASKED BY THE CALLER AND CLOSED HERE, which is the shape a
-       dispatch over "what is this destination" has to have: one component answers it (core/frame/
-       session_history.h's session_history_is_fragment_navigation, over the ACTIVE SESSION HISTORY ENTRY's URL)
-       and every consumer that must not serve an arm asserts it is unreachable for that arm. The number read 11
-       at every site that named this test, and step 11 is the lazy-load one — "if container is an iframe element
-       and will lazy load element steps given container returns true, then stop intersection-observing a lazy
-       loading element container and set container's lazy load resumption steps to null" — which has nothing to
-       do with fragments, so 11 is written down here rather than merely replaced and cannot be "corrected" back.
-       core/frame/location.c carries the depth-tracked count 15 came from and the two counts of this same
-       algorithm it agrees with.
-       WITHOUT THIS ASSERTION the fragment arm is silent rather than absent: a destination that differs from
-       the current address only in its fragment would be FETCHED, and the response would install a SECOND
-       Document over the one whose script is mid-flight —
-       every `location.hash = "#/route"` router torn down by its own route change, with nothing to say so.
-       IT IS NOT A SECOND OPINION. The predicate has one implementation and this is a reader of it, so a caller
-       that routes correctly and a caller that does not are told apart HERE rather than each deciding for
-       itself. `open(url, name)` at an address that differs only in its fragment is the route that reaches this:
-       §7.4.2.2 owes it §7.4.2.3.3 too, and what it needs is the same conversion core/frame/location.c's members
-       took — the member becomes a machine, because §7.4.2.3.3 runs the page's `navigate` and `popstate`
-       listeners and this function cannot suspend.
-       IT IS ASKED ONLY OF THIS REALM'S OWN NAVIGABLE, because §7.4.2.2 step 15 compares against the TARGET
-       navigable's active session history entry and this engine's session history is a PER-REALM record: asking
-       `ctx` about a navigable whose record is another realm's would answer a different navigable's question and
-       assert on the answer. A cross-navigable navigate (`open(url, "someFrame")`) therefore reaches this
-       unasked, which is a gap named at the one site that could close it rather than a silently different
-       answer — core/frame/session_history.c's sh_entries is where the one-navigable-per-record assumption is
-       already asserted, and giving the predicate a navigable is what lifts both. */
+    /* §7.4.2.2 step 15's fragment navigation is the caller's to take (session_history_is_fragment_navigation),
+       and asserted unreachable here: fetching a destination that differs only in its fragment would replace the
+       Document whose script is running. `open(url, name)` at such an address does reach this, and needs its
+       member to run §7.4.2.3.3 as a machine.
+
+       Asked only of this realm's own navigable, because session history is per realm: for another navigable's
+       it would answer about this one. */
     /* Step 15's first conjunct is "documentResource is null", so a POST to this address with a fragment is a
        cross-document navigation. */
     DCHECK(JS_VALUE_GET_PTR(proxy) != JS_VALUE_GET_PTR(document_window_proxy(ctx)) || post != NULL ||
@@ -2870,14 +2206,8 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
            "the CALLER: make it a step machine that asks session_history_is_fragment_navigation before it gets "
            "here and drives session_history_fragment_nav_run when the answer is yes, exactly as "
            "core/frame/location.c's setters and its assign/replace do");
-    /* §7.4.2.2 "Beginning navigation", for a url that matches `about:blank` or is `about:srcdoc`: "Set
-       documentState's about base URL to initiatorBaseURLSnapshot" — the INITIATOR is the document whose script
-       ran, which is this realm, and its base URL is what a relative URL inside the loaded `about:blank`
-       Document must resolve against. It is decided HERE for the reason the address above is decided here
-       rather than in the job. */
-    /* The surface row's provenance is this operation's: §7.4.2.2's navigate is reached by running the page's
-       code (a `location` assignment, a form submission, a link activation, an `open()` at a named navigable).
-       The load's request states the path of the flow that makes it (nav_path_marks). */
+    /* §7.4.2.2's about base URL, the initiator's, taken now for the reason the address is. */
+    /* The provenance of the surface row is the running path's. */
     prov = engine_prov_of_running_path();
     driven = engine_driven_of_running_path();
     navigable_record_destination(ctx, addr, post, prov, driven);
@@ -2975,7 +2305,6 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
                              nav_snapshot_sandbox_flags(ctx, proxy));
 }
 
-/* ---- §7.4.2.2's navigate with its cross-document navigate event --------------------------------------------- */
 #define NAV_NAVIGATE_STAGES(X)                                                                                  \
     X(NAV_NAVIGATE_SANDBOX, "HTML §7.4.2.2 navigate step 6 (if sourceDocument's node navigable is not allowed by " \
                             "sandboxing to navigate navigable given sourceSnapshotParams, whose has transient " \
@@ -3320,23 +2649,16 @@ int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_
     return r;
 }
 
-/* ---- HTML §7.4.3 "Reloading and traversing"'s RELOAD ------------------------------------------------------
- *
- * See navigable.h for why it is its own algorithm and why it is a machine. What is here is the four steps and
- * the one place they collapse.
- *
- * ONE REST POINT: step 1.4's navigate event, whose own rest points belong to its work record. Steps 2-4 run
- * none of the page's code and are the tail of the entry the dispatch answers on. */
+/* HTML §7.4.3 "Reloading and traversing", reload a navigable (see navigable.h). It rests only at step 1.4's
+   navigate event; steps 2-4 run no page code. */
 #define NAV_RELOAD_STAGES(X)                                                                                \
     X(NAV_RELOAD_EVENT, "HTML §7.4.3 step 1 (fire a push/replace/reload navigate event at the navigation "   \
                         "API with navigationType \"reload\", isSameDocument false, destinationURL the "      \
                         "navigable's active session history entry's URL, and navigationAPIState that "       \
                         "entry's navigation API state), then steps 2-4")
 enum { NAV_RELOAD_STAGES(JS_STEP_STAGE_ENUM) };
-/* NO STEPS ARRAY BESIDE THE ENUM, and that is the sub-machine shape rather than an omission: a label list is
-   what a MEMBER's declaration carries into JSTrampStepDef so a parked flow can say where it is, and this
-   record's stage is a byte inside the member that hosts it (core/frame/location.c's, whose own list names the
-   stage this one rests under). core/frame/session_history.c's §7.4.2.3.3 record is declared the same way. */
+/* No step labels: this record's stage is a byte in the member that hosts it (core/frame/location.c), whose own
+   list names the stage it rests under. */
 #define NAV_RELOAD_ALGORITHM "HTML §7.4.3 reload a navigable"
 
 void navigable_reload_start(NavigableReloadWork *w)
@@ -3349,8 +2671,7 @@ void navigable_reload_start(NavigableReloadWork *w)
     navigate_event_fire_work_start(&w->fire);
 }
 
-/* THE WHOLE OWNERSHIP DECLARATION, and there is no `release` beside it: everything this record holds is a
-   JSValue this visit names, so the teardown frees them through the one list. */
+/* Every owned value is named here, so there is no `release`. */
 void navigable_reload_visit(JSContext *ctx, NavigableReloadWork *w, JSStepVisit *v)
 {
     v->val(ctx, &w->url);
@@ -3365,22 +2686,11 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
            NAV_RELOAD_ALGORITHM " was begun twice over one work record — a reload holds ONE destination and "
            "fires ONE navigate event, and the second begin would leave the first event ongoing at the "
            "Navigation with nothing left holding its destination");
-    /* HTML §7.4.3 Reloading and traversing's STEP 1.2 AND STEP 1.3, WHICH ARE ONE READ OF THE ACTIVE ENTRY:
-       "Let destinationNavigationAPIState be navigable's active session history entry's navigation API state.
-       If navigationAPIState is not null, then set destinationNavigationAPIState to navigationAPIState."
-       §7.2.4's `reload()` passes null, so the entry's state IS the answer — which is what a page's own
-       `navigate` listener reads back out of `event.destination.getState()`.
-       STEP 1.4's destinationURL is the same entry's URL, for the reason navigable.h gives: it and the
-       Document's address are two fields with two writers. */
+    /* HTML §7.4.3 steps 1.2 and 1.3: the active entry's navigation API state, since `reload()` passes null.
+       Step 1.4's destinationURL is the same entry's URL, which is not always the Document's address. */
     w->url = session_history_active_entry_url(ctx);
     state = session_history_active_entry_navigation_state(ctx);
-    /* STEP 1.4: "let continue be the result of FIRING A PUSH/REPLACE/RELOAD NAVIGATE EVENT at navigation with
-       navigationType set to \"reload\", isSameDocument set to FALSE, userInvolvement set to userInvolvement,
-       destinationURL set to navigable's active session history entry's URL, navigationAPIState set to
-       destinationNavigationAPIState, and apiMethodTracker set to apiMethodTracker."
-       ITS classicHistoryAPIState IS NULL, which is the wrapper's own default and the same asymmetry
-       §7.4.2.3.3 has: §7.2.5's `pushState` is the one caller that serializes bytes to pass, and §7.4.1.1 says
-       an entry's classic history API state "is never carried over". */
+    /* Step 1.4, with a null classicHistoryAPIState. */
     navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, "reload", w->url,
                                                   /*is_same_document*/ false, /*classic_state*/ NULL, state,
                                                   USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
@@ -3388,37 +2698,15 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
     JS_FreeValue(ctx, state);
 }
 
-/* §7.4.3 STEPS 2-4, IN THE ONE SHAPE THIS ENGINE POPULATES A DOCUMENT IN — and the assertion below is what
- * says where that shape and the standard's part company, at the site rather than in prose.
- *
- * WHAT THE STANDARD DOES: step 2 sets the active entry's document state's RELOAD PENDING, step 3 takes the
- * traversable, and step 4 appends the traversal steps that apply the reload history step — §7.4.6.1's entry
- * point, which re-enters apply-the-history-step at the CURRENT step with navigationType "reload". Inside it
- * `reload pending` does exactly one thing: it is the second conjunct of the update-only test ("if
- * displayedEntry IS targetEntry and targetEntry's document state's reload pending is FALSE"), which is what
- * stops a reload from taking the exit a `pushState` takes and makes it re-populate instead. Then §7.4.5's
- * populate the history entry's document fetches, and §7.4.6.1's second half deactivates the displayed Document
- * (pageswap, unload-a-document-and-its-descendants, pagehide) and activates the entry over the new one.
- *
- * WHAT THIS ENGINE DOES: the populate, the deactivate and the activate are ONE operation here — §7.4 step 14's
- * document-load job, which fetches, builds the Document and its realm, moves the navigable's binding
- * (window_proxy_navigate) and unloads the outgoing document. §7.4.2.2's own cross-document navigate takes
- * exactly the same collapse, so a reload built on it is not a second approximation; it is the same one.
- *
- * RELOAD PENDING IS THEREFORE NOT WRITTEN, and that is a decision rather than an omission. Its only reader in
- * the standard is a test inside apply-the-history-step, and this path does not go through apply-the-history-
- * step at all — a field with a writer and no reader is the mirror of the defect CLAUDE.md's §Architecture
- * names, and it would read as evidence that the traversal machinery had been wired up when it had not. It
- * lands with §7.4.6.1's cross-document arm (core/frame/session_history.c already crashes by name where that
- * arm belongs), which is also the diff that gives this function somewhere to append traversal steps TO.
- *
- * WHAT THE COLLAPSE COSTS IS THE ENTRY, and that is what the last assertion measures. §7.4.3 re-populates the
- * navigable's EXISTING entry and keeps its document state, so a reload preserves `history.length`,
- * `history.state` and every entry a page pushed; this build populates by installing a NEW Document in a NEW
- * realm, and session_history_install_document starts that realm's list fresh at step 0. The two agree exactly
- * while the active entry IS step 0 — which is every reload of a page that has not called `pushState` — and
- * disagree silently the moment it is not, so that is the condition, at the site, in a form the next reader can
- * re-run rather than take on trust. */
+/* §7.4.3 steps 2-4. The standard marks the entry's document state reload pending and applies the reload history
+   step (§7.4.6.1), which repopulates the entry, deactivates the displayed Document and activates the new one.
+   Here all of that is the document-load job, as it is for a cross-document navigate. Reload pending is not
+   written, because only apply-the-history-step reads it. */
+
+/* Named residual. Not covered: the entry a reload repopulates. The new Document's realm starts its session
+   history at step 0, which is right only while the active entry is step 0, as asserted below. Next diff builds:
+   §7.4.6.1's cross-document arm in core/frame/session_history.c, with the reload appended to it. Absence shows
+   as: a page that called `pushState` and then reloads loses its entries. */
 static void nav_reload_enqueue(JSContext *ctx, const char *addr)
 {
     JSValueConst proxy = document_window_proxy(ctx);
@@ -3427,9 +2715,8 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
            NAV_RELOAD_ALGORITHM " ran in a realm whose Document has no navigable — §7.2.4's `reload()` returns "
            "at its own step 2 when the relevant Document is null, so a realm with no WindowProxy at all "
            "reached this past a check that was supposed to have stopped it");
-    /* §7.4.6.1 says a reload "is always treated as if it were done by the navigable ITSELF, even in cases like
-       parent.location.reload()", so the target is this realm's own navigable and never a peer's — which is
-       also what makes the initiator facts below this realm's to state. */
+    /* §7.4.6.1 treats a reload as done by the navigable itself, so the target is this realm's own and the
+       initiator facts below are this document's. */
     DCHECK(!window_proxy_is_remote(proxy),
            NAV_RELOAD_ALGORITHM " was asked to reload a navigable whose ACTIVE DOCUMENT a PEER instance holds "
            "— §7.4.5's populate builds that Document, its policy container and its origin in the instance that "
@@ -3447,53 +2734,16 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
            "re-populating instead of letting that install mint a first entry — which is the same diff that "
            "makes a cross-document NAVIGATION stop resetting the history, and the diff §7.4.6.1's "
            "cross-document apply-the-history-step needs under it");
-    /* §7.4.5's INITIATOR BASE URL for an `about:` destination, and §7.1.7's initiator policy container: for a
-       reload BOTH are this document's own, which is not the §scheduler shortcut it would be for a navigation.
-       §7.4.6.1 states it — "we treat this situation as if navigable navigated itself" and
-       "potentiallyTargetSpecificSourceSnapshotParams … the result of snapshotting source snapshot params given
-       navigable's ACTIVE DOCUMENT" — so the operation's initiator IS the target here, and reading the target
-       is reading the operation's own input. They are still read at the ENQUEUE and never inside the job, for
-       the reason navigable_load_enqueue states: by the time the job runs the only document it could ask is the
-       one being replaced.
-       THE PROVENANCE IS THIS RELOAD'S OWN PATH. §7.4.3's reload is `location.reload()` and the traversal
-       members beside it — the page's own code, every time — so the fact that decides it is the same one every
-       other running-code act asks. A reload of a document that only exists because a gate was forced is still
-       a request no client makes, which is why this is the running path's answer and not the address's. */
-    /* §7.4.5 "Populating a session history entry"'s RESOURCE FOR A RELOAD IS THE ENTRY'S, AND THAT IS WHY IT IS
-       READ HERE RATHER THAN CARRIED. §7.4.3 "Reloading and traversing" takes no `documentResource` argument at
-       all — it re-populates the navigable's EXISTING session history entry — and §7.4.5's attempt-to-populate
-       opens with "let documentResource be entry's document
-       state's resource", handing a STRING to create navigation params from a SRCDOC resource and anything else
-       to the fetching constructor. So the resource is one of the few facts a reload may legitimately read off
-       the object it acts on, in exactly the sense §scheduler's "an operation that becomes a work item takes its
-       inputs with it" draws the line: the initiator, the base URL and the policy container are facts about the
-       OPERATION and are resolved above at this enqueue, and the resource is a fact about the ENTRY, which is
-       the one thing here that outlives the navigation that first carried one.
-       A CRASH USED TO STAND HERE and its argument is retired rather than deleted, because a reader who finds
-       the resource riding only the load job will re-derive it: it said §7.4.5 reads the markup off the entry,
-       that this build held no such field, and that reloading an `about:srcdoc` destination would therefore show
-       an EMPTY document where a browser re-shows the frame's markup — a wrong answer rather than a narrower
-       one. session_history.h's document-state resource is that field; the write is at the load's own creation
-       stage, where the entry first exists.
-       A POST-populated entry holds its POST resource, every other `JS_NULL`; the SLOT says so, not the length: an
-       `about:blank` reload has no resource and takes §7.4.5's other arm, while `<iframe srcdoc="">` has a real
-       empty one. The PAIRING of a resource with the one address that may carry it stays navigable_load_enqueue's
-       own assert — the one place every load converges — and this call hands it the entry's URL and the entry's
-       resource together, so the two cannot come from different navigations.
-       NAMED RESIDUAL — §7.4.5's ABOUT BASE URL FOR A RELOAD IS ALSO THE ENTRY'S AND IS STILL READ OFF THE
-       DOCUMENT. WHAT IS NOT COVERED: §7.4.2.2 sets the new document state's about base URL to its
-       `initiatorBaseURLSnapshot`, and §7.4.5's srcdoc constructor takes its own about-base-URL row from that
-       same field of the entry — while the line below answers `document_base_url(ctx)`, which for a Document
-       that carries its own `<base href>` is §2.4.3 "Document base URLs"' document base URL step 2, "otherwise,
-       return the frozen base URL of the first base element in document that has an href attribute, in tree
-       order", rather than the initiator's snapshot the entry holds. The code is right for every `about:`
-       document without one — the same answer an `about:blank` reload already takes — so this is narrower than
-       the section rather than wrong about it. WHAT THE NEXT DIFF BUILDS: the about base URL as a second member of
-       core/frame/session_history.c's document state, written at the same creation stage this resource is and
-       read here beside it — which also ends the `about:` prefix test below, since the entry either holds one or
-       does not. HOW ITS ABSENCE WOULD SHOW: a reloaded `about:` document whose markup carries `<base href>`
-       resolves its relative URLs against a base that MOVES with each reload, because each one freezes that
-       element against the previous freeze's answer instead of against the initiator's. */
+    /* §7.4.5's initiator base URL and §7.1.7's initiator container are this document's own, because §7.4.6.1
+       treats the navigable as navigating itself. Read at the enqueue, before the document is replaced. The
+       provenance is the running path's, since a reload is the page's own act. */
+    /* §7.4.5 takes the document resource from the entry, so a reload reads it there. The slot says whether there
+       is one: `<iframe srcdoc="">` has an empty resource and an `about:blank` has none.
+
+       Named residual. Not covered: the about base URL, which §7.4.5 also takes from the entry's document state and
+       this reads off the document. The two differ only for an `about:` document with its own `<base href>`. Next
+       diff builds: the about base URL in core/frame/session_history.c's document state, written where the resource
+       is. Absence shows as: such a document's relative URLs resolve against a base that moves with each reload. */
     {
         JSValue entry_resource = session_history_active_entry_resource(ctx);
         const char *resource = JS_IsString(entry_resource) ? JS_ToCString(ctx, entry_resource) : NULL;
@@ -3563,14 +2813,10 @@ int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSV
            NAV_RELOAD_ALGORITHM " was driven over a record nothing began — navigable_reload_begin is what takes "
            "the destination off the active session history entry, and an algorithm with no destination has "
            "nothing to ask the page about and nothing to populate");
-    /* §7.4.3 STEP 1.4, DRIVEN. It owns every rest point past this line — the `navigate` dispatch, and
-       §7.2.6.8's abort at either of the two steps that perform one — and re-enters itself at whichever of them
-       its own record holds, so a resume here runs none of this algorithm's steps again. */
+    /* Step 1.4, driven. A resume continues inside its own record and repeats none of this algorithm. */
     r = navigate_event_fire_run(ctx, &w->fire, in, out_cb, out_argc, &proceed);
     if (r != 0) return r;
-    /* STEP 1.5: "If continue is false, then RETURN." A cancelled reload is not an error and has no observable
-       of its own — §7.2.4's `reload()` answers undefined either way — so this is the same 0 a completed
-       reload returns. */
+    /* Step 1.5: a canceled reload returns as a completed one does. */
     if (!proceed) return 0;
     addr = document_address_example(ctx, w->url);
     nav_reload_enqueue(ctx, addr);
@@ -3594,48 +2840,24 @@ char *navigable_javascript_url_source(const char *url, size_t *out_n)
            "evaluate a javascript: URL was handed a URL of another scheme — step 2 removes a prefix that is "
            "not there, and what would run is the whole URL");
     encoded = url + (sizeof SCHEME - 1);
-    /* Step 3: "Let scriptSource be the UTF-8 decoding of the percent-decoding of encodedScriptSource."
-       TWO ALGORITHMS, AND THE SECOND IS NOT A FORMALITY. URL §1.3's percent-decode answers a BYTE SEQUENCE —
-       "let output be an empty byte sequence … append byte to output" — and `%XX` reaches every one of the 256,
-       so what comes back is not text and is not this engine's UTF-8. The decode is what makes it a string, and
-       the standard's own note beside percent-decode says why it cannot be skipped: "using anything but UTF-8
-       decode without BOM when input contains bytes that are not ASCII bytes might be insecure".
-       IT IS ENCODING §6's UTF-8 DECODE, NOT THE WITHOUT-BOM HOOK the rest of this tree runs. HTML links this
-       step at `#utf-8-decode`, whose first two steps are "let buffer be the result of peeking three bytes from
-       ioQueue … if buffer is 0xEF 0xBB 0xBF, then read three bytes from ioQueue" — and §6 says which callers
-       get which: "for decoding, UTF-8 decode is to be used by new formats. For identifiers or byte sequences
-       within a format or protocol, use UTF-8 decode without BOM". A script source is a format's text; a host
-       and a urlencoded name are identifiers within one, which is why url.c runs the other hook.
-       WHAT THIS ENGINE DID BEFORE, and it is not a rounding error: the percent-decoded bytes went to the
-       compiler as they came, so `javascript:%FF` handed the lexer a byte no UTF-8 sequence contains and the
-       page got a SyntaxError from quickjs's `next_token` ("invalid UTF-8 sequence") where the "replacement"
-       error mode puts one U+FFFD in the source and the program RUNS; and `javascript:x='%ED%A0%80'` went the
-       other way, compiling a lone surrogate — which that decoder accepts and this one replaces — into a string
-       no browser's decoder can produce. A `javascript:` URL is a sink whose breakout is constructed from the
-       bytes that survive to it, so a decode that disagrees with the browser's mis-places every one of them. */
+    /* §7.4.2.3.2's evaluate a javascript: URL step 3, the UTF-8 decode of the percent-decoded source. URL
+       §1.3's percent-decode gives bytes, `%FF` included, and Encoding §6's UTF-8 decode makes them text, with
+       U+FFFD for a malformed sequence. It is not the "without BOM" hook, which is for identifiers. A payload's
+       position depends on which bytes survive this. */
     {
         size_t rawn = 0;
         char *raw = url_percent_decode(encoded, strlen(encoded), &rawn);
         source = encoding_utf8_decode(raw, rawn, &n);
         free(raw);
     }
-    /* AND THE RESULT IS A SCALAR VALUE STRING, which is what the error mode buys and is asserted rather than
-       assumed: "replacement" answers U+FFFD for every malformed sequence, so nothing ill-formed can leave that
-       hook. It is asserted HERE because of what this source reaches — a lexer that rejects an ill-formed byte
-       outright (quickjs.c's `invalid_utf8`), so the day the two disagree the page loses its program and the
-       only symptom is a SyntaxError the browser does not have. */
+    /* The lexer refuses ill-formed UTF-8, so a decode that let any through would lose the page's program to a
+       SyntaxError. */
     DCHECK(encoding_is_scalar_value_string(source, n),
            "the UTF-8 decode of a javascript: URL's script source answered bytes that are not well-formed — "
            "Encoding §6's hook runs its decoder in \"replacement\" error mode, which makes every malformed "
            "sequence a U+FFFD, so this is the decoder contradicting its own error mode and what it reaches is "
            "a compiler that refuses the byte rather than the program");
-    /* A U+0000 IN THIS SOURCE IS ORDINARY AND IS NO LONGER ASSERTED AGAINST. A `strlen(source) == n` DCHECK
-       stood here and named what to build — "build the queue over a length" — and the queue is built over one:
-       engine_queue_javascript_url takes `(source, n)` and the row carries both to the compiler. The assertion
-       is DELETED rather than weakened, because the state it forbade is the state the spec produces: step 3's
-       percent-decode is URL §1.3 "Percent-encoded bytes", whose output is a BYTE SEQUENCE that `%XX` reaches
-       every value of, and ECMAScript §11.1 "Source Text" says every code point from U+0000 up may occur in
-       source text. `javascript:x='%00'` is a program, not a malformed URL. */
+    /* The source may contain U+0000 (`%00`), so its length goes with it. */
     *out_n = n;
     return source;
 }
@@ -3670,35 +2892,15 @@ void navigable_javascript_url_null(JSContext *target)
     JS_FreeValue(target, container);
 }
 
-/* §7.1's RULES FOR CHOOSING A NAVIGABLE, for the four KEYWORD targets — the ones whose leading underscore says
- * "reuse a navigable" rather than "name a new one". `_blank` is the odd one: it is the only keyword that means
- * CREATE, which is why it answers JS_UNDEFINED here and every other answer is a navigable to navigate.
- * A NON-KEYWORD name that matches an existing navigable is the fifth rule and is NOT built: it needs the
- * familiar-with walk over the navigable tree, and the tree's children are the iframe elements' — so it is the
- * next piece, and until it is here such a name creates a new navigable and is GIVEN that name, which is what
- * the same rule says for a name that matches nothing. */
-/* §7.1'S FIFTH RULE — a target that is a NAME rather than a keyword names a navigable to REUSE when one with
- * that name is FAMILIAR WITH the source. What follows is that search, and both halves of it are the spec's.
- *
- * WHERE IT LOOKS. A navigable is reachable two ways and neither is a registry keyed by document: DOWN the
- * document tree (a navigable's children are its active document's iframes, walked from the tree on every ask so
- * the answer is this flow's), and ACROSS the browsing context group (the top-level traversables this agent has
- * opened, which no document holds a reference to — a page may drop `open()`'s return value and the window is
- * still there to be targeted, so the GROUP holds them, exactly as a browser does).
- *
- * THE GROUP LIST IS A JS ARRAY, and that is load-bearing rather than convenient. A navigable one forked arm
- * opened must be invisible to its sibling — otherwise `open(url, "x")` in arm A is found and navigated by arm
- * B, which is two timelines sharing a window. An array's mutations are property writes, so the COW delta
- * captures them per flow for free and the list parks and resumes with the flow like everything else; a
- * malloc'd list would have needed its own delta kind and would have leaked its entries past every unapply.
- *
- * FAMILIAR WITH reduces to "in this agent" here, and that is not a simplification: an instance IS an
- * origin-keyed agent cluster (SECURITY.md), so every navigable this walk can reach is same origin with the
- * source by construction, which is §7.1's first familiar-with clause. A cross-origin navigable is a peer's and
- * is not in this heap to be found.
- *
- * IT DOES NOT MATERIALIZE ANYTHING. An unmaterialized navigable holds the about:blank Document §7.4 created it
- * with, which has no iframes, so there is nothing below it to walk — see window_proxy.h. */
+/* HTML §7.3.1.7 "Navigable target names", the keyword targets. `_blank` creates a navigable, so it answers
+   JS_UNDEFINED; the others answer an existing one. */
+/* §7.3.1.7's search for a navigable by name. It looks down the document tree, read from the tree at each ask so
+   that the answer is this flow's, and across the browsing context group, whose list holds the top-level
+   traversables this agent opened, since a page may drop the handle `open()` returned.
+
+   The group's list is a JS Array so that the delta captures its writes: a navigable one arm opened is invisible
+   to its sibling. "Familiar with" holds for everything found, because every navigable in this instance is same
+   origin. Nothing is materialized: a navigable with no realm holds about:blank, which has no iframes. */
 static JSValue g_group = JS_UNDEFINED;   /* the browsing context group's top-level traversables (baseline) */
 /* The navigables this instance was rooted in whose §7.3.1.3 parent is a peer's: the roots of this agent's subtrees
    that no walk from a top-level traversable reaches, since the walk does not descend through a navigable whose
@@ -3706,28 +2908,14 @@ static JSValue g_group = JS_UNDEFINED;   /* the browsing context group's top-lev
    that took it (navigable_root_take). */
 static JSValue g_peer_parented = JS_UNDEFINED;
 
-/* THE ONE WALK OVER THE NAVIGABLE TREE, in HTML §7.3.1.5 "Related navigable collections" order, as an Array of
-   WindowProxy (owned). Every navigable reachable from `root`, `root` first.
-   PRE-ORDER, and that is the spec's own construction rather than a choice: inclusive descendant navigables of a
-   Document is «that Document's node navigable» followed by its DESCENDANT navigables, and the descendants step
-   walks the navigable containers in shadow-including tree order EXTENDING with each one's content navigable's
-   active document's INCLUSIVE descendant navigables — one container's whole subtree before the next container,
-   which is depth-first pre-order. §7.3.1.5 states the contract it wants callers to read: "The return values of
-   these algorithms are ordered so that parents appears before their children. Callers rely on this ordering."
-   Children are pushed in REVERSE so they pop in tree order; a stack walked forwards reports a container's
-   frames back to front.
-   THE WALK IS ITERATIVE, over an explicit worklist, and that is the rule rather than a preference: a tree walk
-   written as a self-call is C-to-C recursion whose depth is the PAGE's iframe nesting, which is the page's to
-   choose — the same reason every call in this engine trampolines onto the heap. The worklist IS the stack, in a
-   place a walk can be measured and, when this becomes a step machine, suspended.
-   IT FILTERS ONLY WHAT IS NOT A NAVIGABLE TO VISIT AT ALL — something that is not a WindowProxy, and a closed
-   one, which §7.3.1.6 destroyed. Everything else is EMITTED and each caller applies its OWN filter; what they
-   share is the ORDER, which is the spec's and not theirs.
-   IT DOES NOT MATERIALIZE ANYTHING: an unmaterialized navigable still holds the initial about:blank Document
-   it was created with, which has no navigable containers, so "not materialized" and "no children" are one
-   answer (window_proxy.h). That test is also what keeps a PEER's navigable out of the descent — a proxy over a
-   document this agent does not hold carries no realm, so window_proxy_realm, which crashes for one, is never
-   reached with one. */
+/* Every navigable reachable from `root`, root first, as an Array of WindowProxy (owned), in HTML §7.3.1.5
+   "Related navigable collections" order. That is depth-first pre-order, a container's whole subtree before the
+   next container, and callers rely on parents coming before children. Children are pushed in reverse so they
+   pop in tree order.
+
+   Iterative, because the page chooses the depth. Only a value that is no WindowProxy and a closed navigable are
+   left out; each caller filters the rest. Nothing is materialized: a navigable with no realm has no children,
+   and a peer's has none here, so window_proxy_realm is never asked about one. */
 static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
 {
     JSValue out = JS_NewArray(ctx), stack = JS_NewArray(ctx);
@@ -3745,8 +2933,7 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
             JSContext *realm;
             int i, n;
 
-            /* ASSERTED BEFORE THE REALM IS ASKED FOR, because window_proxy_realm CRASHES for a peer's and would
-               then report the descent as a missing capability rather than as this walk's broken assumption. */
+            /* Before the realm is asked for, which crashes for a peer's. */
             DCHECK(!window_proxy_is_remote(proxy),
                    "a navigable this agent does not hold answered as materialized — the walk would descend "
                    "into a peer's document out of this heap");
@@ -3763,16 +2950,8 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
     return out;
 }
 
-/* HTML §7.3.1.7 "Navigable target names", find a navigable by target name: "For each navigable of the inclusive
-   descendant navigables of documentToSearch … if navigable's target name is name, then return navigable." The
-   FIRST match in §7.3.1.5's order wins, and that order is pre-order — for a root with children A and B where A
-   has a child named `t` and B is itself named `t`, the answer is A's child. It was breadth-first here, which
-   answered B, justified by a claim that the spec wants the navigable NEAREST the source; §7.3.1.7 and §7.3.1.5
-   contain no such notion, so the comment that said so is gone with the loop it described.
-   IT FILTERS NOTHING nav_preorder emits. An UNMATERIALIZED navigable is a candidate — §7.3.1.7 reads a target
-   name off the navigable's active session history entry's document state, which the create stated, and no part
-   of that needs a realm. It is exactly the window `open(url, "t")` made that nothing has read through yet, so
-   skipping it would open a SECOND window under a name that is already taken. */
+/* §7.3.1.7's find a navigable by target name: the first match in nav_preorder's order. A navigable with no realm is
+   a candidate, because its name is on the navigable; skipping it would open a second window under a taken name. */
 static JSValue nav_find_in_tree(JSContext *ctx, JSValueConst root, const char *name)
 {
     JSValue all = nav_preorder(ctx, root), hit = JS_UNDEFINED, len;
@@ -3797,7 +2976,7 @@ static JSValue nav_find_in_tree(JSContext *ctx, JSValueConst root, const char *n
    instance has not materialized has no document to run a lifecycle for, and a peer's is not this agent's to
    answer for at all. */
 /* One tree of `out`, filtered — see navigable_tree_order. `nout` is carried across the trees so the caller
-   still receives ONE list in ONE order. */
+   still receives one list in one order. */
 static void nav_append_tree(JSContext *ctx, JSValueConst out, uint32_t *nout, JSValueConst root)
 {
     JSValue all = nav_preorder(ctx, root), len;
@@ -3815,25 +2994,11 @@ static void nav_append_tree(JSContext *ctx, JSValueConst out, uint32_t *nout, JS
     JS_FreeValue(ctx, all);
 }
 
-/* See navigable.h. The ORDER is nav_preorder's; what is this walk's own is the FILTER and the SET OF ROOTS.
- *
- * IT IS EVERY TOP-LEVEL TRAVERSABLE OF THE GROUP AND NOT ONLY THE ASKING DOCUMENT'S, and that is the whole
- * difference between "this document's frames" and "this agent's documents" — which is what all three of its
- * consumers are about. §8.1.1 gives a similar-origin window agent ONE event loop, so §8.1.7.3's document list,
- * §8.7's timer task source and §13.2.7's load lifecycle are agent facts; each of them asked this function and
- * each of them got one TREE. An AUXILIARY navigable is a top-level traversable of its own (§7.3.1.7 step 8),
- * reachable from the group and from nothing else, so a `window.open()`ed popup was in NONE of those three
- * lists: its document never left "loading", so it never fired DOMContentLoaded, never fired `load`, never
- * fired `pageshow`, and its timers and rendering opportunities did not exist either. A popup that posts back to
- * its opener from a `load` listener — which is how WPT's own /common/PrefixedPostMessage.js resource documents
- * are written — therefore posted nothing, ever, and the opener waited.
- * THE ASKING DOCUMENT'S TREE COMES FIRST and the group's other roots follow it, so the order within the tree
- * every existing caller was already seeing is unchanged; what is added is appended. The root traversable is
- * skipped when the group also holds it, exactly as navigable_choose_name's step 9 loop skips it, because a
- * duplicate here is a document whose lifecycle stage would be asked for twice in one pass.
- * THE FILTER IS UNCHANGED AND IS WHAT KEEPS THIS FREE: an unmaterialized navigable is still not in the list, so
- * widening the roots adds the popups a page actually opened and not one entry per navigable a forced-execution
- * frontier ever created. */
+/* See navigable.h. The order is nav_preorder's; the filter and the roots are this function's.
+
+   The roots are every top-level traversable of the group, the asking document's first and never twice, because
+   the callers ask about the agent: its one event loop's document list, timers and load lifecycles include a
+   popup's. A navigable with no realm is left out. */
 JSValue navigable_tree_order(JSContext *ctx)
 {
     JSValue top = window_proxy_top_navigable(ctx, document_window_proxy(ctx));
@@ -3882,13 +3047,8 @@ JSValue navigable_tree_order(JSContext *ctx)
     return out;
 }
 
-/* HTML §7.3.1.7 "Navigable target names" spells its four reserved tokens as "an ASCII case-insensitive match",
- * and this component compared them with `strcmp` — so `window.open(u, "_SELF")` opened a window where the spec
- * navigates the current navigable, and `open(u, "_ToP")` did the same. The corpus tests this by name:
- * `choose-_self-002.html`, `choose-_parent-004.html` and `choose-_top-003.html` all carry "(case-sensitivity)"
- * in their titles, and `choose-_top-003-iframe-2.html` opens with the literal spelling `"_ToP"`.
- * NOT `strcasecmp`, WHICH IS THE LOCALE'S — the spec says ASCII, and a Turkish locale folds `I` to `ı`. The
- * keyword is always the lower-case literal, so only the left operand needs folding. */
+/* §7.3.1.7 matches its four keywords ASCII case-insensitively. Not strcasecmp, which uses the locale. `keyword`
+   is already lower case. */
 static bool target_name_is(const char *name, const char *keyword)
 {
     size_t i;
@@ -3902,37 +3062,20 @@ static bool target_name_is(const char *name, const char *keyword)
     return name[i] == '\0';
 }
 
-/* §7.3.1.7 "Navigable target names", FIND A NAVIGABLE BY TARGET NAME, given `name` and this navigable.
- *
- * THE SUBTREES ARE SEARCHED IN REVERSE ORDER, AND THAT IS THE HALF THIS FUNCTION DID NOT HAVE. Step 3 offers an
- * IMPLEMENTATION-DEFINED choice of two subtree lists (the spec's own Issue #10848 tracks settling it), and this
- * engine takes the first, « currentNavigable's traversable navigable, currentNavigable » — which step 6 then
- * walks "in reverse order", so THIS navigable's own subtree is searched FIRST and the traversable's whole tree
- * second. This function started at the traversable and never looked at the requestor's subtree at all, so a
- * name held by BOTH a child of the requestor and a sibling of it answered the SIBLING — the requestor's own
- * frame lost to a stranger's. `duplicate-name-order.html` asserts exactly that, in exactly those words:
- * `subtree first`, then `then the rest of the tree`, then `then other pages`.
- * The first match wins in each tree rather than the best — §7.3.1.7 and §7.3.1.5 define no ranking. */
+/* §7.3.1.7's find a navigable by target name, for this navigable. Of the two lists step 3 allows, this engine
+   takes « traversable, currentNavigable », and step 6 walks it in reverse: this navigable's own subtree, then
+   the traversable's tree, then the group's other pages. The first match wins. */
 static JSValue navigable_choose_name(JSContext *ctx, const char *name)
 {
     JSValueConst self = document_window_proxy(ctx);
-    /* §7.3.1.7's steps 3 and 9 name "currentNavigable's TRAVERSABLE NAVIGABLE", which is the tree relation and
-       NOT §7.2.2.4's `top` getter — window_proxy.h keeps the two spellings apart and this file already asks
-       for the walk's one everywhere else it walks. The getter answers a Window for a top-level document (a
-       navigable's own proxy is spelled as its global) and null for a destroyed one, and nav_preorder skips
-       anything that is not a WindowProxy — so BOTH of this function's uses of the answer were dead: the
-       second-subtree search walked an empty list, and step 9's "if currentTopLevelBrowsingContext is
-       topLevelBrowsingContext, then continue" never matched, so the traversable's whole tree was searched a
-       second time inside the group loop. */
+    /* The traversable by the tree relation, never §7.2.2.4's `top` getter, which answers a Window for a
+       top-level document and null for a destroyed navigable. */
     JSValue top = window_proxy_top_navigable(ctx, self);
     JSValue hit;
     uint32_t i, n = 0;
     JSValue len;
 
-    /* THE KEYWORDS NEVER REACH THE SEARCH, and that is a rule of the algorithm rather than of its callers:
-       steps 4-6 answer `_self`/`_parent`/`_top` before step 7 exists, and step 7 itself excludes `_blank`. If
-       one arrives here the rules have been re-ordered, and the visible symptom would be a page naming a frame
-       `_top` and then being HANDED it — a navigable answering to a token the spec reserves. */
+    /* Steps 4-6 answer three of the keywords and step 7 excludes `_blank`, so none reaches the search. */
     DCHECK(!target_name_is(name, "_self") && !target_name_is(name, "_parent") &&
            !target_name_is(name, "_top") && !target_name_is(name, "_blank"),
            "§7.3.1.7's find-a-navigable-by-target-name was asked for one of the four reserved keywords — the "
@@ -3941,10 +3084,7 @@ static JSValue navigable_choose_name(JSContext *ctx, const char *name)
     /* §7.3.1.7 compares target names for EQUALITY. Only the four keywords above are matched ASCII
        case-insensitively, so nav_find_in_tree's strcmp is the spec's own comparison and not an oversight. */
     hit = nav_find_in_tree(ctx, self, name);
-    /* THE TWO SUBTREES ARE ONE SUBTREE FOR A TOP-LEVEL DOCUMENT, which is most of them: `self` IS the
-       traversable, so the second walk would re-ask the identical question of the identical tree. The spec's
-       list is « traversable, currentNavigable » and a duplicate member costs a walk and can change no answer,
-       since the first match in a pre-order over the same root is the same navigable. */
+    /* For a top-level document the two trees are one. */
     if (JS_IsUndefined(hit) && !JS_IsSameValue(ctx, self, top)) hit = nav_find_in_tree(ctx, top, name);
     if (!JS_IsUndefined(hit)) { JS_FreeValue(ctx, top); return hit; }
     DCHECK(JS_IsArray(g_group), "the browsing context group's list was read before navigable_init built it");
@@ -3966,8 +3106,7 @@ static JSValue navigable_choose_name(JSContext *ctx, const char *name)
     return JS_UNDEFINED;
 }
 
-/* A TOP-LEVEL TRAVERSABLE JOINS THE GROUP. A child navigable does not: it is reachable down its parent's
-   document tree, and putting it here as well would make the walk visit it twice. */
+/* A top-level traversable joins the group. A child does not, since its parent's tree already reaches it. */
 static void navigable_group_add(JSContext *ctx, JSValueConst proxy)
 {
     uint32_t n = 0;
@@ -3980,15 +3119,8 @@ static void navigable_group_add(JSContext *ctx, JSValueConst proxy)
     nav_list_put(ctx, g_group, n, JS_DupValue(ctx, proxy));
 }
 
-/* §7.3.1.7's STEPS 4-6 — the three keywords that answer with an existing navigable, ASCII case-insensitively
- * and in the spec's own order. `_blank` is NOT here: step 7 excludes it from the search and step 8 creates, so
- * it is the caller's fall-through rather than a fourth arm returning "nothing".
- * NOR IS ANY OTHER `_`-PREFIXED TOKEN. This function used to be reached by `target[0] == '_'`, which handed it
- * `_foo` and got JS_UNDEFINED back — so `open("", "_foo")` minted a window with NO NAME, and a second call
- * minted another. §7.3.1.7 reserves exactly four tokens; `_foo` is not one of them, so step 7 SEARCHES for it
- * and step 8 gives the created navigable that very name. (A leading `_` makes it not a "valid navigable target
- * name" — that is an authoring-conformance sentence in the same section, and the algorithm below it does not
- * consult it.) */
+/* §7.3.1.7 steps 4-6, the three keywords that answer an existing navigable. `_blank` is step 8's to create. Any
+   other name with a leading underscore is an ordinary one, searched for and given to the navigable created. */
 static JSValue navigable_choose_keyword(JSContext *ctx, const char *target)
 {
     JSValueConst self = document_window_proxy(ctx);
@@ -4000,11 +3132,8 @@ static JSValue navigable_choose_keyword(JSContext *ctx, const char *target)
     if (target_name_is(target, "_parent")) {
         /* §7.3.1.7 step 5: "currentNavigable's parent, if any, and currentNavigable otherwise" — a navigable
            with no parent is its own parent, so the keyword never reaches past the top. */
-        /* THE TREE RELATION, NOT §7.2.2.4's GETTER — the same distinction navigable_choose_name draws above.
-           §7.3.1.7 step 5 has no null arm, while the getter's own step 2 answers null for a navigable §7.5.10
-           destroyed; reading the getter here would make `open(url, "_parent")` from a removed frame answer the
-           frame itself where the section names its parent. window_proxy_parent_navigable is JS_UNDEFINED at the
-           top of the tree, which is step 5's "and currentNavigable otherwise". */
+        /* The tree relation, not the `parent` getter, which answers null for a destroyed navigable.
+           JS_UNDEFINED at the top of the tree is step 5's "currentNavigable otherwise". */
         JSValue p = window_proxy_parent_navigable(ctx, self);
         if (window_proxy_is(p)) return p;
         JS_FreeValue(ctx, p);
@@ -4043,28 +3172,19 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "a navigable was created with a POST resource and no destination to navigate with it, or beside a "
            "srcdoc resource — §7.4.2.2's documentResource is one of the two arms or null");
     const PolicyContainer *creator_container = document_policy(ctx);
-    /* §7.1.7's CLONE OF THE CREATOR'S CONTAINER, in the form it travels — the ONE value this whole function
-       hands on, to the local navigable's WindowProxy, to §7.4 step 14's load, and across the notice that
-       provisions a peer instance. It is serialized ONCE, here, so those three cannot disagree about what the
-       creator's container held, and so that an item added to a container reaches all three or none.
-       It is the CREATOR's and never the child's, which is the whole content of CSP §2.2's note about the
-       self-origin: a document that INHERITED its policy resolves `'self'` against the origin the policy came
-       FROM, and the initial about:blank is exactly such a document. */
+    /* §7.1.7's clone of the creator's container, serialized once for the local navigable's WindowProxy, §7.4
+       step 14's load and the notice to a peer, so that all three agree. It is the creator's, whose self-origin
+       an inherited policy resolves `'self'` against. */
     SerializedPolicyContainer creator_policy;
-    /* The provenance word for the navigation this create folds in — §7.3.1.3
-       "Child navigables"' step 14, whose load reaches the network exactly as §7.4.2.2's navigate does. Read
-       once here for the cross-origin child's create notice, an auxiliary navigable's open notice and the
-       destination's surface row. A same-origin child's load is a job, whose request states the path of the
-       flow running it (nav_path_marks).
-       Named residual. Not covered: a cross-origin child's request made at §7.4.2.2 step 24's instant; the create
-       notice asks the zone to load it on the creating path. Next diff hands the child's first navigation to a
-       job as the same-origin arm does. Its absence shows as a timeline forked between an `<iframe>`'s insertion
-       and its load sharing the one child Document its creator's path loaded.
-       A DOCUMENT-INSTALL CREATE HAS NO RUNNING FLOW, and that is answered rather than asserted against:
-       §4.8.5's insertion steps run for every `<iframe>` in the initial markup before this agent's frontier is
-       seeded (see navigable_load_enqueue's own note about the task that has no owner), so the path that would
-       say whether a gate was forced does not exist and no gate was forced — which is what
-       engine_provenance_of_running_path answers `derived` for, in the under-claiming direction. */
+    /* The provenance of this create's load, read once for a cross-origin child's notice, an auxiliary
+       navigable's notice and the surface row. A same-origin child's load is a job and states its own path's
+       (nav_path_marks). An `<iframe>` in the initial markup is created with no running flow, for which the
+       answer is `derived`.
+
+       Named residual. Not covered: a cross-origin child's request made at §7.4.2.2 step 24's moment, since the
+       notice asks the zone to load it on the creating path. Next diff builds: the child's first navigation as a
+       job, as the same-origin arm does. Absence shows as: timelines forked between an `<iframe>`'s insertion
+       and its load share one child Document. */
     const int prov = engine_prov_of_running_path();
     const int drives = engine_driven_of_running_path();
     const char *provenance = engine_provenance_token(prov);
@@ -4075,13 +3195,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     /* §7.4.2.2's scheme dispatch, as child_address answered it — see the assertion below for why a create is
        the arm that has no answer for it rather than the arm that serves it. */
     bool destination_is_javascript = false;
-    /* §7.1.5's DETERMINE THE CREATION SANDBOXING FLAGS, and the two arms are §7.4's two shapes of navigable.
-       A CHILD has an embedder element, so its set is the union of that element's IFRAME SANDBOXING FLAG SET
-       and the embedder document's own ACTIVE SANDBOXING FLAG SET — which is how a sandbox is inherited down a
-       frame tree with no keyword able to escape it. An AUXILIARY navigable has no embedder, so its set is the
-       new top-level browsing context's POPUP SANDBOXING FLAG SET, which §7.1's rules for choosing a navigable
-       fill from the OPENER's flags only when the propagate flag survived the parse — the one place
-       `allow-popups-to-escape-sandbox` acts. */
+    /* §7.1.5's creation sandboxing flags. A child's are its element's iframe flags with this document's active
+       set. An auxiliary navigable has no embedder, so its are the popup flags, taken from the opener only when
+       the propagate flag is set, which `allow-popups-to-escape-sandbox` clears. */
     SandboxEmbedder embedder;
     SandboxFlags creation_flags;
     uint32_t child;
@@ -4091,42 +3207,24 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
        emits the notice, because that is the only arm where a navigable's tree has to be described to someone
        who cannot see it. */
     char *parent_id = NULL, *opener_id = NULL;
-    /* AND WHAT §7.3.1.3's CONTAINER ANSWERED, on the same arm and for the mirror reason: the peer holds the
-       navigable and this instance holds the ELEMENT that presents it. Permissions Policy §9.5's result, as
-       text; see the notice below. */
+    /* Permissions Policy §9.5's answer for this container, as text for a peer, which has no element to ask. */
     char *container_policy = NULL;
-    /* AND WHAT HTML §3.1.3 "Ancestor origins"' STEPS ANSWERED FOR THAT SAME NAVIGABLE, on the same arm and for
-       the same reason twice over: every input those steps read — the parent Document's own list, its ORIGIN
-       RECORD, the container element — is in THIS heap, and the one that could not be sent even if the others
-       were is the origin record, which is what §7.1.1's same origin decides step 10 by. See the notice below. */
+    /* HTML §3.1.3 "Ancestor origins"' list for this navigable, for a peer, which has neither the parent
+       Document nor its origin record. */
     char *ancestor_origins = NULL;
     /* And HTML §15.3.2's container frame element margins for that navigable, on the same arm: the attributes
        are on the element in this heap. */
     char *frame_owner = NULL;
-    /* AND §7.1.5's CREATION SANDBOXING FLAG SET FOR THAT SAME NAVIGABLE, as text, on the same arm and for the
-       same reason as the three above: both of that section's inputs — the `<iframe sandbox>` ELEMENT and this
-       document's own active set — are in this heap, and an element crosses no instance boundary. See the
-       notice below. */
+    /* §7.1.5's creation flags as text for a peer, which has neither the element nor this document's set. */
     char *sandbox_flags = NULL;
-    /* HTML §7.3.2.1's CREATE A NEW BROWSING CONTEXT AND DOCUMENT, verbatim: "Let topLevelCreationURL be
-       about:blank if embedder is null; otherwise embedder's relevant settings object's top-level creation
-       URL." The embedder is the element this navigable is nested THROUGH, so `is_child` IS that condition —
-       an auxiliary navigable has none and is its own top, and the about:blank it is created with is the
-       address of the top-level environment until step 14's navigation moves it (js_nav_load_step).
-       READ FROM THE CREATOR'S REALM, which is what "embedder's relevant settings object" says: this document
-       is the embedder, `ctx` is its realm, and the field is the one its own environment was built with. */
+    /* §7.3.2.1: the embedder's top-level creation URL for a child, about:blank for an auxiliary navigable. Read
+       from this realm, which is the embedder's. */
     JSValue creator_tlu = realm_top_level_creation_url(ctx);
     const char *creator_tlu_s = JS_ToCString(ctx, creator_tlu);
     const char *tlu;
-    /* AND THE OTHER HALF OF §8.1.3.1's PAIR, from the SAME sentence of §7.3.2.1 and answered differently: "Let
-       topLevelOrigin be origin if embedder is null; otherwise embedder's relevant settings object's top-level
-       origin", where `origin` is step 11's — the origin of the INITIAL about:blank Document this create makes
-       the navigable with, which is the one this same function hands window_proxy_new below. So a CHILD
-       inherits the creator's environment's field (read off the creator's own NAVIGABLE, which is where an
-       environment's copy of it lives until a realm is built) and an AUXILIARY one is its own top-level
-       environment. It is NOT the origin of `tlu`: §4.7 over `about:blank` mints a fresh opaque origin, and a
-       navigable keyed to one is same origin with nothing — which is exactly how a popup's permission key came
-       to disagree with its opener's. */
+    /* §7.3.2.1's top-level origin: the embedder's for a child, and for an auxiliary navigable the origin of its
+       initial about:blank. It is not the origin of `tlu`, since about:blank's own would be a new opaque one and
+       a popup's permission key would differ from its opener's. */
     const Origin *creator_tlo = window_proxy_top_level_origin(document_window_proxy(ctx));
     const Origin *tlo;
     /* §7.3.2.1's inherited opener policy for the initial about:blank this create makes the navigable with —
@@ -4146,12 +3244,8 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "§7.4's AUXILIARY navigable was created with an IFRAME SANDBOXING FLAG SET — an auxiliary navigable "
            "has no embedder element for one to come from, and §7.1.5 answers its creation flags from the POPUP "
            "sandboxing flag set instead");
-    /* §7.3.1.3: "To create a new child navigable, given an ELEMENT element". A child navigable IS the content
-       navigable of a navigable container, so the two halves of `is_child` are one fact and they are asserted
-       against each other here rather than trusted separately — a child created without its element would leave
-       §7.2.2.4's `frameElement` with nothing to return and §7.1.5's own flag set above with an embedder that
-       cannot be named, and an auxiliary one created WITH an element would be presented by a frame it is not in.
-       This is the same reason the sandbox assert above it exists, one link along. */
+    /* §7.3.1.3 creates a child navigable from an element and §7.3.1.7 step 8 an auxiliary one from none, so the
+       two arguments are one fact. */
     DCHECK(is_child == JS_IsObject(container),
            "§7.4's create was given a navigable container element for an AUXILIARY navigable, or none for a "
            "CHILD one — §7.3.1.3 takes the element by name for a child and §7.3.1.7 step 8 creates an auxiliary "
@@ -4171,80 +3265,44 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         free(addr);
         return JS_UNDEFINED;
     }
-    /* §7.4.2.2's scheme arm is unreachable from a create. A navigable this create takes a url for is created at
-       its destination: §4.8.5's child (named residual below) and a noopener traversable, whose new browsing
-       context group no document of this agent can reach. §7.4.2.3.2's evaluate-a-`javascript:`-URL needs the
-       target's active document's settings object (its step 4), and such a navigable has none yet.
-       An `<iframe src="javascript:…">` is created holding its initial about:blank and navigated by §4.8.5's
-       process the iframe attributes (core/html/html_iframe.c).
-       Named residual: `open("javascript:…", "_blank", "noopener")` is not covered. The next diff creates that
-       traversable holding its initial about:blank and navigates it, with the nested peer arm the load job names.
-       Its absence shows as this DCHECK. */
+    /* A navigable created at its destination, §4.8.5's child or a noopener traversable, has no active document
+       yet for §7.4.2.3.2 to evaluate a `javascript:` URL in. An `<iframe src="javascript:…">` is created with
+       its about:blank and then navigated (core/html/html_iframe.c).
+
+       Named residual. Not covered: `open("javascript:…", "_blank", "noopener")`. Next diff builds: that
+       traversable created with its about:blank and then navigated, with the nested peer arm the load job names.
+       Absence shows as: this DCHECK. */
     DCHECK(!destination_is_javascript,
            "a navigable created at its destination was given a `javascript:` URL — §7.4.2.3.2 evaluates one in "
            "the target's active document, which a navigable created this way does not have yet. Create it "
            "holding its initial about:blank and navigate it (navigable_navigate's scheme branch)");
     /* Before the agent split, so a same-origin and a cross-origin destination are one row kind. */
     navigable_record_destination(ctx, addr, post, prov, drives);
-    /* MINTED FROM THE CREATOR, not from the instance root: this agent holds one realm per same-origin
-       document, and naming every child "<root>.…" would collide the moment two realms both created one. */
+    /* Named from the creating document, not the instance root, since one agent holds many documents that create
+       children. */
     child = world_mint_doc(document_doc(ctx));
-    /* WHO THE NAVIGABLE HANGS OFF, and the two shapes §7.4 distinguishes. A CHILD navigable (§4.8.5's iframe)
-       is nested in this one: its `parent` is this Window and it has no opener. An AUXILIARY one (§7.4's popup)
-       is a TOP-LEVEL traversable — it is its own parent and its own top — and what links it back here is
-       `opener`. Getting this pair backwards is not a detail: `parent`/`top`/`opener` are how a frame and a
-       popup tell each other apart, and how testharness.js finds the window it is running in. */
+    /* A child navigable's `parent` is this Window and it has no opener. An auxiliary one is its own top, linked
+       back only by `opener`. */
     /* A noopener traversable is created "given null" (§7.3.1.7 step 8.3.7), so it is in a new browsing context
        group, an agent cluster of its own whatever its origin, which changes what the new navigable may reach. */
     if (child_in_this_agent(origin) && (is_child || !(feat && feat->noopener))) {
-        /* A SECOND REALM IN THIS HEAP — HTML's similar-origin window agent, and the reason it is not a second
-           instance: the corpus moves LIVE NODES across this boundary (a subframe created here and appended to
-           the child's body, whose `parentNode` is then a node of the child) and assigns LIVE CLOSURES into the
-           child's event handlers. Neither is a value that can be named across a transport; they are one object
-           graph, and a browser's own model says so. */
+        /* A same-origin document is a second realm in this heap and not a second instance, because live nodes
+           and closures cross between the two. */
         world_doc_adopt(child);   /* this agent holds it */
-        /* §7.2.2.4: `parent` and `opener` ARE WindowProxies. They held the creator's GLOBAL, which made the
-           `top` walk leave the proxies at the top and read a scriptable property to continue — and a popup's
-           opener a Window rather than the navigable it belongs to. The creator's own proxy is what both are. */
-        /* §7.4: `noopener` means the new navigable HAS NO OPENER — not that the opener is hidden, that there
-           is not one — so the link is never made rather than made and filtered. A CHILD navigable (§4.8.5's
-           iframe) has no opener in the first place and no features to ask. */
-        /* §7.4 CREATES THE NAVIGABLE WITH THE INITIAL about:blank, and step 14 navigates it afterwards — so
-           the navigable's own address is about:blank and the DESTINATION belongs to the navigation, never to
-           the creation. Recording the destination here instead was not a shortcut with the same answer: the
-           realm is materialized lazily, so a read reaching through this navigable before the load job ran
-           would have built the DESTINATION document early, and the job would then have found a materialized
-           navigable and loaded the same address a second time into a second document — two fetches, two
-           realms, one navigable, and nothing to say so. With about:blank here that early read materializes
-           the document §7.4 actually created (no response, no fetch) and the job supersedes it, which is both
-           what the spec describes and the only version with one load in it. */
-        /* §7.3.2.1's DETERMINE THE ORIGIN FOR THE DOCUMENT THIS NAVIGABLE IS CREATED WITH, WHICH IS THE
-           INITIAL about:blank AND NOT THE DESTINATION. Its address is `about:blank` two lines down for
-           exactly that reason, and its origin is the matching answer: about:blank with a non-null source
-           origin returns the SOURCE origin, which is this agent's. The destination's origin belongs to the
-           LOAD and travels with the job (which is why
-           the job carries a handle); recording it here would give the initial Document a principal it never
-           had — the same "an operation takes its inputs with it" split the address already makes. */
-        /* HTML §7.3.2.1's INHERITED OPENER POLICY, the last step of create-a-new-browsing-context-and-
-           document's "if creator is non-null" block: "If creator's origin is same origin with creator's
-           relevant settings object's TOP-LEVEL ORIGIN, then set document's opener policy to creator's browsing
-           context's TOP-LEVEL browsing context's active document's opener policy."
-           THE CONDITION NAMES §8.1.3.1's FIELD, not the top navigable's active document's origin — the
-           creator's own environment answers it without walking anywhere, and `creator_tlo` above is that
-           field. The creator is a document of THIS instance, so its origin is the agent's.
-           AND THE CONDITION IS WHAT MAKES THE READ LOCAL: same origin with the top-level origin means the
-           top-level Document is same-origin with this one, hence in the same `(browsing context group,
-           origin)` agent cluster, hence in this instance. The one shape that is not — a same-origin document
-           nested through a cross-origin one — reaches window_proxy_opener_policy's remote crash, which names
-           the cross-instance read to build rather than inventing a value.
-           `unsafe-none` OTHERWISE is §7.1.3's initial value and a real answer: a creator that is cross-origin
-           with its own top inherits nothing, which is why a `same-origin-allow-popups` page's cross-origin
-           iframe does not pass that value on to the popups IT opens.
-           A CROSS-ORIGIN CHILD IS THE PEER'S TO DECIDE and this arm is not reached for one: the notice below
-           carries the creator's policy container and its top-level creation URL, and it does NOT yet carry
-           this row, so a peer instance's initial about:blank starts at §7.1.3's initial value. That is a field
-           to add to the notice beside the policy, and it is named here rather than guessed at from the peer's
-           own response. */
+        /* §7.2.2.4's `parent` and `opener` are WindowProxies, so both are the creator's own proxy and never its
+           global. */
+        /* With `noopener` the link is never made (§7.4). */
+        /* Created with the initial about:blank, which step 14 then navigates away from. The destination is
+           never recorded as this navigable's address: a read before the load job ran would build the
+           destination early, and the job would load it again. */
+        /* The origin is the initial about:blank's, which is the creator's. The destination's goes with the load. */
+        /* §7.3.2.1's inherited opener policy: when the creator is same origin with its own top-level origin,
+           its top-level document's policy, which is then a document of this instance unless the nesting passes
+           through another origin (a crash in window_proxy_opener_policy). Otherwise `unsafe-none`.
+
+           Named residual. Not covered: a cross-origin child's initial about:blank, whose peer starts at
+           `unsafe-none`. Next diff builds: this policy as a field of the notice. Absence shows as: a popup that
+           a cross-origin frame opens before it navigates does not inherit its creator's policy. */
         inherited_coop = OPENER_POLICY_UNSAFE_NONE;
         if (origin_same(origin_agent(), creator_tlo)) {
             JSValue top = window_proxy_top_navigable(ctx, document_window_proxy(ctx));
@@ -4267,50 +3325,23 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                                     this navigable is created with is materialized later, and by then the
                                     creator's top-level Document may have been replaced by a navigation. */
                                  inherited_coop,
-                                 /* §7.1.7/§7.3.2.1: a navigable created with no address has no response to
-                                    carry a container, so it gets the CLONE OF THE CREATOR'S — the SAME value
-                                    this function sends to a PEER instance for a cross-origin child, which is
-                                    where the gap was: the remote path carried the creator's container and the
-                                    local one did not. Taken now rather than at materialization, because a
-                                    srcless child's realm is built later and by whichever same-origin document
-                                    reads through it first, which need not be its creator. */
+                                 /* The clone of the creator's container, as a peer gets it. Taken now, because
+                                    a child with no address gets its realm later, from whichever same-origin
+                                    document first reads through it. */
                                  creator_policy,
-                                 /* §7.3.2.1's `creatorBaseURL`: "Set creatorBaseURL to creator's document
-                                    base URL" — this realm is the creator, and the initial
-                                    about:blank Document this navigable is created with takes it as its ABOUT
-                                    BASE URL. Taken now rather than at materialization, for the reason the
-                                    policy container is: a srcless child's realm is built later and by
-                                    whichever same-origin document reads through it first, whose base URL is
-                                    not the creator's. It is the creator's BASE URL and not its ADDRESS, so a
-                                    creator carrying `<base href>` passes the base on — which is what makes
-                                    `open()` from such a page resolve its child's relative URLs the way a
-                                    browser does. */
+                                 /* §7.3.2.1's creatorBaseURL, the initial about:blank's about base URL, taken
+                                    now for the same reason. It is the base URL and not the address, which a
+                                    `<base href>` makes different. */
                                  document_base_url(ctx),
-                                 /* HTML §8.1.3.1's TOP-LEVEL CREATION URL, and §7.4 states it from both ends.
-                                    A CHILD navigable is NESTED, so its documents' environments inherit their
-                                    creator's — this document's, read off its own realm — and an `about:blank`
-                                    iframe of an `http` page is therefore not a secure context even though
-                                    §3.2 hands a TOP-LEVEL `about:blank` a free pass. An AUXILIARY navigable
-                                    IS a top-level traversable, so it is its own top and its environment's
-                                    top-level creation URL is the address it was created at. Taken at creation
-                                    like the policy container, and for the same reason: the realm is built
-                                    later and by whichever same-origin document reads through it first. */
+                                 /* §8.1.3.1's top-level creation URL, taken now for the same reason. */
                                  tlu,
-                                 /* AND §8.1.3.1's TOP-LEVEL ORIGIN, decided above from the same §7.3.2.1
-                                    sentence. For an AUXILIARY navigable it is the origin of the initial
-                                    about:blank Document this call is minting — the same `origin_agent()` this
-                                    call passes as that Document's origin — which is what makes a popup's
-                                    permission key its opener's rather than a fresh opaque one derived from
-                                    the `about:blank` its top-level creation URL is. */
+                                 /* Its top-level origin. */
                                  tlo,
                                  is_child ? document_window_proxy(ctx) : JS_UNDEFINED,
                                  (is_child || (feat && feat->noopener)) ? JS_NULL
                                                                         : document_window_proxy(ctx));
         CHECK(!JS_IsException(proxy), "a navigable's WindowProxy could not be allocated");
-        /* §7.4's DECISION IS A FACT ABOUT THE NAVIGABLE, so it is read back where it was written. A popup that
-           does not know it is one answers `true` from all six of §7.2.2.5's BarProps, which is precisely how
-           the corpus tells a popup from a tab — and a value written and then not there is worth catching at
-           the write rather than 51 subtests downstream in another realm. */
+        /* Read back where it was written: §7.2.2.5's six BarProps answer from it. */
         DCHECK(window_proxy_is_popup(proxy) == (feat != NULL && feat->is_popup),
                "a navigable did not keep §7.4's popup decision across its own creation");
         /* §7.1's search reaches a CHILD down its parent's document tree; a top-level traversable is reachable
@@ -4324,118 +3355,31 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            bound the opener a later navigation of it into a peer claims (navigable_notice.h). */
         if (!is_child) navigable_announce_open(ctx, child, proxy, creation_flags, provenance, driven, pinned);
         else navigable_announce_child(ctx, child, container, origin, creation_flags, provenance, driven, pinned);
-        /* §7.4 STEP 14: NAVIGATE THE NEW NAVIGABLE TO url — and navigating is what makes the document RUN. It
-           is a JOB rather than a call, for the reason js_nav_load_step states, but it is ENQUEUED here and
-           unconditionally: a navigable's own scripts are an observable that owes nothing to the creator, and a
-           popup posts back to its opener without the opener ever touching the proxy. Not scheduling this at
-           all was twelve files in html/browsers reporting nothing — not a saving, a popup that never ran.
-           A navigable with NO address enqueues NOTHING, and that is the same sentence read the other way: it
-           holds the initial about:blank Document §7.4 created it with, that Document has no scripts by
-           construction, and the ONLY way to observe it is a read through this proxy — which builds it then.
-           The deferral has no observable there, and it is load-bearing: a forced-execution frontier runs this
-           `open()` once per flow, so materializing every never-touched about:blank exhausted the heap at ~2030
-           flows with the initial parse failing to allocate. The line between the two is what a navigable DOES,
-           not what it costs.
-           THE TEST IS "IS THERE ANYTHING TO FETCH", which for §7.4 is the `about:` scheme: about:blank has no
-           response and no content, so navigating to it produces the Document the navigable already has. It is
-           the same test the RealmBuilder applies to decide whether to fetch, and it is stated in both places
-           because it is one spec fact about the scheme rather than a protocol between them. */
-        /* …AND "IS THERE ANYTHING TO FETCH" IS NOT THE SAME QUESTION AS "IS THE SCHEME `about:`", WHICH IS
-           WHAT THE SECOND CLAUSE IS. §7.4.5 builds a response for exactly one `about:` destination — create
-           navigation params from a SRCDOC resource, whose response's URL is `about:srcdoc` and whose body is
-           the resource this call was handed — so a srcdoc frame is the one `about:` URL that HAS content, and
-           the deferral above is about content rather than about a scheme. Reading the scheme alone left
-           `<iframe srcdoc>` holding the initial about:blank for ever, with §NO-STUBS' forcing function unable
-           to fire because no global was missing: an empty frame, running nothing, indistinguishable from a
-           srcless one. The resource is what tells them apart, so the guard asks for it. */
+        /* §7.4 step 14, as a job (js_nav_load_step). A navigable whose destination is not `about:` always
+           enqueues it, whether or not anything reads the navigable, because its scripts must run.
+
+           A navigable with no address enqueues nothing. It holds its about:blank, which has no scripts and is
+           built when something first reads through the proxy; building every one at its create would fill the
+           heap, since a frontier runs one `open()` per flow. */
+        /* `about:srcdoc` has content, its resource, so it is loaded. */
         if (strncmp(addr, "about:", 6) != 0 || document_resource != NULL)
-            /* §7.1.7: the CREATOR's container, for §7.4's create — every item of it, as one value. */
-            /* AND §7.4.5's aboutBaseURL, WHICH A SRCDOC DESTINATION NEEDS AND A FETCHED ONE HAS NONE OF. This
-               was an unconditional null under a note saying the `if` above admitted no `about:` URL, and that
-               note retires with the clause that made it true: §2.4.3 "Document base URLs" step 1 ASSERTS an
-               iframe srcdoc Document has a non-null about base URL (core/dom/document.c states the same
-               assert from the other side), because every relative URL in the srcdoc — and the `<base href>` it
-               may carry — resolves against the FRAME'S NODE DOCUMENT and never against `about:srcdoc`, whose
-               opaque path makes the parse fail. The initiator is this document, which is §7.4.2.2's
-               initiatorBaseURLSnapshot, and the spelling is the one both other callers of this function's
-               enqueue use so the rule is stated one way. */
+            /* the creator's container */
+            /* A srcdoc document's about base URL is this document's base URL, which §2.4.3 requires, since
+               `about:srcdoc` cannot be a base. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                                    document_resource, post, referrer_policy, creation_flags);
     } else {
-        /* AND A SRCDOC FRAME CAN REACH THIS ARM, WHICH IS A CAPABILITY AND NOT A CONTRADICTION. §7.3.2.1's
-           determine the origin answers a srcdoc destination with the SOURCE origin — step 3, "if url is
-           about:srcdoc … return sourceOrigin" — so a srcdoc child is same-origin with its creator and takes the
-           arm above, UNLESS its element carries `sandbox`: §7.1.5's sandboxed origin browsing context flag
-           "forces content into an opaque origin", step 1 runs before step 3, and an opaque origin is same origin
-           with nothing.
-           AND IT IS ANOTHER AGENT CLUSTER AND NOT MERELY ANOTHER ORIGIN, WHICH IS THE STEP A READER CHECKING
-           THIS WILL GET WRONG: §8.1.2.2 "Integration with the JavaScript agent cluster formalism" keys a
-           cluster on a SITE — "An agent cluster key is a site or tuple origin" — so that algorithm alone reads
-           as a sandboxed child sharing its parent's, and this engine's origin-keyed instance as the stricter of
-           the two. They AGREE here: §7.1.1.1 "Sites"' obtain a site returns an opaque origin UNCHANGED ("If
-           origin is an opaque origin, then return origin") and its same site answers false for any two distinct
-           opaque origins, so the group's agent cluster map holds no entry under this child's key.
-           So `<iframe sandbox srcdoc="…">` is a second INSTANCE with a document body this
-           instance is holding, and the notice below has no field for it — the peer would provision a navigable
-           at `about:srcdoc` with nothing to parse.
-           BUILD: TWO FIELDS AND NOT ONE, and the second decides whether the first is worth having. §7.4.5's
-           DOCUMENT RESOURCE is the bytes; §7.4's ABOUT BASE URL is the other operand of the SAME algorithm —
-           create navigation params from a srcdoc resource returns navigation params whose about base URL is
-           "entry's document state's about base URL" — and §2.4.3 "Document base URLs"' fallback base URL step
-           1 makes it required for precisely this document, "Assert: document's about base URL is non-null".
-           core/dom/document.c HOLDS that assert. WHAT STOOD HERE SAID a peer handed the resource ALONE
-           ABORTS THERE, under a message naming whoever created the Document as at fault — this defect
-           relocated into a file that did not cause it rather than closed — and that is rewritten rather than
-           dropped, because it is the reasoning a reader re-derives from §2.4.3 alone.
-           AND THE CLAUSE THAT REPLACED IT IS REFUTED IN ITS TURN, BY THE ONE STRUCTURAL FACT IT RESTS ON — KEPT
-           IN ITS OWN WORDS BECAUSE IT IS THE CONVENIENT READING AND THE NEXT READER WILL RE-DERIVE IT. It said:
-           "The refusal is navigable_load_enqueue's now: a peer's host routes the load it provisions back
-           through the one call every load converges on, and that call asserts that §7.4.2.2's resource arrives
-           with §7.4.5's about base URL, so the relocation is closed BY CONSTRUCTION and what is still owed is
-           the FIELD." navigable_load_enqueue IS STATIC IN THIS FILE and is declared in no header, so no host
-           entry can reach it at all: `git grep -n navigable_load_enqueue -- '*.h'` answers nothing, and
-           `git grep -nw navigable_load_enqueue -- engine` answers THREE call sites, all of them here (the
-           navigate, the reload and the same-agent arm below). A peer's host does NOT route its root document
-           through it — main.c's qjs_init parses with engine_parse_document and installs with
-           engine_realm_install. THAT ARGUMENT USED TO READ `whose nine parameters hold no about base URL and
-           whose path calls nothing that writes one: document_set_about_base_url answers ONE caller, this
-           file's own realm builder`, and it is rewritten rather than deleted because its CONCLUSION is
-           unchanged and its EVIDENCE now names a function that does not exist — a reader greping the old
-           spelling gets zero and reads that as a fabricated citation rather than as a retired one. There is no
-           setter any more: HTML §7.4's about base URL is an ARGUMENT of document_install, carried from this
-           file's own builder call, and main.c's root install passes it explicitly as NULL because a root
-           document is created FROM A RESPONSE.
-           AND THE `STILL REACHES core/dom/document.c's §2.4.3 STEP 1 ASSERT` CLAUSE THAT STOOD HERE IS RETIRED
-           BY THE DIFF THAT MADE THAT ASSERT EXACT, IN THE DIRECTION THAT MATTERS TO THIS REFUSAL. Step 1's
-           condition is HTML §4.8.5's CLASS and is now carried as a creation fact rather than sniffed off the
-           address, and a peer's root install states that fact FALSE — so a peer handed the resource alone
-           would no longer abort at all: §2.4.3 would answer its step 3, the address `about:srcdoc`, and every
-           relative URL in that frame would fail to parse SILENTLY. The refusal below is therefore not
-           belt-and-braces over a downstream abort, it is the ONLY thing standing there, which is an argument
-           for the DFAIL rather than against the exactness — a page-reachable abort keyed on an address was
-           firing on ordinary DOMParser and clone documents that are not of the class at all.
-           THE LEDGER IS UNCHANGED AT TWO FIELDS AND THE CLASS IS NOT A THIRD, which is the one thing a reader
-           re-deriving this is likely to get wrong: `is_iframe_srcdoc` is settled at the load's own open as
-           `resource != NULL`, so a peer handed the resource derives it from that resource EXACTLY as this
-           file does, on its own side of the boundary. What has to cross is still the BYTES and the BASE URL.
-           WHAT IS ALSO OWED IS AN ABI PARAMETER, WHICH IS WHY THE TWO HALVES OF THE `BUILD` ABOVE ARE NOT
-           SYMMETRIC AND MUST NOT BE PRICED AS ONE. The RESOURCE has a whole path already: it is the bytes field
-           the provisioning record carries, which reaches qjs_init as `(html, html_len)` and is parsed, so the
-           notice field is genuinely all of it. The ABOUT BASE URL has NO path — qjs_init's parameters do not
-           include it — so it needs a hop at every party between this notice and that entry, and one of
-           those hops is the ABI's own signature. The clause "with the readers this host already has for the
-           container" is true of the container and of the resource and false of the base URL.
-           NEITHER FIELD IS DERIVABLE FROM
-           WHAT THIS RECORD CARRIES: the top-level creation URL beside them is §8.1.3.1's, which for a nested
-           frame is the TOP document's and never this one's, and the creator's ADDRESS is not its BASE URL the
-           moment it carries `<base href>`, which is what the same-origin arm above passes document_base_url
-           for. Both are entries of navigable_notice.h's create table; the resource is a DOCUMENT rather than a
-           URL, so it is a BASE64 entry, as the creator's CSP texts are.
-           HOW ITS ABSENCE SHOWS: `<iframe sandbox srcdoc="<script>…">` presents a frame whose document is
-           EMPTY and whose scripts never ran, while the identical markup without `sandbox` runs — and nothing in
-           the run names the sandbox attribute, because the two frames differ only in which arm of this
-           function they took. */
+        /* A srcdoc frame reaches this arm only when `sandbox` makes its origin opaque: §7.3.2.1 step 1 comes
+           before the step that gives about:srcdoc its creator's origin, and an opaque origin is its own agent
+           cluster (§8.1.2.2).
+
+           Two things must cross and the notice carries neither. The resource is bytes the provisioning record
+           already has a path for, reaching qjs_init as its document. The about base URL (HTML §7.4.5, §2.4.3) has
+           none, so it needs a notice field and a parameter at each step to that entry; without it the frame's
+           relative URLs fail to parse silently, since a peer's root document is not marked as an iframe srcdoc
+           document. Neither can be derived from what the record holds. Until then `<iframe sandbox srcdoc>`
+           would show an empty document whose scripts never run. */
         if (document_resource != NULL)
             DFAIL("§7.3.1.3's create reached its CROSS-INSTANCE arm for a child navigable that carries "
                   "§7.4.2.2's DOCUMENT RESOURCE — an `<iframe sandbox srcdoc=\"…\">`, whose §7.1.5 sandboxed "
@@ -4463,99 +3407,31 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                   "standing there. THE CLASS IS NOT A THIRD FIELD: it is derived from the resource at the "
                   "open, so a peer derives it from the resource too, and what must cross is still TWO. "
                   "Both are entries of navigable_notice.h's create table, which every reader indexes by name");
-        /* THE NOTICE, and every field of it is load-bearing. The CHILD is the name the host provisions an
-           instance under; the CREATOR names who made it, which is what the host routes replies through and what
-           a browser would decide policy from; the URL is the child's initial address; the ORIGIN is the
-           child's; the PARENT is §7.3.1.3's link, without which the peer's own navigable is a top-level
-           traversable by that section's definition; the CONTAINER POLICY is what that section's OTHER link
-           answered — Permissions Policy §9.5 run over the element this document presents the child with, whose
-           result the peer cannot compute and must not guess; the SELF-ORIGIN and the POLICY are the two halves of
-           HTML §7.3.2.1's CLONE OF THE CREATOR'S policy container ("Creating browsing contexts": "Set
-           document's policy container to a clone of creator's policy container"), serialized — which the
-           container can do precisely because it is a flat parse over one owned string plus the origin beside
-           it, so the clone that crosses an instance and the clone that crosses a session are the same
-           operation. */
-        /* AND §8.1.3.1's TOP-LEVEL CREATION URL, which crosses for exactly the reason the policy container
-           does: the child's ENVIRONMENT is decided by the operation that created it, the instance that will
-           host the child cannot derive it, and a peer that answered from the child's own address would report
-           an https document nested in an http page as a secure context. A URL cannot contain a tab —
-           url_serialize percent-encodes one — so it is a TOKEN field. */
-        /* THE ORIGIN CROSSES AS ITS SERIALIZATION, and that is not a lapse — a record crosses an instance no
-           more than a JSValue does, and what the peer needs is its own principal, which its host will state
-           back. A peer's opaque origin is same origin with nothing here, which is exactly right: two Documents
-           sharing ONE opaque origin share an agent cluster, so they are never on two sides of this line. */
-        /* THE CLONE CROSSES AS A WHOLE CSP LIST, WHICH IS TWO FIELDS AND NOT ONE. CSP §2.2 "Policies" makes a
-           CSP list "a struct consisting of policies (a list of policies) and a self-origin (an origin which is
-           used when matching the 'self' keyword)", and the bytes of a serialized policy contain only the first
-           half — §2.2.2 "Parse response's Content Security Policies" states the second from OUTSIDE them
-           ("self-origin is response's URL's origin"). So a peer handed the text alone had exactly one place
-           left to get it: its own address. That is the wrong origin by construction for an INHERITED list, and
-           CSP §2.2's own note says so — the self-origin exists "to facilitate the 'self' checks of local scheme
-           documents/workers that have INHERITED their policy but have an opaque origin". §6.7.2.8 "Does url
-           match expression in origin with redirect count?" is the sole reader, and it answers `'self'` by
-           comparing the request's URL against THAT origin, so a creator's `script-src 'self'` read against the
-           child's address permits the child's origin and refuses the creator's — a sink this engine would
-           report as CSP-blocked when it fires, or as live when it does not.
-           An origin's serialization cannot contain a tab (it is scheme, "://", host and an optional port, and
-           the opaque one is the three bytes `null`), so it is a TOKEN field.
-           IT IS ALWAYS PRESENT, EVEN WHEN THE POLICY IS EMPTY, AND THAT IS WHAT SAYS THERE IS A CONTAINER AT
-           ALL. §2.2 gives every CSP list a self-origin whether or not it holds policies, so a creator that
-           sends no CSP still states one here — and the receiving side reads the PRESENCE of this field, not of
-           the policy, to decide whether §7.1.7's clone happened, because a Document merges CSP §3.3's `<meta>`
-           policies into that same list under that same self-origin. An empty policy with a self-origin beside
-           it and an empty pair are two different facts and the record can say both.
-           HTML §7.1.7's OWN "clone a policy container" DOES NOT RESTATE IT — its steps are "let clone be a new
-           policy container" and "for each policy in policyContainer's CSP list, append a copy of policy into
-           clone's CSP list", which move the POLICIES and are silent about the list's other half. That is an
-           editorial hole rather than a licence to re-derive one at the far end: CSP §2.2's note states the
-           intent directly, and this notice carries what the note requires. */
+        /* The notice. A child navigable's peer is told: its document's name and the creator's, for routing; its
+           address and origin; its parent (§7.3.1.3); Permissions Policy §9.5's answer for its container; and
+           the clone of the creator's policy container (§7.3.2.1), as text and self-origin. */
+        /* §8.1.3.1's top-level creation URL, which the peer cannot derive: from its own address it would call
+           an https document in an http page a secure context. */
+        /* The origin as its serialization. Documents that share one opaque origin share an instance, so an
+           opaque origin on the other side is same origin with nothing here. */
+        /* A CSP list is its policies and a self-origin (CSP §2.2 "Policies"), so both cross. An inherited
+           `'self'` matches the creator's origin and never the child's address. The self-origin is always
+           present, even with no policies, and its presence is what tells the peer that there is a container. */
         DCHECK(serialized_policy_container_exists(creator_policy),
                "§7.3.2.1's clone of the creator's policy container was about to cross to a peer instance with "
                "no CSP §2.2 SELF-ORIGIN — every container this engine builds has one (policy_container_new "
                "requires it), so an absent one is a creator whose container was built somewhere that did not "
                "state it, and the peer would resolve `'self'` against its own address instead");
-        /* AND §7.1.5's CREATION SANDBOXING FLAG SET, WHICH IS NOT AN ITEM OF THE CONTAINER BESIDE IT — §7.1.7
-           gives a policy container a CSP list, an embedder policy, a referrer policy and two integrity
-           policies, and no sandboxing flag set is among them. It is a SEPARATE statement about the same
-           navigable, in the same class as the parent, the container answer and the ancestor list: computed
-           HERE because both of §7.1.5's inputs are here — "if embedder is an element, then the flags set on
-           embedder's iframe sandboxing flag set" and "…on embedder's node document's active sandboxing flag
-           set" — and neither the `<iframe sandbox>` element nor this document's own set can cross.
-           IT IS THE PEER'S §7.4.2.1 TARGET SNAPSHOT PARAMS, NOT A CONVENIENCE. "To snapshot target snapshot
-           params given a navigable targetNavigable, return a new target snapshot params with: sandboxing flags
-           — the result of determining the creation sandboxing flags given targetNavigable's active browsing
-           context and targetNavigable's container", and §7.4.2.2 makes finalSandboxFlags "the union of
-           targetSnapshotParams's sandboxing flags and policyContainer's CSP list's CSP-derived sandboxing
-           flags". The peer computes the SECOND half from the response it loads; the first is this value and it
-           can come from nowhere else, so a peer without it takes the empty set and runs the scripts, the form
-           submissions and the `document.domain` relaxation the `sandbox` attribute forbids.
-           A SANDBOXED CHILD IS ALWAYS ON THIS SIDE OF THE LINE, which is why this field is reachable at all
-           rather than a case that never happens: the SANDBOXED ORIGIN flag makes the child's origin OPAQUE
-           (child_address runs §7.3.2.1's determine-the-origin with it), an opaque origin is same origin with
-           nothing, so §7.1.1 puts every such child in another agent cluster and child_in_this_agent sent it
-           here. `sandbox=allow-same-origin` keeps the origin and can still leave fifteen other flags set, so
-           the two arms of that keyword are the two ways this field is non-empty rather than one.
-           IT CROSSES AS §7.1.5's OWN FLAG NAMES, COMMA-SEPARATED, and the separator is the one thing here a
-           reader should not take on trust: those names CONTAIN SPACES, so the SPACE that joins §3.1.3's
-           ancestor origins and Permissions Policy §9.5's answer beside it cannot delimit this one — a
-           space-joined set does not parse. sandboxing.h states the whole rule and asserts it per name. */
+        /* §7.1.5's creation flags, which are not an item of the container. The peer needs them as §7.4.2.1's
+           target snapshot params: it can compute the CSP-derived half of its final flags from its response, and
+           this half from nowhere else. They cross as the standard's flag names joined by commas, since the
+           names contain spaces (sandboxing.h). */
         sandbox_flags = sandbox_flags_serialize(creation_flags);
         CHECK(sandbox_flags != NULL,
               "navigable: OOM stating §7.1.5's creation sandboxing flag set for a peer instance");
-        /* NO TAB ASSERT BESIDE THE OTHERS, AND THAT IS NOT AN OMISSION: sandbox_flags_serialize asserts the
-           absence of a tab (and of its own separator) per FLAG NAME, at the one place that can see the
-           vocabulary, so a check here would be that invariant restated one caller along. */
-        /* §7.1.4'S ITEM CROSSES THE NOTICE TOO, as four TOKEN fields beside the self-origin.
-           A `report-to` ENDPOINT IS SAFE IN A SPLIT FIELD and that is the standard's own guarantee rather than
-           an assumption about what servers send: §7.1.4.1 makes the parameter a structured-field STRING, and
-           RFC 8941 §3.3.3 "Strings" defines one as "zero or more printable ASCII characters (i.e., the range
-           %x20 to %x7E)" and notes in as many words that "this excludes tabs, newlines, carriage returns".
-           The VALUES cross as §7.1.4's three strings rather than as this enum's integers, so the peer that
-           reads them is reading the standard's vocabulary and not this build's declaration order.
-           IT IS THE CREATOR'S ITEM AND NOT THIS ENGINE'S RESPONSE'S: §7.1.7's clone moves the whole container
-           and §7.3.2.1 clones the CREATOR's, so a peer that obtained one from the CHILD's response would be
-           answering the wrong document's question — which is the same substitution the self-origin above
-           exists to prevent, one item along. */
+        /* sandbox_flags_serialize asserts, per flag name, that there is no tab. */
+        /* §7.1.4's item of the creator's container, its values as the standard's tokens. A `report-to` endpoint
+           cannot hold a tab: RFC 8941 §3.3.3 "Strings" allows only printable ASCII. */
         DCHECK(!strchr(creator_policy.embedder.endpoint, '\t') &&
                !strchr(creator_policy.embedder.report_only_endpoint, '\t'),
                "§7.1.4's `report-to` reporting endpoint contains a TAB and this record is tab-delimited — RFC "
@@ -4570,74 +3446,19 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                "as no Referrer Policy §3 value — serialized_policy_container_of reads it off a live container, "
                "which holds one from creation, so this is a container whose item was written outside "
                "policy_container_set_referrer_policy");
-        /* HTML §7.3.1.3 "Child navigables" — THE ONE FACT THE PEER COULD NEVER DERIVE ABOUT ITS OWN NAVIGABLE,
-           and the reason this field is the PARENT rather than a flag. The section defines the term over the
-           link and not over a property of the navigable: "A navigable navigable is a child navigable of another
-           navigable potentialParent when navigable's parent is potentialParent. We can also just say that a
-           navigable 'is a child navigable', which means that its PARENT IS NON-NULL." A peer instance mints its
-           root proxy for a navigable nothing there created, so its parent slot was JS_UNDEFINED — and a
-           navigable whose parent is null IS a top-level traversable, everywhere, by that definition. That is
-           not one wrong answer: §7.1.4.2 "Embedder policy checks" step 1 returns true for it, §7.2.2.4's
-           `parent` and `top` answer the frame itself, §7.5.9/§7.5.10's subtree walks find nothing above it, and
-           every one of those is a plausible answer about a top-level page rather than a crash.
-           IT IS NOT THE CREATOR FIELD SAID TWICE, AND THE TWO MUST NOT BE COLLAPSED. The creator is a ROUTING
-           fact — which instance made this, so a reply reaches it — and it is present for an AUXILIARY navigable,
-           which has no parent at all; the parent is §7.3.1.3's TREE LINK and carries a whole identity (origin,
-           name, parent, opener) rather than a name. They name one document for one shape of navigable, which is
-           the same coincidence §7.1.4.2's parentPolicy rests on, and a reader who deleted either would be
-           deleting the case where they differ.
-           IT CROSSES AS THE NAVIGABLE'S IDENTITY, in the one grammar a navigable already crosses an instance
-           boundary in (core/frame/remote_object.h's 'W' record), because a NAME is not enough to MINT one: the
-           peer holds no proxy for this navigable, and remote_object.c states in as many words that minting
-           needs the parent's own origin, name, parent and opener. The five base64 fields are '.'-terminated and
-           the tag is one letter, so nothing in it can contain a tab.
-           `u` — the grammar's own undefined — IS THE POSITIVE STATEMENT THAT THERE IS NO PARENT, and it is what
-           an AUXILIARY navigable sends: §7.3.1.7 step 8 creates one out of a target name with no element
-           anywhere in the algorithm, so it is its own top and what links it back here is `opener`. An empty
-           field would be a hole a reader could default; a value in the encoding's own vocabulary is a fact.
-           THE PARENT IS THIS DOCUMENT because §7.3.1.3's create-a-new-child-navigable runs in the embedder's
-           realm — "let parentNavigable be element's node navigable" — which is the same proxy this call hands
-           the child two lines below as its parent on the same-agent arm. */
-        /* AND PERMISSIONS POLICY §9.5's ANSWER FOR THIS NAVIGABLE, WHICH IS THE OTHER FACT §7.3.1.3's CONTAINER
-           HOLDS AND THE ONE THE PEER CANNOT GET AT ALL. §9.5 is "given null or an element (container) and an
-           origin (origin)", and BOTH of its arguments are HERE: the element is `container`, in this document's
-           tree, and the origin is the child's — the one this same create computed and puts on the record two
-           fields along. The peer holds neither. So the algorithm runs ONCE, in the heap that has its
-           arguments, and its RESULT crosses.
-           IT IS THE RESULT AND NOT THE INPUTS, and the difference decides how much has to cross and how many
-           places evaluate one algorithm. §9.7's steps 2 and 3 run §9.8 over the CONTAINER DOCUMENT's own
-           permissions policy at two different origins, step 5 matches §9.4's container policy against the
-           child's origin, and step 7 compares the two origins — so "the inputs" is that document's whole
-           policy (inherited AND declared), its origin, and the `allow` attribute's bytes, and a peer given
-           them would be a SECOND site running §9.7.
-           WITHOUT IT THE PEER TOOK §9.7 STEP 1 — "if container is null, return `Enabled`" — for a navigable
-           that HAS a container, which grants a cross-origin child every supported feature its embedder was
-           never asked about, `cross-origin-isolated` included. It crashes there now instead, and this is what
-           it crashes for the want of.
-           A `null` CONTAINER IS SENT AS A WORD, not as an empty field: §7.3.1.7 step 8's AUXILIARY navigable
-           has no element anywhere in its algorithm, which is a FACT about it, and the peer reads the two apart
-           through permissions_policy_serialized_has_container. `is_child` is that condition — this function
-           asserts the pairing with `container` at its head — and it is the same condition the parent field
-           above splits on, which is not a duplication: they are two links of §7.3.1.3 that a child navigable
-           has both of and an auxiliary one has neither of, and a peer that was told only one would have to
-           infer the other. */
-        /* AND HTML §3.1.3 "Ancestor origins"' INTERNAL ANCESTOR ORIGIN OBJECTS LIST FOR THIS CHILD, WHICH IS
-           THE THIRD FACT §7.3.1.3's CREATE HOLDS AND THE PEER CANNOT REACH. §3.1.3's steps read the parent
-           Document's own recorded list (step 5), that Document's ORIGIN RECORD (steps 9 and 10) and the
-           CONTAINER ELEMENT (step 6). All three are in THIS heap and none of them crosses: a Document's
-           ancestry is not carried by the navigable identity beside it, an element does not cross at all, and
-           an origin RECORD is exactly what a serialization drops — §7.1.1 decides an opaque origin by
-           identity and every opaque origin is the three bytes `null`.
-           THAT LAST ONE IS WHY THE RESULT CROSSES AND NOT THE INPUTS, and it is not a corner: the commonest
-           way to reach this arm at all is a `data:` iframe, whose child origin is a NEW OPAQUE ORIGIN and is
-           therefore same origin with nothing — which is what routed it here. A peer re-running step 10 over
-           serialized text would mask an ancestor that is not the parent's in precisely that case.
-           §3.1.3's step 3 IS THE OTHER ARM AND IT IS A FACT, NOT AN ABSENCE: "let parentDoc be document's
-           container document; if parentDoc is null, then return output". §7.3.1.7 step 8's AUXILIARY navigable
-           has no element anywhere in its algorithm, so it has no container document and its list is EMPTY for
-           ever. The record says so in that grammar's own word rather than by carrying nothing, and the peer
-           reads the two apart through document_ancestor_origins_serialized_has_ancestors — the same split
-           `is_child` makes for the container and the parent, because it is the same one link of §7.3.1.3. */
+        /* The parent (§7.3.1.3 "Child navigables"), without which the peer's navigable would be a top-level
+           traversable by definition. It is not the creator, which is the routing fact and which an auxiliary
+           navigable has too. It crosses as a navigable identity (core/frame/remote_object.h's 'W' record),
+           because the peer must mint a proxy for it, and `u` states that there is none. It is this document,
+           since §7.3.1.3 runs in the embedder's realm. */
+        /* Permissions Policy §9.5's result for this navigable. Both of its arguments, the element and the
+           child's origin, are here, so the algorithm runs here once and its answer crosses. An auxiliary
+           navigable has no container and is sent a word that says so, since for a null container §9.7 step 1
+           enables every feature. */
+        /* HTML §3.1.3 "Ancestor origins"' list for this child. Its inputs, the parent Document's list and
+           origin record and the container element, are here, and an origin record does not survive
+           serialization, so the result crosses. An auxiliary navigable has no container document and its list
+           is empty, which the record states in a word of its own. */
         if (is_child) {
             PermissionsPolicy *child_policy = document_permissions_policy_for_container(container, origin);
 
@@ -4664,15 +3485,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         opener_id = remote_object_encode(ctx, (is_child || (feat && feat->noopener)) ? JS_NULL
                                                                                      : document_window_proxy(ctx));
         CHECK(opener_id != NULL, "navigable: OOM naming this navigable's §7.2.2.4 opener for a peer instance");
-        /* The record's fields, in navigable_notice.h's order. No field contains a TAB, which
-           engine_notice_build asserts, and each TOKEN's grammar guarantees it: an origin serialization (URL
-           §3.2 "Host miscellaneous" forbids TAB in a host), HTML §7.1.4's tokens, RFC 8941 §3.3.3 strings,
-           Referrer Policy §3's tokens, remote_object.c's identities, Permissions Policy §4.1's tokens, HTML
-           §3.1.3's SPACE-joined list, §7.1.5's COMMA-joined flag names and solver/engine.h's lowercase marks.
-           The creator's two CSP texts may hold one, so they are BASE64.
-           The provenance is what the zone decides whether to spend the network on: a navigation's safety is
-           its choice of address, so the zone needs to know whose path chose it. It is the same word the
-           same-origin arm puts on its load job, taken from the same local. */
+        /* The record's fields, in navigable_notice.h's order. No token's grammar allows a tab, which
+           engine_notice_build asserts, and the creator's two CSP texts are base64. The provenance tells the
+           zone whose path chose the address. */
         /* HTML §7.3.1.7 "the rules for choosing a navigable": with `noopener` the new top-level traversable is
            created given a null opener, which §7.3.2.1 "Creating browsing contexts" builds in a new browsing
            context group; a child and an auxiliary navigable with an opener are in this document's group. The
@@ -4744,10 +3559,8 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         free(ancestor_origins);
         free(frame_owner);
         free(sandbox_flags);
-        /* THROUGH THE ONE DOOR, so this navigable is the one a peer's answer resolves to. The child was just
-           minted and nothing has named it yet, so this ask is the mint — but it is the ask that RECORDS it,
-           and without the record `w.frames[0] === iframe.contentWindow` is false about the frame this line
-           created the moment the peer answers an indexed read with the same navigable's identity. */
+        /* Through window_proxy_for_document, which records the proxy, so that a peer naming this navigable
+           later resolves to the same one. */
         proxy = window_proxy_for_document(ctx, child, origin, name,
                                           is_child ? document_window_proxy(ctx) : JS_UNDEFINED,
                                           (is_child || (feat && feat->noopener)) ? JS_NULL
@@ -4760,15 +3573,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            rises. */
         if (peer_in_creator_group) engine_set_referenced(1);
     }
-    /* §7.3.1.3's create-a-new-child-navigable: "Set element's content navigable to navigable." The ELEMENT's
-       half of that link is the wrapper slot core/html/html_iframe.c writes when this returns; this is the
-       NAVIGABLE's half, and it is written here — in the algorithm that was handed the element — for both arms,
-       because a CROSS-ORIGIN child is presented by an element in THIS document exactly as a same-origin one is.
-       Whose active document lives where is a fact about the child; which element presents it is a fact about
-       this document, and the two are unrelated.
-       AFTER THE MINT AND BEFORE ANYTHING CAN OBSERVE IT: the only code between the mint and this line is the
-       group append and the load ENQUEUE, neither of which runs a program or reads through the navigable, so
-       there is no moment at which a page sees a child navigable with no container. */
+    /* §7.3.1.3's "Set element's content navigable to navigable", the navigable's half; the element's is
+       core/html/html_iframe.c's. For both arms, because an element here presents a cross-origin child too. No
+       program runs between the mint and this. */
     if (is_child) window_proxy_set_container(ctx, proxy, container);
     JS_FreeCString(ctx, creator_tlu_s);
     JS_FreeValue(ctx, creator_tlu);
@@ -4776,9 +3583,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     return proxy;
 }
 
-/* THE OTHER HALF OF §7.4's CREATE — the navigable an instance is ROOTED in, which the create above did not
- * make. See core/frame/navigable.h for why the parent is a parameter, why it crosses as an identity, and why
- * §7.1.4.2's step 2 is answerable here from the container the record carried. */
+/* The navigable an instance is rooted in, which its creator made elsewhere. See navigable.h. */
 JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPolicyValue opener_policy,
                        const char *parent_navigable, SerializedPolicyContainer inherited,
                        const EmbedderPolicy *response_embedder, SandboxFlags creation_sandbox_flags)
@@ -4856,16 +3661,9 @@ void navigable_root_take(JSContext *ctx, JSValueConst proxy)
     nav_list_put(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
 }
 
-/* THE OTHER LINK OF §7.3.1.3 FOR THAT SAME NAVIGABLE — its CONTAINER, which for the navigable an instance is
- * rooted in is an element in the CREATING instance's tree. See core/frame/navigable.h.
- *
- * THE TWO LINKS ARE ASSERTED AGAINST EACH OTHER HERE, and that is the whole reason this is a function of this
- * component rather than a straight write into the proxy. §7.3.1.3 defines a CHILD NAVIGABLE as one whose
- * parent is non-null, and §7.3.1.3's create is the only algorithm that makes one — it is handed an element and
- * links both. So "has a remote parent" and "has a container" are one fact said twice for a navigable rooted in
- * a peer, and a record where they disagree describes two different navigables. Neither direction is harmless:
- * a container with no parent is a top-level traversable presented by an element, and a remote parent with no
- * container is the §9.7 step 1 that grants a cross-origin child every feature its embedder holds. */
+/* That navigable's container, an element in the creating instance. See navigable.h. A remote parent and a
+   container are one fact (§7.3.1.3), so each is asserted against the other: a remote parent with no container
+   would take Permissions Policy §9.7 step 1, which enables every feature. */
 void navigable_root_container(JSContext *ctx, JSValueConst proxy, const char *container_policy)
 {
     bool remote_parent = window_proxy_peer_parent(proxy) != NULL;
@@ -4882,30 +3680,14 @@ void navigable_root_container(JSContext *ctx, JSValueConst proxy, const char *co
            "too and one without has neither. A container with no parent is a top-level traversable presented "
            "by an element; a remote parent with no container is §9.7 step 1 for a frame, which returns "
            "`Enabled` for every supported feature");
-    /* "THERE IS NO CONTAINER" IS RECORDED BY RECORDING NOTHING, and that is not a hole a reader could fill:
-       the navigable's own container slot is already JS_NULL, which is §7.3.1.3's answer and what §9.7 step 1
-       reads. The branch is on what this statement SAYS rather than on which host made it, so there is no
-       shape of caller it silently serves differently. */
+    /* No container is recorded by writing nothing, since the slot is already JS_NULL. */
     if (permissions_policy_serialized_has_container(container_policy))
         window_proxy_set_remote_container(proxy, container_policy);
 }
 
-/* AND HTML §3.1.3 "Ancestor origins"' INTERNAL ANCESTOR ORIGIN OBJECTS LIST FOR THAT SAME NAVIGABLE, composed
- * by the instance that holds its ancestors. See core/frame/navigable.h.
- *
- * THE PAIRING WITH §7.3.1.3's PARENT IS ASSERTED HERE FOR THE REASON THE CONTAINER'S IS, and it is the same
- * one link read through a different algorithm. §3.1.3's steps 2-3 return an EMPTY output exactly when there is
- * no container document, and §7.3.1.3 makes a navigable with a non-null parent a CHILD NAVIGABLE, which has
- * one. So "the parent is remote" and "the list is non-empty" are one fact said twice for a navigable rooted in
- * a peer, and a record where they disagree describes two navigables. Neither direction is harmless: ancestors
- * with no parent is a top-level traversable that reports a tree above it, and a remote parent with an empty
- * list is a cross-origin frame telling every `location.ancestorOrigins` read that it is the top of its own —
- * which is the answer an absent field would also give, and the whole reason this field exists.
- *
- * IT IS A SECOND STATEMENT RATHER THAN AN ARGUMENT TO THE ROOTING, on §7.3.1.3's own order: the section makes
- * the navigable and links it afterwards, and §7.3.2.1 runs §3.1.3's steps later still — when the DOCUMENT is
- * created, which is what they take. A host that skips it does not get an empty list; the install CRASHES,
- * naming this call. */
+/* That navigable's ancestor origins (HTML §3.1.3), composed by the instance that holds its ancestors. See
+   navigable.h. Empty exactly when there is no remote parent, which is asserted. A separate call, because the
+   list is the document's and is read when that is created; an install without it crashes. */
 void navigable_root_ancestor_origins(JSContext *ctx, JSValueConst proxy, const char *ancestor_origins)
 {
     bool remote_parent = window_proxy_peer_parent(proxy) != NULL;
@@ -4922,10 +3704,8 @@ void navigable_root_ancestor_origins(JSContext *ctx, JSValueConst proxy, const c
            "navigable whose parent is in a peer has ancestors there and one with no parent has none. "
            "Ancestors with no parent is a top-level traversable reporting a tree above it; a remote parent "
            "with no ancestors is a cross-origin frame reporting itself as that top");
-    /* "THERE ARE NO ANCESTORS" IS RECORDED BY RECORDING NOTHING, and that is not a hole a reader could fill:
-       core/dom/document.c reaches this slot only on the remote-parent arm, and a navigable with no parent
-       takes §3.1.3's step 3 there without ever asking. The branch is on what this statement SAYS rather than
-       on which host made it, so there is no shape of caller it silently serves differently. */
+    /* No ancestors is recorded by writing nothing: core/dom/document.c reads the slot only when the parent is
+       remote. */
     if (document_ancestor_origins_serialized_has_ancestors(ancestor_origins))
         window_proxy_set_remote_ancestor_origins(proxy, ancestor_origins);
 }
@@ -4976,43 +3756,14 @@ void navigable_root_opener(JSContext *ctx, JSValueConst proxy, const char *opene
     JS_FreeValue(ctx, opener);
 }
 
-/* HTML §7.3.1.7 "Navigable target names" — THE RULES FOR CHOOSING A NAVIGABLE, given `target`, this document's
- * node navigable and `noopener` — followed by the navigation the two callers both want. It is its own function
- * because it has TWO callers and they are not variants of each other: §7.2.2.1's window open steps reach it
- * after parsing a features string, and §4.6.3's FOLLOWING A HYPERLINK reaches it from an `<a>`'s activation
- * behaviour with `noopener` read off `rel` instead. The rules are ONE algorithm; a second copy in the hyperlink
- * path would be the second answer that is always subtly wrong.
- * `feat` carries what only §7.2.2.1 supplies (the popup decision) and what both supply (`noopener`).
- *
- * THE STEP ORDER IS THE ALGORITHM, AND IT WAS INVERTED HERE. This function opened by testing `noopener` and
- * skipping the whole choice when it was set — "a request that must not be able to script its opener cannot be
- * answered with a navigable the opener already holds, so it always CREATES", which sounds like a reason and is
- * not the spec's. `noopener` guards STEP 7 alone, the search by target name; steps 4-6 run before it and are
- * unconditional. So `open(url, "_self", "noopener")` must navigate THIS navigable — a page cannot be given a
- * handle it already has, so there is nothing for the flag to withhold — and it was opening a new window
- * instead, silently turning a same-window navigation into a popup. The same inversion swallowed `_parent` and
- * `_top`.
- *
- * AN EMPTY TARGET IS `_self` HERE, WHICH IS STEP 4 AND NOT A CALLER'S BUSINESS. §4.6.5 passed the literal
- * "_self" for a missing `target` attribute — a second copy of step 4 living in the caller — while this function
- * read an empty target as "create", which is neither caller's rule. §7.2.2.1's window open steps map "" to
- * "_blank" in their own step 5 BEFORE applying these rules, so `window.open(url, "")` still opens a window:
- * that mapping belongs to §7.2.2.1 and now lives there.
- *
- * AND WHAT FOLLOWED THE RULES HERE IS GONE, WHICH IS THE OTHER HALF OF THAT SAME SENTENCE. This function used
- * to END with `navigable_navigate(ctx, chosen, url ? url : "")` on the existing-navigable arm, under a comment
- * asserting the opposite of what the standard says — "an absent url is the empty string, which resolves
- * against the document's own address — so `open(\"\", \"_self\")` reloads". §7.2.2.1 step 16.1 navigates an
- * existing navigable ONLY "if urlRecord is not null", and its step 3 leaves urlRecord null exactly when url is
- * the empty string, so that call must NOT reload. §4.6.5 step 11 navigates unconditionally, so the same line
- * WAS right for the hyperlink caller — one tail serving two algorithms that disagree, which is why it could
- * not be right for both and why the fix is a split rather than a condition. See navigable.h's WindowType.
- *
- * §4.6.5 IS "FOLLOWING HYPERLINKS" AND THIS FILE CALLED IT §4.6.3 IN EVERY LINE OF THIS BLOCK. §4.6.3 is "API
- * for hyperlink elements" — a real section, about `href`/`protocol`/`host`, which is the citation failure
- * CLAUDE.md rates worse than none: it reads as authoritative and sends the reader to a clause that does not
- * say this. Only this block and the header's are corrected; a sweep of the file's other citations would be a
- * diff nobody can check. */
+/* HTML §7.3.1.7's rules for choosing a navigable, for `window.open` (§7.2.2.1) and for following a hyperlink
+   (§4.6.5), which take `noopener` from a features string and from `rel`. `feat` carries the popup decision and
+   `noopener`.
+
+   Steps 4-6 come first, whatever `noopener` is: it guards only step 7's search. So `open(url, "_self",
+   "noopener")` navigates this navigable. An empty target is `_self` here (step 4), and §7.2.2.1 maps "" to
+   `_blank` before applying these rules. Navigating the chosen navigable is the caller's, because the two
+   differ: §7.2.2.1 step 16.1 does it only for a non-null URL and §4.6.5 always (navigable.h's WindowType). */
 JSValue navigable_open_choose(JSContext *ctx, const char *target, const WindowFeatures *feat,
                               lxb_dom_node_t *source_element, WindowType *out_window_type)
 {
@@ -5029,19 +3780,9 @@ JSValue navigable_open_choose(JSContext *ctx, const char *target, const WindowFe
        path out of this function has stated it. */
     *out_window_type = WINDOW_TYPE_EXISTING_OR_NONE;
 
-    /* THE ASSERT AT THE CONSUMER, and the question it closes is the one this algorithm structurally cannot ask:
-       §7.3.1.7 takes ANY string, so a name carrying smuggled markup is legal here — for `window.open`, which is
-       what §7.2.2.1 specifies and what the corpus asserts by name. It is NOT legal from an element: §4.2.3's
-       get an element's target resets exactly this shape to "_blank" before the name ever reaches these rules,
-       so an element-sourced name that still has it is a name that never went through the algorithm. That was
-       the whole defect — `<a target>` read its attribute raw and this function had no way to tell, so a page
-       could name a navigable after the tail of an HTML injection and every later `window.open("", "<name>")`
-       from the injected document addressed it.
-       IT IS ASSERTED HERE RATHER THAN AT EACH CALLER because a caller that would forget the algorithm is
-       exactly a caller that would forget the check: this is where every navigation converges, so a route added
-       later FIRES instead of silently widening the old wrong answer. The predicate is §4.2.3's own, exported by
-       core/html/html_base_element.h, so the shape this crashes on and the shape that algorithm resets cannot
-       drift apart. */
+    /* §4.2.3's get an element's target turns a name that holds both a tab or newline and a `<` into `_blank`,
+       so such a name from an element never went through it. `window.open` may pass one, which is why the source
+       element is asked. Asserted here, where every route converges. */
     DCHECK(source_element == NULL || !html_base_element_target_is_dangling(name, strlen(name)),
            "§7.3.1.7's rules for choosing a navigable were given an ELEMENT's target that still contains both "
            "an ASCII tab or newline and a U+003C (<) — §4.2.3's get an element's target resets that shape to "
@@ -5089,8 +3830,7 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
                               const char *referrer_policy)
 {
     const char *name = target ? target : "";
-    /* §7.3.1.7 step 8.3.4.1's `noopener`, which these rules set on their OWN copy of the features and never
-       on the caller's — see the clause below for why the caller's variable must keep the page's value. */
+    /* Step 8.3.4.1's `noopener`, on this algorithm's own copy of the features. */
     WindowFeatures coop_severed = { 0 };
 
     DCHECK(out_window_type != NULL && out_at_destination != NULL,
@@ -5109,89 +3849,29 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
        and only `_blank` creates an unnamed one. */
     /* §7.3.1.7 step 8.3.2: "Set windowType to `new and unrestricted`." */
     *out_window_type = WINDOW_TYPE_NEW_AND_UNRESTRICTED;
-    /* HTML §7.3.1.7 "Navigable target names" STEP 8.3.4, verbatim: "If currentDocument's opener policy's value
-       is `same-origin` or `same-origin-plus-COEP`, and currentDocument's origin is not same origin with
-       currentDocument's relevant settings object's top-level origin:" — whose three sub-steps are 8.3.4.1 "Set
-       noopener to true", 8.3.4.2 "Set name to `_blank`" and 8.3.4.3 "Set windowType to `new with no opener`".
-       The section's own non-normative note says what they are FOR: "in the presence of an opener policy, nested
-       documents that are cross-origin with their top-level browsing context's active document always set
-       noopener to true."
-       AN ABSENT `Cross-Origin-Opener-Policy` HEADER TAKES NEITHER ARM, which is §7.1.3's own default and not a
-       shortcut here: an opener policy's value is `unsafe-none` initially, so a response that says nothing about
-       COOP reaches the create below exactly as it did before this clause existed.
-       THE HEADER'S BYTES ARE A SERVER'S AND NOTHING HERE ASSERTS ON THEM. `coop` is whatever §7.1.3.1's obtain
-       parsed out of the response, so a token this engine does not recognise is `unsafe-none` and the clause does
-       not fire — asserting on it would hand any site an abort switch. What IS asserted is the three assignments,
-       which are this codebase's own. Neither origin is asserted either: §7.1.1's same origin already refuses a
-       NULL operand at its own site (core/url/origin.c), and a second copy of that check here is a check whose
-       two sides cannot disagree.
-       EACH ASSIGNMENT GOES WHERE ITS OWN CONSUMER READS IT, and the three consumers are three different ones —
-       which is why a diff that made one of them and not the others would be a partial step rather than a
-       narrower one:
-         8.3.4.3 is the rules' SECOND RETURN VALUE, which §7.2.2.1 "Opening and closing windows" step 17 ("if
-           windowType is `new with no opener`, then return null") reads out of `out_window_type`. That step was
-           built before this clause could produce the value, which is why it needs nothing here.
-         8.3.4.2 is read by step 8.3.6 ("if name is not an ASCII case-insensitive match for `_blank`, then set
-           targetName to name"), so assigning `_blank` is what leaves targetName at step 8.3.5's empty string —
-           and the create below already maps `_blank` to a NULL name, which is an UNNAMED navigable.
-         8.3.4.1 is read by step 8.3.7 ("if noopener is true, then set chosen to the result of creating a new
-           top-level traversable given null, targetName, and currentNavigable") against step 8.3.8's otherwise
-           arm, which passes currentNavigable's active browsing context instead. navigable_create spells that
-           split as `feat->noopener`, so the flag travels in the features rather than as a second argument.
-       AND 8.3.4.1 TRAVELS ON A LOCAL COPY, WHICH IS THE ONE THING THIS CLAUSE MUST NOT GET WRONG. §7.2.2.1 step
-       12 passes `noopener` INTO these rules BY VALUE ("let targetNavigable and windowType be the result of
-       applying the rules for choosing a navigable given target, sourceDocument's node navigable, and
-       noopener"), and the rules hand back only `chosen` and `windowType` — so this assignment is local to THIS
-       algorithm and the caller's own variable keeps what the page's features string gave it. §7.2.2.1's steps
-       16.2 ("if noopener is false, then set targetNavigable's active browsing context's opener browsing
-       context…") and 18 both read that caller variable, so writing through the caller's `feat` would re-link
-       the opener this clause just severed AND change step 18's answer for a page that never asked for
-       `noopener`. Copying is therefore the spec's own scoping rather than defensiveness about a const pointer.
-       THIS BLOCK USED TO CRASH HERE, and it is worth saying what its crash got wrong rather than only that it
-       is gone, because both halves of what it told the next reader to do were wrong and a reader who re-derives
-       either will build them again.
-       IT SAID ONLY THE POLICY HALF WAS TESTABLE FROM HERE, on the ground that
-       `this agent is origin-keyed, so currentDocument's origin IS the agent's`, and guarded on the policy
-       alone for that reason, over-reporting by exactly the same-origin-top case. The premise is true and the
-       conclusion does not follow: an origin-keyed agent has ONE document origin, and §8.1.3.1
-       "Environments"' top-level origin is a field of the ENVIRONMENT, which
-       for a cross-origin child navigable is the TOP's origin and not this agent's. That is the whole population
-       the clause is about, the two records genuinely differ there, and the second one was already being read in
-       this file — navigable_create asks window_proxy_top_level_origin of this same proxy for §7.3.2.1's
-       inheritance, which is the identical phrase ("embedder's relevant settings object's top-level origin").
-       IT ALSO NAMED `realm_top_level_creation_url` AS THE TOP-LEVEL ORIGIN, and that accessor answers §8.1.3.1's
-       other field — the top-level creation URL. A URL cannot answer whose origin a Document has, which
-       window_proxy.c's own assert says in as many words, and building to the clause would have inverted this
-       one in whichever direction the builder picked a source origin for: §7.3.2.1 gives an AUXILIARY navigable
-       the top-level creation URL `about:blank`, so determine-the-origin over it with no source mints a fresh
-       opaque origin that is same origin with nothing (the clause then fires for every popup opened from a
-       popup), and with this agent as the source returns the agent's own origin (the clause then never fires at
-       all). Neither is the field, and the field was one call away.
-       RETIREMENT: the first record goes when a peer root's own mint asserts that the §8.1.3.1 top-level origin
-       it was handed is NOT this agent's on its child arm — the one arm where the two records must differ, since
-       a same-origin child shares this instance — because the distinction is then an exercised assertion instead
-       of this paragraph. The second goes when a `DFAIL`'s next-diff clause has the mechanisms it names resolved
-       against this tree by the audit that already reads these strings, so a clause naming an accessor that
-       answers a different question is a finding rather than a sentence nothing compares. */
+    /* §7.3.1.7 step 8.3.4: when this document's opener policy is `same-origin` or `same-origin-plus-COEP` and
+       its origin is not its top-level origin, set noopener (8.3.4.1), name `_blank` (8.3.4.2) and windowType
+       `new with no opener` (8.3.4.3). With no header the policy is `unsafe-none` and nothing changes.
+
+       Each goes where its reader is: windowType to §7.2.2.1 step 17, the name to step 8.3.6, noopener to the
+       create. `noopener` is set on a copy, because §7.2.2.1 passes it to these rules by value and reads its own
+       variable again in steps 16.2 and 18. The top-level origin is the environment's own field (§8.1.3.1,
+       window_proxy_top_level_origin), which for a cross-origin child is its top's and cannot be derived from
+       the top-level creation URL. */
     {
         JSValueConst self_proxy = document_window_proxy(ctx);
         OpenerPolicyValue coop = window_proxy_opener_policy(self_proxy);
 
         if ((coop == OPENER_POLICY_SAME_ORIGIN || coop == OPENER_POLICY_SAME_ORIGIN_PLUS_COEP)
             && !origin_same(origin_agent(), window_proxy_top_level_origin(self_proxy))) {
-            if (feat) coop_severed = *feat;   /* 8.3.4.1, on the rules' OWN copy — see above */
+            if (feat) coop_severed = *feat;   /* 8.3.4.1, on the copy */
             coop_severed.noopener = true;
             feat = &coop_severed;
             name = "_blank";                              /* 8.3.4.2 */
             *out_window_type = WINDOW_TYPE_NEW_WITH_NO_OPENER;   /* 8.3.4.3 */
         }
     }
-    /* THE THREE ASSIGNMENTS OF STEP 8.3.4 ARE ASSERTED TOGETHER, and the implication is ONE-DIRECTIONAL on
-       purpose: a page may set `noopener` in its own features string and target `_blank` without this clause
-       firing at all, so the converse is false and writing the biconditional would abort on
-       `open(u, "_blank", "noopener")`. What cannot be true is the windowType without the other two — that is
-       the partial step, and it is invisible at this site because the two halves leave through different
-       arguments of the create below. */
+    /* The three are asserted together, in one direction only: a page may ask for `noopener` and `_blank` itself. */
     DCHECK(*out_window_type != WINDOW_TYPE_NEW_WITH_NO_OPENER
                || (feat != NULL && feat->noopener && target_name_is(name, "_blank")),
            "§7.3.1.7 step 8.3.4 set windowType to `new with no opener` and did not make its other two "
@@ -5199,18 +3879,15 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
            "OPENER at all (step 8.3.7 against 8.3.8) and 8.3.4.2's `_blank` is what leaves step 8.3.5's "
            "targetName empty, so a windowType alone hands §7.2.2.1 step 17 a null return over a popup that is "
            "still linked to this document and still carries its name");
-    /* §7.1.5: an AUXILIARY navigable has NO EMBEDDER ELEMENT, so there is no iframe sandboxing flag set for
-       it to inherit — its creation flags come from the popup sandboxing flag set, which navigable_create
-       derives from this document's own active set through §7.3.1.7's propagate rule. */
+    /* §7.1.5: an auxiliary navigable has no embedder, so its flags come from the popup sandboxing flag set, in
+       navigable_create. */
     DCHECK(*name, "§7.3.1.7 step 4 answers the CURRENT navigable for an empty name, so nothing empty can reach "
                   "step 8 — an empty target arriving here would mint an unnamed window where the spec navigates "
                   "this one, which is how `<a target=\"\">` used to open a popup");
     /* §7.3.1.3's container is JS_NULL here and that is the whole difference between step 8's navigable and
        §4.8.5's. §7.3.1.7's rules for choosing a navigable are given a target NAME, never an element, so
        nothing presents the traversable they create and §7.2.2.4's `frameElement` is null in it for ever. */
-    /* NO §7.4.2.2 `documentResource`: §7.2.2.1 "Opening and closing windows" step 15's navigate states none,
-       and the string arm of that argument is §4.8.5's srcdoc alone — an auxiliary navigable has no element for
-       one to come off. */
+    /* No document resource, which only §4.8.5's srcdoc has. */
     /* Step 8's traversable is created holding its initial about:blank, and the caller's §7.2.2.1 step 15 or
        §4.6.5 step 11 navigates it. A noopener one is created in a new browsing context group (navigable_create
        states why), which is created at its destination and owes no navigate. */
@@ -5249,19 +3926,8 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
     return match;
 }
 
-/* HTML §7.2.2.1 "Opening and closing windows" — `window.open`'s WINDOW OPEN STEPS, AS A STEP MACHINE, and it is
- * one again for a reason that did not exist when the note here said the opposite. That note read "nothing to
- * ask and nothing to suspend for", which was true while the only thing `open()` did was mint a name: the step
- * that NAVIGATES fetches, and a fetch is a host-owed answer that suspends the asking flow. A plain C body
- * cannot suspend, so it can only reach a SYNCHRONOUS fetch — which is why navigable.h's DCHECK says the shipped
- * host, whose network is the trusted zone's, cannot navigate at all. The machine is what removes that sentence.
- * IT DOES NOT PARK YET. The fetch below is still the host's synchronous one; what changed is the substrate
- * under it, so making that fetch a host request is a change to child_document and to nothing here.
- * THE SECTION NUMBER WAS §7.4 IN EVERY LINE OF THIS BLOCK, AND §7.4 IS "Navigation and session history" — a
- * real section, about a different algorithm, which is the citation failure CLAUDE.md calls worse than none:
- * it reads as authoritative and sends the reader somewhere that does not say this. The steps below are
- * §7.2.2.1's; the choice they delegate is §7.3.1.7's. Only this block is corrected — the rest of this file's
- * §7.4 citations are a separate reading, and a sweep would be a diff nobody can check. */
+/* HTML §7.2.2.1 "Opening and closing windows", `window.open`'s window open steps. The choice of a navigable is
+   §7.3.1.7's. */
 /* Where this machine rests: §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork), and
    step 16.1's navigate event; the load is the load job's to suspend. Every entry re-derives the arguments, which the IDL layer has already converted. */
 #define OPEN_STAGES(X) \
@@ -5328,26 +3994,10 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        members' value does: the flow composes each as its next work and this stage re-enters reading them. */
     if (hdr->stage == OPEN_CHOOSE && argc > 0 && document_address_propose(argv[0], &s->proposed))
         return JS_STEP_YIELD;
-    /* §7.2.2.1 STEP 4's ENCODING-PARSE IS WHERE THE PAGE'S VALUE BECOMES A DESTINATION, so the question asked
-       here is the one §7.2.4's `href` setter asks at its own step 2, and it is asked with the same two calls
-       rather than with a second mechanism beside them. What it is NOT is a second detector: solver/solve.h
-       states that the URL class has ONE context and therefore one written-down vector — "navigating executes
-       the `javascript:` scheme and nothing else does" — so `window.open` is an ARRIVAL at that class and never
-       a class of its own.
-       IT IS A SINK FOR THE SAME REASON `location.href = x` IS, and the chain is three algorithms long with no
-       branch in it that could decline: §7.2.2.1 steps 15.5 and 16.1 NAVIGATE to urlRecord; §7.4.2.2 "Beginning
-       navigation" — "if url's scheme is `javascript`: QUEUE A GLOBAL TASK on the navigation and traversal task
-       source given navigable's active window to NAVIGATE TO A javascript: URL … and return"; and §7.4.2.3.2
-       "The javascript: URL special case" step 7 — "let newDocument be the result of EVALUATING A javascript:
-       URL given targetNavigable, url, initiatorOrigin, and userInvolvement". So `window.open("javascript:W")`
-       runs the program, and this member had no arrival at all.
-       IT IS GATED ON STEP 4's OWN CONDITION AND ON NOTHING ELSE. "If url is not the empty string" is what makes
-       the encoding-parse happen, so `window.open()` and `window.open("")` reach no destination and are not
-       arrivals — counting them would raise solver/solve.h's `reached` for a step that does not run, which is
-       the rung whose absence and whose zero read alike.
-       THE ANNOUNCEMENT IS UNCONDITIONAL ON TAINT for the same reason §7.2.4's is: solver/solve.c's URL detector
-       is BOTH the exploration-time recorder and the verification-time fire oracle, and a candidate run's value
-       is a plain String by construction — declining to announce it would leave the oracle nothing to observe. */
+    /* §7.2.2.1 step 4 parses the page's value as a destination, so this is an arrival at the @S URL class, as
+       §7.2.4's `href` setter is: steps 15.5 and 16.1 navigate to it, and a `javascript:` URL runs (§7.4.2.3.2).
+       Only for a non-empty URL, step 4's own condition, and whatever the taint, because a candidate's concrete
+       value must be observed too. */
     /* Unknown input's bytes are its example or the proposal above, a concatenation holding none derived again over
        its holes' proposals (concolic_rederive): document_address_example is the one place an address value is
        spent for its bytes, and it names the unknown-address capability for a value holding none. */
@@ -5358,10 +4008,8 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         url = document_address_example(ctx, a);
         JS_FreeValue(ctx, a);
     }
-    /* §7.3.1.7's TARGET IS A NAVIGABLE NAME AND NOT A SINK, and it is exactly that difference that makes an
-       unknown one a crash here rather than an announcement: there is no class for it to arrive at, and the
-       rules for choosing a navigable compare the name for EQUALITY against every navigable in the group, which
-       a stringified unknown answers with whatever bytes the ToString invented. */
+    /* The target is a navigable's name and not a sink. §7.3.1.7 compares it for equality with every name in the
+       group, which no string made from an unknown can answer. */
     DCHECK(!(argc > 1 && concolic_is(argv[1])),
            "§7.2.2.1's window open steps were given unknown external input as the TARGET — step 13 hands it to "
            "§7.3.1.7's rules for choosing a navigable, whose steps 4-7 compare it for equality against the "
@@ -5387,23 +4035,13 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        answer from — and whether it gets an OPENER at all. */
     feat = window_features_parse(features);
     s->noopener = feat.noopener ? 1 : 0;
-    /* §7.2.2.1's window open steps, STEP 5: "If target is the empty string, then set target to `_blank`." It
-       belongs to THIS algorithm and not to §7.3.1.7's, whose own step 4 answers the CURRENT navigable for an
-       empty name — which is what `<a target="">` gets and what `window.open(url, "")` must not. An omitted
-       argument takes the same branch because the IDL's default for it IS "_blank"
-       (open(optional USVString url = "", optional DOMString target = "_blank", …)), so the two spellings of
-       "no target" reach one answer here rather than two further down. */
-    /* NO SOURCE ELEMENT, and that is §7.2.2.1's own statement rather than a hole: the window open steps are
-       reached from script, never from an element, so §4.2.3's get an element's target does not run and the
-       target is NOT reset. `dangling-markup-window-name.html`'s first subtest is named for exactly that —
-       "Dangling Markup in target is not reset when set by window.open". */
-    /* §7.2.2.1 STEP 3: "Let urlRecord be null. If url is not the empty string: set urlRecord to the result of
-       encoding-parsing a URL given url…". THE EMPTY STRING LEAVES IT NULL, and that is not bookkeeping — step
-       16.1 navigates an existing navigable only "if urlRecord is not null", so `open("", "_self")` chooses this
-       navigable and does NOTHING to it. The IDL default for an omitted `url` IS the empty string, so an absent
-       argument takes the same branch. */
+    /* §7.2.2.1 step 5: an empty target is `_blank`, as the IDL default is. It is this algorithm's step, since
+       §7.3.1.7 answers the current navigable for an empty name. */
+    /* No source element: `window.open` is called from script, so §4.2.3's reset of the target does not run. */
+    /* §7.2.2.1 step 3: an empty or omitted URL leaves urlRecord null, and step 16.1 then does not navigate, so
+       `open("", "_self")` changes nothing. */
     url_is_null = url == NULL || *url == '\0';
-    /* AND THE ARRIVAL ITSELF, at step 4's condition — see the block above the conversion. */
+    /* The arrival (see above). */
     if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
         if (url) JS_FreeCString(ctx, url);
         if (target) JS_FreeCString(ctx, target);
@@ -5522,11 +4160,9 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         JS_FreeValue(ctx, s->result);
         s->result = r;
     }
-    /* §7.2.2.1 STEP 16 — the arm an EXISTING navigable takes, split from step 15's (above) by windowType. It has
-       two steps step 15 has no counterpart for. */
+    /* Step 16, for an existing navigable. */
     if (window_type == WINDOW_TYPE_EXISTING_OR_NONE) {
-        /* STEP 16.1: "If urlRecord is not null, then navigate targetNavigable to urlRecord using
-           sourceDocument…". The condition is step 3's, read off `url_is_null` above. */
+        /* Step 16.1. */
         /* Its navigate fires §7.4.2.2's navigate event when the navigable is this realm's own (`_self`, or
            `_top`/`_parent` naming it), so it is driven across the page's listeners: Chrome 155 fires it inside
            open(), with sourceElement null and userInitiated false, and open() returns the WindowProxy whether a
@@ -5558,39 +4194,14 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             JS_FreeValue(ctx, s->result);
             s->result = r;
         }
-        /* STEP 16.2: "If noopener is false, then set targetNavigable's active browsing context's OPENER
-           BROWSING CONTEXT to sourceDocument's browsing context." NOTHING PERFORMED THIS STEP, and nothing
-           could: every opener this engine set was set at a create, so a navigable that already existed when
-           `open()` named it was linked by no one. That is the whole of
-           `embedded-opener-remove-frame.html :: opener of discarded nested browsing context` failing on its
-           FIRST assert — `opener before removal expected object "[object Window]" but got null` — before the
-           removal the file is named for ever happens.
-           IT IS `sourceDocument`'s BROWSING CONTEXT, which is the navigable of the realm this member is running
-           in, and that is document_window_proxy's answer rather than the chosen navigable's parent or top: a
-           page can name a frame of any document it is familiar with, and what links back is always the one that
-           CALLED open. */
+        /* Step 16.2: the opener is the navigable of the document that called `open`. */
         if (!s->noopener && !JS_IsNull(s->result) && !JS_IsUndefined(s->result))
             window_proxy_set_opener(ctx, s->result, document_window_proxy(ctx));
     }
     if (url) JS_FreeCString(ctx, url);
-    /* §7.2.2.1 STEPS 17 AND 18 — TWO STEPS AND NOT ONE STEP'S TWO SENTENCES, which is what this block called
-       them, and the second of them has a clause this member did not read. The window open steps run to
-       NINETEEN: 17 and 18 are the two returns of null and 19 is "return targetNavigable's active WindowProxy",
-       which is the fallthrough below.
-       IT READS `target` AS THE PAGE WROTE IT, which is why the argument is still alive here: step 5's map of
-       "" to "_blank" is applied at the CALL to the rules above and not to this variable, so an empty target is
-       correctly not one of the three keywords.
-       STEP 17: "If windowType is `new with no opener`, then return null." STEP 18: "If noopener is true and
-       target is not an ASCII case-insensitive match for `_self`, `_parent`, or `_top`, then return null."
-       THE EXCLUSION IS THE POINT. `open(url, "_self", "noopener")` navigates THIS navigable — navigable_open's
-       own comment argues that at length — and a page cannot be denied a handle it already holds, so there is
-       nothing for the flag to withhold and the step says so by listing the three keywords. This member nulled
-       the result whenever `noopener` was set, so exactly those three calls answered null while doing the
-       navigation, which is the same inversion the rules for choosing a navigable had already been repaired of
-       one level down: the flag guards ONE thing, and it is not this one.
-       `target` HERE IS THE ARGUMENT AS THE PAGE WROTE IT, before step 5's map of "" to "_blank" — an empty
-       target is not one of the three keywords, so `open(url, "", "noopener")` returns null, and it is a new
-       window rather than this one. */
+    /* Steps 17 and 18. Step 18 returns null under `noopener` unless the target is `_self`, `_parent` or `_top`,
+       whose navigable the page already holds. `target` here is as the page wrote it, before step 5's mapping,
+       so an empty one is no keyword. */
     {
         const char *t = target ? target : "";
 
@@ -5612,9 +4223,8 @@ static const IdlStepDecl OPEN_DECL = { js_win_open_step, sizeof(OpenState), open
 
 static int g_id_open;
 
-/* §7.2.2.1's IDL: open(optional USVString url = "", optional DOMString target = "_blank",
-   optional [LegacyNullToEmptyString] DOMString features = "") -> WindowProxy?
-   DECLARED ONCE PER AGENT — a member has one pool entry, and every realm's global installs that same one. */
+/* §7.2.2.1's `open(optional USVString url = "", optional DOMString target = "_blank", optional
+   [LegacyNullToEmptyString] DOMString features = "")`, declared once per agent. */
 void navigable_init(JSContext *ctx)
 {
     static const IdlArgType OPEN_ARGS[3] = { IDL_USVSTRING, IDL_DOMSTRING, IDL_DOMSTRING };
@@ -5631,9 +4241,8 @@ void navigable_init(JSContext *ctx)
     CHECK(g_nav_load_stepid >= 0, "the document-load job could not be registered with this runtime");
     navigable_provision_declare(ctx);   /* the delivery a cross-agent load's commit waits on */
     document_abort_init_agent(ctx);   /* §7.5.11's descendant task, which step 24.3's abort queues */
-    /* THE BROWSING CONTEXT GROUP'S LIST, built at INIT so it belongs to the pre-boot BASELINE: a flow that
-       opens a window writes into it, and the COW delta captures that write for that flow alone. An array
-       allocated lazily inside a flow would be that flow's own object and no sibling would ever see it. */
+    /* The browsing context group's list, built here so that it belongs to the baseline and each flow's writes
+       to it are captured by that flow's delta. */
     if (JS_IsUndefined(g_group)) {
         g_group = JS_NewArray(ctx);
         CHECK(!JS_IsException(g_group), "the browsing context group's list could not be allocated");
@@ -5646,47 +4255,29 @@ void navigable_init(JSContext *ctx)
 
 void navigable_install(JSContext *ctx, JSValueConst global, const char *origin)
 {
-    /* THE ORIGIN IS THE AGENT'S, NOT THE DOCUMENT'S — one record, held by core/url/origin.c, and this is where
-       the host's per-document statement is CHECKED against it rather than kept as a second answer. An agent is
-       origin-keyed, so every document installed into this instance has the same principal and a second install
-       is a second DOCUMENT; a DIFFERENT origin arriving here would be two principals behind one instance, which
-       SECURITY.md forbids and which would make an about:blank child inherit the wrong one.
-       IT IS A SERIALIZATION COMPARISON, and that is sound in exactly this direction: a host that states a tuple
-       origin states these bytes, and a host that states "null" is stating an opaque origin whose identity this
-       agent MINTED at adopt — so the check that matters (two different TUPLE origins in one agent) is the one
-       it can make, and the opaque case cannot arise because a second opaque document is a second instance. */
+    /* An agent has one origin, so every document installed into it must state the same one. Comparing
+       serializations is enough: two opaque documents are two instances. */
     DCHECK(origin != NULL && !strcmp(origin_serialized(origin_agent()), origin),
            "a second document was installed into this agent with a DIFFERENT origin — an agent is origin-keyed, "
            "so a cross-origin document is a second INSTANCE and never a second realm in this one");
-    /* HOW A REALM'S DEATH REACHES THIS AGENT. Declared here because this is where a realm of this agent is
-       first known, and declared for the RUNTIME because that is what a realm belongs to — the same declaration
-       from a second document is the same function and quickjs says so. It outlives navigable_free on purpose:
-       a realm still reachable when the agent's own state goes is torn down after it, and its Document must go
-       with it or it is a leak the gc_obj_list walk reports with nothing to explain it. */
+    /* Declared for the runtime. It stays declared after navigable_free, because a realm still reachable then is
+       torn down later and its Document with it. */
     JS_SetContextTeardownHook(JS_GetRuntime(ctx), navigable_realm_teardown);
     idl_install_method(ctx, global, "open", g_id_open);
 }
 
 void navigable_free(JSContext *ctx)
 {
-    /* THE GROUP'S LIST. It holds a reference to every top-level traversable's proxy, and a proxy keeps its
-       Window — so releasing it here is releasing the last thing this component holds ON a navigable, which is
-       what lets the realms behind those proxies become collectable. */
+    /* The list holds a reference to every top-level traversable's proxy, and so to its Window. */
     JS_FreeValue(ctx, g_group);
     g_group = JS_UNDEFINED;
     JS_FreeValue(ctx, g_peer_parented);
     g_peer_parented = JS_UNDEFINED;
-    /* THE LIST GOES, THE REALMS DO NOT. Every entry is BORROWED (navigable_realm hands ownership to the
-       navigable), so there is nothing here to release and nothing here to free them with: a realm still
-       reachable at this point outlives this agent's own state and is torn down by whoever holds it, releasing
-       its Document through the teardown hook — which is deliberately left declared for exactly that. */
+    /* The entries are borrowed, so nothing here releases a realm: one still reachable releases its Document
+       through the teardown hook. */
     RealmList_free(&g_realms);
     g_realms_n = 0;
-    /* AND THE CENSUS GOES WITH THE LIST, because it is a census of ONE AGENT and not of the process: a second
-       agent built in this runtime starts having made none, and totals carried over from the first would make
-       every reading of them (the OOM CHECK's, the result document's, the fixture's) a sum over two agents that
-       is presented as one agent's working set. A reader that needs these numbers must take them before this
-       call — test_forced.c's probes run above it for exactly that reason. */
+    /* The census is this agent's, so it is reset with the list; a reader takes it before this. */
     g_realms_made = g_realms_peak = 0;
     g_realm_builder = NULL;
     g_nav_load_stepid = -1;   /* an index into this runtime's step table, which goes with it */
