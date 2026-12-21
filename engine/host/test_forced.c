@@ -11985,6 +11985,15 @@ static int fixture_resume_hook(void) {
     return 0;
 }
 
+/* A named document's parking session under `--park-at-events <n>`: the frontier parks at the first consultation at or
+   past that many scheduler events, whatever its rows have answered, so a document that answers them all before it
+   drains still has members mid-path for a resume to replay. 0 without the flag. */
+static long g_park_at_events;
+static int fixture_park_at_events_hook(void) {
+    tf_host_consult(g_probe_ctx);
+    return engine_sched_events() >= g_park_at_events;
+}
+
 /* A named document's resumed session's hook (`--doc <name> --cold-resume <path>`): its moment is the resume's own
    question answered for the members a pick has rebuilt or restored, each of them having met its parked stand series
    or departed (flow.h's flow_resume_standing), and it parks there; the stubs no pick reached are parked again
@@ -20908,6 +20917,14 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    const char *park_at = arg_val(argc, argv, "--park-at-events");
+    if (park_at) {
+        char *end;
+
+        g_park_at_events = strtol(park_at, &end, 10);
+        CHECK(*park_at != '\0' && *end == '\0' && g_park_at_events > 0 && doc_name && cold_park_path,
+              "--park-at-events takes a positive count of scheduler events, with --doc and --cold-park");
+    }
     /* Under `--cold-resume-other-build` the resume reads a residue this binary parked as another binary's: its claim
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
        another binary parked reads so without it. */
@@ -21322,7 +21339,8 @@ int main(int argc, char **argv) {
        frontier is unbounded and "it drained" is a completion condition no document owes anybody. The --cold-resume
        and --cold-whole sessions never park: their documents drain, and their hooks only tag members at an instant
        (the resume's first consultation, the whole run's park moment) so their lineages can be compared. */
-    if (doc_round_trip)            engine_set_park_hook(resumed_doc ? fixture_resumed_doc_hook : fixture_have_answers);
+    if (doc_round_trip)            engine_set_park_hook(resumed_doc ? fixture_resumed_doc_hook
+                                                          : g_park_at_events ? fixture_park_at_events_hook : fixture_have_answers);
     else if (cold_park_path)       engine_set_park_hook(fixture_want_park);
     else if (cold_repark_path)     engine_set_park_hook(fixture_repark_hook);
     else if (cold_whole_path)      engine_set_park_hook(fixture_whole_hook);
@@ -21590,11 +21608,16 @@ int main(int argc, char **argv) {
                 rs_armed);
         rs_armed = g_resumed_doc_stand.armed;
     }
+    /* A session told where to park states whether it parked there; its rows are the whole run's to answer. */
     h_ok = lifecycle ? 1
+         : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
                                            (g_resumed_doc_moment || rs_met == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
-    if (lifecycle || resumed_doc) unasked[0] = 0;
+    if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
+    if (g_park_at_events && !h_ok)
+        snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
+                 engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
         snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
                  g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
@@ -21617,6 +21640,9 @@ int main(int argc, char **argv) {
                "answered, so nothing here is a verdict on the revision; each named row carries its own `why` "
                "in the @H stream above, and `@HUNASKED` names them at every sample including the ones where "
                "other rows were still 0\n", unasked);
+    else if (h_ok && g_park_at_events)
+        printf("PASS: `%s` parked at %ld scheduler events, asked at %ld\n", doc_name, engine_sched_events(),
+               g_park_at_events);
     else if (h_ok && resumed_doc)
         printf("PASS: the residue at %s resumed into `%s`: %ld members a pick rebuilt or restored were handed their "
                "parked counters, and the %ld whose series reached the parked move count agreed with it%s\n",

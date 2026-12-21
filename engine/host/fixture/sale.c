@@ -530,7 +530,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "the act sold nothing: no bill listed /api/sl-forced-owed with a member to sell beside the one "
              "switched in, so the row's premise did not arise");
     fold_row(&ft, &fwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
              "nothing a pick could rehydrate, or no pick reached a written stub");
     fold_row(&ft, &fwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
              "NOT REACHED: no /api/sl-forced-done?b=22 record, so the member sold while it owed "
@@ -539,13 +539,13 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "the act sold nothing: no bill listed /api/sl-own-owed with a member to sell beside the one "
              "switched in, so the row's premise did not arise");
     fold_row(&ot, &owhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
              "nothing a pick could rehydrate, or no pick reached a written stub");
     fold_row(&yt, &awhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
              "the act sold nothing: no bill listed /api/sl-async-owed with a member to sell beside the one "
              "switched in, so the row's premise did not arise");
     fold_row(&yt, &awhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&yt, &awhy, param_value_is(js, "/api/sl-async-done", "b", "22"),
              "NOT REACHED: no /api/sl-async-done?b=22 record, so the member sold while it owed /api/sl-async-owed "
              "did not return within the session");
@@ -556,7 +556,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "NOT ARMED: the act held no record of /api/sl-keep-owed or sold nothing, so no member was sold while "
              "a holder outside it named its record");
     fold_row(&kt, &kwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&kt, &kwhy, named > 0,
              "no sale read anything back as itself (`soldNamed`): the held record was written by content although "
              "a holder outside the sold member still named it");
@@ -581,7 +581,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "a sale waited on `frame call` or `cont CONSTRUCT`: a member parked in a constructor's body was not "
              "written");
     fold_row(&rt, &rwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&rt, &rwhy, param_value_is(js, "/api/sl-ctor-busy", "n", "100000"),
              "NOT REACHED: no /api/sl-ctor-busy?n=100000 record, so the member sold in the constructor's body did "
              "not return within the session with the count its body computed");
@@ -591,7 +591,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "a sale waited on `tag 5`: a member holding a catch offset among its frame's values was not written, "
              "or the result carries no `waitsGapKinds`");
     fold_row(&ht, &hwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&ht, &hwhy, param_value_is(js, "/api/sl-catch-busy", "n", "100000"),
              "NOT REACHED: no /api/sl-catch-busy?n=100000 record, so the member sold inside the `try` did not return "
              "within the session with its count");
@@ -616,7 +616,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "machine requested was not written with its requester link");
         fold_row(&pt, &ptwhy, armed, unarmed);
         fold_row(&pt, &ptwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&pt, &ptwhy, param_value_is(js, "/api/sl-pexec-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-pexec-busy?n=100000 record, so the member sold in the executor did not "
                  "return within the session with its count");
@@ -634,7 +634,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "async function's heap frame was not written");
         fold_row(&ar, &arwhy, armed, unarmed);
         fold_row(&ar, &arwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&ar, &arwhy, param_value_is(js, "/api/sl-asyncfn-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-asyncfn-busy?n=100000 record, so the member sold in the async body did "
                  "not return within the session with its count");
@@ -653,7 +653,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                               tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0,
              "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`)");
     fold_row(&ap, &apwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&ap, &apwhy, param_value_is(js, "/api/sl-apply-busy", "n", "100000"),
              "NOT REACHED: no /api/sl-apply-busy?n=100000 record, so the member sold in the frame the apply "
              "pushed did not return within the session with its count");
@@ -674,7 +674,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "continuation's resolving function's class: the frame an await continuation pushed was not written");
         fold_row(&rr, &rrwhy, armed, unarmed);
         fold_row(&rr, &rrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&rr, &rrwhy, param_value_is(js, "/api/sl-asyncres-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-asyncres-busy?n=100000 record, so the member sold in the parked reaction "
                  "did not return within the session with its count");
@@ -692,7 +692,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "machine the predicate's frame waits on was not written");
         fold_row(&fr, &frwhy, armed, unarmed);
         fold_row(&fr, &frwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&fr, &frwhy, param_value_is(js, "/api/sl-find-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-find-busy?n=100000 record, so the member sold in the find predicate did not "
                  "return within the session with its count");
@@ -710,7 +710,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "the machine the listener's frame waits on was not written");
         fold_row(&dr, &drwhy, armed, unarmed);
         fold_row(&dr, &drwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&dr, &drwhy, param_value_is(js, "/api/sl-dispatch-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-dispatch-busy?n=100000 record, so the member sold in the listener did not "
                  "return within the session with its count");
@@ -729,7 +729,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "result carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
         fold_row(&ur, &urwhy, armed, unarmed);
         fold_row(&ur, &urwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&ur, &urwhy, param_value_is(js, "/api/sl-usp-busy", "n", "100000")
                                   && param_value_is(js, "/api/sl-usp-busy", "g", "1"),
                  "NOT REACHED: no /api/sl-usp-busy record with n=100000 and g=1, so the member sold at the ask "
@@ -750,7 +750,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "or the result carries no `waitsGapKinds`: the machine the trap's frame waits on was not written");
         fold_row(&pq, &pqwhy, armed, unarmed);
         fold_row(&pq, &pqwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&pq, &pqwhy, param_value_is(js, "/api/sl-spread-busy", "n", "100000")
                                   && param_value_is(js, "/api/sl-spread-busy", "a", "5"),
                  "NOT REACHED: no /api/sl-spread-busy?n=100000&a=5 record, so the member sold in the trap did not "
@@ -771,7 +771,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "was not written");
         fold_row(&cdr, &cdrwhy, armed, unarmed);
         fold_row(&cdr, &cdrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&cdr, &cdrwhy, param_value_is(js, "/api/sl-cdp-busy", "a", "1")
                                     && param_value_is(js, "/api/sl-cdp-busy", "b", "0"),
                  "NOT REACHED: no /api/sl-cdp-busy?a=1&b=0 record, so the member sold in the spread's machine did "
@@ -791,7 +791,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "or the result carries no `waitsGapKinds`: the machine resting at its `then` read was not written");
         fold_row(&rfr, &rfrwhy, armed, unarmed);
         fold_row(&rfr, &rfrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&rfr, &rfrwhy, param_value_is(js, "/api/sl-rf-busy", "v", "true")
                                     && param_value_is(js, "/api/sl-rf-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-rf-busy?v=true&n=100000 record, so the member sold in the resolving "
@@ -807,7 +807,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "member's own Storage was not written");
         fold_row(&str, &strwhy, armed, unarmed);
         fold_row(&str, &strwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&str, &strwhy, param_value_is(js, "/api/sl-store-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-store-busy", "v", "slv")
                                     && param_value_is(js, "/api/sl-store-busy", "c", "1"),
@@ -896,7 +896,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "carries no `waitsGapKinds`: the search waiting on its element's getter was not written");
         fold_row(&ixr, &ixrwhy, armed, unarmed);
         fold_row(&ixr, &ixrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&ixr, &ixrwhy, param_value_is(js, "/api/sl-indexof-busy", "r", "1")
                                     && param_value_is(js, "/api/sl-indexof-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-indexof-busy?r=1&n=100000 record, so the member sold in the getter did not "
@@ -908,7 +908,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
         fold_row(&prr, &prrwhy, armed, unarmed);
         fold_row(&prr, &prrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&prr, &prrwhy, param_value_is(js, "/api/sl-pairs-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-pairs-busy", "g", "1"),
                  "NOT REACHED: no /api/sl-pairs-busy record with n=100000 and g=1, so the member sold at the ask did "
@@ -920,7 +920,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
         fold_row(&pfr, &pfrwhy, armed, unarmed);
         fold_row(&pfr, &pfrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&pfr, &pfrwhy, param_value_is(js, "/api/sl-pairsof-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-pairsof-busy", "g", "1"),
                  "NOT REACHED: no /api/sl-pairsof-busy record with n=100000 and g=1, so the member sold at the ask "
@@ -931,7 +931,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "the result carries no `waitsGapKinds`: the activation suspended at its await was not written");
         fold_row(&awr, &awrwhy, armed, unarmed);
         fold_row(&awr, &awrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&awr, &awrwhy, param_value_is(js, "/api/sl-await-busy", "v", "7")
                                     && param_value_is(js, "/api/sl-await-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-await-busy?v=7&n=100000 record, so the member holding the suspended "
@@ -947,7 +947,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "document writes were not kept for its restore");
         fold_row(&dmr, &dmrwhy, armed, unarmed);
         fold_row(&dmr, &dmrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&dmr, &dmrwhy, param_value_is(js, "/api/sl-dom-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-dom-busy", "a", "dv")
                                     && param_value_is(js, "/api/sl-dom-busy", "c", "1"),
@@ -960,7 +960,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "result carries no `waitsGapKinds`: the member's own DOMTokenList was not written");
         fold_row(&tlr, &tlrwhy, armed, unarmed);
         fold_row(&tlr, &tlrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&tlr, &tlrwhy, param_value_is(js, "/api/sl-tokens-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-tokens-busy", "l", "1")
                                     && param_value_is(js, "/api/sl-tokens-busy", "v", "slt")
@@ -973,7 +973,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "`waitsGapKinds`: the member's own PerformanceMark was not written");
         fold_row(&pmr, &pmrwhy, armed, unarmed);
         fold_row(&pmr, &pmrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&pmr, &pmrwhy, param_value_is(js, "/api/sl-mark-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-mark-busy", "m", "slpm")
                                     && param_value_is(js, "/api/sl-mark-busy", "d", "3")
@@ -996,7 +996,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "`waitsGapKinds`: the member's own popup was not written");
         fold_row(&wpr, &wprwhy, armed, unarmed);
         fold_row(&wpr, &wprwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&wpr, &wprwhy, param_value_is(js, "/api/sl-wproxy-busy", "n", "100000")
                                     && param_value_is(js, "/api/sl-wproxy-busy", "c", "0")
                                     && param_value_is(js, "/api/sl-wproxy-busy", "m", "slwp")
@@ -1011,7 +1011,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
                  "written");
         fold_row(&ajr, &ajrwhy, armed, unarmed);
         fold_row(&ajr, &ajrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+                 "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
         fold_row(&ajr, &ajrwhy, param_value_is(js, "/api/sl-awaitrej-busy", "v", "7")
                                     && param_value_is(js, "/api/sl-awaitrej-busy", "n", "100000"),
                  "NOT REACHED: no /api/sl-awaitrej-busy?v=7&n=100000 record, so the member holding the rejection's "
@@ -1042,7 +1042,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "a sold member's head was not written");
     fold_row(&cr, &crwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&cr, &crwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&cr, &crwhy, param_value_is(js, "/api/sl-cell-busy", "n", "100000") &&
                               param_value_is(js, "/api/sl-cell-busy", "c", "2"),
              "NOT REACHED: no /api/sl-cell-busy?n=100000&c=2 record, so the member sold holding the cell did not "
@@ -1061,7 +1061,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
              "an await continuation's activation swap in a sold member's head was not written");
     fold_row(&sr, &srwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&sr, &srwhy, wrote > 0 && restored > 0,
-             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+             "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`)");
     fold_row(&sr, &srwhy, param_value_is(js, "/api/sl-swap-busy", "n", "100000") &&
                               param_value_is(js, "/api/sl-swap-busy", "s", "1"),
              "NOT REACHED: no /api/sl-swap-busy?n=100000&s=1 record, so the member sold holding the swap did not "

@@ -2,7 +2,7 @@
  * document these ways, one run at a time:
  *   plain    `--doc X`                                    the document as tipwatch runs it
  *   ram      `--doc X --ram-share 1`                      RAM pressure sells flows, and each is rebuilt by replay
- *   park     `--doc X --cold-park <store>`                the frontier parks to a store
+ *   park     `--doc X --cold-park <store> --park-at-events <n>`   the frontier parks halfway through the plain run
  *   resume   `--doc X --cold-resume <store> --cold-resume-other-build`   every member replays from its recipe
  *   slice    park and resume as above at `--slice-work 1999`, which moves the answers a recording found paid
  * A feature whose state is not per flow, or whose step reads something that is not path state (payment timing
@@ -12,7 +12,7 @@
  *   node engine/replaygate.mjs --bin <qjs-native-none|reach> --out <dir> [--timeout <s>] [--heavy <heavy.sh>] doc...
  *
  * Exit 0 when every scored document's replay runs pass; 1 otherwise. Each run's log is <out>/<doc>.<mode>.log
- * and the table is <out>/replaygate.md. */
+ * and the table is <out>/replaygate.md. A document's line says NOT REPLAYED where no mode resumed a parked member. */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -44,17 +44,25 @@ function run(doc, mode, extra) {
   const r = spawnSync(full[0], full.slice(1), { cwd, encoding: "utf8", maxBuffer: 1 << 30 });
   const text = (r.stdout ?? "") + (r.stderr ?? "");
   writeFileSync(log, text);
-  const ok = r.status === 0 && (resumes ? /^PASS: the residue /m : /=> OK/).test(text);
+  const parks = extra.includes("--park-at-events");
+  const ok = r.status === 0 && (resumes ? /^PASS: the residue /m : parks ? /^PASS: `[^`]+` parked /m : /=> OK/).test(text);
   /* The wall-clock backstop (exit 124) is a distinct signal: the run neither passed nor failed, so it is reported as
      a timeout and leaves the document unscored for that mode rather than failing it. */
   const timedOut = r.status === 124;
   /* A resumed residue no pick can reach states NOT ASKED (test_forced exits 1): the replay was not exercised,
      so like the backstop it leaves the mode unscored rather than failing it. */
   const notAsked = resumes && /^NOT ASKED/m.test(text);
+  /* A row whose premise the mode itself removes (a run that sells nothing, under a RAM share that sells) says NOT
+     REACHED; a run whose every failing row says so measured nothing about replay. */
+  const failing = (/^FAIL: ([a-z0-9-]+(?:, [a-z0-9-]+)*) /m.exec(text)?.[1] ?? "").split(", ").filter(Boolean);
+  const notReached = mode !== "plain" && r.status === 1 && failing.length > 0 && failing.every((n) =>
+    text.split("\n").filter((l) => l.startsWith(`@H   ${n} @`)).pop()?.includes(": NOT REACHED: "));
   const stop = text.split("\n").filter((l) => /DCHECK|DFAIL|CHECK failed|@WHY|INCOMPLETE|^FAIL: /.test(l)).pop();
-  return { ok, timedOut: timedOut || notAsked, rc: r.status,
+  return { ok, timedOut: timedOut || notAsked || notReached, rc: r.status,
            why: ok ? "" : timedOut ? `timed out at ${timeout} s` : notAsked ? "not asked: no pick reached the residue"
-             : (stop ?? `exit ${r.status}`).trim().slice(0, 200), log };
+             : notReached ? `not reached: ${failing.join(", ")}`
+             : (stop ?? `exit ${r.status}`).trim().slice(0, 200), log,
+           events: Number([...text.matchAll(/^@HEVENTS \{"schedEvents":(\d+)/gm)].pop()?.[1] ?? 0) };
 }
 
 const rows = [];
@@ -64,27 +72,34 @@ for (const doc of docs) {
   rmSync(store, { recursive: true, force: true });
   const plain = run(doc, "plain", []);
   const ram = run(doc, "ram", ["--ram-share", "1"]);
-  const park = run(doc, "park", ["--cold-park", store]);
-  /* A document that answers everything before the frontier pages parks nothing and writes no store: the cold half
-     is not exercised there, which the table states rather than scoring it. */
+  /* Where the parking runs park: the slicing twin takes more events to the same work, so half the plain run's count
+     falls earlier in it, which is still mid-run. */
+  const at = String(Math.max(1, Math.floor(plain.events / 2)));
+  const park = run(doc, "park", ["--cold-park", store, "--park-at-events", at]);
+  /* A frontier with no member standing at that event writes no store: the cold half is not exercised there, which
+     the table states rather than scoring it. */
   const parked = park.ok && existsSync(store);
   const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build"])
                : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
                : { ok: false, rc: null, why: "not run: the park failed", log: "" };
   const sliceStore = join(out, `${doc}.slice.store`);
   rmSync(sliceStore, { recursive: true, force: true });
-  const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore]);
+  const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore,
+                                             "--park-at-events", at]);
   const slice = slicePark.ok && existsSync(sliceStore)
     ? run(doc, "slice-resume", ["--slice-work", SLICE_WORK, "--cold-resume", sliceStore, "--cold-resume-other-build"])
     : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ...slicePark, why: `the park failed: ${slicePark.why}` };
   const scored = plain.ok;
-  const pass = [ram, park, resume, slice].every((r) => r.ok || r.timedOut);
+  const modes = [ram, park, resume, slice];
+  const pass = modes.every((r) => r.ok || r.timedOut);
+  /* What the verdict rests on: a document replayed only where a member was sold and restored or a residue resumed. */
+  const replayed = [resume, slice].some((r) => r.ok && !r.na);
   if (scored && !pass) failed++;
   rows.push({ doc, scored, pass, plain, ram, park, resume, slice });
-  const v = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : `FAIL (${r.why})`);
-  console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : pass ? "PASS" : "FAIL"}` +
-              (scored && !pass ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; slice ${v(slice)}` : ""));
+  const v = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `unscored (${r.why})` : `FAIL (${r.why})`);
+  console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : !pass ? "FAIL" : replayed ? "PASS" : "NOT REPLAYED"}` +
+              (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; slice ${v(slice)}` : ""));
 }
 
 const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `${r.why} (unscored)` : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
