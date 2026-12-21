@@ -2679,9 +2679,10 @@ static int fixture_provide(JSContext *ctx) {
    the `X-Frame-Options` value the document's response carries (HTML §7.7). `shed`, when set, arms the forced
    pressure act that sheds every resting layout job at each slice (engine_force_layout_shed), unless the run is
    its no-pressure twin (`--pressure-act none`). `cookie`, when set, is a second Set-Cookie field of the root
-   document's own response, received beside every document's `rootc` before any script runs. */
+   document's own response, received beside every document's `rootc` before any script runs. `fragment`, when set,
+   is the fragment of the address the document is opened at, so it is the attacker's and carries an example. */
 static const struct { const char *name; const char *src; OpenerPolicyValue coop; unsigned share; const char *frame;
-                      const char *xfo; int shed; const char *cookie; }
+                      const char *xfo; int shed; const char *cookie; const char *fragment; }
 TF_DOCS[] = {
     { "css", HTML_CSS },
     { "timers", HTML_TIMERS },
@@ -3038,7 +3039,7 @@ TF_DOCS[] = {
     { "storedread", HTML_STOREDREAD },
     { "storedidb", HTML_STOREDIDB },
     { "histreload", HTML_HISTRELOAD },
-    { "pieceslice", HTML_PIECESLICE },
+    { "pieceslice", HTML_PIECESLICE, .fragment = "seed" },
     { "cookieconst", HTML_COOKIECONST },
     { "indexgate", HTML_INDEXGATE },
     { "indexgatefar", HTML_INDEXGATEFAR },
@@ -3528,6 +3529,19 @@ static const char *tf_doc_xfo(const char *name) {
     for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
         if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].xfo;
     return NULL;
+}
+
+/* The address the member named `name` is opened at. Static storage, rewritten by the next ask. */
+static const char *tf_doc_address(const char *name) {
+    static char url[128];
+    const char *fragment = NULL;
+    size_t i;
+
+    for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
+        if (!strcmp(TF_DOCS[i].name, name)) fragment = TF_DOCS[i].fragment;
+    i = (size_t)snprintf(url, sizeof url, "https://x.test/p%s%s", fragment ? "#" : "", fragment ? fragment : "");
+    CHECK(i < sizeof url, "a document's fragment outgrew its address buffer");
+    return url;
 }
 
 /* The container frame element margins the member named `name` is rooted under as a cross-origin child, or NULL
@@ -21049,7 +21063,7 @@ int main(int argc, char **argv) {
            documents"' own, which is a LITERAL for that arm ("creating and initializing a Document object
            given "html", "text/html"") rather than anything read off a response. Stated here because this host
            is the one that knows its document came from no server. */
-        tf_realm_install(ctx, dom, "https://x.test/p", "https://x.test",
+        tf_realm_install(ctx, dom, tf_doc_address(doc_name), "https://x.test",
                          document_kind(/*is_xml*/false, "text/html"),
                          serialized_policy_container(NULL, NULL, "https://x.test",
                                                      serialized_embedder_policy_new(), /*integrity policy*/ NULL,

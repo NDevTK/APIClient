@@ -5,7 +5,7 @@
    both pieces depends on both and stays labelled with the cookie's precondition. A slice from an indexOf to the
    end crosses the fragment's piece and the page's trailing bytes, and the first element of its split lies inside
    the fragment's piece again (a second read of the fragment, `.slice(2)`, so its record is its own). The
-   fragment is set first so the source's example places its piece.
+   document is opened at `#seed`, whose example places the piece; a fragment the page writes is no source.
    `cookieconst` is the jar's negative: a cookie the page sets from a constant reads back out of document.cookie
    as the page's own bytes, so its sink write carries no unknown and no @S record is made of it. It also sets
    cookies RFC 6265bis-22 §5.6/§5.7 store or ignore and reads their names through cookieStore.getAll(), whose
@@ -23,7 +23,6 @@ static const char HTML_PIECESLICE[] =
     "<!doctype html><html><body>"
     "<div id='psView'></div><div id='psCross'></div><div id='psSplit'></div>"
     "<script>"
-    "history.replaceState(null, '', '#seed');"
     "var psMix = document.cookie + '|' + decodeURIComponent(location.hash.slice(1));"
     "document.getElementById('psView').innerHTML = psMix.slice(psMix.indexOf('|') + 1);"
     "document.getElementById('psCross').innerHTML = psMix.slice(0);"
