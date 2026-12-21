@@ -1,8 +1,9 @@
 //! Chromium net/socket/tcp_socket_posix.cc over socket_posix.cc at 155.0.8059.84, for a socket the zone
 //! connected and handed over (net_process/src/broker.rs, TCPSocketPosix::AdoptConnectedSocket): a non-blocking
 //! stream whose ReadIfReady and Write answer ERR_IO_PENDING where the kernel would block. A read or write that
-//! would block watches the descriptor on the loop's MessagePumpEpoll, as SocketPosix's watchers do, and the
-//! readiness finishes a write the socket kept and tells the connection's owner (tcp_socket.rs's OnReady).
+//! would block watches the descriptor on the loop's MessagePumpForIo (MessagePumpEpoll on Linux,
+//! MessagePumpKqueue on macOS), as SocketPosix's watchers do, and the readiness finishes a write the socket kept
+//! and tells the connection's owner (tcp_socket.rs's OnReady).
 
 use std::cell::{Cell, RefCell};
 use std::io::{ErrorKind, Read, Write};
@@ -16,15 +17,16 @@ use crate::base::net_errors::*;
 use crate::base::net_errors_posix::map_io_error;
 use crate::socket::tcp_socket::OnReady;
 
-use crate::base::message_loop::message_pump_epoll::{
-    FdWatchController, FdWatcher, MessagePumpEpoll, WATCH_READ, WATCH_WRITE,
+use crate::base::message_loop::watchable_io_message_pump_posix::{
+    FdWatcher, WATCH_READ, WATCH_WRITE,
 };
+use crate::base::message_loop::{FdWatchController, MessagePumpForIo};
 
 /// TCPSocketPosix: a connection's state, shared by its TCPClientSocket and the owner the pump's readiness
 /// reaches.
 pub struct TcpSocketPosix {
     this: Weak<TcpSocketPosix>,
-    pump: Rc<MessagePumpEpoll>,
+    pump: Rc<MessagePumpForIo>,
     /// SocketPosix's read and write watchers. They are declared before the stream, so a dropped socket stops
     /// its watches before its descriptor closes.
     read_watcher: FdWatchController,
@@ -46,7 +48,7 @@ impl TcpSocketPosix {
     /// its readiness to `on_ready`. Err with the net error when the zone's socket is already gone.
     pub fn new(
         stream: TcpStream,
-        pump: &Rc<MessagePumpEpoll>,
+        pump: &Rc<MessagePumpForIo>,
         on_ready: OnReady<TcpSocketPosix>,
     ) -> Result<Rc<Self>, NetError> {
         let peer = stream.peer_addr().map_err(|e| map_io_error(&e))?;

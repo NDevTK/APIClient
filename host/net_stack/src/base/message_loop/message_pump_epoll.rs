@@ -15,20 +15,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::message_pump::Delegate;
-
-/// WatchableIOMessagePumpPosix::Mode.
-pub const WATCH_READ: i32 = 1 << 0;
-pub const WATCH_WRITE: i32 = 1 << 1;
-pub const WATCH_READ_WRITE: i32 = WATCH_READ | WATCH_WRITE;
+pub use super::watchable_io_message_pump_posix::{
+    FdWatcher, WATCH_READ, WATCH_READ_WRITE, WATCH_WRITE,
+};
 
 /// The epoll data of the wake event's registration, which no descriptor's is (a descriptor is a non-negative int).
 const WAKE_KEY: u64 = u64::MAX;
-
-/// WatchableIOMessagePumpPosix::FdWatcher.
-pub trait FdWatcher {
-    fn on_file_can_read_without_blocking(&self, fd: RawFd);
-    fn on_file_can_write_without_blocking(&self, fd: RawFd);
-}
 
 /// InterestParams.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

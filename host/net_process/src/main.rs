@@ -4,8 +4,8 @@
 //! its transport pool, HTTP/1.1 or, where TLS negotiates h2, HTTP/2. Each new connection is a socket the zone
 //! connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
 //! thread, waking its wait; the stack's thread runs this OS's MessagePumpForIo (net_stack's base/message_loop:
-//! MessagePumpEpoll on Linux, MessagePumpForIO on Windows), whose waits take the pool's connections' watches and
-//! the stack's task runner's next due time.
+//! MessagePumpEpoll on Linux, MessagePumpKqueue on macOS, MessagePumpForIO on Windows), whose waits take the
+//! pool's connections' watches and the stack's task runner's next due time.
 //!
 //!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name>]
 //!
@@ -15,11 +15,6 @@
 //! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod broker;
-#[cfg(not(any(target_os = "linux", windows)))]
-compile_error!(
-    "the network process's loop runs on Chrome's IO pump for its OS, MessagePumpEpoll on Linux and \
-     MessagePumpForIO on Windows; macOS needs MessagePumpKqueue ported beside them"
-);
 mod request_check;
 mod url_loader;
 

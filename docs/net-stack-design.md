@@ -18,7 +18,8 @@ How each claim was obtained:
 `host/net_stack` (apiclient-net-stack) is pure Rust, and holds what Chromium keeps in //net and //base:
 - Every protocol component is a state machine over byte buffers. The network process drives them over the
   connection the zone hands it.
-- Its only OS calls are base/message_loop's IO pump, one per OS as Chrome's (MessagePumpEpoll on Linux), and
+- Its only OS calls are base/message_loop's IO pump, one per OS as Chrome's (MessagePumpEpoll on Linux,
+  MessagePumpKqueue on macOS, MessagePumpForIO on Windows, with base/win's ObjectWatcher), and
   socket/'s TCP client socket over a connection the zone connected and handed over. It opens no socket and
   resolves no name.
 - Modules follow //net's directories, one file per Chromium or BoringSSL component, named as there.
@@ -428,8 +429,8 @@ Each step is its own commits, each with its readings.
        zone applies it to the sending world's HttpServerProperties: ZoneFetch's copy for the observed world, a
        `fork` per forced world.
      - The loop. One thread reads the channel as now; the stack's thread runs the pump Chrome runs on the OS
-       (base's MessagePumpEpoll on Linux, net_stack/src/base/message_loop/message_pump_epoll.rs; MessagePumpKqueue on macOS and
-       MessagePumpForIO on Windows are unbuilt), whose waits take the handed sockets' watches, the wake event and
+       (net_stack/src/base/message_loop: MessagePumpEpoll on Linux, MessagePumpKqueue on macOS, MessagePumpForIO
+       on Windows), whose waits take the handed sockets' watches, the wake event and
        the task runner's next due time, since the sealed policy allows no new thread. The runner's clock is the
        process's monotonic clock: a connection's timers (PING, small-window buffering) are live-network behaviour
        no flow replays.

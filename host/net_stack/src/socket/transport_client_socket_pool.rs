@@ -1770,6 +1770,13 @@ mod tests {
     fn dispatch(pool: &Pool) {
         #[cfg(target_os = "linux")]
         let waited = pool.pump.wait_for_epoll_events(None);
+        #[cfg(target_os = "macos")]
+        let waited = pool.pump.do_internal_work(Some(
+            &crate::base::message_loop::message_pump::NextWorkInfo {
+                delayed_run_time: crate::base::message_loop::message_pump::DelayedRunTime::Max,
+                recent_now: Instant::now(),
+            },
+        ));
         #[cfg(windows)]
         let waited = pool
             .pump
