@@ -2459,9 +2459,7 @@ static void completely_finish_loading(JSContext *ctx)
     lxb_dom_node_t *cn;
     JSContext *cctx;
 
-    /* Step 1. §13.2.7 step 11.2 already returned for a destroyed navigable, so a Document here with no navigable would be
-       §4.5's createDocument or a DOMParser's, which never reach §13.2.7's end because document_lifecycle_step walks
-       navigables. */
+    /* Step 1. A document with no navigable never gets here: document_lifecycle_step walks navigables. */
     DCHECK(window_proxy_is(proxy),
            "§7.5.8's completely-finish-loading was reached by a Document with no navigable — §13.2.7 \"The "
            "end\" runs for the documents of this agent's navigables, so a Document that has none has no "
@@ -2475,35 +2473,24 @@ static void completely_finish_loading(JSContext *ctx)
     }
     container = window_proxy_container(ctx, proxy);                                          /* step 3 */
     cn = node_of(container);
-    /* A navigable rooted under a peer's has its container in that agent. Its active document here is a
-       navigation's, since the initial about:blank Document stays with the container's agent, so step 3's note
-       below does not arise for it. */
+    /* The container is in a peer's agent. A navigation produced this document, since an initial about:blank
+       stays with the container's agent. */
     if (!cn) {
         JS_FreeValue(ctx, container);
         if (window_proxy_parent_is_peer(proxy)) document_report_load_to_container(ctx, proxy);
         return;
     }
-    /* Step 3's other answer, stated because this engine's container link is never null. §7.5.8 notes the container
-       "will be null in the case where document is the initial about:blank Document in a frame or iframe, since at
-       the point of browsing context creation which calls this algorithm, the container relationship has not yet
-       been established … Instead, a synchronous load event is fired in a special initial-insertion case when
-       processing the iframe attributes." §7.3.1.3's create here writes the link as one of its own steps, so the fact
-       is asked directly: window_proxy_ever_navigated is §7.4.4's "is initial about:blank", and false is that case.
-       §4.8.5's branch (core/html/html_iframe.c) fires once at the insertion, and this arm keeps a later
-       materialization (navigable_tree_order lists only materialized navigables) from firing a second. */
+    /* The initial about:blank of a child, whose container §7.5.8 finds null. Its `load` was fired at the
+       insertion, by html_iframe.c. The link is there already in this engine, so the fact is asked directly. */
     if (!window_proxy_ever_navigated(proxy)) { JS_FreeValue(ctx, container); return; }
-    /* Step 4's branch is the only one reachable here, and step 5 is an assert: only html_iframe.c creates a content
-       navigable from an element, so a non-`<iframe>` container cannot exist. When §4.8.6's `<embed>` or §4.8.7's
-       `<object>` gets one, this site must learn step 5 (fire `load` at the container), which is not the iframe load
-       event steps. */
+    /* Only an `iframe` contains a navigable here, so step 5 is an assert. */
     DCHECK(iframe_element_is(cn),
            "§7.5.8 step 5 — a navigable's container that is not an `<iframe>` finished loading. Content "
            "navigables belong to `<iframe>` alone in this engine, so building §4.8.6's `<embed>` or §4.8.7's "
            "`<object>` as navigable containers means teaching this site step 5: queue an element task on the "
            "DOM manipulation task source given container to FIRE `load` AT IT, which is not the same algorithm "
            "as §4.8.5's iframe load event steps");
-    /* The container's realm, asked of the container's own document: two same-origin documents are one agent and one
-       heap, so this is a pointer; a cross-origin container is a peer's element and not in this heap. */
+    /* The container's realm, in which the event is fired. */
     cctx = document_realm_of(cn);
     DCHECK(cctx != NULL,
            "§7.5.8 reached a container element whose document has no realm — an element that presents a "
@@ -2513,10 +2500,9 @@ static void completely_finish_loading(JSContext *ctx)
     JS_FreeValue(ctx, container);
 }
 
-/* The routed record `windowproxy.load <parent's document> <world> <marks> <this document>`, then the running flow's
-   clock, which the zone routes to the agent holding the container. It is a message and this task does not wait for
-   it, as Chromium's RemoteFrame.DispatchLoadEventForFrameOwner is one-way: an ask parked here would hold this
-   agent's event loop on the container's, while the container's agent may be parked on an ask of this one. */
+/* The record `windowproxy.load <parent's document> <world> <marks> <this document>` and the running flow's
+   clock, for the agent that holds the container. A message and not a question: that agent may be waiting for
+   one of this one's answers. */
 static void document_report_load_to_container(JSContext *ctx, JSValueConst proxy)
 {
     Flow *f = flow_running();
@@ -2549,13 +2535,12 @@ bool document_peer_child_loaded(JSContext *ctx, const char *name)
     lxb_dom_node_t *cn;
 
     if (JS_IsUndefined(kid)) return false;
-    /* §13.2.7 step 13 ran in the child's agent before it sent this: the child no longer delays this document's
-       load event (document_load_event_delayed). */
+    /* The child no longer delays this document's `load`. */
     window_proxy_set_peer_loaded(kid);
     container = window_proxy_container(ctx, kid);                                            /* step 3 */
     JS_FreeValue(ctx, kid);
     cn = node_of(container);
-    /* A container this timeline removed is §7.3.1.3's null, and steps 4-5 run only for a non-null one. */
+    /* A container that this timeline removed is null. */
     if (cn) {
         DCHECK(iframe_element_is(cn),
                "§7.5.8 step 5 — a peer's document finished loading in a navigable whose container is not an "
@@ -2566,13 +2551,12 @@ bool document_peer_child_loaded(JSContext *ctx, const char *name)
     return cn != NULL;
 }
 
-/* HTML §13.2.7 "The end" step 11's task, as a machine queued on the DOM manipulation task source with the
- * Document object as its one argument: each fire is dispatched in place, so a listener runs inside its step and
- * the steps after it wait for it. Steps 11.4 and 11.8 write the load timing info (core/loader/document_load_timing.h);
- * steps 11.6-11.7 and 11.13 are WebDriver BiDi and Navigation Timing's entry, which this build does not have.
- * SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends after step 11.1 and before step 11.5
- * (core/svg/svg_load_event.c), is collected by a walk first and then dispatched one element per stage entry, so
- * a listener that mutates the tree cannot move the walk's cursor. */
+/* HTML §13.2.7 "The end" step 11's task, over the Document object. Each event is dispatched in place, so the
+   steps after it wait for its listeners. Steps 11.6, 11.7 and 11.13 are WebDriver BiDi's and Navigation
+   Timing's, which are not built.
+
+   The `load` of the outermost `svg` elements (SVG 2 §15.2) comes between steps 11.1 and 11.5, as in Chrome.
+   They are collected first and then dispatched one by one, so a listener cannot move the walk. */
 #define DOC_LOAD_STAGES(X) \
     X(DOC_LOAD_READY,    "HTML §13.2.7 \"The end\" step 11.1") \
     X(DOC_LOAD_CONTEXT,  "HTML §13.2.7 \"The end\" steps 11.2-11.4, one O(1) test of the browsing context") \
@@ -2646,8 +2630,7 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_YIELD;
 
     STEP_ARM(DOC_LOAD_CONTEXT);
-        /* Step 11.2: a navigable a listener or a §7.5.9 unload destroyed fires no `load` or `pageshow`.
-           Destruction is asked, not `closed`: a closing traversable still has its browsing context. */
+        /* Step 11.2. Destroyed and not closing: a closing traversable still has its browsing context. */
         if (window_proxy_is(d->proxy) && window_proxy_destroyed(d->proxy)) return JS_STEP_DONE;
         s->next = node_of(d->doc_obj);   /* step 11.3's window is d->win_obj */
         STEP_GOTO(s->hdr.stage, DOC_LOAD_SVG_WALK, &s->fphase, NULL);
@@ -2691,9 +2674,8 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_YIELD;
 
     STEP_ARM(DOC_LOAD_WINDOW);
-        /* Step 11.5: not bubbling, with the legacy target override flag set, so a listener's `e.target` is the
-           document. Step 11.4's load event start time is taken here, after the svg loads Chrome sends between
-           steps 11.1 and 11.5, so it is the moment immediately before the window's `load`. */
+        /* Step 11.5, with the legacy target override flag, so `e.target` is the document. Step 11.4's time is
+           taken after the `svg` events, right before this one. */
         if (s->fphase == 0) {
             document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_LOAD_EVENT_START);       /* step 11.4 */
             s->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
@@ -2707,11 +2689,9 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_YIELD;
 
     STEP_ARM(DOC_LOAD_PAGESHOW);
-        /* Steps 11.9-11.11 as a transition conditioned on page showing rather than step 11.9's "Assert: Document's
-           page showing is false": §8.4.1 replaces a Document in place, so `document.open(); document.write(…);
-           document.close()` reaches this task again on a showing Document nothing unloaded (only §7.5.9 clears
-           the flag). Step 11.5's `load` is not under the test: a browser fires it again after `close()`, which an
-           iframe's `onload` after a written document relies on. */
+        /* Steps 11.9 to 11.11 when page showing is false, where the standard asserts that it is:
+           document.open() brings a document that is showing back here. Step 11.5's `load` is fired again then,
+           as in a browser. */
         if (s->fphase == 0) {
             if (document_page_showing(ctx)) {
                 STEP_GOTO(s->hdr.stage, DOC_LOAD_FINISH, &s->fphase, NULL);
@@ -2732,8 +2712,7 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_DONE;
 }
 
-/* Plain past what the visit names: flags, counts and the svg walk's cursor, a node the flow's DOM delta keeps for
-   as long as the member stands, sold or not (a sale moves the delta's head to the stub and frees no node). */
+/* Beyond the visit there are flags, counts and the walk's next node, which the flow's DOM delta keeps alive. */
 static const JSTrampStepDef doc_load_def = {
     sizeof(DocLoadRun), doc_load_step, NULL, 0,
     .visit = doc_load_visit,
@@ -2745,9 +2724,8 @@ static const JSTrampStepDef doc_load_def = {
 
 static int g_doc_load_stepid = -1;
 
-/* §13.2.7 step 8's task as a machine over the Document object: step 8.1's start time, step 8.2's dispatch in
-   place (a listener runs inside the step) and step 8.3's end time once it returns. Steps 8.4 and 8.5 are service
-   workers and WebDriver BiDi, which this build does not have. */
+/* §13.2.7 step 8's task, over the Document object. Steps 8.4 and 8.5 are service workers' and WebDriver BiDi's,
+   which are not built. */
 #define DOC_DCL_STAGES(X) \
     X(DOC_DCL_FIRE, "HTML §13.2.7 \"The end\" step 8's task")
 enum { DOC_DCL_STAGES(JS_STEP_STAGE_ENUM) };
@@ -2792,8 +2770,7 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
         }
         if (s->fphase == 0) {
             document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_DCL_EVENT_START);         /* step 8.1 */
-            /* §3.1.1: DOMContentLoaded is fired at the document and bubbles, so a listener on window hears it
-               through the document's ancestors. It is not cancelable. */
+            /* It bubbles, so a listener on the window hears it. */
             s->ev = event_new(ctx, "DOMContentLoaded", /*bubbles*/ true, /*cancelable*/ false);
             if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
         }
@@ -2817,8 +2794,7 @@ static const JSTrampStepDef doc_dcl_def = {
 
 static int g_doc_dcl_stepid = -1;
 
-/* §13.2.7 step 8, "Queue a global task on the DOM manipulation task source given the Document's relevant global
-   object", whose callee is doc_dcl_def. */
+/* §13.2.7 step 8. */
 static void document_dcl_task_queue(JSContext *realm)
 {
     JSValue fn;
@@ -2835,8 +2811,7 @@ static void document_dcl_task_queue(JSContext *realm)
     JS_FreeValue(realm, fn);
 }
 
-/* §13.2.7 step 11, "Queue a global task on the DOM manipulation task source given the Document's relevant global
-   object", whose callee is doc_load_def. Steps 9 and 10 are the gates document_lifecycle_step asks first. */
+/* §13.2.7 step 11. document_lifecycle_step has asked steps 9 and 10. */
 static void document_load_task_queue(JSContext *realm)
 {
     JSValue fn;
@@ -2869,9 +2844,7 @@ static int32_t document_load_delays_add(JSContext *realm, int by)
     return n + by;
 }
 
-/* See document.h. A realm holds one Document for its life (document_install asserts it), so the token's Document
-   names the record its delay was counted in. A token whose Document is no longer active names a realm whose load
-   event is no longer asked about, so its lowering has nothing to change. */
+/* See document.h. The token is the Document. One that is no longer active has no load event to delay. */
 JSValue document_load_event_delay_raise(JSContext *ctx, const lxb_dom_node_t *node)
 {
     const lxb_dom_node_t *doc;
@@ -2897,29 +2870,19 @@ void document_load_event_delay_lower(JSContext *ctx, JSValue token)
     JS_FreeValue(ctx, token);
 }
 
-/* HTML §13.2.7 "The end" step 10, "Spin the event loop until there is nothing that delays the load event in the
- * Document", as a predicate over this agent's navigable tree, asked of one document. The scheduler's quiescence is
- * not this gate: it is a fact about one flow (so a parent could finish ahead of its frames), and HTML makes nothing
- * about a `fetch()` or dynamic `import()` delay the load event.
- * The source built here is the navigable container's: §4.8.5 "The iframe element" says "the user agent must delay the
- * load event of element's node document if element's content navigable is non-null and any of the following are
- * true: element's content navigable's active document is not ready for post-load tasks; element's content
- * navigable's is delaying load events is true; or anything is delaying the load event of element's content
- * navigable's active document." Readiness < 2 stands for the first bullet, and the walk covers the whole subtree, so a
- * loading grandchild answers the third. It asks the container relation (window_proxy_parent_navigable), which
- * §7.3.1.6 severs when a flow detaches an `<iframe>`. A child navigable whose active document a peer holds answers
- * the first bullet by its §7.5.8 load report (window_proxy_peer_loaded), which that agent sends after its own load
- * waited for its descendants, so it answers the third too. */
-/* Named residual. Not covered: §13.2.7 step 13 makes a child ready for post-load tasks as soon as step 11 has queued
- * its task, while its readiness moves only when that task runs. Next diff builds: step 13's flag on the readiness
- * record, set beside the "load" latch and never reset, read here, with the initial about:blank's readiness and an
- * aborted parser's document given their answers. How its absence would show: a task queued by a child's `load`
- * listener running before its parent's `load`. */
-/* navigable_tree_order lists only materialized local navigables. A child whose document is still being fetched is
- * held by the scheduler instead: §7.4 step 14's fetch parks as a synchronous host request (FLOW_PENDING_HOSTREQ),
- * so flow_blocked is true and no lifecycle stage is asked. Per-element sources are named at the call site. */
-/* Whether a document-tree child navigable of `realm`'s Document shows a peer's document that has not reported its
-   §7.5.8 load. A destroyed one has no active document to wait for. */
+/* HTML §13.2.7 step 10 for one document: whether something delays its load event. That is what holds a token of
+   document_load_event_delay_raise, a child whose document is a peer's and has not reported its `load`, or a
+   descendant navigable whose document is not complete (HTML §4.8.5 "The iframe element"). A `fetch()` or an
+   `import()` delays nothing.
+
+   navigable_tree_order lists navigables that have a document here. A child whose document is still being
+   fetched holds the flow blocked, so no lifecycle step is asked. */
+/* Named residual. Not covered: a child is ready for post-load tasks once step 11 has queued its task (step 13),
+   and here only when that task has run. Next diff builds: step 13's flag on the load record, never reset, with
+   an answer for the initial about:blank and for a document whose parser was aborted. Absence shows as: a task
+   queued by a child's `load` listener that runs before its parent's `load`. */
+/* Whether a child of the document in `realm` holds a peer's document that has not reported its `load`. A
+   destroyed one is not waited for. */
 static bool document_peer_child_loading(JSContext *realm)
 {
     int i, n = iframe_child_navigable_count(realm);
@@ -2938,7 +2901,7 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
 {
     uint32_t j;
 
-    if (document_load_delays_add(window_proxy_realm(ctx, self), 0) > 0)   /* the per-element sources */
+    if (document_load_delays_add(window_proxy_realm(ctx, self), 0) > 0)   /* the tokens */
         return true;
     if (document_peer_child_loading(window_proxy_realm(ctx, self))) return true;
     for (j = 0; j < n; j++) {
@@ -2947,9 +2910,7 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
         bool below = false;
 
         if (JS_IsSameValue(ctx, other, self)) { JS_FreeValue(ctx, other); continue; }
-        /* Is `self` an ancestor of `other`? The containing-navigable chain ends at JS_UNDEFINED for a top-level
-           traversable, so a document in another tree of this agent (an auxiliary navigable from `window.open()`)
-           never matches: a popup delays nobody's load event. */
+        /* Whether `self` is an ancestor of `other`. A popup is in another tree and delays nobody. */
         up = window_proxy_parent_navigable(ctx, other);
         while (!JS_IsUndefined(up) && !JS_IsNull(up)) {
             JSValue next;
@@ -2968,20 +2929,9 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
     return false;
 }
 
-/* The load lifecycle is per document: the stage is read from each realm's Document (its readiness is an own slot,
- * isolated by the COW delta), so a child navigable's document gets its own DOMContentLoaded and `load` and leaves
- * §8.1.7.3 step 3's render-blocked state. The order is the spec's, in two passes: every document's DOMContentLoaded
- * precedes any `load` (a parent's parse finishes while its frames load), in tree order, and a child's `load`
- * precedes its parent's, in reverse tree order. The reverse order decides which of two ready documents goes first;
- * §13.2.7 step 10 (document_load_event_delayed) is the wait, asked per document in pass two. One document per call,
- * because this is a work item on the one frontier and each stage queues a task the loop runs before the next
- * stage. Returns 1 when it advanced one, 0 when every document of this agent is complete. */
-/* §13.2.7 "The end"'s premise, asked of one document in the running timeline: "Once the user agent stops parsing
- * the document, the user agent must run the following steps." The readiness does not answer it: §8.4.1 "Opening the
- * input stream" sets the readiness back to "loading" and opens an input stream only §8.4.2's `close()` ends. The
- * parse has not stopped while either parser stands: the load's (core/loader/document_parse_task.h, raised at the
- * open and lowered at §13.2.7) or §8.4.1's script-created one. Both are this timeline's records; lexbor's parser
- * state is not, since it holds whichever arm wrote last. A realm with no Document record cannot be mid-parse. */
+/* Whether the parse has stopped, in the running timeline: neither the load's parser nor document.open()'s
+   stands. The readiness cannot say it, since document.open() sets it back, nor can Lexbor's parser, which holds
+   the state of whichever arm wrote last. */
 bool document_parse_stopped(JSContext *realm)
 {
     const Document *d = doc_of(realm);
@@ -2990,8 +2940,8 @@ bool document_parse_stopped(JSContext *realm)
            (!document_load_parser_standing(realm) && !document_open_stream_standing(realm, d->doc_obj));
 }
 
-/* The first document of this agent, in tree order, whose parse has ended with its readiness still "loading":
-   §13.2.7 step 4 is owed to it. NULL when none. A read. */
+/* The first document, in tree order, whose parse has stopped while its readiness is "loading": §13.2.7 step 4
+   is owed to it. */
 static JSContext *document_parse_end_owed(JSContext *ctx)
 {
     JSValue docs = navigable_tree_order(ctx), len;
@@ -3019,9 +2969,7 @@ int document_parse_end_due(JSContext *ctx)
     return document_parse_end_owed(ctx) != NULL;
 }
 
-/* See document.h. Steps 1-3, 5 and 6 have nothing to do here: there is no speculative parser, a document's parser
-   has no fragment context, and lexbor's close already set the insertion point to undefined and popped the stack of
-   open elements. */
+/* See document.h. Steps 1 to 3, 5 and 6 have nothing to do here. */
 JSValue *document_parse_end_step(JSContext *ctx, JSContext **realm)
 {
     JSContext *owed = document_parse_end_owed(ctx);
@@ -3041,12 +2989,10 @@ int document_lifecycle_step(JSContext *ctx)
     len = JS_GetPropertyStr(ctx, docs, "length");
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
-    for (i = 0; i < n && !did; i++) {          /* pass one: DOMContentLoaded, in tree order */
+    for (i = 0; i < n && !did; i++) {          /* DOMContentLoaded, in tree order */
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i);
         JSContext *realm = window_proxy_realm(ctx, proxy);
-        /* §13.2.7 steps 7-8: DOMContentLoaded is queued once the list of scripts that will execute when the
-           document has finished parsing is empty, which is a question about this document's scripts alone.
-           Step 4 (document_parse_end_step) has already made the readiness interactive. */
+        /* Steps 7 and 8: this document's deferred scripts have run. */
         if (document_readiness(realm) == 1 && !document_dcl_queued(realm) &&
             !engine_document_dcl_scripts_held(document_doc(realm))) {
             document_dcl_task_queue(realm);
@@ -3058,18 +3004,13 @@ int document_lifecycle_step(JSContext *ctx)
         }
         JS_FreeValue(ctx, proxy);
     }
-    for (i = n; i > 0 && !did; i--) {          /* pass two: `load`, innermost first */
+    for (i = n; i > 0 && !did; i--) {          /* `load`, in reverse tree order, so a child's comes before its
+                                                  parent's */
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i - 1);
         JSContext *realm = window_proxy_realm(ctx, proxy);
-        /* §13.2.7 step 10, the spin: it holds a parent whose child is not ready yet, which the reverse order alone
-           cannot express. A `script` element's own delaying-the-load-event flag is not a source here: it is set
-           only while the element is fetching, and a fetching script is on one of the lists step 7 or step 9
-           waits for until it has run.
-           Named residual. Not covered: the media elements' §4.8.11.5 "Loading the media resource"
-           delaying-the-load-event flag. Next diff builds: the flag as a document_load_event_delay_raise token
-           on core/html/media_element.c's state record, raised and lowered at the steps that set it. How its
-           absence would show: a document reaching `load` while a media element selects its resource. */
-        /* Step 9, the spin over the two as-soon-as-possible lists, asked before step 10's. */
+        /* Step 10. A script's own flag is not asked for: a script that is fetching is on a list that step 7 or
+           step 9 waits for. A media element's flag is media_element.c's residual. */
+        /* Step 9: the two as-soon-as-possible lists. */
         if (document_readiness(realm) == 1 && document_dcl_queued(realm) && !ready_flag(realm, "load") &&
             !engine_document_load_scripts_held(document_doc(realm)) &&
             !document_load_event_delayed(ctx, docs, n, proxy)) {
@@ -3085,17 +3026,16 @@ int document_lifecycle_step(JSContext *ctx)
     return did;
 }
 
-/* §3.1.1's `location`: "the Location object of this's relevant global object", the one location.c built for this
-   realm, not a second Location that would compare unequal to it (WPT's /common/PrefixedPostMessage.js names a
-   message channel from `document.location.pathname`). It is asked of the component, not read off the global:
-   `window.location` is §7.2.2's `[LegacyUnforgeable] readonly attribute Location`, an accessor, and a
-   JS_GetPropertyStr reaching a getter aborts with no flow base under a C activation. A Location is a per-realm
-   intrinsic, so a realm without one declined the component, which realm_value_get reports at the read. */
+/* HTML §3.1.1's `location`: this realm's Location, asked of location.c. `window.location` is an accessor, which
+   a read from C cannot run. */
+
+/* Named residual. Not covered: a Document that was active and no longer is, for which the standard answers null
+   and this answers the Location. Next diff builds: document_fully_active asked here, of the receiver's realm.
+   Absence shows as: `frame.contentDocument.location`, kept from a removed frame, that is not null. */
 static JSValue js_doc_location(JSContext *ctx, JSValueConst this_val, int magic)
 {
     (void)magic;
-    /* §3.1.1: null when this document is not fully active, and a document §4.5 created has no browsing context, so
-       it never is. */
+    /* A document with no browsing context has none. */
     Document *d = doc_receiver(ctx, this_val);
 
     if (!d) return JS_EXCEPTION;
@@ -3105,8 +3045,7 @@ static JSValue js_doc_location(JSContext *ctx, JSValueConst this_val, int magic)
 }
 
 
-/* DOM §4.2.1 "Document tree"'s document element, through lexbor's one reading of the tree. NULL is a real
-   answer: a document §4.5's createDocument built with no qualified name has none, and a page may remove it. */
+/* DOM §4.2.1 "Document tree"'s document element. NULL when the document has none. */
 lxb_dom_node_t *document_document_element_of(const lxb_dom_node_t *doc)
 {
     if (!doc || doc->type != LXB_DOM_NODE_TYPE_DOCUMENT)
@@ -3114,9 +3053,7 @@ lxb_dom_node_t *document_document_element_of(const lxb_dom_node_t *doc)
     return lxb_dom_interface_node(lxb_dom_document_element(lxb_dom_interface_document((lxb_dom_node_t *)doc)));
 }
 
-/* §3.1.7's `body` as a lookup other components can make: HTML §6.6.6's `activeElement` ends in these two steps ("if
-   candidate has a body element then return that body element; if candidate's document element is non-null then
-   return that document element"), and a second walk there would be a second answer. */
+/* HTML §3.1.7's body element, for other components. */
 lxb_dom_node_t *document_body_of(const lxb_dom_node_t *doc)
 {
     if (!doc || doc->type != LXB_DOM_NODE_TYPE_DOCUMENT)
@@ -3124,8 +3061,7 @@ lxb_dom_node_t *document_body_of(const lxb_dom_node_t *doc)
     return lxb_dom_interface_node(lxb_html_document_body_element(lxb_html_interface_document((lxb_dom_node_t *)doc)));
 }
 
-/* HTML §7.4.6.4 "Scrolling to a fragment"'s target element (see document.h for why NULL here is the standard's own
-   initial value rather than a stand-in, and why the name is not asked on the global). */
+/* HTML §7.4.6.4 "Scrolling to a fragment"'s target element. See document.h for why it is always NULL. */
 lxb_dom_node_t *document_target_element(JSContext *ctx)
 {
     DCHECK(ctx != NULL,
@@ -3135,8 +3071,8 @@ lxb_dom_node_t *document_target_element(JSContext *ctx)
     return NULL;
 }
 
-/* DOM §2.7's default passive value names four targets, three of them this file's: the node document, its document
-   element and its body. The fourth, the Window, is not a node and is answered where the registration is. */
+/* The three nodes of DOM §2.7's default passive value. The fourth target, the Window, is answered where the
+   listener is added. */
 bool document_is_passive_default_node(const lxb_dom_node_t *n)
 {
     lxb_dom_node_t *doc;
@@ -3149,9 +3085,8 @@ bool document_is_passive_default_node(const lxb_dom_node_t *n)
     return n == document_document_element_of(doc) || n == document_body_of(doc);
 }
 
-/* HTML's "the document's relevant global object", which §2.9's get the parent puts above a Document in the event
-   path. Borrowed, and JS_NULL for a document with no browsing context (one `createHTMLDocument` built), whose
-   events stop at the document as the spec says. */
+/* The Document's Window, which DOM §2.9 puts above it in the event path. Borrowed; JS_NULL with no browsing
+   context. */
 JSValueConst document_window_of(const lxb_dom_node_t *n)
 {
     Document *d = n ? doc_rec(n->owner_document) : NULL;
@@ -3161,15 +3096,14 @@ JSValueConst document_window_of(const lxb_dom_node_t *n)
     return d->win_obj;
 }
 
-/* The tree entry points, each read from the receiver's tree as it is now through lexbor's one reading of it
-   (DOM §4.5 "Interface Document", HTML §3.1.7 "DOM tree accessors"). Every Document in this engine is an
-   lxb_html_document_t (node.c asserts it), so the HTML accessors apply to all of them.
-   magic 0 = documentElement, 1 = body, 2 = head, 3 = doctype. */
+/* documentElement, body, head and doctype, read from the receiver's tree. Every Document here is an
+   lxb_html_document_t, so Lexbor's HTML accessors apply to all. magic 0 = documentElement, 1 = body, 2 = head,
+   3 = doctype. */
 static JSValue js_doc_tree(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *doc = node_of(this_val), *root;
 
-    /* Web IDL §3.7.6 "Attributes"' brand check: a TypeError, not an assert (see doc_receiver). */
+    /* A TypeError, as in doc_receiver. */
     if (!doc || doc->type != LXB_DOM_NODE_TYPE_DOCUMENT)
         return JS_ThrowTypeError(ctx, "this is not a Document");
     root = document_document_element_of(doc);
@@ -3177,33 +3111,26 @@ static JSValue js_doc_tree(JSContext *ctx, JSValueConst this_val, int magic)
     case 0:
         return node_wrap(ctx, root);
     case 1:
-        /* §3.1.7: "the first of the html element's children that is either a body element or a frameset element, or
-           null"; a frameset document has no body. */
+        /* A `body` or a `frameset`. */
         return node_wrap(ctx, document_body_of(doc));
     case 2:
-        /* §3.1.7: "the first head element that is a child of the html element". */
         return node_wrap(ctx, lxb_dom_interface_node(lxb_html_document_head_element(lxb_html_interface_document(doc))));
     default:
         DCHECK(magic == 3, "a Document tree accessor was declared with a magic this table does not name");
-        /* DOM §4.5's doctype: "the child of this that is a doctype; otherwise null". */
         return node_wrap(ctx, lxb_dom_interface_node(lxb_dom_document_doctype(lxb_dom_interface_document(doc))));
     }
 }
 
-/* §4.5 / §3.1.1's per-document strings, each a fact about the receiver, not the realm.
-   magic 0 = URL and documentURI (§4.5 defines the second as an alias of the first), 1 = contentType,
-   2 = compatMode, 3 = characterSet / charset / inputEncoding. */
+/* The receiver's strings. magic 0 = URL and documentURI, 1 = contentType, 2 = compatMode, 3 = characterSet,
+   charset and inputEncoding. */
 static JSValue js_doc_strings(JSContext *ctx, JSValueConst this_val, int magic)
 {
     Document *d = doc_receiver(ctx, this_val);
 
     if (!d) return JS_EXCEPTION;
     switch (magic) {
-    /* §4.5: "The URL and documentURI getter steps are to return this's URL, serialized", so this member is the
-       address and answers with the address value, whose example is that serialization (doc_addr_assert_agrees
-       checks it at both writers). The realm's active Document is the one a navigation loaded, whose query and
-       fragment are the attacker's: it answers what §7.2.4's href getter answers, the same serialization with
-       those components as their sources. A Document with no browsing context has no such components. */
+    /* The address as a value. The realm's active document was loaded by a navigation, whose query and fragment
+       are the attacker's, so it answers what `location.href` does. */
     case 0:
         DCHECK(!JS_IsUndefined(d->addr->value),
                "§4.5's `URL` was read off a record holding no address value — doc_rec_new writes one at the "
@@ -3214,31 +3141,17 @@ static JSValue js_doc_strings(JSContext *ctx, JSValueConst this_val, int magic)
     case 1:
         return JS_NewString(ctx, d->content_type);
     case 2:
-        /* §4.5: "BackCompat" if the document is in quirks mode, "CSS1Compat" otherwise: the parser's answer, read off
-           the tree it built. */
+        /* The parser's answer. */
         return JS_NewString(ctx, d->dom->dom_document.compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS
                                      ? "BackCompat" : "CSS1Compat");
     default:
         DCHECK(magic == 3, "a Document string accessor was declared with a magic this table does not name");
-        /* DOM §4.5 "Interface Document": "The characterSet, charset, and inputEncoding getter steps are to return
-           this's encoding's name." The aliases are the same getter. The name is Encoding §4.2 "Names and labels"'
-           `Name` column, mixed case ("UTF-8", "Shift_JIS", "ISO-8859-8-I"), not §7.1 "Interface mixin
-           TextDecoderCommon"'s `encoding`, which is "this's encoding's name, ASCII lowercased"; `encoding_name` is
-           this one and `encoding_name_ascii_lowercased` the other. The value is the record's, utf-8 "unless stated
-           otherwise", which HTML §13.2.3.2 "Determining the character encoding" states through
-           document_set_encoding (core/html/html_encoding_sniff.h). */
+        /* The encoding's name in Encoding §4.2's own case, not TextDecoder's lowercase one. */
         return JS_NewString(ctx, encoding_name(d->encoding));
     }
 }
 
-/* §3.1.7 "DOM tree accessors"' `title` and §3.2.6.4 "The dir attribute"'s `dir`, neither a stored string. §3.1.7's
- * title getter is a walk of the tree as it is now (so `document.querySelector("title").textContent = "x"` and an
- * inserted `<title>` change it), per document, and its setter creates a title element and appends it to the head.
- * `dir` is §3.2.6.4's reflection of the html element's `dir` attribute limited to only known values, so the getter
- * filters: `<html dir=sideways>`, and a document with no html element, answer the empty string. */
-
-/* The first element of `root`'s subtree in tree order whose namespace is `ns` and qualified name `name`: the lookup
-   "the title element of a document is the first title element in the document" is. */
+/* The first element of `root`'s subtree, in tree order, with this namespace and qualified name. */
 static lxb_dom_node_t *doc_first_in_tree(lxb_dom_node_t *root, lxb_ns_id_t ns, const char *name)
 {
     lxb_dom_node_t *n;
@@ -3254,8 +3167,7 @@ static lxb_dom_node_t *doc_first_in_tree(lxb_dom_node_t *root, lxb_ns_id_t ns, c
     return NULL;
 }
 
-/* The same in one generation: §3.1.7's SVG arm is "the first SVG title element that is a child of the document
-   element", a different lookup, not a narrowing of the one above. */
+/* The first child of `parent` with this namespace and qualified name. */
 static lxb_dom_node_t *doc_first_child_ns(lxb_dom_node_t *parent, lxb_ns_id_t ns, const char *name)
 {
     lxb_dom_node_t *n;
@@ -3271,11 +3183,8 @@ static lxb_dom_node_t *doc_first_child_ns(lxb_dom_node_t *parent, lxb_ns_id_t ns
     return NULL;
 }
 
-/* §3.1.7's `title` getter's remaining steps: DOM §4.11 "Interface Text"'s child text content ("the concatenation of
-   the data of all the Text node children of node, in tree order", children, not descendants) and Infra's strip and
-   collapse ASCII whitespace (each run of TAB/LF/FF/CR/SPACE becomes one U+0020, leading and trailing ones dropped),
-   into one buffer. Answers an owned NUL-terminated buffer of `*len` bytes, in the bytes DOM text holds; `el` NULL
-   is "or the empty string if the title element is null". */
+/* The child text content of `el` with its whitespace stripped and collapsed, for the title: owned,
+   NUL-terminated, `*len` bytes. Empty when `el` is NULL. */
 static char *doc_child_text_stripped(lxb_dom_node_t *el, size_t *len)
 {
     lxb_dom_node_t *n;
@@ -3295,7 +3204,7 @@ static char *doc_child_text_stripped(lxb_dom_node_t *el, size_t *len)
         for (i = 0; i < dn; i++) {
             char c = (char)d[i];
             if (c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') {
-                pending_space = any;      /* leading whitespace is dropped, not collapsed to a space */
+                pending_space = any;      /* leading whitespace is dropped */
                 continue;
             }
             {
@@ -3318,13 +3227,12 @@ char *document_title(lxb_dom_node_t *doc, size_t *len)
 
     DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT, "a title was asked of a node that is no document");
     de = document_document_element_of(doc);
-    /* §3.1.7 step 1: an SVG document element answers from the first SVG `title` that is a child of it. */
+    /* HTML §3.1.7's title getter, step 1. */
     if (de && de->ns == LXB_NS_SVG) return doc_child_text_stripped(doc_first_child_ns(de, LXB_NS_SVG, "title"), len);
-    /* Step 2: otherwise the title element, the first `title` in the document in tree order. */
+    /* Step 2. */
     return doc_child_text_stripped(doc_first_in_tree(doc, LXB_NS_HTML, "title"), len);
 }
 
-/* magic 0 = title, 1 = dir, 2 = defaultView. */
 enum { DOC_TITLE = 0, DOC_DIR, DOC_DEFAULT_VIEW };
 
 static JSValue js_doc_html_members(JSContext *ctx, JSValueConst this_val, int magic)
@@ -3333,17 +3241,14 @@ static JSValue js_doc_html_members(JSContext *ctx, JSValueConst this_val, int ma
     lxb_dom_node_t *doc, *de;
 
     if (!d) return JS_EXCEPTION;
-    /* HTML §7.2.2's defaultView getter steps: "If this's browsing context is null, then return null. Return this's
-       browsing context's WindowProxy object." A §4.5 Document has no browsing context, the same `proxy` absence
-       `location` answers null for. */
+    /* HTML §7.2.2's defaultView. */
     if (magic == DOC_DEFAULT_VIEW)
         return JS_IsUndefined(d->proxy) ? JS_NULL : JS_DupValue(ctx, d->proxy);
 
     doc = lxb_dom_interface_node(d->dom);
     de = document_document_element_of(doc);
     if (magic == DOC_DIR) {
-        /* §3.2.6.4: the html element's `dir` limited to only known values: unknown or absent is the empty string,
-           as is a document with no html element. Matched ASCII case-insensitively, as an enumerated attribute. */
+        /* HTML §3.2.6.4 "The dir attribute": the html element's `dir`, limited to its known values. */
         static const char *const KNOWN[3] = { "ltr", "rtl", "auto" };
         size_t vl = 0;
         const lxb_char_t *v;
@@ -3375,8 +3280,8 @@ static JSValue js_doc_html_members(JSContext *ctx, JSValueConst this_val, int ma
     }
 }
 
-/* §3.2.6.4's `dir` setter: "If there is no such element, then the attribute must return the empty string and do
-   nothing on setting." The filter is the getter's, so the content attribute takes the string as written. */
+/* The `dir` setter. The attribute takes the string as written; the getter filters. With no html element it does
+   nothing. */
 static JSValue js_doc_set_html_member(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     Document *d = doc_receiver(ctx, this_val);
@@ -3404,10 +3309,8 @@ static JSValue js_doc_set_html_member(JSContext *ctx, JSValueConst this_val, JSV
     return JS_UNDEFINED;
 }
 
-/* §3.1.7's `title` setter: "the steps corresponding to the first matching condition", in the standard's order,
-   ending with its "Otherwise: do nothing". A created title element is inserted through core/dom/node_insert.h's
-   machine, and both arms end in DOM §4.4 string replace all, core/dom/node_replace.h's replace all over the
-   Text node, so each rests per node. */
+/* HTML §3.1.7's title setter, over node_insert.h's machine for a created title element and node_replace.h's for
+   its text, so it rests per node. */
 #define DOC_TITLE_SET_STAGES(X) \
     X(DTS_START, "HTML §3.1.7 title setter (the matching condition; the title element; DOM §4.4 string " \
                  "replace all steps 1-2)") \
@@ -3467,8 +3370,7 @@ static int js_doc_set_title(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         doc = lxb_dom_interface_node(d->dom);
         de = document_document_element_of(doc);
         if (de && de->ns == LXB_NS_SVG) {
-            /* The SVG arm: the first SVG `title` child, or a created one inserted as the document element's
-               first child. */
+            /* The first SVG `title` child, or a new one as the first child. */
             s->el = doc_first_child_ns(de, LXB_NS_SVG, "title");
             if (!s->el) {
                 s->el = lxb_dom_interface_node(element_create_ns(lxb_dom_interface_document(d->dom),
@@ -3483,19 +3385,18 @@ static int js_doc_set_title(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 lxb_html_interface_document(doc)));
 
             s->el = doc_first_in_tree(doc, LXB_NS_HTML, "title");
-            /* "If the title element is null and the head element is null, then return": a `<frameset>`
-               document, whose title is dropped. */
+            /* No title element and no head: return. */
             if (!s->el && !head) return JS_STEP_DONE;
             if (!s->el) {
                 s->el = lxb_dom_interface_node(document_create_element_html(lxb_dom_interface_document(d->dom),
                                                                             "title", 5));
                 dom_cow_note_created(s->el);
-                into = head;                                  /* append element to the head element */
+                into = head;
             }
         } else {
-            return JS_STEP_DONE;   /* "Otherwise: do nothing": a document element in neither namespace, or none */
+            return JS_STEP_DONE;   /* the last arm: do nothing */
         }
-        /* Unknown external input has no bytes: the shape is what the tree carries, as for `textContent =`. */
+        /* An unknown gives its shape, as for `textContent`. */
         if (concolic_is(val)) {
             str = concolic_shape_c(val);
             if (!str) str = "";
@@ -3504,7 +3405,7 @@ static int js_doc_set_title(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             str = JS_ToCStringLen(ctx, &len, val);
             if (!str) return JS_STEP_ABRUPT;
         }
-        if (len) {                                            /* string replace all STEPS 1-2 */
+        if (len) {                                            /* string replace all steps 1 and 2 */
             lxb_dom_text_t *t = lxb_dom_document_create_text_node(s->el->owner_document,
                                                                   (const lxb_char_t *)str, len);
 
@@ -3526,7 +3427,7 @@ static int js_doc_set_title(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     return node_insert_run(ctx, hdr, &s->in, DTS_IN_TAKE);
 
     STEP_ARM(DTS_REPLACE);
-    node_replace_all_start(hdr, &s->ra, s->text, s->el, DTS_RA_RM_RANGES, DTS_DONE);   /* STEP 3 */
+    node_replace_all_start(hdr, &s->ra, s->text, s->el, DTS_RA_RM_RANGES, DTS_DONE);   /* step 3 */
     return JS_STEP_YIELD;
 
     NODE_REPLACE_ALL_ALGO_STAGES(JS_STEP_STAGE_ARM, DTS_RA, "")
@@ -3542,12 +3443,7 @@ static const IdlStepDecl DOC_TITLE_SET_STEP = {
     .script_forbidden = doc_title_set_script_forbidden
 };
 
-/* §4.5's two traverser factories, `createNodeIterator(root, whatToShow, filter)` and `createTreeWalker(...)`,
-   one body with a magic. Neither runs page code once its arguments are converted, so they are plain C and
-   their members are machines. The IDL does the work: `Node root` is an interface type, `optional unsigned long
-   whatToShow = 0xFFFFFFFF` is ToNumber and a modulo, and `optional NodeFilter? filter = null` accepts a function
-   or any object.
-   magic 0 = createNodeIterator, 1 = createTreeWalker. */
+/* §4.5's createNodeIterator and createTreeWalker: magic 0 and 1. Neither runs page code. */
 static JSValue js_doc_create_traverser(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                        int magic)
 {
@@ -3559,8 +3455,7 @@ static JSValue js_doc_create_traverser(JSContext *ctx, JSValueConst this_val, in
                                   "reaching the body means idl_implementation_check did not run for it");
     if (!node_of(root))
         return JS_ThrowTypeError(ctx, "createNodeIterator/createTreeWalker requires a Node root");
-    /* The IDL's defaults: an absent optional argument arrives as undefined, which is §3.6's absence, so the default
-       is applied here. */
+    /* The IDL's defaults, applied here. */
     if (argc > 1 && !JS_IsUndefined(argv[1]) && JS_ToUint32(ctx, &what, argv[1]) < 0)
         return JS_EXCEPTION;
     if (argc > 2 && !JS_IsUndefined(argv[2])) filter = argv[2];
@@ -3568,9 +3463,7 @@ static JSValue js_doc_create_traverser(JSContext *ctx, JSValueConst this_val, in
                       : tree_walker_new(ctx, root, what, filter);
 }
 
-/* §4.5 `[NewObject] Range createRange()`: "a new live range with (this, 0) as its start an end" (the standard's
-   spelling). The construction `new Range()` performs, rooted in the receiver: `otherDoc.createRange()` gets a range
-   in that document. */
+/* §4.5's createRange, at the start of the receiver. */
 static JSValue js_doc_create_range(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                    int magic)
 {
@@ -3581,9 +3474,7 @@ static JSValue js_doc_create_range(JSContext *ctx, JSValueConst this_val, int ar
     return range_new_at(ctx, this_val);
 }
 
-/* §4.5 `[NewObject] Event createEvent(DOMString interface)`, the legacy factory. The table and construction belong to
-   the events component; the Document supplies the member and the realm whose interfaces the exposure check asks
-   about, this document's global. */
+/* §4.5's createEvent. core/events/create_event.c has the table; the realm decides which interfaces are exposed. */
 static JSValue js_doc_create_event(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                    int magic)
 {
@@ -3600,46 +3491,28 @@ static JSValue js_doc_create_event(JSContext *ctx, JSValueConst this_val, int ar
     return r;
 }
 
-/* The Document methods, on Document.prototype, so there is one of each and `Document.prototype.querySelector`
-   exists. The declarations are the agent's and the installs the realm's: the IDL pool is sealed after agent init,
-   so a declaration minted from a per-realm install trips idl_declared_before_seal on the second realm. */
-static JSClassID g_document_class;   /* §3.1.1's prototype slot, per realm */
-/* DOM §4.5 "Interface Document"'s other interface: `[Exposed=Window] interface XMLDocument : Document {};`. A second
-   prototype slot, not a second component: its whole content is which prototype a Document's wrapper wears (§4.5's
-   "create a document that implements an interface"). A class id used purely as a per-realm prototype slot
-   (JS_SetClassProto/JS_GetClassProto, as core/html/html_element.c does per HTML element interface): every node
-   wrapper is core/dom/node.c's one node class, and only the prototype differs ("Return a new node that implements
-   interface, in realm"). Per realm, since a member runs in the realm that defined it. */
+/* Declared once per agent, installed per realm. */
+static JSClassID g_document_class;   /* the prototype's slot, per realm */
+/* The same for XMLDocument, which is a second prototype: every node wrapper is of node.c's one class. */
 static JSClassID g_xml_document_class;
-/* The runtime this component declared into, which is also the declaration latch (as core/dom/element.c's
-   `g_element_rt`): a second declaration in one process would re-mint the class every wrapper is branded with and
-   re-declare members into a sealed pool. The release is checked against it, since JS_FreeValueRT reports nothing
-   against the wrong runtime. */
+/* The runtime this component declared into, and so its latch. */
 static JSRuntime *g_document_rt;
 static int g_id_create_element = -1, g_id_create_text = -1, g_id_create_comment = -1,
            g_id_create_fragment = -1, g_id_create_element_ns = -1, g_id_create_iterator = -1,
            g_id_create_walker = -1, g_id_create_range = -1, g_id_create_event = -1,
            g_id_create_cdata = -1, g_id_create_pi = -1, g_id_doc_ctor = -1, g_id_adopt_node = -1,
            g_id_title_set = -1, g_id_dir_set = -1, g_id_location_set = -1, g_id_by_element_name = -1, g_id_import_node = -1;
-/* The four touch handlers core/html/html_element.c excludes, for the same reason: this interface includes the same
-   `GlobalEventHandlers`, and Touch Events Level 2 says "this mixin must not be implemented". Stated here because
-   idl_members_excluded reads the interface name as a literal and resolves its table per file. */
+/* Touch Events Level 2: GlobalEventHandlers has them only where touch is supported, as in html_element.c. The
+   list is repeated because idl_members_excluded resolves its table per file. */
 static const char *const TOUCH_EXCLUDED[] = { "ontouchstart", "ontouchend", "ontouchmove", "ontouchcancel" };
 
 
 static void document_declare_members(JSContext *ctx)
 {
-    /* §4.5's `[CEReactions, NewObject] Element createElement(DOMString localName, optional (DOMString or
-       ElementCreationOptions) options = {})`, a step because §4.9 step 5.1.4.1 constructs the page's custom element
-       class synchronously inside it. The options are declared, not read by the body: §3.2.25's union and the
-       dictionary's members are conversions, each a rest point, since a page accessor on `customElementRegistry` is
-       its code. */
+    /* §4.5's createElement. The union and the dictionary's members are conversions, each a rest point. */
     {
         static const IdlArgType CREATE_EL[2] = { IDL_DOMSTRING, IDL_STRING_OR_DICT };
-        /* §4.5's `dictionary ElementCreationOptions { CustomElementRegistry? customElementRegistry; DOMString is;
-           }`, in the IDL's order, which is the order Web IDL reads them. The registry crosses unconverted (IDL_ANY)
-           and is brand-tested by flatten_creation_options; the named residual there and core/dom/shadow_root.c's
-           state the declaration that replaces it. */
+        /* ElementCreationOptions, in the IDL's order. flatten_creation_options tests the registry's brand. */
         static const IdlDictMember ELEMENT_CREATION_OPTIONS[] = {
             { "customElementRegistry", IDL_ANY,       false, NULL, 0 },
             { "is",                    IDL_DOMSTRING, false, NULL, 0 },
@@ -3659,21 +3532,14 @@ static void document_declare_members(JSContext *ctx)
     idl_this_iface(document_is, "Document");
     g_id_create_pi = idl_method_id_step(ctx, IDL_2STR, 2, NULL, 0, &XN_DECL, 1);
     idl_this_iface(document_is, "Document");
-    /* §4.5's `[Exposed=Window] interface Document { constructor(); }`: the interface object is constructible, and
-       `new Document()` is how a page gets an XML document without DOMImplementation. */
     g_id_doc_ctor = idl_method_id(ctx, NULL, 0, js_doc_ctor, 0);
     g_id_create_fragment = idl_method_id(ctx, NULL, 0, js_doc_create_fragment, 0);
     idl_this_iface(document_is, "Document");
-    /* HTML §3.1.7's `NodeList getElementsByName(DOMString elementName)`. The receiver's brand is declared, because
-       Web IDL §3.7.7 "Operations" throws for a foreign receiver before converting the DOMString argument, and a body
-       test would run the page's `toString` first. */
     g_id_by_element_name = idl_method_id(ctx, IDL_1STR, 1, js_doc_by_element_name, 0);
     idl_this_iface(document_is, "Document");
     g_id_create_element_ns = idl_method_id_step(ctx, IDL_NSSTR_STR, 2, NULL, 0, &CEN_DECL, 0);
     idl_this_iface(document_is, "Document");
     {
-        /* §4.5: `(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null)`,
-           twice. */
         static const IdlArgType TRAVERSER[3] = { IDL_INTERFACE, IDL_UNSIGNED_LONG,
                                                  IDL_CALLBACK_INTERFACE_NULLABLE };
         g_id_create_iterator = idl_method_id(ctx, TRAVERSER, 3, js_doc_create_traverser, 0);
@@ -3690,16 +3556,10 @@ static void document_declare_members(JSContext *ctx)
     g_id_create_event = idl_method_id(ctx, IDL_1STR, 1, js_doc_create_event, 0);
     idl_this_iface(document_is, "Document");
     {
-        /* §4.5's `[CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options
-           = false)`, a step because §4.4's `clone a node` rests at every node. The union is the declaration's, and
-           `= false` is stated with idl_arg_default because the default is the boolean arm: every other
-           union-with-dictionary position in the platform's IDL defaults to `{}`, and without it
-           `document.importNode(n)` would take the dictionary arm and copy deep (step 5.1 negates `selfOnly`). */
+        /* §4.5's importNode. Its default is the boolean false, a shallow import, where a union with a
+           dictionary usually defaults to `{}`. */
         static const IdlArgType IMPORT_NODE[2] = { IDL_INTERFACE, IDL_BOOL_OR_DICT };
-        /* §4.5's `dictionary ImportNodeOptions { CustomElementRegistry customElementRegistry; boolean selfOnly =
-           false; }`, in the IDL's order. The registry crosses unconverted and is brand-tested by doc_import_options,
-           as for ElementCreationOptions; `selfOnly` is a declared boolean, so §3.2.17's member loop forks an unknown
-           one and the body reads a real truth value. */
+        /* ImportNodeOptions, in the IDL's order. doc_import_options tests the registry's brand. */
         static const IdlDictMember IMPORT_NODE_OPTIONS[] = {
             { "customElementRegistry", IDL_ANY,     false, NULL, 0 },
             { "selfOnly",              IDL_BOOLEAN, false, NULL, 0, NULL, IDL_DEFAULT_FALSE, NULL },
@@ -3714,25 +3574,18 @@ static void document_declare_members(JSContext *ctx)
         idl_this_iface(document_is, "Document");
     }
     {
-        /* §4.5's `[CEReactions] Node adoptNode(Node node)`. The argument is an interface type, so a non-Node is a
-           TypeError before step 1; `[CEReactions]` is the machine's epilogue, which drains the adoptedCallback
-           reactions adopt enqueued before the value returns. */
+        /* §4.5's adoptNode. The epilogue drains the adoptedCallback reactions before the value returns. */
         static const IdlArgType ONE_NODE[1] = { IDL_INTERFACE };
         g_id_adopt_node = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &DOC_ADOPT_STEP, 0);
         idl_iface_brand(node_class_id());
         idl_this_iface(document_is, "Document");
     }
-    /* §3.1.1's `[CEReactions] attribute DOMString title` and `[CEReactions] attribute DOMString dir`; the args
-       machine's epilogue drains the reactions the element creation and insertions enqueue. */
+    /* [CEReactions]: the epilogue drains the reactions. */
     g_id_title_set = idl_setter_id_step(ctx, IDL_DOMSTRING, false, &DOC_TITLE_SET_STEP, DOC_TITLE);
     g_id_dir_set = idl_setter_id(ctx, IDL_DOMSTRING, false, js_doc_set_html_member, DOC_DIR);
-    /* HTML §3.1.1 "The Document object"'s `[PutForwards=href, LegacyUnforgeable] readonly attribute Location?
-       location`: the forwarding is Web IDL's, not location.c's, so `document.location = url` and `window.location
-       = url` are one binding rule read off two IDL lines, the pair (`location`, `href`) as §7.2.2's. */
+    /* [PutForwards=href], as on Window. */
     g_id_location_set = idl_setter_id_put_forwards(ctx, "location", "href");
-    /* Each pool entry is agent-lifetime state, declared beside the line that mints it (core/agent_state.h), so a
-       release that gave the pool back and kept these numbers would be caught: the next agent's `_init` would read
-       one as a latch. */
+    /* A pool entry is the agent's, so each is declared for its release (core/agent_state.h). */
     agent_state_id("document", &g_id_create_element, "§4.5's createElement machine");
     agent_state_id("document", &g_id_create_text, "§4.5's createTextNode");
     agent_state_id("document", &g_id_create_comment, "§4.5's createComment");
@@ -3763,28 +3616,28 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     idl_install_method(ctx, proto, "createDocumentFragment", g_id_create_fragment);
     idl_install_method(ctx, proto, "getElementsByName", g_id_by_element_name);
     {
-        /* §3.1.7's five element shortcuts, each a live HTMLCollection over the document. */
         static const char *const NAMES[] = { "forms", "images", "scripts", "embeds", "links" };
         unsigned k;
         for (k = 0; k < sizeof(NAMES) / sizeof(NAMES[0]); k++)
             idl_install_accessor(ctx, proto, NAMES[k], js_doc_shortcut, (int)k, -1);
     }
     idl_install_method(ctx, proto, "createElementNS", g_id_create_element_ns);
-    /* §4.5's importNode and adoptNode, the two members stated over another document's node: an import copies
-       (§4.4's `clone a node`, the source keeps its tree) and an adopt moves (§4.5's `adopt a node` rewrites the
-       node's node document). importNode's registry is the named residual at its step 7. */
     idl_install_method(ctx, proto, "importNode", g_id_import_node);
     idl_install_method(ctx, proto, "adoptNode", g_id_adopt_node);
     document_view_install(ctx, proto);
-    /* §4.5's two attribute factories, declared beside the interface they build (attr.c): "create an attribute" is
-       §4.9.2's algorithm and belongs to the attribute component. */
+    /* §4.5's attribute factories, attr.c's. */
     attr_install_document_members(ctx, proto);
     idl_install_method(ctx, proto, "createNodeIterator", g_id_create_iterator);
     idl_install_method(ctx, proto, "createTreeWalker", g_id_create_walker);
     idl_install_method(ctx, proto, "createRange", g_id_create_range);
     idl_install_method(ctx, proto, "createEvent", g_id_create_event);
-    /* §3.1.1's tree entry points and §4.5's per-document strings, accessors because each is a lookup in the tree as
-       it is and a fact about the receiver. */
+    /* The tree accessors and the strings. */
+
+    /* Named residual. Not covered: the `body` setter, `plugins`, `scrollingElement`, `execCommand`,
+       `designMode`, `fonts`, `evaluate`, `hasStorageAccess` and the obsolete members of HTML §16.3, which no
+       component installs. Next diff builds: `scrollingElement` and the setter, then `execCommand`, whose
+       absence is the one a page does not test for. Absence shows as: a TypeError at
+       `document.execCommand("copy")`. */
     idl_install_accessor(ctx, proto, "documentElement", js_doc_tree, 0, -1);
     idl_install_accessor(ctx, proto, "body",           js_doc_tree, 1, -1);
     idl_install_accessor(ctx, proto, "head",           js_doc_tree, 2, -1);
@@ -3797,48 +3650,33 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     idl_install_accessor(ctx, proto, "charset",        js_doc_strings, 3, -1);
     idl_install_accessor(ctx, proto, "inputEncoding",  js_doc_strings, 3, -1);
     idl_install_accessor(ctx, proto, "implementation", js_doc_implementation, 0, -1);
-    /* §3.1.7's `title`, §3.2.6.4's `dir` and §7.2.2's `defaultView`; the first two are read-write, and `title`'s
-       setter creates a `<title>` element. */
     idl_install_accessor(ctx, proto, "title",       js_doc_html_members, DOC_TITLE, g_id_title_set);
     idl_install_accessor(ctx, proto, "dir",         js_doc_html_members, DOC_DIR,   g_id_dir_set);
     idl_install_accessor(ctx, proto, "defaultView", js_doc_html_members, DOC_DEFAULT_VIEW, -1);
-    /* §3.1.4's resource metadata members and §3.1.5's `readyState`, their own component, because `cookie` and
-       `referrer` are attacker sources with their own browser delivery and a cookie store behind them. */
+    /* HTML §3.1.4's metadata, `cookie` and `referrer` among them, and §3.1.5's `readyState`. */
     document_metadata_install(ctx, proto);
-    /* §7.1.1.2's `domain`, the fifth member of that partial interface (see document_domain.h for why the
-       origin-mutating one is separate from the metadata reader). */
+    /* HTML §7.1.1.2's `domain`. */
     document_domain_install(ctx, proto);
-    /* §8.4 "Dynamic markup insertion"'s `write`, `writeln` and `close`, which drive the parser rather than read the
-       tree; `document.write` is a top-three DOM-XSS sink. */
+    /* HTML §8.4's `write`, `writeln` and `close`. */
     document_write_install(ctx, proto);
-    /* CSSOM §6.2.3's `styleSheets`, one of the two members its `partial interface mixin DocumentOrShadowRoot` adds;
-       ShadowRoot gets the same call from its own component, since a shadow tree's `<style>` is in that tree's
-       collection.
-       Named residual. Not covered: `adoptedStyleSheets`, an `ObservableArray<CSSStyleSheet>` of constructed sheets
-       (CSSOM §6.1's constructed CSSStyleSheet is built in core/css/css_style_sheet.c). Next diff builds: Web IDL's
-       observable array type (a backing list with set-an-indexed-value and delete-an-indexed-value algorithms) and
-       the steps refusing a sheet whose constructor document is not this one. How its absence shows:
-       `document.adoptedStyleSheets` is undefined. */
+    /* CSSOM §6.2.3's `styleSheets`, which ShadowRoot installs too. */
+
+    /* Named residual. Not covered: `adoptedStyleSheets`. Next diff builds: Web IDL's observable array type, and
+       the refusal of a sheet whose constructor document is another one. Absence shows as: a component library
+       that finds `document.adoptedStyleSheets` undefined. */
     style_sheet_list_install_mixin(ctx, proto);
-    /* DOM §4.2.5 "Mixin DocumentOrShadowRoot"'s own member, `readonly attribute CustomElementRegistry?
-       customElementRegistry;`, whose steps reach the same field for either host ("If this is a document, then return
-       this's custom element registry. Assert: this is a ShadowRoot node. Return this's custom element registry."),
-       so one getter in core/html/custom_elements.c serves both. */
+    /* DOM §4.2.5's `customElementRegistry`, which ShadowRoot has too. */
     custom_elements_install_document_or_shadow_root_member(ctx, proto);
 }
 
-/* HTML §7.1.7 "Policy containers"' container a Document is created with (§7.5.1 "Shared document creation
-   infrastructure"). `csp` is the response's `Content-Security-Policy` header, or §7.4's clone of the creator's for a
-   document from no response; `csp_report_only` is its `Content-Security-Policy-Report-Only`, which no `<meta>` adds
-   to. A `<meta http-equiv>` policy is not here: HTML §4.2.5.3 "Pragma directives"' content security policy state
-   runs when the element is inserted (document_meta_csp_inserted), so it appends to this list after creation. */
+/* HTML §7.1.7's policy container for a new Document. `csp` is the response's `Content-Security-Policy`, or the
+   creator's list for a document made from no response; `csp_report_only` is the report-only header. A `<meta>`
+   policy is appended later, by document_meta_csp_inserted. */
 PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
                                      SerializedEmbedderPolicy embedder, const char *integrity_policy,
                                      const char *referrer_policy)
 {
-    /* One self-origin for the list: CSP §3.3 delivers a meta policy inside the response this document came from,
-       so §2.2.2's "response's URL's origin" is the same for both halves. §7.1.4's item passes through untouched,
-       since a `<meta http-equiv>` delivers only a CSP policy. */
+    /* One self-origin for the list, since a `<meta>` policy comes inside the same response. */
     return policy_container_new(csp && *csp ? csp : NULL, csp_report_only, self_origin, referrer_policy, embedder,
                                 integrity_policy);
 }
@@ -3848,13 +3686,11 @@ const PolicyContainer *document_policy(JSContext *ctx)
 {
     Document *d = doc_of(ctx);
 
-    return d ? d->policy : worker_env_of(ctx)->policy;   /* a worker realm's is its environment record's */
+    return d ? d->policy : worker_env_of(ctx)->policy;   /* a worker realm has its container in its environment
+                                                            record */
 }
 
-/* The same container as a fact about one document: CSP §6.3.1.1 step 1 states it that way ("let CSP list be
-   document's global object's csp list"), and §4.2.3's freeze runs for elements whose node document is often not the
-   realm's active one (a DOMParser tree). NULL for a document with no browsing context, the same answer as a list of
-   zero policies. */
+/* The container of any Document. NULL with no browsing context, which has no policies. */
 const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom)
 {
     const Document *d = doc_rec(dom);
@@ -3863,16 +3699,9 @@ const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom)
     return d->policy;
 }
 
-/* HTML §4.2.5.3 "Pragma directives"' content security policy state for an inserted element, whether the parser or
- * a script inserted it. §4.2.5.3 runs at insertion ("At the time of inserting the meta element to the document, it
- * is possible that some resources have already been fetched. For example, images might be stored in the list of
- * available images prior to dynamically inserting a meta element with an http-equiv attribute in the Content
- * security policy state."), so a policy a script inserts is enforced, and the Document is not judged under a more
- * permissive list than the real page has.
- * The element's own node document is the one enforced on ("upon the current document", which DOM §4.4 makes the
- * node document), never the running realm's active one: a script inserting a CSP `<meta>` into a
- * `createHTMLDocument`, DOMParser or `responseXML` tree says nothing about the page. `el` is every inserted element,
- * since §4.2.5.3's pragma selection is core/html/html_meta_csp.h's. */
+/* HTML §4.2.5.3 "Pragma directives"' content security policy state, run at the insertion of every element,
+   whether the parser or a script inserts it. The policy is enforced on the element's node document, which need
+   not be the realm's active one. */
 void document_meta_csp_inserted(lxb_dom_element_t *el)
 {
     const lxb_dom_node_t *n;
@@ -3887,16 +3716,12 @@ void document_meta_csp_inserted(lxb_dom_element_t *el)
            "§4.2.5.3's content security policy state ran in a document with no record — the insertion seam has "
            "already asserted a realm for this node's document, and a realm is a record, so an absence here is "
            "a node inserted into a tree nothing owns");
-    /* Steps 1-4 and the pragma selection. NULL for every node that delivers no policy, and for a `<meta>` whose whole
-       content step 4 removed. */
+    /* Steps 1 to 4. NULL when this element delivers no policy. */
     delivered = html_meta_csp_policy(n);
     if (!delivered)
         return;
     if (!d->policy) {
-        /* A document with no §7.1.7 container, a positive statement: document_install builds one for every Document
-           with a browsing context, while document_new's family (DOMParser, createHTMLDocument, responseXML) gets
-           none and document_policy_of answers NULL ("allowed") for it, so there is no list for step 5 to append to.
-           The DCHECK separates that family from a realm's active document created without document_install. */
+        /* A document with no browsing context has no container, and nothing to enforce on. */
         DCHECK(document_active_realm_of((const lxb_dom_node_t *)n->owner_document) == NULL,
                "a `<meta>` delivered a policy to a Document that is a realm's ACTIVE document and holds no "
                "§7.1.7 policy container — every such Document gets one at document_install, so this is a "
@@ -3905,9 +3730,7 @@ void document_meta_csp_inserted(lxb_dom_element_t *el)
         free(delivered);
         return;
     }
-    /* Step 5, "Enforce the policy policy": CSP §2.2's list grows by one, which the container asserts at its origin
-       (core/frame/policy_container.h). The `document` object owns the record, and so the pointer the flow's delta
-       captures. */
+    /* Step 5. The `document` object owns the storage that the flow's delta captures. */
     DCHECK(JS_IsObject(d->doc_obj),
            "a `<meta http-equiv>` enforced a policy upon a Document before its `document` object existed");
     policy_container_enforce_policy(d->realm, d->doc_obj, d->policy, delivered);
@@ -3926,16 +3749,14 @@ void document_meta_referrer_changed(lxb_dom_element_t *el)
     if (!policy) return;
     d = doc_rec(n->owner_document);
     DCHECK(d != NULL, "§4.2.5.1's referrer steps ran in a document with no record");
-    /* A Document of the second family (DOMParser, createHTMLDocument) has no container to set, as for
-       document_meta_csp_inserted; a realm's active document always has one. */
+    /* No container, as above. */
     if (!d->policy) {
         DCHECK(document_active_realm_of((const lxb_dom_node_t *)n->owner_document) == NULL,
                "a `<meta name=referrer>` reached a Document that is a realm's ACTIVE document and holds no "
                "§7.1.7 policy container — document_install builds one for every such Document");
         return;
     }
-    /* Step 6: "set element's node document's policy container's referrer policy to policy". The `document` object
-       owns the record, and so the storage the flow's delta captures. */
+    /* Step 6 of §4.2.5.1. */
     DCHECK(JS_IsObject(d->doc_obj),
            "a `<meta name=referrer>` set a Document's referrer policy before its `document` object existed");
     policy_container_set_referrer_policy(d->realm, d->doc_obj, d->policy, policy);
@@ -3945,31 +3766,17 @@ SandboxFlags document_active_sandbox_flags(JSContext *ctx) { return doc_here(ctx
 
 const PermissionsPolicy *document_permissions_policy(JSContext *ctx) { return doc_here(ctx)->permissions_policy; }
 
-/* HTML §3.1.3 "Ancestor origins"' internal ancestor origin objects list creation steps, "given a `Document` object
- * document and a referrer policy referrerPolicy". §7.3.2.1 "Creating browsing contexts" is the one caller, and runs
- * them with the ancestor origins list creation steps. They run at creation only: §7.2.4's `ancestorOrigins` is a
- * snapshot of the tree the Document was created in. The three inputs are passed, not derived from the child's
- * navigable: §7.3.1.3's create holds all three in the creator's heap (the parent navigable, the container element,
- * the child's origin), so for a child built in a peer instance the creator runs these steps and the result crosses,
- * as Permissions Policy §9.5's does.
- * `masked` follows step 8: "no-referrer" masks unconditionally, "same-origin" when the parent is cross-origin with
- * this document. Masking appends a new opaque origin rather than dropping one, so the length reports the frame
- * depth (the corpus asserts `['null']`, not `[]`). The policy is HTML §7.1.6 "iframe element referrer policy"'s
- * answer, the `referrerpolicy` attribute's state keyword (an enumerated attribute, ASCII case-insensitive, invalid
- * value default the empty string) for an `iframe` and the empty string otherwise, owned by core/html/html_iframe.c.
- * Step 12.1's "ancestorOrigin is same origin with parentDoc's origin" is false for two opaque origins though both
- * serialize to `null`, so the text comparison is admitted only once the parent's origin is a tuple. */
-/* Named residual: the referrer policy is read off the container element at this moment. Not covered: a Document a
- * navigation produces should use §7.4.2.1 "Supporting concepts"' target snapshot params, "snapshotted at the
- * beginning of a navigation and used throughout the navigation's lifetime", whose two items are the sandboxing flags
- * and the iframe element referrer policy, taken at §7.4.2.2 "Beginning navigation" step 17; so a page that changes
- * `referrerpolicy` while the response is in flight is answered with the new value (the corpus observes an ancestor
- * origin coming back unmasked). The initial about:blank, which no navigation precedes, is correct. The sandboxing
- * half is a latch on the WindowProxy taken at navigable creation (`window_proxy_creation_sandbox_flags`), a
- * different instant whose observability for `sandbox` is not established. Next diff builds: target snapshot params
- * as a record taken at step 17 with both items, the sandboxing latch moved onto it, and this function taking
- * the policy as an argument, as §7.3.2.1 passes `iframeReferrerPolicy`. How its absence shows: the corpus failure
- * above. */
+/* HTML §3.1.3 "Ancestor origins"' internal ancestor origin objects list creation steps, for a child being
+   created by this instance, which holds the parent, the container and the child's origin. For a child in a peer
+   instance the result crosses.
+
+   A masked origin is replaced by an opaque one and not dropped, so the length is still the depth. Two opaque
+   origins both serialize to `null` and are not same origin, so step 12.1 compares text only when the parent's
+   origin is a tuple. */
+/* Named residual. Not covered: the referrer policy at the start of the navigation. It is read from the
+   container now, where §7.4.2.2 step 17 takes it into the target snapshot params with the sandboxing flags.
+   Next diff builds: that record, passed in here. Absence shows as: an ancestor's origin unmasked after a page
+   changed `referrerpolicy` while the frame was loading. */
 static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_nav, JSValueConst container,
                                             const Origin *child_origin)
 {
@@ -3980,7 +3787,7 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
     const Origin *porigin;
     const char *pser;
     bool masked = false, popaque;
-    const char *rp;   /* §7.1.6's keyword, borrowed from its own table */
+    const char *rp;   /* borrowed */
     JSValue len;
 
     CHECK(!JS_IsException(out), "§3.1.3's ancestor origins list could not be allocated");
@@ -3989,7 +3796,7 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
            "this instance does not hold — step 5 reads the parent Document's own list and steps 9, 11 and 12.1 read "
            "its ORIGIN RECORD, and neither exists in this heap for a peer's navigable. The composition belongs in "
            "the instance that holds the ancestors and its RESULT crosses as text");
-    /* Step 5: "let ancestorOrigins be parentDoc's internal ancestor origin objects list." */
+    /* Step 5. */
     prealm = window_proxy_realm(ctx, parent_nav);
     pd = doc_here(prealm);
     DCHECK(pd != NULL && JS_IsArray(pd->ancestor_origin_strings),
@@ -4000,8 +3807,7 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
     DCHECK(porigin != NULL, "§3.1.3's step 11 needs the parent Document's origin and its navigable has none");
     popaque = origin_is_opaque(porigin);
     pser = origin_serialized(porigin);
-    /* Steps 6-9: the container element, `masked`, and the referrer policy's two masking arms. §7.1.6's keyword is
-       canonical, so the comparisons below are exact; the case-insensitivity lives once, inside §2.3.3's match. */
+    /* Steps 6 to 9. */
     rp = iframe_element_referrer_policy(container);
     DCHECK(rp != NULL, "§7.1.6 answered with no keyword — its two arms both return one (a state's corresponding "
                        "keyword, or the empty string), so a NULL is an arm that returned nothing at all and "
@@ -4015,11 +3821,10 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
                "absent one is a create that had not computed it yet rather than a Document without one");
         masked = !origin_same(porigin, child_origin);
     }
-    /* Steps 10-11: "if masked is true, then append a new opaque origin to output"; "otherwise, append parentDoc's
-       origin to output." Exactly one runs, so one statement. */
+    /* Steps 10 and 11, of which exactly one runs. */
     JS_DefinePropertyValueUint32(ctx, out, nout++,
                                  JS_NewString(ctx, masked ? "null" : (pser ? pser : "null")), JS_PROP_C_W_E);
-    /* Step 12: the parent's own ancestors, each masked when it is the parent's origin again (step 12.1). */
+    /* Step 12: the parent's own ancestors. */
     len = JS_GetPropertyStr(ctx, pd->ancestor_origin_strings, "length");
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
@@ -4030,41 +3835,32 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
         if (masked && !popaque && s && pser && !strcmp(s, pser)) {
             JS_DefinePropertyValueUint32(ctx, out, nout++, JS_NewString(ctx, "null"), JS_PROP_C_W_E);
         } else {
-            /* "Append ancestorOrigin to output and set masked to false." Masking stops at the first ancestor that is
-               not the parent's origin; the standard's note says the further ones "might have been previously masked
-               when an ancestor document ran these steps", and this list holds what the parent's list recorded. Only
-               a frame three deep shows the difference. */
+            /* Masking ends at the first ancestor that is not the parent's origin. */
             JS_DefinePropertyValueUint32(ctx, out, nout++, JS_DupValue(ctx, a), JS_PROP_C_W_E);
             masked = false;
         }
         JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, a);
     }
-    /* Steps 10-11 appended one before the loop, so a list for a navigable with a parent is never empty, the invariant
-       a record crossing an instance boundary is checked against at both ends (empty means no parent). */
+    /* A child's list is never empty. An empty one means that there is no parent, in the text that crosses
+       instances too. */
     DCHECK(nout >= 1, "§3.1.3's steps returned an EMPTY list for a navigable that has a parent — steps 10-11 "
                       "append unconditionally (exactly one of the two runs), so an empty output is these steps having skipped it and the "
                       "child would report itself top-level");
     return out;
 }
 
-/* §3.1.3's two lists for the document being installed, from whichever of three states its navigable is in. The third
- * is a navigable whose parent is in another WASM instance: §Security makes a cross-instance read a suspend point, and
- * an install has no flow base to take one, so the answer is the one the creating instance composed and put on the
- * provisioning record. It is read back rather than recomputed, as for document_create_permissions_policy; step
- * 12.1's comparison needs the parent's origin record, which a serialization cannot carry. */
+/* Gives the document its two lists. When the parent is a peer's, the creator composed the list and the record
+   that made this instance carries it: an install cannot suspend for a cross-instance read. */
 static void doc_create_ancestor_origins(JSContext *ctx, Document *d, JSValueConst nav_proxy)
 {
     JSValue parent_nav = JS_UNDEFINED, container, out;
 
-    /* A document with no browsing context has neither list: §7.2.4's first step finds no relevant Document and
-       returns the Location's own empty list. UNDEFINED says so; an empty list would claim this Document is at the
-       top of a tree. */
+    /* A document with no browsing context has neither, which UNDEFINED says. An empty list would say that it is
+       at the top. */
     if (!window_proxy_is(nav_proxy)) return;
-    /* Steps 2-3: "let parentDoc be document's container document; if parentDoc is null, then return output." A
-       top-level traversable has no container, and its list is empty. */
-    /* The peer arm is asked of the stated parent: the install runs on the baseline, which holds no timeline's proxy
-       for a peer's navigable (window_proxy_parent_is_peer). */
+    /* Steps 2 and 3: a top-level document has no ancestors. */
+    /* Asked of the navigable, since the baseline holds no proxy for a peer's. */
     const bool peer_parent = window_proxy_parent_is_peer(nav_proxy);
 
     if (!peer_parent) parent_nav = window_proxy_parent_navigable(ctx, nav_proxy);
@@ -4097,12 +3893,11 @@ static void doc_create_ancestor_origins(JSContext *ctx, Document *d, JSValueCons
     }
     JS_FreeValue(ctx, parent_nav);
     d->ancestor_origin_strings = out;
-    /* The ancestor origins list creation steps, "append the serialization of origin to output" over the list above,
-       which already holds serializations (see its field). */
+    /* The public list, of the same strings. */
     d->ancestor_origins = dom_string_list_new(ctx, JS_DupValue(ctx, out));
 }
 
-/* §7.2.4's `ancestorOrigins` answers with this: the list built at this Document's creation, [SameObject]. */
+/* The list that `location.ancestorOrigins` returns, [SameObject]. */
 JSValue document_ancestor_origins(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
@@ -4114,8 +3909,7 @@ JSValue document_ancestor_origins(JSContext *ctx)
     return JS_DupValue(ctx, d->ancestor_origins);
 }
 
-/* §3.1.3's internal list in the form it crosses an instance boundary (see document.h for the grammar and why a space
- * is the separator). */
+/* The internal list as it crosses instances. See document.h. */
 char *document_ancestor_origins_serialize(JSContext *ctx, JSValueConst list)
 {
     uint32_t n = 0, i;
@@ -4130,8 +3924,7 @@ char *document_ancestor_origins_serialize(JSContext *ctx, JSValueConst list)
     len = JS_GetPropertyStr(ctx, list, "length");
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
-    /* The empty list is a word, not an empty field, as for §9.5's answer beside it: a host that stopped writing the
-       field and a navigable with no ancestors are different facts, and only the first is a bug. */
+    /* A word and not an empty field, so a host that left the field out is told from a navigable with no ancestors. */
     if (n == 0) {
         out = reclaim_strdup(DOCUMENT_ANCESTOR_ORIGINS_SERIALIZED_NONE);
         CHECK(out != NULL, "document: OOM stating §3.1.3's empty ancestor list to a peer instance");
@@ -4154,10 +3947,7 @@ char *document_ancestor_origins_serialize(JSContext *ctx, JSValueConst list)
         const char *s = JS_ToCString(ctx, a);
 
         CHECK(s != NULL, "document: OOM reading §3.1.3's list to serialize it for a peer instance");
-        /* The separator cannot occur in an entry: §7.1.1's serialization of an origin is `null` or scheme, "://",
-           host and an optional ":" and port, a scheme is ASCII alphanumeric with "+", "-" and ".", a port is
-           digits, and URL §3.2 "Host miscellaneous" makes U+0020 a forbidden host code point. Asserted anyway,
-           because an entry carrying a space would reach the peer as two ancestors and nothing else would notice. */
+        /* An origin's serialization holds no space: URL §3.2 "Host miscellaneous" forbids one in a host. */
         DCHECK(strchr(s, ' ') == NULL,
                "§7.1.1's serialization of an origin contains a SPACE and this record is space-separated — URL "
                "§3.2 \"Host miscellaneous\" makes SPACE a forbidden host code point, so a byte that reached "
@@ -4177,9 +3967,7 @@ char *document_ancestor_origins_serialize(JSContext *ctx, JSValueConst list)
 
 bool document_ancestor_origins_serialized_has_ancestors(const char *text)
 {
-    /* A CHECK, as for the deserializer, and as permissions_policy.c judges the field beside it: this is a field's
-       presence on a record that crossed an instance boundary from an untrusted instance (SECURITY.md), and the only
-       guard before a `strcmp` on NULL in release. */
+    /* A CHECK, since the record comes from another instance. */
     CHECK(text != NULL && *text != '\0',
           "§3.1.3's internal ancestor origin objects list was read off a record that states NOTHING for it — "
           "an empty list and a list of ancestors are both answers a provisioning record makes, so an absent "
@@ -4194,8 +3982,7 @@ JSValue document_ancestor_origins_deserialize(JSContext *ctx, const char *text)
     uint32_t nout = 0;
     const char *p;
 
-    /* Every refusal here is a CHECK, as in permissions_policy_deserialize: the bytes come from another instance, so a
-       malformed record is check.h's security-boundary case, and a DCHECK would be compiled out where it matters. */
+    /* Each refusal here is a CHECK, since the bytes come from another instance. */
     CHECK(document_ancestor_origins_serialized_has_ancestors(text),
           "§3.1.3's list was rebuilt from a record that says there are NO ancestors — the empty list is a "
           "decision the READER of this record takes (a navigable with no parent has no container document, so "
@@ -4214,8 +4001,7 @@ JSValue document_ancestor_origins_deserialize(JSContext *ctx, const char *text)
         JS_DefinePropertyValueUint32(ctx, out, nout++, JS_NewStringLen(ctx, p, n), JS_PROP_C_W_E);
         p = end ? end + 1 : p + n;
     }
-    /* The composer's invariant read from the other end: a record saying there are ancestors that yields none is a
-       grammar whose ends came apart, and would make a frame silently report itself top-level. */
+    /* The composer's invariant, at this end. */
     CHECK(nout >= 1,
           "§3.1.3's list arrived from a peer instance stating that there ARE ancestors and parsed to none — "
           "the two ends of this record disagree about its grammar, and the answer it would install is the "
@@ -4223,11 +4009,10 @@ JSValue document_ancestor_origins_deserialize(JSContext *ctx, const char *text)
     return out;
 }
 
-/* §3.1.3's list for a child navigable whose document will be built in a peer instance (see document.h). */
+/* See document.h. */
 char *document_ancestor_origins_for_child(JSContext *ctx, JSValueConst container, const Origin *child_origin)
 {
-    /* Borrowed (see document.h). §7.3.1.3's "let parentNavigable be element's node navigable" runs in the embedder's
-       realm, this one, so this is that navigable. */
+    /* The parent is this realm's navigable. Borrowed. */
     JSValueConst parent_nav = document_window_proxy(ctx);
     JSValue list;
     char *text;
@@ -4242,21 +4027,9 @@ char *document_ancestor_origins_for_child(JSContext *ctx, JSValueConst container
     return text;
 }
 
-/* Permissions Policy §7.2 "The permissionsPolicy object"'s declared origin of an element: "the origin of the document
- * which the embedding page intends to load into a frame", §9.4 step 2's third argument, which the `allow`
- * attribute's `'src'` keyword resolves to. An intention, computed from the element: §4.7 step 3 checks the created
- * Document's own origin against it, so a frame that redirected cross-origin does not get the delegation. Each opaque
- * arm mints a fresh origin (§7.1.1: same origin-domain only with itself, and §7.3.2.1 gives the sandboxed Document
- * its own), so a `'src'` allowlist on a sandboxed frame matches nothing.
- *   1. "If node's node document's sandboxed origin browsing context flag is set, then return a new opaque
- *      origin."  §7.1.5's flag on the container document's active sandboxing flag set.
- *   2. "If node's `sandbox` attribute is set, and does not contain the `allow-same-origin` keyword, then
- *      return a new opaque origin."  Asked through §7.1.5's own parse: `sandbox_parse_directive` sets the
- *      sandboxed origin flag for exactly the token lists lacking that keyword.
- *   3. "If node's `srcdoc` attribute is set, then return node's node document's origin."
- *   4. "If node's `src` attribute is set: let url be the result of parsing node's `src` attribute, relative to
- *      node's node document. If url is not failure, return url's origin."  An unparseable `src` falls to step 5.
- *   5. "Return node's node document's origin." */
+/* Permissions Policy §7.2 "The permissionsPolicy object"'s declared origin of an element, which `'src'` in an
+   `allow` attribute stands for. It is read off the element, so a frame that redirected to another origin is not
+   given the feature. Each opaque arm makes a fresh origin, which matches nothing. */
 static const Origin *doc_declared_origin(lxb_dom_node_t *el, SandboxFlags document_flags,
                                          const Origin *document_origin)
 {
@@ -4268,8 +4041,7 @@ static const Origin *doc_declared_origin(lxb_dom_node_t *el, SandboxFlags docume
     bool               have_base;
     const Origin      *o;
 
-    /* "Is set" is a presence test at all three attributes: `<iframe sandbox>` is the most restrictive spelling,
-       and `<iframe srcdoc>` does not load its `src`, as core/html/html_iframe.c also distinguishes. */
+    /* Presence decides at all three attributes. */
     if (document_flags & SANDBOX_ORIGIN)                                    /* step 1 */
         return origin_opaque_new();
     if (lxb_dom_element_has_attribute(e, (const lxb_char_t *)"sandbox", 7)) {
@@ -4283,8 +4055,7 @@ static const Origin *doc_declared_origin(lxb_dom_node_t *el, SandboxFlags docume
         return document_origin;                                             /* step 5 */
     n = 0;
     v = lxb_dom_element_get_attribute(e, (const lxb_char_t *)"src", 3, &n);
-    /* `<iframe src="">` is parsed: the empty string resolves to the base URL, which a `<base href>` can move off the
-       document's origin, so steps 4 and 5 can differ here. */
+    /* An empty `src` is parsed too: a `<base href>` can move it off the document's origin. */
     base_url = document_base_url_of(el->owner_document);
     url_record_init(&base);
     have_base = base_url && *base_url && url_parse(&base, base_url, strlen(base_url), NULL);
@@ -4295,19 +4066,10 @@ static const Origin *doc_declared_origin(lxb_dom_node_t *el, SandboxFlags docume
     return o;
 }
 
-/* What Permissions Policy §9.7 reads off a navigable container, for the navigable this Document is created in. §9.5
- * takes "null or an element (container)", and §9.7 reads its node document's permissions policy (steps 2 and 3),
- * that document's origin (step 7, and §9.4 step 2's second argument, which `'self'` resolves to), the `allow`
- * attribute, and the element's §7.2 declared origin (§9.4 step 2's target origin).
- * §9.4 step 1, "if element is not an `iframe` element, then return an empty policy directive", is performed here,
- * since what an element is is this file's knowledge; `<object>`, `<embed>` and `<frame>` reach §9.7 with no container
- * policy, so an `allow` HTML does not define on them grants nothing. The container is HTML §7.3.1.3 "Child
- * navigables"' container of a navigable ("the navigable container whose content navigable is navigable, or null if
- * there is no such element"), and everything else comes from its node document.
- * A null container is §9.7 step 1's "return `Enabled`" for a top-level traversable or auxiliary browsing context and
- * for a frame §7.3.1.6 detached. A container in another WASM instance is not null, and reading it as null would grant
- * a cross-origin child every feature its embedder holds; it is told apart by a remote parent WindowProxy and answered
- * from the provisioning record (see below). */
+/* Permissions Policy §9.5's policy for a navigable with this container, read off the element and its node
+   document. Only an `iframe` has a container policy (§9.4 step 1). A null container is a top-level one, for
+   which every feature is enabled, so a container in a peer's instance must not come here as null: the caller
+   below tells the two apart. */
 PermissionsPolicy *document_permissions_policy_for_container(JSValueConst container, const Origin *origin)
 {
     const PermissionsPolicy *container_doc_policy = NULL;
@@ -4336,19 +4098,11 @@ PermissionsPolicy *document_permissions_policy_for_container(JSValueConst contai
                "§9.7's \"container's node document\" holds no permissions policy while holding a navigable — "
                "§9.5 runs for every Document a navigable is given, so a container document without one was "
                "installed past it and its own inheritance is unknown rather than empty");
-        /* §9.4 step 1, then step 2's "the value of element's allow attribute" and "element's declared origin". No
-           `allow` attribute yields NULL, which §9.4 turns into an empty policy directive, a positive statement. The
-           declared origin is computed either way, since §9.3 step 2.9.1 reads it for a directive with an empty
-           target list. */
+        /* §9.4. The declared origin is read by a directive with no target list too. */
         if (lxb_html_tree_node_is(el, LXB_TAG_IFRAME)) {
             allow = lxb_dom_element_get_attribute((lxb_dom_element_t *)el, (const lxb_char_t *)"allow", 5,
                                                   &allow_len);
-            /* §9.4 step 3's first conjunct: "if element's `allowfullscreen` attribute is specified". A boolean
-               content attribute (HTML §2.3.2 "Boolean attributes": "The presence of a boolean attribute on an
-               element represents the true value, and the absence of the attribute represents the false value"), so
-               presence is what counts (`allowfullscreen="false"` specifies it), asked with `has_attribute`.
-               Inside the `iframe` guard because §9.4 step 1 returns early
-               otherwise and HTML declares `allowfullscreen` on `iframe` alone. */
+            /* §9.4 step 3: a boolean attribute, so its presence counts. */
             allowfullscreen = lxb_dom_element_has_attribute((lxb_dom_element_t *)el,
                                                            (const lxb_char_t *)"allowfullscreen", 15);
             container_declared_origin = doc_declared_origin(el, cd->sandbox_flags, container_doc_origin);
@@ -4358,18 +4112,11 @@ PermissionsPolicy *document_permissions_policy_for_container(JSValueConst contai
                                      allow_len, allowfullscreen, container_declared_origin, origin);
 }
 
-/* §9.6 "Create a Permissions Policy for a navigable from response" for the navigable a Document is created in: §9.5
- * asked of the navigable (which routes its three container cases), then the response's declared policy over it.
- * Step 1 has two implementations here and steps 2-4 one, as core/permissions_policy/permissions_policy.h argues: step
- * 1 is about the container (an element in this heap, or a peer's computed answer read off the provisioning record),
- * steps 2-4 about this document's response, so both arms rejoin at permissions_policy_apply_response.
- * `header_value` is the caller's pick (§9.1 step 1): HTML §7.5.1 passes `Permissions-Policy` and §10.1 "Changes to
- * the HTML specification" passes `Permissions-Policy-Report-Only` for the Document's report-only policy, two separate
- * policies that §9.10 compares.
- * The cross-instance arm reads a carried result, not carried inputs: §9.5's arguments (the container element and
- * the new Document's origin) belong to the creating instance, so the creator runs §9.5 (the function above) and its
- * answer crosses on the `navigable.create` notice. A navigable whose parent is a remote WindowProxy is a child
- * navigable by §7.3.1.3's definition, so a record stating nothing about its container is a host that owes a call. */
+/* Permissions Policy §9.6 "Create a Permissions Policy for a navigable from response". `header_value` is
+   `Permissions-Policy`, or `Permissions-Policy-Report-Only` for the report-only policy.
+
+   Step 1 is about the container. When that is in a peer's instance, the creator ran §9.5 and the record that
+   made this instance carries the answer. */
 static PermissionsPolicy *document_create_permissions_policy(JSContext *ctx, JSValueConst nav_proxy,
                                                              const char *header_value)
 {
@@ -4377,7 +4124,6 @@ static PermissionsPolicy *document_create_permissions_policy(JSContext *ctx, JSV
     PermissionsPolicy *policy;
 
     if (!JS_IsObject(container)) {
-        /* Asked of the stated parent, for doc_create_ancestor_origins' reason. */
         if (window_proxy_parent_is_peer(nav_proxy)) {
             const char *carried = window_proxy_remote_container(nav_proxy);
 
@@ -4396,39 +4142,32 @@ static PermissionsPolicy *document_create_permissions_policy(JSContext *ctx, JSV
                    "non-null and gives it a container element, so the two statements on that record "
                    "contradict each other and one of them is about a different navigable");
             JS_FreeValue(ctx, container);
-            /* §9.6 step 1, cross-instance arm: §9.5 ran in the instance holding the container element and its answer
-               crossed. Steps 2-4 run below over this document's response, which is why the record carries §9.5's
-               result and not §9.6's. */
+            /* Step 1's answer, carried. Steps 2 to 4 are about this document's response. */
             policy = permissions_policy_deserialize(carried);
             permissions_policy_apply_response(policy, header_value, window_proxy_origin(nav_proxy));
             return policy;
         }
     }
-    /* §9.6 step 1, local arm. */
+    /* Step 1. */
     policy = document_permissions_policy_for_container(container, window_proxy_origin(nav_proxy));
     JS_FreeValue(ctx, container);
-    /* §9.6 steps 2-4: "let d be the result of running Process response policy given response, origin and
-       report-only", then copy each declaration the inherited policy still permits. The origin is §9.2's, the new
-       Document's, the same one §9.5 was given above (both take navigationParams's origin). */
+    /* Steps 2 to 4. */
     permissions_policy_apply_response(policy, header_value, window_proxy_origin(nav_proxy));
     return policy;
 }
 
-/* HTML §4.8.5 "The `iframe` element"'s allowed to use (see document.h for the steps and why they are here). */
+/* HTML §4.8.5's allowed to use. See document.h. */
 bool document_allowed_to_use(JSContext *ctx, PermissionsPolicyFeature feature)
 {
     Document *d = doc_here(ctx);
 
-    /* Step 1: "If document's browsing context is null, then return false." §9.5 never ran for such a Document, so it
-       has no policy on this record. */
+    /* Step 1. */
     if (d->permissions_policy == NULL)
         return false;
-    /* Step 2: "If document is not fully active, then return false." §7.3.3's walk, asked rather than remembered:
-       removing an ancestor `<iframe>` stops this document being fully active with nothing done to its navigable. */
+    /* Step 2. */
     if (!document_fully_active(ctx))
         return false;
-    /* Step 3, HTML §4.8.5's "on feature, document, and document's origin": Permissions Policy §9.10's `origin` is
-       this document's own, and `report` takes the default true. Step 4 is the other answer. */
+    /* Step 3, and step 4 otherwise. */
     {
         const Origin *origin = window_proxy_origin(d->proxy);
 
@@ -4442,8 +4181,7 @@ JSValueConst document_window_proxy(JSContext *ctx)
 {
     Document *d;
 
-    /* A dedicated worker answers for its owner's navigable, whose descendant it is for Mixed Content's parent
-       question (HTML §10.2.4: the owner set). */
+    /* A dedicated worker answers with its owner's navigable. */
     if (!doc_of(ctx)) return document_window_proxy(worker_env_of(ctx)->owner);
     d = doc_here(ctx);
     DCHECK(!JS_IsUndefined(d->proxy), "this realm's WindowProxy was read before its Document was installed — "
@@ -4451,13 +4189,6 @@ JSValueConst document_window_proxy(JSContext *ctx)
     return d->proxy;
 }
 
-/* HTML §7.3.3 "Fully active documents": a Document is fully active when it is the active document of a navigable
- * that is a top-level traversable or whose container document is itself fully active. It is not `!closed`: removing
- * an `<iframe>` destroys that navigable, and every document nested in it stops being fully active with nothing done
- * to its own navigable, so the answer is the definition's walk, asked rather than remembered because the tree is per
- * flow. The Observable standard asks it to open §2.1's next/error/complete/addTeardown, §2.2.1's subscribe and §3's
- * when(), and re-asks it in §2.1's close-a-subscription before every teardown, since "each teardown could result in
- * the above Document becoming inactive". */
 bool document_realm_actively_needed(JSContext *ctx)
 {
     if (!doc_of(ctx)) return document_realm_actively_needed(worker_env_of(ctx)->owner);
@@ -4470,26 +4201,23 @@ bool document_fully_active(JSContext *ctx)
     JSValue cur;
     bool ok = true;
 
-    /* A Document with no navigable (`new Document()`, a DOMParser result) has no browsing context, so the guard's
-       premise ("the relevant global object is a Window") is false and the algorithm proceeds. */
+    /* A document with no browsing context has no Window that could be inactive, so its algorithms go on. */
     if (!window_proxy_is(d->proxy))
         return true;
-    /* "d is the active document of a navigable": a navigation of d's navigable (a fresh open, a reload, an
-       assignment to `location`) moves the navigable to another Document and leaves d's realm alive for any flow
-       parked in it, so the proxy d was installed under no longer names d. Per flow, as the navigable's record is. */
+    /* A navigation has moved the navigable to another document, while a flow still runs in this one's realm.
+       Per flow. */
     if (window_proxy_doc(d->proxy) != d->doc)
         return false;
     cur = JS_DupValue(ctx, d->proxy);
     for (;;) {
         JSValue parent;
         if (window_proxy_closed(ctx, cur)) { ok = false; break; }
-        /* The navigable tree, not §7.2.2.4's `parent` getter: the container document is the parent navigable's
-           active document, and the getter answers through that document's realm, which this question must never
-           materialize. JS_UNDEFINED is §7.3.3's base case, a top-level traversable.
-           Named residual: a parent held by another instance (a peer's navigable, whose container document is
-           the peer's) ends the walk as if this navigable were top-level. The next diff asks that instance
-           whether its document is fully active, a cross-instance read and so a suspend point. Its absence shows
-           as a frame rooted in a peer answering fully active after the peer's own ancestor was detached. */
+        /* HTML §7.3.3 "Fully active documents", over the navigable tree of this timeline. The container
+           document is the parent's active document, whose realm this must not create. */
+
+        /* Named residual. Not covered: a parent held by another instance, where the walk ends as at a top-level
+           navigable. Next diff builds: the question asked of that instance, a suspend point. Absence shows as:
+           a cross-origin frame that is still fully active after an ancestor of its container was removed. */
         parent = window_proxy_parent_navigable(ctx, cur);
         if (!window_proxy_is(parent) || window_proxy_is_remote(parent)) {
             JS_FreeValue(ctx, parent);
@@ -4510,9 +4238,7 @@ bool document_global_not_fully_active(JSContext *realm)
 
 uint32_t document_doc(JSContext *ctx) { return doc_here(ctx)->doc; }
 
-/* A dedicated worker realm's environment record, which stands where a Window realm's Document does for the two
-   facts the engine asks of an environment: the world-registry handle its work is filed under (its owner's), and
-   its policy container. A realm value holding an object of an internal class whose opaque is the record. */
+/* A dedicated worker realm's environment record, in a realm value whose object has it as its opaque. */
 
 static JSClassID g_env_slot = JS_INVALID_CLASS_ID, g_env_class;
 /* Web IDL §3.7.1 "Interface object"'s [[Unforgeables]] of Document, per realm. */
@@ -4560,12 +4286,11 @@ void document_set_worker_environment(JSContext *ctx, JSContext *owner, const cha
     e->url = reclaim_strdup(url);
     CHECK(e->url != NULL, "document: OOM copying a worker's url");
     e->owner = JS_DupContext(owner);
-    /* HTML §7.1.7 Policy containers' create a policy container from a fetch response: "If response's URL's
-       scheme is "blob", then return a clone of response's URL's blob URL entry's environment's policy container"
-       — the owner's, for a blob the owner created.
-       Named residual. Not covered: a worker fetched over HTTP(S), whose CSP list is parsed from its own response.
-       Next diff builds: the worker's policy container set from the script's response at run a worker's delivery.
-       Absence shows as: an HTTP(S) worker enforcing its owner's CSP rather than the one its response carries. */
+    /* HTML §7.1.7: a worker from a blob URL has its owner's policy container. */
+
+    /* Named residual. Not covered: a worker fetched over HTTP(S), whose policy is its own response's. Next diff
+       builds: the container set from that response when the worker's script arrives. Absence shows as: such a
+       worker held to its owner's CSP. */
     e->policy = policy_container_clone(document_policy(owner));
     obj = JS_NewObjectProtoClass(ctx, JS_NULL, g_env_class);
     CHECK(!JS_IsException(obj), "document: OOM holding a worker's environment record");
@@ -4575,16 +4300,12 @@ void document_set_worker_environment(JSContext *ctx, JSContext *owner, const cha
 
 JSValueConst document_object(JSContext *ctx) { return doc_here(ctx)->doc_obj; }
 
-/* Selection API §4.1's getSelection (see document.h). The receiver decides which document: a realm can hold several
-   and only the active one has a browsing context. */
+/* Selection API §4.1's getSelection, for the receiver. */
 JSValue document_selection(JSContext *ctx, JSValueConst doc)
 {
     Document *d = doc_receiver(ctx, doc);
 
     if (!d) return JS_EXCEPTION;
-    /* "…if this has an associated browsing context, and it must return null otherwise." The record states the
-       browsing context as the Window it was installed with, and document_install builds the selection with it, so
-       the two cannot disagree, which this asserts. */
     DCHECK(JS_IsUndefined(d->selection) == JS_IsUndefined(d->win_obj),
            "a Document has a browsing context and no selection, or a selection and no browsing context — "
            "Selection API §2 gives one to exactly the documents that have one, and document_install is the "
@@ -4593,20 +4314,16 @@ JSValue document_selection(JSContext *ctx, JSValueConst doc)
     return JS_DupValue(ctx, d->selection);
 }
 
-/* Selection API §2's replacement: "A document's selection is a singleton object associated with that document, so it
-   gets replaced with a new object when Document.open() is called." Here, because `selection` is this record's field
-   (core/dom/selection.c mints the object and core/html/document_open.c runs the algorithm). With no browsing context
-   it returns rather than minting: `implementation.createHTMLDocument("")` has no selection and §8.4.1 is reachable on
-   it, and its `getSelection()` must stay null. The replacement is the running flow's (DOC_SELECTION_REC): a sibling
-   whose document was never opened keeps its selection, and the delta holds the old object for it. A page that kept
-   its own keeps an object that is no longer the document's, which "replaced" means. */
+/* Selection API §2: document.open() gives the document a new selection. It is the running flow's write: a
+   sibling that opened nothing keeps the old one, which the delta holds. A document with no browsing context
+   still has none. */
 void document_replace_selection(JSContext *ctx, JSValueConst doc)
 {
     Document *d = doc_receiver(ctx, doc);
     JSValue fresh;
 
     if (!d) return;
-    if (JS_IsUndefined(d->selection)) return;   /* no browsing context: §4.1 answers null, and still will */
+    if (JS_IsUndefined(d->selection)) return;
     cow_capture_host_record(d->doc_obj, &d->selection, &DOC_SELECTION_REC);
     fresh = selection_new(ctx, doc);
     DCHECK(!JS_IsException(fresh),
@@ -4616,15 +4333,12 @@ void document_replace_selection(JSContext *ctx, JSValueConst doc)
     cow_record_set(ctx, d->doc_obj, &d->selection, &DOC_SELECTION_REC, &d->selection, fresh);
 }
 
-/* Document.prototype, and the Document as a real node: §4.4 `interface Document : Node`, so the document object is a
-   node_wrap of the document node, in the one identity table, with members on a prototype chained to Node.prototype
-   (`document.nodeType`, `document.contains(el)`, `document.body.parentNode.parentNode === document`). This is the
-   agent's half: a member is declared once and builds one pool entry, so declaring per document would declare
-   Document again for a second realm, which the pool's seal catches. */
+/* The agent's half: the classes, the member declarations, and the sub-components whose installs
+   document_install_proto runs. */
 void document_init(JSContext *ctx)
 {
-    /* A Document supports named properties (HTML §3.1.7), so every wrapper is a Web IDL §3.9 legacy platform
-       object; the XMLDocument class below holds only a prototype slot, and its wrappers are this class's. */
+    /* A Document has named properties, so its wrappers are Web IDL §3.9's legacy platform objects.
+       XMLDocument's class is only a prototype's slot. */
     JSClassDef d = { "Document", .exotic = document_named_exotic() };
 
     DCHECK(g_document_rt == NULL,
@@ -4635,21 +4349,16 @@ void document_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_document_class);
     JS_NewClass(JS_GetRuntime(ctx), g_document_class, &d);
     node_claim_type(LXB_DOM_NODE_TYPE_DOCUMENT, g_document_class);
-    node_set_document_class(g_document_class);   /* the wrappers carry the class, and with it its internal methods */
+    node_set_document_class(g_document_class);   /* its wrappers' class */
     {
-        /* DOM §4.5's `[Exposed=Window] interface XMLDocument : Document {};`, its per-realm prototype slot. It does
-           not claim the document node type (node_claim_type asserts one claimant per type), since the record, not
-           the type, decides between the two, at document_interface_proto. */
+        /* XMLDocument does not claim the node type: the record decides between the two interfaces. */
         JSClassDef xd = { "XMLDocument" };
         JS_NewClassID(JS_GetRuntime(ctx), &g_xml_document_class);
         JS_NewClass(JS_GetRuntime(ctx), g_xml_document_class, &xd);
     }
-    /* How this component's records reach the collector, declared with the agent before any record exists
-       (doc_rec_new asserts that order at each record's birth). It mirrors the realm-teardown hook navigable.c
-       declares: that one says when a record dies, this one what it holds while it lives. */
+    /* Before any record exists; doc_rec_new asserts it. */
     JS_SetContextMarkHook(JS_GetRuntime(ctx), document_realm_mark);
     g_ready_slot = realm_value_declare(ctx, "HTML current document readiness");
-    /* §7.5.9's page showing, the readiness's twin (written by "the end" and by unloading), declared beside it. */
     g_showing_slot = realm_value_declare(ctx, "HTML §7.5.9 page showing");
     g_env_slot = realm_value_declare(ctx, "a dedicated worker realm's environment record");
     g_unforgeables_slot = realm_value_declare(ctx, "Web IDL §3.7.1 Document's [[Unforgeables]]");
@@ -4660,32 +4369,18 @@ void document_init(JSContext *ctx)
               "the worker environment record's class could not be registered");
     }
     document_declare_members(ctx);
-    /* §3.1.4's resource metadata members declare their own setter and per-realm cookie store;
-       document_metadata_install runs from document_install_proto below, so the declaration is paired here, not in
-       each host's init list. */
     document_metadata_init(ctx);
-    document_view_init(ctx);       /* CSSOM View §5's `partial interface Document` */
-    /* §7.1.1.2's `domain`, the fifth member of that partial interface, is its own component because it is the one
-       operation in the platform that mutates an origin; declared here for the same pairing. */
+    document_view_init(ctx);
     document_domain_init(ctx);
-    /* §8.4's `write`, `writeln` and `close`, declared here for the same pairing; `write`/`writeln` are variadic
-       DOMString members whose declaration converts every argument (suspending on the page's own toString) before the
-       algorithm sees one. */
     document_write_init(ctx);
-    /* §3.1.7's `currentScript`, a sixth member of that partial interface: its getter is one line, and its substance
-       is the §4.12.1.1 bracket that writes a per-flow slot. Its install runs from document_install_proto below. */
     document_current_script_init(ctx);
-    document_fragment_init(ctx);   /* §4.7, before any fragment is wrapped as a bare Node */
-    shadow_root_init(ctx);         /* §4.8, whose prototype chains to §4.7's — declared after it */
-    slot_init(ctx);                /* §4.2.2's slots, which only exist inside a §4.8 tree */
-    document_type_init(ctx);       /* §4.6, before the parser's doctype is wrapped as a bare Node */
-    dom_implementation_init(ctx);  /* §4.5.1, which every document's record builds one of */
-    /* Selection API §3, whose §2 state every document's record builds and whose §4.1 `getSelection` is installed from
-       document_install_proto below, paired here. It follows element_init's row of core/platform.c's list, which
-       declares §5.6's class `addRange` brands against; selection_init asserts that. */
+    document_fragment_init(ctx);   /* before a fragment is wrapped */
+    shadow_root_init(ctx);         /* after DocumentFragment, whose prototype it inherits */
+    slot_init(ctx);
+    document_type_init(ctx);       /* before a doctype is wrapped */
+    dom_implementation_init(ctx);
+    /* After element_init, which declares the Range class that addRange brands against. */
     selection_init(ctx);
-    /* §6.2's visibility state is a document's, and page_visibility_install runs from document_install_proto below,
-       so its declaration is paired here rather than in each host's init list. */
     page_visibility_init(ctx);
     /* HTML §3.1.5's document load timing info is a Document's, built by document_install_proto below. */
     document_load_timing_init(ctx);
@@ -4694,20 +4389,14 @@ void document_init(JSContext *ctx)
     /* HTML §6.6's focused area is a Document's state too, and focus_install_document_members runs from
        document_install_proto below, so its declaration is paired here. */
     focus_init(ctx);
-    /* HTML §6.6.7's autofocus candidates and processed flag, filled by the insertion steps and drained by §8.1.7.3's
-       step 7, declared with the focused area they designate. */
     autofocus_init(ctx);
-    /* The regions whose children are the parse of unknown markup, which §7.2.2.3's named access asks. */
+    /* The regions of unknown markup, which HTML §7.2.2.3's named access asks. */
     unknown_markup_init(ctx);
-    /* Fullscreen §2 "Model"'s per-element fullscreen flag is a slot key, and both members stated over it
-       (`fullscreen` on this prototype, `fullscreenElement` on this one and on ShadowRoot's) install from this
-       component's list, so the declaration is paired here. */
     fullscreen_init(ctx);
     document_named_init(ctx);
     realm_declare_intrinsic(document_install_proto);
-    /* §13.2.7 "The end" is an agent fact: document_lifecycle_step walks navigable_tree_order and answers for every
-       document of this agent in one call, so the frontier's single document-lifecycle slot is claimed once, here,
-       and given back once at document_agent_free (the setter asserts both). */
+    /* One claim for the agent: document_lifecycle_step answers for every document of it. document_agent_free
+       gives it back. */
     engine_set_document_done_hook(document_lifecycle_step);
     engine_set_parse_end_hooks(document_parse_end_due, document_parse_end_step);   /* §13.2.7 step 4 */
     DCHECK(g_doc_ready_stepid < 0 && g_doc_load_stepid < 0 && g_doc_dcl_stepid < 0,
@@ -4733,7 +4422,7 @@ void document_init(JSContext *ctx)
     agent_state_realm_slot("document", &g_showing_slot, "the per-realm slot §7.5.9's page showing lives in");
 }
 
-/* §3.1.1's interface prototype object, for one realm. */
+/* Document.prototype and the records of a realm that has no document yet. */
 void document_install_proto(JSContext *ctx)
 {
     JSValue proto, base, prev;
@@ -4748,18 +4437,14 @@ void document_install_proto(JSContext *ctx)
     idl_interface_tag(ctx, proto, "Document");
     document_install_members(ctx, proto);
     {
-        /* Web IDL §3.7.1 "Interface object": "Let unforgeables be OrdinaryObjectCreate(null)", then the
-           unforgeable regular attributes of Document on it. §3.1.1 "The Document object"'s `[PutForwards=href,
-           LegacyUnforgeable] readonly attribute Location? location` is the one; its forwarding half is Web IDL
-           §3.7.6's, as on §7.2.2's `location`, so `document.location = url` ends in the `href` setter. Built
-           with the realm, so the function objects are baseline and every Document of this realm shares them. */
+        /* Web IDL §3.7.1's [[Unforgeables]]: `location`, whose assignment is forwarded to its `href`. Built
+           with the realm, so every Document shares the functions. */
         JSValue unforgeables = JS_NewObjectProto(ctx, JS_NULL);
 
         CHECK(!JS_IsException(unforgeables), "Document's [[Unforgeables]] could not be allocated");
         idl_install_accessor_unforgeable(ctx, unforgeables, "location", js_doc_location, 0, g_id_location_set);
         realm_value_set(ctx, g_unforgeables_slot, unforgeables);
     }
-    /* §3.1.1's IDL includes GlobalEventHandlers and adds onreadystatechange / onvisibilitychange. */
     event_target_install_handlers(ctx, proto, EH_GLOBAL | EH_DOCUMENT);
     idl_members_excluded(ctx, proto, "Document", TOUCH_EXCLUDED,
                          (int)(sizeof(TOUCH_EXCLUDED) / sizeof(TOUCH_EXCLUDED[0])),
@@ -4767,42 +4452,26 @@ void document_install_proto(JSContext *ctx)
                          "agents where expose legacy touch event APIs is false, this mixin must not be "
                          "implemented.\" This agent's `expose legacy touch event APIs` is false — TouchEvent, "
                          "Touch and TouchList are absent, so a touch handler would have nothing to be handed");
-    /* §4.5: `Document includes ParentNode` (not ChildNode, since a document has no parent) and
-       `NonElementParentNode`, the same getElementById DocumentFragment includes. */
+    /* Not ChildNode: a document has no parent. */
     node_install_parent_mixin(ctx, proto, document_is, "Document");
     node_install_by_name_lookups(ctx, proto, document_is, "Document");
     node_install_nonelement_parent_mixin(ctx, proto, document_is, "Document");
-    /* HTML §6.2's `visibilityState` and `hidden`: one source and the comparison the spec defines over it. */
     page_visibility_install(ctx, proto);
     document_load_timing_install(ctx);
     render_blocking_install(ctx);
     /* HTML §6.6.6's `activeElement` (DocumentOrShadowRoot) and `hasFocus()`, and this realm's initial focused area,
        the viewport, built with the realm so it is baseline. */
     focus_install_document_members(ctx, proto);
-    /* Selection API §4.1's `Selection? getSelection()`, installed by the component that owns the algorithm and
-       state. */
     selection_install_document_members(ctx, proto);
-    /* Fullscreen §3 "API"'s `fullscreenEnabled` (§7's `fullscreen` permissions-policy feature conjoined with §2's
-       "fullscreen is supported"); a readonly accessor declares nothing at the agent, so it has no init line above
-       (core/fullscreen/fullscreen.h). */
     fullscreen_install_document_members(ctx, proto);
-    /* Web Animations §6.9's `timeline`, the default document timeline, installed by the component that owns it. */
     animation_timeline_install_document_members(ctx, proto);
-    /* Web Animations §6.10's DocumentOrShadowRoot getAnimations(). */
     animatable_install_document_or_shadow_root_members(ctx, proto);
-    /* HTML §3.1.7's `currentScript` and this realm's baseline record holding its initial null, installed by the
-       component that owns §4.12.1.1's bracket. */
     document_current_script_install(ctx, proto);
-    /* HTML §6.6.7's per-document autofocus candidates and processed flag, built with the realm so an element the
-       first flow inserts does not find a list that flow created. */
+    /* With the realm, so that a flow finds the lists there. */
     autofocus_install_document(ctx);
     unknown_markup_install_document(ctx);
     {
-        /* DOM §4.5's `[Exposed=Window] interface XMLDocument : Document {};`: Web IDL §3.7.3 "Interface prototype
-           object" for an interface with no members, so it is empty and everything comes through Document.prototype.
-           Created over it, §3.7.3's order ("Let proto be … the interface prototype object in realm of that inherited
-           interface", then OrdinaryObjectCreate(proto)), which idl_interface_tag's inheritance assert reads. Built
-           before the JS_SetClassProto below, which consumes `proto`. */
+        /* XMLDocument.prototype, which has no members of its own. Before JS_SetClassProto takes `proto`. */
         JSValue xproto = JS_NewObjectProto(ctx, proto);
 
         CHECK(!JS_IsException(xproto), "XMLDocument.prototype could not be allocated");
@@ -4810,23 +4479,20 @@ void document_install_proto(JSContext *ctx)
         JS_SetClassProto(ctx, g_xml_document_class, xproto);
     }
     JS_SetClassProto(ctx, g_document_class, proto);
-    /* This realm's document readiness, built with the realm so it is baseline, as §8.12 "Animation frames"'s map and
-       §7.4.6.3's flag are. It exists before the realm has a Document; "loading" is what an uninstalled Document
-       would answer, and the lifecycle walk reaches a realm only through its materialized navigable. */
+    /* The realm's load record (see g_ready_slot), built with the realm so that it is baseline. */
     {
         JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
         CHECK(!JS_IsException(rec), "this realm's document-readiness record could not be allocated");
         JS_SetPropertyStr(ctx, rec, "stage", JS_NewInt32(ctx, 0));
         JS_SetPropertyStr(ctx, rec, "dcl", JS_FALSE);
-        JS_SetPropertyStr(ctx, rec, "load", JS_FALSE);      /* §13.2.7 step 11's task not yet queued */
-        JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);    /* no load parser stands yet */
-        JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);   /* §8.4.1: "It is initially false" */
-        JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* §7.5.8's completely loaded time, "initially null" */
-        JS_SetPropertyStr(ctx, rec, "delays", JS_NewInt32(ctx, 0));   /* document_load_event_delay_raise's count */
+        JS_SetPropertyStr(ctx, rec, "load", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* null until the document is completely loaded */
+        JS_SetPropertyStr(ctx, rec, "delays", JS_NewInt32(ctx, 0));
         realm_value_set(ctx, g_ready_slot, rec);
     }
-    /* §7.5.9: page showing is "initially false", built here so it is baseline rather than created inside whichever
-       flow read first. */
+    /* Page showing, also baseline. */
     {
         JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
         CHECK(!JS_IsException(rec), "this realm's §7.5.9 page-showing record could not be allocated");
@@ -4835,9 +4501,7 @@ void document_install_proto(JSContext *ctx)
     }
 }
 
-/* DOM §4.5's two creation facts, built (see document.h for why they are one value and neither derives the other).
-   Asserted here, where a caller's answer arrives: an empty or oversized type is a caller that ran no algorithm
-   producing one. */
+/* DOM §4.5's type and content type as one value. See document.h. */
 DocumentKind document_kind(bool is_xml, const char *content_type)
 {
     DocumentKind k;
@@ -4856,16 +4520,13 @@ DocumentKind document_kind(bool is_xml, const char *content_type)
     return k;
 }
 
-/* HTML §7.3.2.1 "Creating browsing contexts": "Let document be a new Document, with: type `html`, content type
-   `text/html`, …", the Document created with no response. */
+/* The type of the initial about:blank, which has no response (HTML §7.3.2.1). */
 DocumentKind document_kind_initial_about_blank(void)
 {
     return document_kind(/*is_xml*/false, "text/html");
 }
 
-/* A document's record, and the one place the document-to-record answer is established: the Lexbor document's
- * `user` slot, which lexbor keeps for its embedder and never reads. One indirection answers every per-document
- * question with no registry to keep in step (a registry's failure mode is a stale row). */
+/* A document's record, linked from the Lexbor document's `user` slot, which Lexbor keeps for its embedder. */
 static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const char *url, DocumentInterface iface,
                              DocumentKind kind, const char *about_base_url, bool is_iframe_srcdoc)
 {
@@ -4874,18 +4535,13 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     const char *type = kind.content_type;
 
     DCHECK(dom != NULL, "a document record was built for no document");
-    /* §4.5 gives every document a content type, so it is required: the address may be absent (a document with no
-       browsing context has none), the type may not, and §4.4's clone reads it back off the record. */
     DCHECK(type != NULL && type[0] != '\0',
            "a document record was built with no content type — §4.5's `contentType` is state every document "
            "has, and a record that never received one would answer for its document with an empty string that "
            "no parse, no createDocument and no clone could have produced");
     DCHECK(dd->user == NULL, "a second record was built for one Lexbor document — the first would be leaked and "
                              "every node of the tree would answer through whichever won");
-    /* The cause of an uncollectable realm, asked at the birth of the record: its counted references hang off malloc'd
-       C, two of them pointing back into this realm, so a collector not told how to read the record could never
-       collect the realm, which JS_FreeRuntime's gc_obj_list walk would report with no owner named. Asked of every
-       record, since second Documents (§4.5.1's factories, DOMParser, responseXML) hold the same references. */
+    /* Without the hook the realm could not be collected; see doc_rec_refs. */
     DCHECK(JS_GetContextMarkHook(JS_GetRuntime(ctx)) == document_realm_mark,
            "a Document record was built in a runtime that does not report this component's records to the "
            "collector — document_init declares document_realm_mark, and without it every reference the record "
@@ -4901,32 +4557,21 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->win_obj = JS_UNDEFINED;
     d->proxy = JS_UNDEFINED;
     d->impl = JS_UNDEFINED;
-    /* Selection API §2 gives a selection to a document with a browsing context, so document_install builds it; every
-       other document keeps UNDEFINED, which §4.1's getSelection reads as its "must return null otherwise". */
+    /* document_install builds one for a document with a browsing context. */
     d->selection = JS_UNDEFINED;
-    /* §3.1.1's ancestor-origins pair. UNDEFINED is a Document with no browsing context (a §4.5 createDocument, a
-       DOMParser's), which §7.2.4's first step answers with the Location's own empty list. */
     d->ancestor_origins = JS_UNDEFINED;
     d->ancestor_origin_strings = JS_UNDEFINED;
-    /* The address's value is UNDEFINED first: a zeroed JSValue is the integer 0 (JS_TAG_INT is 0), which
-       doc_rec_refs or document_url_value's assert would read as a real value. */
+    /* A zeroed JSValue is the integer 0. */
     d->addr->value = JS_UNDEFINED;
-    /* The record's first address. A NULL one is stored as the empty string, which readers test for. Its value is a
-       plain string: a Document is created from a response, so its address is a concrete fact and `concolic_is` is
-       false for it. A Document whose address the run computed acquires it through document_set_url (HTML §7.4.4 step
-       8). */
+    /* The first address, a string: the document was made from it. A computed one comes through
+       document_set_url. */
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
     d->addr->nav = DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT;
     doc_addr_assert_agrees(ctx, d);
-    /* HTML §7.4's about base URL, written at the record's birth: §7.5.1 "Shared document creation infrastructure"'s
-       create-and-initialize-a-Document-object gives it as one row of the table that gives the address, beside `URL`,
-       `policy container` and `final sandboxing flag set`. The value is a fact about §7.4's operation, which
-       core/frame/navigable.c owns and the host builder carries, as it carries the address, §7.1.7's container and
-       §7.1.5's flags. It must exist before the parse inserts a `<base>` (§4.2.3's freeze
-       and §4.8.5's iframe walk ask §2.4.3 for a fallback base URL), or an iframe srcdoc document fires §2.4.3 step
-       1's assert. No COW capture: no flow can yet read the field and there is no `document` object for a delta. */
+    /* §7.4's about base URL, which has no setter: the parse asks for a base URL at the first `<base>` or
+       `<iframe>` it inserts. No flow can read it yet, so nothing is captured. */
     DCHECK(about_base_url == NULL || about_base_url[0] != '\0',
            "§7.4's about base URL was stated as the EMPTY STRING at a Document's creation — a null one is the "
            "ABSENCE of the fact, which is what every Document created from a response has, and §2.4.3 "
@@ -4934,11 +4579,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "would be returned as this Document's fallback base URL and every relative URL in it would resolve "
            "against nothing");
     if (about_base_url) d->base.about = doc_addr_intern(d, about_base_url);
-    /* HTML §4.8.5's class, and its pairing with the field above, asserted at the birth of the record holding both:
-       §2.4.3 step 1 asserts "document's about base URL is non-null" for this class, at a read arbitrarily far away
-       (the first relative URL anything resolves), while here both operands are in hand and the message can name the
-       caller. core/frame/navigable.c asserts the same invariant over §7.4.2.2's document resource at its enqueue,
-       one hop earlier, with the realm builders between. */
+    /* Asserted here, where the caller can be named, and not at §2.4.3 step 1's read. */
     DCHECK(!is_iframe_srcdoc || about_base_url != NULL,
            "an IFRAME SRCDOC DOCUMENT was created with no about base URL. HTML §4.8.5 \"The `iframe` "
            "element\"'s process-the-iframe-attributes step 1 confers this class on the Document its srcdoc "
@@ -4950,76 +4591,62 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "resource reads the body AND the about base URL off the same entry), and a creation carrying one "
            "of them is half of it");
     d->is_iframe_srcdoc = is_iframe_srcdoc;
-    /* Both of §4.5's creation facts from the one value carrying them; `document_kind` asserted the content type is
-       non-empty and fits, so this copy cannot truncate. */
     snprintf(d->content_type, sizeof d->content_type, "%s", type);
     d->is_xml = kind.is_xml;
-    /* And DOM §4.5's third, "create a document that implements an interface interface", stored and never derived
-       from `is_xml` (see document.h). */
     d->iface = iface;
-    /* DOM §4.5's default encoding, utf-8 ("unless stated otherwise"); HTML §13.2.3.2's answer is written later by
-       document_set_encoding. Asked of the registry, so the set of encodings has one authority. */
+    /* The default. document_set_encoding writes what the sniffing found. */
     d->encoding = encoding_utf8();
     dd->user = d;
     return d;
 }
 
-/* The record's held references go back, and the tree with them when this record owns it: every node of a
-   page-created document has a wrapper the identity map references, so a document freed without handing them back
-   would leave the map naming freed memory. The record itself is never written here: a release can run inside a
-   flow (a collection that frees a realm), where the record is shared baseline state that no world reaches once it
-   dies, so each part is freed as it stands. */
+/* Release a record and what it holds, but not the tree. The wrappers of the tree's nodes are in the identity
+   map, so the references go back before the tree is freed. Nothing is written into the record: a release can
+   run inside a flow. */
 static void doc_rec_release(Document *d)
 {
     JSContext *ctx = d->realm;
 
-    /* First, so no route reaches a record whose references are going: a finalizer the releases below run that asks
-       for this document's record gets none, as it would after the free. */
+    /* First, so that a finalizer below that asks for this document's record gets none. */
     if (d->dom)
         lxb_dom_interface_document(d->dom)->user = NULL;
-    /* Before the references go, and not one of them: §4.5.1's object holds a raw pointer to the Lexbor document, and
-       a DOMImplementation the page kept outlives this record. */
+    /* Before the references: a DOMImplementation that the page kept outlives this record and points at the
+       Lexbor document. */
     dom_implementation_detach(ctx, d->impl);
-    doc_rec_refs(d, doc_ref_release, NULL);   /* the one list; see doc_rec_refs */
-    /* HTML §4.12.3's inert template document is this document's, so its record goes with this one; its tree goes
-       with this document's tree (dom_document_destroy), after the template contents it owns. */
+    doc_rec_refs(d, doc_ref_release, NULL);
+    /* The inert template document's record goes with this one; its tree goes with this tree. */
     if (doc_inert_rec(d)) doc_rec_release(doc_inert_rec(d));
-    doc_addrs_free(d);   /* every address this record held; see doc_addr_intern */
+    doc_addrs_free(d);
     DCHECK(d->book->created == NULL,
            "a Document record was released with the realm's baseline chain still on it — document_free releases "
            "the chain before the active record, so the documents on it would be leaked with their trees");
     free(d->book);
     c_free_record(d->addr);
-    policy_container_free(d->policy);   /* malloc'd, so the GC walk would never have named it */
-    /* Permissions Policy §9.5's policies, malloc'd too and released beside the container. NULL for a Document with
-       no browsing context. */
+    policy_container_free(d->policy);
     permissions_policy_free(d->permissions_policy);
     permissions_policy_free(d->report_only_permissions_policy);
     header_values_free(d->xfo, d->n_xfo);
     c_free_record(d);
 }
 
-/* The tree is about to go, so the record naming it goes first, from the one place a document's lifetime ends. A
-   delta-owned document is destroyed by the flow that made it and its record is reachable from nothing else. */
+/* For a document that a flow's delta owns and is about to destroy. */
 void document_record_release(lxb_html_document_t *dom)
 {
     Document *d = doc_rec(lxb_dom_interface_document(dom));
 
-    if (!d) return;   /* already released: the realm's path clears the record before destroying the tree */
+    if (!d) return;   /* the realm's path has released it */
     DCHECK(!d->owned, "a document the REALM owns was destroyed through the delta's path — two owners for one "
                       "tree is one free too many");
     doc_rec_release(d);
 }
 
-/* And whether there is still one to release (see document.h for why the destroy may not read `user` itself). It
-   decides nothing, as a DCHECK condition must. */
+/* Whether the record is still there to release. See document.h. */
 bool document_record_names(lxb_html_document_t *dom)
 {
     return dom && doc_rec(lxb_dom_interface_document(dom)) != NULL;
 }
 
-/* The realm's own path: clear the record first, so the destroy below finds nothing to release and only one owner
-   runs. */
+/* For a document that the realm owns. The record goes first, so the destroy finds nothing to release. */
 static void doc_rec_free(JSContext *ctx, Document *d)
 {
     lxb_html_document_t *dom = d->owned ? d->dom : NULL;
@@ -5030,9 +4657,7 @@ static void doc_rec_free(JSContext *ctx, Document *d)
         dom_cow_destroy_document(dom);
 }
 
-/* The realm owns this document: the arm a baseline creation takes, onto the chain the realm's teardown walks. The
-   other arm is the running flow's COW delta (dom_cow_note_created_document), which destroys the document when the
-   delta is discarded. Exactly one of the two, which `owned` records. */
+/* Puts a document made at baseline on the realm's chain. One made in a flow belongs to its delta instead. */
 static void doc_realm_owns(JSContext *ctx, Document *d)
 {
     Document *active = doc_of(ctx);
@@ -5064,8 +4689,7 @@ bool document_active_takes_tree(lxb_html_document_t *dom)
     return true;
 }
 
-/* The rest of what every document in this realm has, whoever owns its tree: the wrapper the identity map holds,
-   and §4.5's `[SameObject] implementation`. Returns the wrapper, owned. */
+/* The wrapper, and the `implementation` object. Returns the wrapper, owned. */
 static JSValue doc_finish(JSContext *ctx, Document *d)
 {
     JSValue doc = node_wrap(ctx, lxb_dom_interface_node(d->dom));
@@ -5080,25 +4704,14 @@ static JSValue doc_finish(JSContext *ctx, Document *d)
 JSValue document_new(JSContext *ctx, lxb_html_document_t *dom, const char *url, DocumentInterface iface,
                      DocumentKind kind)
 {
-    /* No about base URL and not HTML §4.8.5's class. §7.4 gives an about base URL to a Document whose creating
-       operation addressed it `about:blank` or `about:srcdoc`, and §4.8.5's "the resulting Document must be
-       considered an iframe srcdoc document" is said of the Document a srcdoc navigation produces. A second Document
-       in this realm (§4.5.1's factories, DOMParser, XHR's responseXML) is created by neither, even when the address
-       it copies off its source is `about:srcdoc` (a DOMParser or a clone inside a srcdoc frame), so §2.4.3
-       "Document base URLs" answers for it with step 3, its own address. */
+    /* Neither fact is copied from the source, even inside a srcdoc frame: only a navigation gives them. */
     Document *d = doc_rec_new(ctx, dom, url, iface, kind, /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
 
-    /* Who destroys it: a document a flow created belongs to that flow's COW delta, as a node it created does, and
-       is destroyed when the delta is discarded, so the frontier does not keep one document per exploration arm. A
-       creation made while capture is off is baseline (the boot flow's creations are), and the realm that made it
-       outlives it. */
+    /* A document made in a flow is destroyed with that flow's delta. One made while capture is off is the realm's. */
     if (!dom_cow_note_created_document(dom)) doc_realm_owns(ctx, d);
     {
-        /* HTML §4.2.3 for the tree this document was handed, as document_install runs it: a
-           `DOMParser.parseFromString` result and an XHR `responseXML` are parsed markup, so their `<base href>` is
-           in the tree without having passed a chokepoint, and DOM §4.4's `baseURI` on their nodes is the document
-           base URL, not the address. After doc_finish rather than inside it, because the freeze captures into the
-           flow's delta against the `document` object doc_finish returns. */
+        /* HTML §4.2.3 for a tree that was parsed before it had a record. After doc_finish, since the freeze
+           captures against the `document` object. */
         JSValue w = doc_finish(ctx, d);
 
         doc_rec_inert(d);
@@ -5107,10 +4720,7 @@ JSValue document_new(JSContext *ctx, lxb_html_document_t *dom, const char *url, 
     }
 }
 
-/* HTML §4.12.3's inert template document's record, built in `d`'s realm once both exist: at the ask, or when `d`'s
-   record is built over a tree a parse already gave one (DOMParser and responseXML parse before their record).
-   "If document is an HTML document, then mark newDocument as an HTML document also": the type is `d`'s, the content
-   type §4.5's default, and the interface Document ("creating a document that implements Document"). */
+/* The record of HTML §4.12.3's inert template document, built once both `d`'s record and that document exist. */
 static void doc_rec_inert(Document *d)
 {
     lxb_dom_document_t *owner = lxb_dom_interface_document(d->dom)->template_contents_owner;
@@ -5119,11 +4729,8 @@ static void doc_rec_inert(Document *d)
     uint32_t born, gen;
 
     if (owner == NULL || doc_rec(owner) != NULL) return;
-    /* The record is one every world shares, made by whichever member first asks (document_template_contents_owner),
-       so it is built as node_wrap builds a wrapper: born at its realm's generation, so a flow's expando on its
-       `implementation` is captured in every arm, and as a realization, whose births are no flow's work and whose
-       objects draw no flow's creation ordinal; otherwise a path's coordinate and the names of the values it makes
-       after this ask would depend on which member asked first. */
+    /* Every world shares it, whichever asked first. So it is born at its realm's generation, which lets a
+       flow's expando on it be captured, and as a realization, so that no path's ordinals depend on who asked. */
     global = JS_GetGlobalObject(d->realm);
     born = JS_ObjFlowGen(global);
     JS_FreeValue(d->realm, global);
@@ -5134,7 +4741,7 @@ static void doc_rec_inert(Document *d)
     inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
                         /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
-    /* The record holds the wrapper; the page reaches it through a node's ownerDocument. */
+    /* The record holds the wrapper. */
     JS_FreeValue(d->realm, doc_finish(d->realm, inert));
     JS_FlowRealizeEnd();
     DCHECK(JS_FlowGen() == born, "the flow generation moved while the inert template document's record was built — "
@@ -5142,13 +4749,9 @@ static void doc_rec_inert(Document *d)
     JS_SetFlowGen(gen);
 }
 
-/* HTML §4.12.3's appropriate template contents owner document, lexbor's template constructor's hook and DOM §4.5
- * adopt step 3.4's: `doc` when "a Document created by this algorithm", otherwise its associated inert template
- * document, created at the first ask. The inert document is `doc`'s: it borrows `doc`'s name tables, since a parse
- * into a template's contents compares its tokens' names with those of the elements it creates there, its record is
- * released with `doc`'s and its tree destroyed after `doc`'s nodes (dom_document_destroy). It is one document every
- * world shares, created by whichever flow first asks; its wrapper is born at the realm's generation (node_wrap), so
- * a flow's expando on it is captured, and its tree's writes are the DOM delta's. */
+/* HTML §4.12.3's appropriate template contents owner document. The inert document is made at the first ask and
+   shared by every world; the DOM delta captures the writes to its tree. It borrows `doc`'s name tables, because
+   the parser compares its tokens' names with those of the elements it makes in there. */
 lxb_dom_document_t *document_template_contents_owner(lxb_dom_document_t *doc)
 {
     lxb_html_document_t *dom;
@@ -5157,7 +4760,7 @@ lxb_dom_document_t *document_template_contents_owner(lxb_dom_document_t *doc)
     DCHECK(doc != NULL && doc->node.owner_document == doc,
            "HTML §4.12.3 was asked for the template contents owner of a document that is not its own nodes' "
            "document (a fragment parse's scratch document), whose templates' contents belong to the context's");
-    if (doc->inert_template) return doc;   /* "If document is not a Document created by this algorithm" */
+    if (doc->inert_template) return doc;   /* `doc` is an inert template document itself */
     if (doc->template_contents_owner == NULL) {
         dom = dom_document_create();
         CHECK(dom != NULL, "HTML §4.12.3: OOM creating an inert template document");
@@ -5184,8 +4787,7 @@ char *document_referrer_source(JSContext *ctx)
     const lxb_dom_document_t *dom;
     Document *d;
 
-    /* Referrer Policy §8.3: an environment whose global is not a Window has its creation URL as the referrer
-       source, which for a worker is its global scope's url. */
+    /* Referrer Policy §8.3: a worker's referrer source is its creation URL. */
     if (!doc_of(ctx)) {
         char *src = reclaim_strdup(worker_env_of(ctx)->url);
         CHECK(src != NULL, "document: OOM copying a worker's referrer source");
@@ -5194,11 +4796,9 @@ char *document_referrer_source(JSContext *ctx)
     dom = lxb_dom_interface_document(doc_here(ctx)->dom);
     d = doc_rec(dom);
 
-    /* "If document's origin is an opaque origin, return no referrer." This instance is one origin-keyed agent
-       cluster, so the agent's origin is the document's. */
+    /* An opaque origin has no referrer. The agent is keyed by the document's origin. */
     if (origin_is_opaque(origin_agent())) return NULL;
-    /* "While document is an iframe srcdoc document, let document be document's browsing context's browsing
-       context container's node document." A srcdoc document has its parent's origin, so that document is in
+    /* A srcdoc document's referrer source is its container's document, which has the same origin and so is in
        this instance. */
     while (d->is_iframe_srcdoc) {
         JSValue container = window_proxy_container(ctx, d->proxy);
@@ -5270,7 +4870,7 @@ DocumentInterface document_interface_of(const lxb_dom_document_t *dom)
     return d->iface;
 }
 
-/* DOM §4.5 "Interface Document"'s `XMLDocument` interface prototype object, for this realm. Owned. */
+/* XMLDocument.prototype of this realm. Owned. */
 static JSValue xml_document_proto(JSContext *ctx)
 {
     JSValue proto = JS_GetClassProto(ctx, g_xml_document_class);
@@ -5285,8 +4885,6 @@ static JSValue xml_document_proto(JSContext *ctx)
 
 JSValue document_interface_proto(JSContext *ctx, const lxb_dom_document_t *dom)
 {
-    /* Which of DOM §4.5's two interfaces, asked of the record. The Document arm reads the node type table, which is
-       where Document's prototype lives; a slot here would be a second answer to one question. */
     if (document_interface_of(dom) == DOCUMENT_IFACE_XML_DOCUMENT)
         return xml_document_proto(ctx);
     return node_type_proto(ctx, LXB_DOM_NODE_TYPE_DOCUMENT);
@@ -5300,9 +4898,7 @@ void document_define_unforgeables(JSContext *rctx, JSValueConst instance)
 
     DCHECK(JS_GetClassID(instance) == g_document_class,
            "Document's unforgeable members were defined on an object that is not a Document wrapper");
-    /* §3.8's internally-create steps: "Let keys be ! unforgeables.[[OwnPropertyKeys]]()", and for each, "Perform
-       ! DefinePropertyOrThrow(instance, key, descriptor)". The object is never exposed to user code, so its own
-       slots are its answers. */
+    /* Web IDL §3.8's definition of the unforgeable members on a new instance. */
     CHECK(JS_GetOwnPropertyNames(rctx, &keys, &n, unforgeables, JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK) == 0,
           "OOM listing Document's [[Unforgeables]]");
     for (i = 0; i < n; i++) {
@@ -5340,17 +4936,12 @@ bool document_unforgeable_name(JSContext *rctx, JSAtom prop)
     return got == 1;
 }
 
-/* DOM §4.9 "Interface Element"'s create an element with the HTML namespace named (see document.h for the four
-   sentences that name it, and why a creation states its namespace rather than reading a document field this
-   engine does not keep). It spells the namespace URL once, so the four call sites cannot drift about it. */
+/* An element in the HTML namespace. See document.h. */
 lxb_dom_element_t *document_create_element_html(lxb_dom_document_t *dom, const char *local, size_t local_len)
 {
     DCHECK(dom != NULL && local != NULL && local_len != 0,
            "§4.9's create-an-element was asked for an element with no document or no local name — every one of "
            "the four algorithms that reach this passes a literal name and the document its own step names");
-    /* element_create_ns never returns NULL (core/dom/element.h) and interns the three names as given, so a `body`
-       created here is not folded through a hash that already answers LXB_NS_HTML for a namespace that is not the
-       HTML namespace. */
     return element_create_ns(dom, DOC_NS_HTML, sizeof(DOC_NS_HTML) - 1, local, local_len, NULL, 0);
 }
 
@@ -5364,120 +4955,72 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     JSValue doc;
 
     DCHECK(dom != NULL, "the Document install was handed no parsed document");
-    /* Once per realm, on the baseline. A realm is a document, so a second install into one is a navigation, whose
-       container is per flow: the navigating flow sees the new policy and its siblings the old one. Replacing it
-       here would answer for whichever flow ran last, so the assert names the COW record to build. A second
-       Document is a second realm and does not come through here twice. */
+    /* Once per realm. A second document here would be a navigation, whose record is per flow and whose realm is
+       a new one. */
     DCHECK(doc_of(ctx) == NULL,
            "a document was installed twice into one realm — that is a NAVIGATION, and its container is "
            "per-flow state: build it as a COW record (like ProxyData's PROXY_REC) captured by its write accessor, so "
            "the flow that navigated and the sibling that did not each read their own");
-    /* The interface is Document for every document this entry builds, so it is a constant, not an argument. HTML
-       §7.5.1 "Shared document creation infrastructure", which every navigation's Document comes through (§7.5.2
-       "Loading HTML documents", §7.5.3 "Loading XML documents" and §7.5.4 "Loading text documents" included), says
-       "Let document be a new Document, with: type type, content type contentType, …", and §7.3.2.1 "Creating
-       browsing contexts"' initial `about:blank` says the same. §7.5.3 is where a reader expects XMLDocument, but its
-       text is "create and initialize a Document object document, given \"xml\", type, and navigationParams": the
-       `xml` there is DOM §4.5's type. */
+    /* Document, also for an XML response: HTML §7.5.3 names the type `xml`, not the interface XMLDocument. */
     d = doc_rec_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, kind, about_base_url, is_iframe_srcdoc);
-    d->allow_declarative_shadow_roots = true;   /* §7.5.1's and §7.3.2.1's "allow declarative shadow roots: true" */
+    d->allow_declarative_shadow_roots = true;
     d->doc = doc_id;
     d->creation = d->addr->bytes;
-    /* CSP §2.2's self-origin becomes a record here, where a document's facts stop being bytes a host stated and
-       become the types the algorithms are written over. origin_parse is core/url/origin.h's transport for this:
-       "null" states an opaque origin and mints one, which is what a sandboxed document's `'self'` is measured
-       against and is same origin with nothing. */
+    /* CSP §2.2's self-origin. "null" makes an opaque origin, which matches nothing. */
     DCHECK(serialized_policy_container_exists(policy),
            "a Document was installed with NO §7.1.7 POLICY CONTAINER — every Document has one, and CSP §2.2 "
            "gives its CSP list a self-origin which §2.2.2 states from the response's URL; a document without "
            "one cannot resolve `'self'` and would report every one of its own scripts as blocked by its own "
            "policy. §7.1.7's determine step answers this for every creating operation and always with a "
            "container, so an absence here is a caller that did not run it");
-    /* §7.1.7's referrer policy item is the creating operation's (NULL keeps the initial default); a
-       `<meta name=referrer>` reaches document_meta_referrer_changed when it is inserted. */
+    /* A `<meta name=referrer>` changes the policy later. */
     d->policy = document_policy_new(policy.csp, policy.csp_report_only, origin_parse(policy.self_origin),
                                     policy.embedder, policy.integrity_policy, policy.referrer_policy);
-    /* §7.1.5's active sandboxing flag set, as the creating operation decided it: §7.2's creation flags for the
-       initial about:blank, §7.4.5's final flag set for a navigated Document. Beside the policy container because
-       §7.5.1 hands the Document both together, and not derived from it: the container contributes only the CSP
-       `sandbox` directive, and which algorithm unions it in is a fact about the operation that no inspection of the
-       container recovers. */
+    /* §7.1.5's flags, as the creating operation decided them. The container gives only the CSP `sandbox` directive. */
     d->sandbox_flags = sandbox_flags;
-    /* The realm's active document from here on; §7.4 clones its policy for an about:blank child, which can be a
-       boot script's first act. */
+    /* The realm's active document from here on. */
     JS_SetContextOpaque(ctx, d);
-    /* The document-to-realm direction is not recorded here. A realm is per-flow state, so two timelines that each
-       materialize one srcless navigable's initial about:blank reach this line for one document, and a row with one
-       slot per document would answer for one of them. core/frame/window_proxy.h's window_proxy_realm_of_document
-       answers it from the navigable, for the asking timeline; solver/world.c states the argument. */
-    /* §7.2.3: a navigable has one WindowProxy, and the navigable exists before its realm (§7.4 created it, named it
-       and handed its proxy to the page), so the caller that owns the navigable supplies it: the host for the root
-       one it named, §7.4 for every child. A proxy minted here would carry no parent and no opener, so a child's
-       `parent` would answer itself and a popup's `opener` null. `window.closed` reads the navigable's state
-       through this object. */
+    /* window_proxy_realm_of_document answers which realm a document has, from the navigable and for the
+       timeline that asks. */
+    /* The navigable was made before its realm, with its parent and opener, so its owner passes its WindowProxy in. */
     DCHECK(window_proxy_is(nav_proxy),
            "a Document was installed for a realm with no navigable — §7.2.3's proxy belongs to the navigable "
            "and the navigable exists before its realm, so the caller that owns it passes it in");
     d->proxy = JS_DupValue(ctx, nav_proxy);
-    /* HTML §8.1.3.1's "create a new realm" gives a Window realm its WindowProxy as the global this value, which
-       ECMAScript §9.6 InitializeHostDefinedRealm step 7 takes from the host: this realm's top-level `this`,
-       `globalThis` and §7.2.2's `window` are this object. Before any of the Document's code can run. */
+    /* HTML §8.1.3.1: the WindowProxy is this realm's global `this`, before any code of the document runs. */
     JS_SetGlobalThisValue(ctx, JS_DupValue(ctx, nav_proxy));
-    /* Permissions Policy §9.5 "Create a Permissions Policy for a navigable", run here because §9.5 runs once per
-       Document a navigable is given, and the navigable is the argument beside it. Its inputs are the container's and are read
-       now: §7.3.1.3 severs a navigable's container when the element is removed, and a policy derived after that
-       would be a top-level document's. */
+    /* Permissions Policy §9.5, now, because removing the element severs a navigable from its container. */
     d->permissions_policy = document_create_permissions_policy(ctx, nav_proxy, permissions_policy.enforced);
-    /* §10.1's insertion into §7.5.1, the same algorithm with its report-only argument true: "let
-       reportOnlyPermissionsPolicy be the result of calling Create a Permissions Policy for a navigable from
-       response given navigationParams's navigable's container, navigationParams's origin, navigationParams's
-       response, and True", and in step 10 "set the new Document's report-only permissions policy to
-       reportOnlyPermissionsPolicy". Beside the enforced one because §9.10 reads both for one question. */
+    /* The same for the report-only policy (Permissions Policy §10.1). */
     d->report_only_permissions_policy =
         document_create_permissions_policy(ctx, nav_proxy, permissions_policy.report_only);
-    /* §7.3.2.1 "Creating browsing contexts" runs the two ancestor-origins step lists here, beside §9.5 and for the
-       same reason: both are snapshots of the container relation, read off `nav_proxy` while it still names the tree
-       this Document was created in. */
+    /* Snapshots of the container relation too. */
     doc_create_ancestor_origins(ctx, d, nav_proxy);
     DCHECK(url != NULL && *url,
            "a Document was installed with no address — platform_document_install refuses one, and §7.5.1 "
            "creates every Document with its creation URL");
 
-    /* §4.4 `interface Document : Node`: the document object is the document node's wrapper, in the one identity
-       table, with its members on Document.prototype (see document_install_proto). */
     doc = node_wrap(ctx, lxb_dom_interface_node(dom));
     CHECK(JS_IsObject(doc), "the Document wrapper allocation failed");
-    d->impl = dom_implementation_new(ctx, doc);   /* §4.5's [SameObject], built with the document */
-    /* Selection API §2's unique selection, built with the document for the reason §6.6's focused-area record is
-       built with the realm: a selection minted on the first `getSelection()` would be minted inside whichever flow
-       read first, not in the baseline every flow forks from. Only this install builds one; document_new's documents
-       have no browsing context, which is §4.1's null. */
+    d->impl = dom_implementation_new(ctx, doc);
+    /* At the install, so it is baseline and not some flow's. */
     d->selection = selection_new(ctx, doc);
 
-    /* Web IDL §3.7.6 makes an attribute an accessor and §3.4.10's [LegacyUnforgeable] makes this one
-       non-configurable, so `window.document` has a getter and a page cannot replace the binding. */
+    /* [LegacyUnforgeable]. */
     idl_install_value_attribute(ctx, (JSValue)global, "document", JS_DupValue(ctx, doc), IDL_ATTR_UNFORGEABLE);
-    /* Held, not borrowed: `doc` is this function's reference and the global got a dup, so the record owns one of
-       the two and document_free releases it. It and `win_obj` are held across the lifecycle (`DOMContentLoaded`
-       fires at the Document and `load` at the window long after install returns), and an unreleased one keeps the
-       whole page's object graph alive. */
+    /* The record keeps this reference; the global has one of its own. `win_obj` is held likewise, since `load`
+       is fired at it long after. */
     d->doc_obj = doc;
-    /* HTML §3.1.5: a Document created by "create and initialize a Document object" is at "loading" before any
-       script can observe it, which the realm's record already says (document_install_proto builds it there), so
-       this asserts it rather than writing it. */
+    /* The realm's load record was built at "loading". */
     DCHECK(document_readiness(ctx) == 0,
            "a Document was installed into a realm whose readiness had already moved — the readiness record is "
            "built at \"loading\" with the realm and only §3.1.5's update writes it, so a realm that is past "
            "\"loading\" before it has a Document has run a lifecycle for a document it did not have");
     d->win_obj = JS_DupValue(ctx, global);
-    /* HTML §7.4.1's first session history entry for this navigable, which §7.4.5 populates and §7.4.6 activates for
-       a document a load produced, reached directly because the load is what built this document. Here rather than
-       in the per-realm install, as core/frame/location.c reads the address at the call: a realm's intrinsics are
-       built before its navigable has a document, and an entry holds that document's URL, id and origin. All three
-       exist by this line, which is still the pre-boot baseline, so the entry belongs to every flow. */
+    /* HTML §7.4.1's first session history entry. It needs the document's URL, id and origin, so it is made
+       here; it is baseline. */
     session_history_install_document(ctx);
-    /* The interface objects, now that every prototype exists. Node's goes first because the derived ones inherit
-       from it; each component names the one it owns rather than node.c enumerating them. */
+    /* The interface objects, Node's first, since the others inherit from it. */
     node_install_interfaces(ctx, global);
     {
         JSValue ep = element_proto(ctx);
@@ -5490,9 +5033,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     css_style_sheet_install(ctx, global); /* CSSOM §6.1.1 StyleSheet and §6.1.2 CSSStyleSheet */
     style_sheet_list_install(ctx, global); /* CSSOM §6.2.2 StyleSheetList */
     media_list_install(ctx, global);     /* CSSOM §4.4 MediaList, which §7.3's `media` hands back */
-    /* CSS Fonts 4 §12.2's CSSFontFeatureValuesMap, whose seven attributes on a `@font-feature-values` rule hand
-       one back. It has no constructor, so the interface object is here only for the brand a page reads with
-       `instanceof`. */
+    /* for `instanceof`; it has no constructor */
     css_font_feature_values_install(ctx, global);
     css_rule_install(ctx, global);       /* CSSOM §6.4's five rule interfaces, §7.2 and §7.3 included */
     css_rule_list_install(ctx, global);  /* CSSOM §6.4.1 CSSRuleList */
@@ -5512,25 +5053,15 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     document_type_install(ctx, global);     /* §4.6 DocumentType */
     dom_implementation_install(ctx, global);/* §4.5.1 DOMImplementation */
     {
-        /* §4.5 declares a constructor, so `Document` is not one of the interface objects whose call is the shared
-           "Illegal constructor" throw. */
+        /* It has a constructor. */
         JSValue dp = node_type_proto(ctx, LXB_DOM_NODE_TYPE_DOCUMENT);
         node_install_interface_ctor(ctx, global, "Document", dp,
                                     idl_step_constructor(ctx, "Document", g_id_doc_ctor));
         JS_FreeValue(ctx, dp);
     }
     {
-        /* DOM §4.5's other interface object, `[Exposed=Window] interface XMLDocument : Document {};`. It declares no
-           constructor, so `new XMLDocument()` is Web IDL §3.7.1 "Interface object"'s "Interface objects whose
-           interfaces are not declared with a constructor operation will throw when called, both as a function and
-           as a constructor", which is idl_interface_object's shared throw.
-           Its [[Prototype]] is the `Document` interface object, written here because idl_interface_object leaves
-           %Function.prototype%. §3.7.1: "Let constructorProto be
-           realm.[[Intrinsics]].[[%Function.prototype%]]. If I inherits from some other interface P, then set
-           constructorProto to the interface object of P in realm." It is read back off the global, so the object
-           linked to is the one the page reaches and `XMLDocument.__proto__ === Document` holds. Installed after
-           `Document`, which the rule needs: the declaration-order dependency core/realm.h states for prototypes, one
-           level up. */
+        /* XMLDocument has no constructor, so calling it throws. Its [[Prototype]] is the `Document` object (Web
+           IDL §3.7.1), read back off the global, so this comes after the block above. */
         JSValue xdp = xml_document_proto(ctx);
         JSValue xctor = idl_interface_object(ctx, "XMLDocument", xdp);
         JSValue base = JS_GetPropertyStr(ctx, global, "Document");
@@ -5555,11 +5086,8 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     DCHECK(d != NULL && d->dom == dom && JS_IsObject(d->doc_obj),
            "the steps for a parsed tree ran over a document that is not this realm's installed one — "
            "document_install creates the Document and its wrapper before the parse is walked");
-    /* HTML §4.2.5.3 "Pragma directives"' content security policy state and §4.2.5.1's meta `referrer`, for each
-       element an unstepped parse inserted, in tree order, which is their insertion order ("Only the
-       most-recently-inserted or most-recently-modified meta element in this state has an effect"). First, because
-       every walk below may fetch, and a fetch is judged under the list a `<meta>` before it grew. A stepped parse
-       ran them at each insert (node_parser_insertion_steps). */
+    /* The policies of `<meta>` elements, in tree order, before any walk below that may fetch. A stepped parse
+       ran them at each insert. */
     if (unstepped) {
         lxb_dom_node_t *cur;
         for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
@@ -5572,23 +5100,14 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
             if (cur) cur = cur->next;
         }
     }
-    /* HTML §4.12.1.1's `force async`, "set to false by the HTML parser and the XML parser on script elements they
-       insert". A lexbor parse has no per-token hook, so the stamp happens on the built tree, before the document's
-       first script can read `async`. Not inert: a document parse's scripts run. HTML §13.2.6.4.4's declarative
-       shadow roots were attached at their template start tags (core/html/declarative_shadow.h). */
+    /* HTML §4.12.1.1's `force async`, set to false on the scripts the parser made, before the first of them can
+       read `async`. */
     html_script_parsed(ctx, lxb_dom_interface_node(dom), /*inert*/false);
-    /* HTML §4.8.11.2 for the tree the parser built: "if a media element is created with a src attribute, the user
-       agent must immediately invoke the media element's resource selection algorithm". §13.2.6.1's "create an
-       element for a token" ends by appending the token's attributes, so a parsed `<video src=x>` is created with
-       one; a lexbor parse has no per-token hook, so the invocation happens here, before the first script can read a
-       networkState. It is not the insertion steps, which HTML uses for `<source>` and deliberately not for this
-       (see media_element.c). The walk is shadow-including: a `<video src>` in a `<template shadowrootmode>` is in
-       the shadow tree. */
+    /* HTML §4.8.11.2: a media element made with a `src` runs resource selection at once. The walk includes
+       shadow trees. */
     media_element_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §4.8.4.3.2 Reacting to DOM mutations, for a tree whose parse ran no insertion steps: the img element
-       insertion steps are a relevant mutation, which a stepped parse ran at each insert
-       (node_parser_insertion_steps). Running them again here would update an `img` a script inserted during
-       the parse a second time, and its null-source arm would queue a second `error`. */
+    /* HTML §4.8.4.3.2: the img element insertion steps. A stepped parse ran them; a second run could fire a
+       second `error`. */
     if (unstepped) html_image_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.10.5.1.19 for the same tree: an Image Button's type is "first set to the Image Button state
        (possibly when the element is first created)", which for a parsed element is a creation no attribute
@@ -5610,30 +5129,16 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        (html_style_element_parser_popped), so this walk is the trigger for every `<style>` that has no sheet yet:
        an unstepped or XML parse's. The walk is shadow-including, as the media walk is. */
     html_style_element_parsed(ctx, lxb_dom_interface_node(dom), /*popped*/!unstepped);
-    /* HTML §4.11.4 for the tree the parser built: the dialog HTML element insertion steps, which establish a
-       `<dialog open>`'s §6.10.2 close watcher. A parser-inserted `dialog` becomes connected through the parser
-       rather than the mutation chokepoint, and its `open` attribute arrives with §13.2.6.1's "create an element for
-       a token", so neither of §4.11.4's two script-side hooks sees it. This walk gives the markup's own
-       `<dialog open>` the watcher an Esc and `requestClose()` need (an open, connected, fully active dialog asserts
-       it has one). The walk is shadow-including. A stepped parse ran them at each insert (node_parser_insertion_steps), and running them
-       again would set up a dialog a script opened during the parse a second time. */
+    /* HTML §4.11.4: the dialog insertion steps, which give a `<dialog open>` its close watcher. The walk
+       includes shadow trees. */
     if (unstepped) html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §8.1.8.1 "Event handlers"' attribute change steps for the markup's `on…` attributes, for a tree whose
-       parse ran none. A stepped parse ran them as it created each element (event_handler_attribute.h), and
-       running them again would replace a handler a script set during the parse with the markup's. Before the
-       iframe walk, whose child navigable can fire a `load` at an element of this tree. */
+    /* The `on…` attributes. Before the iframe walk, whose child can fire a `load` at an element of this tree. */
     if (unstepped) event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §4.8.5's post-connection steps for a tree whose parse ran none (node_parser_insertion_steps runs them
-       while the Document has a realm). After every wrapper and prototype exists, because creating a navigable
-       wraps the element and stores a WindowProxy on it. */
+    /* The iframe post-connection steps. Every wrapper and prototype must exist by now. */
     if (unstepped) iframe_document_parsed(ctx);
-    /* HTML §6.6.7 for the tree the parser built, for the iframe walk's reason: a browser runs the insertion steps
-       during tree construction, so `<input autofocus>` in the page's own markup is a candidate before the first
-       script runs. After the iframe walk, because an `<iframe autofocus>` is a candidate whose focusable area is its
-       content navigable's active document. */
+    /* HTML §6.6.7: `autofocus` in the page's markup. After the iframe walk, since an `<iframe autofocus>`
+       designates its content navigable's document. */
     autofocus_document_parsed(ctx);
-    /* §13.2.7's load lifecycle is one slot on the frontier and an agent fact, so document_init claims it once and
-       document_agent_free gives it back; no install claims it. */
 }
 
 void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
@@ -5646,23 +5151,15 @@ void document_parsed_unstepped(JSContext *ctx, lxb_html_document_t *dom)
     document_parsed_steps(ctx, dom, /*unstepped*/ true);
 }
 
-/* The document-to-realm answer, which §4.2.3 needs and §3.7 explains. The insertion and removing steps belong to
- * the node's node document, not to whoever performed the mutation: two same-origin documents are one agent
- * (SECURITY.md's origin-keyed cluster), so `parentDoc.body` and `frame.contentDocument.body` are both writable from
- * one flow, and an <iframe> appended into the child's tree must create its navigable, prepare its scripts and
- * upgrade its custom elements in the child's realm. The mutating member's ctx is wrong for exactly the case the
- * cluster exists to allow.
- * It reads the Lexbor document's `user` slot, which holds the document's record, and the record names the realm
- * (see doc_rec): no registry to keep in step, and "which document" and "which realm" stay two questions, which
- * §4.5.1's three factories ask separately. */
+/* The realm of the node's document, in which its insertion and removing steps run. It need not be the caller's:
+   one flow can write into a same-origin frame's tree. */
 JSContext *document_realm_of(const lxb_dom_node_t *n)
 {
     Document *d = n ? doc_rec(n->owner_document) : NULL;
     return d ? d->realm : NULL;
 }
 
-/* The realm whose active document this document is, or NULL (see document.h for who asks and why it is not
-   document_realm_of). */
+/* The realm whose active document this is, or NULL. See document.h. */
 JSContext *document_active_realm_of(const lxb_dom_node_t *doc)
 {
     JSContext *realm;
@@ -5678,59 +5175,29 @@ void document_free(JSContext *ctx)
     Document *d = doc_of(ctx), *c, *next;
 
     if (!d) return;   /* a realm that never had a document: the runner builds one per component test */
-    /* The realm stops naming its records before the first one is released. Each line below drops a counted
-       reference, which can end a refcount cascade that runs finalizers, so between the first free and the last
-       there must be no chain for document_realm_mark to walk, or a collection landing mid-teardown reads freed
-       records. Clearing the opaque here makes that window empty; `doc_of(ctx)` answers NULL for a realm whose
-       document is going. */
+    /* First, so that a collection during the releases below finds no chain to walk. */
     JS_SetContextOpaque(ctx, NULL);
-    /* The documents this realm created at baseline go first: each holds a wrapper of the active document's realm
-       and owns a whole Lexbor tree, and the chain hangs off the active record. */
+    /* They hold wrappers of this realm, and the chain is on the active record. */
     c = d->book->created;
     d->book->created = NULL;
     for (; c; c = next) { next = c->next_created; doc_rec_free(ctx, c); }
-    /* No world registry row names this realm. core/frame/window_proxy.c answers document-to-realm from the
-       navigable, whose `realm` field is borrowed from the proxy's own `window`, so the realm torn down here is alive
-       exactly while a navigable names it and no freed JSContext is reachable through a stale row. The documents
-       released above have no browsing context, so no navigable names them and no peer can reach them. */
     doc_rec_free(ctx, d);
 }
 
-/* The agent's half, undone: core/platform.h's third column, and `document` is the one component with both halves.
- * document_free above is the per-realm half (it reads `doc_of(ctx)`, clears that realm's opaque and releases that
- * realm's records, once per realm); this one answers for the agent: the classes, the member declarations, the
- * realm-value slot ids, this component's claim on the frontier, and the sub-components document_init declares.
- * The order between the halves is not this column's to decide. A child navigable's document is released from
- * quickjs's realm-teardown hook (core/frame/navigable.c), which fires when the JSContext dies, inside JS_RunGC or
- * JS_FreeRuntime, both after platform_agent_free. So a page with one <iframe> has records that outlive the
- * platform, and no assert demands they are gone. That is safe because document_free reads no static of this
- * file: it walks the record, releases the references doc_rec_refs names, frees the policy container and destroys
- * the trees the record owns, all reached through the record itself. */
-/* §gc's mark hook is not given back here, which is asserted below. Its storage is `rt->ctx_mark`, the runtime's,
- * released by JS_FreeRuntime, so it is not a claim in the sense of core/platform.h's fourth paragraph (a slot in
- * another component, whose static outlives this release), and no static of this file holds it. Clearing it here
- * would be wrong: the collection a host runs after platform_agent_free tears down the child realms whose records
- * this hook reports, and a record whose references gc_decref cannot subtract is the uncollectable realm cycle
- * doc_rec_new's DCHECK prevents. */
+/* The agent's half. It frees none of the records: a child navigable's is released when its JSContext dies, inside
+   JS_RunGC or JS_FreeRuntime, which come later. document_free reads no static of this file, so that is safe. */
+
+/* The collector's mark hook stays, since those records need it until then; it is the runtime's and dies with it. */
 void document_agent_free(JSRuntime *rt)
 {
-    /* Not `if (!g_document_rt) return;`: the release is the inverse of the declaration and rides the same row of
-       core/platform.c's one list, whose declare pass is unconditional and whose table asserts that a release row
-       has a declare. */
     DCHECK(rt == g_document_rt,
            "the Document component was released against a runtime that is not the one it declared in — every "
            "atom and every value the sub-components below give back would have its reference subtracted from a "
            "runtime that never took it, and JS_FreeValueRT reports nothing at all when it is the wrong one");
-    /* The one claim this component made in another, given back first. §13.2.7's load lifecycle is a slot on the
-       frontier (solver/engine.c), which solver_agent_free releases after the whole platform, so keeping it would
-       leave the scheduler holding a callback into a component whose class and member declarations are gone (the
-       defect core/agent_state.h records for Indexed Database §2.7.1). First, as element_free's two DOM-write hooks
-       are, because the very next call can run a finalizer. */
+    /* The claims on the frontier go first: the next call can run a finalizer. */
     engine_set_document_done_hook(NULL);
     engine_set_parse_end_hooks(NULL, NULL);
-    /* The sub-components document_init declares, in the reverse of that order, by platform_agent_free's rule: a
-       component declared after another may hold what that one minted. document_fragment, shadow_root and slot are
-       declared only by document_init, so only this releases them. */
+    /* The reverse of document_init's order: a later component may hold what an earlier one made. */
     document_named_free();
     fullscreen_free(rt);
     unknown_markup_free();
@@ -5759,19 +5226,7 @@ void document_agent_free(JSRuntime *rt)
            "cannot subtract them, the realm reads as externally rooted, and the collection that would have "
            "freed the record is the one the record prevents — which is exactly the cycle doc_rec_new asserts "
            "the hook's presence to make impossible. Its storage is rt->ctx_mark and JS_FreeRuntime releases it");
-    /* Every handle this row declared, given back from the one list that already names them: this component's
-       recorded runtime, §4.5's two classes, its member declarations and the realm-value slot ids §3.1.5's readiness
-       and §7.5.9's page showing live in, with everything the sub-components above declare under this row's name
-       (§3.1.7's currentScript slot, Selection API §3's class and entries, Fullscreen §2's flag key and Symbol, §6.6's
-       focused-area slot and members). core/agent_state.h's agent_state_undo is why this is the inverse of the
-       declarations rather than a second copy: `document` is declared from several files, and a hand-kept list
-       misses a declaration added to one `_init`. The prototypes are the realms', each released with its context.
-       References stay above, with the reset that guards each free: the undo resets handles, never references, so
-       fullscreen_free keeps its JS_FreeAtomRT/JS_FreeValueRT and its own reset, since the sub-releases after it
-       would otherwise read a slot naming a freed atom or a dropped value; the undo re-nulls each idempotently.
-       Last, and that order is the contract (core/agent_state.h): the assert at the top reads g_document_rt and the
-       one above asserts the realm-mark hook was not handed back, so undoing first would answer its own check. It is
-       called by this component rather than from core/platform.c's release column, so agent_state_check_released
-       has something to catch. */
+    /* Resets every handle declared under this row (core/agent_state.h). Last, since the asserts above read
+       them. It drops no reference, so the frees above do that. */
     agent_state_undo("document");
 }
