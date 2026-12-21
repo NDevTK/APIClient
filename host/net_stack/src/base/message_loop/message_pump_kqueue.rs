@@ -54,9 +54,11 @@ struct MachMsgEmptyRcv {
     msgh_trailer_size: u32,
 }
 
-// The Mach calls libSystem exports, as <mach/mach_port.h> and <mach/message.h> declare them. libc declares
-// mach_task_self alone.
+// What libSystem exports, as <mach/mach_init.h>, <mach/mach_port.h> and <mach/message.h> declare it. libc's own
+// mach_task_self is deprecated.
 unsafe extern "C" {
+    /// This task's port, which mach_init.h's mach_task_self() names; libSystem sets it before main and never again.
+    safe static mach_task_self_: libc::mach_port_t;
     fn mach_port_allocate(
         task: libc::mach_port_t,
         right: u32,
@@ -86,9 +88,8 @@ struct WakeupPort(libc::mach_port_t);
 impl Drop for WakeupPort {
     fn drop(&mut self) {
         // SAFETY: a receive right this process allocated and holds once.
-        let kr = unsafe {
-            mach_port_mod_refs(libc::mach_task_self(), self.0, MACH_PORT_RIGHT_RECEIVE, -1)
-        };
+        let kr =
+            unsafe { mach_port_mod_refs(mach_task_self_, self.0, MACH_PORT_RIGHT_RECEIVE, -1) };
         debug_assert!(kr == KERN_SUCCESS, "mach_port_mod_refs: {kr:#x}");
     }
 }
@@ -192,8 +193,9 @@ pub struct MessagePumpKqueue {
     this: Weak<MessagePumpKqueue>,
     kqueue: OwnedFd,
     wakeup: Arc<WakeupPort>,
-    /// The buffer the wakeup port's messages are received into, at a fixed address for the pump's life.
-    wakeup_buffer: Box<UnsafeCell<MachMsgEmptyRcv>>,
+    /// The buffer the wakeup port's messages are received into, at a fixed address for the pump's life: only the
+    /// kernel writes it and nothing reads it.
+    _wakeup_buffer: Box<UnsafeCell<MachMsgEmptyRcv>>,
     /// fd_controllers_: the controller of each registered event, by the udata it carries.
     fd_controllers: RefCell<BTreeMap<u64, Rc<ControllerState>>>,
     next_udata: Cell<u64>,
@@ -240,9 +242,7 @@ impl MessagePumpKqueue {
         let kqueue = unsafe { OwnedFd::from_raw_fd(kq) };
         let mut port: libc::mach_port_t = 0;
         // SAFETY: this task's name and a writable port name.
-        let kr = unsafe {
-            mach_port_allocate(libc::mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &mut port)
-        };
+        let kr = unsafe { mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &mut port) };
         assert!(kr == KERN_SUCCESS, "mach_port_allocate: {kr:#x}");
         let wakeup_buffer = Box::new(UnsafeCell::new(MachMsgEmptyRcv::default()));
         // The wakeup message is received as part of kevent64, into the buffer ext names.
@@ -258,7 +258,7 @@ impl MessagePumpKqueue {
             this: this.clone(),
             kqueue,
             wakeup: Arc::new(WakeupPort(port)),
-            wakeup_buffer,
+            _wakeup_buffer: wakeup_buffer,
             fd_controllers: RefCell::default(),
             next_udata: Cell::new(1),
             event_count: Cell::new(1),
