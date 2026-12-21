@@ -1,54 +1,22 @@
-/* THE dialog ELEMENT — HTML §4.11.4.
- *
- * WHAT IS HERE, AND THE ORDER IT ARRIVED IN, WHICH IS §4.11.4's OWN DEPENDENCY ORDER AND NOT ITS IDL ORDER.
- * `showModal()` is the member every bundle calls and it is the LAST thing that can be built, because its step
- * 12 is "Assert: subject's close watcher is not null" — it does not establish the watcher, it asserts one is
- * already there. What establishes it is step 11's `open` attribute, through §4.11.4's attribute change steps →
- * the dialog setup steps → set the dialog close watcher → §6.10.2's establish. So the file is built from the
- * bottom of that chain up:
- *
- *   - CLOSE THE DIALOG, all 13 steps, because §4.10.22.3 step 11.6 performs it: a `method=dialog` form
- *     submission makes NO REQUEST, it closes the dialog its form sits in.
- *   - `returnValue`, which its step 9 writes and the page reads back.
- *   - `closedBy` and the COMPUTED CLOSED-BY STATE, because that state is one of the two disjuncts the DIALOG
- *     watcher's getEnabledState is made of.
- *   - THE STATE ITSELF — is modal, the close watcher, the two request-close fields, the enable-close-watcher
- *     boolean, and the previously focused element §4.11.4 declares for EVERY HTML element (which is why that
- *     one is exported: §6.12 The popover attribute writes the same field, and two copies of it answer
- *     differently at close the dialog step 12).
- *   - HTML §3.1.1's per-Document OPEN DIALOGS LIST, which the setup and cleanup steps maintain.
- *   - SET THE DIALOG CLOSE WATCHER, the DIALOG SETUP STEPS, the DIALOG CLEANUP STEPS, and the THREE DOM HOOKS
- *     that run them — the `open` ATTRIBUTE CHANGE STEPS, the DIALOG HTML ELEMENT INSERTION STEPS and the
- *     DIALOG HTML ELEMENT REMOVING STEPS. The whole chain needs no member call to run: `<dialog open>` in
- *     markup and `d.open = true` on a connected `<dialog>` each establish a watcher, and an Esc then closes it.
- *   - `close()` and `requestClose()`, and REQUEST TO CLOSE THE DIALOG under the second of them.
- *   - `show()`, SHOW A MODAL DIALOG, `showModal()` and the DIALOG FOCUSING STEPS, which are the top of that
- *     chain and therefore last. They arrived with three doors exported from core/html/popover.c — §6.12's
- *     HIDE POPOVERS UNTIL, its TOPMOST POPOVER ANCESTOR and its POPOVER SHOWING STATE — and with §6.6.4's
- *     FOCUS DELEGATE exported from core/html/focus.c. Not one of those is copied here: hide popovers until is
- *     stated over §6.12's showing hint popover list, its hint stack parent and its hide popover stack until,
- *     all three of which stay STATIC in that file, so §6.12's list algebra has exactly one reading in this
- *     build. A copy would not merely duplicate it — a popover left showing over a modal dialog is precisely
- *     what those steps prevent, so a drifted copy would be wrong on the screen.
- *   - HTML §6.3.1 Modal dialogs and inert subtrees' BLOCKED BY A MODAL DIALOG, which show a modal dialog step
- *     14 states and step 15 performs. It is DERIVED over css-position-4 §3's top layer and stores nothing, and
- *     core/html/focus.c's inert walk is its consumer — a clause that walk could not have before this file put
- *     a `dialog` in the layer.
- *
- * THE FOUR `realm_awaits` THAT STOOD IN THIS FILE ARE GONE, AND NOT BECAUSE THE MEMBERS THEY NAMED LANDED.
- * Each guarded a step whose only producer was said to be `show()`, `showModal()` or `requestClose()`, and each
- * step is now WRITTEN: is modal has storage and steps 6, 7 and 8 read and clear it, steps 10 and 11 clear the
- * two request-close fields that `requestClose()` writes, and step 12 restores the previously focused element —
- * which core/html/popover.c has been writing all along, so that probe was naming ONE producer of a field with
- * TWO and would have gone on reporting a reachable step as unreachable. That is §realm.h's own limit arriving
- * from the other side: the instrument asks whether a MEMBER is installed, and a step is owed work by whatever
- * WRITES its operand.
- *
- * THE STATE IS PER-FLOW BY CONSTRUCTION. Every one of this element's facts lives in an own slot on its wrapper
- * under a Symbol this file minted and never published, and the per-Document list is an Array on the Document's.
- * A slot written as a property write is captured by the COW delta, so two forked arms that close the same
- * dialog with two different submitters each read back their own `returnValue`, and a parked flow resumes with
- * the one it had. The `open` attribute is the DOM's and time-travels through dom_cow for the same reason. */
+/* HTML §4.11.4 "The dialog element": the members of HTMLDialogElement, the element's state, and the algorithms the
+   section names. Also §3.1.1's open dialogs list and §6.3.1's blocked by a modal dialog.
+
+   A dialog's close watcher follows its `open` attribute and no member establishes one. The attribute change steps
+   and the insertion steps run the dialog setup steps, which set it; the attribute change steps and the removing
+   steps run the cleanup steps, which destroy it. So markup's `<dialog open>` has one without a call, and the
+   algorithms that need one assert it.
+
+   The state is per flow: each field is a slot on the element's or the Document's wrapper, written as a property. */
+
+/* Named residual. Not covered: the command steps for dialog elements. No click on `<button commandfor
+   command="show-modal">` opens a dialog, nor do "close" and "request-close" close one. Next diff builds: these
+   steps and is valid command steps, called from §4.10.6 "The button element"'s activation behavior, with the
+   button as the source. Absence shows as: a dialog that such a button opens never matching `:modal`. */
+
+/* Named residual. Not covered: §4.11.5 "Dialog light dismiss". Next diff builds: light dismiss open dialogs
+   over the open dialogs list, with the Document's dialog pointerdown target, called from
+   core/input/mouse_event_manager.c's pointer events. Absence shows as: a click outside an open `<dialog
+   closedby=any>` leaving it open. */
 
 #include <string.h>
 
@@ -79,40 +47,24 @@
 #include "core/realm.h"
 #include "solver/dom_cow.h"
 
-/* §4.11.4's two state strings. They are the values the standard writes into `oldState` and `newState`, and they
-   are named once because the toggle task carries one of them across a suspension. */
+/* The two states the toggle events name. */
 static const char DIALOG_STATE_OPEN[]   = "open";
 static const char DIALOG_STATE_CLOSED[] = "closed";
 
-/* §4.11.4's OWN PER-ELEMENT AND PER-DOCUMENT STATE, EVERY FIELD IN ONE TABLE. Each is a slot on the object's
-   wrapper under a private Symbol this file mints and never publishes, so a write is a property write the heap
-   COW delta captures: two forked arms that open the same dialog read back their own `returnValue`, their own
-   is modal and their own close watcher, and a parked flow resumes with the ones it had. The table replaced
-   three hand-rolled key/atom pairs — with six more fields arriving at once, three spellings of one mechanism
-   is the shape that drifts, and a name table beside the enum is what makes a heap dump say whose slot it is.
-   AN ABSENT SLOT IS THE INITIAL VALUE THE STANDARD NAMES, for every row: the empty string for `returnValue`,
-   null for the tracker, the watcher and the two request-close fields, false for the two booleans, and the
-   empty list for the open dialogs list. So a dialog a page never touches costs nothing. */
+/* The state, one slot each under a private symbol. An absent slot is the initial value the standard gives the
+   field. */
 enum {
-    DS_RETURN_VALUE = 0,     /* "the returnValue IDL attribute … when the element is created … the empty string" */
-    DS_TRACKER,              /* "dialog toggle task tracker … initially null" — the slot holds its OLD STATE… */
-    DS_TRACKER_TASK,         /* …and its TASK, as the JSTaskHandle JS_EnqueueCallTask answered, in a BigInt so
-                                the full 64 bits survive. Two slots and not one because the tracker IS two
-                                fields; they are written and cleared together, which the read asserts. */
-    DS_IS_MODAL,             /* "Each dialog element has an is modal boolean, initially false" */
-    DS_CLOSE_WATCHER,        /* "Each dialog element has a close watcher … initially null" */
-    DS_REQ_CLOSE_RETURN,     /* "… a request close return value, which is a string or null, initially null" */
-    DS_REQ_CLOSE_SOURCE,     /* "… a request close source element, which is an element or null, initially null" */
-    DS_ENABLE_CW_REQ_CLOSE,  /* "… an enable close watcher for request close boolean, initially false" */
-    /* "Each HTML element has a previously focused element, which is null or an element, and it is initially
-       null." An HTML ELEMENT'S field declared by §4.11.4, so it is this file's and is exported — §6.12 The
-       popover attribute writes the same one, and html_dialog.h says at length why there may not be two. */
+    DS_RETURN_VALUE = 0,     /* "" at creation */
+    DS_TRACKER,              /* the dialog toggle task tracker's old state */
+    DS_TRACKER_TASK,         /* and its task, a JSTaskHandle in a BigInt; both or neither */
+    DS_IS_MODAL,             /* initially false */
+    DS_CLOSE_WATCHER,        /* initially null */
+    DS_REQ_CLOSE_RETURN,     /* request close return value, initially null */
+    DS_REQ_CLOSE_SOURCE,     /* request close source element, initially null */
+    DS_ENABLE_CW_REQ_CLOSE,  /* enable close watcher for request close, initially false */
+    /* Every HTML element has this one, and §6.12 "The popover attribute" writes it too. */
     DS_PREV_FOCUSED,
-    /* HTML §3.1.1 The Document object: "Each Document has an open dialogs list, which is a list of dialog
-       elements, initially empty." A DOCUMENT's field, held on the Document wrapper as a JS Array for
-       §PLATFORM-DATA-A-FLOW-QUEUES-IS-A-JS-VALUE's reason — the dialog setup and cleanup steps append to it and
-       remove from its MIDDLE, and a malloc'd list captured as pointers reverts the pointers on a context
-       switch and leaves the nodes reachable from nothing. */
+    /* A Document's open dialogs list (§3.1.1), an Array on its wrapper. */
     DS_DOC_OPEN_DIALOGS,
     DS_SLOT_N
 };
@@ -133,7 +85,7 @@ static int     g_id_request_close = -1;
 static int     g_id_show = -1;
 static int     g_id_show_modal = -1;
 
-/* The slot's value, or JS_UNDEFINED for "the initial value the standard names". OWNED. */
+/* The slot's value, owned; JS_UNDEFINED for its initial value. */
 static JSValue ds_get(JSContext *ctx, JSValueConst obj, int slot)
 {
     JSValue v;
@@ -146,8 +98,7 @@ static JSValue ds_get(JSContext *ctx, JSValueConst obj, int slot)
     return JS_UNDEFINED;
 }
 
-/* CONSUMES `v`. CONFIGURABLE AND WRITABLE because every one of these is written again — a slot defined with no
-   flags makes the second write a silent no-op. */
+/* Consumes `v`. Writable, since every slot is written again. */
 static void ds_set(JSContext *ctx, JSValueConst obj, int slot, JSValue v)
 {
     DCHECK(slot >= 0 && slot < DS_SLOT_N, "a §4.11.4 state slot was written by an index this file has no name for");
@@ -155,8 +106,7 @@ static void ds_set(JSContext *ctx, JSValueConst obj, int slot, JSValue v)
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 }
 
-/* Back to the initial value the standard names — the ABSENCE, so "set X to null" and "set X to false" are the
-   same operation on the same slot and neither leaves a value behind for a later read to find. */
+/* Back to the initial value. */
 static void ds_clear(JSContext *ctx, JSValueConst obj, int slot)
 {
     JS_DeleteProperty(ctx, (JSValue)obj, g_slot_atom[slot], 0);
@@ -171,9 +121,7 @@ static bool ds_flag(JSContext *ctx, JSValueConst obj, int slot)
     return set;
 }
 
-/* "… is null" for a slot whose initial value is the standard's null — asked without leaving the read behind,
-   because a DCHECK's condition must be side-effect-free and an owned value dropped inside one is a leak the
-   runtime's own walk reports and nobody can trace. */
+/* Whether a slot whose initial value is null still has it. */
 static bool ds_is_null(JSContext *ctx, JSValueConst obj, int slot)
 {
     JSValue v = ds_get(ctx, obj, slot);
@@ -183,9 +131,7 @@ static bool ds_is_null(JSContext *ctx, JSValueConst obj, int slot)
     return null;
 }
 
-/* A slot whose initial value is the standard's null, AS the standard's null — JS_NULL rather than the
-   JS_UNDEFINED the absence is spelled with, because every caller of these compares against "null" and one that
-   was handed `undefined` would have to know this file's encoding. OWNED. */
+/* The slot's value, owned, with null as JS_NULL. */
 static JSValue ds_get_or_null(JSContext *ctx, JSValueConst obj, int slot)
 {
     JSValue v = ds_get(ctx, obj, slot);
@@ -211,7 +157,6 @@ static lxb_dom_element_t *dialog_elem_of(JSValueConst v)
     return html_dialog_is_dialog(n) ? lxb_dom_interface_element(n) : NULL;
 }
 
-/* "If subject does not have an open attribute" — asked of §4.9's attribute LIST. */
 static bool dialog_has_open(lxb_dom_element_t *el)
 {
     return el != NULL && dom_attr_get_ns(el, NULL, "open") != NULL;
@@ -219,16 +164,12 @@ static bool dialog_has_open(lxb_dom_element_t *el)
 
 /* ---- the returnValue IDL attribute --------------------------------------------------------------------------- */
 
-/* "When the element is created, it must be set to the empty string" — so an ABSENT slot is the empty string,
-   which is also what makes this cost nothing for the dialogs a page never closes. */
 static JSValue js_dialog_get_return_value(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue v;
 
     (void)magic;
-    /* WEB IDL §3.7.6 Attributes' BRAND CHECK, and it is a THROW rather than an assert: a page reaches an
-       accessor off the
-       prototype with `.call` on anything at all, so the receiver is the PAGE's input. */
+    /* The receiver is the page's, since an accessor can be called on anything. */
     if (!dialog_elem_of(this_val))
         return JS_ThrowTypeError(ctx, "HTMLDialogElement.returnValue read on something that is not a <dialog> "
                                       "element");
@@ -239,8 +180,6 @@ static JSValue js_dialog_get_return_value(JSContext *ctx, JSValueConst this_val,
     return v;
 }
 
-/* "On setting, it must be set to the new value." CONFIGURABLE AND WRITABLE because it is written again on every
-   close, and a slot defined with no flags makes the second write a silent no-op. */
 static void dialog_set_return_value(JSContext *ctx, JSValueConst dialog, JSValueConst v)
 {
     DCHECK(JS_IsString(v), "the dialog return value was set to something that is not a string — the IDL types "
@@ -258,36 +197,9 @@ static JSValue js_dialog_set_return_value(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-/* ---- §4.11.4's `closedby` CONTENT ATTRIBUTE, its COMPUTED CLOSED-BY STATE, and the `closedBy` member --------
- *
- * WHY THIS MEMBER AND NOT `showModal()`, WHICH IS THE ONE EVERY BUNDLE CALLS. Because `showModal()` sits on top
- * of this and not beside it. §4.11.4's show a modal dialog is 20 steps whose step 12 is "Assert: subject's close
- * watcher is not null" — it does not ESTABLISH the watcher, it asserts one is already there, because its step 11
- * adds the `open` attribute and §4.11.4's attribute change steps step 6 runs the dialog setup steps, whose step 5
- * is "Set the dialog close watcher with subject". Set the dialog close watcher is 3 steps whose step 3 establishes
- * the watcher with three algorithms, and the third of them is, whole: "getEnabledState being to return true if
- * dialog's enable close watcher for request close is true or dialog's computed closed-by state is not None;
- * otherwise false."
- *
- * So the COMPUTED CLOSED-BY STATE is a hard input to the establish that §6.10.2's manager arithmetic runs on, and
- * it is the deepest thing under showModal's step 12 that nothing in this build supplies. Landing it first is
- * §Do-subproblems-IN-ORDER, and it is also §4.11.4's OWN IDL ORDER: the interface declares `open`, `returnValue`,
- * `closedBy`, `show()`, `showModal()`, `close()`, `requestClose()`, and `closedBy` is the next member after the
- * two this file already builds.
- *
- * STEP NUMBERS HERE ARE DEPTH-TRACKED AND NOT `<li>` COUNTS, and for this algorithm the two disagree. Retrieve a
- * dialog's computed closed-by state is TWO steps, whose step 1 CONTAINS a nested two-item list; a flat count of
- * `<li>`s reports four and would renumber "step 2" as "step 4". The committed step corpus agrees at two, and
- * agrees at 20 for show a modal dialog, 11 for `show()`, 3 for set the dialog close watcher, 5 for the dialog
- * setup steps and 13 for close the dialog — which is the number this file's close-the-dialog run already uses. */
+/* ---- the `closedby` attribute and the computed closed-by state ---- */
 
-/* §4.11.4's keyword/state table, verbatim in the standard's own order and brief descriptions: `any` is the Any
-   state ("Close requests or clicks outside close the dialog."), `closerequest` is the Close Request state
-   ("Close requests close the dialog."), and `none` is the None state ("No user actions automatically close the
-   dialog.").
-   AUTO IS A STATE WITH NO KEYWORD, which is why it is not a row here: "The closedby attribute's invalid value
-   default and missing value default are both the Auto state." §2.3.3's canonical keyword of a state with no
-   keyword does not exist, and the getter below asserts it never has to ask for one. */
+/* The Auto state is the missing and the invalid value default, and has no keyword. */
 enum {
     DIALOG_CLOSEDBY_AUTO = 0,
     DIALOG_CLOSEDBY_ANY,
@@ -301,12 +213,7 @@ static const EnumeratedKeyword DIALOG_CLOSEDBY_KW[] = {
     { NULL, 0 }
 };
 
-/* §4.11.4's "To retrieve a dialog's computed closed-by state, given a dialog dialog:", 2 steps.
-   THE EMPTY VALUE DEFAULT IS THE INVALID ONE because §4.11.4 declares no empty value default — which is
-   core/html/enumerated_attribute.h's own stated reduction of §2.3.3 for an attribute that names only two of the
-   three special states, and not a guess made here. */
-/* TAKES THE WRAPPER AND NOT THE RAW ELEMENT, because step 1.1 reads a per-element SLOT and this file's slots
-   hang off the wrapper — which is what makes them per-flow. Its callers each already have one. */
+/* Retrieve a dialog's computed closed-by state. Never Auto. */
 static int dialog_computed_closed_by_state(JSContext *ctx, JSValueConst dialog)
 {
     lxb_dom_element_t *el = dialog_elem_of(dialog);
@@ -317,36 +224,22 @@ static int dialog_computed_closed_by_state(JSContext *ctx, JSValueConst dialog)
                        "later owes the same");
     state = enumerated_attribute_state(el, "closedby", DIALOG_CLOSEDBY_KW,
                                        DIALOG_CLOSEDBY_AUTO,   /* missing value default */
-                                       DIALOG_CLOSEDBY_AUTO,   /* no empty value default: §2.3.3 step 4 runs */
+                                       DIALOG_CLOSEDBY_AUTO,   /* none declared: §2.3.3 step 4 runs */
                                        DIALOG_CLOSEDBY_AUTO);  /* invalid value default */
     if (state == DIALOG_CLOSEDBY_AUTO) {                                                          /* step 1 */
-        /* Step 1.1 — "If dialog's is modal is true, then return Close Request." The boolean is REAL per-element
-           state now (see the slot table above), so this is the read the standard asks for rather than a
-           condition standing in for one. A `realm_awaits` stood here naming `showModal()` as the producer that
-           would give it work; the producer for the STORAGE is the flag itself, which close the dialog step 8
-           and the removing steps' step 3 already clear, so the probe is retired with the thing it was waiting
-           for rather than left to report a built capability as absent. */
         if (ds_flag(ctx, dialog, DS_IS_MODAL)) return DIALOG_CLOSEDBY_CLOSE_REQUEST;              /* step 1.1 */
         return DIALOG_CLOSEDBY_NONE;                                                              /* step 1.2 */
     }
     return state;                                                                                 /* step 2 */
 }
 
-/* §4.11.4: "The closedBy getter steps are to return the keyword corresponding to the computed closed-by state
-   given this."
-   THE TWO ASSERTS ARE TWO-SIDED AND NEITHER STANDS ON PAGE INPUT. The attribute's VALUE is the page's, and it is
-   never asserted on: §2.3.3's determine the state maps every unrecognised value to the invalid value default, so
-   `<dialog closedby=nonsense>` is Auto and not an error. What IS asserted is the answer THIS file computed —
-   the algorithm above returns Close Request or None from step 1 and a keyword-bearing state from step 2, so Auto
-   can never reach here and a canonical keyword always exists. */
+/* The keyword of the computed state, which always has one. */
 static JSValue js_dialog_get_closed_by(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_element_t *el;
     int state;
 
     (void)magic;
-    /* Web IDL §3.7.6 Attributes' BRAND CHECK, a THROW and not an assert for the reason `returnValue`'s getter
-       states above: the receiver is whatever the page called the accessor with. */
     if (!(el = dialog_elem_of(this_val)))
         return JS_ThrowTypeError(ctx, "HTMLDialogElement.closedBy read on something that is not a <dialog> "
                                       "element");
@@ -360,17 +253,7 @@ static JSValue js_dialog_get_closed_by(JSContext *ctx, JSValueConst this_val, in
     return JS_NewString(ctx, enumerated_attribute_canonical_keyword(DIALOG_CLOSEDBY_KW, state));
 }
 
-/* The IDL is `[CEReactions, ReflectSetter] attribute DOMString closedBy`, so the SETTER is §2.6.1's plain "set
-   the content attribute with the given value" while the getter above is §4.11.4's own algorithm — the same
-   asymmetry `autocapitalize` has, and the same reason neither can be a reflection-registry row.
-   IT HANDS OVER THE VALUE AND NEVER A `char *`. core/dom/element.h's two accessor pairs differ in exactly this,
-   and its own prose says so at length: the JSValue form records the taint and stores the shape, while the
-   `char *` form runs a ToString that provenance does not survive — so that form ASSERTS on a concolic rather
-   than silently flattening one. (Paraphrased and deliberately NOT quoted: a quoted run standing beside a
-   citation is read as the STANDARD's words, and engine/citegen.mjs cannot tell a fabricated sentence from a
-   piece of this tree quoting itself — which is the note core/html/close_watcher.c's own close-action arm
-   leaves for the same reason.) `dialog.closedBy = location.hash.slice(1)` is an ordinary thing for a page to
-   write, so taking the C-string form here would trade a solved attacker-source derivation for an abort. */
+/* `[ReflectSetter]`. The value goes over as a JSValue, which keeps the provenance of an unknown string. */
 static JSValue js_dialog_set_closed_by(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     (void)magic;
@@ -381,15 +264,9 @@ static JSValue js_dialog_set_closed_by(JSContext *ctx, JSValueConst this_val, JS
     return JS_UNDEFINED;
 }
 
-/* ---- §4.11.4's OWN STATE, AS THE PLATFORM ASKS FOR IT ---------------------------------------------------------
- *
- * Six of the ten rows above are read by somebody who is not this file, and each of those is exported rather
- * than reached for: §6.12 The popover attribute asks whether a `dialog` is modal and writes the previously
- * focused element, and §6.10.2 Close watcher infrastructure's DIALOG arm asks for the two request-close fields
- * and for the enabled state. What is NOT exported is the writing of anything §4.11.4 alone writes. */
+/* ---- the state, for the files that read it ---- */
 
-/* "Let document be element's node document" — as the Document's WRAPPER, which is what the per-Document slot
-   hangs off. OWNED; JS_NULL for an element with no owner document, which no element in a live tree is. */
+/* The element's node document, as its wrapper. Owned. */
 static JSValue dialog_document_of(JSContext *ctx, JSValueConst el)
 {
     lxb_dom_node_t *n = node_of(el);
@@ -398,9 +275,8 @@ static JSValue dialog_document_of(JSContext *ctx, JSValueConst el)
     return node_wrap(ctx, lxb_dom_interface_node(n->owner_document));
 }
 
-/* The REALM whose active document is this element's node document — §4.11.4's "dialog's relevant global
-   object", and what "is not fully active" is asked in. NULL for a document no navigable holds, which is
-   exactly the answer to that question. */
+/* The realm whose active document is the element's node document, or NULL. A Document with no such realm is not
+   fully active. */
 static JSContext *dialog_document_realm(JSValueConst el)
 {
     lxb_dom_node_t *n = node_of(el);
@@ -411,10 +287,6 @@ static JSContext *dialog_document_realm(JSValueConst el)
 
 bool html_dialog_is_modal(JSContext *ctx, JSValueConst el)
 {
-    /* Asked of ANY element by §6.12's check popover validity, whose disjunct is "element is a dialog element
-       and its is modal is set to true" — so the local-name conjunct is answered here and the caller states one
-       question. A non-dialog carries no such slot, so the flag read would answer false anyway; the explicit
-       test is what makes that a fact rather than an accident of which Symbols this file mints. */
     if (!dialog_elem_of(el)) return false;
     return ds_flag(ctx, el, DS_IS_MODAL);
 }
@@ -452,34 +324,22 @@ bool html_dialog_close_watcher_enabled(JSContext *ctx, JSValueConst dialog)
            "§6.10.2's GET ENABLED STATE for the DIALOG kind was asked of something that is not a `dialog` "
            "element — the only establisher of that kind passes the dialog as the watcher's subject, and "
            "close_watcher.c reads that same subject back");
-    /* "…to return true if dialog's enable close watcher for request close is true or dialog's computed
-       closed-by state is not None; otherwise false." The first disjunct is what `requestClose()` raises across
-       its own step 7, so a dialog whose closedby is None still answers an explicit request. */
+    /* requestClose() raises the first for the length of its request, so a dialog whose state is None still
+       answers it. */
     if (ds_flag(ctx, dialog, DS_ENABLE_CW_REQ_CLOSE)) return true;
     return dialog_computed_closed_by_state(ctx, dialog) != DIALOG_CLOSEDBY_NONE;
 }
 
-/* ---- HTML §6.3.1 Modal dialogs and inert subtrees ---------------------------------------------------------
- *
- * "A Document document is BLOCKED BY A MODAL DIALOG subject if subject is the topmost dialog element in
- * document's top layer. While document is so blocked, every node that is connected to document, with the
- * exception of the subject element and its flat tree descendants, must become inert."
- *
- * IT IS DERIVED AND NOTHING STORES IT, WHICH IS WHY show a modal dialog's STEP 14 WRITES NO FIELD. That step
- * reads "Set subject's node document to be blocked by the modal dialog subject", and a bit set there would be
- * a second answer to a question css-position-4 §3's top layer already answers — with the two free to disagree
- * the moment §4.11.4's own removing steps take the element out of the layer, or a rendering update processes a
- * pending removal, neither of which is a place anybody would remember to clear a flag. So step 14 is PERFORMED
- * BY STEP 15, which adds the subject to the top layer and thereby makes it the topmost `dialog` in it, and
- * step 14's site carries the two-sided assert instead of a write.
- *
- * "TOPMOST" IS css-position-4 §3's OWN ORDER, read through core/css/top_layer.h's walk rather than by indexing
- * the set here — "the last element in the top layer is rendered on top of everything else" — and that walk
- * reads the `top layer` rather than §3.3's "is in the top layer", which is the reading §6.3.1 wants: a modal
- * dialog whose removal is pending is still rendered, so it still blocks, until a rendering update processes it.
- *
- * It runs no page code: a backwards walk of an Array with a local-name predicate. OWNED, JS_NULL for a document
- * no modal dialog blocks. */
+/* ---- HTML §6.3.1 "Modal dialogs and inert subtrees" ---- */
+
+/* A Document is blocked by the topmost dialog of its top layer. Derived from the layer at each question and
+   stored nowhere.
+
+   Named residual. Not covered: Chromium's narrower reading, where only a dialog that is modal and whose removal
+   from the top layer is not pending blocks (Document::ActiveModalDialog, 159.0.8154.112). Next diff builds:
+   both conditions in the predicate below. Absence shows as: close() not giving the focus back, and `focus()` on
+   anything outside doing nothing until the next rendering update; and a `<dialog popover>` shown by
+   showPopover() making the rest of the page inert. Chrome 159.0.8154.112 moves the focus in all three. */
 static bool dialog_topmost_dialog_pred(JSContext *ctx, JSValueConst el, void *opaque)
 {
     (void)ctx;
@@ -505,36 +365,21 @@ bool html_dialog_node_is_blocked_by_modal_dialog(JSContext *ctx, const lxb_dom_n
     doc = node_wrap(ctx, lxb_dom_interface_node(n->owner_document));
     subject = html_dialog_blocked_by_modal_dialog(ctx, doc);
     JS_FreeValue(ctx, doc);
-    if (JS_IsNull(subject)) return false;                     /* the document is blocked by nothing */
+    if (JS_IsNull(subject)) return false;
     sn = node_of(subject);
     JS_FreeValue(ctx, subject);
     DCHECK(sn != NULL, "§6.3.1's topmost `dialog` in a top layer has no element node — the set holds element "
                        "wrappers and nothing else puts a value in it");
-    /* "every node that is CONNECTED TO document" — a node the tree no longer holds is not made inert by
-       anything, which is also what keeps a detached subtree focusable while a modal dialog is up. */
+    /* A node that is not connected is never blocked. */
     if (!node_is_connected((lxb_dom_node_t *)n)) return false;
-    /* "with the exception of the SUBJECT ELEMENT and its FLAT TREE DESCENDANTS". The inclusive half is one
-       comparison here and the strict half is CSS Scoping §4.1's relation, asked of the ONE walk this build has
-       (see core/html/popover.h for why that door is where it is). */
     if (n == sn) return false;
     blocked = !popover_flat_tree_descendant_of(ctx, n, sn);
     return blocked;
 }
 
-/* ---- HTML §3.1.1 The Document object's OPEN DIALOGS LIST -------------------------------------------------------
- *
- * "Each Document has an open dialogs list, which is a list of dialog elements, initially empty." §4.11.4's
- * dialog setup steps append to it and its cleanup steps remove from it; §4.11.5 Dialog light dismiss is what
- * READS it, asking whether it is empty and walking it — which is the reader this build does not have yet.
- *   A NAMED RESIDUAL, because the list is CORRECT and its only reader today is the setup steps' own step-3
- * assertion. NOT COVERED: §4.11.5's light dismiss, whose `pointerdown`/`pointerup` steps are stated over this
- * list and over the DIALOG POINTERDOWN TARGET that has no storage here. THE NEXT DIFF builds §4.11.5 and reads
- * this list from it. HOW ITS ABSENCE WOULD SHOW: a click outside an `<dialog closedby=any>` closes nothing,
- * where a browser closes the dialog. The list is written NOW rather than with that section because §4.11.4's
- * own setup steps are what write it and they are here. */
+/* ---- the open dialogs list ---- */
 
-/* The document's list, minted on first append. OWNED; JS_UNDEFINED when the document has never had one, which
-   is the standard's empty list and is what every read below treats it as. */
+/* The Document's list, owned. JS_UNDEFINED when it has none and `create` is false: the empty list. */
 static JSValue dialog_open_dialogs_list(JSContext *ctx, JSValueConst doc, bool create)
 {
     JSValue list = ds_get(ctx, doc, DS_DOC_OPEN_DIALOGS);
@@ -563,8 +408,7 @@ static uint32_t dialog_list_len(JSContext *ctx, JSValueConst list)
     return n;
 }
 
-/* Infra's "list contains" over the ONE identity a wrapper has — two wrappers of one element are one object in
-   this engine, so pointer equality IS the standard's identity here. −1 for absent. */
+/* By identity, since a node has one wrapper. -1 when absent. */
 static int64_t dialog_list_index_of(JSContext *ctx, JSValueConst list, JSValueConst el)
 {
     uint32_t n = dialog_list_len(ctx, list), i;
@@ -579,9 +423,7 @@ static int64_t dialog_list_index_of(JSContext *ctx, JSValueConst list, JSValueCo
     return -1;
 }
 
-/* Infra's list "remove" of the item at `at`, over the engine's own array: the later items move down one and the
-   length drops by one. Not `Array.prototype.splice`, which is a page-replaceable property and a step machine
-   that only the interpreter's dispatch may drive. */
+/* Not through Array.prototype.splice, which a page can replace. */
 static void dialog_list_remove_at(JSContext *ctx, JSValueConst list, uint32_t at)
 {
     uint32_t n = dialog_list_len(ctx, list), i;
@@ -593,43 +435,20 @@ static void dialog_list_remove_at(JSContext *ctx, JSValueConst list, uint32_t at
           "a Document's open dialogs list could not be shortened");
 }
 
-/* ---- §4.11.4's CLOSE WATCHER: set it, the setup steps, the cleanup steps, and the two DOM hooks that run them
- *
- * WHAT THIS CHAIN IS AND WHY IT IS NOT PART OF ANY METHOD. `showModal()`'s step 12 is "Assert: subject's close
- * watcher is not null" — it does not establish one. Its step 11 adds the `open` attribute, and everything
- * below is what that write sets off: the attribute change steps run the dialog setup steps, whose step 5 sets
- * the dialog close watcher, whose step 3 establishes it. So the chain is reachable with NO member call at all —
- * `d.open = true` on a connected `<dialog>` establishes a watcher and `d.removeAttribute("open")` destroys it —
- * and it is the subproblem every one of §4.11.4's four methods stands on.
- *
- * THERE ARE TWO HOOKS AND NOT ONE, AND MISSING THE SECOND WOULD HAVE PUT AN ABORT ON ORDINARY MARKUP. The
- * attribute change steps' step 5 returns for an element that is not connected, and the standard's note beside
- * it says why: "This ensures that the dialog setup steps are not run on nodes that are disconnected, which
- * would result in a close watcher being established." A parsed `<dialog open>` has its attribute set BEFORE it
- * is inserted, so those steps see a disconnected node and do nothing — and the DIALOG HTML ELEMENT INSERTION
- * STEPS, 2 steps, are what cover it: they run the setup steps for a node that arrives already open. Between
- * the two hooks every edge that can make a dialog open-and-connected runs the setup steps exactly once, which
- * is what lets request to close the dialog ASSERT at its step 3 rather than test.
- *   THAT SECOND HOOK IS EASY TO MISS AND WAS MISSED HERE FOR ONE READING: §4.11.4 gives its setup steps,
- * cleanup steps and removing steps each a `<dfn>` of their own and gives the insertion steps NONE — they hang
- * off the shared "HTML element insertion steps" link — so an enumeration built from the section's definitions
- * is complete and wrong. It was caught by asking what `<dialog open>` in markup does at step 3's assert, which
- * is the question an enumeration cannot ask itself. */
+/* ---- the close watcher and the three hooks that keep it ---- */
 
-/* §4.11.4's "To SET THE DIALOG CLOSE WATCHER, given a dialog element dialog:", 3 steps. */
+/* Set the dialog close watcher. */
 static void dialog_set_close_watcher(JSContext *ctx, JSValueConst dialog)
 {
     JSContext *wctx = dialog_document_realm(dialog);
 
-    /* Step 1. */
     DCHECK(ds_is_null(ctx, dialog, DS_CLOSE_WATCHER),
            "§4.11.4's set the dialog close watcher step 1 asserts the dialog's close watcher is null, and this "
            "one already has one — its only caller is the dialog setup steps, which the attribute change steps "
            "reach only when the `open` attribute went from absent to present, and the cleanup steps clear the "
            "field on the mirror transition. A watcher here means one of those two edges was missed and the "
            "manager is holding a watcher nothing will ever destroy");
-    /* Step 2, BOTH conjuncts. The realm is the second of them: a Document no navigable holds is not fully
-       active, so a NULL realm is that half of the assertion answering false rather than a missing pointer. */
+    /* Step 2. A Document with no realm is not fully active. */
     DCHECK(dialog_has_open(dialog_elem_of(dialog)),
            "§4.11.4's set the dialog close watcher step 2 asserts the dialog has an open attribute — the setup "
            "steps assert the same thing at their own step 1, so a failure here is a `beforetoggle` listener "
@@ -638,18 +457,12 @@ static void dialog_set_close_watcher(JSContext *ctx, JSValueConst dialog)
            "§4.11.4's set the dialog close watcher step 2 asserts the dialog's node document is fully active — "
            "the attribute change steps' step 4 refuses a document that is not, so this is the two-sided half "
            "of that guard");
-    /* Step 3 — "Set dialog's close watcher to the result of establishing a close watcher given dialog's
-       relevant global object, with: …". The three algorithms travel as core/html/close_watcher.h's DIALOG
-       kind, which is where that header states them and why a kind id can hold three algorithms where a JS
-       closure and a C function pointer cannot; this supplies the WINDOW and the SUBJECT, the only two things
-       establish takes that vary. THE SUBJECT IS THE DIALOG ELEMENT, because all three of its algorithms are
-       stated over it — the cancel action fires at it, the close action closes it, and the enabled state reads
-       two of its fields. */
+    /* Step 3. The kind stands for the three algorithms, which close_watcher.c runs over the subject. */
     ds_set(ctx, dialog, DS_CLOSE_WATCHER,
            close_watcher_establish(wctx, CLOSE_WATCHER_KIND_DIALOG, dialog));
 }
 
-/* §4.11.4's "DIALOG SETUP STEPS, given a dialog element subject", 5 steps. */
+/* The dialog setup steps. */
 static void dialog_setup_steps(JSContext *ctx, JSValueConst subject)
 {
     JSValue doc = dialog_document_of(ctx, subject);
@@ -673,15 +486,13 @@ static void dialog_setup_steps(JSContext *ctx, JSValueConst subject)
     dialog_set_close_watcher(ctx, subject);                                                    /* step 5 */
 }
 
-/* §4.11.4's "DIALOG CLEANUP STEPS, given a dialog element subject", 2 steps. */
+/* The dialog cleanup steps. */
 static void dialog_cleanup_steps(JSContext *ctx, JSValueConst subject)
 {
     JSValue doc = dialog_document_of(ctx, subject);
     JSValue watcher;
 
-    /* Step 1 — Infra's "remove", which is a no-op for an item the list does not hold. A dialog whose setup
-       steps never ran (a parsed `<dialog open>`, the standard's own case) reaches here on its removal and has
-       no entry, so the absence is ordinary rather than a fault. */
+    /* Step 1. A dialog that was never set up, such as one opened while disconnected, is not in the list. */
     if (JS_IsObject(doc)) {
         JSValue list = dialog_open_dialogs_list(ctx, doc, /*create*/ false);
 
@@ -693,24 +504,12 @@ static void dialog_cleanup_steps(JSContext *ctx, JSValueConst subject)
         JS_FreeValue(ctx, list);
     }
     JS_FreeValue(ctx, doc);
-    /* §4.11.4's step 2 — "If subject's close watcher is not null: Destroy subject's close watcher. Set
-       subject's close watcher to null." §6.10.2's destroy is idempotent and reads and writes only the manager,
-       so it is a plain call.
-       THE CONDITION IS ASKED WITHOUT TAKING THE VALUE, so the step reads as the sentence it implements and the
-       arm that needs the watcher is the only thing that owns one. */
+    /* Step 2. */
     if (!ds_is_null(ctx, subject, DS_CLOSE_WATCHER)) {
         JSContext *wctx = dialog_document_realm(subject);
 
-        /* "DESTROY subject's close watcher" IS A REMOVAL FROM THAT WATCHER'S WINDOW'S MANAGER, and §6.10.2
-           keeps the manager as a per-realm record — so when the dialog's node document has stopped being any
-           realm's active document, the manager it was in is gone with the realm and there is nothing left to
-           remove it from. The work is EMPTY rather than skipped, which is why this is a condition evaluated at
-           the step that asks it and not an assert: a page that keeps a reference to a navigated-away
-           same-origin document and removes a `<dialog open>` out of it is in exactly that state, and its
-           bytes are the PAGE's rather than a value this file computed.
-           THE CLEAR BELOW IS NOT PART OF THAT CONDITION. §4.11.4's step 2 has a second half — "Set subject's
-           close watcher to null" — and it is true on both arms — the field must stop naming a watcher whose manager no
-           longer exists, or a later setup step's step-1 assert fires on a dialog that is legitimately fresh. */
+        /* A watcher is held by its realm's manager. A Document that is no longer active has neither, and only
+           the field is cleared. */
         if (wctx != NULL) {
             watcher = ds_get(ctx, subject, DS_CLOSE_WATCHER);
             close_watcher_destroy(wctx, watcher);
@@ -726,19 +525,16 @@ void html_dialog_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
     JSContext *rctx;
     JSValue subject;
 
-    /* "…are used for dialog elements": §4.9's list is one hook for every element, so the local name of the
-       ELEMENT is asked before any of the six steps, which are stated only for this one. */
     if (!html_dialog_is_dialog(lxb_dom_interface_node(el))) return;
-    if (ns != NULL) return;                                                                    /* step 1 */
-    if (strcmp(local, "open") != 0) return;                                                    /* step 2 */
+    if (ns != NULL) return;                                                                    /* HTML §2.1.4 */
+    if (strcmp(local, "open") != 0) return;                                                    /* step 1 */
     subject = node_wrap(ctx, lxb_dom_interface_node(el));
-    if (val == NULL && old_val != NULL) dialog_cleanup_steps(ctx, subject);                    /* step 3 */
-    /* Step 4 — "If element's node document is not fully active, then return." A Document no navigable holds is
-       not fully active, so a NULL realm IS that answer rather than a missing pointer. */
+    if (val == NULL && old_val != NULL) dialog_cleanup_steps(ctx, subject);                    /* step 2 */
+    /* Step 3. Outside a connected element in a fully active document there is no Window to hold a watcher. */
     rctx = dialog_document_realm(subject);
     if (rctx == NULL || !document_fully_active(rctx)) { JS_FreeValue(ctx, subject); return; }
-    if (!node_is_connected(lxb_dom_interface_node(el))) { JS_FreeValue(ctx, subject); return; }/* step 5 */
-    if (val != NULL && old_val == NULL) dialog_setup_steps(ctx, subject);                      /* step 6 */
+    if (!node_is_connected(lxb_dom_interface_node(el))) { JS_FreeValue(ctx, subject); return; }
+    if (val != NULL && old_val == NULL) dialog_setup_steps(ctx, subject);
     JS_FreeValue(ctx, subject);
 }
 
@@ -748,18 +544,11 @@ void html_dialog_insertion_steps(JSContext *ctx, JSValueConst el)
     JSContext *rctx;
 
     if (!dialog) return;
-    /* Step 1 — "If insertedNode's node document is not fully active, then return." A Document no navigable
-       holds is not fully active, so a NULL realm IS that answer. */
+    /* Step 1. */
     rctx = dialog_document_realm(el);
     if (rctx == NULL || !document_fully_active(rctx)) return;
-    /* Step 2 — "If insertedNode has an open attribute and is connected, then run the dialog setup steps given
-       insertedNode."
-       THIS IS THE STEP THAT MAKES A PARSED `<dialog open>` DISMISSABLE, and it is why §4.11.4's request to
-       close the dialog may ASSERT at its step 3 that an open, connected, fully active dialog has a watcher.
-       The attribute change steps cannot cover that case and the standard's own note beside their step 5 says
-       so: the parser sets `open` before the element is inserted, so those steps see a disconnected node and
-       return. Between the two hooks, every edge that can make a dialog open-and-connected runs the setup
-       steps exactly once. */
+    /* Step 2. The parser sets `open` before it inserts the element, so the attribute change steps saw a
+       disconnected one. */
     if (dialog_has_open(dialog) && node_is_connected(node_of(el))) dialog_setup_steps(ctx, el);
 }
 
@@ -771,8 +560,6 @@ void html_dialog_parsed(JSContext *ctx, lxb_dom_node_t *root)
     DCHECK(g_slot_atom[DS_IS_MODAL] != JS_ATOM_NULL,
            "a parsed tree reached §4.11.4 with no state slot keys minted — html_dialog_declare mints them "
            "once per agent, and it must have run by the time any document is installed");
-    /* SHADOW-INCLUDING, for the reason html_style_element_parsed's walk is: a `<template shadowrootmode>` has
-       by now moved its contents into a shadow root, and a `<dialog open>` among them is connected. */
     for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root)) {
         if (!html_dialog_is_dialog(n)) continue;
         {
@@ -789,33 +576,27 @@ void html_dialog_removing_steps(JSContext *ctx, JSValueConst el)
     lxb_dom_element_t *dialog = dialog_elem_of(el);
 
     if (!dialog) return;
-    /* Step 1 — the cleanup steps, which the attribute change steps do NOT run for a removal, because removing
-       a node changes no attribute. This is the other half of the watcher's life: a `<dialog open>` taken out
-       of the document must stop holding a place in its Window's close watcher manager. */
+    /* Step 1. */
     if (dialog_has_open(dialog)) dialog_cleanup_steps(ctx, el);
-    /* Step 2 — "If removedNode's node document's top layer contains removedNode, then remove an element from
-       the top layer immediately given removedNode." IMMEDIATELY and not the request: a removed element has no
-       rendering update coming that would process a pending removal, so the deferred form would leave it in the
-       set for ever. */
+    /* Step 2. Immediately, since no rendering update would process a request for a node that is gone.
+
+       Named residual. Not covered: a dialog whose removal is already pending, which the top layer still
+       contains and top_layer_is_in does not count. Next diff builds: this test over top_layer_set_contains.
+       Absence shows as: `d.close(); d.remove()` in one task leaving the removed dialog as the one that blocks
+       its document until the next rendering update. */
     if (top_layer_is_in(ctx, el)) top_layer_remove_immediately(ctx, el);
     css_cascade_element_state_written(node_of(el));   /* `:modal` */
     ds_clear(ctx, el, DS_IS_MODAL);                                                            /* step 3 */
 }
 
-/* ---- §4.11.4's QUEUE A DIALOG TOGGLE EVENT TASK ---------------------------------------------------------------
- *
- * The task is a JOB, which in this engine is a call-root FLOW: preemptible, forkable and parkable. It has to
- * be, because it FIRES an event and every listener body is the page's code — the same reason navigable.c's
- * step-14 load is a job and not a call.
- *
- * The tracker is what makes two state changes in one turn produce ONE `toggle` carrying the TRUE old state
- * rather than two. Its first half is built here; its second half — removing the already-queued task — names a
- * capability this engine's job queue does not have, at the step that needs it. */
+/* ---- queue a dialog toggle event task ---- */
+
+/* The task is a step machine, because it fires an event at the page's listeners. */
 typedef struct {
     JSStepHdr hdr;
-    uint8_t   fphase;   /* the toggle fire request's own phase */
-    JSValue   ev;       /* the ToggleEvent, minted once and held across the suspension (owned) */
-    EventFireCb cb;     /* the fire request buffer: [this, dispatch, target, event] */
+    uint8_t   fphase;   /* the fire's own phase */
+    JSValue   ev;       /* the ToggleEvent, held across the fire (owned) */
+    EventFireCb cb;     /* the fire's buffer */
 } DialogToggleTask;
 
 #define DIALOG_TOGGLE_STAGES(X) \
@@ -844,9 +625,7 @@ static int js_dialog_toggle_step(JSContext *ctx, void *st, JSValue cb_result, JS
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* EVERY owned field before the first thing that can fail — the failure path tears this state down
-           through js_dialog_toggle_visit, which frees exactly what the state holds, and a zeroed block is not
-           a block of JS_UNDEFINEDs. */
+        /* Before anything can fail, since the teardown frees what the visit names. */
         s->ev = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->fphase = 0;
@@ -857,7 +636,6 @@ static int js_dialog_toggle_step(JSContext *ctx, void *st, JSValue cb_result, JS
             JS_FreeCString(ctx, new_state);
             return JS_STEP_ABRUPT;
         }
-        /* Neither bubbling nor cancelable: §4.11.4 names three initialisers for this fire and no others. */
         s->ev = toggle_event_new(ctx, "toggle", old_state, new_state, step_arg(&s->hdr, 3),
                                  /*bubbles*/ false, /*cancelable*/ false);
         JS_FreeCString(ctx, old_state);
@@ -902,16 +680,8 @@ static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const
     JSValue fn, ov, nv, pending;
     JSTaskHandle handle;
 
-    /* Step 1: "if element's dialog toggle task tracker is not null" — carry its OLD STATE forward, REMOVE its
-       task from its task queue, and clear it. All three run here.
-       THE REMOVAL USED TO BE A DFAIL SAYING THIS ENGINE HAD NO HANDLE TO REMOVE A TASK BY, and that claim was
-       FALSE by the time anybody read it: JS_EnqueueCallTask answers a JSTaskHandle and JS_RemoveQueuedTask
-       takes one, and that function's own contract names this very step ("HTML's 'remove <task> from its task
-       queue', the step every toggle task tracker rests on (§4.11.1 details, §4.11.4 dialog, §6.12 popover)").
-       It is deleted rather than re-aimed: a crash that says a capability is absent tells the next reader not to
-       go and look, which is the one kind of stale claim nothing catches.
-       JS_RemoveQueuedTask answers 0 as ordinarily as 1 — a handle outlives the task it names, so the task may
-       already have run or be running right now, which is the standard's own no-op. */
+    /* Step 1: a pending task is replaced by one that carries its old state, so two changes in one turn fire one
+       `toggle`. The handle may name a task that has already run, and then the removal does nothing. */
     ov = JS_UNDEFINED;
     pending = ds_get(ctx, element, DS_TRACKER);
     if (!JS_IsUndefined(pending)) {
@@ -940,8 +710,7 @@ static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const
         CHECK(!JS_IsException(ov), "the dialog toggle task's old state could not be allocated");
     }
     DCHECK(g_toggle_stepid >= 0, "a dialog toggle task was queued before html_dialog_declare registered it");
-    /* THE CALLEE IS MINTED IN THE ENQUEUING REALM: a C function runs in the realm that DEFINED it, and this
-       one fires an event at an element of THIS document. */
+    /* Minted here, so that the machine runs in the realm the algorithm ran in. */
     fn = JS_NewCFunction2(ctx, NULL, "dialogToggle", 4, JS_CFUNC_step, g_toggle_stepid);
     CHECK(!JS_IsException(fn), "the dialog toggle task's callee could not be allocated");
     nv = JS_NewString(ctx, new_state);
@@ -950,15 +719,9 @@ static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const
     argv[1] = ov;
     argv[2] = nv;
     argv[3] = source;
-    /* Step 2 is "QUEUE AN ELEMENT TASK GIVEN THE DOM MANIPULATION TASK SOURCE and element to run the following
-       steps", so it is a task and it was a microtask — a different position in HTML §8.1.7's event loop and
-       not a smaller one. The one caller this build has is §4.10.22.3 step 11.6's close-the-dialog, reached by
-       submitting a `<form method=dialog>` inside an open `<dialog>`, so a microtask fired `toggle` inside the
-       checkpoint of the script that called `submit()` — ahead of every task already standing, an expired
-       timer or a delivered message among them. */
-    handle = JS_EnqueueCallTask(ctx, fn, 4, argv, TASK_SOURCE_DOM_MANIPULATION);   /* §4.11.4 step 2 */
-    /* Step 3: "set element's dialog toggle task tracker to a struct with task set to the just-queued task and
-       old state set to oldState" — BOTH fields, in the two slots that are the one struct. */
+    /* Step 2. */
+    handle = JS_EnqueueCallTask(ctx, fn, 4, argv, TASK_SOURCE_DOM_MANIPULATION);
+    /* Step 3. */
     ds_set(ctx, element, DS_TRACKER, JS_DupValue(ctx, ov));
     ds_set(ctx, element, DS_TRACKER_TASK, JS_NewBigUint64(ctx, (uint64_t)handle));
     JS_FreeValue(ctx, nv);
@@ -966,7 +729,7 @@ static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const
     JS_FreeValue(ctx, fn);
 }
 
-/* ---- §4.11.4's CLOSE THE DIALOG -------------------------------------------------------------------------------- */
+/* ---- close the dialog ---- */
 
 #define DIALOG_CLOSE_PHASES(X) \
     X(DCR_BEFORETOGGLE, "HTML §4.11.4 close the dialog step 2 (fire an event named beforetoggle, using " \
@@ -981,18 +744,15 @@ static const char *const DIALOG_CLOSE_PHASE_STEPS[] = { DIALOG_CLOSE_PHASES(JS_S
 
 struct DialogCloseRun {
     uint8_t phase;      /* DCR_* */
-    uint8_t fphase;     /* step 2's fire request's own phase */
-    uint8_t focus_phase;/* step 12.3's §6.6.4 focusing-steps request's own phase */
-    uint8_t was_modal;  /* step 7's wasModal, latched before step 8 clears the flag and read at step 12.3 */
-    JSValue subject;    /* the dialog being closed (owned) */
-    JSValue result;     /* the spec's "null or a string" (owned) */
-    JSValue source;     /* the spec's "Element or null" (owned) */
-    JSValue ev;         /* step 2's `beforetoggle` event (owned) */
-    JSValue prev;       /* step 12.1's element, held across step 12.3's request (owned) */
-    /* ONE BUFFER FOR BOTH REQUESTS, because they stand in DIFFERENT PHASES and at most one is ever in flight:
-       step 2's fire is finished before step 12.3 is reached. It is declared as the WIDER of the two —
-       EventFireCb is 5 slots and FOCUS_ELEMENT_CB_SLOTS is 3 — which is what core/events/event_target.h's own
-       note asks a caller serving several requests to do rather than counting at each site. */
+    uint8_t fphase;     /* the fire's own phase */
+    uint8_t focus_phase;/* the focusing steps' own phase */
+    uint8_t was_modal;  /* step 7's wasModal, which step 12.3 reads after step 8 cleared the flag */
+    JSValue subject;    /* owned */
+    JSValue result;     /* null or a string (owned) */
+    JSValue source;     /* an Element or null (owned) */
+    JSValue ev;         /* the beforetoggle event (owned) */
+    JSValue prev;       /* step 12.1's element, held across the focusing steps (owned) */
+    /* Both requests use it, one after the other. The fire's is the wider. */
     EventFireCb cb;
 };
 
@@ -1012,9 +772,8 @@ static void dialog_close_elem_visit(JSContext *ctx, void *elem, JSStepVisit *v)
 
 void html_dialog_close_visit(JSContext *ctx, DialogCloseRun **slot, JSStepVisit *v)
 {
-    /* ONE operation rather than a buffer copy plus a loop, because the two consumers need OPPOSITE ORDER — the
-       clone must copy the block before taking references into it, the teardown must release those references
-       before freeing it. The same reason constraint_validation_visit is written this way. */
+    /* One operation, because a fork copies the block before it takes references and a teardown releases them
+       before it frees the block. */
     v->array(ctx, (void **)slot, sizeof(struct DialogCloseRun), 1, 1, dialog_close_elem_visit);
 }
 
@@ -1034,16 +793,11 @@ void html_dialog_close_release(JSContext *ctx, DialogCloseRun **slot)
     *slot = NULL;
 }
 
-/* §4.11.4's close the dialog STEP 13, which every one of step 12's four exits reaches: "Queue an element task
-   on the user interaction task source given the subject element to fire an event named close at subject."
-   QUEUED, which is what event_target_fire is — the dispatch becomes a first-class flow the one scheduler
-   drives, so a `close` listener's body suspends and resumes like any other program, and the member or the
-   submission that reached here has already returned by the time a page sees `close`. It is one function rather
-   than four copies because §12's own structure gives it four callers. */
+/* Step 13. */
 static int dialog_close_tail(JSContext *ctx, DialogCloseRun *r)
 {
     event_target_fire(ctx, r->subject, event_new(ctx, "close", /*bubbles*/ false, /*cancelable*/ false),
-                      JS_UNDEFINED, TASK_SOURCE_USER_INTERACTION);   /* §4.11.4 step 13 names it */
+                      JS_UNDEFINED, TASK_SOURCE_USER_INTERACTION);
     return 0;
 }
 
@@ -1060,8 +814,7 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
         r = js_mallocz(ctx, sizeof *r);
         CHECK(r != NULL, "dialog: OOM allocating §4.11.4's close-the-dialog state");
         *slot = r;
-        /* EVERY owned field before anything that can fail: an abandoned run is released through the one
-           declaration above, which frees exactly what the state holds and nothing else. */
+        /* Before anything can fail, since the teardown frees what the visit names. */
         r->subject = r->result = r->source = r->ev = r->prev = JS_UNDEFINED;
         STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
         r->phase = DCR_BEFORETOGGLE;
@@ -1081,14 +834,11 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
     }
     DCHECK(DIALOG_CLOSE_PHASE_STEPS[DCR_FOCUS] != NULL, "the phase list lost the step its last phase rests at");
     el = dialog_elem_of(r->subject);
-    /* `in` IS CONSUMED, which is the contract every request forwarder here keeps: exactly one path hands it on
-       (the fire request, which takes ownership) and every other path releases it before returning. */
+    /* `in` is consumed: the fire or the focusing steps take it, and every other path frees it. */
     if (r->phase == DCR_BEFORETOGGLE) {
         if (!dialog_has_open(el)) { JS_FreeValue(ctx, in); return 0; }        /* step 1 */
         if (JS_IsUndefined(r->ev)) {
-            /* Step 2 names three initialisers and no others, so the fire is neither bubbling nor cancelable —
-               `beforetoggle` for a CLOSE cannot be prevented, which is why step 3 re-reads the attribute
-               instead of reading a canceled flag. */
+            /* Step 2. Not cancelable, so step 3 reads the attribute again rather than a canceled flag. */
             r->ev = toggle_event_new(ctx, "beforetoggle", DIALOG_STATE_OPEN, DIALOG_STATE_CLOSED, r->source,
                                      /*bubbles*/ false, /*cancelable*/ false);
             if (JS_IsException(r->ev)) {
@@ -1101,32 +851,22 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
                                    NULL, out_cb, out_argc);
         if (rc > 0) return rc;
         if (rc < 0) return -1;
-        in = JS_UNDEFINED;   /* the fire request TOOK it; `in` is spent from here on */
+        in = JS_UNDEFINED;   /* the fire took it */
         JS_FreeValue(ctx, r->ev);
         r->ev = JS_UNDEFINED;
         r->phase = DCR_FINISH;
     }
     if (r->phase == DCR_FINISH) {
-        /* NOTHING IN STEPS 3-12 ASKS ANYTHING, so a completion arriving in this phase is spent — and it is
-           released HERE rather than at the entry, because the phase below this one DOES ask and its re-entry
-           carries the focusing steps' answer. An unconditional free at the door would have eaten it. */
+        /* Steps 3 to 12.2 make no request. */
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        /* Step 3: the attribute is read AGAIN, because a `beforetoggle` handler had the element in its
-           hands. */
+        /* Step 3. A listener may have removed the attribute. */
         if (!dialog_has_open(el)) return 0;
         dialog_queue_toggle_task(ctx, r->subject, DIALOG_STATE_OPEN, DIALOG_STATE_CLOSED, r->source); /* 4 */
-        /* Step 5 — and it is far more than an attribute write. The removal goes through the DOM mutation
-           chokepoint, so §4.11.4's own attribute change steps run: their step 3 sees `open` go from present to
-           absent and runs the DIALOG CLEANUP STEPS, which take the dialog out of its document's open dialogs
-           list and DESTROY its close watcher. That is the standard's design and not a side effect to work
-           around — reached from a close request, §6.10.2's close a close watcher has already destroyed the
-           watcher at its own step 4, and destroy is idempotent for exactly this. */
+        /* Step 5. The attribute change steps run here and destroy the close watcher. A close request has
+           destroyed it already, and a second time does nothing. */
         dom_cow_remove_attribute(el, "open");
-        /* Step 6 — "If is modal of subject is true, then request an element to be removed from the top layer
-           given subject." THE REQUEST AND NOT THE IMMEDIATE REMOVAL: CSS Positioned Layout Level 4 §3.3 keeps
-           the element in the set with its removal PENDING until a rendering update processes it, which is what
-           lets a page close and re-show a dialog in one task without the set losing it in between. */
+        /* Step 6. A request, which the next rendering update carries out. */
         if (ds_flag(ctx, r->subject, DS_IS_MODAL)) top_layer_request_removal(ctx, r->subject);
         r->was_modal = ds_flag(ctx, r->subject, DS_IS_MODAL) ? 1 : 0;                             /* step 7 */
         css_cascade_element_state_written(node_of(r->subject));   /* `:modal` */
@@ -1135,8 +875,7 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
             dialog_set_return_value(ctx, r->subject, r->result);
         ds_clear(ctx, r->subject, DS_REQ_CLOSE_RETURN);                                          /* step 10 */
         ds_clear(ctx, r->subject, DS_REQ_CLOSE_SOURCE);                                          /* step 11 */
-        /* Step 12's condition, and steps 12.1 and 12.2 inside it. The CLEAR is unconditional within the block
-           and only step 12.3's focusing steps are gated, which is why the two are apart here. */
+        /* Step 12. */
         DCHECK(JS_IsUndefined(r->prev), "a close-the-dialog run reached step 12 already holding a previously "
                                         "focused element — step 12.1 is the only writer of that field and the "
                                         "phase it stands in runs once");
@@ -1148,15 +887,8 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
         }
         html_dialog_set_previously_focused_element(ctx, r->subject, JS_NULL);                    /* step 12.2 */
         {
-            /* Step 12.3's first disjunct — "subject's node document's focused area of the document's DOM
-               anchor is a shadow-including inclusive descendant of subject". §6.6.2's anchor is a NODE and is
-               this engine's Document whenever the focused area is the viewport (core/html/focus.h says so at
-               its door), which is a descendant of nothing — so a dialog the page never focused into does not
-               restore focus unless it was MODAL, which is the second disjunct and the browser-visible answer.
-               THE REALM MAY BE ABSENT HERE and that is not an assertion failure: step 5's attribute removal ran
-               the page's nothing, but a `beforetoggle` listener two phases back may have moved the dialog into
-               a document no navigable holds. With no focused area to compare against, the first disjunct is
-               false and only wasModal can carry the step. */
+            /* Step 12.3. The anchor is the Document when the viewport is focused, and that is inside no dialog.
+               A listener may have moved the dialog to a document with no realm, which has no focused area. */
             JSContext *docctx = dialog_document_realm(r->subject);
             bool inside = false;
 
@@ -1167,12 +899,7 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
                                                                            node_of(anchor));
                 JS_FreeValue(ctx, anchor);
             }
-            /* THE REALM IS PART OF THE CONDITION AND NOT A SEPARATE GUARD. §6.6.4's focusing steps are stated
-               over a Document's focused area, and a document that is no realm's active document has none — so
-               with no realm there is nothing for step 12.3 to run, on EITHER disjunct. Close the dialog has no
-               fully-active certification of its own (its step 1 asks only about the `open` attribute), which
-               is what separates this from §6.12's hide a popover, whose step 1 does and which therefore
-               asserts here instead. */
+            /* With no realm there is nothing for the focusing steps to run over. */
             if (docctx == NULL || !(inside || r->was_modal)) {
                 JS_FreeValue(ctx, r->prev);
                 r->prev = JS_UNDEFINED;
@@ -1213,9 +940,7 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
 
 enum { M_SHOW = 0, M_SHOW_MODAL };
 
-/* WHERE THE SHARED TAIL STANDS. Three positions, and each is a place the tail can be RE-ENTERED at: its
-   entry, its hide-popovers-until request, and its dialog focusing steps. An ordinal over the standard's own
-   sub-sequence, which nothing the page does can renumber. */
+/* Where the last five steps of both algorithms stand. */
 enum { DSH_TAIL_ENTER = 0, DSH_TAIL_HIDE, DSH_TAIL_FOCUS };
 
 #define DIALOG_SHOW_STAGES(X) \
@@ -1236,18 +961,16 @@ enum { IDL_STEP_STAGE_BASE(DIALOG_SHOW_STAGES) DIALOG_SHOW_STAGES(JS_STEP_STAGE_
 static const char *const DIALOG_SHOW_STEPS[] = { DIALOG_SHOW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    uint8_t  tail;                  /* DSH_TAIL_* — where the shared tail stands */
-    uint8_t  fphase;                /* the `beforetoggle` fire request's own phase */
-    JSValue  subject;               /* `this`, the brand-checked dialog (owned) */
-    JSValue  source;                /* show a modal dialog's `source`, which both members pass as null (owned) */
-    JSValue  ev;                    /* the `beforetoggle` event, minted once and held across the fire (owned) */
-    JSValue  doc;                   /* step 8 / 17's `document` (owned) */
+    uint8_t  tail;                  /* DSH_TAIL_* */
+    uint8_t  fphase;                /* the fire's own phase */
+    JSValue  subject;               /* the dialog (owned) */
+    JSValue  source;                /* show a modal dialog's source; null from both members (owned) */
+    JSValue  ev;                    /* the beforetoggle event, held across the fire (owned) */
+    JSValue  doc;                   /* step 8 / 17's document (owned) */
     JSValue  hide_until_endpoint;   /* step 9 / 18's hideUntil (owned) */
-    PopoverHideUntilRun *hiding;    /* step 10 / 19's request — OPAQUE and heap-held, named in the visit */
-    DialogFocusingRun   *focusing;  /* step 11 / 20's request — the same shape, and this file owns that one */
-    /* THE ONE REQUEST THIS BODY MAKES ITSELF — the `beforetoggle` fire — named by its TYPE rather than by a
-       number, which is what core/events/event_target.h asks. The two delegated requests hold their own buffers
-       inside their own states and do not draw on this one. */
+    PopoverHideUntilRun *hiding;    /* step 10 / 19's run (owned) */
+    DialogFocusingRun   *focusing;  /* step 11 / 20's run (owned) */
+    /* The fire's buffer. The two runs hold their own. */
     EventFireCb cb;
 } DialogShowState;
 
@@ -1267,71 +990,23 @@ static void dialog_show_visit(JSContext *ctx, void *st, JSStepVisit *v)
         v->val(ctx, &s->cb[k]);
 }
 
-/* ---- §4.11.4's `show()`, SHOW A MODAL DIALOG, and the DIALOG FOCUSING STEPS -----------------------------------
- *
- * THE THREE ARE ONE MACHINE WITH A MAGIC, for the reason `close()` and `requestClose()` are one below: the two
- * members differ in WHICH algorithm they delegate to and in nothing else, and every step after the fork is
- * literally the same sentence in both. §4.11.4's `showModal()` method steps are ONE sentence — "the showModal()
- * method steps are to show a modal dialog given this and null" — so the member contributes no step of its own.
- *
- * THE TAIL IS WRITTEN ONCE AND THAT IS THE STANDARD'S DOING, NOT A FACTORING. `show()`'s steps 7 through 11 and
- * show a modal dialog's steps 16 through 20 are word for word the same five sentences with `this` and `subject`
- * exchanged: set the previously focused element to the focused element, let document be the node document, let
- * hideUntil be topmost popover ancestor given the subject, null and false, run hide popovers until given
- * document, hideUntil, false and true, and run the dialog focusing steps. A copy at each arm would be five
- * steps two sites had to stay abreast of, which is the shape that drifts.
- *
- * WHAT THIS DIFF EXPORTED FROM core/html/popover.c AND WHY IT IS THE MINIMUM. Steps 9/18 and 10/19 are §6.12's
- * TOPMOST POPOVER ANCESTOR and its HIDE POPOVERS UNTIL, and show a modal dialog's steps 5 and 9 are §6.12's
- * POPOVER SHOWING STATE — three doors. Everything hide popovers until is BUILT from stays static there: its
- * showing hint popover list, its hint stack parent and its hide popover stack until are named by no section
- * outside §6.12, so §6.12's list algebra keeps exactly one reading. Copying that algebra here would not merely
- * duplicate it — a popover left showing over a modal dialog is exactly what those steps prevent, so the copy
- * would be wrong on the screen and not only in the tree.
- *
- * `show()` HAS NO POPOVER-SHOWING-STATE CHECK AND show a modal dialog HAS TWO, which is worth stating because
- * the opposite is easy to assume. §4.11.4 gives `show()` eleven steps and none of them asks; show a modal
- * dialog asks at its step 5, where the answer THROWS an "InvalidStateError" DOMException, and again at its step
- * 9, where it merely RETURNS — because step 6 fired `beforetoggle` at the page in between and a listener may
- * have shown the subject as a popover. The same asymmetry runs through the pair: show a modal dialog re-asks
- * connectedness at step 8 and `show()` never asks it at all.
- *
- * STEP 14 WRITES NOTHING. "Set subject's node document to be blocked by the modal dialog subject" is a
- * statement §6.3.1 DERIVES from css-position-4 §3's top layer — "if subject is the topmost dialog element in
- * document's top layer" — so what performs it is step 15's add, and step 14's site carries the two-sided assert
- * that the add did perform it. A bit here would be the flag that announces an outcome instead of performing
- * one, and it would be a second answer to a question the layer already answers.
- *
- * STEP 12 ASSERTS AND DOES NOT ESTABLISH. "Assert: subject's close watcher is not null" is satisfied by step
- * 11's `open` attribute going through the DOM mutation chokepoint: §4.11.4's attribute change steps run the
- * dialog setup steps, whose step 5 sets the dialog close watcher. That chain is why this file was built from
- * the bottom up and why these two members are the last of the four to land. */
+/* ---- show() and showModal() ---- */
 
-/* §4.11.4's "The DIALOG FOCUSING STEPS, given a dialog element subject", 10 steps. Two of them are REQUESTS —
- * step 1's §6.6.6 allow focus steps FORKS (its second clause is §6.4.1's transient activation, which is unknown
- * external state) and step 6's §6.6.4 focusing steps fire `blur`, `focusout`, `focus` and `focusin` at the
- * page's listeners — so this is a cursor its holder drives rather than a call.
- *
- * IT IS EXPORTED, AND THE CRASH THAT ASKED FOR IT IS DELETED IN THE SAME DIFF. HTML §6.12 The popover
- * attribute's POPOVER FOCUSING STEPS step 2 is "If subject is a dialog element, then run the dialog focusing
- * steps given subject and return", and popover.c carried a `DFAIL` there saying this build had no such
- * algorithm and naming what to build. A crash that goes on saying a capability is absent after it lands is the
- * one stale claim nothing catches, so the crash goes with the absence rather than after it.
- *
- * ITS STEPS 7 TO 10 ARE §6.12's POPOVER FOCUSING STEPS' STEPS 7 TO 10, and core/html/autofocus.h says so at the
- * one door both take: they are §6.6.7's state, so the component that owns the autofocus candidates list and the
- * processed flag writes them, and neither of the two focusing-steps algorithms holds a copy.
- *
- * STEP 4's FOCUS DELEGATE IS §6.6.4's AND IS ASKED OF core/html/focus.h. That search is §6.6.4's one
- * implementation and it already narrows its plain pass to SEQUENTIALLY focusable areas when the focus target is
- * a `dialog`, which is step 6 of the focus delegate's own seven — so the `dialog`-specific half of this step is
- * answered by the algorithm the standard states it in rather than by a condition here. */
+/* One machine for show() and show a modal dialog, since the last five steps of the two are the same. A comment
+   that names two steps names show()'s first.
+
+   show() never asks whether the document is fully active, the element connected or the popover showing. Show a
+   modal dialog asks all three before `beforetoggle`, where it throws, and the last two again after it, where it
+   returns. */
+
+/* The dialog focusing steps. A run its holder drives, because step 1 forks and step 6 fires the focus events at
+   the page's listeners. */
 struct DialogFocusingRun {
-    uint8_t ua_phase;      /* step 1's fork phase */
-    uint8_t focus_phase;   /* step 6's request phase */
-    JSValue subject;       /* the algorithm's `subject` (owned) */
-    JSValue control;       /* steps 2-5's `control`; JS_UNDEFINED is "step 2's null, not yet decided" (owned) */
-    JSValue cb[FOCUS_ELEMENT_CB_SLOTS];   /* step 6's request buffer, by the type focus.h declares for it */
+    uint8_t ua_phase;      /* step 1's own phase */
+    uint8_t focus_phase;   /* step 6's own phase */
+    JSValue subject;       /* owned */
+    JSValue control;       /* steps 2 to 5's control, JS_UNDEFINED until decided (owned) */
+    JSValue cb[FOCUS_ELEMENT_CB_SLOTS];   /* step 6's buffer */
 };
 
 static void dialog_focusing_elem_visit(JSContext *ctx, void *elem, JSStepVisit *v)
@@ -1347,8 +1022,7 @@ static void dialog_focusing_elem_visit(JSContext *ctx, void *elem, JSStepVisit *
 
 void html_dialog_focusing_visit(JSContext *ctx, DialogFocusingRun **slot, JSStepVisit *v)
 {
-    /* ONE operation rather than a buffer copy plus a loop, because the two consumers need OPPOSITE ORDER — see
-       html_dialog_close_visit, which is written this way for the same reason. */
+    /* As html_dialog_close_visit. */
     v->array(ctx, (void **)slot, sizeof(struct DialogFocusingRun), 1, 1, dialog_focusing_elem_visit);
 }
 
@@ -1380,9 +1054,7 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
         r = js_mallocz(ctx, sizeof *r);
         CHECK(r != NULL, "dialog: OOM allocating §4.11.4's dialog-focusing-steps state");
         *slot = r;
-        /* EVERY owned field before anything that can fail — an abandoned run is released through the one
-           declaration above, which frees exactly what this state holds, and a js_mallocz'd block is not a block
-           of JS_UNDEFINEDs. */
+        /* Before anything can fail, since the teardown frees what the visit names. */
         r->subject = r->control = JS_UNDEFINED;
         STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
         r->ua_phase = r->focus_phase = 0;
@@ -1395,13 +1067,7 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
     }
     docctx = dialog_document_realm(r->subject);
     el = dialog_elem_of(r->subject);
-    /* THE ONLY CALLER THAT CAN ARRIVE HERE WITH NO REALM IS `show()`, AND THAT IS A CAPABILITY AND NOT AN
-       INVARIANT — which is why this is a DFAIL and not the DCHECK its two sibling algorithms carry. Show a
-       modal dialog's step 3 THREW for a document that is not fully active and §6.12's show popover step 3
-       refused one, so for those two a null realm really would be a broken invariant. §4.11.4 gives `show()`
-       eleven steps and NOT ONE of them asks about the node document at all, so `document.implementation
-       .createHTMLDocument()`'s `<dialog>` reaches step 11 with a document no navigable holds — ordinary code,
-       not an edge. */
+    /* show() reaches this for a dialog of a document with no realm, as createHTMLDocument() makes. */
     if (docctx == NULL)
         DFAIL("HTML §4.11.4 The dialog element's DIALOG FOCUSING STEPS step 1 runs HTML §6.6.6 Focus management "
               "APIs' ALLOW FOCUS STEPS given the subject's NODE DOCUMENT, and this document is no realm's "
@@ -1415,23 +1081,19 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
               "GUESS: it is probably the right answer for a document nobody displays, and probably is not the "
               "standard this file implements");
     if (JS_IsUndefined(r->control)) {
-        /* `in` is the holder's re-entry value and NOTHING between here and step 6 consumes one: step 1's
-           request FORKS rather than calling, and steps 2 through 5 run no page code at all. It is released
-           here, once, so the only path that forwards it is the one that owes it to step 6. A re-entry that
-           already HAS a control skips this block and hands `in` straight to that request. */
+        /* Steps 1 to 5 take no completion; step 6 takes `in`. */
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        /* Step 1 — "If the allow focus steps given subject's node document return false, then return." */
+        /* Step 1. */
         rc = focus_allow_focus_steps_run(docctx, hdr, &r->ua_phase, &allow);
         if (rc) return rc;
         if (!allow) return 0;
-        /* Step 2 is "Let control be null" and is the absence this cursor already holds.
-           Step 3 — "If subject has the autofocus attribute, then set control to subject." */
+        /* Step 3. */
         if (dom_attr_get_ns(el, NULL, "autofocus") != NULL) {
             r->control = JS_DupValue(ctx, r->subject);
         } else {
-            /* Step 4, decided on a layout job this activation owns, so each candidate's box test reads its
-               cascade record. */
+            /* Step 4, on a layout job of its own, which the box test of each candidate reads its cascade record
+               from. */
             LayoutJob *job = layout_job_new();
 
             layout_job_enter(job);
@@ -1439,9 +1101,13 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
             layout_job_leave(job);
             layout_job_free(job);
             if (JS_IsNull(r->control)) {
-                /* Step 5 — "If control is null, then set control to subject." A `dialog` with no focusable
-                   descendant focuses ITSELF, which is what makes step 6's own note ("if control is not
-                   focusable, this will do nothing") the ordinary outcome rather than an error. */
+                /* Step 5.
+
+                   Named residual. Not covered: a dialog as a focusable area of its own. HTML §6.6.2 "Data
+                   model" names it as an example of one, and Chrome 159.0.8154.112 focuses a modal dialog that
+                   holds nothing focusable. Next diff builds: `dialog` in focus.c's el_is_ua_focusable, and its
+                   exclusion from el_is_sequentially_focusable where it has no `tabindex`. Absence shows as:
+                   `document.activeElement` answering the body after showModal() on a dialog of plain text. */
                 JS_FreeValue(ctx, r->control);
                 r->control = JS_DupValue(ctx, r->subject);
             }
@@ -1450,20 +1116,16 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
     DCHECK(!JS_IsUndefined(r->control),
            "§4.11.4's dialog focusing steps reached step 6 with no control — steps 3, 4 and 5 between them "
            "leave one bound on every arm, step 5 being the one that binds the subject itself");
-    /* Step 6 — "Run the focusing steps for control." */
+    /* Step 6. */
     rc = focus_element_run(docctx, r->control, &r->focus_phase, STEP_CB(r->cb), in, out_cb, out_argc);
     if (rc) return rc;
-    /* Steps 7 to 10, through the one door §6.12's popover focusing steps take. THE REALM IS THE CONTROL'S AND
-       NOT THE SUBJECT'S: both steps name `control`, and step 4's focus delegate can legitimately answer with an
-       element of another document — a `dialog` containing an `iframe` whose content navigable's active document
-       holds the delegate — so passing the subject's would answer step 8 about the wrong document. */
+    /* Steps 7 to 10, over the control, which can be in another document than the subject. */
     autofocus_focusing_steps_tail(dialog_document_realm(r->control));
     return 0;
 }
 
-/* `show()`'s STEP 7 THROUGH 11 AND SHOW A MODAL DIALOG's STEP 16 THROUGH 20, which are the same five sentences.
-   Returns the holder's contract: >0 to return, -1 with a throw live, 0 when the five have finished. `in` is
-   CONSUMED. */
+/* show()'s steps 7 to 11 and show a modal dialog's 16 to 20. Answers a positive code to return, -1 with a throw
+   live, or 0 when finished. `in` is consumed. */
 static int dialog_show_tail(JSContext *ctx, JSStepHdr *hdr, DialogShowState *s, JSValue in,
                             JSValue **out_cb, int *out_argc)
 {
@@ -1474,64 +1136,49 @@ static int dialog_show_tail(JSContext *ctx, JSStepHdr *hdr, DialogShowState *s, 
 
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        /* `show()` step 7 / show a modal dialog step 16 — "Set <subject>'s previously focused element to the
-           FOCUSED element." §6.6.2's own term, scoped to the TOP-LEVEL TRAVERSABLE, which is not the same
-           question §6.12's show popover step 17 asks ("document's focused area of the document's DOM anchor")
-           and is asked of the door core/html/focus.h declares for this sentence. A page that has focused
-           nothing has no focused ELEMENT — this engine designates the VIEWPORT, whose DOM anchor is the
-           Document — so the field is set to the standard's null, and close the dialog step 12 then restores
-           nothing, which is what a browser does. */
+        /* Step 7 / 16. Null when the viewport is focused. */
         focused = focus_focused_element(ctx);
         html_dialog_set_previously_focused_element(ctx, s->subject, focused);
         JS_FreeValue(ctx, focused);
-        /* Step 8 / 17 — "Let document be <subject>'s node document." */
+        /* Step 8 / 17. */
         DCHECK(JS_IsUndefined(s->doc), "a §4.11.4 show run bound its `document` twice — the tail runs once and "
                                        "this is its only writer");
         s->doc = dialog_document_of(ctx, s->subject);
         DCHECK(JS_IsObject(s->doc),
                "§4.11.4's show tail reached a `dialog` with no node document wrapper — every path into it has "
                "already run this element's attribute change steps, which resolve the same document");
-        /* Step 9 / 18 — "Let hideUntil be the result of running TOPMOST POPOVER ANCESTOR given <subject>, null,
-           and false." FALSE, so §6.12's step 2 arm runs: the subject need not be a popover at all, and that
-           algorithm's own note says what the false means — "if the provided element is a top layer element such
-           as a dialog which is not showing as a popover, then topmost popover ancestor will only look in the
-           node tree to find the first popover". */
+        /* Step 9 / 18. A dialog need not be a popover, so isPopover is false. */
         DCHECK(JS_IsUndefined(s->hide_until_endpoint), "a §4.11.4 show run bound `hideUntil` twice");
         s->hide_until_endpoint = popover_topmost_popover_ancestor(ctx, s->subject, JS_NULL, /*isPopover*/ false);
         s->tail = DSH_TAIL_HIDE;
     }
     if (s->tail == DSH_TAIL_HIDE) {
-        /* Step 10 / 19 — "Run HIDE POPOVERS UNTIL given document, hideUntil, false, and true." The two booleans
-           are focusPreviousElement FALSE and fireEvents TRUE: the popovers this closes must NOT pull the focus
-           back, because step 11 is about to place it inside the dialog, and they must fire their `beforetoggle`
-           and `toggle` events, which is why this is a request and not a call. */
+        /* Step 10 / 19. The focus is not given back to what opened a popover, since the next step places it. */
         rc = popover_hide_popovers_until_run(ctx, &s->hiding, s->doc, s->hide_until_endpoint,
                                             /*focusPreviousElement*/ false, /*fireEvents*/ true,
                                             in, out_cb, out_argc);
         if (rc) return rc;
-        in = JS_UNDEFINED;   /* the request CONSUMED it */
+        in = JS_UNDEFINED;   /* the run took it */
         popover_hide_popovers_until_release(ctx, &s->hiding);
         s->tail = DSH_TAIL_FOCUS;
     }
     DCHECK(s->tail == DSH_TAIL_FOCUS, "a §4.11.4 show run resumed into a tail phase this machine does not have");
-    /* Step 11 / 20 — "Run THE DIALOG FOCUSING STEPS given <subject>." */
+    /* Step 11 / 20. */
     rc = html_dialog_focusing_run(ctx, hdr, &s->focusing, s->subject, in, out_cb, out_argc);
     if (rc) return rc;
     html_dialog_focusing_release(ctx, &s->focusing);
     return 0;
 }
 
-/* THE PROLOGUE OF BOTH ALGORITHMS — `show()`'s steps 1-2 and show a modal dialog's steps 1-5. Returns 1 for
-   "this algorithm has returned" and 0 to go on to the fire; a throw is left live and answered by -1. */
+/* show()'s steps 1 and 2 and show a modal dialog's 1 to 5. Answers 1 when the algorithm returns there, 0 to go
+   on, and -1 with a throw live. */
 static int dialog_show_prologue(JSContext *ctx, DialogShowState *s, int magic)
 {
     lxb_dom_element_t *el = dialog_elem_of(s->subject);
     JSContext *docctx;
 
     if (magic == M_SHOW) {
-        /* `show()` step 1 — "If this has an open attribute and is modal of this is FALSE, then return." The
-           polarity is the mirror of show a modal dialog's step 1 and it is the whole of what makes `show()` on
-           an already-modal dialog a THROW rather than a no-op: a modal dialog falls through to step 2. */
+        /* Step 1. An open modal dialog goes on to the throw of step 2. */
         if (dialog_has_open(el) && !ds_flag(ctx, s->subject, DS_IS_MODAL)) return 1;
         /* Step 2. */
         if (dialog_has_open(el)) {
@@ -1539,23 +1186,17 @@ static int dialog_show_prologue(JSContext *ctx, DialogShowState *s, int magic)
                                  "show() was called on a dialog that is already showing as a modal dialog");
             return -1;
         }
-        /* `show()` HAS NO FURTHER GUARD, which is not an omission of this file's: §4.11.4 gives it eleven steps
-           and none of them asks about the node document being fully active, about connectedness, or about the
-           popover showing state. All three are show a modal dialog's, and every one of them is there because a
-           MODAL dialog takes the top layer and the focus. */
         return 0;
     }
     DCHECK(magic == M_SHOW_MODAL, "a §4.11.4 show machine ran with a magic this file has no algorithm for");
-    /* Show a modal dialog step 1 — "If subject has an open attribute and is modal of subject is TRUE, then
-       return." */
+    /* Step 1. */
     if (dialog_has_open(el) && ds_flag(ctx, s->subject, DS_IS_MODAL)) return 1;
     if (dialog_has_open(el)) {                                                                   /* step 2 */
         JS_ThrowDOMException(ctx, "InvalidStateError",
                              "showModal() was called on a dialog that is already showing non-modally");
         return -1;
     }
-    /* Step 3 — "If subject's node document is not fully active, then throw." A Document no navigable holds is
-       not fully active, so a NULL realm IS that answer rather than a missing pointer. */
+    /* Step 3. A Document with no realm is not fully active. */
     docctx = dialog_document_realm(s->subject);
     if (docctx == NULL || !document_fully_active(docctx)) {
         JS_ThrowDOMException(ctx, "InvalidStateError",
@@ -1567,9 +1208,7 @@ static int dialog_show_prologue(JSContext *ctx, DialogShowState *s, int magic)
                              "showModal() was called on a dialog that is not connected");
         return -1;
     }
-    /* Step 5 — "If subject is in the POPOVER SHOWING STATE, then throw." §6.12's own state, asked of the one
-       door core/html/popover.h exports for it. Step 9 asks the same question again and merely RETURNS, because
-       step 6 fires `beforetoggle` at the page in between. */
+    /* Step 5. */
     if (popover_element_is_showing(ctx, s->subject)) {
         JS_ThrowDOMException(ctx, "InvalidStateError",
                              "showModal() was called on a dialog that is already showing as a popover");
@@ -1578,13 +1217,10 @@ static int dialog_show_prologue(JSContext *ctx, DialogShowState *s, int magic)
     return 0;
 }
 
-/* SHOW A MODAL DIALOG'S STEPS 12 THROUGH 15 — the four the modal algorithm has and `show()` does not. */
+/* Show a modal dialog's steps 12 to 15. */
 static void dialog_show_modal_steps_12_to_15(JSContext *ctx, DialogShowState *s)
 {
-    /* Step 12 — "Assert: subject's close watcher is not null." IT ASSERTS AND DOES NOT ESTABLISH: step 11's
-       `open` attribute went through the DOM mutation chokepoint, so §4.11.4's attribute change steps ran the
-       dialog setup steps, whose step 5 SET the dialog close watcher. A null here means that chain did not run
-       for this element, which is the same absence request to close the dialog's own step 3 names. */
+    /* Step 12. Step 11's attribute ran the setup steps. */
     DCHECK(!ds_is_null(ctx, s->subject, DS_CLOSE_WATCHER),
            "§4.11.4's show a modal dialog step 12 asserts the dialog's close watcher is not null, and this one "
            "has none. Step 11 added the `open` attribute one step ago, which reaches §4.11.4's attribute change "
@@ -1594,33 +1230,16 @@ static void dialog_show_modal_steps_12_to_15(JSContext *ctx, DialogShowState *s)
            "modal dialog and Esc would do nothing");
     css_cascade_element_state_written(node_of(s->subject));   /* `:modal` */
     ds_set(ctx, s->subject, DS_IS_MODAL, JS_TRUE);                                              /* step 13 */
-    /* Step 14 — "Set subject's node document to be blocked by the modal dialog subject." IT WRITES NOTHING,
-       AND THE ASSERT BELOW IS WHY THAT IS THE IMPLEMENTATION RATHER THAN A GAP. §6.3.1 DERIVES the predicate —
-       "A Document document is blocked by a modal dialog subject if subject is the topmost dialog element in
-       document's top layer" — so what makes the sentence TRUE is step 15's add, and a bit set here would be a
-       second answer to a question css-position-4 §3's layer already answers. §4.11.4's own note beside this
-       step describes the CONSEQUENCE — "this will cause the focused area of the document to become inert" —
-       rather than a field, and that consequence is core/html/focus.c's inert walk, which asks §6.3.1's
-       predicate directly. */
-    /* Step 15 — "If subject's node document's top layer does not already CONTAIN subject, then add an element
-       to the top layer given subject." THE RAW SET, which is the term §4.11.4's own markup links to here
-       (css-position-4's `top layer`, with Infra's `contain`) and NOT §3.3's "is in the top layer" — the two
-       differ for a dialog whose removal is pending, which `d.close(); d.showModal();` in one task produces.
-       core/css/top_layer.h states that difference at the door. */
+    /* Step 14 is what step 15 makes true (html_dialog_blocked_by_modal_dialog). */
+    /* Step 15. "Contain" counts a dialog whose removal is pending, as in `d.close(); d.showModal();`.
+
+       Named residual. Not covered: that case, where the add is skipped, the removal stays pending, and the next
+       rendering update takes the open modal dialog out of the layer. Next diff builds: Chromium's reading,
+       which adds the subject again at the end and drops the pending removal (Document::AddToTopLayer,
+       159.0.8154.112), as top_layer_add does. Absence shows as: a dialog closed and reopened in one task that
+       is drawn without its backdrop. */
     if (!top_layer_set_contains(ctx, s->subject)) top_layer_add(ctx, s->subject);
-    /* THE TWO-SIDED HALF OF STEP 14, STANDING AFTER THE STEP THAT PERFORMS IT — AND IT ASSERTS THAT THE
-       DOCUMENT IS BLOCKED, NEVER THAT IT IS BLOCKED BY THIS SUBJECT. The stronger assert was written here
-       first and it is wrong, because the standard's own two sentences can disagree and the sequence that
-       makes them is one a page writes: `a.showModal(); b.showModal(); a.close(); a.showModal();` in ONE task
-       leaves `a` CONTAINED in the layer with its removal pending, so step 15 SKIPS the add, `b` is still the
-       last member, and §6.3.1 derives that the document is blocked by `b` while step 14 says `a`. That is a
-       disagreement in the text, not a defect this file can assert away — and an assert that fires on
-       legitimate page input is a guard on an EXPECTATION rather than on an invariant.
-       WHAT IS GUARANTEED after step 15 is that the subject is a `dialog` contained in the layer, so the
-       topmost `dialog` in it is SOME element rather than null — which is what makes step 14's sentence true at
-       all, and which is a fact about the set this file just wrote. It is also
-       the one reader §6.3.1's predicate has inside this component, so the derivation is exercised on every
-       modal show rather than only from core/html/focus.c's inert walk. */
+    /* The dialog that blocks can be another one: when the add was skipped, a later dialog is still above this one. */
     {
         JSValue doc = dialog_document_of(ctx, s->subject);
         JSValue blocking = html_dialog_blocked_by_modal_dialog(ctx, doc);
@@ -1654,27 +1273,19 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* EVERY owned field before the first thing that can fail — the teardown discharges exactly what the
-           declaration names, so a field handed over late is a field nothing releases. */
+        /* Before anything can fail, since the teardown frees what the visit names. */
         s->subject = s->source = s->ev = s->doc = s->hide_until_endpoint = JS_UNDEFINED;
         s->hiding = NULL;
         s->focusing = NULL;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->tail = DSH_TAIL_ENTER;
         s->fphase = 0;
-        /* Web IDL §3.7.7 Operations' BRAND CHECK, a THROW rather than an assert for the reason this file's two
-           accessors state: a page reaches a method off the prototype with `.call` on anything at all, so the
-           receiver is the PAGE's input and never a value this codebase computed. */
         if (!dialog_elem_of(hdr->this_val)) {
             JS_ThrowTypeError(ctx, "show()/showModal() was called on something that is not a <dialog> element");
             return JS_STEP_ABRUPT;
         }
         s->subject = JS_DupValue(ctx, hdr->this_val);
-        /* `showModal()`'s one step is "show a modal dialog given this and NULL", and `show()` states no source
-           at all — its step 5 queues the toggle task with null and its step 3's fire names no source
-           initializer. So the source is the standard's null for both members, and it is a FIELD rather than a
-           constant because show a modal dialog takes it as an argument and §4.11.5 Dialog light dismiss is the
-           caller that will one day pass an element. */
+        /* showModal() passes null, and show() names none. */
         s->source = JS_NULL;
         rc = dialog_show_prologue(ctx, s, magic);
         if (rc < 0) return JS_STEP_ABRUPT;
@@ -1684,15 +1295,7 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     el = dialog_elem_of(s->subject);
     if (hdr->stage == DSH_FIRE) {
         if (JS_IsUndefined(s->ev)) {
-            /* `show()` step 3 / show a modal dialog step 6. CANCELABLE — this is the one `beforetoggle` in
-               §4.11.4 that is, which is why steps 4 and 7 exist: a handler that calls `preventDefault()` makes
-               the fire answer false and the algorithm returns.
-               THE `source` INITIALIZER IS NAMED BY SHOW A MODAL DIALOG AND NOT BY `show()`, AND THE TWO REACH
-               THE SAME VALUE BY DIFFERENT ROUTES, which is why one argument serves both: the modal algorithm
-               initializes it to its own `source`, which both members pass as null, and `show()` names no
-               initializer at all, so ToggleEventInit's declared default stands — `Element? source = null`.
-               Passing this field is therefore the standard's answer on both arms, and it is what carries the
-               difference the day §4.11.5 Dialog light dismiss supplies an element. */
+            /* Step 3 / 6. Where show() names no source, the event's default is null too. */
             s->ev = toggle_event_new(ctx, "beforetoggle", DIALOG_STATE_CLOSED, DIALOG_STATE_OPEN, s->source,
                                      /*bubbles*/ false, /*cancelable*/ true);
             if (JS_IsException(s->ev)) {
@@ -1704,38 +1307,26 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
                                    &not_canceled, out_cb, out_argc);
         if (rc > 0) return rc;
         if (rc < 0) return JS_STEP_ABRUPT;
-        cb_result = JS_UNDEFINED;   /* the fire request TOOK it */
+        cb_result = JS_UNDEFINED;   /* the fire took it */
         JS_FreeValue(ctx, s->ev);
         s->ev = JS_UNDEFINED;
-        /* "If the result of firing an event … is FALSE, then return." */
         if (!not_canceled) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
         STEP_GOTO(hdr->stage, DSH_AFTER, &s->fphase, NULL);
     }
     if (hdr->stage == DSH_AFTER) {
-        /* NOTHING IN THIS STAGE ASKS ANYTHING, so a completion arriving here is spent — and it is released
-           HERE rather than at the door, because the stage below DOES ask and its re-entry carries an answer an
-           unconditional free would have eaten. */
+        /* This stage makes no request. */
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* `show()` step 4 / show a modal dialog step 7 — "If this has an open attribute, then return." The
-           attribute is read AGAIN, because a `beforetoggle` handler had the element in its hands and may have
-           opened it. */
+        /* Step 4 / 7. A listener may have opened it. */
         if (dialog_has_open(el)) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
         if (magic == M_SHOW_MODAL) {
-            /* Steps 8 and 9 — the second look at connectedness and at the popover showing state, both of
-               which a `beforetoggle` listener can have changed, and both of which merely RETURN here where
-               steps 4 and 5 threw. `show()` has neither. */
+            /* Steps 8 and 9. */
             if (!node_is_connected(node_of(s->subject))) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
             if (popover_element_is_showing(ctx, s->subject)) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
         }
-        /* `show()` step 5 / show a modal dialog step 10 — "Queue a dialog toggle event task given <subject>,
-           'closed', 'open', and <source>." */
+        /* Step 5 / 10. */
         dialog_queue_toggle_task(ctx, s->subject, DIALOG_STATE_CLOSED, DIALOG_STATE_OPEN, s->source);
-        /* `show()` step 6 / show a modal dialog step 11 — "Add an open attribute to <subject>, whose value is
-           the empty string." IT IS FAR MORE THAN AN ATTRIBUTE WRITE: it goes through the DOM mutation
-           chokepoint, so §4.11.4's own attribute change steps run and their step 6 runs the DIALOG SETUP
-           STEPS, which append the element to its document's open dialogs list and SET THE DIALOG CLOSE
-           WATCHER. That is what step 12 below asserts and what makes an Esc close this dialog. */
+        /* Step 6 / 11. The attribute change steps run here and set the close watcher. */
         dom_cow_set_attribute(el, "open", "", 0, JS_UNDEFINED);
         if (magic == M_SHOW_MODAL) dialog_show_modal_steps_12_to_15(ctx, s);
         STEP_GOTO(hdr->stage, DSH_TAIL, &s->fphase, NULL);
@@ -1748,35 +1339,20 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     return JS_STEP_DONE;
 }
 
-/* WHAT THIS MACHINE TOOK AND MUST GIVE BACK ON EVERY EXIT. The hide-popovers-until state is a REFERENCE the
-   visit above names, so the teardown that follows this hook releases it; what belongs here is anything this
-   machine LATCHED, and it has latched nothing — `show()` and show a modal dialog raise no flag that a later
-   step owes back, which is the whole difference from `requestClose()`'s enable-close-watcher latch. It is
-   declared rather than left NULL so the declaration reads as a decision instead of an omission. */
+/* Nothing beyond what the visit names. */
 static void dialog_show_release(JSContext *ctx, void *st)
 {
     (void)ctx;
     (void)st;
 }
 
-/* THE TAIL IS NAMED, for the reason the close()/requestClose() declaration states: a POSITIONAL initializer
-   that runs to the end of the struct silently re-aims every value after the next field added.
-   `catches_abrupt` is 0 because neither algorithm catches: an abrupt from the fire or from HIDE POPOVERS UNTIL
-   is the page's own `beforetoggle` handler throwing, and §4.11.4 gives these members no step that swallows it.
-   `unforkable` is NULL because this machine holds only JSValues, its own cursors and the hide-popovers-until
-   state, every one of which the visit above names. */
 static const IdlStepDecl DIALOG_SHOW_DECL = {
     dialog_show_body, sizeof(DialogShowState), dialog_show_visit, dialog_show_release,
     "HTML §4.11.4 The dialog element's show() and showModal()", DIALOG_SHOW_STEPS,
     .catches_abrupt = 0, .unforkable = NULL
 };
 
-/* ---- §4.11.4's REQUEST TO CLOSE THE DIALOG, AND THE TWO MEMBERS OVER IT ---------------------------------------
- *
- * `close()` and `requestClose()` are ONE machine with a magic, for core/html/close_watcher_interface.c's
- * reason: the two differ in WHICH algorithm they delegate to and in nothing else, and a second implementation
- * of the receiver resolution and the "if returnValue is not given" step is a second place for them to disagree.
- */
+/* ---- close() and requestClose() ---- */
 
 enum { M_CLOSE = 0, M_REQUEST_CLOSE };
 
@@ -1793,12 +1369,12 @@ enum { IDL_STEP_STAGE_BASE(DIALOG_MEMBER_STAGES) DIALOG_MEMBER_STAGES(JS_STEP_ST
 static const char *const DIALOG_MEMBER_STEPS[] = { DIALOG_MEMBER_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSValue         subject;    /* `this`, the brand-checked dialog, held across the suspension (owned) */
-    JSValue         retval;     /* step 1's returnValue: JS_NULL for "not given" (owned) */
-    JSValue         watcher;    /* request to close the dialog step 7's close watcher (owned) */
-    DialogCloseRun *closing;    /* close()'s delegate — OPAQUE and heap-held, named in the visit below */
-    CloseWatcherRun run;        /* requestClose()'s §6.10.2 request, whose cursors and event this holds */
-    uint8_t         rphase;     /* whether step 7's request has been entered — DM_RUN's own cursor */
+    JSValue         subject;    /* the dialog (owned) */
+    JSValue         retval;     /* step 1's returnValue, JS_NULL when not given (owned) */
+    JSValue         watcher;    /* request to close the dialog's close watcher (owned) */
+    DialogCloseRun *closing;    /* close()'s run (owned) */
+    CloseWatcherRun run;        /* requestClose()'s run */
+    uint8_t         rphase;     /* whether step 7's request has begun */
 } DialogMemberState;
 
 static void dialog_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1812,9 +1388,7 @@ static void dialog_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
     close_watcher_run_visit(ctx, &s->run, v);
 }
 
-/* §4.11.4's "To request to close dialog element subject, given null or a string returnValue and null or an
-   element source", 8 steps. Its step 7 is a REQUEST, so the whole algorithm is one; it lives inside this
-   machine rather than beside it because §4.11.4 gives it exactly one caller. */
+/* Request to close the dialog, with a null source, which is what its member passes. */
 static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMemberState *s, JSValue in,
                                        JSValue **out_cb, int *out_argc)
 {
@@ -1843,13 +1417,11 @@ static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMem
                "path beside html_dialog_parsed rather than testing here, because §4.11.4 asserts at this step "
                "and a test would hide the missing hook from every other caller of the setup steps");
         ds_set(ctx, s->subject, DS_ENABLE_CW_REQ_CLOSE, JS_TRUE);                             /* step 4 */
-        /* Steps 5 and 6 — the two fields §6.10.2's close action for this kind reads when it RUNS, which is
-           why they are written here and not handed to the establish: the watcher was established when the
-           `open` attribute arrived, and these are this request's own arguments. */
+        /* Steps 5 and 6. The close action reads both when it runs. */
         if (JS_IsNull(s->retval)) ds_clear(ctx, s->subject, DS_REQ_CLOSE_RETURN);             /* step 5 */
         else                      ds_set(ctx, s->subject, DS_REQ_CLOSE_RETURN,
                                          JS_DupValue(ctx, s->retval));
-        ds_clear(ctx, s->subject, DS_REQ_CLOSE_SOURCE);        /* step 6: the member passes a null source */
+        ds_clear(ctx, s->subject, DS_REQ_CLOSE_SOURCE);        /* step 6 */
         s->rphase = 1;
     }
     DCHECK(JS_IsObject(s->watcher), "§4.11.4's request to close the dialog resumed into step 7 with no close "
@@ -1859,18 +1431,11 @@ static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMem
            "§4.11.4's request to close the dialog resumed into step 7 for a dialog whose node document stopped "
            "being any realm's active document across the request — §6.10.2's algorithms are stated over the "
            "watcher's Window and step 2 has already certified that document fully active");
-    /* Step 7 — "Request to close subject's close watcher with false." FALSE is the whole of the difference
-       from the close-request path: §6.10.2's step 6 then makes canPreventClose true without asking §6.4.1
-       anything, so a page's own `requestClose()` always hands its `cancel` handler a cancelable event. The
-       boolean the algorithm answers is DISCARDED — the member returns `undefined` and the page learns what
-       happened from its two handlers. */
+    /* Step 7. The answer is dropped, since the member returns undefined. */
     rc = close_watcher_request_to_close_run(wctx, hdr, &s->run, s->watcher, /*requireHistory*/ false,
                                             in, &proceed, out_cb, out_argc);
     if (rc) return rc;
-    /* Step 8 — and it runs on BOTH of step 7's outcomes, which is why it is here rather than inside the arm
-       that closed: a cancelled request leaves the dialog open and must still put the flag back. It is the
-       latch's one clear: step 4 set it in this flow's own world, so a flow torn down between the two takes it
-       with its delta and its teardown writes nothing. */
+    /* Step 8, also after a request that was canceled. */
     ds_clear(ctx, s->subject, DS_ENABLE_CW_REQ_CLOSE);
     return 0;
 }
@@ -1885,25 +1450,18 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
     if (hdr->stage == DM_ENTER) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* EVERY owned field before the first thing that can fail — the teardown discharges exactly what the
-           declaration names, so a field handed over late is a field nothing releases. */
+        /* Before anything can fail, since the teardown frees what the visit names. */
         s->subject = s->retval = s->watcher = JS_UNDEFINED;
         s->closing = NULL;
         close_watcher_run_init(&s->run);
         s->rphase = 0;
-        /* Web IDL §3.7.7 Operations' BRAND CHECK, and it is a THROW rather than an assert for the reason this
-           file's two accessors state: a page reaches a method off the prototype with `.call` on anything at
-           all, so the receiver is the PAGE's input and never a value this codebase computed. */
         if (!dialog_elem_of(hdr->this_val)) {
             JS_ThrowTypeError(ctx, "close()/requestClose() was called on something that is not a <dialog> "
                                    "element");
             return JS_STEP_ABRUPT;
         }
         s->subject = JS_DupValue(ctx, hdr->this_val);
-        /* Step 1 — "If returnValue is not given, then set it to null." §3.6's own question, which is about
-           WHICH KIND of entry stands at the position and never about how far the page reached; the declaration
-           makes position 0 optional with no default, so an absent argument and an explicit `undefined` are the
-           same "missing" and both become the standard's null. */
+        /* Step 1. An explicit undefined is not given either. */
         s->retval = idl_arg_given(argc, argv, 0) ? JS_DupValue(ctx, argv[0]) : JS_NULL;
         DCHECK(JS_IsNull(s->retval) || JS_IsString(s->retval),
                "§4.11.4's close()/requestClose() reached step 2 with a returnValue that is neither null nor a "
@@ -1913,8 +1471,7 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
     }
     DCHECK(hdr->stage == DM_RUN, "a §4.11.4 member resumed at a stage this machine does not have");
     if (magic == M_CLOSE) {
-        /* Step 2 — "Close the dialog this with returnValue and null." The SOURCE is null because a member
-           invocation is not an element-sourced close the way §4.11.5's light dismiss is. */
+        /* Step 2. */
         rc = html_dialog_close_run(ctx, &s->closing, s->subject, s->retval, JS_NULL, cb_result,
                                    out_cb, out_argc);
         if (rc > 0) return rc;
@@ -1930,12 +1487,6 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
     return JS_STEP_DONE;
 }
 
-/* THE TAIL IS NAMED, for the reason core/html/close_watcher_interface.c's dictionary row states: a POSITIONAL
-   initializer that runs to the end of the struct silently re-aims every value after the next field added, and
-   IdlStepDecl has gained two since the first member declared one. `catches_abrupt` is 0 because neither
-   delegate catches: an abrupt from `close the dialog` or from §6.10.2's request is the page's own `beforetoggle`
-   or `cancel` handler throwing, and §4.11.4 gives the member no step that swallows it. `unforkable` is NULL
-   because both delegates hold only JSValues and their own cursors, every one of which the visit above names. */
 static const IdlStepDecl DIALOG_MEMBER_DECL = {
     dialog_member_body, sizeof(DialogMemberState), dialog_member_visit, NULL,
     "HTML §4.11.4 The dialog element's close() and requestClose()", DIALOG_MEMBER_STEPS,
@@ -1950,7 +1501,7 @@ void html_dialog_declare(JSContext *ctx)
     int i;
 
     DCHECK(g_id_return_value < 0, "html_dialog_declare ran twice — one instance is one agent");
-    g_toggle_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dialog_toggle_def);   /* with the agent */
+    g_toggle_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dialog_toggle_def);
     CHECK(g_toggle_stepid >= 0, "§4.11.4's toggle task machine could not be registered with this runtime");
     for (i = 0; i < DS_SLOT_N; i++) {
         g_slot_key[i] = JS_NewPrivateSymbol(ctx, DS_SLOT_NAME[i]);
@@ -1958,41 +1509,18 @@ void html_dialog_declare(JSContext *ctx)
         g_slot_atom[i] = JS_ValueToAtom(ctx, g_slot_key[i]);
         CHECK(g_slot_atom[i] != JS_ATOM_NULL, "a §4.11.4 dialog state slot key could not be interned");
     }
-    /* HTML §6.5.1 The ToggleEvent interface's ToggleEvent, which both of §4.11.4's fires use — declared from
-       here because this file is the only thing in the build that mints one, and §4.11.4 is where the standard
-       first reaches it.
-       THE NUMBER STOOD HERE AS §4.11.5 AND WAS MIS-AIMED: §4.11.5 is "Dialog light dismiss", and the eight
-       sites in the component that OWNS this interface (core/html/toggle_event.c and its header) all cite
-       §6.5.1. citegen is blind to this by construction — it asks whether a quotation's words occur in the
-       cited section, never whether that section GOVERNS the code beneath it — so the outlier was found by
-       diffing the siblings, which is the check CLAUDE.md's §N-SITES-QUOTING-ONE-SENTENCE prescribes and the
-       only one that could have found it. */
+    /* The ToggleEvent interface, which popovers fire too. */
     toggle_event_init(ctx);
     g_id_return_value = idl_setter_id(ctx, IDL_DOMSTRING, false, js_dialog_set_return_value, 0);
-    /* `[CEReactions, ReflectSetter] attribute DOMString closedBy` — no `[LegacyNullToEmptyString]`, so a page
-       assigning null gets Web IDL §3.2.10 DOMString's ordinary ToString and the attribute reads "null", which
-       is what `null_to_empty` being false means here — Web IDL §3.4.6 [LegacyNullToEmptyString] is the
-       extended attribute that would make it the empty string instead, and this member does not carry it. */
     g_id_closed_by = idl_setter_id(ctx, IDL_DOMSTRING, false, js_dialog_set_closed_by, 0);
-    /* `[CEReactions] undefined close(optional DOMString returnValue)` and its twin. ONE declaration each, both
-       naming the same machine with a magic, and `idl_optional_from(0)` is what makes `d.close()` a legal
-       zero-argument call rather than Web IDL §3.6's arity TypeError — and what makes §3.6 step 15.4.2 place
-       "missing" for the `undefined` a page passes, which is step 1's own question. */
+    /* The argument is optional: `d.close()` is legal. */
     g_id_close = idl_method_id_step(ctx, CLOSE_ARGS, 1, NULL, 0, &DIALOG_MEMBER_DECL, M_CLOSE);
     idl_optional_from(0);
     g_id_request_close = idl_method_id_step(ctx, CLOSE_ARGS, 1, NULL, 0, &DIALOG_MEMBER_DECL,
                                             M_REQUEST_CLOSE);
     idl_optional_from(0);
-    /* `[CEReactions] undefined show()` and `[CEReactions] undefined showModal()` — ZERO arguments each, so
-       neither takes an argument-type list, and both name the ONE machine with a magic for the reason the pair
-       above do: §4.11.4's `showModal()` method steps are a single sentence delegating to show a modal dialog,
-       and every step after the two algorithms' prologues is the same sentence in both. */
     g_id_show = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DIALOG_SHOW_DECL, M_SHOW);
     g_id_show_modal = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DIALOG_SHOW_DECL, M_SHOW_MODAL);
-    /* §4.9's ATTRIBUTE CHANGE STEPS and §4.2.3's REMOVING STEPS are registered by core/dom/element.c, which
-       owns both lists and the ORDER within them; this file supplies the two entry points and says so at their
-       declarations in html_dialog.h. Registering them from here would put §4.11.4 in a list whose ordering
-       argument lives in another file. */
 }
 
 void html_dialog_install(JSContext *ctx, JSValueConst dialog_proto)
@@ -2001,8 +1529,6 @@ void html_dialog_install(JSContext *ctx, JSValueConst dialog_proto)
     DCHECK(g_id_closed_by >= 0, "§4.11.4's `closedBy` was installed before html_dialog_declare minted its "
                                 "setter id");
     DCHECK(JS_IsObject(dialog_proto), "the dialog members were installed with no HTMLDialogElement.prototype");
-    /* IN §4.11.4's OWN IDL ORDER — `returnValue` then `closedBy` — because that is the order the interface
-       declares them in and there is no other order to prefer. */
     DCHECK(g_id_close >= 0 && g_id_request_close >= 0,
            "§4.11.4's close()/requestClose() were installed before html_dialog_declare took their pool ids");
     DCHECK(g_id_show >= 0 && g_id_show_modal >= 0,
@@ -2018,8 +1544,6 @@ void html_dialog_install(JSContext *ctx, JSValueConst dialog_proto)
 void html_dialog_free(JSRuntime *rt)
 {
     toggle_event_free(rt);
-    /* The slot keys are the AGENT's, so they are released with the agent — a Symbol nobody frees is a live GC
-       object the runtime's own walk counts as a leak. */
     int i;
 
     for (i = 0; i < DS_SLOT_N; i++) {
