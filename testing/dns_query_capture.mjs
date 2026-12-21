@@ -1,17 +1,15 @@
-// What the followed Chrome asks DNS when it loads real addresses on this machine's own resolver configuration:
-// Chrome (testing/chrome_launch.mjs) loads each address with its NetLog on (--log-net-log), and this reads the
-// log's resolver events back. Each DNS_TRANSACTION Chrome's built-in client starts names its hostname and query type
-// (net/dns/dns_transaction.cc NetLogStartParams: 1 A, 28 AAAA, 65 HTTPS), and the attempts beneath it say how
-// it was sent (udp, tcp, doh for DNS over HTTPS, platform); a HOST_RESOLVER_SYSTEM_TASK is a lookup through the
-// system's resolver (getaddrinfo), which asks no HTTPS record.
+// What the followed Chrome asks DNS when it loads real addresses on this machine's own resolver configuration, read
+// from the NetLog of each load. A DNS_TRANSACTION is Chrome's built-in client's and names its host and query type
+// (1 A, 28 AAAA, 65 HTTPS), the attempts beneath it saying how it was sent; a HOST_RESOLVER_SYSTEM_TASK is a lookup
+// through the system's resolver. AAAA is asked only where Chrome's IPv6 reachability check passes, so its answer is
+// read too.
 //
-//   node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] <url>...
+//   node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] [--start-wait <ms>] <url>...
 //
-// Prints `<hostname>\t<query types>\t<attempt kinds>` per hostname a transaction asked, then
-// `system tasks\t<count>` and `dns tasks\t<count>`, and exits 1 if any address's log holds no events, naming the
-// address, or the logs hold no resolver event at all (a lookup that never ran measured nothing).
+// Each address is watched for `--wait` (20 s) from the log's first event, which must come within `--start-wait`
+// (120 s). Exits 1 where an address's log holds no events, naming it, or no resolver event was logged at all.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
@@ -20,38 +18,47 @@ const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
 const chrome = flag('--chrome');
 const wait = Number(flag('--wait') || 20000);
+const startWait = Number(flag('--start-wait') || 120000);
 const urls = args;
-if (!chrome || !urls.length || !(wait > 0)) {
-  console.error('usage: node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] <url>...');
+if (!chrome || !urls.length || !(wait > 0) || !(startWait > 0)) {
+  console.error('usage: node testing/dns_query_capture.mjs --chrome <binary> [--wait <ms>] [--start-wait <ms>] <url>...');
   process.exit(2);
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const readLog = (log) => existsSync(log) ? readFileSync(log, 'utf8') : '';
+
 // One run per address, each from launchChrome's fresh profile, so no host cache or stored HTTPS record answers
-// before the resolver does. A headed Chrome does not exit once a page has loaded, so each run is stopped after
-// `wait` milliseconds, which a reading states.
+// before the resolver does. A headed Chrome does not exit once a page has loaded, so each run is stopped `wait`
+// milliseconds after its log's first event; null where none came within `startWait`.
 async function capture(url) {
   const dir = mkdtempSync(join(tmpdir(), 'dns-query-capture-'));
   const log = join(dir, 'netlog.json');
+  const launched = Date.now();
   const c = launchChrome(chrome, url, [`--log-net-log=${log}`, '--net-log-capture-mode=Default']);
-  await new Promise((r) => setTimeout(r, wait));
+  const started = () => /"events":\s*\[\s*\{/.test(readLog(log));
+  while (!started() && Date.now() - launched < startWait) await sleep(200);
+  const began = started();
+  if (began) {
+    console.error(`${url}: the first NetLog event came ${Date.now() - launched} ms after the launch`);
+    await sleep(wait);
+  }
   await c.stop();
-  // A NetLog file Chrome ends cleanly is one JSON object; one cut short lacks the closing `]}`. One with no
-  // events array yet (Chrome had written nothing, or only part of its constants) measured nothing.
-  let text = readFileSync(log, 'utf8').trimEnd();
+  const text = readLog(log).trimEnd();
   rmSync(dir, { recursive: true, force: true });
-  if (!/"events":\s*\[/.test(text)) {
-    console.error(`${url}: Chrome's NetLog holds no events array (${text.length} bytes written in ${wait} ms)`);
+  if (!began) {
+    console.error(`${url}: Chrome's NetLog holds no event ${startWait} ms after the launch (${text.length} bytes written)`);
     return null;
   }
-  if (!text.endsWith('}')) text = text.replace(/,?\s*$/, ']}');
-  return JSON.parse(text);
+  // A NetLog file Chrome ends cleanly is one JSON object; one cut short ends after an event, without its `]}`.
+  try { return JSON.parse(text); } catch { return JSON.parse(text.replace(/,?$/, ']}')); }
 }
 
 /* How a transaction's attempt was sent, by its event (net/log/net_log_event_type_list.h). */
 const ATTEMPT = { DNS_TRANSACTION_ATTEMPT: 'udp', DNS_TRANSACTION_TCP_ATTEMPT: 'tcp',
                   DNS_TRANSACTION_HTTPS_ATTEMPT: 'doh', DNS_TRANSACTION_PLATFORM_ATTEMPT: 'platform' };
 
-const byHost = new Map();
+const byHost = new Map(), systemHosts = new Map(), ipv6Reachable = new Set();
 let system = 0, dnsTasks = 0;
 
 /* Adds one run's resolver events to byHost and the task counts. */
@@ -59,9 +66,18 @@ function read(netlog) {
   const name = Object.fromEntries(Object.entries(netlog.constants.logEventTypes).map(([k, v]) => [v, k]));
   const sourceName = Object.fromEntries(Object.entries(netlog.constants.logSourceType).map(([k, v]) => [v, k]));
   const hostBySource = new Map(), attemptsBySource = new Map();
+  // A system task logs on its job, a job names the request that made it, and a request names its host.
+  const hostByRequest = new Map(), requestByJob = new Map();
   for (const e of netlog.events) {
     const type = name[e.type];
-    if (type === 'HOST_RESOLVER_SYSTEM_TASK' && e.phase === 1) system++;
+    if (type === 'HOST_RESOLVER_MANAGER_REQUEST' && e.phase === 1) hostByRequest.set(e.source.id, e.params.host);
+    if (type === 'HOST_RESOLVER_MANAGER_JOB' && e.phase === 1) requestByJob.set(e.source.id, e.params.source_dependency.id);
+    if (type === 'HOST_RESOLVER_MANAGER_IPV6_REACHABILITY_CHECK') ipv6Reachable.add(e.params.ipv6_available);
+    if (type === 'HOST_RESOLVER_SYSTEM_TASK' && e.phase === 1) {
+      system++;
+      const host = hostByRequest.get(requestByJob.get(e.source.id)) ?? '(no request)';
+      systemHosts.set(host, (systemHosts.get(host) || 0) + 1);
+    }
     if (type === 'HOST_RESOLVER_DNS_TASK' && e.phase === 1) dnsTasks++;
     if (sourceName[e.source.type] !== 'DNS_TRANSACTION') continue;
     if (type === 'DNS_TRANSACTION' && e.phase === 1) {
@@ -86,10 +102,12 @@ for (const url of urls) {
   else unlogged++;
 }
 for (const [host, h] of [...byHost].sort()) {
-  console.log(`${host}\t${[...h.types].sort((a, b) => a - b).join(',')}\t${[...h.attempts].sort().join(',')}`);
+  console.log(`${host}\t${[...h.types].join(',')}\t${[...h.attempts].sort().join(',')}`);
 }
+for (const [host, n] of [...systemHosts].sort()) console.log(`system task\t${host}\t${n}`);
 console.log(`system tasks\t${system}`);
 console.log(`dns tasks\t${dnsTasks}`);
+console.log(`ipv6 reachable\t${[...ipv6Reachable].join(',')}`);
 if (system === 0 && dnsTasks === 0) {
   console.error('the log holds no resolver task: no lookup was measured');
   process.exit(1);
