@@ -428,46 +428,14 @@ typedef struct JSTrampStepDef JSTrampStepDef;   /* quickjs-step.h, included belo
 #if APICLIENT_DEV
 static const char *js_step_def_algorithm(const JSTrampStepDef *def);
 #endif
-/* HOW MANY PARENTS REPORT ONE CHILD, WHICH THEY ARE, AND HOW MANY TIMES THE WORST OF THEM DOES. A COUNT WAS
-   ENOUGH TO PARTITION THE TWO DEFECTS AND IS NOT ENOUGH TO ACT ON THE HOLDER ONE, which is what the table
-   below is: the mark arm NAMES its parent (the one reporting more than once) and sends a reader to that kind's
-   mark function, while the holder arm could say only "one of N stores", and N stores is not an address. Two
-   readers in a row then GUESSED which parent was wrong — each correctly eliminating the tipping one, each
-   having to reconstruct the rest of the set by reading every mark function that could name a child of that
-   class — and the walk had the whole set in hand and threw it away. It costs one small fixed table and no
-   second pass: the walk already visits every parent, and the only thing it was missing is the EDGE ORDINAL,
-   which the callback can count because it is called once per edge whether or not the edge matches.
-   SLOT 0 IS THE TIPPER'S, RESERVED. It is the parent gc_decref_child was standing at, so it is the one a
-   reader has already been told about and the one whose kind the abort's prefix used to spell out a second
-   time; reserving its slot is what lets that prefix stop, and it means a table that overflows still names the
-   parent the crash is about. Where there is no tipping parent (the walk reached from something other than the
-   decref pass) the slot is an ordinary one.
-   THREE SLOTS, AND THE NUMBER IS THE OUTPUT OF AN ARITHMETIC THIS BUFFER'S SIZE IS THE OTHER HALF OF. A
-   parent costs at most 40 bytes here — the longest kind name this can print (17, `function bytecode`; an
-   unknown kind prints `t%d` and is shorter, which is why the unknown arm is not the bound), its type ordinal,
-   a 10-digit edge, a class id, the tipper's `*` and the separator — and the reason's own prefix takes 219 of
-   APICLIENT_QJS_REASON_CAP's 512 at ITS worst, which is what leaves this array its 296. MEASURED RATHER THAN
-   ARGUED, by composing the worst case of every field with the real snprintf rather than by counting the
-   literals: 3 parents compose to 261 bytes of text and a 480-byte reason, and the overflow arm at 4294967295
-   parents composes to 287 and 506 — both under the 512 at which quickjs-check.h starts LABELLING a cut, the
-   worst of them by 6 bytes. The measured population of this crash is 2 and 3.
-   A FOURTH PARENT IS COUNTED AND ITS ABSENCE FROM THE LIST IS STATED, never silently dropped; the composer
-   RESERVES that marker's room before it writes a row, because the first version appended it afterwards and
-   three parents at their longest spelling ate it — a list that reads as complete when it is not is the one
-   shape of this table that would make a reader's elimination wrong. A clause added to any arm here without
-   re-running that composition is one that may arrive as `[reason truncated]`.
-   IT LIVES ON THE RUNTIME FOR gc_decref_parent's REASON, stated a few lines below it: a JS_MarkFunc is handed a
-   child and nothing else, so a counting callback cannot see its own census, and a file static would be one slot
-   for however many corpus threads the harness runs. Written UNCONDITIONALLY for that field's other reason — one
-   struct size in both builds — while the walk itself runs only from a dev assert's argument list, which release
-   drops inside `sizeof` without evaluating.
-   `text` IS COMPOSED WHERE ITS SIZE IS VISIBLE, which is why this is a member array and not a caller's buffer
-   reached through a `char *`: -Wformat-truncation fires only where the destination size and the format literal
-   are both in scope at the call, and a pointer parameter retires it. PROBED RATHER THAN ASSERTED, both ways,
-   because a comment claiming a check is live is worth nothing beside a check that is not: an over-long
-   literal composed into this member through a `JSGCEdgeCensus *` WARNS (clang at -Wall, gcc at -O2 — it is a
-   middle-end warning there, so a gcc `-fsyntax-only` reader gets a false negative), and the same site with a
-   format that fits is silent on both. A control that has never spoken has calibrated nothing. */
+/* Dev census of the parents that report one child to mark_children, and of how often the worst of them does
+   (gc_edge_census_run): it backs gc_decref_child's abort. Slot 0 belongs to the parent the abort was standing
+   at, and an overflow is stated in the text.
+
+   It is on the runtime because a JS_MarkFunc is handed only the child. `text` is a member array so that
+   -Wformat-truncation sees its size. The slot count and `text`'s size are chosen together: three parents at
+   their longest spelling, with the reason's own prefix, fit APICLIENT_QJS_REASON_CAP. Recompute that before
+   lengthening any arm. */
 #define JS_GC_EDGE_CENSUS_SLOTS 3
 typedef struct JSGCEdgeCensus {
     JSGCObjectHeader *child;    /* the child being counted — set for the length of one walk */
@@ -868,23 +836,11 @@ typedef struct JSStackFrame {
     /* only used in generators. Current stack pointer value. NULL if
        the function is running. */
     JSValue *cur_sp;
-    /* THE COLLECTABLE OBJECT THIS FRAME'S STORAGE BELONGS TO, or NULL when nothing the collector can free owns
-       it. A SUSPENDED COROUTINE IS LIVE — ECMA-262 §9.4 Execution Contexts: "At some later time a suspended
-       execution context may again become the running execution context and continue evaluating its code at the
-       point where it had previously been suspended" — but its frame is a HEAP allocation hanging off a GC
-       object, not a C activation the collector cannot reach past. A closure that captured one of its locals
-       holds an OPEN cell whose storage IS a slot in that allocation, and the cell names the frame by a bare
-       pointer: without this field the edge closure -> cell -> coroutine has no counted reference and no mark
-       edge, so a coroutine reachable ONLY through such a closure is a cycle to the collector and is freed while
-       the closure still points into it. get_captured_cell reads this to decide whether the cell it is about to
-       mint must root its owner (see JSVarRef.is_coro).
-       NULL IS THE ANSWER FOR EVERY FRAME NOTHING COLLECTABLE OWNS, and that is a positive statement rather than
-       an absence: an interpreter activation and a heap-stack TrampFrame are owned by the running flow, a
-       JS_FlowNew base and a per-flow generator-data clone are owned by the host and by a COW delta's counted
-       reference — none of those can be freed by a collection, so a cell in them needs no root. It is written by
-       EVERY constructor of a frame, including the ones that build one field by field (clone_susp_frame's
-       callers, reaction_call_flow_init), because a frame whose owner nobody recorded is
-       indistinguishable from one that has none. */
+    /* The collectable object whose allocation this frame's storage is in, or NULL when nothing the collector
+       can free owns it. A suspended coroutine's frame is in a GC object, and an open cell naming a slot there
+       holds only a bare pointer, so get_captured_cell reads this to make the cell root the owner
+       (JSVarRef.is_coro). NULL covers frames owned by the running flow, the host or a COW delta. Every
+       constructor of a frame writes it. */
     struct JSGCObjectHeader *cur_gc_obj;
     /* A DIRECT EVAL STANDING IN THIS FRAME across a rest of its parse (JSEvalHold, owned; NULL otherwise). OP_eval
        re-executes on the resume and finds it here. */
@@ -1212,30 +1168,13 @@ struct JSContext {
                              JSStackFrame *caller_sf);
     void *user_opaque;
 #if APICLIENT_DEV
-    /* WHO TOOK EACH OF THIS REALM'S REFERENCES — the per-origin breakdown of the number JS_ContextRefCount
-       answers, which states HOW MANY hold a realm and never WHICH edges they are. A census reading only the
-       total can say a realm is held by some thousands and name none of them, so a repair has nothing to aim at
-       and no way to score itself; core/frame/navigable.h's realm census is the reader this exists for.
-       THE ORIGIN IS THE CALLER'S `__func__`, WHICH IS DERIVED AND NEVER A LIST. Every increment of a realm's
-       count goes through ONE function, and this file spells that function as a macro that hands the CALLER's
-       enclosing function name down — so the set of origins is whatever the code contains and a take site added
-       later opens its own row with nothing anywhere to edit. A hand-kept table of who holds a realm would be a
-       second copy of a fact the code already states, which is the copy that drifts.
-       `__func__` RATHER THAN A `file:line`, because an origin is published and therefore compared across runs:
-       a line number renames its own row the first time anything above it is edited, while a function name
-       survives that and names the holder better — JS_NewCFunction3 IS "a C function object of this realm",
-       JS_DefineAutoInitProperty IS "a lazily built intrinsic property".
-       `taken` IS GROSS AND `ref_released_n` IS NOT ATTRIBUTED, because attributing a release means storing the
-       origin WITH every reference and a realm's references live in places that have no room for one (a
-       bit-packed property slot among them). The breakdown therefore reconciles against the total THROUGH the
-       release count rather than being the live attribution, and a reader of a realm whose `released` is
-       nonzero is reading gross takes — which the census says in its own output rather than leaving to be
-       inferred.
-       THE THREE NUMBERS ARE AN IDENTITY AND NOT AN EXPECTATION: JS_NewContextRaw sets the count to 1,
-       JS_DupContext is its only increment and JS_FreeContext its only decrement, so
-       `1 + ref_taken_n - ref_released_n == JS_REF_COUNT(ctx)` holds at every instant. It is asserted at each
-       take and each release, which is what catches a reference taken through a spelling this table never saw —
-       including the exported JS_DupContext, which is outside the macro and rows up under its own name. */
+    /* Dev breakdown of this realm's reference count by who took each reference, for core/frame/navigable.h's
+       realm census. The origin is the `__func__` of the caller of JS_DupContext, which is a macro here, so a
+       new take site gets its row without an edit, and a row keeps its name when lines move. Takes are gross: a
+       release cannot be attributed, because a reference has nowhere to store its origin.
+
+       `1 + ref_taken_n - ref_released_n == JS_REF_COUNT(ctx)` always holds, and is asserted at each take and
+       release. */
     struct { const char *site; int taken; } ref_sites[JS_CTX_REF_SITES_MAX];
     int ref_sites_n;
     int ref_taken_n;
@@ -1255,32 +1194,14 @@ typedef enum {
     JS_WEAK_REF_KIND_COW,
 } JSWeakRefKindEnum;
 
-/* A WEAK COLLECTION'S RECORD, NAMED FROM OUTSIDE IT, FOR AS LONG AS THE KEY LIVES AND NOT ONE COLLECTION PASS
- * LONGER. The per-flow COW delta needs this and nothing else in the engine did.
- *
- * WHY THE DELTA CANNOT SIMPLY HOLD THE KEY. A delta entry for a strong Set/Map dups its key, which is right
- * because the collection holds one too. A WEAK collection holds its key UNCOUNTED (map_add_record's is_weak arm
- * takes no reference and hangs a JS_WEAK_REF_KIND_MAP record off the key instead), so a delta that dup'd it
- * would be the one counted reference in the system and the key could never die. Flows are never terminated —
- * §NO BOUNDS: starving is deprioritise-and-page — so that reference is held for the session, and a WeakMap used
- * as an identity map (core-js's internal-state is the one every modern bundle ships) would pin every object it
- * has ever seen, once per flow. That is not a smaller isolation gap; it is an unbounded leak traded for one.
- *
- * AND THE VALUE IS THE SECOND HALF, WHICH A PLAIN DUP ALSO GETS WRONG. A weak record's value is reachable only
- * while its key is — mark_children marks it through the KEY's weak-ref list (mark_weak_map_value), which is the
- * ephemeron rule — so a delta holding the value unconditionally makes `wm.set(k, x)` immortal for any x that
- * can reach k. Those are the two facts a capture of a weak record is about, and neither is a capture question:
- * they are reference questions, which is why this lives here beside the weak machinery rather than in the delta.
- *
- * WHAT IT IS: a cell the holder owns, registered on the key exactly as a record is. While the key lives, `key`
- * names it (uncounted, like JSMapRecord.key) and `val` is marked through the key. When the key dies,
- * reset_weak_ref NEUTRALISES the cell in place — releasing `val` and clearing both — and does NOT free it,
- * because the holder still names it. A neutralised cell answers "not live" and every operation over it is a
- * no-op, which is correct rather than lossy: a dead key can never be looked up again by anybody, so a restore
- * that would have re-added it and a restore that would have removed it are equally unobservable.
- *
- * `ref_count` is the number of HOLDERS, not of arms: a delta segment frozen at a fork is shared by both arms
- * (cow_delta_fork hands the same entries to both), so the cell is shared with it and released once per holder. */
+/* A weak collection's record as a COW delta names it: a cell the holder owns, registered on the key as the
+   record is. A delta that counted the key would keep it alive for the session, since flows never end, and one
+   that held the value unconditionally would break the ephemeron rule for a value that reaches its own key.
+
+   While the key lives, `key` names it uncounted and the values are marked through it. When the key dies,
+   reset_weak_ref releases the values and clears the cell in place without freeing it, and every operation on a
+   cleared cell is a no-op, since nobody can look a dead key up. `ref_count` counts holders: both arms of a fork
+   share a frozen delta segment and its cells. */
 typedef struct JSCowWeakRef {
     int ref_count;
     bool live;       /* false once reset_weak_ref has taken the key */
@@ -1548,22 +1469,14 @@ typedef struct JSFunctionBytecode {
        legacy `f.caller` walk needs to tell it apart from a function DECLARED inside eval code, which carries
        from_eval too and IS a real activation. */
     uint8_t is_program : 1;
-    /* HAS A CALL FRAME FOR THIS BODY EVER BEGUN — the one fact an ORPHAN is defined by, and the reason it is a
-       bit on the BYTECODE rather than a set kept beside the heap. A function the page DEFINED is a compiled
-       body; a closure is one instantiation of it, and a factory called three times makes three closures of one
-       body that are one function to anybody reading the source. So the question "did the page ever run this
-       code" has exactly one answer per body and it is stored where the body is.
-       IT IS SET AT `restart:` AND NOWHERE ELSE. Every way of entering a bytecode body — the C entry, each of
-       the trampoline's three pushes, the coroutine resume — converges on that one label before it executes an
-       opcode, so a call shape added later cannot forget to mark, because there is no marking to remember.
-       It is also set by JS_OrphanWalkStep, so one task boundary hands a body over once, and again at a later
-       boundary of a timeline whose page code ran since (JSBodyMark's epoch).
-       IT IS PER TIMELINE: every set goes through js_body_mark_entered, which has the time-travel hooks capture
-       this byte in the running flow's delta first, so a timeline that never ran or took the body reads 0 and
-       both arms of a fork read the value their common prefix left. A whole byte, so the capture holds no other
-       field. Its values are quickjs.h's JS_BODY_*: a hold raises it to HELD, a take or a claim to TAKEN and
-       `restart:` to RAN, which the take's descent into a body's constant pool reads. A take also records the
-       asking timeline's page epoch beside it (JSBodyMark), which the capture holds with the byte. */
+    /* Whether a call frame for this body has begun, which is what an orphan lacks. It is on the bytecode and
+       not on the closure because three closures of one body are one function to a reader of the source.
+       `restart:` sets it, where every way of entering a body converges, and so does JS_OrphanWalkStep when it
+       hands a body over.
+
+       Per timeline: every write goes through js_body_mark_entered, which has the running flow's delta capture
+       the mark first, so a fork's arms each read what their common prefix left. The values are quickjs.h's
+       JS_BODY_*, and a take also records the asking timeline's page epoch. */
     JSBodyMark mark;
     /* THIS BODY'S SOURCE RESOLVED A NETWORK DOOR'S OWN ENTRY NAME AGAINST THE GLOBAL OBJECT — the one fact
        about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanWalkStep` can order its
@@ -1657,23 +1570,10 @@ typedef struct JSFunctionBytecode {
     int net_site_count;
     struct list_head net_site_link;
 #if APICLIENT_DEV
-    /* THE OPERAND DEPTH AT EVERY OPCODE OF THIS BODY — kept instead of thrown away, because it is the only
-       thing that can say WHICH opcode left the operand stack at the wrong height.
-       compute_stack_size already computes it: its breadth-first walk visits every reachable pc and REFUSES a
-       body whose depth at a pc depends on the path that reached it ("inconsistent stack size"). That refusal is
-       what makes this a run-time invariant rather than a hint — the depth at a pc is a property of the BYTECODE,
-       so the interpreter standing at that pc with any other depth is a defect, not a variation. It is also the
-       number the frame is SIZED by, so a runtime that disagrees with it is running on a frame allocated by a
-       different rule.
-       WHY IT IS NEEDED AT ALL: a shifted operand stack is invisible where it is CREATED and only becomes a crash
-       at the next opcode that reads a fixed shape — which can be a whole expression later, in another frame, and
-       which then describes a WRONG VALUE rather than a wrong height. §6.2.5's reference-pair assert is exactly
-       that: it reports a base and a name, and the reader still has to guess which of the hundreds of pushes and
-       pops in between added the slot. This closes that gap by asking at EVERY dispatch, which is the only place
-       the question can be universal — a check written at the sites that RESTORE sp is per-spelling plumbing, and
-       every spelling it is not written at is a shift nobody is asked about.
-       0xffff marks a byte the walk never reached (an operand byte, dead code); NULL means the body came from the
-       bytecode READER, which carries `stack_size` on the wire and no per-pc table. */
+    /* Dev: the operand depth at each opcode of this body, from compute_stack_size, which refuses a body whose
+       depth at a pc depends on the path. The interpreter checks it at every dispatch, so a shifted operand stack
+       is caught at the opcode that shifted it and not at a later one that reads a wrong value. 0xffff marks a byte
+       the walk never reached. NULL means the body came from the bytecode reader, which carries no such table. */
     uint16_t *stack_level_tab;
 #endif
 } JSFunctionBytecode;
@@ -1743,22 +1643,9 @@ typedef struct JSRegExp {
        this object — a subclass instance must not be able to write the intrinsic's static slots, which is the
        whole point of the flag: `RegExp.$1` is shared mutable state reachable from any script on the page. */
     bool legacy_features_enabled;
-    /* APIClient forced-exec: the creating flow's count of prior mints of this name's stem, the half of this
-       RegExp's name neither its source nor its flags can carry — see JS_CreationName. A RegExp's SITE is the
-       text the page wrote (its pattern and its flag set), which is reproducible by the replay a resumed flow
-       performs and is NOT 1:1 with the object: §22.2.8.1 "lastIndex" gives every instance a property whose
-       attributes are "{ [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }", so `r.lastIndex
-       = 5` is observable on one of a pair and not on the other whatever their flags are, and a RegExp is an
-       ordinary object besides. Source and flags alone name a SET, and one member's constraint would refine
-       another member's branch — an arm LOST rather than duplicated.
-       0 IS "UNSTAMPED" AND IS NOT AN ORDINAL, exactly as it is for `func.creation_ord`: the two fields carry
-       one count under one contract, minted through js_mint_creation_ord, and a build whose host installs no
-       mint hook writes 0 here and is byte-identical to one without this field.
-       IT IS FOUR BYTES THE 64-BIT LAYOUT ALREADY HAD — the `bool` above leaves padding before `realm` there —
-       AND FOUR BYTES THIS UNION DID NOT HAVE ON A 32-BIT BUILD, where `regexp` and `func` were tied at the
-       union's width. That is INFERRED FROM THE DECLARED ORDER and not measured; `_Static_assert` on
-       `sizeof(JSObject)` is what would measure it, and the stale byte-size comments at the end of JSObject are
-       why no number here is quoted as one. */
+    /* The creating flow's count of earlier mints of this name's stem (js_mint_creation_ord), the half of a
+       RegExp's JS_CreationName that its source and flags do not carry: two RegExps with one pattern are two
+       objects, and a page can tell them apart. 0 means unstamped, as for `func.creation_ord`. */
     uint32_t creation_ord;
     /* [[Realm]], which RegExpAlloc gives every instance in the same proposal. It exists for exactly one
        comparison — RegExp.prototype.compile refuses a receiver from another realm — and that refusal is the
@@ -1769,74 +1656,24 @@ typedef struct JSRegExp {
     JSContext *realm;
 } JSRegExp;
 
-/* ── AN ORDINARY OBJECT'S CREATION NAME ──────────────────────────────────────────────────────────────────────
- *
- * THE THIRD CARRIER of the ONE creation-ordinal contract (`func.creation_ord` for a closure,
- * `regexp.creation_ord` for a RegExp, this for a plain object), and the FIRST whose site is not a property of
- * the value at all. A closure's site is its body and a RegExp's is the text the page wrote; a plain object has
- * neither, so its site is WHERE THE PAGE'S OWN CODE WAS STANDING when it was made — JS_RunningSiteHash's
- * answer, read AT the creation because at the ask the stack is somewhere else entirely.
- *
- * WHY THIS CLASS AND WHY IT IS THE ONE THAT MATTERED. An INTRINSIC is named by its realm slot (JS_IntrinsicName)
- * and that reaches `Array.prototype`, which is where core-js writes its well-known-symbol store; it does not
- * reach the store ITSELF, because `G = G || {}` — the ordinary spelling of every shared-store and hydration
- * shim a minified bundle ships — makes that store a plain object the page created. A read off it under an
- * unknown key had no identity, so the branch recorded no constraint, claimed no replay slot, and re-forked
- * every time a flow reached it.
- *
- * NEITHER HALF IS AN ADDRESS AND NEITHER IS AN INDEX INTO A SET ANYBODY MUTATES, which is the requirement
- * §Time-travel-resume states — reproducibility by the replay a resumed flow performs, rather than
- * uniqueness-in-a-heap, which `js_malloc`/`js_free_rt` cannot give because they REUSE addresses and which no
- * park carries. The site is folded out of the running body's locator and the source line and column the opcode
- * it stands at maps to, facts of the page's bytes that any build reproduces; the ordinal is the creating flow's own
- * count of prior mints at that site, which is a fact about the EXECUTED PREFIX and is why a fork carries it as it
- * carries every other prefix quantity.
- *
- * AND THE SITE ALONE WOULD NAME A SET, WHICH IS THE WHOLE REASON THE ORDINAL IS HERE. A body is 1:1 with its
- * position and an object is 1:N: one `{}` inside a loop is ONE site and a thousand objects. Building the site
- * half without the ordinal is WORSE than leaving the class unnamed — three iterations would share a name, so
- * iteration 1's constraint would refine 2 and 3 and the arms would be LOST rather than duplicated.
- *
- * 0 IS "UNSTAMPED" AND IS NOT AN ORDINAL, exactly as it is for the two fields above: the three carry one
- * counter under one contract, minted through js_mint_creation_ord, and a build whose host installs no mint hook
- * writes 0 here and is byte-identical to one without this field. It is ALSO 0 for every plain object made while
- * NO page frame is standing — the whole of host time and the initial parse — which is not a gap but the
- * classification: such an object was not created by the page and has no page site to be named by. That is what
- * makes the frame walk its own gate, and it is the cheap arm: the walk terminates at once when no bytecode
- * frame is on the stack, so the setup path pays two pointer derefs and no mint.
- *
- * WHAT IT COSTS, AND THE HALF OF THAT COST WHICH WAS ARGUED RATHER THAN READ. JS_NewObjectFromShape is this
- * engine's hottest allocation and JS_RunningSiteHash WALKS THE STACK, which is the reason this class was left
- * until last. The walk is short — outward to the first frame with a bytecode body, one hop from an object
- * literal — and the expensive-looking half of it is NOT paid per allocation: orphan_hash_body MEMOIZES into
- * `b->locator` and returns that field on every call after the first for a given body, so the locator's fold
- * happens once per body and never once per object, and so does the decode of its pc2line table
- * (js_site_position). What is paid per plain object is the walk, one memoized field read, a binary search of
- * the decoded positions, eight FNV rounds over the line and column, and a counter increment.
- *
- * Named residual: the ordinal's width. `creation_ord` is 32 bits, and the host's count (solver/mint_count.c)
- * CHECKs a stem's ordinals reaching UINT32_MAX rather than re-issue a spent one. Not covered: a flow that creates
- * more than 2^32 - 1 nameable values at one tag and site. Next diff builds: a 64-bit ordinal, which fits all three
- * carriers without widening the union (`func` goes to 16/32 and `regexp` is already 20/32), plus the host hook's
- * return type. Absence shows as: that CHECK firing on a long-lived flow, never a reason to reset the count. */
-/* AND IT IS THE FIRST THING EVER TO PUT A NON-POINTER IN A PLAIN OBJECT'S UNION, WHICH IS A NAMED RESIDUAL AND
- * NOT A DEFECT. Two readers of `u` are class-AGNOSTIC and were sound for this class only because a plain
- * object's union was a NULL pointer. JS_ComputeMemoryUsage's `default` arm probes `p->u.opaque` and counts a
- * heap block wherever it is nonzero — that one is CLOSED, by an explicit `case JS_CLASS_OBJECT:` arm there that
- * says why. The other is JS_GetAnyOpaque, which returns `p->u.opaque` for any class with no guard at all, so a
- * plain object handed to it now yields a garbage pointer where it used to yield NULL.
- * WHAT IS NOT COVERED: that one reader, and no other. It is UNREACHABLE with a plain object BY CONSTRUCTION
- * rather than by convention, which is why the code is correct as it stands: every one of its callers is a CLASS
- * FINALIZER, reached through `rt->class_array[p->class_id].finalizer`, and JS_CLASS_OBJECT has no finalizer —
- * free_object calls that slot and nothing else. So the guarantee rests on the dispatch and not on any caller
- * remembering something.
- * WHAT THE NEXT DIFF BUILDS: a DCHECK in JS_GetAnyOpaque that its receiver's class owns an opaque block at all.
- * The cheap spelling of that is `class_id >= JS_CLASS_INIT_COUNT`, which is this function's actual contract —
- * it is the collector's entry and every one of its callers registers its class at runtime — and it is a
- * relationship rather than the list of union-owning classes a reader reaches for first.
- * HOW ITS ABSENCE WOULD SHOW: a component that stops registering a finalizer and reads its record through this
- * entry anyway, freeing a pointer folded out of a body locator — so a crash inside `free` on a plain object,
- * naming no class, at a site that has nothing to do with the object that reached it. */
+/* A plain object's creation name, for JS_CreationName. A closure's site is its body and a RegExp's is its text;
+   a plain object's is where the page's code stood when it was made (JS_RunningSiteHash), so it is read at the
+   creation.
+
+   `site` folds the running body's locator with the source line and column, which any build reproduces from the
+   page's bytes. One site makes many objects, so `creation_ord` is the creating flow's count of earlier mints
+   there (js_mint_creation_ord); without it, one object's constraint would prune another's arms. Neither half is
+   an address, because a resumed flow must reproduce the name by re-execution. An ordinal of 0 is unstamped: the
+   host installs no mint hook, or no page frame was standing. */
+
+/* Named residual: the ordinal's width. Not covered: a flow that creates more than 2^32 - 1 nameable values at
+   one tag and site; solver/mint_count.c CHECKs the count rather than re-issue one. Next diff builds: a 64-bit
+   ordinal in all three carriers (`func`, `regexp`, `object`), which the union has room for, and in the host
+   hook's return type. Absence shows as: that CHECK firing on a long-lived flow. */
+/* Named residual: JS_GetAnyOpaque returns `u.opaque` for any class, and a plain object's union holds this and
+   no pointer. Not covered: a plain object reaching that entry, which no caller can do today, because each is a
+   class finalizer and JS_CLASS_OBJECT has none. Next diff builds: a DCHECK there that the class id is at least
+   JS_CLASS_INIT_COUNT. Absence shows as: a crash inside free on a plain object. */
 typedef struct JSObjectCreation {
     /* Where the page was standing: JS_RunningSiteHash's fold of the running body's locator with the source
        line and column of the opcode it is at. 0 is not a reserved "no site": the ORDINAL says whether there is
@@ -1865,57 +1702,24 @@ typedef struct JSProxyData {
     uint8_t is_revoked;
 } JSProxyData;
 
-/* UNKNOWN EXTERNAL INPUT STORED INTO A DATA BLOCK — 10.4.5.18 TypedArraySetElement ( obj, index, value )
-   step 3's SetValueInBuffer, for a value no run has determined.
- *
- * THE DATA BLOCK ONLY EVER HOLDS AN EXAMPLE AND THE SPAN IS THE FACT. A block holds uint8_t and not JSValues,
- * so an unknown cannot live in it and converting one would hand the very next read a concrete number where the
- * page had unknown input, deleting the fork and everything behind the other arm. What goes in the block is the
- * unknown's OWN EXAMPLE where it has one — the projection §Solver already asks an unknown for at fetch's URL
- * and the Attr/Element text edges — and the span beside it is what says the bytes are unknown.
- * AND A SPAN IS RECORDED EVEN WHERE NOTHING IS WRITTEN, which is the load-bearing half. An unknown may carry NO
- * example (JSConcolicHooks.example answers JS_UNDEFINED), and there is then no byte to write: inventing one is
- * §@H's value known only to satisfy a gate, one hop worse than inventing `6` for `x > 5`, because a byte in a
- * buffer is INDISTINGUISHABLE from a byte the page computed. So the store leaves the block alone and records
- * the span anyway, and a consumer reading a body whose spans include an exampleless one must refuse to publish
- * it as bytes the page sent — the refusal solver/endpoint.c's body_bytes_b64 already performs for EPB_SHAPE.
- *
- * THE WITNESS IS WHY THERE ARE NO INVALIDATION CALL SITES, AND IT IS THE WHOLE DESIGN. Provenance that shadows
- * MUTABLE bytes goes stale when something overwrites them, and the obvious cure is to drop overlapping spans at
- * every byte write — which is eleven sites (the ones cow_capture_bytes marks: the element store, fill,
- * copyWithin, set's memmove, sort's writeback, reverse, the DataView setters, Atomics) and one silent omission
- * away from a wrong answer. Instead each span records the BYTES STANDING IN THE BLOCK when it was made, and the
- * read compares them: unchanged means nothing has overwritten this element and the unknown still describes it;
- * changed means something did and the span is spent. No writer has to know spans exist.
- * ITS ONE ERROR IS IN THE SAFE DIRECTION, which is why a witness is admissible where over-invalidation is not.
- * A concrete write that happens to store the SAME byte values leaves the span standing, so a read answers with
- * an unknown where the page wrote a concrete byte — it FABRICATES unknownness, and §Solver-half says to err
- * toward MORE exploration because uncertainty keeps the arm. Over-invalidation makes the opposite error: it
- * hands back the example as a concrete number, which is the de-taint this whole record exists to prevent.
- *
- * THE SPANS LIVE IN THE BUFFER'S OWN STORAGE STATE AND NOT IN THE COW SAVE BLOB. A span is a live fact ABOUT
- * these bytes and has to SWAP WITH THEM, so it belongs where the bytes are; JS_BufferStateSave copies it into
- * the baseline alongside `data` and the restore puts the pair back together. That is the same argument the
- * extent, the detached bit and the per-view window are already in ONE entry for — two entries over one buffer
- * have an ORDER in the head and apply replays forward — and JS_BufferStateRestore's immutable DCHECK already
- * tells a future reader to "carry the bit in the buffer-state blob's restore beside the extent", which is this
- * move, anticipated. */
-/* A SPAN HAS TWO KINDS BECAUSE 10.4.5.18 READS TWO VALUES THE PAGE SUPPLIES. JS_AB_SPAN_AT is an unknown
-   VALUE at a known offset: the block holds its example and the witness decides staleness. JS_AB_SPAN_ANY is a
-   write whose OFFSET was unknown — nothing was written anywhere, because there is no offset to write at, and
-   the span covers the byte range the offset could have been in.
-   THE RANGE IS THE WHOLE BUFFER TODAY AND THAT IS A LIMIT OF THE ENGINE/HOST CONTRACT, NOT A CHOICE. The right
-   extent is the offset unknown's own constraint DOMAIN — `for (i = 0; i < 8; i++) buf[i] = x` covers [0,8) and
-   leaves byte 9 concrete — and the domain is read by solver/concolic.c's concolic_bound_read, keyed by a hole
-   string, which lives in the HOST. The engine reaches the solver only through JSConcolicHooks, whose twenty
-   members carry no domain accessor, so an engine-side read of it does not exist to make. Whole-buffer is the
-   sound degradation of that and never a cap: it is OVER-GENERAL, which is the direction §Solver-half asks for,
-   and it narrows the day a domain hook is added without any other line here changing.
-   AN ANY SPAN HAS NO WITNESS, AND THAT IS A STATEMENT RATHER THAN AN OMISSION. A witness answers "has anything
-   overwritten the bytes this span describes"; an ANY span describes bytes nothing was written to, so there is
-   nothing for a later write to invalidate and no reading of the block that could retire it. It therefore
-   stands for the life of the buffer, which is over-general in a second way — a concrete `buf[3] = 7` after an
-   unknown-index write still reads unknown at 3 — and that is the same direction and the same reason. */
+/* Unknown external input stored into a data block (ECMA-262 §10.4.5.18 TypedArraySetElement step 3). A block
+   holds bytes, so it gets the unknown's example, and this span records that those bytes are unknown. An unknown
+   with no example leaves the block alone and still records its span, and a consumer must not publish such bytes
+   as ones the page sent.
+
+   A span also records the bytes standing in the block when it was made, and a read compares them: a difference
+   means a later write overwrote the element and the span is spent. So no writer has to know that spans exist. A
+   concrete write of the same bytes leaves the span standing, which errs toward exploring more.
+
+   Spans are part of the buffer's own state, saved and restored with its bytes by JS_BufferStateSave and
+   JS_BufferStateRestore. */
+/* JS_AB_SPAN_AT: an unknown value at a known offset, its staleness decided by the recorded bytes.
+   JS_AB_SPAN_ANY: a write at an unknown offset, which writes nothing and covers every byte the offset could
+   name. It has no recorded bytes and stands for the life of the buffer.
+
+   Named residual. Not covered: an ANY span covers the whole buffer, where the offset's own domain may be
+   narrower. Next diff builds: a JSConcolicHooks member that answers an unknown's bounds, and a span of that
+   range. Absence shows as: a concrete byte outside a loop's index range reads as unknown. */
 /* JS_AB_SPAN_IMAGE records that the covered bytes are positions `image_pos`.. of `codec`'s output over the
    unknown `unknown`, written as that codec's output over the unknown's example; `image` holds those bytes as
    written, so staleness is per byte. It is provenance and not a recorded transform: an element read answers an
@@ -2047,31 +1851,13 @@ typedef struct JSAsyncFunctionState {
        caller_sp), NULL otherwise: written by tramp_chain_park_ends where a chain is stashed or cloned and
        cleared where it resumes or is torn down, so the record that owns the frame marks its operands. */
     JSValue *chain_sp;
-    /* THE PARK — see flow_park. A parked continuation is a property of THE BASE IT SUSPENDS and of nothing
-       else: it re-enters this activation, under this activation's heap, and no other base can be handed it.
-       It used to be one struct on the JSRuntime, which is a CAPACITY where the design has none — the number
-       of continuations parked before the pump next runs is the number of bases a step reaches, and that is
-       unbounded in both directions. SEQUENTIALLY: one host drain settles several fetch replies in a row and
-       each settle is its own call-root flow, so reply A's resolve parked and reply B's park had nowhere to
-       go. NESTED: an async body's completion settles its promise through a second call-root flow while the
-       reaction that resumed it is still live on the C stack, and both can park. Neither is a bigger version
-       of the one-slot case; the slot simply could not represent them, and what it did instead was assert.
-       The link is INTRUSIVE and lives in the base rather than in a node the park allocates, for two reasons
-       that are the same reason: a park may not fail (an OOM here would DROP a work item, which §NO BOUNDS
-       forbids), and a base that is already queued has nowhere to be queued twice — so "one flow parked
-       twice" stops being a rule someone keeps and becomes a shape that cannot be built.
-       `park_ctx` is recorded rather than derived because the resume runs in the realm that parked.
-       `park_fn` IS THE AUTHORITY ON WHETHER THIS BASE IS PARKED, and `park_link` means nothing at all while it
-       is NULL. That is not a convenience, it is what makes a base UNPARKED BY CONSTRUCTION: every allocator in
-       this file hands out zeroed bytes, list_add_tail WRITES both link pointers without reading them, and
-       list_del's own fail-safe leaves a detached node at {NULL,NULL} — so zero, freshly-detached and
-       deliberately-cleared are ONE state and nothing has to be remembered to reach it.
-       IT WAS WRITTEN THE OTHER WAY FIRST AND THAT COST A FALSE ABORT. The asserts read `list_empty(&park_link)`,
-       which is a HEAD predicate (`el->next == el`) and answers FALSE for the {NULL,NULL} a zeroed or detached
-       node holds — so every base built by a constructor that did not self-link the field read as parked. The
-       per-flow clone of an async activation is allocated from zeroed bytes and does not self-link, so an
-       ordinary async body that had never parked in its life aborted at its own teardown. Asking `park_fn` is both the
-       true question and the one no constructor can get wrong by omission. */
+    /* The park (flow_park): a parked continuation belongs to the base it suspends and to no other. The link is
+       in the base so that a park cannot fail for memory and a base cannot be queued twice. `park_ctx` is the
+       realm that parked, which is the one the resume runs in.
+
+       `park_fn` alone says whether the base is parked, and `park_link` means nothing while it is NULL. So a
+       zeroed base is unparked without a constructor's help; `list_empty(&park_link)` would read a zeroed or
+       detached link as parked. */
     struct list_head park_link;     /* on JSRuntime.parked_flows while park_fn != NULL; meaningless otherwise */
     JSFlowParkFn *park_fn;          /* NULL iff not parked — THE authority; park_link is then unread */
     JSFlowParkFreeFn *park_free_fn; /* how this site gives its reference back without running the body */
@@ -2082,25 +1868,10 @@ typedef struct JSAsyncFunctionState {
 
 /* XXX: could use an object instead to avoid the
    JS_TAG_ASYNC_FUNCTION tag for the GC */
-/* WHICH ARM OF js_async_resume_isolate CLAIMED AN ACTIVATION FOR CONSUMPTION, and the name a crash prints for
-   it — ONE list, so the enum and the word cannot come apart. It exists because the abort that reports a
-   consumed activation reports four numbers and every one of them is a property of the flow that ARRIVED, not
-   of the one that CONSUMED: the gate is a three-term conjunction, the abort is reachable only when it
-   short-circuits at the SECOND term, and a term that short-circuited answers nothing about why the clone was
-   skipped. So the victim's crash carried no coordinate of the culprit at all, which is the defect
-   AN-ASSERT-THAT-NAMES-A-REMEDY-BUT-NOT-A-SITE names and whose cure is the same one: the site travels with
-   the OPERATION instead of being derived at the place the damage surfaces.
-   THE ARMS ARE NOT A RANKING, THEY ARE A PARTITION, and the four repairs they select are disjoint —
-   SKIPPED-PRIVATE indicts the shared test, HOST-DECLINED indicts the delta the host had in hand, HOOK-OFF
-   indicts the install order, CLONED says the gate did its job and one closure was resumed twice inside one
-   delta, which is a reaction-delivery question with nothing to do with isolation. NEVER-CLAIMED is the one
-   the three readings this abort used to enumerate did not contain: it says NOTHING THAT GOES THROUGH THIS
-   GATE consumed it, so the consumer is a teardown path (JS_FlowFree, flow_clone_state_free_shell, the
-   collector) and every question about the gate is the wrong question. It is zero on purpose: all four
-   JSAsyncFunctionData constructors allocate with js_mallocz (COUNTED, not taken from a sentence —
-   do_async_tramp_call, flow_clone_state_alloc, clone_deep_flow and js_async_function_start), so "no resume has
-   claimed this" is what a fresh activation says without one line of constructor cooperation, which is the one
-   way a hand-copied list here has already gone wrong twice. */
+/* Which arm of js_async_resume_isolate claimed an activation for consumption, for the abort that reports a
+   consumed one. SKIPPED-PRIVATE points at the sharing test, HOST-DECLINED at the host's delta, HOOK-OFF at the
+   install order, and CLONED at one closure resumed twice within a delta. NEVER-CLAIMED means nothing through
+   this gate consumed it, so a teardown path did; it is 0, which js_mallocz gives a new activation. */
 #define JS_ASYNC_CLAIM_ARMS(X)                \
     X(UNCLAIMED,       "NEVER-CLAIMED")       \
     X(HOOK_OFF,        "HOOK-OFF")            \
@@ -2374,22 +2145,11 @@ struct JSObject {
     uint8_t is_uncatchable_error : 1; /* if true, error is not catchable */
     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
-    /* APIClient forced-exec: THE DOCUMENT'S OWN BYTES WROTE THIS CONTAINER'S EXTENT — the half of the page the
-       server re-renders for every request decided which members exist — so the extent was chosen against THIS
-       VISITOR'S CREDENTIALS rather than by the program.
-       THAT IS ONE OF THE CHANNEL'S TWO QUESTIONS AND NOT BOTH OF THEM, which is why this bit is read through
-       two predicates. It decides whether the publication walk may DESCEND through the container and NAME what
-       is inside it, and a LIST answers it yes. Whether a member the container does not hold is the server's
-       SILENCE — unknown rather than `undefined` — is the other question, and a list answers that one no
-       (§10.4.2 Array Exotic Objects: its `length` is greater than every own index, so the document that wrote
-       the list said how long it is). The first question is js_object_is_document_container's and the second
-       is js_object_is_document_record's; one bit answering both is what left every record inside a server
-       dump's lists unreachable.
-       IT IS GRANTED, NEVER INFERRED, and js_document_container_grant is the one place that grants it. Read that
-       function for why the fact is the EXTENT'S AUTHOR and not the allocation: this bit used to be set by the
-       object ALLOCATOR for any ordinary object born while an inline script was somewhere on the stack, which
-       is a proxy that answers the same for `window.gon={}` and for `new Event("go")` — and a platform object
-       on this channel answers a member Web IDL DEFINES with an unknown, silently. */
+    /* The document's own bytes chose which members this container holds, so its extent reflects this visitor's
+       credentials and not the program. js_document_container_grant alone sets it.
+       js_object_is_document_container reads it to let the publication walk descend, which a list allows too;
+       js_object_is_document_record reads it to call an absent member unknown, which a list does not, because
+       its `length` states its extent. */
     uint8_t doc_built : 1;
     /* …AND IT IS REACHABLE FROM THE GLOBAL through such records, so the server PUBLISHED it: it is
        on the one channel a server has into a bundle it ships to everybody unchanged, and a member it does not
@@ -2470,41 +2230,16 @@ struct JSObject {
             JSCFunctionType c_function;
             uint8_t length;
             uint8_t cproto;
-            /* THE SECOND CARRIER of a machine id, for the builtins that cannot spell one in `magic` — and the
-               only builtins in that position are CONSTRUCTORS. There is ONE id namespace (the ITERCONS_* /
-               NATIVE_* block by JSIterConsume); what differs is where a callee writes its id down. An ordinary
-               builtin writes it in `magic` and says so in `cproto` (JS_CFUNC_STEP_DEF, JS_CFUNC_CONSUME_DEF); a
-               constructor cannot, because its cproto is spent saying "constructor" and its magic IS the class id
-               or the STEPDEF id its create-from-ctor machine runs on. Map and TypedArray each declare BOTH — a
-               create machine in `magic` and a consume walk here — because 24.1.1.1 and 23.2.5.1 are single
-               algorithms whose ARGUMENT chooses between two continuations, and the dispatch's arms ask that
-               argument question. 0 = this callee declares no machine here.
-               It is NOT a pointer in JSCFunctionType, which holds function pointers only (data there is the
-               strict-aliasing violation that passes at -O0 and segfaults at -O1). It costs nothing: this struct
-               is 20 bytes inside a 24-byte union.
-               It is not a fallback selector and never was: what a read of it picks between is several algorithms
-               the SPEC distinguishes, and the C bodies those arms decline to are DFAILs or the argument branches
-               that invoke nothing (24.1.1.1 step 4's empty collection, 23.2.5.1 step 6.b's view over a buffer,
-               27.5.3.1 step 2's non-callable executor). Deleting any of those leaves the field still needed to
-               say WHICH machine runs — which is the test that separates routing from a fallback. */
+            /* The machine id of a constructor, which has no room for one: its `cproto` says constructor and its
+               `magic` is a class id or a STEPDEF id. Every other builtin puts its id, from the same namespace,
+               in `magic`. Map and TypedArray declare one here beside a create machine in `magic`, because the
+               argument chooses between two algorithms (ECMA-262 §24.1.1.1 and §23.2.5.1). 0 declares none. It
+               is an id because JSCFunctionType holds only function pointers. */
             uint8_t native_machine;
-            /* THIS BODY RUNS NONE OF THE PAGE'S CODE — the C-function twin of JSClassExoticMethods'
-               get_own_property_no_user_code, and it exists for the same reason and is read at the same kind of
-               seam. A property READ that lands on an accessor cannot invoke it from C, because §10.1.8.1
-               OrdinaryGet ( obj, propertyKey, receiver ) step 7's `Return ? Call(getter, receiver)` is the
-               PAGE'S function and a C activation has no flow base under it — a loop in that body would drive to
-               completion. That reasoning is about a body that RUNS THE PAGE, and it is VACUOUS for a C getter
-               that runs none: there is no continuation to hold, nothing to preempt, and the routed path calls
-               the identical C function through the identical js_call_c_function.
-               0 = UNDECLARED, which is the default and stays the default: an undeclared getter reached from C
-               is a read that must be routed and the accessor arm crashes naming it. Only a body whose author
-               DECLARED this is answered directly, and the declaration is FALSIFIED at runtime — see
-               js_no_user_code_enter and the assert at JS_CallInternal's bytecode dispatch, which is the one
-               door the page's code comes through. It is not a list of exempt function pointers and not a
-               predicate at the read: a new getter is undeclared until its own install line says otherwise, and
-               a declared one that later gains a route to the page aborts at the frame that proves it.
-               It is one byte in this struct's existing tail padding — 20 bytes inside a 24-byte union either
-               way, exactly as native_machine above. */
+            /* This C function runs none of the page's code, so an accessor of it may be answered from C, where
+               ECMA-262 §10.1.8.1 step 7's call to a page getter has no flow to suspend. 0, the default, is
+               undeclared, and such a read must be routed. A false declaration aborts at JS_CallInternal's
+               bytecode dispatch (js_no_user_code_enter). */
             uint8_t no_user_code;
             int16_t magic;
             /* The function's name, two exclusive answers (JS_IntrinsicName, JS_CreationName). A builtin a
@@ -4825,33 +4560,13 @@ static int js_enqueue(JSContext *ctx, JSJobFunc *job_func, int argc, JSValueCons
     return 0;
 }
 
-/* THE PLATFORM'S OWN ENQUEUE — a callback the USER AGENT queues, as opposed to one a running program queued.
- *
- * EITHER OF HTML §8.1.7'S QUEUES CAN BE NAMED WITH NO OWNER, and the earlier version of this function claimed
- * otherwise: it routed only a TASK to the baseline list, on the ground that "a MICROTASK is queued by script
- * that is RUNNING, so a flow always exists to own it". That ground is FALSE, and §8.1.7.3 is where it says so
- * in one sentence — "when an algorithm running in PARALLEL is to AWAIT A STABLE STATE, the user agent must
- * QUEUE A MICROTASK". The queuer there is the user agent, and the algorithm it is running is in parallel with
- * every task, so there is no script and no flow. It is not a curiosity either: §4.8.11.5's resource selection
- * algorithm awaits a stable state at its step 4, and §4.8.11.2 — "if a media element is created with a src
- * attribute, the user agent must IMMEDIATELY invoke the media element's resource selection algorithm" — puts
- * that microtask on every `<video src>` and `<audio src>` in a page's INITIAL MARKUP, which this engine walks
- * inside qjs_init while the frontier is not seeded until qjs_begin. The same staging as §4.8.5's insertion
- * steps queueing §7.4 step 14's navigation for an `<iframe src>` there, and it landed on `job_list`, which
- * this engine never drains — the scheduler's own first line aborted on it.
- *
- * SO AN UNOWNED PLATFORM CALLBACK IS BASELINE WORK, whichever queue it named. It waits on baseline_call_list
- * (see the field) until a session's open adopts it, carrying `is_task` with it so the queue the
- * enqueue named is the queue it arrives on and no ordering changes.
- *
- * `g_job_enqueue_hook` IS NOT A DISCRIMINATOR HERE AND IS NOT ASKED AS ONE — it is asked FIRST, which is a
- * different question. A scheduler that is installed owns every queue, so it must be offered the callback
- * (js_enqueue offers it, and takes the default when it declines); the baseline list is only what an OWNERLESS
- * callback does when there is no scheduler to offer it to yet. What distinguishes a callback that will be
- * adopted from one that will not is the ALGORITHM QUEUEING IT: this entry is for the user agent's own edges
- * (JS_EnqueueCallJob/JS_EnqueueCallTask).
- *
- * Returns 0 when the callback is queued somewhere it will run, -1 on allocation failure. */
+/* Queues a callback the user agent makes, as opposed to one a running program queues. It may have no owning
+   flow in either queue: HTML §8.1.7.3 has an algorithm running in parallel queue a microtask to await a stable
+   state, which a media element in the initial markup does before any flow exists.
+
+   An installed scheduler owns every queue, so it is offered the callback first. With none, the callback waits
+   on baseline_call_list, with its `is_task`, until a session's open adopts it. Returns 0 when it is queued, -1
+   when out of memory. */
 static int js_enqueue_platform_call(JSContext *ctx, JSJobFunc *job_func, int argc, JSValueConst *argv,
                                     bool is_task, JSTaskSource source, JSTaskHandle handle)
 {
@@ -5185,23 +4900,8 @@ static void js_step_census_report(JSRuntime *rt);
    what makes naming a class possible at all. */
 #define ATOM_GET_STR_BUF_SIZE 64
 
-/* NAME THE LEAKED GC OBJECTS, per KIND, where a kind is (GC type, class id). A class NUMBER makes the report a
- * lookup table away from being actionable, and the atom holding the name is still alive here, so printing it
- * turns "1552 of class_id=12" into the component that owns them. Per kind rather than one line each: a leak is
- * usually thousands of one thing, and a scrollback of identical lines hides the two or three OTHER kinds that
- * name the real owner.
- *
- * THE TABLE IS SIZED BY THE RUNTIME'S OWN CLASS COUNT, and that is what changed. It was a fixed 64 kinds with
- * `if (i == nk && nk < countof(kinds))` under it, so the 65th kind was counted NOWHERE and the report read
- * exactly as complete as one with room for it — the excluded-test defect living inside the gate that exists to
- * catch things. This engine registers a class per Web IDL interface, so 64 is a number a real leak crosses, and
- * a census that can silently omit a row is not a census. There is no row it can now fail to hold: a GC type
- * this build has not named lands in a spare slot printed as `?`, and a class id outside the table lands with
- * the non-objects rather than being dropped.
- *
- * IT IS CALLED TWICE, OVER TWO DIFFERENT READINGS OF THE SAME LIST — see JS_FreeRuntime — which is the other
- * reason it is a function: the two walks were two copies of one grouping, and the copy nobody maintains is the
- * one that goes on printing. */
+/* Prints the leaked GC objects per (GC type, class id), with the class's name. The table is sized by the runtime's
+   class count and has a spare slot, so no kind is dropped. JS_FreeRuntime calls it over two readings of the list. */
 static void js_gc_object_census(JSRuntime *rt, const char *tag)
 {
     static const char *const TYPE_NAME[] = {
@@ -5357,46 +5057,17 @@ void JS_FreeRuntime(JSRuntime *rt)
         js_gc_object_census(rt, "gcleak");
         leak = true;
 
-        /* WHICH OF THEM IS ROOTED FROM OUTSIDE THE HEAP — the only part of this report that names a CULPRIT.
-           A leaked CYCLE has no owner to go looking for: every object in it is held by another object in it,
-           so ONE stray reference from outside keeps a whole realm alive and the table above then lists two
-           thousand objects, every one of them innocent. gc_decref subtracts every reference the heap makes OF
-           ITSELF, so whatever still has a refcount afterwards is held by something that is not a GC object at
-           all: a C record, a parked flow's frame, a host handle. That is the thing to go and free.
-           It is non-destructive: gc_scan puts every refcount and mark back, exactly as JS_RunGC does between
-           the same two calls (nothing here is garbage — the JS_RunGC above already took it — so gc_scan's
-           first loop returns the entire set to gc_obj_list).
-           AND EACH ROOT IS DUMPED, not just counted. The count answers "how many" for a question whose whole
-           content is "WHICH": the culprit set is small by construction (it is what is left after every internal
-           reference is subtracted), and `object Object x3` is three objects a reader cannot tell apart from any
-           other three. JS_DumpGCObject is the tool this engine already has for that — its address, its
-           refcount, its prototype and its own property names — so the next reading of this report starts from
-           the objects rather than from their class names. The dump lands on STDOUT because that is where every
-           other user of quickjs's dump infra writes, so it is flushed and labelled rather than redirected. */
+        /* Which of them are rooted from outside the heap. gc_decref subtracts every reference the heap makes to
+           itself, so an object with a count left is held by a C record, a parked frame or a host handle, and
+           the rest leaked only by being reachable from it. gc_scan then restores every count. Each root is
+           dumped, on stdout with the rest of the dump infrastructure. */
         gc_trial_begin(rt, true);
         while (!gc_decref_step(rt, UINT64_MAX))
             ;
         /* The roots are read on gc_obj_list, where the dump below walks them. */
         gc_list_move_all(&rt->gc_obj_list, &rt->gc_cycle.pending);
         printf("[gcroot] the GC objects still held from OUTSIDE the heap, one line each:\n");
-        /* EVERY LINE OF THIS REPORT CARRIES THE TAG, INCLUDING THE DUMP'S — and that is not cosmetic, it is
-           the difference between this report being read and being read PAST. The dump above me says each root
-           is named rather than counted, and it was: `JS_DumpObjectHeader` and `JS_DumpGCObject` are plain
-           printfs behind no flag, and they print an address, a refcount, a prototype, a class and the own
-           property names. They printed none of the `[gcroot]` PREFIX, because they are quickjs's own general
-           dumpers and belong to every other caller too — so a reader who greps `[gcroot]`, which is the
-           obvious and correct way to find this report in a log of tens of thousands of lines, gets the banner
-           and the per-class CENSUS and misses the only lines that name a culprit.
-           MEASURED: a reader did exactly that, and reported this instrument as emitting a class name and a
-           count with no path and no identity — concluding that every leak in this project is diagnosed by
-           guessing. The line their grep dropped read `Array [  ] { length: 0 }` with its address and its
-           refcount, and an EMPTY array of refcount 1 is a short enough list of candidates to find by hand in
-           one pass. The information was emitted and could not be found, which is the same defect as not
-           emitting it and is harder to notice, because the report looks present and impoverished rather than
-           absent.
-           THE TAG IS PRINTED HERE AND NOT INSIDE THE DUMPERS, because those are shared: tagging them would
-           put this report's prefix on every other dump in the engine. Prefixing the header and each row
-           identically keeps their columns aligned with each other, which is what makes them a table. */
+        /* The dumpers are shared, so the tag that makes these lines findable is printed here. */
         printf("[gcroot] ");
         JS_DumpObjectHeader(rt);
         list_for_each(el, &rt->gc_obj_list) {
@@ -5478,27 +5149,9 @@ void JS_FreeRuntime(JSRuntime *rt)
         js_free_rt(rt, agent);
     }
 
-    /* THE ATOMS NOBODY RELEASED, ON THE SAME TERMS AS THE OBJECTS ABOVE — AND UNCONDITIONALLY, WHICH IS THE
-       WHOLE OF THIS CHANGE. This walk used to be behind `#ifdef ENABLE_DUMPS` AND `check_dump_flag(rt,
-       JS_DUMP_ATOM_LEAKS)`, and no host in this tree ever set that bit: run-test262 sets JS_DUMP_LEAKS, which
-       does NOT include it, and nothing under engine/host calls JS_SetDumpFlags at all. So a leaked interned
-       string or private Symbol was invisible in EVERY run this engine has ever made — which is exactly how
-       navigation_destination.c's release came to be written, exported from its header and called by nobody
-       while the private Symbol its internal slots hang off leaked every time: an atom is not a GC object, so
-       the census above cannot see one, and the one report that could was switched off. The argument is the
-       gc_obj_list census's own, verbatim — a leak report that exists only in some builds reports only some
-       leaks — so this is the same gate: an unconditional census, `leak` raised for JS_ABORT_ON_LEAKS, and a
-       DCHECK on top. The dump flag went with the arm; a flag whose only reader is deleted is a setting a caller
-       can turn on to no effect.
-       NAMING THE SURVIVOR IS THE POINT, and it is the one thing the `abort()` at the end of this function
-       cannot do: that abort is fed by four arms (this one, the object census, the string walk, malloc_count),
-       fires after js_arena_free_all and after the JSRuntime itself is gone, and prints nothing — four causes,
-       one indistinguishable verdict. The DCHECK stands where the leak was found and says WHICH atom, so the
-       report is a work queue rather than a fact that something is wrong.
-       IT RUNS HERE, AFTER THE CLASSES, AND THAT ORDER IS FORCED BOTH WAYS: every JSClass holds a counted
-       reference to its class_name atom and the loop directly above is what drops them, so running this any
-       earlier reports several hundred healthy class names as leaks; and the object census cannot come down to
-       join it, because it reads class_array to name what it counts. */
+    /* Interned strings and private Symbols nobody released, which the object census cannot see. Unconditional,
+       as that census is, and the DCHECK names the atom. It runs after the classes, each of which holds its
+       name's atom. */
     {
         char why[1024] = "";
         JSAtom first = JS_ATOM_NULL;
@@ -6002,26 +5655,14 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
         rt->ctx_mark(rt, ctx, mark_func);
 }
 
-/* A REALM'S TEARDOWN IS SPLIT BY PHASE-SAFETY, exactly as free_object's is, and for the same reason: the last
- * reference to a realm is normally released by the COLLECTOR — every C function object minted in a realm holds
- * a counted reference to it (js_call_c_function reads `p->u.cfunc.realm`), so a realm whose page nothing points
- * at any more is a CYCLE, and the cycle collector is what breaks it. free_object then reaches JS_FreeContext
- * with JS_GC_PHASE_REMOVE_CYCLES in force, and in that phase JS_FreeValueRT does not free an object at all: it
- * leaves it for the collector's own walk. So a teardown running there may RELEASE references (that is what the
- * phase is designed to absorb) but must not free the memory the walk still owns.
- *
- * HALF ONE — every counted reference this realm holds. Safe in any phase, and it MUST run in the phase the
- * collector is in rather than after it: the objects it releases are the ones the collection is freeing, so a
- * release deferred past the collection would decrement a refcount inside memory the collector has reclaimed.
- * The shapes are here for that reason too, though a shape is a table: js_free_shape0 releases the shape's PROTO
- * and its property atoms, which makes the shape release a reference release wearing a table's name.
- *
- * HALF TWO — the tables, which own no JSValue: the modules' atoms and arrays, the class-proto array, the parked
- * iterator array, and the realm's own memory. It runs from the release loop, outside a collection.
- *
- * ONE LAST THING BELONGS TO NEITHER: the realm's two list memberships. Both are unlinked at the end of half
- * one, because a realm that has released its global is a realm no walk may still find — and because the sweep
- * then has the GC header's `link` to park it by. */
+/* The first half of a realm's teardown: every counted reference it holds, its shapes included, since freeing a
+   shape releases its proto and its atoms. The collector usually drops a realm's last reference, and during its
+   JS_GC_PHASE_REMOVE_CYCLES a release leaves the object for the collector's own walk, so this half is safe in
+   any phase and must run in the collector's: a later one would decrement objects already reclaimed. The tables,
+   which own no JSValue, are freed by the second half, outside a collection.
+
+   The realm leaves both of its lists at the end of this half, so that no walk finds a realm without its global
+   and the sweep can park it by its GC link. */
 static void js_context_release_refs(JSRuntime *rt, JSContext *ctx)
 {
     struct list_head *el;
@@ -7315,25 +6956,8 @@ static JSValue js_new_string_len_or_null(JSContext *ctx, const char *buf, size_t
     if (unlikely(buf_len <= 0))
         return js_empty_string(ctx->rt);
 
-    /* THE BOUND IS ON THE LENGTH THIS ENTRY WAS HANDED, AND IT IS ASKED BEFORE ANYTHING READS THROUGH `buf`.
-       THE RETIRED SPELLING IS RECORDED BECAUSE IT IS THE ONE A READER RE-DERIVES: the check was
-       `if (len > JS_STRING_LEN_MAX) return JS_NULL;` placed AFTER the scan, which is correct about what this
-       function may ALLOCATE and silent about what it may READ — `utf8_scan` has already walked `buf_len` bytes
-       by the time it is reached, so there was no value of `buf_len` this function refused to read. The 16-bit
-       sibling thirty lines below asks the identical question the other way round, validating its `len` before
-       its `memcpy`, so the canonical spelling was already in this file: ONE question, TWO spellings, and only
-       one of them bounds the read. MEASURED, which is why this is a repair and not tidying: on app.gitpod.io a
-       `nonce` attribute's length reached here through core/html/nonce_attribute.c and killed the renderer with
-       `RuntimeError: memory access out of bounds` inside this function — 3 of 3 drives of the 3baab0d release
-       artifact and 3 of 3 of 06c2ef8, with `@WHY` and `@E` both EMPTY, so a run that took it learned nothing
-       and said nothing about why. A caller that computes a wrong length is still a caller to fix; what this
-       line settles is that it can no longer be fixed by reading somebody else's heap.
-       IT IS A DCHECK AND A REFUSAL, NOT ONE OR THE OTHER. Every `buf_len` that reaches this entry is a length
-       THIS CODEBASE COMPUTED — a page states strings as JSValues and never as a byte count — so an oversized
-       one is an invariant of ours and is assertable; and the release arm must still answer, because
-       §Offensive-programming's release exemption is not a licence to read. The abort names no caller because
-       this line is shared by every one of them; the host's own stack trace does, which is how the measurement
-       above was localised to ten frames. */
+    /* Before anything reads through `buf`. The length is one this codebase computed, never the page's, so an
+       oversized one is asserted; the release arm still refuses to read it. */
     DCHECK(buf_len <= (size_t)JS_STRING_LEN_MAX,
            "a UTF-8 buffer longer than any JS string can hold reached the engine's own string constructor — "
            "every length here is one this codebase computed, so a value this large is a corrupt or stale "
@@ -7480,31 +7104,10 @@ JSValue JS_NewAtomString(JSContext *ctx, const char *str)
 static void js_why_backtrace(JSContext *ctx, char *dst, size_t n);
 #endif
 
-/* THE ONE CONVERGENCE POINT OF EVERY BYTE CONSUMER IN THE ENGINE AND THE HOST — JS_ToCStringLen2At and
-   JS_ToCStringLenUTF16At are the only two callers, and every spelling a call site can write (JS_ToCString,
-   JS_ToCStringLen, JS_ToCStringLen2, JS_ToCStringUTF16, JS_ToCStringLenUTF16) is a macro over one of them.
-   That is why the UNKNOWN-EXTERNAL-INPUT assertion belongs HERE rather than at the call sites: it is asked
-   once, no per-site `if` exists to be forgotten by the next edge that needs bytes, and a new byte consumer
-   cannot be written that skips it.
-   THERE ARE TWO ARRIVALS THIS BOUNDARY CANNOT ANSWER, NOT ONE, AND THEY ARE THE SAME DEFECT WEARING TWO
-   VALUES. ECMAScript §7.1.19 ToString ( arg ) step 9 asserts what is left is an Object and step 10 hands it to
-   §7.1.1 ToPrimitive ( input [ , preferredType ] ), which for a CONCOLIC returns it unchanged and for a REAL
-   object runs the page's own code — so neither can produce the `const char *` this function owes C. Only the
-   concolic one was asserted here, and the object one therefore died one frame LATER, in JS_ToPrimitiveFree,
-   which can name the value's CLASS and the page's frame and cannot name the EDGE that asked: the reader is
-   then standing at a conversion with no way to tell a DOM member that skipped its own IDL conversion from a
-   solver observer asking for bytes an algorithm never produced. Both arrivals are asserted here now, and both
-   messages carry the consumer's file:line in their FIRST sentence for the reason the concolic one already did.
-   `file`/`line` are the CONSUMER's, captured by the macro — see the contract above the declarations in
-   quickjs.h for why the operand cannot supply them.
-   THE TWO MESSAGES BELOW WRITE ONE SENTENCE AND USED TO WRITE IT TWO WAYS. The unknown arm said
-   §7.1.19 `steps 9-12` send an Object to ToPrimitive, and 11 and 12 are the two that do NOT:
-   §7.1.19 step 11 is "Assert: primitiveValue is not an Object" and step 12 recurses on the primitive
-   step 11 has just asserted is not one. 9-12 is the right span for the whole ARM, which is how
-   step_tostring_run writes it; it is the wrong span for THIS predicate. Both spans lie inside a 12-step
-   algorithm and the citation audit accused neither — a `steps 9-97` planted here raises no finding
-   either, so a span is not something that channel judges. What named it was the object arm twelve lines
-   down, and this banner, already writing 9 and 10 for the same hop. */
+/* Where every conversion to C bytes converges: JS_ToCStringLen2At and JS_ToCStringLenUTF16At are the only
+   callers, so the checks here cover every consumer. ECMA-262 §7.1.19 ToString step 10 hands an Object to
+   ToPrimitive, which returns an unknown unchanged and runs page code for a real object, and neither gives C a
+   string, so both are asserted. `file` and `line` are the consumer's (quickjs.h). */
 static JSValue js_force_tostring(JSContext *ctx, JSValueConst val1, const char *file, int line)
 {
     JSObject *p;
@@ -9087,52 +8690,21 @@ static bool js_timeline_continues(uint32_t stamp)
 /* forced-exec @S JS-CONTEXT SINK (see JSEvalSinkFunc in quickjs.h) — the host's detector, told that a value was
    offered to a program evaluation. Installed by JS_SetEvalSinkHook; NULL = no host is listening. */
 static _Thread_local JSEvalSinkFunc *g_eval_sink;
-/* THE SEAM'S COVERAGE, CONSUMED ONCE PER COMPILE, and it is an assertion rather than a piece of the mechanism.
-   WHICH COMPILES IT COVERS IS A QUESTION ABOUT THE ALGORITHM, AND THE SPEC ANSWERS IT BY NAME. §19.2.1.2
-   HostEnsureCanCompileStrings ( calleeRealm, paramStrings, bodyString, direct ) is the hook a host is handed
-   precisely because a string is about to become running code, and exactly two clauses perform it: §19.2.1.1
-   PerformEval ( source, strictCaller, direct ) step 5, and §20.2.1.1.1 CreateDynamicFunction ( ctor, newTarget,
-   kind, paramArgs, bodyArg ) step 11, which passes `false` for `direct`. Their union is exactly "a direct eval
-   or an indirect one", so the @S JS-context sink is named by the eval TYPE and by nothing else.
-   IT USED TO BE KEYED ON JS_EVAL_FLAG_TRAMP_CLOSURE, WHICH ANSWERS A DIFFERENT QUESTION. That flag says who
-   RUNS the compiled body — hand the closure back so the caller trampolines it — a fact about execution
-   MECHANICS that says nothing whatever about where the source came from. The two agreed only because the two
-   algorithms above were the only ones that had ever wanted a closure, and a third kind of program then gets the
-   wrong answer in the expensive direction: HTML §8.1.4.4 "Calling scripts"'s run a classic script performs no
-   HostEnsureCanCompileStrings, so announcing a `<script>` element's program would report EVERY page script as a
-   code-execution sink — a fabricated finding, which propagates, because one bogus sink shapes the next
-   candidate. So provenance and mechanics are asked separately, and BOTH are asserted, at the one place every
-   compile passes through (JS_EvalInternal).
-   A COMPILE THAT RUNS NOTHING IS NOT A SINK EITHER, and that is the spec's own arithmetic rather than a
-   narrowing bolted on to keep an assert quiet: §20.2.1.1.1 performs the hook ONCE at step 11 and then parses
-   the parameter list and the body ALONE at steps 17-20 without performing it again (step 21's NOTE: "The
-   parameters and body are parsed separately to ensure that each is valid alone"). Those probes produce no
-   program, which is what JS_EVAL_FLAG_COMPILE_ONLY says here. */
+/* Dev: a source was announced to the eval sink and the next compile consumes it, asserted in JS_EvalInternal.
+   The compiles that must announce are those of the two algorithms that perform ECMA-262 §19.2.1.2
+   HostEnsureCanCompileStrings: §19.2.1.1 PerformEval step 5 and §20.2.1.1.1 CreateDynamicFunction step 11. A
+   `<script>`'s program (HTML §8.1.4.4 "Calling scripts") performs none and must not be reported as a sink. Nor
+   is a JS_EVAL_FLAG_COMPILE_ONLY compile one: CreateDynamicFunction parses its parameters and body alone
+   without performing the hook again. */
 static _Thread_local bool g_eval_sink_announced;
 
-/* §19.2.1.1 PerformEval ( source, strictCaller, direct ) step 1's source ANNOUNCED, AND step 2's "If source is
-   not a String, return source" DECIDED — ONE operation that every algorithm evaluating a page-supplied source
-   goes through, returning the program TEXT (owned) or JS_UNINITIALIZED for step 2's non-string arm.
-   THEY ARE ONE DECISION BECAUSE THE LATCH SAYS SO. `g_eval_sink_announced` means "this source is going on to be
-   compiled", which is precisely what step 2 answers, and the two were spelled apart — the announcement testing
-   for a String and each caller testing again — so they agreed only by both being the same test. The moment one
-   of them stopped meaning the other, the latch would be raised for a source nothing compiles or dropped for one
-   something does, and JS_EvalInternal's assert reads it either way without being able to tell.
-   THE ANNOUNCEMENT IS UNCONDITIONAL AND IS NOT THE ALTERNATIVE TO RUNNING THE PROGRAM. It happens for every
-   source, before this decides anything: the non-string arm is where an unknown external input is DETECTED and
-   the string arm is where a candidate run's concrete payload is READ, so a seam that announced only one of them
-   would have exactly half a search. A tainted program is therefore announced as a JS-context sink AND executed,
-   which is a browser doing its job while the solver watches — and is the only arrangement in which the sink's
-   own bytes can be observed firing.
-   A CONCOLIC CARRYING A STRING EXAMPLE IS A SOURCE. That is §solver rather than a courtesy: the triple is
-   (provenance, domain, example) and every operator runs the REAL operation on the concrete — `+` really
-   concatenates the examples, and eval really compiles and runs them. Answering step 2's non-string arm for one
-   is the double fidelity bug §solver names when a builtin's result is special-cased to bare opaque, and the
-   capability it costs is the headline one: `fetch(u).then(r => r.text()).then(eval)` is a lazy chunk, its body
-   is the app's own trusted same-origin program text, and giving a reply a source identity so a branch over it
-   can fork must not thereby stop it being a program. The PROGRAM'S completion is then the program's own,
-   concrete, because eval is a control transfer and not a value transform of its operand — what a reply teaches
-   is what its code DOES, and §Attacker-sources wants a trusted reply's fields concrete anyway. */
+/* ECMA-262 §19.2.1.1 PerformEval steps 1-2, for every algorithm that evaluates a page's source: announces the
+   source to the eval sink, then returns its text (owned), or JS_UNINITIALIZED for a value that is not a String.
+   The two are one operation because the announcement asserts that a compile follows.
+
+   Every source is announced, since an unknown is found in the non-string arm and a candidate's payload in the
+   string arm, and a program is then run as well. An unknown with a String example is a source and its example
+   is compiled: a fetched chunk passed to eval is the application's program. */
 static JSValue js_eval_program_source(JSContext *ctx, JSValueConst src)
 {
     JSValue text = JS_UNINITIALIZED;
@@ -9224,26 +8796,12 @@ static bool js_tonumeric_eager(JSValueConst v)
    with the sibling, so once a flow has forked those objects are shared and their mutations MUST be captured. The
    host knows the fork state (its delta has a base segment) and the flow_local status (JS_IsFlowLocal); it skips
    only a truly-private object of a never-forked flow. Defined early — the write sites are earlier. */
-/* THE ONE PLACE A BUFFER'S BYTES ARE DECLARED ABOUT TO CHANGE — the typed-array/DataView twin of cow_capture,
-   and the third layer of the same defect ab7815ae and 7422288f fixed above it.
- *
- * A typed array's elements are NOT JSValues and NOT shape slots: they are raw bytes in an ArrayBuffer, so a
- * write to one reaches neither JS_SetPropertyInternal2 nor add_property nor set_fast_array_element, and
- * therefore no COW capture at all. `ta[i] = v` — JS_SetPropertyValue's ten typed-array arms — had none, and
- * neither did fill, copyWithin, set's memmove, sort's writeback, reverse, DataView's setters or Atomics. Each
- * left one flow's mutation of a SHARED buffer standing in the baseline for every sibling and standing through
- * the unapply whose whole job is to take it back out.
- *
- * `p` is the VIEW (a typed array or a DataView) and what is captured is its BUFFER, because the buffer is the
- * storage and the view is only a name for part of it — see JSTimeTravelHooks.buf_state for why the unit is the
- * bytes and not the element. Two views over one buffer therefore dedup to ONE entry rather than aliasing each
- * other under two keys that the delta could not know were the same storage.
- *
- * SPURIOUS CAPTURE IS SOUND AND IS WHY THIS SITS EARLY IN EACH WRITER. The capture must happen before the first
- * byte changes; it need not happen after the writer's bounds/detach/immutability checks, because a capture whose
- * write never lands puts back the bytes the buffer never stopped holding — the same tolerance cow_restore_base
- * already documents for `Math.PI = 1`. Placing it before a coercion that could detach the buffer is likewise
- * deliberate: the detach is itself an uncaptured shared mutation, and the restore is where that aborts by name. */
+/* Captures a buffer's bytes before a write to them, for the running flow's delta. Elements are raw bytes and
+   not slots, so no property capture sees the write. `p` is the view and the buffer is captured, so two views of
+   one buffer share an entry (JSTimeTravelHooks.buf_state).
+
+   Call it before the first byte changes, and before any coercion that could detach the buffer. A capture whose
+   write never lands restores the same bytes, so it need not wait for the writer's checks. */
 static void cow_capture_bytes(JSContext *ctx, JSObject *p)
 {
     if (p->u.typed_array && !JS_IsUninitialized(p->u.typed_array->offset_unknown))
@@ -9279,33 +8837,11 @@ static void cow_capture_buffer_lifetime(JSContext *ctx, JSValueConst abuf)
         g_time_travel.buf_state(ctx, abuf);
 }
 #if APICLIENT_DEV
-/* WHAT THE TIME-TRAVEL CAPTURE TOOK ON ONE KEY, so a define's own ledger can subtract it.
- *
- * A CAPTURE IS A SECOND OWNER OF THE KEY, AND IT IS A LEGITIMATE ONE. The delta's entry names the slot it
- * restores by (object, atom) and holds a reference on that atom for as long as the entry lives — it dups on
- * append and frees on drop — so a [[DefineOwnProperty]] on a SHARED object raises the key's refcount by the
- * capture's one AND the new shape property's one. Neither came from anybody's argument list and neither is
- * leaked. A ledger admitting only the shape's therefore reports a caller bug for ordinary isolated execution,
- * which is what it did. ECMAScript §13.2.5.5 Runtime Semantics: Evaluation builds the target FIRST — "Let obj
- * be OrdinaryObjectCreate(%Object.prototype%). Perform ? PropertyDefinitionEvaluation of
- * PropertyDefinitionList with argument obj" — and §13.2.5.6 Runtime Semantics: PropertyDefinitionEvaluation
- * then runs each definition left to right, the spread arm as CopyDataProperties(obj, fromValue, …). So
- * `{k: cfg.admin ? 1 : 2, ...src}` forks with the target already built: the fork raises the flow's fork_gen to
- * the target's own generation, the target is shared with the sibling from then on, and every key the spread
- * defines on it is captured. Four lines of page script, and it aborted a real bundle on every run.
- *
- * MEASURED HERE RATHER THAN ASSUMED AWAY, because both alternative spellings are wrong: subtracting a constant
- * `the capture may have taken one` widens the ledger to admit the very +1 it exists to catch, and hoisting the
- * capture out of the measured window would run it TWICE in release to satisfy a dev-only check. The window is
- * ARMED by the ledger with the one atom it is watching and reads only that atom, so a capture of a
- * NEIGHBOURING key during the same define credits nothing.
- * ONE HOOK IS WRAPPED BECAUSE ONE HOOK IS HANDED A KEY: JSTimeTravelHooks has exactly two taking a JSAtom, and
- * arr_append's is a dense index (__JS_AtomFromUInt32) — const, and const atoms maintain no refcount at all.
- *
- * THE LEDGER'S STATE IS DECLARED BESIDE JS_DupAtomRT rather than here, because the partition it carries is
- * credited at the ATOM DOORS and at the shape sites, every one of which is earlier in this file than the
- * capture. What used to be a single `g_key_ledger_refs` is now that partition's KEY_OWNER_CAPTURE entry, and
- * the window below is the only thing that writes it. */
+/* Credits a time-travel capture to a define's atom ledger. The delta's entry holds its own reference on the
+   key, so a define on a shared object raises the key's count by the capture's and by the shape property's, and
+   neither is a leak. The ledger arms this with the one atom it watches, so a capture of another key credits
+   nothing. Only the property capture is wrapped, because no other hook takes a key whose count matters:
+   arr_append's is an index. The ledger itself is beside JS_DupAtomRT. */
 #endif
 /* Ask the host to record an object's pre-write state (for per-flow revert). Whether a FLOW_LOCAL object is
    skipped is decided by the HOST hook, NOT here: a snapshot fork SHARES the parent frame's flow_local objects
@@ -9627,22 +9163,10 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
 
     switch(class_id) {
     case JS_CLASS_OBJECT:
-        /* APIClient forced-exec: THIS OBJECT'S CREATION NAME, MINTED HERE BECAUSE HERE IS THE ONLY PLACE THE
-           SITE EXISTS. `js_malloc(ctx, sizeof(JSObject))` above is the SOLE allocator of a JSObject in this
-           engine, so this arm is every plain object the page or the host ever makes; and the site is WHERE THE
-           PAGE'S CODE IS STANDING, which is a fact about the stack at this instant and not about the value — at
-           the ask the stack is somewhere else entirely, so there is no lazy form of this. See JSObjectCreation
-           for what the two halves are, why neither is an address, and what the walk costs.
-           BOTH FIELDS ARE WRITTEN ON EVERY PATH, and that is not decoration: `p->u.opaque = NULL` above zeroes
-           only a POINTER's width, which covers `site` on a 64-bit build and leaves `creation_ord` holding
-           whatever js_malloc handed back — read as an ordinal, uninitialised garbage is a NAME.
-           THE WALK IS ITS OWN GATE AND IS THE CHEAP ARM. No page frame standing means host time or the initial
-           parse, where the object was not created by the page and has no page site to be named by; the walk
-           terminates at once there, so that path pays two pointer derefs and does NOT spend an ordinal. This is
-           a question about the ALLOCATION and it is one the allocator can answer, which is what separates it
-           from `doc_built` above — that bit was a claim about an extent's AUTHOR, which is why setting it here
-           answered the same for `window.gon={}` and for `new Event("go")` and why it is granted elsewhere now.
-           This asks only WHICH SITE MADE THIS, and no later fact can contradict the answer. */
+        /* A plain object's creation name (JSObjectCreation), taken here because every JSObject is allocated
+           here and its site is where the page's code stands now. Every field is written, since clearing
+           `u.opaque` covers only a pointer's width. With no page frame standing the object is the host's, and
+           no ordinal is spent. */
         p->u.object.site = 0;
         p->u.object.creation_ord = 0;
         p->u.object.def_name = JS_ATOM_NULL;
@@ -11382,32 +10906,14 @@ static __maybe_unused int gc_edge_census_spell(JSGCEdgeCensus *c, int k, int lim
     return k;
 }
 
-/* RE-RUN mark_children OVER EVERY GC OBJECT AND COMPOSE THE VERDICT gc_decref_child's abort prints.
-   THIS IS SAFE TO RUN AT THE MOMENT THE ACCOUNTING BREAKS, and that is a property of the pass rather than a
-   hope: the decref pass FREES NOTHING — a zero refcount only moves a header onto tmp_obj_list — so the graph
-   here is structurally exactly what it was when the collection started, and mark_children is the same walk the
-   collector already runs over the same list three times per collection with three different callbacks. A
-   fourth with a counting one is that operation and not a new capability.
-   BOTH LISTS, because gc_decref has already MOVED every parent it finished whose own refcount reached zero,
-   and a census that read gc_obj_list alone would under-count exactly the parents furthest through the walk —
-   which is the half most likely to hold the second edge.
-   THE VERDICT IS THE WHOLE POINT AND IT IS A PARTITION, not a hint: >1 report from ONE parent is a mark
-   function reporting a field it dup'd once, and 1 report from EVERY parent is a store that took no reference
-   or gave one back without clearing the field naming it. Those take opposite work, and an abort that names
-   only the tipping parent cannot say which — the kind of that parent is decided by gc_obj_list order and has
-   been measured naming different kinds for one defect. A third arm exists because a zero here is its own
-   finding: an edge reported by something on NEITHER list is not the same question as either.
-   IF THIS WALK ITSELF ABORTS, READ IT AS AN EARLIER REPORT AND NOT AS THE WALK BEING UNSAFE: it reaches
-   every object, including ones the decref pass has not got to yet, so a DCHECK inside a mark function
-   (mark_children's open-cell one, its unknown-kind abort) fires here on an object that would have tripped
-   it moments later. What it names is a real invariant and the census is simply standing where the
-   collector was going.
-   THE THREE ARMS AND THE ABORT'S LITERAL WERE MEASURED AGAINST APICLIENT_QJS_REASON_CAP RATHER THAN
-   EYEBALLED, because this exact message has been cut before and what a cut ate was the clause naming the
-   remedy. Worst case over every arm — every `%p` at a full 16-digit address, every kind name at the
-   longest string js_gc_obj_type_name can return, every ordinal at its widest — the longest arm composes
-   to 206 bytes into a 232-byte field and the whole reason to 488 into a 512-byte cap. A clause added to
-   either without re-running that arithmetic is one that may arrive as `[reason truncated]`. */
+/* Counts, for gc_decref_child's abort, which parents report `child` and through which edge. Running it during
+   the decref pass is safe: that pass frees nothing, so the graph is unchanged. It walks every list, since the
+   pass has already moved some parents.
+
+   More than one report from one parent means its mark function reports a field it holds once. One report from
+   every parent means a store took no reference, or a release left the field standing. No report means the edge
+   came from an object on no list. An abort in a mark function during this walk is that function's own, met
+   early. The arms' text is sized against APICLIENT_QJS_REASON_CAP (JSGCEdgeCensus). */
 static __maybe_unused const char *gc_edge_census_run(JSRuntime *rt, JSGCObjectHeader *child)
 {
     JSGCEdgeCensus *c = &rt->gc_edge_census;
@@ -11639,73 +11145,13 @@ void JS_GCReleaseScopeEnd(JSRuntime *rt)
 
 static void gc_decref_child(JSRuntime *rt, JSGCObjectHeader *p)
 {
-    /* EVERY EDGE mark_children REPORTS MUST BE ONE THE PARENT HOLDS A COUNTED REFERENCE FOR — that is the
-       whole contract of the collector's first pass. It subtracts the references objects hold on EACH OTHER so
-       that what is left on each is the count held from OUTSIDE the graph; reaching zero here means some parent
-       reported this child to mark_children MORE TIMES than it dup'd it, so the subtraction is about to take a
-       live object negative and hand it to the sweep.
-       THIS SAID "IT IS THE PARENT THAT IS WRONG AND NOT THE CHILD", AND THAT IS AN OVER-CLAIM THAT SENT A
-       READER TO THE WRONG MARK FUNCTION. The failing predicate is about the RUNNING TOTAL: the child was
-       already at zero when this parent's edge arrived, so the walk has now reported MORE edges to it than it
-       has counted references — and any of those parents may be the one that over-reported. This parent is
-       simply the one whose edge tipped it, and which parent that is depends on gc_obj_list order. MEASURED,
-       which is why the sentence is retired rather than softened: two archived smoke runs at two revisions
-       broke this same invariant on the same fixture and named parents of DIFFERENT KINDS (an async_function
-       in one, an ordinary js_object in the other) — so a brief written off the first one went looking for a
-       defect in async_func_mark, which the second refutes.
-       THERE ARE ALSO TWO ENDS, NOT ONE, and the retired sentence hid the second. The mark side over-reports:
-       a field MARKED but never dup'd; a field dup'd once and marked twice; a pointer copied into a second
-       structure without incrementing, so two holders mark what one reference backs. The HOLDER side
-       under-references: a release that gave a reference back without dropping the edge that still names it,
-       or a value stored in two places on one dup. Those take opposite work — one is a mark function to read,
-       the other is a store to read — and a message that names only the first is a message that costs the
-       reader the second. Both are named below, and both fit only because the text was cut to the fork's own
-       APICLIENT_QJS_REASON_CAP (quickjs-check.h, 512 — NOT the host emitter's, which is 3776 and would not
-       have cut anything): the old reason composed to 532 bytes and arrived as `[reason truncated: 511 of 532
-       bytes]`, so the clause naming the producers was the half cut out of every log that carried this abort.
-       THAT RECORD ASKED FOR A WALK NAMING THE OVER-MARKING PARENT RATHER THAN THE TIPPING ONE, AND
-       gc_edge_census_run IS IT — so what is left here is the incident and not the gap. The verdict it composes
-       is a PARTITION and the abort carries it: more than one report from one parent names that parent, and
-       exactly one from every parent is the holder side. The paragraph above stays because the census answers
-       the question but does not stop a reader drawing the retired conclusion from the address in front of them.
-       AND THE HOLDER ARM SAID "ONE OF %u STORES", WHICH IS NOT AN ADDRESS. It is retired rather than softened
-       for the reason a count of anything is: the partition told a reader WHICH KIND OF WORK to do and left
-       them to reconstruct the set themselves, by reading every mark function in the engine that could name a
-       child of that class. Measured: two readers in a row did exactly that on two instances of this crash,
-       each correctly eliminating the tipping parent and each then GUESSING at the rest — and the walk had had
-       the whole set in hand at every one of those runs and discarded it, because nothing but a counter was
-       written down. The census names every parent now, with the edge ordinal that says which FIELD each one
-       reported through; slot 0 is the tipper's, which is why the prefix below no longer spells that parent's
-       kind a second time and keeps only its POINTER.
-       THIS SAID "JS_REF_COUNT(p) > 0", WHICH IS ITS OWN CONDITION SPELLED TWICE. A reader meeting it learned
-       neither what invariant had broken nor where to look, and this callback is reached from every gc_mark in
-       the engine — so the message named one line for the whole object graph and the crash had to be
-       rediscovered rather than read. The kind of a PARENT is what turns "some edge somewhere" into a handful
-       of mark functions worth reading, and the two pointers are where a debugger starts. The parent is read
-       from the runtime rather than derived here, because a callback cannot see its caller: see
-       JSRuntime.gc_decref_parent and gc_decref_edge. Its KIND and its EDGE are in the census's list rather
-       than here; what stays is the ORDINAL, which is the one thing about that parent no list slot can be
-       relied on to carry (the mark arm prints no list). `gc_decref_edge` and the census's own ordinal are two
-       counts of the same thing — the position in one parent's mark walk, counted on every edge — arrived at by
-       two independent walks, so on the HOLDER arm they must PRINT THE SAME NUMBER: each parent reports the
-       child exactly once there, so the tipper's only report IS the tipping edge, and `#N of %p` disagreeing
-       with the `*` row's `#N` is the census's re-walk having taken a different path through one object than
-       gc_decref did. On the MARK arm they legitimately differ, because the census names that parent's FIRST
-       report and this names the one that took the count to zero.
-       THE PARENTHESISED NUMBER AFTER EACH NAME IS THE GC-OBJECT-TYPE ORDINAL AND NOT A REFCOUNT, which two
-       readers of one log have now read as one — `async_function(4)` is "gc type 4, which is async_function",
-       the name and the number being the same field printed twice. That reading is owed to the census's parent
-       list as much as to the child here, since the list spells its rows the same way. A row's `c%d` is printed
-       only where that type is JS_OBJECT, so it can never describe a parent that is an activation record, a
-       shape or a cell; a reading on which the child and a parent came out as the same CLASS is one the format
-       cannot make. The redundancy is deliberate — js_gc_obj_type_name returns NULL for a value no kind names,
-       and a corrupted 7-bit field is then still readable as the raw number (the list spells that case `t%d`,
-       which is the same fact in the bytes the reason has room for).
-       THE CHILD'S CLASS IS REPORTED BECAUSE "a js_object" IS EVERY OBJECT IN THE ENGINE. The class id is the
-       one field that turns it into a handful of mark functions and one finalizer, it is a plain integer in an
-       allocation the sweep has not touched (a zero refcount only moves a header to tmp_obj_list), and it is
-       read only on the failing branch — DCHECKF evaluates its arguments inside the `if`. It is -1 for a child
-       that is not a JSObject, because only a JSObject has one. */
+    /* The decref pass subtracts the references objects hold on each other, so an edge arriving at a count of
+       zero means the child has been reported more often than it is referenced. The tipping parent need not be
+       the wrong one, since which edge arrives last depends on the list's order: read the census's list of
+       parents (gc_edge_census_run). Its row for the tipping parent and `gc_decref_edge` count the same edge.
+
+       The number after each kind's name is its GC type ordinal, not a count. The child's class id is -1 when it
+       is not a JSObject. The parent is read from the runtime because a mark callback is not told it. */
     int *trial;
 
     rt->gc_decref_edge++;   /* 1-based, and BEFORE the assert so the number names THIS edge */
@@ -13405,40 +12851,13 @@ static JSValue js_callsite_array_render(JSContext *ctx, JSValueConst arr)
    needed in both builds. */
 static bool js_read_is_page_code(JSContext *ctx, JSValueConst v, JSAtom atom);
 
-/* The recorded stack of an Error, WITHOUT running any of the page's code — for a host printing a diagnostic.
-   Reading the `stack` PROPERTY invokes the accessor, and that accessor may have to call Error.prepareStackTrace,
-   which is the page's function: a host diagnostic must no more run page code than safeFetch's chokepoint may be
-   bypassed. When the trace is still the parked CallSite array the answer is the DEFAULT rendering's frames,
-   without the header line the accessor puts above them, since its name read is the page's code. It used to be UNDEFINED, on the grounds
-   that the engine had no rendering of its own and inventing one would be a second formatter; there is one
-   formatter now, so the diagnostic gets the real frames without running a line of the page's code.
+/* The recorded stack of an Error, for a host's diagnostic, without running the page's code: reading the `stack`
+   property could call Error.prepareStackTrace. A trace still parked as CallSites is rendered by the default
+   formatter, without the header line, whose name read is the page's code.
 
-   AND THE NON-ERROR ARM IS THE OTHER HALF OF THAT SENTENCE, WHICH IT USED TO CONTRADICT. It was
-   `JS_GetPropertyStr(ctx, error, "stack")` — a full [[Get]], which walks the prototype chain, invokes an
-   accessor and calls a Proxy trap, i.e. exactly the page code the paragraph above forbids. The value it reads
-   is under the page's control in the first place (`throw {stack: "at forged (evil.js:1:1)"}` is already a
-   forged frame in a host report, which is a fidelity fact rather than a bug), but the ROUTE mattered more than
-   the value: reaching page code from this C activation is what the whole error-reporting path is written to
-   avoid, and the engine's own asserts stood in the way rather than the design doing so. Measured, on ordinary
-   page data, each one killing the instance from INSIDE §8.1.4.6's "report an exception":
-     `throw Object.defineProperty({}, 'stack', {get(){}})`  -> JS_GetPropertyInternal's getter DFAIL;
-     `throw new Proxy({}, {get(){}})`                       -> js_proxy_get's DFAIL.
-   In release neither aborts and neither runs the getter either — the first throws a TypeError and the second
-   an InternalError — so what the page gets there is a PENDING EXCEPTION raised inside error reporting, which
-   the callers cannot see (they test `JS_IsString`) and the next operation inherits. A page deciding whether
-   the host lives, or leaving a live exception in the host's diagnostic, are the same defect twice.
-   SO THE READ IS A DIFFERENT ALGORITHM AND NOT A GUARDED [[Get]]: the OWN slot, taken off the shape, which is
-   the same discipline js_callsite_method_name and can_add_backtrace already follow and reaches no user code by
-   construction. That is the whole of what this arm was ever for — build_backtrace's can_add_backtrace arm
-   gives a DOMException an own `stack` DATA property through js_error_add_own, and nothing else here has one.
-   An own ACCESSOR is not that property: the slot is writable and configurable, so a page may legitimately
-   redefine it, and the answer is then "this host has no recorded stack for that value" (JS_UNDEFINED, which is
-   what this function already answers for every value with nothing to read) rather than an abort — the getter
-   would fire on page data, which is not a should-never-happen. Error Stacks (TC39 proposal) agrees about where
-   a stack lives and is worth the citation because it removes the last reason to reach for a property at all:
-   §2 "GetStack ( error )" and §3 "GetStackString ( error )" both open "Assert: error has an [[ErrorData]]
-   internal slot", and §1.2 "System.getStackString ( error )" throws a TypeError for a value without one. No
-   step anywhere in it reads a `"stack"` property off anything. */
+   For any other value it is the own `stack` data slot, read off the shape, which is where build_backtrace puts
+   a DOMException's. An own accessor, or no slot, answers JS_UNDEFINED. A [[Get]] here would run a getter or a
+   Proxy trap from C, inside HTML §8.1.4.6's report an exception. */
 JSValue JS_GetErrorStackString(JSContext *ctx, JSValueConst error)
 {
     JSObject *p;
@@ -13803,29 +13222,13 @@ static int js_error_add_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSVal
     return 0;
 }
 
-/* `pstack`, when non-NULL, takes the RENDERED stack INSTEAD of installing it, and the tail of this function is
-   what makes that sentence true rather than a description of what its callers are trusted to do. Installing is
-   not one operation: the two arms below write an object the engine itself made — the [[ErrorData]] slot of an
-   Error, an own slot of a DOMException the arm has already checked has none — and neither can throw or run page
-   code, while a pstack caller's target is ANY object the page names, so installing there is a real
-   [[DefineOwnProperty]] that can hit a Proxy trap or a non-configurable slot. Both went through one
-   JS_DefinePropertyValue, which is why building ANY error appeared to reach property definition, and through it
-   every throw. The capture and the render are shared; the install is the caller's.
-   THAT SENTENCE WAS ONCE PROSE AND THE CODE DID THE OPPOSITE, which is the half of this comment worth keeping.
-   It claimed "the rendered stack" while the pstack arm handed over the UNRENDERED pending [prepare, callsites]
-   pair, and it named ONE caller as the only one passing pstack while a second — the dev diagnostic — passed it
-   too and had quietly grown its own copy of the render to compensate. So the comment asserted the invariant the
-   code broke, and the defect read as impossible from the one place a reader looks: `Error.captureStackTrace(o)`
-   defined that pair as a DATA property and `typeof o.stack` answered "object", an array where every engine
-   answers a string, with nothing to reject it because everything downstream simply does string work on an
-   array. It is the same defect the DOMException arm below already describes and fixes, one branch away — which
-   is the lesson: a prose invariant is only worth its DCHECK, and the arm that HAS one was right while the arm
-   beside it, covered by the same paragraph, was not.
-   SO WHAT MAY DEFER IS DECIDED BY THE SLOT AND NEVER BY THE CALLER. Exactly one shape can defer: an Error,
-   whose [[ErrorData]] the `stack` ACCESSOR renders on read — possibly through the page's Error.prepareStackTrace,
-   which is the page's function and needs a flow base this C activation does not have. Every other route out of
-   here is a DATA property, which by construction has nothing to defer TO, so it leaves rendered, and one DCHECK
-   below holds every such route to it. */
+/* With `pstack` NULL, installs the stack on the error: into an Error's [[ErrorData]], or as a DOMException's
+   own slot, neither of which throws or runs page code. Otherwise `*pstack` takes the rendered stack and the
+   caller installs it, because its target is any object the page names.
+
+   Only an Error's stack may stay unrendered, for the `stack` accessor to render on read, possibly through the
+   page's Error.prepareStackTrace. Every other route is a data property and leaves here rendered, which the
+   DCHECK below holds. */
 /* V8's read of Error.stackTraceLimit (Isolate::GetStackTraceLimit, a JSReceiver::GetDataProperty): the first
    own `stackTraceLimit` along %Error%'s prototype chain, read without running the page's code. An accessor, or an
    object whose own properties an exotic hook answers (a Proxy), answers undefined. Chrome 155 honours
@@ -14030,24 +13433,10 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
     to_error_data = !pstack && can_store_error_stack(error_obj);
     to_own_slot   = !pstack && !to_error_data && can_add_backtrace(error_obj);
 
-    /* THE DEFAULT RENDERING IS THE ANSWER FOR EVERY DATA PROPERTY, and it is one place because it is one
-       reason. This runs at CONSTRUCTION time, where Error.prepareStackTrace is the page's function and there is
-       no flow under this C activation to run it on — the argument JS_GetErrorStackString gives for the same
-       pair. An Error DEFERS that decision to its `stack` accessor; a data property cannot defer anything, so it
-       stores exactly what a read with the hook unavailable produces.
-       WHAT IT COST WHEN IT WAS THE DOMException ARM'S ALONE: `new DOMException("x","NotSupportedError").stack`
-       answered an ARRAY, testharness kept a failed test's `stack` and formatted it, and ONE uncaught
-       DOMException left the harness unable to complete — 279 subtests of one WPT document reported as nothing
-       at all, with no error anywhere naming a type. The catch had worked; it was the reporting that could not.
-       AND V8 PUTS captureStackTrace ON THIS SIDE OF THE LINE BY NAME, which is why the pstack route is not a
-       concession: `Error.captureStackTrace` has no normative definition at all (ECMA-262 §20.5.3 Properties of
-       the Error Prototype Object enumerates constructor/message/name/toString and no `stack`; §20.5.4
-       Properties of Error Instances gives [[ErrorData]] one specified use, identifying Error objects in
-       Object.prototype.toString and Error.isError), so its documentation IS its definition, and V8's "Stack
-       trace API" says of it: "Stack traces collected through Error.captureStackTrace are immediately collected,
-       FORMATTED, and attached to the given error object" — against the lazy path it describes separately, where
-       "the custom prepareStackTrace function is only called once the stack property of Error object is
-       accessed". Eager here is the API, not a narrowing of it. */
+    /* A stack stored as a data property is rendered now by the default formatter: this runs while the error is
+       being built, where Error.prepareStackTrace has no flow to run on, and a data property cannot defer as an
+       Error's accessor does. V8's stack trace API documents Error.captureStackTrace as formatting its trace
+       eagerly too. */
     if (pstack || to_own_slot) {
         if (js_error_stack_is_pending(stack)) {
             JSValue rendered = js_callsite_array_render(ctx, stack);
@@ -16233,22 +15622,11 @@ static JSValue JS_ToNumberHintFree(JSContext *ctx, JSValue val,
         break;
     case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
-        /* THE CONVERSION CONTRACT (the twin assert is in JS_ToStringInternal). ToNumber and ToString are the C
-           BOUNDARY: every caller — a URL built in C, a property atom, a printf — needs a REAL primitive back,
-           and a concolic cannot be one. So this boundary stays total and honest, and a CONCOLIC MUST NEVER
-           REACH IT: the operator above must have answered with the concolic hooks (.add / .cmp / .rel / .arith)
-           before converting, because opacity has to SURVIVE the coercion or the value stops forking control
-           flow.
-           Asserted HERE rather than at the coercion sites, because this is the one place all of them
-           funnel into — an operator with no concolic semantics yet crashes naming ToNumber instead of looping
-           forever (ToPrimitive hands a concolic straight back, which is an infinite coercion) or silently
-           collapsing to NaN. THAT IS WHY THE SITE IS AN ARGUMENT AND NOT THIS FUNCTION'S OWN __LINE__: one
-           assert below hundreds of coercing call sites can state the RULE and could not state the ADDRESS, so
-           its "fix it at that site" named an action with no object. `file`/`line` are the coercing site's,
-           captured by the macro over every spelling (quickjs.h), and the message names them.
-           Where C genuinely wants a concrete projection of a concolic it asks EXPLICITLY —
-           concolic_shape_c for a DOM text node's bytes, concolic_example for a learned value — never implicitly
-           through a coercion. In release the DCHECK is gone and the throw is what keeps it from looping. */
+        /* ToNumber owes C a real primitive, which an unknown cannot give without losing its opacity, so an
+           operator answers over an unknown itself (the concolic hooks) and never converts it here. Asserted
+           here because every coercion converges here; `file` and `line` are the coercing site's (quickjs.h). C
+           that wants a concrete projection asks for one: concolic_shape_c or concolic_example. In release the
+           throw stops ToPrimitive, which returns an unknown unchanged, from looping. */
         if (unlikely(js_value_is_concolic(val))) {
 #if APICLIENT_DEV
             {
@@ -17077,39 +16455,12 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
             goto done;
         } else {
             JSValue val1;
-            /* The ToNumber boundary's twin — see the contract stated there. A concolic must not arrive: the
-               operator owed it a concolic result, and this function owes C a real JSString.
-               EVERY OPERATOR ON THIS PATH IS NOW BUILT, so what remains is ONE SHAPE and the message says
-               which. §7.1.19 ToString ( arg ) over unknown external input answers with a DERIVED CONCOLIC at
-               step_tostring_run — the one sub-sequence every builtin and every Web IDL argument coerces
-               through — and the C sites that reached JS_ToString around it each answer at their own operator
-               now: §13.3.10.2 EvaluateImportCall settles `import(x)`'s capability with a derived namespace,
-               §22.1.1.1 String ( value ) answers both arms at js_str_ctor_unknown, §20.4.1.1
-               Symbol ( [ description ] ) and §21.4.3.2 Date.parse ( string ) derive their results (Date.parse
-               by RUNNING the real parse on the operand's example), and WEB IDL §4.4 DOMException builds the
-               exception out of derived `message` and `name` and derives `code` from the name. Three more that
-               this list used to name were REACHABILITY CLAIMS THAT WERE ALREADY FALSE — JS_ConcatString,
-               JS_ConcatString3 and JS_ToUTF32String cannot be handed unknown input at all — and each now
-               asserts that at its own site instead of being described here, because a list is only worth what
-               its last check was worth.
-               A BYTE CONSUMER CANNOT REACH THIS LINE ANY MORE, which is why this comment no longer explains
-               how to hunt for one. js_force_tostring — the single point JS_ToCStringLen2At and
-               JS_ToCStringLenUTF16At both converge on, and therefore the point every JS_ToCString spelling in
-               the engine and the host converges on — asserts the same arrival one frame EARLIER and names the
-               consumer's own file:line. The reader has no stack (a real page reports the message and nothing
-               else), so a boundary that can only name the VALUE sends the reader to search every edge that
-               could have taken it; an orphan drive's argument reads the same bytes at all of them.
-               So what still arrives HERE is the other half: a JS_ToString or JS_ToPropertyKey called straight
-               from C by an OPERATOR that did not answer over unknown input. The fix for that is never a
-               conversion, it is the operator's own derived result.
-               AND THIS FUNCTION CAN NAME THAT SITE NOW — it took the byte consumer's own remedy, one boundary
-               to the left. `file`/`line` are the CONSUMER's, captured by the macro over every public spelling
-               (quickjs.h), so BOTH arrivals this arm cannot answer say WHERE to fix them: the concolic one
-               below, and the REAL OBJECT one after it, which is §7.1.19 step 10's hop into §7.1.1 ToPrimitive
-               ( input [ , preferredType ] ) and therefore the page's own valueOf/toString from a C activation
-               with no flow base. That second assert lives HERE rather than in JS_ToPrimitiveFree for exactly
-               the reason js_force_tostring's does: hint STRING has ONE caller — this line — so the boundary
-               that can name the edge is this one, and the one downstream can only name the class. */
+            /* ToString's side of the contract in JS_ToNumberHintFree. A byte consumer is caught earlier, in
+               js_force_tostring, so what arrives here is an operator that called JS_ToString or
+               JS_ToPropertyKey over an unknown: the fix is that operator's own derived result, and
+               step_tostring_run is the one every builtin and Web IDL argument coerces through. The real object
+               asserted next would run the page's valueOf or toString from C (ECMA-262 §7.1.19 ToString step
+               10). `file` and `line` are the consumer's. */
             if (unlikely(js_value_is_concolic(val))) {
 #if APICLIENT_DEV
                 {
@@ -17750,25 +17101,9 @@ static JSValue JS_ToBigIntFreeAt(JSContext *ctx, JSValue val, const char *file, 
         goto redo;
     case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
-        /* THE CONVERSION CONTRACT, AND THE ONE PLACE IN THE FAMILY WHERE BREAKING IT DOES NOT PRODUCE A WRONG
-           ANSWER BUT NO ANSWER AT ALL. The twin in JS_ToNumberHintFree's object arm states the rule: a CONCOLIC
-           must never reach a conversion boundary, because opacity has to SURVIVE the coercion or the value stops
-           forking control flow, and this boundary owes C a real BigInt that a concolic cannot be.
-           WITHOUT THIS TEST THE FUNCTION DOES NOT RETURN. §7.1.1 ToPrimitive over an unknown is the IDENTITY —
-           JS_ToPrimitiveFree hands a concolic straight back, and it does so from BELOW its own
-           `tag != JS_TAG_OBJECT` early return, so the value it returns is JS_TAG_OBJECT by construction. The
-           `goto redo` below then re-reads the same tag off the same value and calls the same function, with no
-           allocation, no free and no interpreter check anywhere in the cycle. That is not a slow path: it is a
-           non-terminating loop inside ONE C activation, which is the shape CLAUDE.md records from the
-           self-jump incident — the interpreter never regains control, the flow cannot be preempted, no sibling
-           runs, no document interleaves, and the cooperative quantum's timer raises a bit nothing will ever
-           poll. It presents as a performance problem and is not one.
-           SO THE TEST IS BEFORE THE HOP, NOT AFTER IT. Asserted at the origin, where the unknown is still
-           distinguishable from the plain object the hop would return; and asserted HERE rather than at the
-           coercion sites because this is the one place all of them funnel into — but the SITE is an argument
-           and not this function's own __LINE__, for the reason the twin gives: one assert below every
-           §7.1.15 / §7.1.17 / §7.1.18 spelling in the engine and the host can state the RULE and could not
-           state the ADDRESS. In release the DCHECK is gone and the throw is what keeps it from looping. */
+        /* ToBigInt's side of the contract in JS_ToNumberHintFree. The test is before ToPrimitive because that
+           returns an unknown unchanged, so `goto redo` would loop forever inside this one C activation. `file`
+           and `line` are the coercing site's. */
         if (unlikely(js_value_is_concolic(val))) {
 #if APICLIENT_DEV
             {
@@ -19997,29 +19332,10 @@ static JSVarRef *get_captured_cell(JSContext *ctx, JSStackFrame *sf, JSValue *pv
            "owner is whatever its memory held, which the cell would take a reference on and later free");
     vr = sf->var_refs[var_ref_idx];
     if (vr) {
-        /* AN OPEN CELL IN THIS ARRAY IS THIS FRAME'S OWN, and that is a property of the fork rather than of
-           this function: close_var_refs_for_fork closes a frame's open cells before either clone path shares
-           them, so a cloned array holds detached cells only.
-           THAT IS AN INVARIANT AND IT WAS BEING ASSERTED BY NOTHING. An unbuilt-capability CRASH for a shared
-           open cell used to stand here and was deleted with the capability it named — correctly, since the
-           case became buildable — but nothing replaced it, so the property the deletion RESTED ON stopped
-           being checked at the one point every cell-addressed access passes through. This is the check, in
-           the form the deletion left room for: not a crash naming a missing capability, a DCHECK naming a
-           broken one. It is the same predicate close_var_refs_for_fork and async_func_set_owner each already
-           use as a `continue` guard, and each of their paragraphs names promoting it as what the next diff
-           needs; the READ side is where it can be promoted first, because it needs no clone path to be
-           exercised — every access to every captured binding arrives here.
-           WHY THESE TWO CONJUNCTS AND NOT `is_detached` ALONE: an UNFORKED frame's own cells are legitimately
-           OPEN — that is how one is born, aliasing `&var_buf[idx]` — so is_detached is false for the whole
-           ordinary population and asserting it would fire on every closure in the engine. What cannot happen
-           is an OPEN cell this frame did NOT mint: get_captured_cell is the only mint and it always stores
-           into the minting frame's own array (`vr->stack_frame = sf` below), and the only other filler of the
-           array is a clone SHARING cells the fork has already detached. So open-and-foreign is reachable by
-           exactly one route, a clone that shared a cell whose storage is still a slot in the SOURCE flow's
-           buffer — which is the defect engine/tests/solver/captured_var_fork.html measures, and which that
-           document currently reports on BOTH arms under every schedule while every gate in this tree reads
-           green. The frame pointers are printed because the REMEDY is to find which clone path shared this
-           cell, and the abort is one shared line for a dozen opcodes: the operands are what name the site. */
+        /* An open cell here is one this frame minted: close_var_refs_for_fork closes a frame's open cells
+           before a clone shares them. An open cell from another frame would read and write that frame's buffer,
+           past the delta that isolates the cell. is_detached alone cannot be asserted, because a frame's own
+           cells are born open. */
         DCHECKF(vr->is_detached || vr->stack_frame == sf,
                 "a frame reads a captured binding through an OPEN cell it did not mint — var_ref_idx %d, minted "
                 "into frame %p, read from frame %p. An open cell's storage is a slot in the MINTING frame's buffer "
@@ -20557,48 +19873,16 @@ static void close_var_refs(JSRuntime *rt, JSStackFrame *sf)
     }
 }
 
-/* THE OPEN CELLS A FORK IS ABOUT TO SHARE, MOVED TO THE HEAP SO THE DELTA THAT ISOLATES A CELL ALSO ISOLATES
-   THE BINDING. A snapshot fork gives the sibling its own copy of the frame's buffer and SHARES the frame's
-   cells (+1 ref each) — and an OPEN cell's storage is not the cell, it is `pvalue`, a slot in the frame that
-   MINTED it. A shared open cell therefore keeps naming the SOURCE flow's buffer: both flows' captured-local
-   reads and writes land in ONE flow's frame, which §State isolation forbids by construction, and the sibling's
-   assignment is un-applied out from under it. Detaching first makes the cell BE the storage — one heap word
-   both flows reach through the same pointer, which is exactly the unit cow_capture_vr records and the delta
-   swaps per flow. MEASURED (engine/tests/solver/captured_var_fork.html, three runs a side on one artifact, one
-   variable changed): the identical fork over an already-DETACHED cell is clean and over an OPEN one loses the
-   write, and a real minified bundle turns that lost write into `<name> is not a function (it is undefined)` at
-   a call whose callee was assigned earlier in the same flat `var` chain.
-   IT IS SEMANTICS-NEUTRAL BECAUSE A CAPTURED BINDING IS CELL-ADDRESSED, AND THAT IS NOW TRUE OF BOTH KINDS,
-   which is why this loop is uniform. A captured local is addressed through its cell and nowhere else:
-   resolve_scope_var resolves every access to OP_get_loc_ref / OP_put_loc_ref, so no path can observe the slot
-   the cell used to alias.
-   THAT SENTENCE WAS FALSE OF ONE ARM FOR AS LONG AS IT STOOD, AND IT IS THE ARM A MINIFIED BUNDLE TAKES MOST,
-   which is recorded here because this detach is the operation the claim exists to justify and a reader who
-   re-derives it will read it here first. An unqualified-identifier lvalue materialises a REFERENCE, and
-   resolve_scope_var collapses that reference back into a direct get/put — and the collapse spelled the opcode
-   question itself, as `is_lexical ? OP_get_loc_check : OP_get_loc`, never asking about capture. So `v = expr`
-   compiled to a RAW SLOT WRITE while every read of `v` compiled to the cell: one binding with two storages the
-   instant this loop ran, the write in the dead one, which is the exact symptom the measurement above names.
-   IT IS TRUE BY CONSTRUCTION NOW RATHER THAN BY INSPECTION: both spellings take local_get_opcode, and
-   optimize_scope_make_ref — the one point every in-place collapse passes through — DCHECKs that a captured
-   local never arrives there as a raw loc op.
-   A captured ARGUMENT used to be addressed BOTH ways — OP_get_arg / OP_put_arg read
-   and wrote arg_buf directly and only the open cell's aliasing of that same slot made a capturing closure and
-   a mapped `arguments` observe those writes, so detaching one left the frame with two storages and sharing one
-   left the SIBLING with two, and this loop DFAILed on it. OP_get_arg / OP_put_arg / OP_set_arg now take the
-   cell for a captured index (JS_CallInternal's argument arms), and put_short_code refuses to fuse one into
-   the index-in-opcode forms that could not ask — so the cell is a parameter's sole storage exactly as it is a
-   local's. The question is asked at those three ops rather than resolved into a cell-addressed opcode pair
-   only because the opcode table is full at 256 with one dead slot; that is a constraint, not the design.
-   THE MAPPED `arguments` OBJECT IS NOT A SECOND STORAGE AND NEVER WAS: js_build_mapped_arguments takes its
-   entries from get_var_ref, which routes a captured vardef to get_captured_cell on the same var_ref_idx, so
-   JS_CLASS_MAPPED_ARGUMENTS reads and writes THE CELL. ECMA-262 §10.4.4 Arguments Exotic Objects defines that
-   correspondence over the BINDING rather than over any slot — §10.4.4.7.1 MakeArgGetter's closure is "Return
-   NormalCompletion(! envRecord.GetBindingValue(name, false))" and §10.4.4.7.2 MakeArgSetter's is "Return
-   NormalCompletion(! envRecord.SetMutableBinding(name, value, false))" — and §10.4.4 Note 3 says outright that
-   "An ECMAScript implementation does not need to actually create or use such objects to implement the
-   specified semantics". So the object and the parameter go on sharing one storage across the detach, which is
-   Note 2's "changing the property changes the corresponding value of the argument binding and vice-versa". */
+/* Detaches the frame's open cells before a fork shares them. An open cell's storage is a slot in the frame that
+   minted it, so two flows sharing one would write a single buffer. A detached cell is its own storage, which
+   cow_capture_vr records and the delta swaps per flow.
+
+   This changes nothing a program can see, because a captured binding is addressed only through its cell. For a
+   local, both resolve_scope_var and the reference collapse take local_get_opcode, and optimize_scope_make_ref
+   asserts it. For an argument, OP_get_arg, OP_put_arg and OP_set_arg take the cell of a captured index, and
+   put_short_code does not fuse one. A mapped `arguments` object reads and writes the same cell
+   (js_build_mapped_arguments), the correspondence ECMA-262 §10.4.4 "Arguments Exotic Objects" defines over the
+   binding. */
 static void close_var_refs_for_fork(JSRuntime *rt, JSStackFrame *sf)
 {
     JSGCObjectHeader *owner;
@@ -20619,23 +19903,9 @@ static void close_var_refs_for_fork(JSRuntime *rt, JSStackFrame *sf)
     }
     if (sf->var_ref_count == 0)
         return;
-    /* THE WALK HOLDS THE OWNER WHOSE ALLOCATION IT IS WALKING INSIDE OF. Every open cell this frame minted
-       holds ONE counted reference on `cur_gc_obj` (get_captured_cell) and close_var_ref gives it back, so a
-       frame with N of them hands this loop N releases — and the Nth frees the async activation or generator
-       object whose allocation THIS FRAME IS A FIELD OF, while `sf->var_refs` and `sf->var_ref_count` are still
-       being read here and while the CALLER reads the frame for the rest of the clone. One reference held
-       across the loop makes that impossible in BOTH builds rather than asserted in one, and it is the same
-       acquire/release pair a cell itself uses — this walk is one more holder for the length of the walk.
-       A COUNT TAKEN BEFORE THE WALK CANNOT ASK THAT QUESTION, and asking it there is what stood here:
-       `JS_REF_COUNT(cur_gc_obj) > 1` is a proxy for "somebody other than this frame's own cells holds the
-       owner", and a count and a WHO agree only where the frame has exactly ONE open cell. Both directions
-       were wrong. It passed for TWO open cells whose owner nothing else held — 2 > 1, and the second release
-       is still the last one — so the free it names went unreported. And it FIRED where the loop detaches
-       NOTHING: `var_ref_count` is the BYTECODE's count of declared captured bindings, not a count of minted
-       cells, so a coroutine whose closure has not been reached yet, and every coroutine forked a SECOND time
-       (the first fork detached its cells and gave those references back, leaving the one holder through which
-       this fork reached the frame), arrives here at exactly 1 with every slot NULL or already detached. The
-       question is decidable after the walk, over what the fork is about to leave behind. */
+    /* Each open cell holds a reference on the frame's owner and gives it back when it closes, so the last one
+       could free the allocation this frame is in. One reference is held across the walk. The owner's count
+       cannot be asserted beforehand: var_ref_count counts declared captured bindings, not minted cells. */
     owner = sf->cur_gc_obj;
     if (owner)
         JS_REF_COUNT(owner)++;
@@ -20724,23 +19994,17 @@ static void close_lexical_var(JSContext *ctx, JSFunctionBytecode *b,
    by construction, made by no C activation, so the nested-entry check in JS_CallInternal exempts it. */
 #define JS_CALL_FLAG_LEAF_DISPATCH (1 << 3)
 
-/* A continuation-holding builtin holds loop state across a JS callback, and a C frame cannot be parked — so the
-   builtin IS a step machine, declared with JS_CFUNC_STEP_DEF. This is NOT an allowlist: there is no JS_Call-loop
-   implementation left for a missing row to fall back to, so a builtin either has a definition here or has none.
-     size -> the state struct's size; the DRIVER allocates and zeroes it, so there is no init to fail
+/* A builtin that holds state across a call of the page's code is a step machine (JS_CFUNC_STEP_DEF), because a
+   C frame cannot be parked.
+     size -> the state struct's size; the driver allocates and zeroes it
      step -> 0 = DONE (fini yields the result), 3 = CALL (*out_cb is [this, fn, args...]),
              4 = CONSTRUCT (*out_cb is [ctor, args...]; the object returns as the next step's cb_result),
              5 = TOPRIMITIVE (*out_cb is [value], *out_argc is the hint; the primitive returns the same way),
              -1 = error
      fini -> tear down; returns the result when take_result.
 
-   THERE IS NO init. There used to be, and it was the one place a step machine could not step: a prologue runs
-   `js_get_length64`, ToString on a separator, ToInt32Clamp on an index — every one of them user code, all of it
-   reached from C before the state existed, so a coercion method that was ITSELF a step machine landed in
-   js_call_c_function's backstop with nothing to route it to. INIT IS STEP 0: the driver allocates the state,
-   captures the invocation into the header, and calls step with stage 0, so a prologue requests work exactly the
-   way a body does. Allocation is the driver's because a machine that allocates its own state has, by that fact,
-   a phase that runs before it can step. */
+   There is no init. The driver allocates the state, records the invocation in the header and calls step at
+   stage 0, so a prologue's coercions are requests like any other. */
 /* The visitor a step machine's `visit` is handed. One operation, because one is all the two consumers need:
    the clone dups the slot in the fresh byte-copy, the teardown releases it. A machine calls it per owned field
    and never asks which consumer it is talking to. */
@@ -20982,30 +20246,9 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
    owns and performs no step of any algorithm, and the machines it holds are released with it. */
 typedef enum JSStepEnd { JS_STEP_END_ABRUPT, JS_STEP_END_RESULT, JS_STEP_END_RELEASE } JSStepEnd;
 static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, void *state);
-/* FREE ONE MACHINE, whose delegate chain the caller has already taken — which is what makes this unable to
-   reach another machine at all. It used to be two functions, a header release that walked the delegate chain by
-   calling the state teardown, which called back into the release; the walk's DEPTH was already gone (the chain
-   is detached before it is freed, so each link's release found nothing), but the pair still read as a cycle
-   because nothing in the call graph says the detach empties the field first. Taking the chain in the wrapper
-   below says it. The header release was also split out for a second consumer — the clone's failure path — that
-   no longer exists, so it is inlined here rather than kept as a one-caller function.
-
-   AND IT DISCHARGES THE DECLARATION AND FREES THE BLOCK, because those are the same two operations for every
-   machine and a per-machine copy of them is the second ownership list this engine forbids. `visit` is the ONE
-   list of what a state owns — the clone reads it to take a second reference to each field, and the teardown
-   reads it to release each — so a `fini` that restated it was that list written twice: 137 of the engine's own
-   finis carried `tramp_step_visit_free(ctx, s)` and 46 host machines carried the same list spelled out by hand,
-   and a field added to a state created an obligation in two places with nothing to catch the one that was
-   missed. It had already been missed in querySelectorAll (visit named the collected matches, the teardown named
-   nothing) and the fingerprint below exists because it had been missed the other way round too.
-
-   THE BLOCK FREE IS HERE FOR A SHARPER REASON THAN SYMMETRY: it was MISSING for every host machine. The engine's
-   own finis each ended `js_free(ctx, s)`; the 46 the host registers never did, because nothing said they had to
-   and nothing could see that they did not — a step state is plain js_malloc'd memory, so a block dropped here is
-   invisible to JS_FreeRuntime's gc_obj_list walk (it holds no GC header), invisible to the refcount report (the
-   host finis released every value by hand), and invisible to the census (its entry came off before fini ran).
-   Every dispatched event, every fetch, every stream read leaked its state. One allocation site (tramp_step_state_
-   new) now has one free site, which is what makes that impossible rather than merely fixed. */
+/* Frees one machine, whose delegate chain the caller has taken. `visit` is the one list of what a state owns: a
+   clone reads it to take references and this reads it to release them, so a `fini` states a completion and
+   never releases a visited field. The block is freed here too, where tramp_step_state_new allocated it. */
 static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, JSStepEnd end)
 {
     JSStepHdr *h = st;
@@ -21445,25 +20688,10 @@ static void tramp_step_state_mark(JSContext *ctx, void *st)
    ("a machine whose teardown reads its ownership declaration must HAVE one") went with it because it was the
    weaker half of js_step_def_check's CHECK, which refuses such a definition at registration. */
 
-/* THE PUBLIC CONSUMER of a declaration, for the two callers that hold a state a driver does not: a HELPER
- * RECORD's own visit (a request cursor, a work block, a queue), which belongs to whichever machine embeds it.
- *
- * It used to be needed for a whole second reason: the discharge above was `static`, so every one of the host's
- * step machines wrote its own teardown — a second, hand-maintained list of the same JSValues its `visit` already
- * names. That is the shape this file forbids everywhere else — a struct copied field-by-field must dup EVERY
- * owned field, so a field added to a state creates an obligation at the clone AND at the teardown, and nothing
- * catches the one that is missed.
- * It had already been missed: querySelectorAll's collected-matches array was named by qs_visit and freed by
- * nothing, so every abandoned selector walk leaked its element wrappers, and the fix was to hand-add the free
- * to the second list — which leaves the next omission exactly as invisible.
- *
- * So the declaration is the ONE list on both sides of the boundary, and a MACHINE'S state no longer names it
- * from either side: tramp_step_state_free_1 discharges it after the machine's `fini` has stated its completion.
- * What is left here is the EMBEDDED record — a work block or a cursor a machine owns a field of — whose visit
- * the machine's own visit forwards to and whose release the machine's own release drives. A host teardown keeps
- * its `release` for what the declaration does NOT name: a lexbor handle, a foreign C allocation, a global flag
- * its algorithm took and must give back. What separates the two is asserted, not documented — see
- * JS_StepVisitOwnedFingerprint. */
+/* The visitor that releases a declaration, for a record embedded in a machine's state (a request cursor, a work
+   block, a queue) whose own visit the machine forwards to. A machine's own state is released by
+   tramp_step_state_free_1, and a host's `release` handles only what the declaration does not name: a foreign
+   allocation, a lexbor handle, a flag its algorithm took. JS_StepVisitOwnedFingerprint asserts that split. */
 JSStepVisit *JS_StepFreeVisitor(void)
 {
     return (JSStepVisit *)&js_step_visit_free;
@@ -21482,62 +20710,15 @@ static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, voi
     visit(ctx, state, (JSStepVisit *)&js_step_visit_release);
 }
 
-/* WHAT A TEARDOWN'S OTHER HALF IS FORBIDDEN TO TOUCH, MEASURED RATHER THAN TRUSTED.
- *
- * A `release` hook runs BEFORE the declaration is discharged — it has to, because the work it does is real
- * algorithm work that READS: §4.13.4 step 14 lowers the registry's "element definition is running" flag off
- * `s->registry`, and HTML §4.10.22.3 step 8 lowers the form's flag off `r->form`. Reading an owned value there
- * is correct. FREEING one is the second list coming back, and it is silent both ways round: free-and-null and
- * the visit's free is a no-op that leaks nothing and teaches nothing, while free-without-null makes the visit's
- * free the SECOND one.
- *
- * So the teardown folds every value the declaration names into a number before `release` and again after, and
- * the two must be equal.
- *
- * WHAT IS FOLDED IS SLOT IDENTITY — the tag, and the payload where the payload is a pointer — AND NEVER A
- * REFERENCE COUNT. A count states how many holders an object has and never WHICH, so a `release` that discharged
- * the declaration and a `release` that gave back SOMEBODY ELSE'S reference to an object a declared slot also
- * names (removing an agent-wide map entry keyed BY that object) move it by the same amount in the same
- * direction, and no extra measurement separates them — dup'ing the declaration around the call shifts both by
- * +1 and cancels nothing. That is not a caveat on an otherwise-working check, it is the whole of it: the count
- * fold has NO case in which its reading is both defined and unambiguous. Where the object has another holder it
- * reads valid memory and cannot say which reference moved; where the slot was the SOLE holder it can only get
- * an unambiguous answer by reading the refcount header of a block the offending `release` has just returned to
- * the allocator, so the answer is undefined behavior and ASan reports a use-after-free inside the fold rather
- * than the @WHY that names the culprit. Ambiguous exactly where it is defined, undefined exactly where it would
- * be unambiguous. It cost every completed `document.createElement` of a defined name, and it was measuring a
- * fact about the heap where the question is about a slot.
- *
- * IDENTITY ANSWERS THE QUESTION THE DISCHARGE ACTUALLY ASKS: the discharge acts on the slots this walk reaches,
- * so "does the declaration still name what it named" is the property, and every spelling that leaves it naming
- * something else — free-and-null, replace, hand-over — moves the number, from a read that dereferences nothing.
- * The free-WITHOUT-null spelling leaves the slot identical and is invisible here; it reaches the discharge as
- * the second free, and the allocator answers. That is not a new concession — it is the same trade the next
- * paragraph already takes for `v->buf`, now taken for `v->val` for the same reason.
- *
- * EVERY OPERATION IS FOLDED, NOT ONLY THE REFERENCE-HOLDING ONES. This used to fold `val` and `atom` alone,
- * arguing that "a `buf`/`array`/`shared` pointer is what `release` is allowed to own, so folding those would
- * assert the opposite of the contract" — and that reasoning is the wrong way round. What a `release` is allowed
- * to own is what the declaration does NOT name, and this walk only ever reaches what it DOES: a buffer named by
- * `v->buf` is the declaration's, the fork copies it with js_malloc and the discharge frees it with js_free, so
- * a `release` that frees it is the same second list a freed JSValue is. That exemption was not hypothetical —
- * NINE such buffers were being freed by seven `release` hooks (the Range stringifier's accumulator and its
- * extract's frame stack, deleteContents' removal list, the clone's level stack, getElementById's id,
- * textContent's accumulator, the fragment serializer's two, the sanitizer walk's stack), each of them grown
- * with the C library's realloc BECAUSE nothing said the declaration already owned it. Folding the pointer is
- * what makes the free-and-null spelling visible; the free-WITHOUT-null spelling leaves the pointer unchanged
- * and is caught by the allocator itself when the discharge frees it a second time.
- *
- * ONE OPERATION STILL FOLDS A COUNT, AND IT IS A DIFFERENT KIND OF COUNT: `v->shared`'s. Its holders are not
- * the heap's — a shared record's references are taken and dropped by js_step_visit_dup_shared and
- * js_step_visit_free_shared and by nothing else, so the population is CLOSED to the step states of forked flows
- * and no algorithm-level give-back can reach it. A change there names the second list and nothing else, which
- * is the property the heap's count does not have. It is also the file's one remaining dereference in this walk,
- * so it is the one place where a `release` that dropped the LAST reference without nulling leaves ASan
- * reporting a use-after-free INSIDE the fold: the report's allocation site is the record that `release` freed,
- * and the culprit is the `release` that ran immediately before this fold — read the @WHY that names it, not
- * this frame. Every other operation folds pointers and never dereferences them, which is what quickjs-step.h's
- * own contract for this function has always said. */
+/* Asserts that a `release` hook leaves alone what the declaration names. `release` runs before the declaration
+   is discharged, because its algorithm still reads the state, so every declared slot is folded into a number
+   before and after it, and the two must match.
+
+   A slot folds its identity, the tag and any pointer, and never the count of what it points at: a count cannot
+   say which holder let go, and reading one after a wrong free is itself undefined. Freeing a slot without
+   clearing it leaves the fold unchanged, and the discharge then frees it twice, which the allocator reports.
+   `v->shared` alone folds a count, because only step states hold those records. A use-after-free inside that
+   fold means the `release` that just ran dropped the last reference. */
 static void js_step_fp_fold(JSContext *ctx, uint64_t x)
 {
     ctx->rt->step_owned_fp = (ctx->rt->step_owned_fp ^ x) * 1099511628211ULL;   /* FNV-1a's prime */
@@ -22142,26 +21323,9 @@ static TrampFrame *tramp_frame_new(JSRuntime *rt)
            what makes that state nameable, and the DCHECKs at the resume are what make it fatal. */
         tf->this_val = JS_UNINITIALIZED;
         tf->new_target = JS_UNINITIALIZED;
-        /* AND THE EMBEDDED FRAME IS BORN OWNED BY NOBODY, WHICH IS THE SAME SENTENCE ONE FIELD FURTHER ON — the
-           paragraph above is about a field the ordinary sites DO write and the coroutine sites do not, and this
-           is the field NO site writes at all. Nine pushes build a JSStackFrame here (do_tramp_call,
-           do_construct_have_proto, do_apply_tramp, do_async_tramp_call, do_generator_tramp,
-           do_generator_create_tramp, do_agen_create_tramp, do_agen_drive_enter, and the construct macro); each
-           assigns every other member of it explicitly and not one assigns cur_gc_obj, so an ordinary activation
-           on the heap call stack named whatever the recycled block held at that offset.
-           IT IS NOT AN ASSERT THAT WAS MISSING, IT IS A WILD POINTER: get_captured_cell reads this field to
-           decide `vr->is_coro`, and a non-NULL answer makes it INCREMENT the refcount through that pointer and
-           put the cell on the GC list; free_var_ref then hands the same pointer to js_release_coro, which
-           switches on JS_GC_TYPE(it) and frees it as an async activation or a generator object. Every closure
-           captured inside any trampolined call was one recycled block away from that, and both DCHECKs guarding
-           it compile out in release — so the shipped build did the increment and the free in silence.
-           NULL IS THE FIELD'S OWN WORD FOR "no owner yet" (async_func_init writes exactly this, for exactly this
-           reason), and a heap-stack activation's storage genuinely has none: it is torn down by a return or an
-           unwind, never by the collector, which is what JS_CallInternal's own C-stack frame says at its
-           `sf->cur_gc_obj = NULL`. Whoever later mints an owner records it through async_func_set_owner — whose
-           "a base's frame was given a second owner" DCHECK could not fire while this field arrived as garbage.
-           It is written HERE, at the one point every heap frame is born, and not at the nine pushes: a per-site
-           assignment is a line each new call opcode must remember, and this defect is what forgetting it costs. */
+        /* A heap frame has no owner: a return or an unwind tears it down, never the collector. Written here,
+           where every heap frame is born, because get_captured_cell reads the field to decide whether to count
+           a reference on the owner. */
         tf->sf.cur_gc_obj = NULL;
         tf->sf.eval_hold = NULL;   /* the embedded frame holds no direct eval, for cur_gc_obj's reason */
         /* and no machine requested it: only a coroutine create's push names a requester, and the fork asks every
@@ -22341,43 +21505,10 @@ static void tramp_frame_free(JSRuntime *rt, TrampFrame *tf)
 
 int JS_TrampFrameCount(JSRuntime *rt) { (void)rt; return g_tramp_frames_live; }
 
-/* EVERY TRAMP PUSH WRITES "WHO CALLED THIS FRAME" TWICE, AND NOTHING ASSERTED THAT THE TWO STAY EQUAL.
- *
- * A push records the caller in the TrampFrame (`t->caller_sf = sf`) AND in the callee's JSStackFrame
- * (`nsf->prev_frame = rt->current_stack_frame`), one statement apart, from the same `sf` — so they are equal by
- * construction at birth. EIGHT pushes do it — do_tramp_call, do_construct_have_proto, do_apply_tramp,
- * do_async_tramp_call, do_generator_tramp, do_generator_create_tramp, do_agen_create_tramp, do_agen_drive_enter
- * — and the ninth, STEP_ANCHOR_NEW, is bodyless: it pushes no JSStackFrame at all, which is why it is exempt
- * everywhere this invariant appears. (JS_CallInternal's own C entry writes prev_frame with no TrampFrame beside
- * it, so it is not one of the pair and is not counted.)
- *
- * THEY ARE THEN READ APART, AT TEN SITES, AND WHICH RECORD IS READ IS DECIDED BY WHICH POP YOU LANDED IN.
- * TWO read `sf->prev_frame`: do_return and the exception unwind. EIGHT read `t->caller_sf`: do_async_settle,
- * do_generator_settle, do_generator_create_settle, do_agen_create_settle, do_agen_drive_settle, the two
- * async-generator arms of the exception unwind, and the CONT_STEP_YIELD deep resume. do_async_settle states the
- * equality as a fact in prose — "the async frame's prev_frame IS atf->caller_sf, set when it was pushed" — and
- * that was the whole of the enforcement: a grep for DCHECK|CHECK|DFAIL intersected with
- * prev_frame|current_stack_frame returned nothing. Two records, ten readers, no assert: an engine in which they
- * had diverged would run, and would only answer questions wrong.
- *
- * WHICH IS EXACTLY WHAT IT DID. clone_deep_flow rebuilt caller_sf for every frame of a forked chain and left
- * prev_frame NULL, so a resumed deep-forked sibling ran with rt->current_stack_frame naming a frame whose
- * prev_frame was NULL — and the first return off that chain published the NULL as the runtime's idea of the
- * running frame while live bytecode kept executing. It is a BOUNDED window (the base's own return restores it
- * from a prev_frame the resume did relink), which is why every deep-fork fixture passed. Inside the window
- * is_strict_mode() reads `sf && sf->is_strict_mode` and answers SLOPPY for strict code, which is
- * ECMAScript 6.2.5.6 PutValue ( refRecord, value ) step 2.a — "If refRecord.[[Strict]] is true, throw a
- * ReferenceError exception" — silently becoming a write to the global object, plus the four
- * JS_PROP_THROW_STRICT sites silently not throwing; Function.prototype.caller/.arguments answer null; and every
- * backtrace stops at the frame that happens to be current.
- *
- * THAT IS FIXED — clone_deep_flow writes both records from one expression now, and the paragraph above is
- * history rather than a description of this tree; read it as why the assert exists, not as work to do. What
- * stands here is the assert, because the defect ran green for as long as it existed and nothing but a check at
- * the read could have said otherwise.
- *
- * So the invariant is asserted at the two sites that read the half the clone got wrong, BEFORE they free
- * anything — an assert that fires after the frees reports damage instead of preventing it. */
+/* A push records the caller twice, in the TrampFrame's caller_sf and in the callee frame's prev_frame, and the
+   pops read one or the other. Asserted at the two sites that read prev_frame, before they free anything: a
+   prev_frame rebuilt without the other would restore a wrong rt->current_stack_frame, and is_strict_mode would
+   then answer for the wrong code. STEP_ANCHOR_NEW pushes no JSStackFrame, so it has no pair. */
 #define DCHECK_CALLER_RECORDS_AGREE(sf_, tf_)                                                            \
     DCHECK((sf_)->prev_frame == (tf_)->caller_sf,                                                        \
            "the running frame's prev_frame is not its heap frame's caller_sf — the two records of this "  \
@@ -23318,30 +22449,14 @@ CONT_RECORD_DEFINE(JSOpClass, js_op_class, JS_OP_CLASS_FIELDS)
     F(POD, uint8_t, gop_step)   /* waiting on a class's step [[GetOwnProperty]], not on a handler's trap read */
 CONT_RECORD_DEFINE(JSTrapGet, js_trapget, JS_TRAPGET_FIELDS)
 
-/* A KEYED PROPERTY OPERATION PARKED AT ITS OWN RE-ENTRY — cont_state = JSTrapGet, in an ANCHOR frame, exactly
-   as CONT_STEP_YIELD is a step machine parked at its own.
- *
- * do_getprop_tramp is where every keyed operation is performed AND where four of its own continuations come
- * back to it: a trapless proxy forwards to its target (§10.5.8 [[Get]] ( propertyKey, receiver ) step 6, and
- * §10.5.9 [[Set]] ( propertyKey, value, receiver ) step 6), a proxy standing in an ordinary object's
- * prototype chain takes the operation over (§10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ) step 2),
- * §10.1.7.1 OrdinaryHasProperty ( obj, propertyKey ) step 4 walks ONE prototype level per re-entry, and a
- * handler that is itself a Proxy re-enters for its own trap read. None of
- * those runs a line of the page's code, so none of them reached do_step_step, do_yield_poll or any other
- * offer — and each is as long as the page's object graph. A chain of N trapless proxies and an N-deep
- * prototype chain were therefore N iterations the scheduler was never once consulted inside, which is the
- * same defect do_step_step's offer removed one layer up and the same answer: the offer is made at the LABEL,
- * once, and not at the sites that jump to it.
- *
- * WHAT THE PARK PUTS ON THE HEAP IS THE OPERATION'S OPERANDS, because they are interpreter locals and a
- * snapshot cannot reach one — the same sentence JSStepHdr::park_in is written under. They go into the record
- * a trap read already uses for them, and the resume restores the registers from it and re-enters PAST the
- * offer, so nothing is replayed and nothing is recomputed.
- *
- * THE RECORD SURVIVES THE RESUME AS gp_trapst, and that is not a convenience: the restored registers BORROW
- * from it (JSValueConst, as they borrow from a requester's state today), so the operation's existing
- * discipline — every exit of do_getprop_tramp frees gp_trapst — is exactly the lifetime the park needs, and
- * there is no second release site to forget. */
+/* A keyed property operation parked at do_getprop_tramp; cont_state is a JSTrapGet, in an anchor frame. The
+   operation comes back to that label without running page code, for a trapless proxy's target (ECMA-262 §10.5.8
+   and §10.5.9 step 6), a proxy on an ordinary object's prototype chain (§10.1.8.1 step 2) and each prototype
+   level of §10.1.7.1 step 4, so a long chain is page-sized work. The rest is therefore offered at the label.
+
+   The operands are interpreter locals a snapshot cannot reach, so the park moves them into the record a trap
+   read uses. The resume restores them and re-enters past the offer. They then borrow from that record, which
+   stays in gp_trapst and which every exit of do_getprop_tramp frees. */
 #define CONT_GETPROP_YIELD 77
 
 /* TrampFrame.cont_state = a JSArrayLen PARKED AT ITS OWN OUTCOME FORK — the third anchor, and it exists for
@@ -23971,80 +23086,34 @@ static void step_stage_check(const JSStepHdr *h, const char *when)
 #endif
 }
 
-/* AN ABRUPT DELIVERY IS CONSUMED BEFORE THE MACHINE ASKS FOR ANYTHING ELSE — asserted at the single point where
- * every machine's step() is called, because that is the only place the delivery and the answer are both in hand.
- *
- * A definition that declares catches_abrupt is re-entered with JS_EXCEPTION and the completion still live in the
- * context, and its job is to CONSUME that delivery — at the request helper it parked in, which ends the request
- * and reports the abrupt as -1, or by taking the exception itself and saying so (step_request_taken). A machine
- * that does neither and simply asks again hands the page's code to the driver with a throw pending, and when the
- * thing it asks for is THE SAME REQUEST AT THE SAME CURSOR the getter runs a second time, throws again, and the
- * loop never ends. That is what this makes impossible to write: the failure mode is a HANG, and a timeout
- * discards every subtest the file had already passed rather than failing one — `EventListener-handleEvent` and
- * `observable-from.any.js` each cost exactly that, and neither produced a diagnostic of any kind.
- *
- * It also names the OTHER shape of the same gap. A request kind with no way to report an abrupt completion at
- * all cannot be consumed by anybody, so the machine that made one arrives here with the throw still live and
- * this says which algorithm, which stage and which step code — the missing capability, named, rather than a
- * machine quietly running on over a pending exception.
- *
- * IT ASKS ABOUT THE DELIVERY, NOT ABOUT THE RUNTIME'S EXCEPTION SLOT, and the difference is not pedantry. The
- * broader statement — "no machine may ask for anything while rt->current_exception is set" — was tried here and
- * is FALSE in this engine: a step machine's FIRST entry can legitimately happen while a forked flow's own throw
- * is pending, which §Offensive-programming names explicitly as not a @WHY (a forced-exec flow throwing on
- * opaque input is the exploration surface). It fired on `Promise.prototype.catch`'s very first stage, on a
- * machine that does not declare catches_abrupt and therefore can never receive a delivery at all. The invariant
- * this diff builds is about the DELIVERY, so that is what it asks about. */
+/* Asserts that a machine consumes an abrupt delivery before it asks for anything else, at the one place every
+   step() is called. A machine that declares catches_abrupt is re-entered with JS_EXCEPTION and the completion
+   live in the context. It consumes that at the request helper it parked in, or by taking the exception
+   (step_request_taken). If it asked again instead, the same request could run the same getter and throw
+   forever.
+
+   The question is about the delivery and not rt->current_exception: a machine's first entry may happen while a
+   forked flow's own throw is pending. */
 static void step_request_check(JSContext *ctx, const JSStepHdr *h, int st, bool abrupt_in)
 {
 #if APICLIENT_DEV
-    /* ONE ISSUER OF [[OwnPropertyKeys]], ASSERTED AT THE POINT EVERY MACHINE'S REQUEST CONVERGES. Step code 11
-       is the only request whose ANSWER is a whole key list, and what a consumer must perform before asking for
-       one is a property of the OPERATION and not of the algorithm asking — so it belongs in step_ownkeys_run
-       and nowhere else, and the way to make that un-forgettable is to make a request that did not come through
-       it crash HERE rather than be served. `keys_phase` is that wrapper's own cursor and nothing else writes
-       it, so GET_PH_GOT is exactly the signature of a request it issued.
-       WHAT THIS DOES NOT COVER, because a partial guarantee stated as a total one is worse than none. THIS
-       ASSERT IS ABOUT THE REQUESTER, AND AN EXOTIC [[OwnPropertyKeys]] HOOK IS REACHED BY THE OPERAND — which
-       the keyed entry walks as `fwd ? gp_fwd : gp_obj` — so a walk whose question nobody asked is one whose
-       operand is not the object the step_ownkeys_run call was handed, and that has TWO SHAPES.
-       (1) ISSUED ELSEWHERE, so this assert never judged it at all. PerformPromiseAllKeyed's step 1 asks under
-       its own step code; and ECMAScript §10.5.11 "[[OwnPropertyKeys]] ( )" step 11,
-       "Let targetKeys be ? target.[[OwnPropertyKeys]]()", is asked by the proxy invariant driver straight
-       from JS_CallInternal under no step code at all.
-       (2) SUBSTITUTED AFTER THIS ASSERT PASSED, which no strengthening of the condition can ever reach: the
-       request DID come from step_ownkeys_run and only the OBJECT changed afterwards. §10.5.11 step 6,
-       "If trap is undefined, then Return ? target.[[OwnPropertyKeys]]()", is performed INLINE as gp_fwd over
-       a trapless proxy's target — so `Object.keys(new Proxy(x, {}))` walks x with the seam having asked its
-       question about the PROXY, and a page reaches that with no help from this engine.
-       An earlier form of this paragraph listed shape (1) alone, which is why the population is DERIVED rather
-       than enumerated here: `git grep -n 'gp_op = GP_OWNKEYS' -- engine/qjs` names every writer of
-       gp_obj, `git grep -n 'gp_fwd =' -- engine/qjs` names every writer of gp_fwd, and every one of
-       those but step code 11's own reaches an exotic hook with nothing having asked it anything. */
+    /* step_ownkeys_run is the only issuer of [[OwnPropertyKeys]] (step code 11), because what must be done
+       before asking for a key list belongs to the operation. It alone writes keys_phase.
+
+       The check sees the requester and not the object walked. PerformPromiseAllKeyed's step 1 and the proxy
+       invariant driver (ECMA-262 §10.5.11 step 11) ask elsewhere, and a trapless proxy (§10.5.11 step 6)
+       substitutes its target afterwards, so those reach an exotic hook unprepared. `gp_op = GP_OWNKEYS` and the
+       writers of `gp_fwd` are the whole set. */
     DCHECK(st != 11 || h->keys_phase == GET_PH_GOT,
            "a step machine issued [[OwnPropertyKeys]] (step code 11) without going through step_ownkeys_run — "
            "that wrapper is the ONE issuer of this request, so a second one bypasses everything the engine "
            "performs before the internal method is reached and the omission is silent, because the answer it "
            "gets back is a perfectly ordinary key list. Ask through step_ownkeys_run at the stage that collects "
            "its answer");
-    /* AND A MACHINE THAT IS STILL ASKING FOR SOMETHING STANDS AT ITS OUTSTANDING FORK'S OWN STAGE — the other
-       half of step_fork_inflight's partition, and the half that answers whether JS_STEP_YIELD is admissible
-       while one is pending. IT IS, and the condition is this one: the YIELD arm reads nothing off the machine,
-       sets the delivery to JS_UNDEFINED and jumps to do_step_step, and do_step_park moves that delivery and the
-       live completion into `park_in`/`park_exc` — so not one of fork_over, fork_op, fork_n, fork_real,
-       fork_arm, fork_phase, fork_kind, fork_ask_key or fork_stage is read or written anywhere on the path, and
-       the machine is re-entered at the TOP OF THE SAME STAGE with a filler. That is the identical re-entry shape
-       a fork delivery already produces, which is why step_fork_pending is true across both and why the guarded
-       init built on it is correct for a yield re-entry too.
-       WHAT IS NOT ADMISSIBLE IS LEAVING THE STAGE, and that is what this asks. step_fork_answered_stage refuses
-       the same departure at the CONSUME, which is blind to the two shapes that never reach one: a machine that
-       departs and never asks again, and one that departs and comes back before the ask. Both are reachable from
-       the shape this engine's walks are built out of — a yield latch above the ask plus a conditional stage
-       transition — and both are silent, because every arm on the path is real and in range.
-       SCOPED TO `st > 0`, WHICH IS A CLAIM AND NOT A HEDGE: the loss is another call site TAKING the arm, so it
-       needs a later re-entry to land in. A machine that is DONE or ABRUPT has no later site and takes no arm
-       anywhere — its sibling still holds the arm it was forked for — so firing there would accuse a machine of
-       a completion the standard gave it. */
+    /* A machine still asking for something stands at the stage of its outstanding fork. A yield there is fine,
+       because it re-enters the same stage and touches none of the fork's fields. Leaving the stage is not, because
+       a later ask would take the arm. step_fork_answered_stage checks this when the arm is consumed, and this
+       catches a machine that never comes back. A machine that is done or abrupt has no later ask, so `st > 0`. */
     /* NO REQUEST FROM A MACHINE THAT FORBIDS SCRIPT. Every request a machine makes (any positive code but a
        yield, a fork or an unknown completion) is something the driver performs on its behalf and may run the
        page's code, and a step function never re-enters the driver, so a frame above a machine standing in
@@ -24257,23 +23326,10 @@ static void js_toprim_free_cb(JSContext *ctx, struct JSToPrim *tp)
    the interpreter (a combinator rejects its aggregate; a consumer owes IfAbruptCloseIterator and then yields).
    Reporting rather than freeing is the whole point: a JSPromiseAll freed through JSStepHdr's teardown reads its
    `def` out of the middle of the struct. */
-/* THE OPERAND SHAPE TRAVELS WITH THE REQUESTER, because it is a fact about the CALL and the requester is who
-   made it. Each hop states the shape of the invocation of the link it is tearing down — which is exactly the
-   call the NEXT requester pushed — so whatever this returns, `*out_cfirst`/`*out_cargc` describe the call that
-   requester is about to be told failed.
-   WHAT THE MISSING HALF COST, so the shape is recognisable next time. The exception unwind reads the failed
-   call's shape off the THROWING FRAME, which is right for a frame whose caller IS the requester and wrong the
-   moment a machine sits between: `Promise.any.call(P, [1])` where the capability's resolve throws goes
-   throwing-frame -> Promise.resolve's step machine (whose request operands are its own buffer, so the frame
-   records the EMPTY shape) -> this walk -> the combinator. §27.5.4.3 Promise.any ( iterable ) step 8's
-   IfAbruptRejectPromise arm then dropped NOTHING while §27.5.4.3.1 PerformPromiseAny ( iteratorRecord, ctor,
-   resultCapability, promiseResolve )'s per-element `? Call(promiseResolve, ctor, « next »)`
-   had pushed THREE onto the caller's stack, so the aggregate was yielded onto a stack three slots high — and
-   the yield's own pop then freed three values that belonged to somebody else. That arm ALREADY drops the
-   drive's operands correctly when the throwing frame's caller is the combinator itself; handing the requester
-   on without its shape is what defeated it.
-   A LINK CREATED BY A REQUEST RECORDS THE EMPTY SHAPE and one created by a CALL records the caller-stack shape,
-   which is why the step hop can read one field pair for both cases rather than asking which it was. */
+/* The operand shape goes with the requester, because it describes the call that requester made: each hop
+   returns, in `*out_cfirst` and `*out_cargc`, the shape of the call made by the link it hands back. The
+   exception unwind cannot read it off the throwing frame when a machine sits between. A link made by a request
+   records the empty shape, and one made by a call the caller-stack shape. */
 /* `end` is ABRUPT for an unwind and RELEASE for a flow torn down while it is not switched in (tramp_cont_free):
    a release runs no machine's onerror, defers no IteratorClose and parks nothing for an exception label, so the
    links an unwind would park are released here or handed back as the next link. */
@@ -24828,31 +23884,12 @@ static bool iter_helper_drive_ready(JSValueConst func, JSValueConst this_val);
                                   C-recursion drive-to-completion JS_IteratorNext would use. The generator drive
                                   frame carries this cont; its direct-mode settle re-enters js_iter_consume_step
                                   with the {value,done} result. */
-/* THE FORWARD ALIASES, CHECKED AGAINST THE KINDS THEY ALIAS. Each CONT_*_FWD above is a SECOND SPELLING of a
-   number whose own #define sits below a walk that already needs it, so every one is a hand-copied constant and
-   this block is the only thing that keeps the copy honest. EACH ASSERT NAMES BOTH SYMBOLS, and that is the
-   whole mechanism rather than a style: a `_FWD == <literal>` compares the alias with ITSELF, so it passes for
-   every renumbering of the parent -- which is the one drift its own message claims to catch. A NON-CHECK that
-   reports as a pass, which is worse than no assert: nothing can make it fail, so it certifies only itself
-   while reading as the guard on the alias.
-   THIS BLOCK SAID "kinds here are retired and their numbers REUSED" AND THAT WAS FALSE -- corrected here
-   because a right conclusion resting on a wrong reason is discarded whole by the first reader who checks it.
-   Retired numbers are BURNED, not reused: the space is monotone with holes left where kinds went (1-2, 6-7,
-   13, 15, 23, 71) and 41 is held by name as CONT_AGEN_SETTLE_DELETED. So the hazard is NOT a stale alias
-   inheriting a successor's record -- nothing inherits. It is simply that the alias stops naming its parent:
-   the arm goes DEAD, the record it was to release is not released, and the walk falls through to whatever
-   follows. Keep burning retired numbers; a reuse would restore the worse failure this paragraph used to
-   describe, and would additionally put a kind on a wire it does not currently reach (see below).
-   THESE NUMBERS ARE ENGINE-INTERNAL AND CROSS NO PERSISTED FORMAT. A park does not write a frame chain --
-   solver/cold.h regenerates it by REPLAY, and a resume re-runs the document with no frame at cursor 0 -- so
-   no continuation kind reaches the cold tier and renumbering cannot rename a parked flow's referent. That is
-   what makes reuse merely inadvisable rather than a cross-session corruption. Anything that DOES start
-   writing a kind to a persisted format takes on the burn rule as a hard requirement, the way the recipe
-   grammar already does with its retired record letter.
-   The asserts live HERE, below every parent, because an assert written beside a #define sits ABOVE it, where
-   the parent is not yet defined and the comparison silently degrades to the literal form. That is not
-   hypothetical -- ARG_LIST and ARRAY_LEN were both written that way. A new alias is added to THIS block, in
-   THIS form. */
+/* Each CONT_*_FWD is a second spelling of a number whose #define is below its first use. The asserts are here,
+   below every parent, and name both symbols: beside its own #define the parent is not yet defined. A new alias
+   adds its row here.
+
+   A retired continuation number is never reused. The numbers cross no persisted format: a park is regenerated
+   by replay (solver/cold.h). */
 _Static_assert(CONT_ITER_CONSUME_FWD == CONT_ITER_CONSUME, "the forward alias used by the abandon walks must equal CONT_ITER_CONSUME");
 _Static_assert(CONT_PROMISE_ALL_FWD == CONT_PROMISE_ALL, "the forward alias used by the capability abandon must equal CONT_PROMISE_ALL");
 _Static_assert(CONT_ITER_HELPER_FWD == CONT_ITER_HELPER, "the forward alias used by the abandon walk must equal CONT_ITER_HELPER");
@@ -26009,23 +25046,9 @@ static void js_create_requester_abandon(JSContext *ctx, void *cont, uint8_t kind
     js_iter_consume_end(ctx, (struct JSIterConsume *)cont); js_free_rt(ctx->rt, cont);
 }
 #if APICLIENT_DEV
-/* WHICH REQUESTER KINDS MAY CARRY A NULL STATE — ONE declaration, read at BOTH ends of a step machine's
-   invocation: where the machine RECORDS its requester, and where a delivery consumes it.
-   A continuation whose whole state IS its kind carries a NULL pointer, so `if (state && kind == …)` at a
-   delivery reads "nothing is waiting" for exactly those kinds and falls through to the placement that means
-   nothing was — the same defect the abandon above documents, one layer along, and the reason it is worth a
-   declaration rather than a second hand-written list per delivery.
-   WHAT IT COST, so the shape is recognisable next time. ECMAScript §7.4.11 IteratorClose ( iteratorRecord,
-   completion ) step 3.c's `Call(innerResult, iterator)` is CONT_ITER_CLOSE_CALL, and its state is NULL for
-   OP_iterator_close's own close (the iterator stays at sp[-1] for the whole sequence, so there is nothing to
-   allocate). §27.1.2.1.2 %IteratorHelperPrototype%.return ( ) is a STEP MACHINE. So closing an Iterator Helper
-   recorded (CONT_ITER_CLOSE_CALL, NULL), the step machine's DONE arm tested the POINTER, the close's delivery
-   was skipped, and the machine's result was pushed as a BARE OPERAND on top of the [this, method] the close had
-   pushed: nothing dropped them, the 7.4.11 step 6 object check never ran, the iterator was never freed, and the
-   frame stood exactly two slots high with two values leaked. Nothing read the shifted stack, so for as long as
-   the operand-height assert did not exist this was a silent corruption that passed its own test262 file.
-   ROUTE ON THE KIND. A kind that legitimately has no state must be DECLARED here — never discovered by a
-   pointer test that quietly means something else. */
+/* Which requester kinds carry a NULL state because the kind is the whole of it (CONT_ITER_CLOSE_CALL's close leaves
+   its iterator on the stack, for one). Read where a machine records its requester and where a delivery consumes it:
+   a delivery routes on the kind, never on the pointer, or such a requester's result is left on the operand stack. */
 static bool js_cont_state_optional(uint8_t kind)
 {
     return kind == CONT_SETTER || kind == CONT_INSTANCEOF
@@ -26113,23 +25136,13 @@ static JSValue js_new_afs_cont(JSContext *ctx, JSValueConst sync_iter, JSValueCo
 static const JSTrampStepDef js_afs_cont_def;
 static JSValue js_async_from_sync_iterator_next(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
 static __exception int remainingElementsCount_add(JSContext *ctx, JSValueConst resolve_element_env, int addend);
-/* 23.1.3.30.1 SortIndexedProperties ( obj, length, sortCompare, holes ) step 4 — "Sort items using an
-   implementation-defined sequence of calls to sortCompare" — as a SUSPENDABLE bottom-up (iterative) stable merge
-   sort. All algorithm state (width, block index, merge cursors, which buffer holds the data) lives in the heap
-   struct, so there is no C-stack recursion and the sort resumes byte-identically at any depth.
+/* ECMA-262 §23.1.3.30.1 SortIndexedProperties step 4, as an iterative bottom-up stable merge sort whose whole
+   state is here, so it suspends at any depth. It rests at every element moved and not only at a comparator
+   call, because the walk is as long as the page's array.
 
-   IT RESTS AT EVERY ELEMENT, not only at the page's code. A comparator call parks and so do the default
-   ordering's two ToStrings, but between two of those the merge used to run an unbounded stretch of engine work:
-   `[…].sort()` over primitives reaches NO page code at all, so the whole O(n log n) walk of an array the page
-   grew ran inside one def->step(). Being O(1) is what makes a C body safe to leave un-parkable, not running no
-   user code (JS_STEP_YIELD says so), so ONE element moves from a source run to the output per entry and the
-   scheduler is offered the next.
-
-   PING-PONG, so there is no block copy-back. A copy-back is a single pass over the block, and the last width's
-   block IS the whole array — the same un-parkable page-sized span one level down. Each width pass merges the
-   source buffer into the other one and the two swap; the elements are MOVED (sort_slot_move), so at every rest
-   point each one is named by exactly one slot of exactly one buffer and every other slot is empty, which is
-   what lets both buffers declare an exact live range to the fork and the teardown. */
+   Each width pass merges one buffer into the other and the two swap; copying a block back would be a page-sized
+   span with no rest in it. An element is moved (sort_slot_move), so at every rest exactly one slot of one
+   buffer names it, which lets both buffers declare an exact live range to a fork and to the teardown. */
 struct ValueSlot;
 typedef struct JSArraySort {
     JSStepHdr hdr;                  /* MUST be first: the generic step driver casts the state to JSStepHdr * and
@@ -26176,23 +25189,12 @@ static int js_array_sort_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
 static JSValue js_array_sort_vfini(JSContext *ctx, void *st, bool take_result);
 static void js_array_sort_visit(JSContext *ctx, void *st, JSStepVisit *v);
 
-/* 23.2.3.29 %TypedArray%.prototype.sort and 23.2.3.33 toSorted, as ONE machine.
+/* ECMA-262 §23.2.3.29 %TypedArray%.prototype.sort and §23.2.3.33 toSorted, as one machine. The elements are
+   read into a list first, as SortIndexedProperties does, so a comparator that writes to the array or resizes it
+   changes nothing in the sort, and a shrunk buffer shows up only at step 9's write-back.
 
-   js_typed_array_sort drove cutils' rqsort with js_TA_cmp_generic, which called the comparator with JS_Call: the
-   sort's whole state was the C stack, so the comparator could not suspend at any depth — a DRIVE-TO-COMPLETION,
-   not merely an unrouted call. Two more of the page's operations rode inside that comparator: 23.2.4.8 step 2.a
-   is `ToNumber(? Call(comparator, …))`, coerced there with JS_ToFloat64Free.
-
-   Making it a machine also makes it the SPEC's algorithm. SortIndexedProperties reads every element into a List
-   FIRST and sorts THAT; js_TA_cmp_generic re-read the live buffer at each comparison, so a comparator that wrote
-   to the array changed what later comparisons saw, and it needed detach/bounds guards inside the comparison to
-   survive one that resized. A snapshot of Numbers and BigInts needs neither: the elements cannot be reached
-   again, and step 9's write-back is where a shrunk buffer shows up, as the no-op 10.4.5.5 makes it.
-
-   The DEFAULT ordering (no comparator) is not a fallback beside this and is not tracked as one: 23.2.4.8
-   CompareTypedArrayElements steps 3-10 are a numeric comparison of two elements the buffer holds, reaching no
-   property, no coercion and no callable. It is the raw in-place sort, run inside stage 0, and nothing about it
-   can suspend. */
+   Without a comparator, §23.2.4.8 CompareTypedArrayElements steps 3-10 reach no page code, so stage 0 sorts the
+   elements in place. */
 typedef struct JSTASort {
     JSStepHdr hdr;          /* MUST be first: the generic step driver casts the state to JSStepHdr * */
     JSValue obj;            /* what the sorted list is written to — the receiver, or toSorted's fresh copy (owned) */
@@ -27459,30 +26461,10 @@ typedef struct JSTASlice {
     uint8_t copy_phase;     /* TASLICE_COPY's next test: the length floor, countBytes > 0, then the copy */
 } JSTASlice;
 
-/* ---- JSON.stringify: SerializeJSONProperty as an explicit-stack step machine ----
-
-   js_json_check + js_json_to_str were a RECURSIVE C walker that ran seven of the page's operations straight out
-   of C with no flow base: the `toJSON` read and its call, the replacer call, LengthOfArrayLike, every element
-   and every member read, and EnumerableOwnProperties' `ownKeys` plus its per-key `getOwnPropertyDescriptor`
-   traps. Any of them can hold a loop, so any of them preempted in an activation with no flow base; and the C
-   recursion meant a deep document could not be parked at any depth at all. The prologue was the same story —
-   LengthOfArrayLike and the element reads of a replacer ARRAY, and the ToString/ToNumber of a wrapper `space`.
-
-   One machine now, the shape the JSON.parse reviver already takes: a frame per SerializeJSONProperty
-   invocation, every page-code point a request, and the recursion in an explicit stack.
-
-   The frame boundary is §25.5.4.2 SerializeJSONProperty ( state, key, holder )'s, not the C body's. That
-   algorithm OWNS the `Get(holder, key)` that produces its value, so a child frame reads ITSELF; and it writes
-   its OWN separator and quoted key (SJ_PREAMBLE), because whether it writes anything at all is decided by
-   steps 2-11, which only the child has run. The C body inverted that — the parent called js_json_check and
-   inspected what came back — which is exactly why the check and the serialization had to be two functions.
-
-   THE NUMBERS IN THIS MACHINE ARE §25.5.4's AND WERE §25.5.2's, WHICH IS JSON.parse. JSON.rawJSON added
-   §25.5.3, so JSON.stringify moved to §25.5.4 and every sub-algorithm with it; the `.algorithm` label was
-   corrected and the body citations were not, so each of them went on resolving to a REAL section about the
-   parse. A number that resolves to the wrong algorithm is worse than none, and nothing mechanical catches it —
-   citegen resolves a number and can only check a TITLE the citation states — so every citation here now states
-   the section's own title beside its number. */
+/* JSON.stringify as a step machine: one frame per §25.5.4.2 SerializeJSONProperty ( state, key, holder ), its
+   recursion in an explicit stack, and a request at every point the page's code runs. A child frame performs its
+   own Get of the value and writes its own separator and key (SJ_PREAMBLE), because only its steps 2-11 decide
+   whether it writes anything. */
 
 typedef struct JSSJFrame {
     JSValue holder;        /* SerializeJSONProperty's holder (owned) */
@@ -27831,22 +26813,13 @@ static inline int tramp_agen_method_magic(JSValueConst method, JSValueConst this
 static JSValue js_async_generator_resolve_function(JSContext *ctx, JSValueConst this_obj,
                                                    int argc, JSValueConst *argv,
                                                    int magic, JSValueConst *func_data);
-/* …AND RESUMING AN ASYNC GENERATOR BODY AFTER ITS OWN `await` IS THE SAME QUESTION, asked in the same place.
-   ECMA-262 §27.10.5.3 Await ( arg ) is not an async FUNCTION's operation: step 1 is "Let asyncContext be the
-   running execution context", so an `await` written in an async generator body builds steps 3's and 5's
-   fulfilledClosure/rejectedClosure over the GENERATOR's context, and each performs
-   §9.4.7 RunSuspendedContext ( context, completionRecord ) — "Suspend callerContext. Push context onto the
-   execution context stack; context is now the running execution context." One stack, the caller underneath and
-   NOT running. That is a frame on the running flow's chain, exactly as tramp_body_is_async_resume says it is
-   for an async function; it is asked HERE rather than at tramp_body_entry only because these two closures are
-   JS_CLASS_C_FUNCTION_DATA and so carry no bytecode body of their own — the body they enter is the
-   generator's, and this is where a callee with no body of its own converges.
-   MAGIC IS THE ALGORITHM, NOT A NARROWING. The same C entry serves §27.9.3.9 AsyncGeneratorAwaitReturn ( gen )
-   steps 11's and 13's closures (magic 2/3), and those enter NO body at all — AsyncGeneratorCompleteStep and
-   AsyncGeneratorDrainQueue is the whole of what each of them performs. Two different algorithms behind one
-   creation site, so this picks which one runs; deleting either would not make the question unnecessary, which
-   is this project's test for routing against a selector.
-   Returns 0 for onFulfilled and 1 for onRejected, -1 for "not a body resume". */
+/* Whether calling `func` resumes an async generator's body after an `await`. ECMA-262 §27.10.5.3 Await runs
+   that body on the caller's stack (§9.4.7 RunSuspendedContext), so it is a frame on the running flow's chain,
+   as tramp_body_is_async_resume says for an async function. It is asked here because the closure is a
+   JS_CLASS_C_FUNCTION_DATA with no bytecode of its own.
+
+   Returns 0 for onFulfilled and 1 for onRejected, or -1. The same C entry with magic 2 or 3 serves §27.9.3.9
+   AsyncGeneratorAwaitReturn, whose closures enter no body. */
 static inline int tramp_agen_resume_kind(JSValueConst func) {
     JSObject *fp;
     JSCFunctionDataRecord *rec;
@@ -28495,31 +27468,13 @@ void JS_FreeParkedFlows(void *parked) {
         el = next;
     } while (el != first);
 }
-/* FORK THE WHOLE PARKED SET — the OTHER home of a flow's suspension, and the one a fork could not reach.
- *
- * A flow suspended inside a PROGRAM is forked by cloning its frame (JS_FlowClone). A flow suspended inside a
- * JOB holds no frame, or one waiting at a microtask checkpoint while the job runs, and the job's part of its
- * suspension IS the parked continuation of the activation that job entered. The two homes are one
- * activation held at one point; WHICH of them it is in is a fact about what the flow was running, never about
- * whether it can branch. Until this existed a fork asked of the second home had nothing to clone, so an arm of
- * a flow parked inside a promise reaction — a `.then` handler that made a cross-instance read, whose N answers
- * are N peer timelines and therefore N arms — would have resumed at a scheduler step that re-reaches nothing.
- *
- * ONE PARK PER ARM, NEVER ONE SHARED, which is flow_clone_state_alloc's invariant read forwards: a clone is
- * born unparked BECAUSE a park is one activation's one resume point, so an arm that inherited its parent's
- * record would resume the parent's activation and the second resume would rebuild a frame the first already
- * freed. The arm's continuation is therefore a CLONE, parked on a record of its own, and the source is left
- * exactly as it was — still parked, still in the runtime, still the parent's.
- *
- * THE SET, for the reason JS_TakeParkedFlows moves the set: a flow may hold several, and an arm carrying only
- * the first would resume one continuation and DROP the rest, which is the one thing the frontier may never do.
- * ORDER IS PRESERVED, oldest first, because that ordering is the park's transparency contract — two
- * continuations resume in the order they suspended — and an arm that resumed its parent's in another order is
- * not that timeline continued.
- *
- * The handle is the one JS_TakeParkedFlows returns: a detached ring, put into a runtime with
- * JS_PutParkedFlows or released through each member's own disposer with JS_FreeParkedFlows. NULL means the
- * runtime holds no parks, which is the same answer an empty set gives. */
+/* Forks a runtime's whole parked set, the part of a flow's suspension held outside its program frame
+   (JS_FlowClone): a flow suspended inside a job is the parked continuation that job entered. Each continuation
+   is cloned onto a park of its own, because one shared by two arms would be resumed twice. The source stays
+   parked. The whole set is cloned, oldest first, since continuations resume in the order they suspended.
+
+   The result is what JS_TakeParkedFlows returns: a detached ring for JS_PutParkedFlows or JS_FreeParkedFlows,
+   or NULL when the runtime holds no parks. */
 /* One member of a parked set, cloned and parked on its own record at the tail of `ring`. */
 static void js_clone_parked_member(JSAsyncFunctionState *b, struct list_head *ring)
 {
@@ -29174,33 +28129,13 @@ done:
    the interpreter unwinds the whole heap-frame chain into the generator base and returns FUNC_RET_PREEMPT, so
    the flow parks mid-execution at ANY depth. Resume rebuilds the chain. */
 
-/* A CALL IS A RANK-CHANGING EVENT, NOT A SUSPEND POINT — it raises the request; the poll answers it.
-   This used to be the interpreter's second consultation site, and with it a call was one of the three shapes a
-   page had to contain before its flow could be parked at all. Every reason it existed survives the move and
-   none of them needed a site: the entry into a callee is still where a policy that samples call frequency wants
-   to be asked (the kind rides the request, so run-test262's 1-in-64 call sampling answers exactly what it
-   answered before), and the point it offered is still offered — one opcode later, at the callee's first
-   dispatch, which is a strictly better place because the callee's frame is already on the heap chain there, so
-   the park is the ordinary deep park instead of a re-enter-at-the-opcode replay.
-   With this gone there is exactly ONE place in the BYTECODE interpreter that asks the preempt hook:
-   do_yield_poll. That is what makes "a new call opcode cannot forget to route" true of PARKING as well — an
-   opcode does not offer a suspend point, so it cannot omit one; the dispatch offers it.
-   The step driver in this same function asks it too, and it asks at ONE point for the same reason this file has
-   one: do_step_step, which every re-entry of every machine passes through, plus the outcome fork's own ask,
-   which is a rank-changing event rather than a rest point. That is NOT a second system to fold in: a stage
-   boundary is a C machine's opcode boundary, declared by the spec algorithm the machine implements
-   (JSTrampStepDef.steps) rather than by the page's bytecode, so it is already on the right side of "the engine
-   decides where a flow may park". It asks directly instead of through the request bit because its boundaries are
-   rare — one per spec step, not one per opcode — so the ask is affordable there and gating it would only make
-   the forced-exploration policy unable to force it.
-   IT USED TO ASK AT JS_STEP_YIELD INSTEAD, which made the only C span this driver could be preempted inside the
-   one a machine had explicitly declared — and a machine that walks a page-sized structure with KEYED REQUESTS
-   declares none, because the round trip through the driver is its iteration. So concat's per-element
-   HasProperty/Get/Define and the sort's gather and write-back were each un-parkable the length of the receiver.
-   A callee with no bytecode body (a C builtin) executes no dispatch, so its request stands until control
-   returns to bytecode and is answered there. That is lossless, and it is also right: a step machine's own
-   yield is where a long C builtin offers its points, and parking immediately BEFORE one would have been the
-   scheduler taking the thread from a machine that was about to offer it anyway. */
+/* A call requests a yield and offers no suspend point. The callee's first dispatch answers it, where its frame
+   is already on the heap chain, so the park is an ordinary one; the kind goes with the request, for a policy
+   that samples calls.
+
+   do_yield_poll is the one place the bytecode interpreter asks the preempt hook, so a new opcode cannot forget
+   to. The step driver asks directly, at do_step_step and at an outcome fork, because its boundaries are one per
+   spec step. A C builtin runs no dispatch, so a request made in one stands until control returns to bytecode. */
 #define CALL_YIELD_REQUEST()  FLOW_YIELD_REQUEST(JS_PREEMPT_CALL)
 
 /* Install the forced-execution hook interfaces — one registration per concern (see quickjs.h). Each installs
@@ -29366,23 +28301,10 @@ static int js_nullish_is_concolic(JSContext *ctx, JSValue *sp, JSValue y, JSConc
 }
 
 #if APICLIENT_DEV
-/* THE OPERAND STACK IS AT THE HEIGHT THE COMPILER COMPUTED FOR THIS pc — asserted at the dispatch, which is the
-   only place in the interpreter where that question is universal.
-   A SHIFTED OPERAND STACK IS NOT A WRONG VALUE, AND EVERY CONSUMER OF ONE REPORTS IT AS ONE. §6.2.5 The
-   Reference Record Specification Type's pair assert is the worked example: it fires with a String in the base
-   slot and a Function in the name slot — which is the pair CORRECT and read one slot too high — and everything
-   it can say about the producer is the list of opcodes that could have pushed it. The extra slot was left by
-   some earlier opcode, possibly in another frame, and between the two there is no observable difference at all.
-   So it is asked HERE, where `pc` names the next opcode and `sp` is the height it is about to run at: the first
-   dispatch after the defect fires, so the crash names the opcode that FOLLOWS the one that shifted, and the
-   depth it names says by how much and in which direction.
-   COMPUTE_STACK_SIZE IS THE AUTHORITY, not a second model. Its walk refuses a body whose depth at a pc depends
-   on the path that reached it, and its answer is what the frame's operand block is SIZED by — so a runtime
-   height that disagrees with it is already running past the allocation the same number says how big to make.
-   THE COST IS ONE LOAD AND A PREDICTED BRANCH, on the same terms the yield poll takes: the indirect dispatch on
-   the next line dominates it, and the table is walked in step with `pc`. Compiled out in release with the field.
-   Bodies with no table (the bytecode reader's) and bytes the walk never reached are skipped, and a CALL-ROOT
-   activation has no bytecode at all — `b` is NULL there and `stack_buf` is its var block. */
+/* Dev: the operand stack is at the height compute_stack_size computed for this pc (stack_level_tab), asserted
+   at every dispatch. A shifted stack otherwise shows up as a wrong value at some later opcode, perhaps in
+   another frame; here the crash names the opcode after the one that shifted it, and by how much. A body with no
+   table, a byte the walk never reached and a call-root activation (`b` is NULL) are skipped. */
 static void js_sp_level_window(JSFunctionBytecode *b, uint32_t pos, char *out, size_t outsz);
 static void js_sp_level_fail(JSContext *ctx, JSFunctionBytecode *b, uint32_t pos,
                              int want, int got)
@@ -29427,33 +28349,13 @@ static void js_sp_level_fail(JSContext *ctx, JSFunctionBytecode *b, uint32_t pos
         }                                                                                       \
     } while (0)
 
-/* THE PENDING-CALL REGISTERS ARE IDLE AT EVERY OPCODE BOUNDARY — the other half of the height assert above, and
-   the mechanism that MAKES the height it reports.
-   A call site declares four things a later arm must consume: the CALL operand shape it overrides (call_cfirst /
-   call_cargc, taken by TAKE_CALL_SHAPE), the CONSTRUCT operand shape (con_cargc, consumed by
-   do_construct_dispatch and by the body entry), an OWNED invocation list (call_args_owned), and the REQUESTER
-   waiting on the result (tramp_cont_state / _kind). All four are set in the same statement as the `goto` that
-   hands them over, and every arm that takes over consumes them — so none of them can legally survive to the
-   next fetch. `exception:` clears the shapes and the list for the same reason: a catch resumes in this frame
-   and the next call or construct it makes would read them.
-   WHY THIS IS THE PAIR TO THE HEIGHT CHECK. A shape left standing is read by the NEXT call this frame makes,
-   which is a call whose operands ARE on the stack — so a `[-2, argc]` method call is delivered as `[0, 0]`: the
-   delivery frees nothing, sp does not come down, and the result is pushed on top. The receiver and the callee
-   stay live under it (a leak nothing reports) and the stack stands exactly TWO slots high, which is what the
-   height check then names one opcode later and cannot attribute. Asked here, the crash names the opcode that
-   RAN with the shape standing — the arm that failed to consume it.
-   WHY con_cargc IS IN IT NOW. It is the construct side's twin and it fails the same way: FIVE construct entries
-   (`new C()`, super(), a step machine's own Construct, a consumer's create-from-constructor, a capability's
-   subclass constructor) push NOTHING of their own into it and rely on its neutral -1 to mean "the arguments ARE
-   the operands". A stale one makes the next construct on the frame pop the PREVIOUS construct's operand count.
-   Establishing that was not a reading exercise: the register is set immediately before a `goto` at every site,
-   but the arms it is handed to can throw between the set and the read (an allocation failure, and
-   §10.1.13 OrdinaryCreateFromConstructor step 3's realm lookup on a revoked new.target), and the abrupt path
-   converged where nothing cleared it. So the clear at `exception:` is what MAKES the invariant true, and this
-   test is what keeps it that way.
-   ONE TEST, FOUR FACTS. The registers are interpreter locals already in registers, so the fast path is a single
-   fused compare and a branch the predictor gets right forever — the same trade the height check and the yield
-   poll take — and the cold reporter says which of them it was. Compiled out in release with them. */
+/* Dev: the pending-call registers are idle at every opcode boundary. A call site sets the call's operand shape
+   (call_cfirst, call_cargc), the construct's (con_cargc), an owned argument list (call_args_owned) and the
+   requester (tramp_cont_state and its kind) just before the `goto` that hands them over, and the arm that takes
+   over consumes them. `exception:` clears the shapes and the list for an arm that threw first.
+
+   One left standing is read by the frame's next call, which then drops the wrong operands. The height check
+   would see that an opcode later; this names the opcode that ran with the register set. */
 static void js_call_shape_idle_fail(JSContext *ctx, JSFunctionBytecode *b, uint32_t pos,
                                     int cargc, int cfirst, int owned_n, int cont_kind, int con_cargc)
 {
@@ -30314,57 +29216,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     }
     b = p->u.func.function_bytecode;
 
-    /* NOTHING OBSERVABLE RUNS WHILE A FLOW IS PARKED, asserted where PAGE CODE begins — which is HERE, past the
-       callee dispatch, and not at this function's door.
-       A forced preempt is only transparent if the flow resumes before anything observable happens, and the only
-       observable thing this engine does is run the page's code — so the invariant is not "do not drain a job
-       while parked", it is "do not run the page while parked".
-       It was learned three times, each time as a different-looking bug. run-test262 had three job pumps and one
-       drained without resuming parked flows first. The promise reaction parked onto the job FIFO instead of the
-       slot, so its handler finished a tick late and the promise it owed settled late with it. Module evaluation
-       read a parked body as a finished one and started the next module, so two siblings interleaved and
-       eval-rqstd-order evaluated 123456798 for 123456789. Three sites, three fixes, one rule — and the rule was
-       being kept by whoever remembered it, which is how it was missed three times.
-       IT WAS ASSERTED AT THE TOP OF THIS FUNCTION, WHERE ITS CONDITION IS BROADER THAN THE INVARIANT. That door
-       is not the door page code comes through: `JS_Call` on a C-FUNCTION callee arrives there too and leaves at
-       the class dispatch above (`call_func`), having run no page code and reordered nothing — and the reasoning
-       that placed it there said so in its own words, "the single door execution comes through", which is true of
-       bytecode and not of this function. So every browser component that reached a native method through
-       JS_Call between a park and the pump aborted for a transparency it could not break, while the C entry that
-       CAN break it is the one below. Narrowing to the bytecode dispatch does not weaken the rule: a C builtin
-       that goes on to run the page re-enters here and is caught on that entry, at the frame that actually runs.
-       That is the same correction the routability condition below already made once — an earlier version of it
-       required `rt->current_stack_frame != NULL` and quietly wrote a host-boundary exemption in — and it is why
-       `current_stack_frame` is not the question either.
-       The scheduler's own switch is unaffected by construction: flow_switch_out TAKES the parked continuations
-       out of the runtime and carries them on the Flow, precisely so a sibling can run, and JS_ResumeParkedFlow
-       unlinks the one it is about to run before it calls it — and a resume arrives through the GENERATOR branch
-       above, so it does not reach this line at all.
-       IT ASKS ABOUT THE WHOLE QUEUE AND NOT ABOUT ONE PARK, which is what the runtime can now be asked. While
-       the record was a single slot this could only ever catch a page entry made under the FIRST park; a second
-       one had already aborted at its own site for a reason that was about storage rather than about ordering,
-       and the transparency question was never reached. */
+    /* Page code never runs while a flow is parked, since a forced preempt is transparent only if nothing
+       observable happens before the resume. Asserted at the bytecode dispatch and not at this function's entry:
+       JS_Call on a C function arrives there too and has run none of the page. A resume arrives through the
+       generator branch above, and the scheduler takes a flow's parks with it when it switches. */
     DCHECK(list_empty(&rt->parked_flows),
            "the page's own code was entered while a flow is PARKED — resume it first (while "
            "(JS_ResumeParkedFlow(rt));). A forced preempt is transparent only if nothing observable runs "
            "between the park and its resume, and a bytecode body is the observable thing");
 
-    /* AND THE no_user_code DECLARATION IS FALSIFIED HERE, AT THE SAME DOOR AND FOR THE SAME REASON. A C getter
-       that DECLARED it runs none of the page's code is CALLED by JS_GetPropertyInternal's accessor arm instead
-       of being routed, and that declaration is its author's word — the kind of claim that is true when written
-       and stops being true when a helper three calls down gains a [[Get]] on a page-reachable object, a
-       coercion of a value the page can make an object, or a callback. There is nothing an installer can check,
-       so the word is checked where breaking it SHOWS: bytecode is the one door the page's code comes through
-       (the DCHECK above says so in its own words), so a declared body that reaches this line has a wrong
-       declaration and the frame it is standing on is the proof.
-       IT IS NOT CONDITIONAL ON A FLOW EXISTING, unlike the C-recursion assert below. That one is about a body
-       that cannot suspend, which is only a defect while there is a scheduler to suspend into; this one is about
-       a STATEMENT BEING FALSE, which is equally false during baseline setup — and the whole worth of a
-       declaration is that it cannot quietly stop being true in the one window nobody is watching.
-       THE ADDRESS IS THE FRAME LIST. Every declared member in the engine reaches this one line, so a message
-       naming only the remedy would name an action with no object — the mistake this file has made four times.
-       js_call_c_function pushed the declared getter's JSStackFrame with `cur_func` set before it ran the body,
-       so the walk NAMES that getter, and js_why_backtrace renders it without running a byte of the page. */
+    /* A C function that declared no_user_code has reached the page's code, so its declaration is false. The
+       frame list names it, since js_call_c_function pushed its frame. This holds during setup as well, with no
+       flow running. */
 #if APICLIENT_DEV
     if (unlikely(g_no_user_code_depth != 0)) {
         char frames[2048], why[3072];
@@ -31181,24 +30044,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     for (; k < narg_alloc; k++) narg_buf[k] = JS_UNDEFINED;
                     nsf->arg_count = narg_alloc;
                 } else {
-                    /* BORROW — and WHO OWNS THE SLOTS decides the pointer, not how many there are. This is the
-                       ORDINARY path, not a zero-argument one: narg_alloc is 0 whenever the caller supplied at
-                       least as many arguments as the callee declares, which is every `f(a,b)` calling a
-                       two-parameter `f`. Those slots are the CALLER'S OPERAND STACK, which the caller frees and
-                       which outlives this frame, and borrowing them in place is the whole point of the fast
-                       path.
-                       The two producers that are NOT the caller's stack take no buffer at all. An owned vector
-                       is freed a few lines below, and a C-builtin CALLBACK's `call_argv` is `&record->cb[2]` —
-                       the step/coercion/getprop request's own storage, which the frame neither owns nor
-                       outlives. Both left a live frame naming somebody else's memory, and only the zero length
-                       made it a latent pointer instead of a crash; it cost three hand-written per-record
-                       repoints in the flow clone to keep a forked sibling off its parent's record.
-                       Those two are exactly the cases the clause above raises narg_alloc to eff_argc for, so
-                       reaching here with either one means eff_argc IS 0 and there is nothing to point at. That
-                       implication is the whole licence for the NULL, it is one-directional, and reading it the
-                       other way — "narg_alloc 0, therefore no arguments" — is what handed every ordinary call a
-                       NULL arg_buf and segfaulted the engine. It is asserted below rather than reasoned about
-                       again. */
+                    /* Borrowed from the caller's operand stack, which outlives this frame. narg_alloc is 0 for
+                       every call that supplies as many arguments as the callee declares, so it does not mean
+                       there are none. An owned vector and a C builtin's callback request do not outlive the
+                       frame, and the clause above gives them a buffer of eff_argc, so with either one here
+                       eff_argc is 0 and there is nothing to name. */
                     /* An empty list borrows nothing: a zero-length view would name the caller's buffer as it
                        stood at the call, which a fork that shares or copies that dormant buffer never repoints
                        (tramp_arg_frame), and the flow graph's writer could not place it. */
@@ -33191,28 +32041,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
 
         do_step_step:
-            /* THE ONE PLACE THE SCHEDULER IS OFFERED A STEP MACHINE'S NEXT STEP.
-             *
-             * Every re-entry of every machine reaches this label, whatever produced the value it is re-entered
-             * with — a first entry, a request the driver answered in place, a request that suspended in the
-             * page's code, an inner machine's completion, a delegate, a fork's arm. So the offer is made HERE,
-             * once, and not at the thirty-odd sites that jump here: a consultation at a call site is per-spelling
-             * plumbing, and every spelling it is not written at is a walk the scheduler is silently never asked
-             * inside. The keyed-request path is what that cost. step_getidx_run and its kin ALWAYS return a
-             * request, do_getprop_tramp answers a plain data slot in place (nothing user-written is involved),
-             * and the answer came back here — so Array.prototype.concat's per-element HasProperty/Get/Define and
-             * the sort's gather, write-back and hole-delete each round-tripped this driver once per element with
-             * the preempt hook never once consulted. Running no user code is not what makes a C span safe to
-             * leave un-parkable; being O(1) is.
-             *
-             * AND THE OFFER IS LOSSLESS BECAUSE THE ONLY THING IT ADDS IS ret_val. A machine's very first step
-             * can return JS_STEP_YIELD or fork, both of which park through do_step_park — so every site that
-             * jumps here has ALREADY had to leave the interpreter in a parkable state (operands dropped, sp at
-             * the caller's live top, the chain in tf_top), because one `def->step()` call cannot put it into
-             * one. What that call does consume is the delivery, and that is exactly what park_in exists to carry.
-             *
-             * NO FLOW, NO PARK — the same statement do_yield_poll makes, and for the same reason: baseline setup
-             * runs machines before any flow exists, and there is nothing there to suspend. */
+            /* The one place the scheduler is offered a step machine's next step. Every re-entry of every
+               machine reaches this label, including one whose keyed request do_getprop_tramp answered in place,
+               so a machine that walks the page's array one request at a time is preemptible with no yield of
+               its own.
+
+               The offer loses nothing: every site that jumps here has left the interpreter parkable, because a
+               first step may itself yield, and park_in carries the delivery. With no flow, during setup, there
+               is nothing to suspend. */
             if (unlikely(g_flow_base_gen != NULL) && js_flow_preempt(JS_PREEMPT_BACKEDGE)) {
                 FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                 if (gen_state != g_flow_base_gen)
@@ -34091,22 +32927,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JUMP(do_cont_dispatch);
 
             step_request_abrupt:
-                /* AN IN-PLACE REQUEST COMPLETED ABRUPTLY — and whether that is a DELIVERY or a demolition is the
-                 * machine's own declaration, asked HERE and not at the arms, because the CALL arm and the CONSTRUCT
-                 * arm are two spellings of one question and each of them answered it alone (by abandoning).
-                 *
-                 * A definition that declares catches_abrupt states that an abrupt request result is its
-                 * ALGORITHM'S VALUE — DOM §4.9 Interface Element, "create an element" step 5.1.4 is "Run these
-                 * steps while catching any exceptions", so createElement REPORTS a throwing custom-element
-                 * constructor and answers with a failed HTMLUnknownElement. So the machine is re-entered with
-                 * JS_EXCEPTION and the throw still live, exactly as the frame unwind's CONT_STEP arms re-enter it,
-                 * and step_call_run / step_construct_run END the request at the call site that parked on it and
-                 * hand the abrupt back as *pout. Abandoning instead made one algorithm answer differently
-                 * depending on whether its callee happened to have a BYTECODE body — the same divergence the
-                 * frame-unwind arm was written to close, on the other side of the seam.
-                 *
-                 * There is nothing to drop: a sequence's call and a machine's construct keep their operands in the
-                 * machine's own buffer, which both arms assert before they arrive. */
+                /* An in-place request completed abruptly. A machine that declares catches_abrupt takes that as
+                   its algorithm's value (DOM §4.9 "create an element" step 5.1.4 catches a constructor's
+                   throw), so it is re-entered with JS_EXCEPTION and the throw live, as the frame unwind does,
+                   and step_call_run or step_construct_run ends the request. Its operands are in its own buffer,
+                   so there is nothing to drop. */
                 DCHECK(JS_IsException(ret_val),
                        "the in-place abrupt delivery was entered with a value rather than a throw — a machine that "
                        "catches abrupt completions would read this one as its request's answer");
@@ -34348,23 +33173,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
 
         do_setop_consume_tramp:
-            /* s.union(setlike) / s.symmetricDifference(setlike): read setlike's props in SPEC ORDER (size, has, keys),
-               seed the result Set with THIS set's records (a direct [[SetData]] copy — the spec forbids calling .add),
-               then hand `keys` to the shared acquire so a generator `*keys()` runs on the tramp.
-               call_argv[-2] = the THIS set, call_argv[0] = setlike.
-
-               GetSetRecord is PHASES of the machine (setrec_ph), not three JS_GetProperty calls from C: `size` and
-               its ToNumber, then `has`, then `keys` are each the page's code on an accessor or a Proxy, and
-               reading them from C meant
-                   new Set([1,2]).union({ get size() { while (…) {} return 2 }, has, keys })
-               preempted in an activation with no flow base. Routing the ITERATION alone did not route the
-               RECORD. It needed no new mechanism — st == 6 is a routed property read delivering back to
-               js_iter_consume_step and st == 5 is the ToPrimitive, so it is four more phases.
-               ALL SEVEN set-operations arrive here now. Four of them (isSubsetOf, isDisjointFrom, intersection,
-               difference) are not purely a keys() consume: their first branch is "walk THIS's own records,
-               calling other.has per element", taken when THIS is the smaller side. That walk is the machine's
-               has-walk and its per-element `has` is a one-argument callback step; this arm covers the second
-               branch for all of them. */
+            /* `this.union(setlike)` and the six other set operations: GetSetRecord reads `size` and its
+               ToNumber, then `has`, then `keys`, each of which may be page code, so they are phases of the
+               machine (setrec_ph). The result is seeded with a copy of this set's records, never through
+               `.add`, and `keys` goes to the shared acquire. isSubsetOf, isDisjointFrom, intersection and
+               difference first walk this set and call `has` per element, which is the machine's has-walk.
+               `call_argv[-2]` is this set and `call_argv[0]` is setlike. */
             {
                 JSValueConst thisset = ir.crecv;
                 JSValueConst setlike = ir.call_argv[0];
@@ -34501,23 +33315,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 if (JS_VALUE_GET_TAG(ret_val) != JS_TAG_UNINITIALIZED) {
                     if (tp->stage == 1 && !JS_IsUninitialized(ret_val)) {
-                        /* @@toPrimitive's result. §7.1.1 ToPrimitive ( input [ , preferredType ] ) step 1.b.v is
-                           "If result is not an Object, return result." and step 1.b.vi is "Throw a TypeError
-                           exception." — the two arms below, in that order. It MUST be primitive, there is no
-                           fallback: 1.b.vi is the END of the exotic branch's list, so nothing follows it and
-                           OrdinaryToPrimitive is never reached from here (that is 1.d, on the branch where
-                           exoticToPrimitive was undefined).
-                           This is an ABRUPT exit like the method throwing, so it abandons the machine that asked
-                           for the primitive too; freeing only the sequence leaked the realm through that
-                           machine's captured invocation. The rule has one function precisely so it cannot be
-                           half-applied, and this exit predates it.
-                           THIS SAID "step 2.d", AND §7.1.1 HAS TWO TOP-LEVEL STEPS — step 2 is the bare "Return
-                           input", so it has no sub-items at all and neither 2.a nor 2.d can exist. Every real
-                           step here is nested: step 1 holds a list of four (a–d), and 1.b holds ONE list of six
-                           (i–vi), which is why a flat count of the <li>s promotes sub-items to peers and lands
-                           a citation one level up. The sub-number is written rather than the list being named
-                           in the spec's own words because 1.b holds exactly one list — checked, not assumed;
-                           where a step holds several, the list gets named instead. */
+                        /* %Symbol.toPrimitive%'s result (ECMA-262 §7.1.1 ToPrimitive steps 1.b.v and 1.b.vi): a
+                           primitive is the answer and an Object a TypeError, with no OrdinaryToPrimitive after it.
+                           The throw abandons the machine that asked for the primitive as well as this sequence. */
                         if ((JS_VALUE_GET_TAG(ret_val) == JS_TAG_OBJECT)) {
                             JS_FreeValue(ctx, ret_val);
                             js_toprim_abandon(ctx, tp);
@@ -34716,25 +33516,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 /* the candidate is BORROWED from the shape, which the trap may reshape under us, so the
                    iterator takes its own reference for the duration of the request. */
-                /* THE RECORD IS PER-FLOW NOW, SO THIS IS AN ENGINE INVARIANT AGAIN — and what it used to say
-                   is kept here rather than deleted, because a reader who re-derives the retired reason will
-                   re-introduce it. It used to read: the iterator's JSForInIterator is a C record hung off this
-                   object, `grep FOR_IN_ITERATOR solver/cow.c` answered NOTHING, and a snapshot fork copies the
-                   frame while the operand stack holds the iterator as a JSValue — a REFERENCE — so both arms
-                   walked ONE record; arm A set `pending` and parked inside the `has` request, arm B resumed at
-                   this same opcode and found the bit up.
-                   THAT WAS THE LOUD HALF. The quiet half was worse and was the reason the fix is a capture
-                   rather than a repair here: `idx` is in the same record, so two arms of a fork taken inside
-                   `for (k in o)` SHARED the cursor, each advance moved the other's, and the two arms split one
-                   enumeration between them — each reporting a proper subset of the keys, with no abort and
-                   nothing anywhere to say so. §Solver-half makes that the common shape rather than an edge
-                   case: an iteration over unknown input forks each iteration as its own parkable flow, so a
-                   for-in over a server-injected record is exactly what forks inside the loop.
-                   WHAT NOW HOLDS: for_in_reach captures the record into the running flow's delta at every
-                   reach (JSTimeTravelHooks.iter_state), so `idx` and `pending` are per-flow and the swap puts
-                   each arm's own back. This assert is therefore no longer a report about the COW delta's
-                   coverage — it asserts what it says: that this engine's own opcode does not begin a second
-                   deletion check while one is in flight on the same flow. */
+                /* for_in_reach captured the iterator's record into the running flow's delta, so `idx` and
+                   `pending` are this flow's own and a sibling's check cannot be standing here. */
                 DCHECK(fit->pending == JS_ATOM_NULL,
                        "a for-in deletion check is already in flight on this iterator and this flow is starting "
                        "another — one flow walks one iterator one candidate at a time, so the continuation that "
@@ -35514,24 +34297,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JUMP(do_arg_list_elem);
 
             do_arg_list_unknown:
-                /* HOW LONG IS AN UNKNOWN ARRAY-LIKE, asked on the tramp — the SAME question
-                   step_length_unknown asks on the read side, under the SAME key, because it is the same
-                   abstract operation over the same value. At n: "is this array-like longer than n?".
-                   OUTCOME 0 IS "no, the length is exactly n", the ordinary completion by step_fork_run's
-                   numbering rule: at n = 0 that is the empty argument list, a concrete terminating path.
-                   OUTCOME 1 is "longer", and it asks again
-                   at n + 1. Position n and position n + 1 are DIFFERENT predicates — the operation string
-                   carries n, which is what solver_outcome's key space is for — so neither is decided by the
-                   other's answer.
-                   THE CURSOR IS A THRESHOLD AND NOT AN INDEX, which is why carrying it in the key is sound
-                   where a position into a mutable enumeration would not be. `n` here names ITSELF: the
-                   predicate "is this value's length greater than 3" means the same thing at every replay, in
-                   every session, whatever the page has since done to `src`. There is no referent for a
-                   mutation to rename, so the arms a decision vector recorded still answer the question they
-                   were recorded for. (Step 6's element reads that follow ARE indices into that object — and
-                   they are ordinary Gets whose answers are the object's own, never fork keys.)
-                   There is NO BOUND on n and there must not be one; what makes this behave like a finite walk
-                   is the WFQ, exactly as it does on the read side. */
+                /* The length of an unknown array-like, asked as step_length_unknown asks it on the read side,
+                   under the same key. At n: "is this array-like longer than n?" Outcome 0 is that its length is
+                   exactly n; outcome 1 asks again at n + 1. The key carries n, a threshold on the value and not a
+                   position in it, so a replay asks the same question whatever the page has since done to `src`.
+                   There is no bound on n: the scheduler's fairness makes the walk behave as a finite one. */
                 {
                     int aarm;
                     char askop[48];
@@ -35658,37 +34428,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSArrayLen *al = (JSArrayLen *)ir.cont_st;
                 uint32_t len1;
-                /* AN ARRAY'S LENGTH SET TO UNKNOWN EXTERNAL INPUT — ANSWERED BEFORE THE FIRST COERCION IS EVEN
-                   ASKED FOR, the same shape step_tostring_run gives its own arm, because §7.1.1 ToPrimitive
-                   over a concolic is the identity and both of this algorithm's coercions would hand it
-                   straight to a boundary that owes C a real uint32.
-                   §10.4.2.4 ArraySetLength ( array, propertyDesc ) HAS TWO DECISIONS OVER V AND THIS TAKES
-                   NEITHER — it ASKS them, in the spec's own order, and each is a world.
-                   Step 5 is "If SameValueZero(newLength, numberLength) is false, throw a RangeError exception",
-                   where newLength is §7.1.9 ToUint32 ( arg ) of V and numberLength is §7.1.4 ToNumber ( arg )
-                   of it. Over an unknown that is undecided: BOTH a RangeError arm and a proceed arm are
-                   feasible, so it is the first fork, and its arms are NOT symmetric in what they cost — the
-                   throw arm is complete as it stands, and the proceed arm is what needs step 6.
-                   Step 6 then stores newLength into the Array's exotic length, which in this object model is a
-                   real uint32_t beside u.array.count. There is no slot for an unknown one — and the answer is
-                   NOT to build one. A length is not one fact with one answer: every non-negative integer is a
-                   world the program can be in, and the code behind `if (a.length)` and the value at each index
-                   differ between them. So the store is asked as a CHAIN OF PER-POSITION OUTCOME FORKS — at n,
-                   "is the length being set greater than n?" — which is the SAME question, asked with the same
-                   primitive, that step_length_unknown already asks on the READ side for a LengthOfArrayLike
-                   that produced unknown input. The two sides of a length now answer alike.
-                   THIS IS NOT PICKING, AND THE DIFFERENCE IS THE WHOLE POINT. A pick decides every
-                   `for (i = 0; i < a.length; i++)` downstream from a fact the page never determined, which is
-                   what @H forbids. A FORK decides nothing: each world carries its own constraint on V in its
-                   decision vector, so the length a later read sees in that world is one the flow's own path
-                   established, and the worlds it did not take are still on the frontier. Within a world the
-                   length is then a concrete uint32, which is exactly what u.array.count already holds — so the
-                   object model needs no unknown [[Length]] and every downstream read is a real one.
-                   Position n and position n+1 are DIFFERENT predicates — the operation string carries n, which
-                   is what solver_outcome's key space is for — so neither is decided by the other's answer.
-                   OUTCOME 0 IS "no, it is exactly n", the ordinary completion by step_fork_run's numbering
-                   rule: at n = 0 that is `a.length = 0`, a concrete terminating path. There is NO BOUND on n and there must not be one; what
-                   makes this behave like a finite walk is the WFQ, exactly as it does on the read side. */
+                /* An array's length set to an unknown (ECMA-262 §10.4.2.4 ArraySetLength), answered before
+                   either coercion, since ToPrimitive over an unknown is the identity. Both of its decisions are
+                   forks. Step 5's RangeError test comes first. Then the length is asked position by position,
+                   "is it greater than n?", as step_length_unknown asks a read one; outcome 0 is exactly n.
+
+                   Each world's constraint fixes the length, so within a world it is the concrete uint32 that
+                   u.array.count holds and no unknown length needs a slot. There is no bound on n. */
                 if (al->phase == AL_UINT32 && unlikely(js_value_is_concolic(al->val))) {
                     /* THIS CHAIN IS §10.4.2.4's ALONE. AL_UINT32 is the `length` algorithm's entry phase and
                        AL_TA_PRIM is §10.4.5.18 TypedArraySetElement's, which shares this carrier and is a
@@ -36105,34 +34851,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
 
         do_getprop_tramp:
-            /* THE ONE PLACE THE SCHEDULER IS OFFERED A KEYED OPERATION'S NEXT HOP — do_step_step's sentence,
-             * one layer down, and for a defect of exactly the same shape.
-             *
-             * Every performance of every keyed operation reaches this label, and so do FOUR of its own
-             * continuations: a trapless proxy's forward (§10.5.8 [[Get]] ( propertyKey, receiver ) step 6,
-             * "If trap is undefined, then Return ? target.[[Get]](propertyKey, receiver)"), a proxy found
-             * standing in an ordinary object's prototype chain (§10.1.8.1 OrdinaryGet ( obj, propertyKey,
-             * receiver ) step 2, "Return ? parent.[[Get]](propertyKey, receiver)"), §10.1.7.1
-             * OrdinaryHasProperty ( obj, propertyKey )'s ONE-PROTOTYPE-LEVEL-AT-A-TIME walk (step 4, "Return ?
-             * parent.[[HasProperty]](propertyKey)"), and a handler that is itself a Proxy re-entering for its
-             * own trap read.
-             * NONE of those runs a line of the page's code — which is precisely why none of them reached an
-             * offer. do_step_step answers a machine's keyed REQUEST and the sites below answer a plain data
-             * slot in place, so a chain of N trapless proxies and an N-deep prototype chain each ran N hops
-             * with the preempt hook never once consulted. Running no user code is not what makes a C span safe
-             * to leave un-parkable; being O(1) is, and a walk over the page's object graph is not.
-             *
-             * SO THE OFFER IS MADE HERE, ONCE, and not at the four sites that loop back nor at the hundred that
-             * jump in: a consultation at a jump site is per-spelling plumbing, and every spelling it is not
-             * written at is a walk the scheduler is silently never asked inside.
-             *
-             * AND IT IS LOSSLESS FOR THE REASON do_step_step's IS. Every site that reaches this label has
-             * ALREADY had to leave the interpreter in a state this operation can suspend from — the object may
-             * be a Proxy whose trap loops, and that call parks — so the park adds nothing to what each site
-             * already guarantees. What it does add is the operands, and those are interpreter locals, which is
-             * exactly what the record carries (see CONT_GETPROP_YIELD).
-             *
-             * NO FLOW, NO PARK — the same statement do_yield_poll and do_step_step make. */
+            /* The one place the scheduler is offered a keyed operation's next hop. Four continuations come back
+               here without running page code: a trapless proxy's forward, a proxy on an ordinary object's
+               prototype chain, each prototype level of OrdinaryHasProperty, and a handler that is itself a
+               Proxy. A chain of them is as long as the page's object graph.
+
+               Every site that reaches this label has left the interpreter parkable, because the object may be a
+               Proxy whose trap suspends. The park carries the operands, which are interpreter locals
+               (CONT_GETPROP_YIELD). With no flow there is nothing to park. */
             if (unlikely(g_flow_base_gen != NULL) && js_flow_preempt(JS_PREEMPT_BACKEDGE)) {
                 FLOW_PREEMPT_COUNT(g_flow_preempt_requested);
                 if (gen_state != g_flow_base_gen)
@@ -37031,24 +35757,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     {
                         JSArrayLen *al = js_mallocz(ctx, sizeof(*al));
                         if (unlikely(!al)) { JS_ThrowOutOfMemory(ctx); JUMP(getprop_throw); }
-                        /* THE CHAIN'S ANSWER REGISTER, ESTABLISHED WHERE THE CHAIN BEGINS. `ret_val` is the
-                           dispatch's one result register and it is SHARED with the enclosing opcode, which has
-                           not written it for this chain: a carrier built here has issued no request, so it has
-                           no answer, and whatever stands in the register is the opcode's — an ALIAS of a value
-                           the operand stack owns, never a reference this chain may spend. Stating that here is
-                           what makes do_array_len_step's one complete-on-first-entry arm (10.4.5.18 over an
-                           unknown) unable to read another chain's register; that arm FREED it, which released a
-                           reference nobody had taken and freed a live unknown out from under the realm record
-                           still naming it. See the argument there for the measurement.
-                           IT IS AN ASSIGN AND NOT A FREE, which is the same choice every sibling in this block
-                           makes — `ret_val = JS_FALSE`, `ret_val = js_bool(dres)` and `ret_val = JS_UNDEFINED`
-                           all stand over it without releasing — because the register is not owned at any of
-                           these points. Freeing here would be the defect this line removes, one level up.
-                           AND THE CANONICAL SPELLING WAS ALREADY ONE LABEL OVER: do_set_recv_start, the other
-                           carrier this dispatch builds to park a keyed write across the page's code, has always
-                           written exactly this line immediately before its own `goto`. Two labels, one contract,
-                           and only this one lacked it — so the arm below had to invent a teardown for a register
-                           that should never have reached it holding anything. */
+                        /* The register still holds the enclosing opcode's value, an alias of an operand and not
+                           a reference this chain owns, so it is overwritten and never freed. do_array_len_step
+                           can complete on its first entry and would otherwise read it. */
                         ret_val = JS_UNDEFINED;
                         CONT_OWN_SET(ctx, &al->obj, ir.gp_obj);
                         CONT_OWN_SET(ctx, &al->val, ir.gp_val);
@@ -39368,25 +38079,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    unmarked the clone looked like a plain script base — the scheduler resumed it, read a
                    done_generator suspend as a completion code, and walked off the end of the body's bytecode. */
                 as->func_state.base_kind = FLOW_BASE_ASYNC_CALL;
-                /* AND THE FRAME NAMES THE OBJECT THAT OWNS IT — the line this create was missing, and the ONE
-                   async-activation constructor of the four that did not have it (js_async_function_start,
-                   flow_clone_state_alloc and clone_deep_flow all record theirs, the latter two by direct
-                   write). It is a hand-copied list with one member missed, and the miss
-                   is silent by construction: nothing reads cur_gc_obj until the body CAPTURES A LOCAL.
-                   WHAT IT COSTS, in get_captured_cell's own words: an open cell aliases a slot in this frame,
-                   so when something the COLLECTOR can free owns the frame, the cell takes a counted reference
-                   on that owner — "without it the collector sees a cycle where there is a live coroutine, frees
-                   it, and the closure is left aliasing released memory". With cur_gc_obj NULL every cell minted
-                   in an async body called from BYTECODE answered is_coro=false and rooted nothing. That was
-                   harmless only while the activation was held by this frame alone, which the collector cannot
-                   see and therefore never decrements; the moment the body AWAITS, its two continuation closures
-                   become its only holders and they ARE marked, so gc_decref can take it to zero inside a cycle
-                   and free the frame out from under live cells. The fault then lands wherever the closure's
-                   value is next released, with nothing at that site to say what happened.
-                   An async function is the one coroutine kind whose activation exists before its first opcode
-                   (a generator and an async generator run a prologue that can mint cells before
-                   js_create_from_ctor makes the object), so this is recorded BEFORE the body runs and the
-                   adoption loop inside finds nothing — exactly as js_async_function_start records it. */
+                /* The frame names the activation that owns it, before the body runs, so that a cell minted for
+                   a captured local roots the activation (get_captured_cell). Once the body awaits, its
+                   continuation closures are the activation's only holders, and the collector would otherwise
+                   free the frame under live cells. */
                 async_func_set_owner(rt, &as->func_state, &as->header);
                 atf = tramp_frame_new(rt);
                 if (unlikely(!atf)) { JS_FreeValue(ctx, aprom); js_async_function_free(rt, as); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
@@ -39506,70 +38202,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    next create. `rfunc` is borrowed from it and is not touched again after this. */
                 if (r_apply) TRAMP_APPLY_RELEASE();
                 if (unlikely(!as)) { JS_FreeValue(ctx, rarg); JUMP(exception); }
-                /* THE ASSERT BELOW CAN ONLY FIRE ON AN ACTIVATION THAT WAS ALREADY CONSUMED WHEN THIS RESUME
-                   ARRIVED, and that is a proof rather than an observation: js_async_resume_isolate clones only
-                   while `s->is_active`, and a clone it takes is active by construction (js_async_frame_clone
-                   asserts it) while a swap the host DECLINES leaves the original — which was active, or the
-                   gate would not have run. So every arm of this call returns an ACTIVE state whenever it was
-                   handed one, and reaching here means the protection that was owed ran EARLIER, for somebody
-                   else, and did not.
-                   THE THREE READINGS THAT STOOD HERE GRADED A FLAG THIS ABORT'S OWN GATE NEVER ASKED FOR, AND
-                   THE GRADING IS REWRITTEN RATHER THAN DELETED BECAUSE A READER WHO RE-DERIVES IT WILL
-                   RE-DERIVE IT THE SAME WAY. They were: the hook not installed at all; a flow that reads this
-                   closure SHARED, “so it would itself have cloned, and the consumer that killed the original
-                   was some other resume”; and a flow that reads it PRIVATE, “so its own test says no sibling
-                   can hold this closure, and one demonstrably did” — with the PRIVATE one rated as the one to
-                   act on. Every sentence of that is true as a COUNTERFACTUAL about the arriving flow, and the
-                   split is still the wrong instrument, because the proof at the top of this comment settles
-                   which term of the gate decided: the gate is `hook && s->is_active && IsShared`, the assert
-                   fires only when the activation was dead ON ARRIVAL, and a dead activation short-circuits at
-                   the SECOND term. THE THIRD TERM IS THEREFORE NEVER ASKED ON ANY PATH THAT REACHES THIS LINE,
-                   so the SHARED/PRIVATE printed below is a RE-EVALUATION performed for the message and not the
-                   answer the gate acted on. It is a property of the flow that ARRIVED. So is `closureGen`, so
-                   is `forkGen`, and so is `hook` — all four numbers describe the party that found the corpse,
-                   and the crash carried no coordinate of the party that made one.
-                   MEASURED, AND THAT IS WHAT THE SPLIT COST: a real drive (vercel.com/login) returned
-                   `hook=1 closureGen=2887 forkGen=2887 closure=SHARED`, which under the old grading is the
-                   reading rated NOT the one to act on — so a correct crash, reproduced, left its reader with
-                   nothing to do. It is also the ONLY reading the defect can produce at the victim whenever the
-                   consuming flow was a different flow, which is every case the split was written for.
-                   WHAT INDICTS THE CONSUMER IS `consumedBy`, and it is not derived here: js_async_resume_isolate
-                   stamps the arm it took onto whichever activation it hands back, so the dead activation
-                   carries the name of the resume that claimed it — AN-ASSERT-THAT-NAMES-A-REMEDY-BUT-NOT-A-SITE's
-                   cure, the site travelling with the OPERATION rather than being reconstructed where the damage
-                   surfaces. The five arms are a PARTITION and each selects a different repair; read
-                   JS_ASYNC_CLAIM_ARMS for which. NEVER-CLAIMED is the one the three readings above could not
-                   express at all: it says the consumer never came through that gate, so every question about
-                   the gate is the wrong question and the consumer is a teardown path.
-                   RETIREMENT: this comment goes when the gate asks its question of the activation. */
-                /* THE MESSAGE CARRIES THE STATE AND NOT THE ARGUMENT, AND THAT IS A LENGTH DECISION THE
-                   COMPILER MADE RATHER THAN A PREFERENCE. `quickjs-check.h` gives a reason 512 bytes; the
-                   first version of this abort expanded to at least 644, and `-Wformat-truncation` — which
-                   `build.mjs` keeps ON, deliberately, with a comment recording a DFAIL that wrote 526 into
-                   320 — said so. A crash that names less than it knows is the one failure this mechanism
-                   cannot have, so what a cut would have eaten is the part that is ALREADY ABOVE: the readings
-                   and the verdicts stay here because only this line can produce them, and the account of what
-                   each one MEANS stays in the comment, where it costs no bytes and cannot be truncated.
-                   THE `DO NOT RE-EXPAND THIS STRING` THAT STOOD HERE WAS A BOUND WITHOUT ITS NUMBER, WHICH IS
-                   WHY IT WAS OBEYABLE ONLY BY NOT TOUCHING THE LINE. The expansion is arithmetic and it is
-                   free: widest `%u` is 10 (uint32_t), widest arm name is `SKIPPED-PRIVATE` at 15, widest
-                   closure verdict is `PRIVATE` at 7, `%d` is 1, each `%llx` timeline is 16, and the literal is 371 — WORST
-                   CASE 472 BYTES against the 512 cap, 40 spare. Re-measure that sum before adding a field rather than
-                   deciding from the sentence; a bound stated as a prohibition is one nobody can satisfy
-                   except by leaving the defect in.
-                   AND THE COMPILER GUARDS THE LITERAL HALF OF THAT SUM AND NOT THE ARGUMENT HALF, WHICH IS A
-                   MEASUREMENT AND NOT A READING OF THE FLAG'S NAME. `-Wformat-truncation` is a MIDDLE-END
-                   warning: at `-fsyntax-only` it is silent at every level, so a syntax check that passes has
-                   said nothing about this line at all. Armed properly (`gcc -O1 -Wformat-truncation=2`) it
-                   DOES judge this site — a probe padding the literal to 572 named this DCHECKF by line,
-                   `' all describe the flow that ...' directive output truncated`. The SAME probe padding the
-                   literal to 492 while pushing the WORST CASE to 545 produced NOTHING here, though it raised
-                   eighteen truncation warnings elsewhere in the file (19 with the 572 one, which is the
-                   arithmetic that says the extra warning was mine). So the bound the compiler enforces is
-                   the literal plus the widths it can PROVE, and the widths of `%s`/`%u` arguments it cannot
-                   bound are guarded by the arithmetic above and by nothing else. A control that fires
-                   somewhere else in the translation unit is not a control for this line, and the flag being
-                   ON in `build.mjs` is not a promise about the half this abort actually grew in. */
+                /* This fires only on an activation already consumed when the resume arrived:
+                   js_async_resume_isolate returns an active state whenever it is given one. So `closureGen`,
+                   `forkGen`, `hook` and the closure verdict describe the flow that arrived, and only
+                   `consumedBy`, the arm stamped on the activation by the resume that claimed it, describes the
+                   consumer. JS_ASYNC_CLAIM_ARMS says what each arm points at. */
+                /* The reason has 512 bytes (quickjs-check.h) and this one can reach 472 with every field at its
+                   widest, so recompute that sum before adding a field. -Wformat-truncation needs optimization
+                   to run and checks only the literal and the widths it can prove, not `%s` and `%u`. */
                 DCHECKF(as->is_active,
                         "a flow resumed a suspended async continuation that was already consumed. "
                         "consumedBy=%s@gen%u in timeline %llx — the arm of js_async_resume_isolate that last "
@@ -40710,28 +39350,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             JUMP(do_agen_drive_finish);
 
         do_agen_resume_tramp:
-            /* AN ASYNC GENERATOR'S AWAIT CONTINUATION: re-enter the SUSPENDED body HERE, on the chain of
-               whatever flow is running. ECMA-262 §27.10.5.3 Await ( arg ) steps 3 and 5 each perform
-               §9.4.7 RunSuspendedContext ( context, completionRecord ), whose steps 2-3 are "Suspend
-               callerContext. Push context onto the execution context stack" — one stack, the caller underneath
-               and not running. A loop after the await is then an ORDINARY DEEP PARK of the running flow
-               (do_preempt stashes the whole chain into the base and the flow's own driver parks it), which is
-               the only shape in which the park is transparent.
-               WHAT THIS REPLACES, in the same diff and with nothing left to fall back to:
-               js_async_generator_resume_next installed the generator's own state as a SECOND flow base under
-               the live one, and ITS CALLERS DO NOT DRAIN — the promise reaction that resumed it returned
-               `undefined` and went on executing bytecode over a park nothing was going to resume until the
-               pump next ran. The `caller_resumes_park` declaration an async body's own-base resume takes is not
-               available to it for exactly that reason, so the answer was never a declaration, it was this
-               route. That driver, the pump park it created and the park's resume/free/clone callbacks are
-               DELETED; the C entry is a DFAIL backstop.
-               THE BODY RUN IS THE DRIVE'S, not a second one. js_async_generator_pre already answers the
-               EXECUTING state with "the settled value is in place, run the body", so this entry only has to
-               deliver the completion, set up the drive, and jump into it. The drive differs in exactly one
-               thing: §27.10.5.3 steps 3.c and 5.c are "Return NormalCompletion(undefined)" — the NOTE beside
-               them says RunSuspendedContext's own Completion Record is intentionally ignored — so agen_prom is
-               UNDEFINED where a `.next()` would have left its settlement promise, and do_agen_drive_finish
-               places that as this call's value. */
+            /* An async generator's await continuation re-enters the suspended body on the running flow's chain
+               (ECMA-262 §27.10.5.3 Await, §9.4.7 RunSuspendedContext), so a loop after the await parks as any
+               frame does. The body run is the drive's own: js_async_generator_pre answers EXECUTING with "the
+               settled value is in place, run the body". agen_prom is undefined, because §27.10.5.3 steps 3.c
+               and 5.c return undefined, and do_agen_drive_finish places that as this call's value. */
             {
                 JSObject *rfp = JS_VALUE_GET_OBJ(ir.call_argv[-1]);
                 JSCFunctionDataRecord *rrec = rfp->u.c_function_data_record;
@@ -42066,32 +40689,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             JUMP(done);
 
         do_yield_poll:
-            /* THE ONE PLACE THE INTERPRETER ASKS WHETHER TO PARK. Reached from DISPATCH, so pc names the opcode
-               about to run, sp is the operand stack top and sf is the running frame — the state do_preempt
-               records and `restart:` resumes into, at EVERY opcode rather than at the three the page's shape
-               used to supply. Nothing is bounded here: this runs only because something RAISED a request, and
-               what to do about it is the scheduler's one policy on the far side of the hook.
-               The request is consumed FIRST. Clearing it after the ask would leave it standing across a park and
-               make the resumed flow re-ask at its first opcode — a second consultation nobody requested, and the
-               one way this could spin.
-               AND THE WORK RETIRED SINCE THE LAST POLL IS BANKED SECOND, BEFORE THE POLICY IS ASKED — which is
-               an ordering requirement and not a preference: a flow that parks here banks the work it did to
-               REACH this point, so its own clock carries it and the flow that runs next does not. Handing over
-               after the ask would leave that work standing in the counter across the park, where the next
-               switch-in discards it as nobody's; handing it over from anywhere else would need a site per call
-               shape, and the whole reason the poll is at DISPATCH is that a site per shape is a site that can
-               be forgotten. This is also the ONLY place the count is read. What keeps it a counter rather
-               than a budget is NOT that nothing here compares it — the `!= 0` below is a comparison and is a
-               branch, and the count it hands over is the page-visible clock's own increment — it is that
-               deleting that comparison makes no flow run further, which is the test the declaration states.
-               BATCHING AT THE POLL RATHER THAN AT EVERY OPCODE COSTS NOTHING, and the reason is the clock's
-               accumulate-exactly rule (core/timing/event_loop.h): the moment is a base plus an EXACT integer
-               count divided once at the read, so it is a pure function of the TOTAL and not of how the total
-               was split. Floating-point addition is not associative, so a clock that folded each batch in as
-               it arrived would answer differently for a run that polled twice and a run that polled two
-               hundred times over the same opcodes — and the poll count is a fact about the machine (the
-               quantum's asynchronous raise lands on an already-raised byte or a clear one). Exact, the split
-               is invisible. */
+            /* The one place the interpreter asks whether to park. It is reached from the dispatch, so pc, sp
+               and sf are the state do_preempt records and `restart:` resumes, at every opcode.
+
+               The request is consumed first, or a resumed flow would ask again at its first opcode. The work
+               retired since the last poll is banked next, before the policy is asked, so a flow that parks here
+               carries the work that got it here. The clock adds exact integer counts
+               (core/timing/event_loop.h), so how the total was split between polls does not show. */
             {
                 int ykind = (int)FLOW_YIELD_KIND() - 1;
                 bool stand = (g_flow_yield_req & FLOW_STAND_DUE) != 0;
@@ -42742,35 +41346,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 set_value(ctx, vr->pvalue, js_dup(sp[-1]));
             }
             BREAK;
-        /* AN ARGUMENT'S STORAGE IS ITS FRAME-OWNED CELL WHEN SOMETHING HAS CAPTURED IT, AND arg_buf OTHERWISE.
-           It is the same rule the V8-Context block above states for a local — a captured binding is addressed
-           through its cell and nowhere else, so nothing can observe the slot the cell used to alias, which is
-           what makes close_var_refs_for_fork's detach semantics-neutral and a forked sibling's binding its
-           own. WITHOUT IT a captured parameter has TWO storages the instant a fork detaches its cell: the
-           closure and the mapped `arguments` follow the cell to the heap while these ops go on reading the
-           frame slot, so the fork had to refuse the case outright and every real bundle that closes over a
-           parameter and then forks died there.
-           WHY THE QUESTION IS ASKED HERE AND NOT RESOLVED INTO THE OPCODE, which is the one place this
-           differs from the local design and is a constraint rather than a preference: the loc pair works
-           because OP_get_loc_ref / OP_put_loc_ref EXIST, and the opcode table is FULL — `_Static_assert(
-           OP_COUNT == 256)` over a one-byte dispatch, with exactly one dead slot (OP_set_loc_ref, which
-           nothing emits) against the two a get/put pair needs. So the compile-time half of the decision is
-           the half that fits: put_short_code refuses a FUSED form for a captured parameter, which is what
-           keeps OP_get_arg0..3 and their siblings out of this question entirely and leaves it asked at
-           exactly these three ops. The read is of `is_captured` — THE SAME DECLARATION put_short_code read
-           when it refused the fusion, so the two cannot disagree about which parameters are cell-addressed.
-           A MAPPED `arguments` REACHES THE SAME CELL: js_build_mapped_arguments takes its entries from
-           get_var_ref, which routes a captured vardef to get_captured_cell on the same var_ref_idx. ECMA-262
-           §10.4.4 Arguments Exotic Objects defines that correspondence over the BINDING and not over any
-           slot — §10.4.4.7.1 MakeArgGetter's closure is "Return NormalCompletion(! envRecord.GetBindingValue(
-           name, false))" and §10.4.4.7.2 MakeArgSetter's is "Return NormalCompletion(! envRecord.
-           SetMutableBinding(name, value, false))" — and §10.4.4 Note 3 says outright that "An ECMAScript
-           implementation does not need to actually create or use such objects to implement the specified
-           semantics". One storage is what Note 2 requires ("changing the property changes the corresponding
-           value of the argument binding and vice-versa") and one storage is what this gives it, across the
-           detach as well as before it.
-           NO TDZ ARM, unlike the loc pair: a parameter is initialized by the call itself (the buffer is padded
-           with UNDEFINED before the body runs), so there is no uninitialized state to report. */
+        /* A captured argument is stored in its cell and any other in arg_buf, as for a local, so a closure, the
+           mapped `arguments` object (ECMA-262 §10.4.4) and these opcodes share one storage after a fork
+           detaches the cell. The opcode table is full, so the question is asked at these three opcodes and not
+           resolved into a cell-addressed pair; put_short_code reads the same is_captured to refuse a fused
+           form. An argument has no uninitialized state to report. */
         CASE(OP_get_arg):
             {
                 int idx = get_u16(pc); pc += 2;
@@ -47655,22 +46235,9 @@ static void async_func_mark(JSRuntime *rt, JSAsyncFunctionState *s,
     sf = &s->frame;
     JS_MarkValue(rt, sf->cur_func, mark_func);
     JS_MarkValue(rt, s->this_val, mark_func);
-    /* THE FRAME OWNS ITS CELLS, SO THE FRAME MARKS THEM — and in this engine that is not upstream's arrangement
-       and cannot be omitted. Upstream's frame merely RECORDS its open cells (close_var_refs only closes them);
-       here get_captured_cell mints each with the FRAME holding the first reference and close_var_refs gives it
-       back, so a cell in this array is a counted edge out of this state and every counted edge a collectable
-       holder has must be a mark edge or the collector cannot see the far end drop. Leaving it out is not merely
-       conservative once cells root their owner: state -> cell is then counted-and-unmarked while cell -> state
-       is counted-and-marked, so gc_decref can never bring the cell to zero, gc_scan restores the state through
-       it, and EVERY coroutine with a captured local becomes immortal — a leak the runtime's own gc_obj_list
-       walk would report with nothing naming the cause.
-       THIS SAID "One edge per non-NULL slot, which is exactly the one reference this frame holds per slot", AND
-       ITS PREMISE IS TRUE WHILE ITS CONCLUSION IS AN INSTRUCTION TO CORRUPT THE HEAP — which is why it is
-       rewritten here rather than deleted, since the premise is what a reader re-derives. The frame DOES hold one
-       counted reference per non-NULL slot (get_captured_cell mints at 1, close_var_refs gives it back through
-       free_var_ref); a reference is not an edge, because a mark edge may only ever name a GC OBJECT and an open
-       cell that roots nothing is not one. var_ref_is_gc_object is that question and states at its own site what
-       obeying the retired sentence would cost. */
+    /* The frame holds the first reference to each cell it minted, so it marks them: a counted edge the
+       collector is not told of makes a coroutine and its cells immortal. Only a cell that roots an owner is a
+       GC object and may be marked (var_ref_is_gc_object). */
     for (i = 0; i < sf->var_ref_count; i++) {
         JSVarRef *vr = sf->var_refs[i];
         if (vr && var_ref_is_gc_object(vr))
@@ -47775,22 +46342,10 @@ static JSValue async_func_resume(JSContext *ctx, JSAsyncFunctionState *s)
 typedef struct JSEvalCompile JSEvalCompile;
 static JSValue js_eval_compile_continue(JSContext *ctx, JSEvalCompile **slot);
 static void js_eval_compile_drop(JSContext *ctx, JSEvalCompile **slot);
-/* WHERE A SUSPENDED COMPILE IS HANDED BACK TO, AND THE WHOLE OF WHAT CROSSES. It is a pointer to the CALLER's
-   own slot, set for the duration of one call by an entry that can hold a parked compile, which is why it
-   changes no signature between here and the eval indirection: ctx->eval_internal is an embedder ABI, and
-   threading an out-parameter through it would make every embedder state a capability it does not have.
-   Thread-local for g_flow_base_gen's reason exactly — the real engine is one instance per document and
-   run-test262 drives many tests on parallel OS threads.
-   THERE ARE TWO SUCH ENTRIES AND THIS SENTENCE SAID `THE ONE ENTRY`, which was exact while only a CLASSIC
-   program could park a parse and is rewritten rather than deleted because a reader meeting one carrier type
-   and one slot will re-derive it. JS_FlowCompileStep and JS_FlowCompileModule are §8.1.4.4 "Calling scripts"'
-   two entries and they offer the SAME slot to the SAME driver; that is the point rather than a duplication,
-   because what they hand over is an address on the calling thread's stack and the arrangement is a property
-   of __JS_EvalInternal's take-and-clear below, not of either caller. A THIRD entry is the same two lines
-   again, and the nesting rule beneath still covers it unchanged: the capability belongs to one compile.
-   IT IS TAKEN AND CLEARED AT THE EVAL ENTRY so that a NESTED compile (a module loader, an eval reached while
-   this one runs) cannot suspend into somebody else's slot: the capability belongs to one compile and not to a
-   thread. */
+/* Where a compile that suspends is handed back: the caller's own slot, set for one call by JS_FlowCompileStep
+   or JS_FlowCompileModule. It is not a parameter because ctx->eval_internal is an embedder's ABI.
+   __JS_EvalInternal takes and clears it at entry, so a nested compile cannot suspend into it. Thread-local
+   because run-test262 runs tests on parallel threads. */
 static _Thread_local JSEvalCompile **g_eval_compile_slot = NULL;
 
 /* APIClient forced-execution FLOW API: a flow is a preemptible activation. Its program runs as an async
@@ -47798,40 +46353,17 @@ static _Thread_local JSEvalCompile **g_eval_compile_slot = NULL;
    back-edge, via the preempt hook) and resume it later — the substrate for value-ordered interleaving. */
 static JSValue JS_FlowCompileSource(JSContext *ctx, const char *src, size_t len,
                                     const char *filename, int eval_flags);
-/* THE PARSE, ON ITS OWN — the half of a flow's construction a caller can HOLD. Answers 1 (*pfn is the compiled
-   program's closure, owned by the caller), 0 (the parse HANDED THE THREAD BACK — *pcompile holds it, call again
-   with the same arguments) or -1 (the parse failed, the exception is pending).
-   WHY THE TWO HALVES ARE TWO ENTRIES. A parsed program's bytecode is a fact about the SOURCE BYTES; its frame
-   is a fact about ONE ACTIVATION, and only the second is per-flow. async_func_init DUPS `func_obj` into the
-   frame and writes nothing whatever to the closure or to its bytecode, so one closure instantiates into any
-   number of independent frames — which is not a new claim about this engine but the one a concolic fork already
-   rests on, since clone_susp_frame dups `cur_func` and a sibling therefore runs the SAME JSFunctionBytecode as
-   its parent. Until this split the two halves were welded inside one entry that freed the closure on its way
-   out, so no caller could hold one: N flows crossing one document's script sequence parsed every later program
-   of that sequence once EACH. That is the repeat solver/dyn_body.h's `dyn_body_note_parsed` exists to measure,
-   and this pair is the seam a fix for it needs.
-   THAT FIX HAS LANDED AND IT IS A HOST DECISION, WHICH IS WHY IT IS STILL NOT HERE. solver/engine.c's
-   classic-compile block asks `dyn_body_parse_ref` before it parses and instantiates the closure it is handed;
-   solver/dyn_body.{h,c} owns the slot, the key and the free path. The key is three facts about the ROW rather
-   than about the parse — the compile's REALM, the program's NAME (the module-map key and the base a relative
-   `import()` resolves against) and its eval FLAGS — because a closure reused for a program that disagrees on
-   any of them would run the wrong bytecode against the wrong global, which is exactly what JS_FlowInstantiate's
-   realm assert refuses on this side of the seam.
-   WHY THE COMPILE NEEDED A SEAM AT ALL, since it is the span this engine had no way to rest in: quickjs.h
-   declares four raise kinds and three of them (JS_PREEMPT_BACKEDGE, JS_PREEMPT_FORK, JS_PREEMPT_CALL) come from
-   the interpreter's dispatch, so a parse raised nothing and polled nothing for a length the PAGE chose —
-   solver/rest_unit.h's bound (1) names exactly that quantity as the one that must never appear in a step's
-   cost. The parse's own dispatch is the raise source now (js_parse_want_yield), and the park is the descent's
-   frame arena staying as it is: frames are named by index and the JSFunctionDef chain does not move, so a
-   resume is a continuation and not a reconstruction.
-   A CALLER THAT PASSES NO `pcompile` IS A HOST WITH NO FRONTIER TO BE FAIR BETWEEN, and it gets the same parse
-   through the same driver with the seam unarmed — which is JSFlowControlHooks.budget's own arrangement ("A NULL
-   `budget` is a host that declines this edge") and is js_parse_descent's relationship to js_parse_descent_at one
-   level down. JS_FlowNew is that spelling.
-   The park is in RAM, held by the carrier's owner (a program text's body, an agent's program, a direct eval's
-   frame hold), which drops it (JS_FlowCompileDrop, js_eval_compile_drop) when it is released. The cold tier
-   writes no compile: it resumes a paged-out flow by replaying its recipe, which reaches the compile again;
-   solver/cold.h's residual on a same-build delta restore covers a parked compile with the rest of the delta. */
+/* Parses a program without instantiating it. Returns 1 with the closure in *pfn (owned by the caller), 0 when
+   the parse rested (*pcompile holds it; call again with the same arguments), or -1 with an exception pending. A
+   NULL `pcompile` runs the parse to its end.
+
+   Parsing is separate because bytecode is a fact of the source and a frame of one activation: one closure
+   instantiates any number of frames. solver/dyn_body.h shares a parsed closure between flows that agree on the
+   realm, the program's name and its eval flags.
+
+   The parse rests at its own dispatch (js_parse_want_yield), with its frame arena left standing. A parked parse
+   is held in memory by its owner, which drops it with JS_FlowCompileDrop, and a paged-out flow reaches the
+   compile again by replay. */
 int JS_FlowCompileStep(JSContext *ctx, const char *src, size_t len, const char *filename, int eval_flags,
                        JSValue *pfn, void **pcompile) {
     JSEvalCompile *carrier = NULL;
@@ -48380,24 +46912,10 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
     cf->prev_frame = NULL;
     cf->is_call_root = of->is_call_root;
     cf->is_constructor = of->is_constructor;
-    /* THE BUILTIN THAT DROVE THE FRAME IS NOT CARRIED, AND THAT IS A DECISION ABOUT THE BORROW RATHER THAN
-       ABOUT THE COPY. `step_func`/`step_this` are BORROWED (see JSStackFrame.step_func), and the borrow is
-       sound at its one real writer for a STRUCTURAL reason: that writer fills a TrampFrame's OWN embedded sf,
-       whose cont_state IS the machine, so the frame is nested inside the lifetime of the state holding the
-       reference — which is also why a deep fork may carry it, the same arm having given the sibling its own
-       cloned state naming the same objects. A frame THIS function builds is a COROUTINE's — a flow base, an
-       async activation, a generator body — and a coroutine is exactly the callee that OUTLIVES the drive:
-       `[1,2].map(async f)` reaches ECMAScript §27.10.5.3 Await ( arg ), which suspends the activation and
-       resumes the caller, so §23.1.3.21 Array.prototype.map ( callback [ , thisArg ] ) takes the promise, runs
-       on to the next element and finishes — freeing the state — while the activation is still parked on a
-       reaction with no chain of its own (js_async_frame_clone asserts that emptiness). Carrying the value
-       would hand the sibling a borrow whose owner is gone; `js_dup`ing it — which is what stood here — takes a
-       reference on the builtin and its receiver that NOTHING in this file gives back, because a borrowed field
-       has no release site to give it back at.
-       So the absence is WRITTEN rather than left to the allocator, for the reason js_async_frame_clone's own
-       note gives about this very field: a zeroed JSValue is the INTEGER 0, and `!JS_IsUndefined` answers YES
-       for it, so an unwritten field here reports a driving builtin that was never there. The DCHECK is what
-       makes the day the precondition stops holding LOUD rather than a leak nothing measures. */
+    /* Undefined, and asserted so: `step_func` and `step_this` are borrowed from the machine whose frame drives
+       this one, and a coroutine outlives its drive (`[1,2].map(async f)` finishes while f is parked). A copy
+       would dangle, and a reference taken here has no release. Written because a zeroed JSValue is the integer
+       0, which reads as a builtin being present. */
     DCHECK(of->running_step == NULL, "clone_susp_frame: a coroutine activation is copied while a step machine runs "
                                      "on it — a step ends before its frame parks, so the driver did not restore "
                                      "the field it set around the step");
@@ -48685,27 +47203,13 @@ struct JSArrayJoin;
 static struct JSArrayJoin *js_join_chain_find(const void *st, uint8_t kind);
 static void js_array_join_visit(JSContext *ctx, void *st, JSStepVisit *v);
 
-/* THE REQUESTER CHAIN, CLONED — the half of the snapshot that is not a frame.
- *
- * A frame's continuation record says what is waiting for THAT FRAME. It does not say what is waiting for the
- * RECORD, and that second question has its own answer: `outer`. A step machine that asked for a primitive is
- * not on any frame — the frame belongs to the coercion METHOD it is waiting on — so a fork inside that method
- * reached a chain in which the machine was invisible, and the clone shared it. Two flows then advanced one
- * cursor and both freed it. That was refused by a pair of asserts (one on JSToPrim.outer, one on JSStepHdr.outer)
- * whose own text named the fix: "the clone must walk the whole chain so the sibling's links point at its OWN
- * copies". This is that walk.
- *
- * IT IS A LOOP AND NOT A RECURSION, for the reason tramp_chain_unwind is: the chain ALTERNATES machine and
- * sequence links and the PAGE chooses how many —
- * `[{valueOf(){ return [{valueOf(){…}}].sort() }}].sort()` adds a pair per nesting level — so a C frame per
- * level of somebody else's object graph is a stack bound the flow machinery exists to not have.
- *
- * THE INVARIANT THAT MAKES IT SOUND, asserted in clone_deep_flow rather than assumed here: a record waits on
- * exactly ONE thing, so it is EITHER a frame's cont_state OR reachable through exactly one `outer` link, never
- * both. Without it a record would be cloned twice — once by its frame's arm and once by this walk — and the
- * sibling would hold two half-advanced copies of one cursor. The one place a machine is owned by another
- * machine (js_step_visit_dup_machine, str.replace's FORWARDED @@replace delegate) is not a counterexample: a
- * forwarded delegate never reached the driver, so it has no `outer` and is on no chain. */
+/* Clones the requester chain, which is reached through `outer` and not through any frame: a machine that asked
+   for a primitive waits behind the coercion method's frame. The sibling's links must name its own copies, or two
+   flows would advance one cursor. It is a loop because the page chooses how deep machines and sequences nest.
+
+   A record waits on exactly one thing, so it is either a frame's cont_state or reached through one `outer`,
+   never both, which clone_deep_flow asserts. A machine owned by another (js_step_visit_dup_machine) is on no
+   chain. */
 
 /* The link a record is waiting to be answered BY. Exhaustive over the kinds a cloned record can carry: every
    frame continuation clone_deep_flow has an arm for, plus every kind this walk can itself reach. A kind that
@@ -54958,23 +53462,9 @@ static void free_generator_stack_rt(JSRuntime *rt, JSGeneratorData *s)
 {
     if (s->state == JS_GENERATOR_STATE_COMPLETED)
         return;
-    /* DEAD BEFORE THE TEARDOWN RUNS, NOT AFTER IT — js_async_function_terminate's sentence, and the order its
-       two siblings already use. This flag is the re-entry guard four lines above, and the teardown below CAN
-       re-enter: async_func_free closes the frame's cells, free_var_ref gives each open coro cell's reference
-       back through js_release_coro, and for a GENERATOR that owner is the generator OBJECT — so a release
-       landing here while this call is halfway through the frame used to find the flag still clear, walk the
-       same half-freed frame a second time, and (through js_generator_finalizer) js_free_rt this very `s` under
-       the outer call. Setting it first is what makes that second entry the no-op the early return already
-       promises.
-       THE TWO TWINS ARE THE ARGUMENT, not a hypothetical: js_async_function_terminate clears `is_active` BEFORE
-       async_func_free and says in as many words that the teardown can re-enter, and js_async_generator_complete
-       sets COMPLETED before its own async_func_free. Three coroutine kinds, one ordering rule, and this was the
-       site that had it the other way round — the shape where a defect is repaired at the site it was found and
-       recurs at the sibling nobody greped.
-       REACHABILITY IS NOT ESTABLISHED AND IS NOT CLAIMED: getting here needs the frame's open cells to hold the
-       generator object's LAST references, which no run has been measured doing. The order costs nothing either
-       way, so it is not a guard bought against a risk — it is the state made impossible, which is what the
-       early return above was already trying to say. */
+    /* Completed before the teardown, which can re-enter: async_func_free closes the frame's cells, and the last
+       one may release the generator object. js_async_function_terminate and js_async_generator_complete keep
+       the same order. */
     s->state = JS_GENERATOR_STATE_COMPLETED;
     async_func_free(rt, &s->func_state);
 }
@@ -55130,55 +53620,18 @@ static void tramp_cont_mark(JSContext *ctx, void *st, uint8_t kind)
 }
 CONT_KIND_SWITCH_CHECKED_END
 
-/* TEAR DOWN A STASHED HEAP-FRAME CHAIN — the other half of the snapshot, and the operation JS_FlowFree used to
- * DFAIL on.
- *
- * §Time-travel says a parked flow's snapshot is "its per-flow COW delta plus its suspended heap-frame chain", so
- * a flow that cannot release the second half cannot be evicted, cannot be paged, and cannot even be freed: every
- * flow the frontier still holds at teardown kept its whole activation graph — every local, every closure, every
- * machine it was suspended inside — with nothing naming the owner.
- *
- * IT IS clone_deep_flow READ BACKWARDS, and that is the whole design rather than a remark. The clone walks this
- * same chain taking a SECOND reference to everything a frame owns; this walk releases the FIRST. So the two
- * functions are one ownership list, and a field added to a TrampFrame — or a continuation kind that starts
- * riding one — creates an obligation in both, which is exactly the shape CLAUDE.md names ("a struct copied
- * field-by-field must dup EVERY owned field, so adding a field creates an obligation at every clone/free/finish
- * site"). Neither may quietly handle a case the other does not: both DFAIL by kind, with the same message.
- *
- * WHAT IS OWNED, per frame, and it is NOT every field. A TrampFrame BORROWS its caller's registers, its
- * receiver, its new_target and (except on the owned-invocation-list path, which is what `owns_func` records) its
- * callee. What it owns is: its own local buffer and the live values in it, the closed cells its frame array
- * names, its async/generator body state, the reference it holds across a coroutine drive, and its C
- * continuation. Anything else read here would be a second owner for something that already has one.
- *
- * THE LIVE END OF A FRAME IS THE NEXT FRAME'S caller_sp, never the frame's own cur_sp. A mid-call frame's
- * cur_sp is NULL because it IS mid-call, and its live region ends where it stood when it made that call, which
- * is the record its callee kept. Getting this from the wrong place would free the caller's operands twice (the
- * callee's argument copies sit above caller_sp) or leak everything above it.
- *
- * AND THE BASE MAY HOLD A cur_sp OF ITS OWN WHILE THIS CHAIN EXISTS, which this function asserted was
- * impossible and is not. The claim used to be "a deep suspend leaves the base's cur_sp NULL because its live
- * point is in the chain, so one of the two is stale", and it was read off the ordinary call: OP_call pushes a
- * callee frame and SWITCHES `sf` to it, so do_preempt's `sf->cur_sp = sp` lands on the callee and the base is
- * left dormant. The STEP ANCHOR is the one push that does not switch `sf` — it is bodyless by design and
- * records `caller_sf = sf` (see STEP_ANCHOR_NEW) — so a machine parked at its own back-edge through
- * do_step_park runs do_preempt with `sf` still naming the machine's CALLER. When that caller is the flow's own
- * base frame (a top-level `arr.map(f)`, `str.replace(re, f)`, `JSON.stringify(o, fn)`, `arr.sort(cmp)` in the
- * page's script), the park writes the base's cur_sp AND stashes the anchor: both fields set, permanently, in a
- * perfectly ordinary parked snapshot. Nothing is stale — do_step_park captures the anchor's caller_sp and
- * do_preempt writes the base's cur_sp from the SAME `sp`, two instructions apart, so the two AGREE by
- * construction. The deep-resume path has always relied on that (it reads and clears the base's cur_sp before
- * restoring the machine from the anchor's caller record), and clone_deep_flow normalises it away (the clone
- * comes out with cur_sp NULL), which is exactly why the false assert survived: forks hid the shape and nothing
- * FREED one until the pager started selling the frontier's tail.
- * So the invariant is AGREEMENT, not absence, and it is asserted as such — which is strictly the stronger
- * check, because a genuinely stale cur_sp is a value the old test could never have distinguished from a legal
- * anchor. The teardown itself needed no change: it already ends by writing the bottom frame's caller_sp into
- * the base, which in this case is the value that is already there.
- *
- * AFTERWARDS THE BASE IS A BASE-SUSPENDED FLOW. The bottom frame's caller_sp is the base frame's live end, so
- * writing it into frame.cur_sp turns a DEEP-suspended flow into exactly the shape async_func_free already
- * handles — which is why this function does not free the base and no caller has to know which kind it had. */
+/* Releases a parked flow's heap-frame chain. This is clone_deep_flow in reverse and shares its ownership list:
+   a field added to a TrampFrame, or a new continuation kind, owes a line in both, and each fails by kind on one
+   it does not know.
+
+   A frame owns its local buffer and the live values in it, the closed cells it names, its async or generator
+   state, the reference held across a coroutine drive, and its C continuation. It borrows its caller's
+   registers, its receiver, its new_target and, unless `owns_func`, its callee.
+
+   A frame's live end is the next frame's caller_sp, never its own cur_sp, which is NULL in the middle of a
+   call. The base may have a cur_sp as well, because a step anchor does not switch `sf`, and the two then agree,
+   which is asserted. Afterwards the bottom frame's caller_sp becomes the base's cur_sp, which leaves the shape
+   async_func_free handles. */
 /* The machine that requested a coroutine drive, released with the drive's frame: through the release walk, as
    every continuation of a released chain is. The kinds js_create_requester_abandon finds no owned state in
    (CONT_ITER_HELPER names a GC object, CONT_FOR_IN_HAS nothing) have none to release here either. */
@@ -55460,23 +53913,10 @@ static void js_generator_finalizer(JSRuntime *rt, JSValueConst obj)
     }
 }
 
-/* CLONE A SUSPENDED ASYNC ACTIVATION. `await p` parks the whole thing — the heap frame, its argument/local/stack
-   block, and the capability its completion settles — in a JSAsyncFunctionData the promise's reaction records
-   reach through a resolve/reject closure pair. That activation is FLOW state: when two arms settle one promise
-   (which they do the moment a fork inherits a pending reply), both resume it, and the first arm's completion
-   tears the frame down under the second. The capability is SHARED and not re-minted — it is the async function's
-   own promise, whose settlement the delta already isolates per flow.
-   ONE FRAME CLONE, NOT TWO — the same sentence JS_FlowClone's shallow arm carries, and this was the LAST
-   function still disagreeing with it. It built the JSAsyncFunctionData and its frame FIELD BY FIELD, and it had
-   drifted in exactly the three fields that arm had: it never assigned `this_val` (so the clone's frame carried
-   what js_mallocz left, which is JS_TAG_INT 0 and not even UNDEFINED) and it dropped `step_func`/`step_this`.
-   All three are silent in a way a reader of this function cannot see. The receiver's is the one that CRASHES,
-   at clone_susp_frame's own assertion the next time the clone is forked — the state owns the one reference and
-   the frame borrows it, so a frame carrying something else has an owner nothing will find. The other two are
-   never even loud: `f.caller` reads `!JS_IsUndefined(sf->step_func)` to decide whether a continuation-holding
-   builtin is standing between two frames, and an int 0 answers that question YES, so a resumed clone reported
-   `null` for a caller that was there. The two paths differ in exactly ONE thing — where the LIVE point is —
-   and that is the parameter and the line below. */
+/* Clones a suspended async activation: the heap frame, its argument, local and stack block, and the capability.
+   The state is a flow's, since two arms can resume the activation of one promise. The capability is shared,
+   being the async function's own promise, whose settlement the delta isolates. The frame is cloned by
+   clone_susp_frame, as JS_FlowClone's is. */
 static JSAsyncFunctionData *js_async_frame_clone(JSContext *ctx, JSAsyncFunctionData *s)
 {
     JSStackFrame *sf = &s->func_state.frame;
@@ -56066,31 +54506,12 @@ static bool js_async_function_resume_as_flow(JSContext *ctx, JSAsyncFunctionData
            cover-grammar back-jump is enough) then resumed after a sibling's await continuation, so `export
            const {x} = globalThis` read a value the sibling had already changed. The host pump drains the parked
            flows before starting any job, so the resume is transparent. */
-        /* WHO IS RUNNING ABOVE THIS PARK, ASKED AT THE PARK RATHER THAN AT THE NEXT UNRELATED CALL — and this
-           is an ORDERING question, which is why the pump holding a queue rather than one slot does not answer
-           it. flow_park's contract is that a flow preempting inside JOB-DRIVEN code parks here: nothing is
-           running above it, so the host pump drains the queue before anything else starts and the resume is
-           transparent. A `prev_base` that is not NULL says the opposite: this async function was called from a
-           live activation that is STILL RUNNING, its caller gets a pending promise back and carries on
-           executing bytecode, and that bytecode runs BETWEEN the park and its resume — which the assert at the
-           bytecode dispatch would then report at a site with no relationship to the producer. This assert moves
-           that report to where the state is created.
-           WHAT TO BUILD when it fires is ROUTING, and it is built: a body entered while a flow is running goes
-           on THAT flow's chain (do_async_tramp_call for a fresh activation, do_async_resume_tramp for a
-           suspended one), where a preempt is an ordinary deep park of the whole flow and the caller is
-           suspended under it, exactly as §9.4.7 RunSuspendedContext describes. So an arrival here with a live
-           base names a call shape that still creates an async activation from C below a running flow — the
-           g_sync_drive_to_completion class one level up — and the fix is to route THAT shape, never to soften
-           this park.
-           DECLINING THE PREEMPT IS NOT THE OTHER OPTION, and an earlier version of this comment offered it as
-           one. There is nothing to decline HERE: async_func_resume has already returned, so the body is
-           suspended at its back-edge and un-suspending it means re-resuming in a loop, which is the
-           drive-to-completion this file deleted. Declined at the only place it could be — the yield poll — it
-           is worse: the poll CONSUMES the request before it asks, so a decline must re-raise, the next opcode
-           asks the same hook and gets the same answer, and the body runs on with the request permanently
-           standing. The "next suspend point the outer frame takes" does not exist for the case that matters,
-           because a body that never returns never reaches one. That is not a lossless yield, it is a
-           non-parkable structure, which is the one thing §scheduler will not have at any depth. */
+        /* A park here is transparent only if nothing runs above it. With `prev_base` set, this activation was
+           called from one that is still running and will execute bytecode before the resume. A body entered
+           while a flow runs must be routed onto that flow's chain (do_async_tramp_call for a new activation,
+           do_async_resume_tramp for a suspended one), so this names a call shape that is not. The preempt
+           cannot be declined instead: the body is already suspended, and resuming it in a loop would drive it
+           to completion. */
         /* WHAT THE CONDITION IS, CORRECTED: it is not "is another activation live", it is "will anything
            observable run before this park is resumed". Those are different questions and only the SECOND is
            the invariant. `prev_base != NULL` was a proxy for it, and the proxy is wrong in the direction that
@@ -56221,54 +54642,13 @@ static JSAsyncFunctionData *js_async_resume_isolate(JSContext *ctx, JSValueConst
     DCHECK(s != NULL,
            "an await continuation carries no async activation — §27.10.5.3's closures capture asyncContext at "
            "creation, so a closure with none was built by something other than js_async_function_resolve_one");
-    /* NAMED RESIDUAL — THE THIRD TERM ASKS ITS QUESTION OF THE CLOSURE AND THE BANNER ABOVE OWES IT OF THE
-       ACTIVATION, AND THOSE ARE TWO OBJECTS MINTED AT TWO TIMES.
-       NOT COVERED: an activation that IS shared with a sibling while the closure naming it reads flow-private.
-       The banner’s rule is “an activation created after this flow’s last fork is private”; JS_IsFlowShared is a
-       property of a JSObject’s flow_gen and a JSAsyncFunctionData has none, so the closure stands in for it.
-       The activation is born at the CALL and the closure at the AWAIT (js_async_function_await_finish mints a
-       fresh pair per await), so the closure’s generation is never below the activation’s: the implemented test
-       is strictly stronger than the intended one and every disagreement between them SKIPS the clone, which is
-       the direction that loses the isolation rather than the one that costs a spare copy. That clause is about
-       the SPEC of this gate, it is untouched by anything below, and it stands.
-       THE `HOW ITS ABSENCE WOULD SHOW` CLAUSE THAT STOOD HERE WAS FALSE AT BIRTH, NOT STALE, AND IT IS
-       REWRITTEN RATHER THAN DELETED BECAUSE THE READING THAT PRODUCED IT IS THE ONE A READER RE-DERIVES. It
-       said: “the await-resume abort in do_async_resume_tramp reports the closure’s generation against the
-       running flow’s fork generation and says which way its own test answered. A flow that reads PRIVATE there
-       has had the activation it names consumed by somebody the test says cannot hold it.” THAT OBSERVATION
-       CANNOT BE PRODUCED BY THE MECHANISM THE CLAUSE ABOVE IT NAMES, and the proof is the gate’s own
-       short-circuit order rather than anything about the tree — which is why no revision, no re-drive and no
-       archaeology was ever going to settle it. The gate is `hook && s->is_active && IsShared`. For the THIRD
-       term to be evaluated at all the SECOND must already be true, so a resume whose PRIVATE reading actually
-       decided anything was handed a LIVE activation and returns it: that flow cannot reach the abort. The
-       abort is therefore reachable only when the gate short-circuits at the FIRST or SECOND term, and in both
-       of those the third term is never asked — so the SHARED/PRIVATE the abort prints is a RE-EVALUATION with
-       no causal role in the call it is printed from. It describes whether the ARRIVING flow would have cloned;
-       it says nothing whatever about the flow that CONSUMED.
-       THE TWO FLOWS ARE DIFFERENT FLOWS, WHICH IS THE WHOLE OF IT: the mechanism’s culprit reads PRIVATE and
-       never fires, and its victim fires and reads whatever it likes. So the clause named the VICTIM’S reading
-       while the mechanism constrains only the CULPRIT’S — and a SHARED reading, which is what a real drive
-       returned (hook=1 closureGen=2887 forkGen=2887 closure=SHARED, vercel.com/login), is FULLY CONSISTENT
-       with this residual’s mechanism having caused it one flow earlier. Nothing was learned and nothing was
-       refuted, which is exactly what a clause that names an unproducible observation buys.
-       HOW ITS ABSENCE WOULD SHOW (the replacement, and it is about the CULPRIT): the abort in
-       do_async_resume_tramp now prints the dead activation’s own `claim_arm` — the arm of THIS function that
-       last claimed it for consumption. This residual’s mechanism shows as `SKIPPED-PRIVATE` there, and only
-       as that; `HOST-DECLINED`, `HOOK-OFF` and `CLONED` each indict something else entirely, and
-       `NEVER-CLAIMED` says the consumer never came through this function at all.
-       NEXT DIFF: give the activation its own generation — stamped where the four JSAsyncFunctionData
-       constructors run (COUNTED at four rather than taken from this sentence: grep
-       JS_GC_OBJ_TYPE_ASYNC_FUNCTION) and carried by js_async_frame_clone — and ask the shared question of
-       THAT, leaving the closure out of it. IT IS GATED ON A `SKIPPED-PRIVATE` READING AND NOT ON THIS CLAUSE:
-       this is a hypothesis about this tree, it has now been dispatched once and re-derived once, and the
-       re-derivation found it un-indicted rather than wrong. The same reading still has to answer why a flow
-       that has NEVER forked (fork_gen 0, which cow.c gives every delta cow_fork did not make) is entitled to
-       skip the clone for every closure a slice has stamped — and there is a second, sharper question the
-       activation generation does NOT answer, which is why the gate may need more than a better operand: a
-       PRIVATE reading is a claim about the flows that exist NOW, and `cow_delta_fork` sets BOTH arms’
-       fork_gen to the CURRENT generation, so the next fork retroactively makes every object at or below that
-       generation shared. A consumption that was private when it happened is not private afterwards.
-       RETIREMENT: this residual goes when the gate names the activation instead of `func_obj`. */
+    /* Named residual. Not covered: an activation shared with a sibling whose closure reads as private. The
+       sharing test asks the closure, which each await mints anew, so its generation may be later than the
+       activation's, and a disagreement skips the clone. Next diff builds: a generation on the activation,
+       stamped by its four constructors (JS_GC_OBJ_TYPE_ASYNC_FUNCTION) and carried by js_async_frame_clone, and
+       the test asked of it. A private answer also holds only until the next fork, since cow_delta_fork raises
+       both arms' fork_gen. Absence shows as: the consumed-activation abort in do_async_resume_tramp naming
+       SKIPPED-PRIVATE. */
     if (!g_time_travel.async_fork) {
         arm = JS_ASYNC_CLAIM_HOOK_OFF;
     } else if (!s->is_active) {
@@ -56771,22 +55151,11 @@ static void js_async_generator_complete(JSContext *ctx,
     }
 }
 
-/* 27.9.3.9 AsyncGeneratorAwaitReturn ( gen ) as a STEP MACHINE. Its step 7 is PromiseResolve(%Promise%, value), whose
-   `constructor` READ on an already-native promise is the page's code — return-suspendedStart-broken-promise.js
-   defines an accessor for exactly that — and js_promise_resolve_native performed it from C. That read was the
-   whole of AsyncGeneratorPrototype's remaining drive-to-completion, and this file named it as unbuilt for
-   several sessions because reaching it means the QUEUE PUMP itself has to be able to suspend.
-   It does not have to. This case runs no generator BODY — `pre` settles it and returns — so it is a self
-   contained algorithm that either driver can run: the interpreter's drive instantiates it directly, and the
-   promise-reaction driver, which has no tramp chain, runs the same closure as a CALL-ROOT FLOW. The machine
-   performs steps 9-10 itself (the resolving functions and PerformPromiseThen invoke nothing), so it answers
-   nothing and both drivers only need it to RUN.
-   The GENERATOR rides func_data rather than `this`, because the call-root route calls the closure with an
-   undefined receiver — one construction site, js_new_agen_await_ret, so the two routes cannot disagree.
-   TWO DEFS, ONE BODY: 27.10.5.3 Await is the same PromiseResolve followed by a DIFFERENT attach
-   (the generator's own resolving functions rather than the resume-next pair), and it had the SAME C-side
-   `constructor` read in js_async_generator_await_prepare. `arg` picks the attach; the page-visible half is
-   shared, which is why the second conversion added no new plumbing at all. */
+/* ECMA-262 §27.9.3.9 AsyncGeneratorAwaitReturn as a step machine, because its step 7's PromiseResolve reads a
+   promise's `constructor`, which may be page code. It runs no generator body: the interpreter's drive runs the
+   closure directly, and the promise-reaction driver runs it as a call-root flow. The generator travels in
+   func_data because that route passes no receiver. §27.10.5.3 Await is the same machine with another attach,
+   which `arg` picks. */
 typedef struct JSAgenAwaitRet {
     JSStepHdr hdr;      /* MUST be first */
     JSValue result;     /* always undefined: nothing consumes this machine's answer */
@@ -58066,38 +56435,16 @@ static void js_sp_level_window(JSFunctionBytecode *b, uint32_t pos, char *out, s
 }
 #endif
 
-/* ─── "not a function" NAMES ITS CALLEE ────────────────────────────────────────────────────────────────────
- * A bare `TypeError: not a function` beside a byte offset into a minified one-line program is a crash nobody
- * can act on: it states a correct spec fact and no site, so the reader discovers there is nowhere to apply it
- * only after trying. It is the shared-helper defect — JS_ThrowTypeErrorNotAFunction takes a `ctx` and eleven
- * call sites each throw away the facts they are holding — and it is worse than a missing file:line, because two
- * DIFFERENT missing capabilities produce a BYTE-IDENTICAL report. Measured: `gp([10,20,30]).next().value`
- * reports one column for BOTH of its calls (the parser deliberately keeps the head of a postfix chain, so
- * `f()()` attributes both calls to `f` and V8's eval-origin column agrees), so "gp is not defined" and "what
- * gp returned has no .next" are the same line and the reader cannot tell which capability to build.
- *
- * SO THE CALLEE'S OWN NAME IS RECOVERED FROM THE BODY THE CALL WAS COMPILED INTO. The walk is FORWARD FROM
- * ZERO over the opcode size table, which is the only sound direction across variable-length opcodes and is the
- * same walk js_sp_level_window and compute_stack_size perform; a pc it cannot land on exactly is itself a
- * finding and reports NO name rather than a guess. Everything below refuses rather than approximates, because
- * a WRONG name is worse than none — it is authoritative and sends the reader to build the wrong thing.
- *
- * IT COSTS NOTHING UNTIL A CALL FAILS: no operand, no side table, no bytecode-format change, nothing
- * serialized, and not one instruction on the calling path beyond the callability test the call was about to
- * make anyway. On the throw path it walks the body a few times, which is the same order build_backtrace's own
- * pc2line walk already pays per frame — a larger constant on a path that is already O(body), not a new class.
- *
- * NAMED RESIDUAL — WHAT IS NOT COVERED: a target refused by `check_function` (the `.apply`, `Reflect.apply`
- * and spread operator routes) and by JS_CallConstructorInternal (`new X()`) still raises the NAMELESS message,
- * because those sites hold a different operand shape and the slot arithmetic below is not theirs.
- * WHAT THE NEXT DIFF BUILDS: each of those sites calling js_throw_callee_not_a_function with its OWN
- * (bytecode, call-end pc, target, receiver, argc, operand slot) — six sites, not one line, because the shapes
- * differ; `check_function` then has no caller left that wants the anonymous form.
- * HOW ITS ABSENCE SHOWS: a page error whose text is exactly `not a function`, with no parenthesised value and
- * no `this body does not name it` clause, raised from a call written `.apply`, `Reflect.apply`, `f(...spread)`
- * or `new`. (That bare spelling is NOT unique to this residual — GetMethod's own TypeError is spelled the same
- * at several step machines, and those are a different sentence in a different algorithm — so the call spelling
- * is part of the tell, not decoration on it.) */
+/* "not a function" names its callee. Two calls in one expression can report the same column, so the message
+   alone cannot say which value was not callable. The callee's name is recovered from the bytecode the call was
+   compiled into, walking forward from its start over the opcode sizes, the only sound direction with variable
+   lengths. When the walk does not land exactly on the call it gives no name rather than guess. It runs only
+   when a call has failed.
+
+   Named residual. Not covered: a target refused by check_function (`.apply`, `Reflect.apply`, a spread call)
+   and by JS_CallConstructorInternal (`new`), whose operands have another shape. Next diff builds: each of those
+   six sites calling js_throw_callee_not_a_function with its own operands. Absence shows as: a page error
+   reading exactly `not a function` from a call written one of those ways. */
 
 /* WHERE A JUMP IN FINAL BYTECODE LANDS. Every form reads its displacement at the byte AFTER the opcode and adds
    it to that same address (OP_goto, OP_goto8, OP_goto16, OP_if_false, OP_if_true, OP_if_false8, OP_if_true8,
@@ -62229,35 +60576,10 @@ static void optional_chain_test(JSParseState *s, int *poptional_chaining_label,
 
 /* allowed parse_flags: PF_POSTFIX_CALL */
 
-/* ============================================================================
- * THE OPERATOR DESCENT — the precedence ladder run on a FLAT C STACK.
- *
- * BE PRECISE ABOUT WHAT THIS COSTS AND WHAT IT DOES NOT. These four productions
- * are NOT where a source picks the stack depth. `a|b|c|…` is LEFT-nested, and the
- * recursive version already walked it with a `for(;;)` loop over the operator —
- * one frame, not one per operand. Measured: 200 000 `|`, `&&`, `??` and `+`
- * operands parse at an 8 MiB stack both before and after this change. The whole
- * ladder is nine frames deep (one per precedence level) plus two for `||`/`&&`,
- * and that is a CONSTANT, not an input.
- *
- * What the source DOES choose is the bracket and statement nesting that ran
- * through js_parse_expr_paren / js_parse_postfix_expr / js_parse_statement_or_decl.
- * That recursion is GONE — those productions are states on this frame stack — and
- * so is the js_check_stack_overflow next_token kept in front of it, which was a
- * BOUND in an error's clothes and was deleted once, and only once, the recursion
- * under it had been. `"(".repeat(200000)` parses.
- *
- * So this converts the ladder because it is a MEMBER of the 29-function parser
- * cycle, which is one work queue and does not shrink until every member leaves —
- * not because these four were the deep ones. Each production is a set of STATES on
- * an explicit frame stack, the shape json_parse_step already uses for JSON in this
- * file: a descent is a PUSH recording where to resume, a finished production POPs
- * and delivers its return code to the frame below, where the resume state inspects
- * `ret` exactly as the recursive call site inspected the callee's return value.
- *
- * The four recursive bodies this replaces are DELETED, not kept beside it: there
- * is one implementation of each production and nothing to fall back to.
- * ==========================================================================*/
+/* The operator productions as states on an explicit frame stack: a descent pushes a frame that records where to
+   resume, and a finished production pops and gives its return code to the frame below in `ret`, as
+   json_parse_step does. The bracket and statement nesting that a source chooses runs on this stack too, so no
+   source depth reaches the C stack and the parser needs no overflow check. */
 struct JSParseFrame {
     uint8_t state;      /* PDS_*: the production, or the point to resume at */
     int8_t  level;      /* expr_binary's precedence level */
@@ -68461,45 +66783,11 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
                 if (!hf)
                     goto fd2_fail;
                 hf->cpool_idx = idx;
-                /* A MODULE'S TOP-LEVEL FUNCTION DECLARATION IS A *LEXICAL* DECLARATION, AND THIS ENGINE MADE IT
-                   A VAR. ECMAScript §16.2.1.7.3.1 "InitializeEnvironment ( )" instantiates it in the LEXICAL
-                   pass — "If lexicalDecl is either a FunctionDeclaration, a GeneratorDeclaration, an
-                   AsyncFunctionDeclaration, or an AsyncGeneratorDeclaration, then Let funcObj be
-                   InstantiateFunctionObject of lexicalDecl with arguments envRecord and privateEnv. Perform !
-                   envRecord.InitializeBinding(name, funcObj)." — and a Module Environment Record's binding that
-                   has been CREATED and not yet INITIALIZED is in a temporal dead zone. `add_global_var` leaves
-                   `is_lexical` false, and that one bit is read by three places that each then answer as though
-                   the binding were a `var`:
-                     · js_create_module_var(ctx, cv->is_lexical) births the cell JS_UNDEFINED where a lexical
-                       binding is born JS_UNINITIALIZED, so a binding whose initialization is lost or reordered
-                       reads as a PLAUSIBLE `undefined` at a call site arbitrarily far from the cause — measured
-                       on a real bundle as `_ is not a function (it is undefined)` two closure levels inside a
-                       lazily-invoked UMD factory, where the cause is the module environment and the frame the
-                       page is shown is the call. A JS_UNINITIALIZED cell makes that same loss a ReferenceError
-                       NAMING the binding at the read, which is §Offensive-programming's whole position: the
-                       silent wrong value is what must be made impossible, not merely reported on.
-                     · resolve_scope_var selects OP_get_var_ref / OP_put_var_ref where a lexical binding takes
-                       the _check forms, so no read of this binding can ever observe its own dead zone.
-                     · define_var's JS_VAR_DEF_VAR arm refuses a module redefinition only `if (hf->is_lexical)`,
-                       so the early error of §16.2.1.1 "Static Semantics: Early Errors" — "It is a Syntax Error
-                       if any element of the LexicallyDeclaredNames of ModuleItemList also occurs in the
-                       VarDeclaredNames of ModuleItemList" — fired in ONE direction. THAT NUMBER WAS FIRST
-                       WRITTEN HERE AS §16.2.1.6.1, WHICH IS A REAL SECTION TITLED "Implementation of Module
-                       Record Abstract Methods" AND HOLDS NO EARLY ERROR AT ALL — recorded rather than quietly
-                       corrected, because a mis-aimed citation is the one defect this tree's citation auditor is
-                       blind to by construction (it resolves the number and matches the quotation, and both
-                       succeeded) and because the way it was produced is the finding: the quotation was verified
-                       against the fetched document and the NUMBER was recalled from the neighbouring Cyclic
-                       Module Record algorithms this file cites forty times. Fetch the heading list, not the
-                       sentence. MEASURED with all four controls speaking:
-                       `function f(){} let f=2;` is refused, `var f; function f(){}` is refused by the module
-                       check at js_parse_function_decl2's head, a plain declaration is accepted — and
-                       `function f(){} var f;` was ACCEPTED with `typeof f === "function"`.
-                   GLOBAL AND EVAL CODE ARE NOT TOUCHED AND MUST NOT BE: §16.1.7 GlobalDeclarationInstantiation
-                   puts a script's top-level function declaration in the VARIABLE environment and creates it
-                   with CreateGlobalFunctionBinding, which is a var-shaped binding on the global object and is
-                   what `!hf->is_lexical` selects in instantiate_hoisted_definitions' OP_define_func arm. Only
-                   the MODULE arm is a lexical declaration, so only the module arm is marked. */
+                /* A module's top-level function declaration is a lexical declaration (ECMA-262 §16.2.1.7.3.1
+                   InitializeEnvironment), so its binding is uninitialized until instantiated, its reads take
+                   the checked forms, and define_var refuses a redeclaration (§16.2.1.1 "Static Semantics: Early
+                   Errors"). In a script or an eval it is a var-shaped binding (§16.1.7
+                   GlobalDeclarationInstantiation), so only a module's is marked. */
                 if (s->cur_func->eval_type == JS_EVAL_TYPE_MODULE)
                     hf->is_lexical = true;
                 if (f->st_mask != JS_PARSE_EXPORT_NONE) {
@@ -70232,26 +68520,10 @@ _Static_assert(OP_put_loc           == OP_get_loc + 1 &&
                OP_put_var_ref_check == OP_get_var_ref_check + 1,
                "a get/put opcode pair the reference collapse derives by +1 is no longer adjacent");
 
-/* WHICH OPCODE ADDRESSES A LOCAL. ONE ANSWER, because this question was spelled in TWO places and the second
-   spelling did not ask about capture at all. A CAPTURED local's storage is its frame-owned cell and NOT
-   var_buf: the two are the same word only while the cell is OPEN, and a fork DETACHES it before sharing it
-   (close_var_refs_for_fork), after which a raw slot access reads and writes a word no reader of that binding
-   can reach. resolve_scope_var's ordinary arm had this right; its REFERENCE-COLLAPSE arm asked
-   `is_lexical ? OP_get_loc_check : OP_get_loc`, which is a correct answer to a DIFFERENT question, so a
-   plain `v = expr` on a captured `v` compiled to a raw OP_put_loc while every READ of `v` compiled to the
-   cell — one binding, two storages, the write landing in the dead one, and a minified bundle calling a
-   function it had just assigned dying with `<name> is not a function (it is undefined)`.
-   THE MEASUREMENT THAT NAMES THE COLLAPSE AS THE SITE, four documents under engine/tests/solver differing in
-   the WRITE PATH alone: a write issued DIRECTLY from the minting frame (captured_var_fork,
-   captured_var_two_closures) is an unqualified-identifier lvalue, so it takes this collapse and lost the
-   write; a write issued from a DEEPER frame (captured_var_live_deep_write, captured_var_detached_control)
-   resolves the name as a CLOSURE variable, where the collapse picks OP_get_var_ref and the cell is the only
-   storage there is, and did not.
-   AN ARGUMENT IS DELIBERATELY NOT HERE and that is not an omission: OP_get_arg / OP_put_arg ask is_captured at
-   RUNTIME, and this collapse emits the LONG form, which is the form that has an operand to ask about — see
-   put_short_code, which refuses the fused forms for a captured parameter for exactly that reason.
-   RETIREMENT: this paragraph goes when no caller of optimize_scope_make_ref can name a local's opcode without
-   calling this function, which the DCHECK in that function is what enforces meanwhile. */
+/* Which opcode addresses a local. A captured local's storage is its cell, never var_buf: a fork detaches the cell
+   (close_var_refs_for_fork), and a raw slot access would then reach a word that nothing else reads. Every caller
+   that names a local's opcode asks here, which optimize_scope_make_ref asserts. Arguments are not here: OP_get_arg
+   and OP_put_arg ask is_captured when they run, and put_short_code keeps a captured one out of the fused forms. */
 static int local_get_opcode(const JSFunctionDef *s, int var_idx)
 {
     if (s->vars[var_idx].is_captured)
@@ -70930,24 +69202,13 @@ static int resolve_scope_var(JSContext *ctx, JSFunctionDef *s,
 
     /* global variable access */
 
-    /* AND THE ONE INSTANT AT WHICH THIS ENGINE KNOWS WHAT A PROGRAM NAMES RATHER THAN WHAT A FLOW RAN. Nothing
-       above bound this identifier, so the compiler is about to emit a reference resolved against the global
-       object — a fact about the SOURCE, reported here because it is unobtainable anywhere downstream: an
-       occurrence no flow reaches produces no frame, so every other seam in this file is structurally silent
-       about it and a host's per-door "nobody asked" cannot be told apart from "the page names no such call".
-       READS ONLY, AND THE TWO READS SEPARATED. `OP_scope_get_var` is an ordinary reference, which throws a
-       ReferenceError when nothing binds it; `OP_scope_get_var_undef` is the form the unary parser PATCHES it
-       into for `typeof` so that ECMAScript §13.5.3 "The typeof Operator" step 2.a can answer without throwing.
-       A host reading the first as a USE and the second as a FEATURE DETECT therefore keeps a name a bundle only
-       probes out of the population it reads as reached, which is a distinction no later seam recovers: by the
-       time the interpreter runs either one they are two opcodes over one atom and the guard is gone.
-       A PUT, A DELETE AND A `make_ref` ARE NOT REPORTED. None of them is a use of the name the way a call is,
-       and a report that included them would raise a host's count on a bundle that merely assigns the global —
-       the direction that manufactures a finding, which is the one a report must not take.
-       THE NAME IS CONVERTED INTO THIS FRAME'S OWN BUFFER and the callee may not keep it. An atom handed over
-       instead would be a runtime-lifetime reference in a host that has no context at its teardown, so the
-       leak report at JS_FreeRuntime would name it; `JS_AtomGetStr` allocates nothing and truncates at the
-       buffer, and a truncated name can only cost the host a MISS. */
+    /* Reports a read of a global name to the host as the body is compiled, because a read no flow reaches is
+       visible nowhere later. OP_scope_get_var is a use, and OP_scope_get_var_undef is `typeof`'s form (ECMA-262
+       §13.5.3 "The typeof Operator"), a feature test, so the host can tell them apart. A put, a delete and a
+       make_ref are not reported, because assigning a name does not call it.
+
+       The name is in this frame's buffer and the callee must not keep it; an atom would outlive the host's
+       teardown. */
     if (op == OP_scope_get_var || op == OP_scope_get_var_undef) {
         char gn_buf[ATOM_GET_STR_BUF_SIZE];
         /* AND THE ANSWER IS RECORDED ON THE BODY BEING RESOLVED, which is the only thing in this file that
@@ -74854,36 +73115,14 @@ static JSFunctionDef *js_parse_function_class_fields_init(JSParseState *s)
     return fd;
 }
 
-/* §20.2.1.1.1 CreateDynamicFunction steps 23-24 — "Let expr be ParseText(sourceText, exprGrammar)" and "If
-   expr is a List of errors, throw a SyntaxError exception". exprGrammar is the grammar symbol
-   FunctionExpression (step 2.2, and the corresponding step of each of the three other kinds), and §11.1.6
-   Static Semantics: ParseText attempts "to parse sourceText using goalSymbol as the goal symbol", so the WHOLE
-   text must be one FunctionExpression.
-     IT IS NOT ONLY 20.2.1.1.1'S ANY MORE. HTML §8.1.8.1 "Event handlers" step 3.7 asks whether a handler's
-   body "is not parsable as FunctionBody or if parsing detects an early error", and that is the same question
-   asked of the same shape — the body with step 3.9's parameterList, wrapped and pinned — so the host reaches
-   this entry through JS_EVAL_FLAG_FUNCTION_CTOR at JS_EVAL_TYPE_GLOBAL, where the flag's other consumer
-   (fd->from_eval) is already false and the pin is therefore the whole of what it selects. Nothing about this
-   function is specific to the Function constructor; what it owns is the end of input.
-     WHY THIS IS A PRODUCTION AND NOT A PROGRAM PARSE. A Script's body is a StatementList, so a program parse
-   of the synthesized `(function anonymous(P\n) {\nB\n})` accepts a B that CLOSES the wrapper: `}); f(); ({`
-   makes the text three source elements — a function expression, a call, an object literal — every one of
-   which a program is entitled to hold. The engine then EVALUATED that program, so `new Function` ran the
-   page's `f()` at the point the standard makes a parse, and returned the trailing `{}`: a `new Function`
-   whose result answered `typeof` "object". The parameter half escaped the same way through `){}); f();
-   (function(`, and steps 17-20's two half-probes caught neither, because each is this same wrapper with the
-   other half empty and an escape that re-balances the tail satisfies them exactly as it satisfied this one.
-     WHAT PINS IT IS THE END OF INPUT. §20.2.1.1.1's own sourceString has no parentheses; this engine adds them
-   because the value it needs is the closure the expression evaluates to, and a PARENTHESISED
-   FunctionExpression followed by end of input admits exactly the texts the bare FunctionExpression goal
-   admits — both halves sit strictly INSIDE the parentheses, and no text inside them can survive an EOF that
-   is not the wrapper's own. That is also what makes steps 17-20 exact rather than approximate: pinned this
-   way, the parameter probe accepts P if and only if P alone is FormalParameters and the body probe accepts B
-   if and only if B alone is a FunctionBody, which is what step 21's NOTE means by "each is valid alone".
-     AND NO WRAPPER ALONE COULD HAVE DONE IT, which is why the stop is the parser's. Every enclosing
-   expression this could have been spelled as — an array element, an object property value, a unary operand —
-   is reached from a Script whose ExpressionStatement is an Expression, and the comma operator re-enters that
-   level from inside any of them. */
+/* Parses the whole input as one FunctionExpression: ECMA-262 §20.2.1.1.1 CreateDynamicFunction steps 23-24, and
+   HTML §8.1.8.1 "Event handlers" step 3.7's test of a handler body, which arrives by JS_EVAL_FLAG_FUNCTION_CTOR
+   at JS_EVAL_TYPE_GLOBAL.
+
+   The engine wraps the text in parentheses to evaluate it, so parsed as a program, a body such as `}); f(); ({`
+   would close the wrapper and run code. Requiring the end of input right after the wrapper prevents that, and
+   makes the probes of steps 17-20 exact: each accepts its half only if that half is valid alone. The parser
+   must do it, because a comma expression could escape any enclosing expression. */
 static __exception int js_parse_fn_ctor_source(JSParseState *s, bool resuming)
 {
     JSFunctionDef *fd = s->cur_func;
@@ -83325,26 +81564,13 @@ static int js_date_this_precheck(JSContext *ctx, const JSStepHdr *h);
 static int js_date_set_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_date_set_fini(JSContext *ctx, void *st, bool take_result);
 static void js_date_set_visit(JSContext *ctx, void *st, JSStepVisit *v);
-/* 21.4.4.20-.26, .28-.34 and B.2.3.2 — .27 setTime is NOT one of these and is declared separately below.
-   Each setter reads [[DateValue]] at step 3, ToNumbers every argument the spec names somewhere in steps 4-7 —
-   unconditionally, which is why the C body carried a comment saying so — and computes from both. WHICH of those
-   steps a given setter coerces at is per-setter and is carried once, in DATE_SET_LIST, never restated here.
+/* ECMA-262 §21.4.4.20-.26, §21.4.4.28-.34 and §B.2.3.2; §21.4.4.27 setTime is below. Each setter reads
+   [[DateValue]] once, at step 3, then coerces every argument it names, and later tests use the value it read,
+   so a valueOf that calls setTime changes nothing. The captured value has to be on the state, so this is a
+   machine and not a coerce-then-compute declaration. Which step each setter coerces at is in DATE_SET_LIST.
 
-   set_date_field ran those coercions with JS_ToFloat64 from its C entry, so
-   `new Date(0).setFullYear({valueOf(){for(;;){}}})` preempted with no flow base.
-
-   It is NOT a coerce-then-compute declaration, for the reason 23.2.3.36's %TypedArray%.prototype.with is not:
-   the time value is read ONCE, at step 3, and every later test of it reads THAT value and never the slot again,
-   so a valueOf that calls `dt.setTime(NaN)` must not change the answer. The single read is the only coordinate
-   this banner may state: which step tests the value is per-setter, and in 21.4.4.29 setUTCFullYear that test is
-   step 4, ahead of the year coercion at step 5 — so even the ORDER of test against coercion does not generalise,
-   and a family-wide step number here is the drift this comment was carrying. Declaring it as one made the
-   body re-read the slot afterwards and test262's date-value-read-before-tonumber-when-date-is-valid caught
-   it across a dozen setters. The captured fields have to live on the state, which is what makes this a
-   machine.
-
-   `arg` is the same 0xFEL magic the C body took — first field, end field, is_local — plus DATE_SET_MAKEFULLYEAR
-   for setYear, whose only difference from setFullYear is B.2.3.2 step 5's MakeFullYear on the coerced value. */
+   `arg` is 0xFEL (first field, end field, is_local), with DATE_SET_MAKEFULLYEAR for setYear, whose §B.2.3.2
+   step 5 applies MakeFullYear to the coerced value. */
 #define DATE_SET_MAKEFULLYEAR 0x1000
 #define DATE_SET_DEF(magic, alg, stagelist) \
     { sizeof(JSDateSet), js_date_set_step, js_date_set_fini, (magic), .visit = js_date_set_visit, \
@@ -84101,31 +82327,10 @@ static int zip_close_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, JSValue *
 }
 
 /* --- Iterator.zip itself (proposal-joint-iteration steps 1-16) --- */
-/* ONE list expanded twice, so a renumber carries its label with it (JSTrampStepDef.steps). This file's numbers
-   are read out of the ECMAScript draft at https://tc39.es/ecma262/ — the only edition that numbers everything
-   this engine implements, since ES2025 numbers none of DisposableStack, Iterator.concat, Iterator.zip or
-   Iterator.prototype [ %Symbol.dispose% ]. A draft renumbers, so EVERY citation carries its clause TITLE beside
-   the number; a number whose neighbouring title no longer matches the clause is the drift, showing itself.
-   ONE deliberate exception, because the draft clause is not the algorithm the machine runs, and a reader
-   sent to a clause the code does not follow is worse off than one sent nowhere.
-   Iterator.zip and Iterator.zipKeyed: the draft DOES number these (27.1.3.2.4 and 27.1.3.2.5) and the number is
-   withheld anyway, because the padding moved from a keyed lookup to a positional list and the step list
-   renumbered with it. Naming proposal-joint-iteration is a citation with a number in it — the proposal's own —
-   exactly as the ArrayBuffer-base64 machines are (B64OP_STAGES).
-   THERE WAS A SECOND EXCEPTION AND ITS REASON WAS FALSE, which is the half worth keeping. Iterator.prototype's
-   helpers — the five factories, `constructor` and [ %Symbol.toStringTag% ] — were held at ES2025's numbers,
-   under which that clause carried Iterator.prototype's own members, on the ground that their step text was
-   `older than either edition`: that it called the record's CONSTRUCTION GetIteratorDirect(O) while both
-   editions build the Iterator Record with [[NextMethod]]: undefined and perform no such read. THE DRAFT DOES
-   BOTH. Step 3 builds the record with [[NextMethod]]: undefined and a LATER step sets iterated to
-   GetIteratorDirect(obj) — step 5
-   for map, filter and flatMap, step 10 for take and drop — and the labels below already named those two
-   separately, so no step prose was independently wrong. The helpers now cite 27.1.3.3.x like everything else,
-   and the only drift the move exposed was take's and drop's tail: their limit validation runs to step 9 and
-   their GetIteratorDirect is step 10, where the labels said 8 and 9.
-   A DECISION IS NOT EVIDENCE. This one read as settled because it named a reason, and the reason was a claim
-   about the standard that one read of the standard refutes; a reader who meets a deliberate exception owes it
-   the fetch its author's argument rests on, not the deference its confidence invites. */
+/* The section numbers in these labels are the ECMAScript draft's (https://tc39.es/ecma262/), which numbers
+   everything built here, and each carries its clause title so that a renumbering shows. Iterator.zip and
+   Iterator.zipKeyed cite proposal-joint-iteration instead, because the draft's clauses take their padding from
+   a positional list and their steps do not match this machine's. */
 #define ZIP_STAGES(X) \
     X(ZS_INIT,      "proposal-joint-iteration Iterator.zip steps 2-3 (iterables and options are Objects) - and " \
                     "the dispatch of step 4's Get(options, \"mode\")") \
@@ -85288,25 +83493,10 @@ JSValue JS_PerformPromiseThen(JSContext *ctx, JSValueConst promise, JSValueConst
     return cap;
 }
 
-/* A LABEL NAMES A STEP; IT DOES NOT ARGUE FROM THE PAGE — see JSTrampStepDef.steps for the rule this enforces.
- *
- * A stage is where a machine RESTS, and what makes a rest point necessary is the ENGINE: RAM pressure paging the
- * low-value tail to the IDB cold tier, a cross-session resume, a flow that outranks this one. Not one of those
- * consults the page, so the page can neither create a rest point nor remove one — and a label saying a span is
- * one stage because none of the page's code runs across it has removed one on the single ground that cannot
- * decide it. What remains is a stretch of algorithm this engine cannot park inside, which §scheduler's razor
- * calls a cap however carefully the stage numbers agree with themselves.
- *
- * CHECKED ON THE TEXT, because the text is where the reasoning is written down before it is acted on: every
- * bundle of this kind found so far had said so in its own label first — "one stage because none of them can
- * reach the page's code", "reaches none of the page's code and is therefore one step, not one per element" —
- * and the second of those was a walk of the page's own array with no rest point anywhere in it.
- *
- * IT BANS THE DENIAL AND NOTHING ELSE. A label saying a step IS the page's code is describing the step, which
- * is what a label is for and is often the whole reason the stage exists (`then` reads, `toString`s, lifecycle
- * callbacks). What cannot appear is the NEGATIVE claim, in either of the two vocabularies the tree uses for
- * it, because that claim has only one use: to take a rest point away. A label that merely names its steps, or
- * that says a range is one O(1) engine action, trips nothing here. */
+/* Asserts that no stage label argues that page code cannot reach its span. A stage is where a machine rests,
+   and what needs the rest is the engine: paging, a resume, a flow that outranks this one. So the absence of
+   page code is no reason for a span to be one stage. Only that denial is refused; a label may say that a step
+   runs the page's code. */
 static void js_step_labels_check(const JSTrampStepDef *def)
 {
 #if APICLIENT_DEV
@@ -85340,23 +83530,10 @@ static void js_step_labels_check(const JSTrampStepDef *def)
                 DFAIL(why);
             }
 
-    /* AND NO LABEL MAY RESOLVE TO TWO STAGES — js_step_stage_from_label is the operation a RESUME performs, so
-     * this asks the resume's own question of every stage the definition declares, and a stage that cannot
-     * answer with itself is one a parked flow resolves back to a guess.
-     *
-     * ASKED HERE, OF THE WHOLE LIST, RATHER THAN AT A REST. step_stage_check used to be the only place this was
-     * checked, which meant a duplicate sat silently in a definition until the one flow that happened to park at
-     * it — a build later than the edit that caused it, in a category nobody was running, and its cost is a
-     * cross-session resume continuing at the FIRST of the two with nothing downstream able to tell it from the
-     * right one. A step list is fixed once its definition is declared, so asking once here is TOTAL: it covers
-     * the stages this build's tests never reach as well as the ones they do, and it names both offenders while
-     * the person who wrote them is still standing there.
-     *
-     * IT IS ALSO WHERE A JOIN IS CAUGHT. A component's stages are concatenated onto a hosting algorithm's
-     * (Web IDL §3.7.10.2's next/return under core/idl_async_iter.c, a member's own onto the argument prologue's
-     * and the custom-element epilogue's under core/idl_args.c), and a collision is BORN at that join — where
-     * neither side alone can see it, because each half is distinct on its own. This is the one point both
-     * halves have arrived, which is why the check belongs to the definition rather than to either joiner. */
+    /* No label may name two stages, because a resume finds its stage by the label (js_step_stage_from_label).
+       Asked of the whole list when it is declared, so a duplicate is caught whether or not a flow ever parks at
+       it. Lists are joined before they reach here (core/idl_args.c, core/idl_async_iter.c), so a collision made
+       by a join is caught too. */
     for (i = 0; def->steps[i]; i++) {
         char why[640];   /* the tail names what to fix; a truncated DFAIL loses it */
 
@@ -91393,24 +89570,12 @@ typedef struct JSReactionFlow {
        JS_UNDEFINED, so a site that left it would fire AFTER with a non-promise. reaction_flow_hook_after
        DCHECKs precisely that. */
     JSValue hook_promise;
-    /* The SETTLE is a second phase of the same flow, not a JS_Call from C. A capability's resolve is page code
-       twice over — a subclass may wrap it, and the NATIVE one is a step machine whose `then` read on a thenable
-       result is itself a request — so settling from C ran that read with no flow base. Phase 1 re-uses the very
-       same call-root base the handler ran on.
-       WHAT THE TWO PHASES ARE, stated as the completion rule rather than as two names, because a flow that is
-       ONE call starts at phase 1 and there is then no handler for the name to be about:
-         phase 0 — a HANDLER body: its completion is owed to `resolve`/`reject`, so an abrupt one becomes the
-                   capability's rejection and is consumed HERE. A reaction with no capability at all (the await
-                   extension passes undefined for both) drops it, which is 27.5.2.1's behaviour and upstream's.
-         phase 1 — the LAST call of the flow: its THROW is the flow's completion — returned to the job pump,
-                   which is the host's report-an-exception edge. js_settle_as_flow and host_call_job are both
-                   whole flows of this shape; a host callback that throws is reported exactly as HTML §8.8's
-                   queueMicrotask and ECMAScript §9.12 "CleanupFinalizationRegistry"'s cleanup callback
-                   require, rather than being handed to a capability that does not exist. Its RESULT is
-                   discarded UNLESS `take_result` below says a host is waiting for it — this used to read
-                   "not observable and is discarded" with no qualification, which was true of every phase-1
-                   flow the engine itself makes and FALSE of the one a host makes in order to read an
-                   answer. */
+    /* Which call this flow is on. Settling a capability runs page code (a subclass's resolve, a thenable's
+       `then`), so it is a second phase on the same call-root base and never a JS_Call from C.
+         0 — a handler: its completion is owed to resolve or reject, so a throw becomes the rejection and ends here. A reaction
+             with no capability drops it (ECMA-262 §27.5.2.1).
+         1 — the flow's last call, and the first when the flow is one call: its throw is the flow's completion, returned to the
+             job pump for the host to report. Its result is discarded unless `take_result` is set. */
     uint8_t phase;
     /* DOES THE FLOW'S HOST TAKE THE CALL'S COMPLETION VALUE — JS_FlowNewCall's own argument, stated per
      * flow because it is a fact about WHO ASKED and about nothing else. A phase-1 completion has exactly
@@ -92835,24 +91000,13 @@ int JS_CallAsFlow(JSContext *ctx, JSValueConst func, JSValueConst value)
     return js_settle_as_flow(ctx, func, value);
 }
 
-/* A FLOW WHOSE WHOLE PROGRAM IS ONE CALL — the flow ABI's missing entry, and the primitive ORPHAN-INVOKE is
- * built on. JS_FlowNew makes a flow out of SOURCE and JS_FlowClone makes one out of another flow; there was no
- * way to make one out of a CALLABLE, so the scheduler could run a page's program and never a page's function.
- *
- * It is deliberately NOT new machinery. The base it builds is the one a promise reaction already runs on
- * (FLOW_BASE_STEP_ROOT, reaction_call_flow_init), so `func` may be of ANY kind — a bytecode body, an async or
- * generator function, a bound or proxied function, a C builtin, a step machine — because the base dispatches
- * its pre-pushed operands through the interpreter's ONE call convergence point rather than through a call shape
- * of its own. Whatever loops or awaits inside PARKS into this base, which is the whole reason the host may not
- * simply JS_Call the function it wants driven: that is a C activation with no flow base under it, which is the
- * drive-to-completion this engine aborts on.
- *
- * PHASE 1, which is this file's name for "the call IS the flow": the result is not observable and is discarded,
- * and a throw is the flow's completion, reported through JS_FlowResume's `pres` exactly as a program's is. There
- * is no derived promise, so `resolve`/`reject` are undefined and nothing is settled.
- *
- * Returns the same opaque handle JS_FlowNew returns — resumed by JS_FlowResume, snapshot-forked by
- * JS_FlowClone, released by JS_FlowFree — or NULL if the allocation failed. */
+/* A flow whose whole program is one call of `func`, which may be of any kind: a bytecode body, an async,
+   generator, bound or proxied function, a C builtin. The base is the one a promise reaction runs on
+   (FLOW_BASE_STEP_ROOT, reaction_call_flow_init), so whatever loops or awaits inside parks here, where a
+   JS_Call from C would have no flow to park. The result is discarded, and a throw is the flow's completion,
+   reported through JS_FlowResume's `pres`.
+
+   Returns a handle for JS_FlowResume, JS_FlowClone and JS_FlowFree, or NULL when out of memory. */
 /* IS THIS FLOW'S BASE A CALL RATHER THAN A PROGRAM — asked of the handle, because the two complete differently
    and a host that is running both cannot tell them apart from outside. A program's completion advances the
    document's script sequence and its throw is the page's; a call's completion advances nothing and, when the
@@ -92903,52 +91057,16 @@ JSValue *JS_FlowNewCall(JSContext *ctx, JSValueConst func, JSValueConst this_val
     return (JSValue *)&rf->fs;   /* opaque handle, exactly as JS_FlowNew's */
 }
 
-/* TAKE THE ORPHANS — every function object on this runtime's heap whose BODY no call frame has ever begun.
- *
- * WHAT AN ORPHAN IS. A function the page defined that nothing has run: an admin handler behind a login the
- * visitor does not have, a lazy chunk's export nothing imported, a route the bundle ships and never mounts.
- * Driving one is how this project learns the logged-in API surface while logged out, and the fact it turns on
- * is one bit — JSFunctionBytecode.entered, set at the interpreter's one body-entry label and kept per timeline.
- *
- * WHY THE HEAP AND NOT A REGISTRY. The three places the set could come from answer different questions. The
- * bytecode's own function table (a program's cpool tree) names every function the page DECLARED, including
- * ones no closure exists for — and a body with no closure has no scope chain to be called with, so it is not
- * callable and not yet an orphan; it becomes one when its enclosing function runs, which is what driving the
- * enclosing orphan does. A registry filled at closure creation would cost a write per closure and would ROOT
- * every one of them, turning a factory called in a loop into a leak the GC cannot collect. The heap walk asks
- * the question at the moment it is asked, costs nothing between asks, and roots nothing: what is here is
- * exactly what is live and callable.
- *
- * WHY IT IS A TAKE AND NOT A PEEK, and why that is not a seen-set. A driven orphan is a WORK ITEM, and the bit
- * that says it is one is consumed by taking it — so an orphan is handed over exactly once and there is no memo
- * anywhere remembering a decision about it. The alternative shape, which the old implementation had, was a peek
- * plus a host-side buffer of already-seeded functions compared by pointer: that IS a seen-set, it was capped at
- * 4096 entries, and the cap silently truncated the surface it existed to find. Nothing here is capped and
- * nothing is remembered: the bit means "a frame for this body has begun or is scheduled to", and after the take
- * the second half is true.
- *
- * `visit` MUST NOT ALLOCATE A GC OBJECT. It is called from inside the walk of the object list, so an allocation
- * would insert into the list being iterated. It may DUP the value it is handed (a refcount bump allocates
- * nothing) and may use the host allocator, which this runtime does not count; the DCHECK below is that
- * statement made enforceable.
- *
- * ONE PER CALL, AND THAT IS THE WHOLE OF THE SUSPEND/RESUME SEAM ON THIS PATH. Handing the caller the entire
- * set was the shape a scheduler cannot interleave: its consumer turns each orphan into a flow, so a take of N
- * is N flows minted inside ONE uninterruptible C loop, with no back-edge on it and therefore no preempt check —
- * measured at 3890 units of work in a single scheduler step on a real bundle, with `points asked=0`. Nothing
- * was dropped and nothing was capped; the engine simply could not return to its host, re-rank, or page its tail
- * across the burst. Taking ONE makes the SCHEDULER's loop the only loop over orphans, which is what
- * §scheduler's "orphan-driving is just another BFS flow" says and what a driver of its own would be.
- * IT NEEDS NO QUEUE ANYWHERE, which is why this is the take's business and not its caller's: between two takes
- * the remaining orphans are represented by the heap itself — the `entered` bit is the only state — so there is
- * no host-side buffer to fork per flow, to serialize to the cold tier, or to drop on a park.
- *
- * WHAT CROSSES A SESSION IS NOT THIS. Neither the function object nor the position it was found at survives the
- * runtime that produced it, so a host that wants to drive the SAME body again after a restart writes down
- * JS_OrphanHash below and asks the take of the next session which of the bodies it hands over matches.
- *
- * Returns 1 if one was handed over, 0 if this heap holds none. `arg_count` is the callee's own declared formal
- * parameter count, which is how many unknowns its caller has to supply. */
+/* Takes one orphan: a live function object whose body no call frame has begun (JSBodyMark). Returns 1 when it
+   handed one to `visit`, or 0. `arg_count` is the function's declared parameter count.
+
+   It walks the heap because only a live closure can be called. A body in a program's constant pool has no scope
+   until its enclosing function runs, and a registry of closures would root them all. Taking sets the body's
+   mark, so each is handed over once and nothing else remembers it. One is taken per call, so the scheduler's
+   loop is the only loop over orphans.
+
+   `visit` must not allocate a GC object, which would insert into the list being walked; it may take a
+   reference. A host that wants the same body in another session records JS_OrphanHash. */
 uint32_t JS_OrphanGen(JSRuntime *rt) { return rt->orphan_gen; }
 
 /* …AND HOW MANY OF THE WALK'S TAKES CAME FROM ITS PREFERRED PASS. See the field for why a host that reads
@@ -93764,34 +91882,13 @@ uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
     return orphan_hash_body(ctx->rt, p->u.func.function_bytecode);
 }
 
-/* ── WHERE THE PAGE'S OWN CODE IS STANDING ───────────────────────────────────────────────────────────────────
- *
- * THE LOCATOR OF A CALL SITE RATHER THAN OF A BODY, which is a different question from JS_OrphanHash's and not
- * a finer one: a body is 1:1 with its position and an uncalled one is named by that alone, while a body makes
- * as many DISTINCT CALLS as it has call opcodes and every one of them is a different site. A host asking "which
- * of the page's own lines did this" gets one answer per body without the extra coordinate, so an `appendChild`
- * and a `setAttribute` twenty lines apart in one minified function would be one name.
- *
- * WHICH FRAME ANSWERS. The nearest frame with a BYTECODE BODY, walking outward, skipping call roots — the same
- * walk js_running_code_is_inline_script makes, for the same reason it makes it: a C function this engine runs
- * on the page's behalf is doing it FOR the page code beneath it, and that is the frame that answers. A DOM
- * mutator IS such a C function, so the innermost frame is never the one to name. It reads
- * rt->current_stack_frame and that is sound for THIS question where it is not for "who is my caller" —
- * §C-stack trampolines every call onto the HEAP stack and `restart:` gives each frame a position before its
- * first opcode, so the chain is the engine's own record of what is running rather than the C activation stack;
- * what it cannot promise is that the element one hop out is the SYNTACTIC caller, which is why eval_direct_closure
- * takes a parameter instead. This walk does not ask that.
- *
- * WHY THE ANSWER IS A RETURN CODE AND NOT A SENTINEL VALUE. "No page frame is running" is not a rare edge — it
- * is the whole of HOST TIME and of the initial parse, which is a large population and a meaningful one, so a
- * reserved hash for it would put that population on a value real sites can also fold to and no consumer could
- * separate them. The two questions are answered separately: the return says WHETHER a page frame is standing,
- * `*out` says WHICH SITE, and a caller that ignores the first cannot silently read the second.
- *
- * The position is folded as the source line (relative to the compile's first, as the body's own locator
- * folds it) and column in force at the opcode the frame stands at, find_line_num's answer read from the body's
- * decoded table (js_site_position). Those are facts of the page's bytes, so a site names one place in one
- * script under any build of this engine; a bytecode offset would be a fact of this build's compiler. */
+/* The site of a call and not only of its body: where the page's code stands, as a hash of the body's locator
+   with the source line and column of the opcode its frame is at. Those are facts of the page's bytes, so any
+   build gives the same site, which a bytecode offset would not.
+
+   The frame is the nearest one outward with a bytecode body, since a C function runs on behalf of the page code
+   beneath it. It need not be the syntactic caller. The return value says whether a page frame is standing, and
+   `*out` is the site; no hash value is reserved for "none", because host time is a large population. */
 /* The source line and column in force at `pc` in `b`: find_line_num's answer, read by binary search from the
    body's pc2line table, which the first ask decodes into `site_pos` (one walk per body, not per site). */
 static void js_site_position(JSRuntime *rt, JSFunctionBytecode *b, uint32_t pc, int *line, int *col)
@@ -94027,59 +92124,18 @@ static int flow_chain_site_hash(JSRuntime *rt, JSAsyncFunctionState *s, uint64_t
     return 1;
 }
 
-/* ── AN INTRINSIC'S NAME ──────────────────────────────────────────────────────────────────────────────────────
- *
- * THE SECOND OF THE TWO NAME SOURCES A VALUE CAN HAVE, and the one that needs no per-object state at all. An
- * object has as many name sources as it has kinds of CREATOR. JS_OrphanHash above names a thing the BUNDLE
- * created, out of what the bundle determines and the session does not. That composition answers NOTHING for
- * `Array.prototype`: no page created it, it has no script, no line and no source text, and it is nonetheless
- * the operand the measured population is actually taken over — core-js writes its well-known-symbol store onto
- * BUILT-IN prototypes, and `while (n !== Object.prototype)` is the shape every prototype walk in every library
- * ends on.
- *
- * AN INTRINSIC IS A SINGLETON OF ITS REALM, SO THE SLOT IT OCCUPIES IS ITS WHOLE NAME. That is the one
- * condition under which a POSITION may name anything — §AN-INDEX-NAMES-A-THING-ONLY-WHILE-THE-SET-IS-FIXED
- * forbids naming by an ordinal over a set somebody mutates, and this set is neither mutable nor the page's: it
- * is the class registry, fixed at each class's own definition, walked here through the ONE array every realm
- * goes through (`class_proto`/`class_ctor`) rather than through a hand-picked list of named slots, which is
- * exactly what leaves a component quietly unnameable in one realm. There is only ever one %Array.prototype%
- * per realm, so unlike a creation site this name identifies ONE object and needs no ordinal beside it.
- *
- * WHAT IT REFUSES IS WHAT JS_OrphanHash REFUSES, unchanged. Not the live pointer: `JS_NewObjectFromShape` takes
- * `js_malloc` and `free_object` returns it through `js_free_rt`, so addresses are REUSED, and no park survives
- * one — a park document carries no heap pointer and the frame chain is REGENERATED by replaying the flow's
- * arms. Not a heap-walk index: allocation and collection order is a fact about one heap at one instant. What is
- * required is not uniqueness-in-a-heap but REPRODUCIBILITY BY THAT REPLAY, and a class's name is reproducible
- * because it is a compile-time constant of this engine.
- *
- * IT IS TEXT AND NOT A HASH, WHICH IS A REQUIREMENT OF THE CONSUMER RATHER THAN A CONVENIENCE. The solver
- * spends a name TWICE — once as an operand's IDENTITY and once as its DISPLAY SHAPE — under the invariant
- * concolic.c states at derived_operand_shape: a shape must separate every pair of operands its identity
- * separates. A 64-bit hash separates the identities and leaves the shapes collapsed, which is one property atom
- * for two objects at keyname_record. So the spelling is ECMAScript's own §6.1.7.4 Well-Known Intrinsic Objects
- * notation — `%Array.prototype%`, `%Array%`, `%Symbol.iterator%`, `%globalThis%` — which is a name a reader of
- * the fork census can act on, and the established name rather than one coined here.
- *
- * ONE NAME MUST DENOTE ONE OBJECT, AND THAT IS TWO SEPARATE OBLIGATIONS RATHER THAN ONE. BETWEEN spellings:
- * `%C%` is a constructor and `%C.prototype%` a prototype, told apart by a `.` that no class name contains —
- * which is also what keeps a class name clear of a well-known symbol's description, since every one of those
- * opens `Symbol.` — and clear of `%globalThis%`, which is checked by name. WITHIN one spelling: `class_name` is
- * the BRAND §20.1.3.6 Object.prototype.toString prints and not a name, so classes deliberately share it, and
- * the walk below gives each shared name to the FIRST slot holding an object under it and refuses the rest —
- * 1:1 by construction, and it puts the name on the member a reader of a fork census means by it. Both are
- * enforced at the site rather than argued here; read the walk for why refusing wholesale was worse than either.
- *
- * SYMBOLS ARE HERE AND NOT IN A SECOND FUNCTION because they are the same question: a well-known symbol IS an
- * intrinsic, held in the atom table below JS_ATOM_END, which is a compile-time enum and therefore the same kind
- * of registry as the class array. A page-minted `Symbol("x")` is interned above JS_ATOM_END and is named by its
- * creation like any other page-created value, so it answers absent here.
- *
- * ALLOCATION-FREE and side-effect-free: no property is read, so no accessor and no Proxy trap runs — which is
- * what lets a caller with no flow base under it (a comparison hook is one) ask this question at all.
- *
- * `buf`/`buf_size` are the caller's, and the return is snprintf's: the length that WOULD have been written, so
- * a caller checks it against its own buffer instead of trusting a silent truncation. -1 means this value is not
- * an intrinsic of this realm, which is the same answer as "no name" and is what every value gave before. */
+/* The name of an intrinsic of this realm, in ECMA-262 §6.1.7.4 "Well-Known Intrinsic Objects" notation:
+   `%Array.prototype%`, `%Array%`, `%Symbol.iterator%`, `%globalThis%`. An intrinsic is the only one of its realm,
+   so the slot it occupies names it, and the class registry is fixed when each class is defined. An address or a
+   heap position would not survive a replay.
+
+   It is text because the solver uses it as an operand's identity and as its display shape, and the two must
+   separate the same operands (concolic.c's derived_operand_shape). Different spellings cannot collide, since no
+   class name contains a `.`; within one, the walk below gives a shared class name to its first slot. A symbol the
+   page made is not an intrinsic (JS_CreationName).
+
+   Allocates nothing and reads no property, so it may be asked where no flow is running. Returns snprintf's
+   length, for the caller to check against `buf_size`, or -1 for a value that is not an intrinsic of this realm. */
 static const char *intrinsic_atom_str(JSRuntime *rt, char *buf, size_t buf_size, JSAtom atom)
 {
     JSString *s;
@@ -94184,87 +92240,15 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
     /* A REALM BUILT WITHOUT INTRINSICS (JS_NewContextRaw) HAS NEITHER ARRAY, and it holds no intrinsic to
        name, so the walk is skipped rather than guarded per element. */
     if (!ctx->class_proto || !ctx->class_ctor) return -1;
-    /* THE FIRST SLOT HOLDING THIS OBJECT, and "first" is a canonical choice rather than an arbitrary one: the
-       class enum is fixed at its own definition, so several slots holding ONE object always yield ONE name.
-       That direction is safe. The dangerous direction is the other one and it is checked below.
-       A PER-REALM VALUE SLOT IS NOT A SLOT OF THIS REGISTRY FOR NAMING PURPOSES, and skipping it is the ROOT
-       of what the abort below used to fire on rather than a narrowing of the answer. This array holds two kinds
-       of entry (see struct JSClass) and only one of them is a class: a value slot's `class_proto` holds a
-       VALUE, so composing `%X.prototype%` out of it asserts that the object is the prototype of a class X, of
-       which BOTH HALVES ARE FALSE — the object is not a prototype and X is a description. That is a wrong name
-       before it is a colliding one, and a wrong name is the identity failure this whole mechanism exists to
-       prevent, so the entry is passed over here rather than caught at the separator check further down.
-       MEASURED over every name this engine registers, derived from the two constructs that produce one
-       (`realm_value_declare`'s argument and a `JSClassDef` initialiser, with file-local `char X[]` constants
-       and string tables resolved — a literal-only grep is a FLOOR that cannot see the very site the abort
-       fired on): 171 `JSClassDef` names, of which 0 carry a dot and 0 carry a non-ASCII byte; 97 value-slot
-       names, of which 89 carry a dot and 65 are non-ASCII. So this skip costs NO NAME THAT WORKED — the 89
-       aborted and the other 8 composed a whole English sentence with `.prototype%` glued onto it — and it
-       leaves the check below standing over exactly the population it is true of.
-       AND THOSE 97 ARE A FLOOR FOR A REASON THE SWEEP CANNOT REMOVE, which is worth more than the figure: a
-       derivation keyed on the CONSTRUCT still reads its argument as SOURCE TEXT, so a name the program
-       COMPOSES AT RUNTIME is in no count of it — core/streams/queuing_strategy.c builds
-       `snprintf(what, "%s.prototype", NAMES[i])` in a loop, and core/realm.c's own §3.8 census passes its
-       description down through a parameter. Both are dotted, neither is spelled anywhere a grep can match,
-       and the number a reader acts on is therefore a LOWER BOUND whichever way the sweep is written. What is
-       NOT a floor is the repair, because it is keyed on the DOOR rather than on the names: a value slot is
-       whatever went through `realm_value_declare`, so a name nobody can enumerate is marked exactly as a
-       literal is. (There are now TWO declare doors in core/realm.h and this skip is keyed on neither of them
-       by name — it reads the FLAG the value-slot door sets, which is why a prototype routed to the sibling
-       door arrives here as an ordinary class with no edit to this walk. The door is the thing that decides;
-       the flag is how it says so.)
-       THE PROTOTYPE HOLDERS THIS SKIP USED TO SILENCE HAVE A DOOR OF THEIR OWN AND ARE NO LONGER SILENCED:
-       core/realm.h's realm_proto_declare mints an ORDINARY class named after the interface, so the slot is a
-       class in every sense this walk cares about and the namer reaches it here. `CSSStyleDeclaration`,
-       `CSSFontFaceDescriptors`, `CSSPageDescriptors`, `StyleSheet`, `ReadableStreamBYOBReader`,
-       `CountQueuingStrategy` and `ByteLengthQueuingStrategy` answer `%<Interface>.prototype%` again — which
-       is the spelling each description's author was reaching for when they wrote the suffix by hand.
-       AND THE RESIDUAL THAT ASKED FOR THAT NAMED SEVEN WHERE THE POPULATION IS AT LEAST TWENTY-FIVE, WHICH IS
-       RECORDED HERE BECAUSE THE METHOD IS THE FINDING AND THE LIST WAS ONLY ITS SYMPTOM. It was corrected once
-       already, for the two names queuing_strategy.c COMPOSES AT RUNTIME, and the correction stated the general
-       mechanism exactly: a derivation keyed on the construct still reads its argument as SOURCE TEXT. What it
-       did not do is apply that sentence to its own list a second time. A MACRO PARAMETER defeats the same
-       derivation for the same reason a runtime `snprintf` does — the literal is at the macro CALL and the door
-       is in the macro BODY, so no grep anchored on `realm_value_declare` and `.prototype` in one line can see
-       it — and core/css/css_rule.c declares EIGHTEEN prototype holders exactly that way, through one
-       `RULE_PROTO_SLOT` macro: CSSRule, CSSGroupingRule, CSSStyleRule, CSSConditionRule, CSSMediaRule,
-       CSSSupportsRule, CSSContainerRule, CSSImportRule, CSSNamespaceRule, CSSFontFaceRule, CSSPageRule,
-       CSSMarginRule, CSSKeyframesRule, CSSKeyframeRule, CSSLayerBlockRule, CSSLayerStatementRule,
-       CSSPropertyRule, CSSStartingStyleRule. Every one is an interface a page reaches through
-       `document.styleSheets[…].cssRules[…]`, and every one still answers NO NAME.
-       SO THE POPULATION IS DERIVED FROM THE DOOR AND NEVER FROM THE NAMES, and the derivation is handed over
-       as a command rather than as a figure, because the figure moves as this work lands: read every call to
-       `realm_value_declare` (`git grep -n 'realm_value_declare' -- engine/host`) and ask of each slot whether
-       its VALUE is an interface prototype — which is a question about the component and not about the string,
-       so a macro and a `snprintf` are no harder than a literal. Twenty-five is what that walk answered at the
-       revision this was written, and it is a SET with respect to that door rather than a floor: the remaining
-       ~70 slots hold maps, flags, instances and function objects, none of which is a prototype.
-       NAMED RESIDUAL — THE EIGHTEEN IN core/css/css_rule.c ARE NOT CONVERTED HERE.
-         WHAT IS NOT COVERED: those eighteen slots still go through realm_value_declare, so this walk passes
-           them over and each answers no name. Nothing about them is wrong; they are narrower than the door
-           above, not broken by it.
-         WHAT THE NEXT DIFF BUILDS: the same conversion, plus the one thing that makes it not a sweep —
-           `CSSRule` COLLIDES. core/css/css_rule.c already registers a class of that name, the one every rule
-           INSTANCE wears, and this walk refuses a name a lower slot has taken, so minting a second
-           `CSSRule` would cost that interface its name rather than buy one. Its `class_proto` is also the
-           right home and is empty: every rule object is built with `JS_NewObjectProtoClass(ctx, proto,
-           g_rule_class)` handing the prototype in explicitly, so `class_proto[g_rule_class]` is never
-           written and never read. The conversion for that ONE member is therefore a MOVE into the class's
-           own slot and not a new id — and it must not leave two agent_state rows against one mint, because
-           core/platform.c's identity counts declarations against the allocator and would then report a mint
-           nobody made. The other seventeen are new ids, exactly as the seven above were.
-         How its absence would show: decide_arm's keyless DFAIL at a computed property read on a CSS RULE — a
-           page walking `cssRules` and reading a property off a rule object — where the same read on a style
-           declaration or a stylesheet carries a name.
-       THE PRECEDENT IS IN THIS TREE AND ITS REGISTRY CALL IS THE ONE THING NOT TO COPY FROM IT:
-       core/timing/user_timing.c mints `PerformanceMark` and `PerformanceMeasure` as plain classes for exactly
-       this purpose — no object wears either — so those two answer `%PerformanceMark.prototype%` CORRECTLY
-       today and are the shape to copy for the MINT. They route to `agent_state_class`, and
-       core/agent_state.h's own named residual puts the line elsewhere: SLOT_CLASS is "a class worn by
-       objects" and SLOT_REALM "a class that exists only for its per-context prototype slot", which is what
-       every one of these is. The conversions above therefore keep `agent_state_realm_slot`. Reading the
-       precedent's own hazard notes rather than its shape is what decided that, and the two bands are counted
-       together against one allocator so the choice cannot break the identity either way. */
+    /* The first slot holding this object. A realm value slot (JSClass.is_realm_value_slot) holds a value and
+       its class name is a description, so it is skipped. A component's prototype slot declared with
+       core/realm.h's realm_proto_declare is an ordinary class and is named. */
+
+    /* Named residual. Not covered: the CSS rule interfaces, whose prototypes core/css/css_rule.c declares as
+       value slots (RULE_PROTO_SLOT), so each has no name here. Next diff builds: realm_proto_declare for each
+       but CSSRule, whose class the rule objects already wear and whose class_proto is unused, so its prototype
+       moves there; every one keeps agent_state_realm_slot. Absence shows as: decide_arm's keyless DFAIL at a
+       computed property read on a CSS rule. */
     for (i = 0; i < rt->class_count; i++) {
         if (rt->class_array[i].is_realm_value_slot) continue;
         if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->class_proto[i])) &&
@@ -94273,34 +92257,14 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
             JS_VALUE_GET_OBJ(ctx->class_ctor[i]) == p) { want_proto = false; break; }
     }
     if (i >= rt->class_count) return -1;
-    /* `class_name` IS A BRAND AND NOT A NAME, WHICH IS THE ONE THING THIS FUNCTION HAS TO GET RIGHT ABOUT THE
-       REGISTRY IT READS. It is the atom §20.1.3.6 Object.prototype.toString prints, so classes that must brand
-       as `[object Object]` deliberately SHARE it: SIX are named `Object` (the ordinary class, a module
-       namespace, RawJSON, Proxy, ShadowRealm, a wrapped function), FIVE are named `Function`, TWO `Arguments`.
-       Reading it as "what is this class called" is therefore a many-to-one projection of the slot, and a name
-       that is many-to-one is the wrong-identity failure this whole mechanism exists to prevent — two intrinsics
-       under one constraint key make one flow's narrowing refine the other's branch, so ARMS ARE LOST rather
-       than duplicated, which is strictly worse than leaving them unnamed.
-       SO THE NAME GOES TO THE FIRST OBJECT-HOLDING SLOT UNDER IT, AND THE REST ARE REFUSED. That is 1:1 by
-       construction — exactly one slot can be the lowest one holding an object under a given name, and it holds
-       exactly one object — and it puts the name where a reader can act on it, because the class enum opens with
-       the ordinary class: `%Object.prototype%` is Object.prototype and `%Function.prototype%` is
-       Function.prototype, in every realm that has intrinsics at all. AN ORDINAL WOULD NOT BE BETTER, and that
-       is a judgement rather than an omission: `%Object.prototype~3%` is unique and identifies NOTHING to the
-       reader of a fork census, which is what this name is for, so a semantically empty disambiguator is worse
-       here than an honest absence.
-       REFUSING WHOLESALE — which is what this walk did first — WAS MEASURABLY WORSE THAN EITHER. It landed on
-       the single most common intrinsic in real JavaScript: `Object.prototype` was refused because ShadowRealm's
-       prototype sits in an `Object`-named slot, so `{}.hasOwnProperty`, `Object.prototype.toString.call(x)` and
-       every `for…in` guard stayed unnamed while `Array.prototype` and `String.prototype` named. Measured on the
-       artifact of f96aae21: a three-intrinsic fixture emitted `%Array.prototype%` and `%String.prototype%` rows
-       and left the Object one as a bare `~?[…]` site row.
-       NAMED RESIDUAL, and it is now exactly ONE OBJECT PER SHARED NAME rather than a family: every other slot
-       sharing a name holds JS_NULL, so the only refusals in this engine are `ShadowRealm.prototype` and the
-       `ShadowRealm` constructor. What the next diff builds — if a fork census ever shows one of those as a
-       heavy `~?[…]` row — is a name taken from the intrinsic's own §6.1.7.4 spelling rather than from the
-       brand, which needs a registry this engine does not keep and is not worth building before that row exists.
-       ITS ABSENCE SHOWS as a `~?[…]` row whose subject is reachable only through `ShadowRealm`. */
+    /* `class_name` is the brand ECMA-262 §20.1.3.6 Object.prototype.toString prints, so classes share it:
+       several are named `Object` or `Function`. The name goes to the lowest slot holding an object under it and
+       the others get none, because two intrinsics under one key would let one flow's constraint prune the
+       other's branch. The ordinary classes come first, so `%Object.prototype%` is Object.prototype.
+
+       Named residual. Not covered: ShadowRealm.prototype and the ShadowRealm constructor, the only objects
+       refused. Next diff builds: a name from the intrinsic's own §6.1.7.4 spelling and not from the brand.
+       Absence shows as: a `~?[…]` row in the fork census whose subject is reachable only through ShadowRealm. */
     cname = rt->class_array[i].class_name;
     for (j = 0; j < i; j++) {
         JSValueConst other = want_proto ? ctx->class_proto[j] : ctx->class_ctor[j];
@@ -94392,27 +92356,10 @@ int JS_IntrinsicNameAny(JSContext *ctx, JSValueConst v, char *buf, size_t buf_si
     return n + snprintf(buf + n, buf_size - (size_t)n, "@rl%u", (unsigned)r->creation_ord);
 }
 
-/* ── A REGEXP'S SITE ──────────────────────────────────────────────────────────────────────────────────────────
- *
- * THE SECOND SITE COMPOSER, BESIDE orphan_hash_body, AND A THIRD FOLD OF THE SAME BYTES IS WHAT THIS AVOIDS.
- * A creation name is (SITE, ORDINAL); the ordinal is one mechanism for every class (js_mint_creation_ord) and
- * the SITE is per class, because what a value is 1:N with differs by what created it. A closure's site is the
- * BODY it was instantiated from; a RegExp's is the TEXT THE PAGE WROTE — its pattern and its flag set — which
- * is reproducible by the replay a resumed flow performs for the reason a registered symbol's key is: the
- * page's own bytes produce it again. It is NOT the address, which js_malloc REUSES and which no park carries,
- * and NOT the compiled bytecode's pointer, which is the same objection one field over.
- *
- * EVERY CODE UNIT GOES THROUGH orphan_hash_u32 WHATEVER THE STRING'S STORAGE WIDTH IS. A RegExp's pattern is
- * an ordinary page-built String and js_sub_string KEEPS ITS PARENT'S WIDTH, so `new RegExp("abc")` and `new RegExp(s.slice(2))` over the same three characters can differ in
- * storage width with nothing about the pattern differing at all — and a width-sensitive fold would hand one
- * pattern two sites. That costs no ARM (the ordinal already separates every value one flow mints) and it costs
- * the LOCALITY a site exists for, which is the whole of what makes a site worth composing.
- *
- * THE FLAGS ARE FOLDED BESIDE THE PATTERN AND NOT INSTEAD OF IT, because §22.2.7.2 "RegExpBuiltinExec (
- * regexp, string )" makes `global` and `sticky` decide whether lastIndex is read at all — so two RegExps of
- * one source and two flag sets are two behaviours, and a site that named them alike would put two populations
- * under one label. The flag word is lre_get_flags', read off the bytecode string, which JS_ReadRegExp and the
- * compiler both keep NARROW. */
+/* A RegExp's site, for JS_CreationName: its pattern and its flags, which the page's own bytes reproduce. Every
+   code unit is folded at one width, because js_sub_string keeps its parent's storage width and one pattern must
+   have one site. The flags are folded too, since `global` and `sticky` decide whether lastIndex is read
+   (ECMA-262 §22.2.7.2 RegExpBuiltinExec). The flag word comes from the compiled bytecode (lre_get_flags). */
 static uint64_t regexp_site_hash(JSRegExp *re)
 {
     JSString *pat = re->pattern;
@@ -94426,48 +92373,17 @@ static uint64_t regexp_site_hash(JSRegExp *re)
     return h;
 }
 
-/* ── A PAGE-CREATED VALUE'S CREATION NAME ─────────────────────────────────────────────────────────────────────
- *
- * THE FOURTH NAME SOURCE. The three above it need no ordinal and each says so in its own words: a BODY is 1:1
- * with its position (JS_OrphanHash), an INTRINSIC is a singleton of its realm (JS_IntrinsicName), a REGISTERED
- * SYMBOL is 1:1 with its key by §20.4.2.4's own construction (JS_SymbolRegistryKey). A page-created value is
- * the first that is 1:N with everything about it a program can state, so it is the first that needs a count.
- *
- * IT IS ONE NAME SOURCE OVER SEVERAL CLASSES, AND THE CLASS QUESTION IS THIS FUNCTION'S AND NOT ITS CALLER'S.
- * A caller that had to ask "is it a closure?" and then "is it a RegExp?" would be keeping a list of classes in
- * a file that cannot tell a bound function from a Proxy — the exact reason this function exists rather than
- * JS_OrphanHash. So there is ONE entry, it answers -1 for everything it has no site composer for, and the
- * CLASS NAMESPACE RIDES THE NAME: `fn@` for a closure, `re@` for a RegExp, `ob@` for a plain object, `ar@` for an
- * Array, `sy@` for a Symbol (JSSymbolCreation). Two names can never collide across classes, which is what lets the solver spend this answer under one
- * tag. The list is what a reader greps to find which classes are named, so it is kept current.
- *
- * WHY -1 IS AN ANSWER AND NOT A FAILURE, AND WHY THIS FUNCTION EXISTS AT ALL BESIDE JS_OrphanHash. That
- * function composes the same locator and is handed only what JS_OrphanWalkStep chose, so it DCHECKs on a value
- * with no bytecode body and is right to. This one is asked of EVERY operand of every comparison a page makes,
- * where a C function, a bound function and a Proxy are ordinary input — `arr.some(f.bind(this))` is a line
- * real bundles write, and an assert on it would hand any document an abort switch. `JS_IsFunction` cannot tell
- * those apart; the class table can, and that is the whole content of the guard below.
- *
- * WHAT IT COMPOSES: the SITE, and the ordinal the host minted at creation, which is WHICH OF THE VALUES MADE
- * THERE. The site is PER CLASS and is whatever about that class a replay reproduces — a body locator for a
- * closure, the pattern's own code units and flag word for a RegExp, and for a plain object, which has neither,
- * the position of the page's own running code at the instant it was made (see JSObjectCreation, whose residual
- * is that this last one reproduces within a BUILD and not across one).
- * NEITHER IS AN ADDRESS AND NEITHER IS AN INDEX INTO A SET ANYBODY MUTATES:
- * the locator is (script, line, column, body text) and the ordinal is a fact about the executed prefix of one
- * flow, so a replay reproduces both by reproducing the prefix. That is the requirement §Time-travel-resume
- * states — reproducibility by the replay — rather than uniqueness-in-a-heap, which an address would have and
- * which no park carries.
- *
- * THE SPELLING IS ITS OWN NAMESPACE AND CANNOT BE MISTAKEN FOR THE OTHER THREE, NOR ONE CLASS FOR ANOTHER. It
- * opens with a 3-character class tag (`fn@`, `re@`), where an intrinsic opens `%`, a registered symbol opens
- * `Symbol.for(`, a String operand opens a quote and a Number opens a digit — so the display shapes this name is
- * also spent as stay 1:1 with the identities beside them, which is the invariant concolic.c states at
- * derived_operand_shape and asserts at keyname_record. A class added below takes a tag no other class has, and
- * no consumer anywhere reads the tag back: it separates names and is never parsed.
- *
- * ALLOCATION-FREE and side-effect-free, like the three above: no property is read, so no accessor and no Proxy
- * trap runs, which is what lets a caller with no flow base under it ask the question at all. */
+/* The name of a value the page created: its site and the ordinal minted when it was made. A body, an intrinsic
+   and a registered symbol are each unique under their name, while one site makes many values. The site is a
+   body's locator for a closure, the pattern and flags for a RegExp, and the running code's position for the
+   rest (JSObjectCreation). A replay reproduces both parts.
+
+   The prefix is the class's own: `fn@` closure, `re@` RegExp, `ob@` plain object, `ar@` Array, `sy@` Symbol. It
+   keeps names of two classes apart, and from an intrinsic's `%`, `Symbol.for(`, a string's quote and a number's
+   digit. No consumer parses it. A new class takes a new prefix.
+
+   Returns -1 for a value of any other class. That is ordinary input, since every operand of every comparison is
+   asked. Allocates nothing and reads no property. */
 /* A Symbol the page made with §20.4.1.1 Symbol ( [ description ] ) is named by its creation like a page-created
    object, `sy@<site>#<ordinal>`. A symbol is an atom, which has no member to hold a name, so the runtime keeps the
    name by the atom's address from the call that made it until JS_FreeAtomStruct frees it: open addressing,
@@ -94650,48 +92566,14 @@ JSCreationAbsence JS_CreationNameAbsence(JSContext *ctx, JSValueConst v, const c
     return ord == 0 ? JS_CREATION_ABSENT_NO_ORDINAL : JS_CREATION_NAMED;
 }
 
-/* ── A REGISTERED SYMBOL'S KEY ────────────────────────────────────────────────────────────────────────────────
- *
- * THE THIRD NAME SOURCE, AND THE ONE JS_IntrinsicName ABOVE REFUSES BY NAME. Its own comment already says
- * where this belongs — a registered symbol "is named by the key the PAGE registered it under, which is a
- * page-created name source and not this registry" — and until this function existed that source was STATED
- * and not BUILT, so every `Symbol.for(k)` a page holds answered absent, rendered `?`, and composed no
- * identity at all for any branch over it.
- *
- * IT IS PAGE-CREATED AND IT STILL NEEDS NO ORDINAL, which is the whole reason it can land ahead of the
- * creation-site namer concolic.c's literal_ident still carries a residual for. A creation SITE is 1:N with the
- * values made there — one `{}` in a loop is one site and a thousand objects — so a site alone names a SET, and
- * a constraint recorded about one member would refine a branch over another and the arm would be LOST rather
- * than duplicated. The GlobalSymbolRegistry is 1:1 by the standard's own construction: §20.4.2.4
- * "Symbol.for ( key )" step 4's loop over that List returns the EXISTING symbol for a key already in it, and
- * only step 7 appends a new record — so a key denotes exactly one symbol and the key is its WHOLE name.
- * IN THIS ENGINE THAT LIST IS THE ATOM TABLE, which is what makes the 1:1 a fact about THIS heap rather than
- * a fact about the standard's model: __JS_NewAtom takes its interning path for every atom_type below
- * JS_ATOM_TYPE_SYMBOL, JS_ATOM_TYPE_GLOBAL_SYMBOL is one of them, and the hash-chain walk it performs IS the
- * registry lookup. The standard scopes that List to one AGENT and the atom table is per RUNTIME, so the two
- * boundaries are the engine's to keep aligned; the name is 1:1 with the OBJECT either way, because two keys
- * the intern calls equal are one object here, and the assert below is what says so at the site.
- *
- * WHAT MAKES IT REPRODUCIBLE BY THE REPLAY A RESUMED FLOW PERFORMS, which is the actual requirement rather
- * than uniqueness-in-a-heap: the key is TEXT THE PAGE'S OWN BYTES PRODUCED, so a session that replays the
- * document registers under the same key and reaches the same symbol. Not the address — symbol storage goes
- * back through `js_free_rt` and addresses are REUSED, and no park carries one — and not a position in the
- * atom table, which is a fact about one runtime's intern order at one instant.
- *
- * WHAT IT REFUSES, AND WHY NO VALUE CAN BE NAMED TWICE. A well-known symbol is JS_ATOM_TYPE_SYMBOL below
- * JS_ATOM_END and belongs to JS_IntrinsicName; a `Symbol("x")` the page minted is JS_ATOM_TYPE_SYMBOL above
- * it and is named by its creation like any other page-created value (JSSymbolCreation); a private brand is
- * TYPE_SYMBOL carrying hash 1. All three are disjoint from this one BY atom_type rather than by an ordering
- * its callers have to remember.
- *
- * ALLOCATION-FREE and side-effect-free — the atom struct IS the key's JSString, so the answer is a refcount
- * bump; no property is read, so no accessor and no Proxy trap runs — which is what lets a caller with no flow
- * base under it (a comparison hook is one) ask at all. It is the same value §20.4.2.8
- * "Symbol.keyFor ( symbol )" returns and js_symbol_keyFor composes, reached without running a builtin, so it
- * is not a second answer to one question.
- *
- * Returns the key as a String, OWNED by the caller, or JS_UNDEFINED where `v` is not a registered symbol —
- * the same "no name" answer JS_IntrinsicName's -1 is, and never an error. `v` is BORROWED. */
+/* The key of a registered symbol, `Symbol.for(key)`, as a String owned by the caller, or JS_UNDEFINED when `v`
+   (borrowed) is not one. The key is its whole name, because ECMA-262 §20.4.2.4 Symbol.for returns the existing
+   symbol for a key it already holds. That registry is the atom table here, interned under
+   JS_ATOM_TYPE_GLOBAL_SYMBOL, and the key is text the page's bytes reproduce. A well-known symbol is
+   JS_IntrinsicName's and a `Symbol(x)` is JS_CreationName's; the atom type keeps the three apart.
+
+   Returns what §20.4.2.8 Symbol.keyFor returns, without running it: one reference taken and no property read,
+   so it may be asked where no flow is running. */
 JSValue JS_SymbolRegistryKey(JSContext *ctx, JSValueConst v)
 {
     JSAtomStruct *p;
@@ -95217,27 +93099,13 @@ static void js_promise_resolve_function_mark(JSRuntime *rt, JSValueConst val,
     }
 }
 
-/* §27.5.2.2 NewPromiseResolveThenableJob's JOB, FOR A `then` THIS ENGINE CANNOT CALL. Step 1.b's
-   HostCallJobCallback over an UNKNOWN callee mints an unknown for the RESULT and models no effect on the
-   arguments at all, so the two capabilities it was handed are invoked by nothing — which is why the adopt world
-   is decided by an outcome fork (see PRF_ADOPT_OP) and PERFORMED here. The arm stands in for the CALL'S EFFECT
-   and for nothing else: step 1.b's `resolvingFuncs.[[Resolve]]`, or step 1.c.i's
-   `Call(resolvingFuncs.[[Reject]], undefined, « thenCallResult.[[Value]] »)`.
-   THE THIRD COMPLETION ENQUEUES NOTHING, WHICH IS WHY THIS FUNCTION HAS NO ARM FOR IT. A `then` that returns
-   having called neither leaves the promise pending for ever — the ordinary `{then(){}}` — and a job whose whole
-   body is "settle nothing" has no observable effect to be scheduled, so the ask simply does not enqueue one.
-   IT IS A JOB AND NOT AN INLINE SETTLEMENT BECAUSE §27.5.2.2'S OWN NOTE REQUIRES IT: "This Job uses the
-   supplied thenable and its then method to resolve the given promise. This process must take place as a Job to
-   ensure that the evaluation of the then method occurs after evaluation of any surrounding code has
-   completed." What the fork decides is WHICH completion; WHEN it lands is this enqueue's, exactly as it is for
-   a `then` the engine can call — and the ordering is observable, so deciding early and settling early are two
-   different things and only the first is what the fork does.
-   STEP 1.a IS PERFORMED RATHER THAN SKIPPED, and the fresh pair is not a formality: the OUTER resolving
-   function latched at step 2.c before it ever reached the ask, so settling through it would be a silent no-op
-   and this promise would stay pending on EVERY arm. The call runs as a CALL-ROOT FLOW for the reason every
-   other settle in this file does — a capability's resolve is the page's code where a subclass wraps it, and
-   the native one is a step machine whose own `then` read is a request, so settling from C would run that read
-   with no flow base. */
+/* ECMA-262 §27.5.2.2 NewPromiseResolveThenableJob's job for a `then` that cannot be called because it is
+   unknown. The PRF_ADOPT fork decided which capability it calls, and this performs that, in place of step 1.b's
+   call or step 1.c.i's rejection. The third outcome, neither, enqueues no job.
+
+   It is a job because the section requires the settlement to come after the surrounding code. Step 1.a's fresh
+   pair is needed, since the outer resolving function has already latched (step 2.c). The call runs as a
+   call-root flow, because a capability's resolve may be page code. */
 static JSValue js_promise_unknown_thenable_job(JSContext *ctx, int argc, JSValueConst *argv)
 {
     JSValue funcs[2];
@@ -95277,23 +93145,12 @@ _Static_assert(offsetof(JSPromiseResolveFn, hdr) == 0, "JSStepHdr must be first 
 _Static_assert(sizeof(JSPromiseResolveFn) == sizeof(JSStepHdr) + 2 * sizeof(JSValue),
                "a field added to JSPromiseResolveFn is audited for its definition's plain_rest");
 
-/* WHICH STEP OF THE PAIR EACH STAGE RESTS AT. ONE machine, TWO algorithms — which of them this is comes from the
-   CLASS, so one list names both and the reject half never reaches any stage past PRF_HEAD.
-   THE STAGE LABELS AND THE COMMENTS BESIDE THEM DISAGREED FOR A WHOLE EDITION, and that is the argument for the
-   declaration in one sentence. CreateResolvingFunctions builds resolveSteps and rejectSteps as ABSTRACT
-   CLOSURES under steps 2 and 4, so their own steps are LETTERED (2.a-2.m, 4.a-4.e) — there is no flat 1-15 list
-   to be one low against any more. The labels here were moved to that lettering; every comment in the body was
-   left behind at the flat numbering of the edition before it, and each of them read as authoritative. A stage
-   that DECLARES its step is checked by the driver at every rest; a comment is checked by nobody.
-   PRF_THEN names a RANGE because the machine rests inside the only page-visible operation in it: the `then`
-   read parks there, and steps 2.g-2.m that follow run no user code at all — the thenable's `then` is ENQUEUED
-   as a job rather than called. It is named rather than called "the last stage", because a stage added between
-   them would re-point that description in silence; PRF_ADOPT is exactly such an addition.
-   PRF_ADOPT NAMES A DIFFERENT ALGORITHM, which is why it is a stage of this machine and not of another: the
-   two forks are asked of ONE operand, neither is ever outstanding while the other is, and only the FIRST is a
-   question about 27.5.1.3 at all — the second is what §27.5.2.2's job does with the `then` the first one
-   established. They are two stages rather than two asks in one because a resume point is a STAGE (see
-   step_fork_answered_stage): a sibling of the second ask re-entering at the first would consume its answer. */
+/* The stages of a promise's resolving functions. The class says which of the pair this is: a reject never
+   passes PRF_HEAD. The labels cite ECMA-262 §27.5.1.3 CreateResolvingFunctions, whose resolveSteps are 2.a-2.m
+   and rejectSteps 4.a-4.e. PRF_THEN rests only at the `then` read, since steps 2.g-2.m run no page code.
+
+   PRF_ADOPT asks about §27.5.2.2's job and is a stage of its own, because a fork's sibling resumes at a stage
+   and must not consume the other fork's answer. */
 #define PRF_STAGES(X) \
     X(PRF_HEAD, "27.5.1.3 steps 4.a-4.d / steps 2.a-2.f (the pair fires ONCE; a reject settles here, and " \
                 "so does a self resolution or a non-Object resolution)") \
@@ -95319,40 +93176,14 @@ static const char *const js_promise_resolvefn_steps[] = { PRF_STAGES(JS_STEP_STA
    Outcome 0 stays the one that terminates, for step_fork_run's numbering rule. */
 enum { PRF_THENABLE_FULFIL = 0, PRF_THENABLE_ADOPT, PRF_THENABLE_THROWS };
 
-/* AND THE ADOPT WORLD'S OWN FORK, ASKED OF THE SAME OPERAND AND SHARING NOTHING WITH THE ONE ABOVE. The
-   constraint key is (operand, OPERATION, completion), so the operation string is what keeps the two apart: a
-   flow that has answered "this unknown IS a thenable" has said nothing whatever about what its `then` does
-   with the capabilities it is handed, and a shared string would let the first answer decide the second.
-   THE THREE COMPLETIONS ARE WHAT THE PAGE CAN OBSERVE OF `promiseToResolve`, WHICH IS NOT WHAT §27.5.2.2'S
-   PROSE ENUMERATES. Its job has a normal arm (step 1.d) and an abrupt one (step 1.c), and counting those gives
-   TWO — the count this file carried while it was only ever prose. A normal completion is not a settlement: a
-   `then` that returns having called neither capability leaves the promise PENDING, which is the ordinary
-   `{then(){}}` a browser really does leave pending for ever and is a world neither of the job's own arms
-   names. So the partition is over the promise's STATE and not over the algorithm's text:
-     0  resolve was called first — the promise adopts whatever it was handed;
-     1  reject was called first — including a `then` that THREW having called neither, because step 1.c.i
-        rejects with the thrown value rather than propagating it;
-     2  neither was called — the promise stays pending, and nothing is enqueued at all.
-   A THROW ADDS NO FOURTH COMPLETION, and the reason is the latch rather than an argument about likelihood:
-   steps 2.a/2.c and 4.a/4.c empty `promiseOrEmpty.[[Value]]` on the FIRST call, so a `then` that calls resolve
-   and then throws reaches step 1.c.i's reject as a no-op and is INDISTINGUISHABLE, to the page, from one that
-   merely called resolve. Which capability was called FIRST is the whole of what is observable, and that is a
-   three-way partition however many times the callee calls them.
-   Outcome 0 is "resolve was called", and it is forced by the same numbering rule as PROTO_CHAIN_ENDS and as the
-   ask above it, read against these three completions. 0 is the ordinary completion, so it must be an arm that
-   lets a run FINISH ITS BUSINESS: outcome 2 settles nothing, so every reaction registered on this promise and
-   every `await` of it would be left standing. Of the two that do settle, the reject arm takes
-   the `.catch` path and SKIPS every `.then` handler behind it — the burial §Attacker-sources exists to
-   prevent, and the very surface the read at PRF_HEAD was performed on the example to reach. So the arm that
-   both settles and carries the page on is the ordinary one, which is also what makes the two
-   asks in this stage agree: at both of them, outcome 0 is "the promise fulfils and the program goes on".
-   AND OUTCOME 0 TERMINATES RATHER THAN REGRESSING. The value it settles with is another unknown, so the fresh
-   resolving function re-enters this machine at PRF_HEAD and reaches this stage again — where the ordinary arm
-   is the ask above's outcome 0, "not a thenable", and fulfils. Two passes, not a walk.
-   UNDER A FORKING POLICY THAT CHAIN IS UNBOUNDED, AND THAT IS THE DESIGNED ANSWER RATHER THAN AN OVERSIGHT:
-   each arm-0 sibling mints a DISTINCT derivation and asks the thenable question of it, exactly as iterating an
-   unknown collection forks per iteration. §NO BOUNDS forbids the seen-set that would end it; what ends it in
-   practice is the WFQ, since the tail emits nothing new and is outranked and paged. */
+/* What an unknown thenable's `then` does with the capabilities it is given. It has its own operation string, so
+   the answer to "is it a thenable?" does not decide it. The outcomes are what a page can observe of the
+   promise: resolve was called first, reject was called first (or `then` threw having called neither), or
+   neither, which leaves it pending. A throw after a call adds nothing, because the first call latches.
+
+   Outcome 0 is resolve, the one that settles the promise and carries on into its `.then` handlers. Its value is
+   another unknown, which comes back through this machine, where "not a thenable" is the ordinary answer and
+   fulfils. */
 #define PRF_ADOPT_OP "27.5.2.2 what an unknown thenable's `then` calls"
 enum { PRF_ADOPT_RESOLVE = 0, PRF_ADOPT_REJECT, PRF_ADOPT_PENDING };
 
@@ -95401,53 +93232,15 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
             JS_FreeValue(ctx, err);
             return 0;
         }
-        /* STEPS 2.e AND 2.f ARE ASKED OF THE VALUE THE RUN OBSERVED, AND ASKING THEM OF THE SOLVER'S STAND-IN
-         * INSTEAD IS WHY AN AWAITED REPLY NEVER ARRIVED.
-         *
-         * An unknown is a real JSObject of the solver's own class, and that class is CALLABLE — a call the page
-         * WROTE over an unknown has to yield an unknown rather than end the program (`cookie.indexOf(…)`). Its
-         * exotic [[Get]] answers every name with another unknown, so `Get(resolution, "then")` answered a
-         * CALLABLE one for every unknown there has ever been, step 2.i took its true arm, and steps 2.j-2.l
-         * adopted the promise into a `then` this engine CANNOT RUN: calling an unknown yields an unknown and
-         * never invokes the resolving functions it was handed. The promise then never settles — not rejected,
-         * not fulfilled, no error, nothing parked. Every `.then(r => r.json()).then(…)` and every
-         * `await r.json()` stopped at the first reaction, which is the shape essentially every bundle reads a
-         * config with, and the whole reply-learning surface behind it was silently never reached.
-         *
-         * IT IS THE SAME DEFECT `typeof` ALREADY HAS A HOOK FOR, one predicate along: the branch was decided by
-         * the solver's REPRESENTATION rather than by the value. And it is the reply channel's version of what
-         * the published-state channel's key rule fixed for `%Symbol.toPrimitive%` — a key the LANGUAGE reads,
-         * missing on a record, answered as though the page had named it. The channel cannot tell those apart
-         * for `then`, which is an ordinary string a server may legitimately send, so the correction belongs
-         * HERE, at the one reader that knows the read is the language's.
-         *
-         * SO THE READ IS PERFORMED ON THE EXAMPLE — the concrete value this run computed by running the real
-         * codec on the real bytes. That is not a shortcut past the read: it is the read the spec describes,
-         * because the example is an ordinary object whose PROTOTYPE THE PAGE OWNS, so an
-         * `Object.prototype.then` gadget is reached and runs on the tramp exactly as step 2.f requires — where
-         * today it is unreachable, the exotic having answered before the chain was ever walked. What is
-         * fulfilled with stays the UNKNOWN (cb[1]), because handing the page the plain record would concretize
-         * every gate over its members and lose the surface behind them.
-         *
-         * AN EXAMPLE THAT IS NOT AN OBJECT IS STEP 2.e, over what the value IS: `text()`'s reply stands for a
-         * String, and a String fulfils without any `then` read at all.
-         *
-         * AND AN UNKNOWN WITH NO EXAMPLE IS THE FORK, AND IT GETS A STAGE OF ITS OWN BECAUSE STEP 2.a IS A
-         * ONCE-ONLY GATE. IsCallable over it is genuinely undetermined — a server's inline script can write a
-         * function into a record it publishes — so neither arm is contradicted, and §Solver-half's answer to
-         * that is that BOTH run.
-         *
-         * WHERE THE ASK GOES IS DECIDED BY WHERE THE SIBLING COMES BACK, and that is not a detail of this
-         * machine. The step driver snapshots the flow AT the ask, so the sibling re-enters this function at
-         * the stage the ask was made in, and step 2.a of 27.5.1.3's resolveSteps reads
-         * "If promiseOrEmpty.[[Value]] is empty, return undefined" — which step 2.c has already made true by
-         * the time the head reaches here, because emptying that field IS the [[AlreadyResolved]] latch. A sibling
-         * re-entering ABOVE that line therefore takes 2.a's early return and settles NOTHING — the adopt arm
-         * would be minted, ranked and scheduled, and would do nothing at all, which is §scheduler's razor
-         * (a work item that is dropped rather than run is a cap, however it is spelled). So the head advances
-         * to PRF_THENABLE and YIELDS rather than asking here: the parent and the sibling then enter the fork
-         * by the ONE path, past 2.a, past the latch and past the self-resolution test, which is also why that
-         * stage needs no re-entry shape of its own to reason about. */
+        /* Steps 2.e and 2.f are asked of an unknown's example, the value this run observed, and never of the
+           unknown object: its exotic [[Get]] answers a callable unknown for every name, so every promise would
+           adopt a `then` that never settles it. The read is still the specified one, since the example's
+           prototype is the page's and an `Object.prototype.then` is reached. The promise is fulfilled with the
+           unknown itself (cb[1]), so its members still fork. An example that is not an Object fulfils by step
+           2.e.
+
+           An unknown with no example is a fork, asked at PRF_THENABLE. It cannot be asked here: a sibling resumes
+           at the stage of the ask, and step 2.a would return at once because step 2.c has already latched. */
         if (js_value_is_concolic(resolution)) {
             JSValue ex;
             /* Step 2.e over what the value can be: an unknown whose type set on this flow holds no Object (a body's
@@ -95480,24 +93273,10 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
         return 6;   /* GETPROP: step 2.f's Get(resolution, "then"), which is where the machine RESTS */
     }
     if (m->hdr.stage == PRF_THENABLE) {
-        /* 27.5.1.3 CreateResolvingFunctions ( toResolve ) STEP 2.i, ASKED OF A RESOLUTION THIS RUN OBSERVED
-           NOTHING ABOUT. There is no example to perform step 2.f's read on, and performing it on the UNKNOWN
-           is the exact defect the head of this machine exists to avoid — the exotic [[Get]] answers a CALLABLE
-           unknown for every name, so 2.i would take its true arm for every unknown there has ever been. What
-           is undetermined is therefore not a VALUE but which of the algorithm's three completions this world
-           reaches, which is what the outcome seam is: 2.i's "Perform FulfillPromise(promise, resolution)", 2.k's
-           NewPromiseResolveThenableJob, or 2.g's RejectPromise over an abrupt `then` read.
-           OUTCOME 0 IS "NOT A THENABLE", which is step_fork_run's one numbering rule read against this
-           predicate: outcome 0 is the ordinary completion, so it must be the one that terminates.
-           It is also the arm the PARENT keeps, and that falls out rather than being chosen — the seam's
-           elimination walk asks position 0 first when `real` is unstated, and the arm that ends the walk at
-           an engine-spelled predicate is the runner's.
-           `real` IS `JS_OUTCOME_REAL_UNSTATED` AND THAT IS A POSITIVE STATEMENT, NOT A GAP. `real` is the
-           completion this operation reaches when RUN ON THE OPERAND'S EXAMPLE, and this stage is reached only
-           where there is no example — so an ask here has none by construction. Stating 0 would claim that a
-           session carrying real values fulfils, which is the same invention as picking `6` for `x>5`: nothing
-           observed says it, and it would additionally mark the sibling FORCED on evidence that does not
-           exist. */
+        /* Step 2.i for an unknown with no example: a fork over the algorithm's three completions,
+           FulfillPromise (2.i), NewPromiseResolveThenableJob (2.k) and RejectPromise for an abrupt `then` read
+           (2.g). Outcome 0 is "not a thenable", the ordinary completion. `real` is unstated because there is no
+           example to run the operation on, and stating 0 would mark the sibling as forced on no evidence. */
         JSValueConst resolution = step_arg(&m->hdr, 0);
         int arm, r;
 
@@ -95548,23 +93327,10 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
         return JS_STEP_YIELD;   /* "I have more work; re-enter me" — see the stage below */
     }
     if (m->hdr.stage == PRF_ADOPT) {
-        /* §27.5.2.2's JOB OVER A `then` THIS ENGINE CANNOT CALL — steps 2.j-2.l with the CALL at the end of
-           them replaced by a fork over what it does. That job's step 1.b calls `then`, and calling an unknown
-           mints a derived unknown for the RESULT while modelling no effect on the arguments at all
-           (js_concolic_call_def is where the result is minted and where that absence lives), so
-           the two capabilities it was handed would be invoked by nothing and this promise would settle NEVER.
-           The capability that world needs sits one level below the promise — what an unknown CALLEE does with
-           a capability it was handed — and it is an OUTCOME FORK rather than a model of the callee, asked
-           where a resume point exists and answered per flow like every other undetermined completion.
-           2.h IS NOT SKIPPED, IT IS ANSWERED BY THE ASK ABOVE. `thenAction` is `Get(resolution, "then")` and
-           this machine reaches here only where that read has no value to be performed on — the exotic [[Get]]
-           answers a CALLABLE unknown for every name, which is the defect the head of this machine exists to
-           avoid — so what 2.i needs of it is its CALLABILITY, and that is exactly what the thenable ask's arm
-           1 states. Reading it anyway, to hand a value to a job that will not call it, would be asking the
-           representation the question the fork just answered.
-           `real` IS UNSTATED HERE FOR THE STAGE ABOVE'S REASON AND ONE MORE OF ITS OWN: there is no example to
-           run the operation on, and the operation is not one this engine could run on an example anyway —
-           what a callee does with a capability is the page's, not a codec's. */
+        /* Steps 2.j-2.l for a `then` that cannot be called: calling an unknown yields an unknown and never
+           invokes the capabilities, so what it does with them is asked as a fork (PRF_ADOPT_OP). The previous
+           stage's answer says that the `then` is callable, so it is not read. `real` is unstated because there
+           is no example, and what a callee does with a capability is the page's in any case. */
         JSValueConst resolution = step_arg(&m->hdr, 0);
         int adopt, ar;
 
