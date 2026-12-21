@@ -5571,19 +5571,18 @@ static int propose_row(const char *read)
     return -1;
 }
 
-/* A candidate's or a verification's world answers its source with the delivery, which is its input: no proposal
-   is made there. */
+/* A component the world delivers answers its delivery; every other read of a candidate's world takes the proposal its
+   exploring flow took, as concolic_propose_present's does, since the candidate replays that flow's path. */
 char *concolic_propose_read(JSValueConst v)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
-    const Flow *f = flow_running();
     const char *base;
     int row;
 
-    if (!c || !c->root || !f || f->cand_src || root_declared_count(c->root) != 1) return NULL;
+    if (!c || !c->root || !flow_running() || root_declared_count(c->root) != 1) return NULL;
     base = concolic_delivery_base(c->root);
     row = base ? src_row(base, strlen(base)) : -1;
-    return propose_base(row) ? base_read_ident(row) : NULL;
+    return propose_base(row) && !concolic_src_delivering(g_srcs[row].src) ? base_read_ident(row) : NULL;
 }
 
 int concolic_read_facets(const char *read)
