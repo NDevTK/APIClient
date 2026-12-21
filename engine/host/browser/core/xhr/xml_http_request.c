@@ -1,50 +1,18 @@
-/* XMLHttpRequest — the XMLHttpRequest Standard §3, built outward from its STATE MACHINE.
- *
- * WHY THE STATE MACHINE IS THE COMPONENT. Every member of §3 is defined by which of the five states it is legal
- * in and what it throws otherwise: `send()` on an unopened object is an "InvalidStateError", `responseText` on
- * a `responseType` of "blob" is another, `withCredentials` after send() a third. A component written outward
- * from the member list gets each of those as a per-member `if` that some member will be missing; written
- * outward from the state, the states are ONE record and every member reads it.
- *
- * WHAT A FLOW OWNS HERE. The record is per-object C behind a class opaque, so it writes where no property hook
- * can see — the same shape §COW's rule is about — so a write takes it through `xhr_of_for_write`, which captures
- * it first, and a read through `xhr_of` captures nothing. Everything the record holds
- * that a flow can CHANGE is a JSValue: the method, the URL, the two header lists, the received bytes, the
- * response object. A malloc'd string there would be reverted as a POINTER by a context switch and leaked by
- * the arm that allocated it — the leak the runtime's own GC walk cannot see. The header lists are JS Arrays of
- * [name, value] pairs for the same reason MessagePort's queue is one: their mutations are property writes the
- * delta already captures, and the snapshot machinery already carries them to the cold tier.
- *
- * SYNCHRONOUS send() IS A SUSPEND POINT, and it is the interesting case for this engine rather than the awkward
- * one. §3.5.6's synchronous arm says "Pause until either processedResponse is true or … timeout"; a pause is
- * exactly what a flow does at an `await` or a loop back-edge. So the request is placed with the host through
- * engine_host_request — the one rendezvous in this engine that BLOCKS a flow (flow_blocked), which is what a
- * fetch's own pending register deliberately does not do — and the machine yields until the answer lands.
- * Siblings run meanwhile. The ASYNCHRONOUS arm places the identical request from a TASK, so this component has
- * ONE network edge and not two: the only difference between the two modes is who is waiting on it.
- *
- * THE ENGINE HOLDS NO NETWORK POLICY. SECURITY.md puts every byte behind the trusted zone, so this component
- * states the request (method, URL, headers, body) and the host decides SOP, CORS, method and credentials. There
- * is no `if` here about any of them — `withCredentials` is recorded and sent as part of the request, never
- * enforced.
- *
- * THE XML ARM of "set a document response" runs core/xml/xml_parse.h, which is the ONE XML parse in this
- * engine and is shared with HTML §8.5.1 `parseFromString` and §7.5.3's loader. What is THIS section's own is
- * the CONSEQUENCE of a failure: step 6 says to return null, so an ill-formed document leaves `responseXML`
- * null — where §8.5.1 instead builds a `parsererror` document over the identical report. The two must not be
- * made to agree; they are two standards answering for two different callers.
- *
- * WHAT IS ABSENT AND WHY, stated rather than stubbed:
- *   - `timed out` is a real flag with the whole request-error path behind it, and nothing sets it: under this
- *     engine's virtual clock (timer.h) time moves only when the event loop has nothing runnable, so a placed
- *     request is always answered before the clock can reach the timeout. That is the honest consequence of the
- *     clock, not a missing branch.
- *   - REDIRECTS are the host's, so `responseURL` reports the request URL: the reply carries no final URL to
- *     report and inventing one would be a value the code did not compute.
- *   - The upload's PROGRESS events report the request body's length transmitted in one go, because the host
- *     answers a request whole. `loadstart`/`progress`/`load`/`loadend` on the upload object all fire; there are
- *     no intermediate chunk lengths to report because there are no chunks.
- */
+/* XMLHttpRequest Standard §3 "Interface XMLHttpRequest". One record per object (XhrData) holds the five-state
+   machine and every associated value, and each member reads it.
+
+   The record is C behind a class opaque, where no property hook sees a write, so a write takes it through
+   xhr_of_for_write, which captures it into the running flow's delta; a read through xhr_of captures nothing.
+   Every field a flow changes that owns memory is a JSValue, since a raw pointer would leak or dangle when a
+   delta reverts it. The header lists are JS Arrays for the same reason.
+
+   A synchronous send() blocks its flow on the zone's answer (engine_host_request) while siblings run. An
+   asynchronous one places the same request and is answered by a task. The component states each request in full
+   and decides none of SOP, CORS or credentials, which are the trusted zone's (SECURITY.md).
+
+   An unsuccessful XML parse leaves `responseXML` null (§3.6.6), where HTML §8.5.1's parseFromString builds a
+   `parsererror` document from the same report. A request body is transmitted in one piece, so the upload object
+   fires one `progress`. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,12 +36,12 @@
 #include "core/fetch/fetch.h"
 #include "core/fetch/headers.h"
 #include "core/fetch/port_blocking.h"
-#include "core/fetch/reply_source.h"   /* the ONE spelling of a reply's source identity — shared with Fetch */
+#include "core/fetch/reply_source.h"   /* the spelling of a reply's source identity, shared with Fetch */
 #include "core/fetch/request.h"
 #include "core/file/blob.h"
 #include "core/html/form_data.h"
-#include "core/infra_json.h"   /* §3.6.9 step 7's parse JSON from bytes */
-#include "core/html/html_parse.h"   /* the ONE place a Document is parsed — that header owns the token bytes */
+#include "core/infra_json.h"
+#include "core/html/html_parse.h"   /* the one place a Document is parsed */
 #include "core/mime/mime_type.h"
 #include "core/url/url.h"
 #include "core/url/url_search_params.h"
@@ -84,12 +52,11 @@
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "solver/cow.h"
-#include "solver/endpoint.h"   /* the @H surface — every request host-edge funnels one endpoint into it */
+#include "solver/endpoint.h"   /* the @H surface: each request records one endpoint */
 #include "solver/engine.h"
-#include "solver/reply_decode.h"   /* what a reply BODY teaches — see xhr_take_reply, and that header
-                                      for why this door had to call it rather than be reached from one */
-#include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
-#include "core/xml/xml_parse.h"        /* the ONE place an XML document is parsed — shared with §8.5.1 and §7.5.3 */
+#include "solver/reply_decode.h"   /* what a reply body teaches (xhr_take_reply) */
+#include "core/dom/node_interface.h"
+#include "core/xml/xml_parse.h"        /* shared with HTML §8.5.1 and §7.5.3 */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
@@ -102,23 +69,14 @@ enum { RT_EMPTY = 0, RT_ARRAYBUFFER, RT_BLOB, RT_DOCUMENT, RT_JSON, RT_TEXT };
 IDL_ENUM_VALUES(RT_NAME, "", "arraybuffer", "blob", "document", "json", "text");
 
 typedef struct {
-    /* §3's associated values. Every one a flow can write is a JSValue, for the reason the file comment gives. */
+    /* §3's associated values. */
     JSValue upload;            /* the XMLHttpRequestUpload object (owned) */
-    /* §3's REQUEST METHOD — a JS string, UNKNOWN EXTERNAL INPUT, or JS_NULL before open().
-       The unknown is not a hole: XHR §3.5.1 The open() method step 11.2 sets this to the method its
-       step 4 normalized, and over an argument the declaration crossed unconverted that normalization is
-       a DERIVATION whose result is unknown in every world (see OPEN_METHOD_OP). Every reader below
-       therefore states what it does with one; a reader that assumed a String defaulted it, and a method
-       nobody computed reported as `GET` is the wrong report rather than a partial one. */
+    /* The request method: a JS string, JS_NULL before open(), or the unknown §3.5.1 step 4 derives from an
+       unknown argument (OPEN_METHOD_OP). A reader states what it does with an unknown and never defaults it. */
     JSValue method;
     JSValue url;               /* request URL, serialized — a JS string, JS_NULL before open() */
-    /* THE URL AS THE PAGE COMPUTED IT, which the serialization above cannot be. XHR §3.5.1 The open() method
-       step 11.3 is "Set this's request URL to parsedURL", so `url` is a `url_serialize` result of that record
-       and a plain string has no example behind it.
-       `fetch()` keeps both for exactly this reason (core/fetch/fetch.c §5.4: the CONCOLIC goes to the @H
-       surface, its SHAPE goes to the network edge), and an address an XMLHttpRequest built out of unknown
-       input must reach that surface the same way or the endpoint is a hole with no value in it. JS_NULL where
-       open() was handed a plain string — a POSITIVE statement (this address is exactly what `url` says). */
+    /* The address argument as the page computed it, for the @H surface: the concolic whose parse `url` holds,
+       or JS_NULL where open() was given a plain string. */
     JSValue url_src;
     /* author request headers — an Array of [name, value, root, example, shape]: core/fetch/headers.h's
        HeaderEntry as JS values. `shape` is true where `value` is an unknown's display shape; `root` is that
@@ -138,12 +96,8 @@ typedef struct {
     JSValue response_headers;  /* the response's header list — an Array of [name, value] */
     JSValue status_text;       /* the response's status message — a JS string */
     JSValue response_url;      /* the response's URL — a JS string */
-    /* §3's RECEIVED BYTES, and they are BYTES: an ArrayBuffer, which is what a byte sequence is in this heap.
-       It was a JS string, so the response reached every reader below already decoded — by whichever zone built
-       the reply record, with UTF-8 and no charset — and §3.6.6's "get a text response", whose entire job is to
-       decode with the FINAL encoding, was decoding a re-encoding of that. `responseType = "arraybuffer"` copied
-       the same round trip out to the page as the server's bytes. */
-    JSValue received;          /* §3's received bytes — an ArrayBuffer */
+    JSValue received;          /* §3's received bytes, undecoded: §3.6.6 "get a text response" decodes them with
+                                  the final encoding. */
     JSValue response_object;   /* the response object — an object, or JS_NULL for §3's null */
     /* §3's timeout, in milliseconds: the Number §3.5.3's setter placed, or the unknown its `unsigned long`
        conversion derived (core/idl_args.h's IDL_CONCOLIC_DERIVES). */
@@ -158,7 +112,7 @@ typedef struct {
     uint8_t  cross_origin_credentials;
     uint8_t  response_type;
     uint8_t  response_object_failure;   /* §3's response object being `failure` rather than an object */
-    uint8_t  network_error;             /* the response IS §3's initial "network error" */
+    uint8_t  network_error;             /* the response is §3's initial "network error" */
     uint8_t  aborted;                   /* the response's aborted flag */
     /* The received bytes are the attacker's server's, written through the world's serve act
        (fetch_reply_attacker_served_is), so they are that attacker source's delivered value (xhr_reply_content). */
@@ -173,37 +127,20 @@ typedef struct {
        withdrawn, so both cancel it. */
     int32_t  timeout_timer;
     uint8_t  timeout_armed;
-    /* WHAT §3.5.6 STEP 6'S REQUEST IS EVIDENCE OF, TAKEN ONCE WHERE THAT STEP RUNS — one of solver/pending.h's
-       PROV_*, or -1 before there is a request to grade. CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE makes the
-       grade a fact about the REQUEST, and §scheduler says an operation that becomes a work item takes its
-       inputs with it rather than reading them back off the object it acts on — which is exactly what an
-       XMLHttpRequest does: step 6 composes the request on one turn and the reply lands on another, with the
-       flow parked in between. So every consumer below reads THIS rather than asking the running path again,
-       and the three that used to ask separately (the trusted zone's record, the @H sighting, and the reply
-       this diff teaches the engine to learn from) cannot come apart.
-       -1 AND NOT ZERO, WHICH IS THE WHOLE REASON THE SENTINEL IS SIGNED: `calloc` leaves 0 and 0 is
-       PROV_OBSERVED, the STRONGEST of the three — so an ungraded request would report as one a real client
-       made, which is the fabrication §@H names. */
+    /* What §3.5.6 step 6's request is evidence of: one of solver/pending.h's PROV_*, taken once where the
+       request is composed, because its reply lands on a later turn. Every consumer reads it from here. -1 until
+       a request is composed, since 0 is PROV_OBSERVED, the strongest grade. */
     int8_t   request_prov;
-    /* …AND WHETHER THAT REQUEST'S ADDRESS MAY REST ON A WITNESS THIS ENGINE CHOSE, taken at the SAME line and
-       for the SAME reason — solver/flow.h's `path_pinned`, through solver/engine.h's
-       `engine_pinned_of_running_path`. A SECOND field and never a fourth word on the one above: the provenance
-       says what a REPLY IS WORTH and this says whether the ACT MAY BE SPENT, and CLAUDE.md
-       §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS is what one token carrying both would be.
-       It is asked on the provenance's line so both describe the path as it stood when the request was
-       composed, and every consumer below takes it from here.
-       -1 FOR THE SENTINEL, for the field above's reason and not merely for symmetry: `calloc` leaves 0, and 0
-       is `unpinned`, which is the word that lets a widened origin SPEND the act. An ungraded request would be
-       fired rather than refused. */
+    /* Whether that request's address may rest on a witness the engine chose (engine_pinned_of_running_path),
+       taken with the grade. -1 until then, since 0 is `unpinned`, which lets a widened origin send the request. */
     int8_t   request_pinned;
-    /* …and whose act the request is (solver/engine.h's `engine_driven_of_running_path`), taken on the same
-       line for the same reason; -1 until §3.5.6 step 6 composes a request, since 0 (`undriven`) would let a
-       drive's request fire as the page's own. */
+    /* Whose act the request is (engine_driven_of_running_path), taken with the grade; -1 until then, since 0
+       (`undriven`) would let a drive's request fire as the page's own. */
     int8_t   request_driven;
-    /* WHETHER `url` IS BYTES THE REQUEST MAY BE SENT TO — core/fetch/fetch.h's FetchAddressClass, decided where
-       XHR §3.5.1 The open() method step 7 parses the URL. An argument composed out of unknown input is parsed
-       from its example where it has one (the address that session sends) and is otherwise UNKNOWN, its `url`
-       then being the parse of its display shape, kept only as the request's identity. 0 before open(). */
+    /* Whether `url` is bytes the request may be sent to (core/fetch/fetch.h's FetchAddressClass), decided by
+       §3.5.1 step 5's parse. An argument composed from unknown input is parsed from its example where it has
+       one, and is otherwise UNKNOWN, `url` then being the parse of its display shape and only the request's
+       identity. 0 before open(). */
     uint8_t  url_address;
 } XhrData;
 
@@ -220,9 +157,8 @@ static int g_set_timeout_id = -1, g_set_with_credentials_id = -1, g_set_response
 static int g_response_getter_id = -1, g_response_xml_getter_id = -1;
 static int g_run_stepid = -1;      /* the fetch/response lifecycle machine, minted as a closure per send() */
 
-/* THE RECORD TIME-TRAVELS. Every field above is state a flow writes — an arm that sends must not have sent for
-   its sibling — so a write takes the record through the write accessor, which captures it first. The offset list
-   is the same list the finalizer frees and the gc_mark walks. */
+/* Every field is state a flow writes, so a write goes through the capturing accessor. The finalizer and gc_mark
+   walk the same offsets. */
 #define XO(f) (uint16_t)offsetof(XhrData, f)
 static const uint16_t XHR_VALS[] = {
     XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_root),
@@ -231,69 +167,22 @@ static const uint16_t XHR_VALS[] = {
 };
 static const CowRecord XHR_REC = { sizeof(XhrData), XHR_VALS, (int)(sizeof(XHR_VALS) / sizeof(XHR_VALS[0])) };
 
-/* ---- XHR §3.2 Garbage collection -----------------------------------------------------------------------
- *
- * THE STANDARD, VERBATIM: "An XMLHttpRequest object must not be garbage collected if its state is either
- * opened with send() invoked being true, headers received, or loading, and it has one or more event listeners
- * registered whose type is one of readystatechange, progress, abort, error, load, timeout, and loadend." Those
- * seven types are the WHOLE of the listener half and this is the one place they are stated; nothing below
- * tests them one at a time. `xhr_gc_window` is the READINESS half, and it is the same three-state disjunction
- * §3.5.7 The abort() method's step 2 tests, so both read it here rather than spelling it twice.
- *
- * WHAT DISCHARGES IT IS A REFERENCE AND NOT A FLAG. "Must not be garbage collected" is a statement about
- * REACHABILITY, and this collector has no predicate to consult — Blink answers §3.2 with
- * ActiveScriptWrappable's HasPendingActivity, which is a hook quickjs does not have — so the only honest
- * expression of it is a real reference from something already reachable. There is one, and it is the LIFECYCLE
- * MACHINE: xhr_run_closure captures the object at XHR_CD_OBJECT, and that closure is owned for exactly as long
- * as §3.5.6 The send() method's fetch, processResponse and handle response end-of-body have work left —
- * by the enqueuing flow's own job record for an asynchronous send(), and by the calling machine's `fn` (which
- * its `visit` declares) for a synchronous send() and for §3.5.7's error mode. A flow's job queue is held by
- * the scheduler's C state rather than by anything in the heap graph, so nothing subtracts those references and
- * the object below them is rooted for the whole window.
- *
- * THE ENGINE'S RULE IS BROADER THAN §3.2'S, DELIBERATELY, AND THAT IS THE ANSWER RATHER THAN A STAGE ON THE
- * WAY TO ONE. The machine holds the object whether or not one of the seven listeners is registered, because
- * the machine exists to run the request and not to answer §3.2. §3.2 FORBIDS collecting and never requires it,
- * so a broader retention conforms; what it costs is that an in-flight XMLHttpRequest nobody listens to is held
- * until its machine finishes, which the request it is waiting on bounds.
- *
- * SO IT IS NOT NARROWED TO THE CONJUNCTION, BECAUSE THE CONJUNCTION GOING FALSE LICENSES NOTHING. This block
- * used to ask for a per-TYPE query over DOM §2.7 Interface EventTarget's event listener list —
- * `event_target_has_listener_of_any(ctx, target, types, n)`, beside the event_target_has_any_listener that
- * §3.5.6 The send() method's step 5 upload test already uses — "on the day this retention stops being the
- * machine's". That reads as a schedule and is an instruction to build a defect, so it is deleted rather than
- * re-dated. A one-sided constraint has no complement to act on: the SECOND paragraph below terminates the
- * fetch controller when the object IS COLLECTED, never when the conjunction goes false, and an object the page
- * still holds is not collectable however few listeners it has. The synchronous send is the whole argument in
- * one line — `x.open(m, u, false); x.send(); return x.responseText;` registers not one of the seven, so the
- * conjunction is false for the entire §3.2 window, and a retention that ended with it would abandon the
- * request THAT VERY STATEMENT is waiting on. Ordinary reachability is what keeps that object alive, which is
- * exactly what §3.2 leaves to the collector.
- *
- * AND THE EXACT SET WOULD HAVE NO READER, WHICH IS A PROPERTY OF THE CLAUSE AND NOT OF THIS FILE. Every "must
- * not be garbage collected if …" clause this engine hosts is discharged the same way, by a working structure
- * whose lifetime strictly contains the clause's window: HTML §9.5 Broadcasting to other browsing contexts'
- * channel is held by the open-channel registry its delivery ORDER needs, and Permissions §6.3.5 Garbage
- * collection's status by the §6.3.4 chain that re-queues itself to ask whether the state changed again. A
- * query would therefore be a computed writer with no reader in any of the three. What would earn it is an
- * object whose ONLY root is its own clause — then the clause decides a reference rather than restating one
- * that already exists — and an engine that grows one will find this the place that says so.
- *
- * WHAT IS LEFT IS THE STANDARD'S SECOND PARAGRAPH, AND IT IS THE MACHINE'S TEARDOWN — see js_xhr_run_fini. */
+/* §3.2 "Garbage collection": an XMLHttpRequest with a registered listener and a send in progress must not be
+   collected. This function answers the send-in-progress half, which §3.5.7 abort() step 2 asks too.
+
+   The lifecycle machine's closure (XHR_CD_OBJECT) references the object until its request is over, held by the
+   scheduler or by the calling machine, so the object outlives the window whether or not a listener is registered.
+   Do not narrow that to the listener condition: §3.2 forbids collecting and never requires it, and a synchronous
+   send with no listener still needs the object. js_xhr_run_fini implements §3.2's second paragraph. */
 static bool xhr_gc_window(const XhrData *d)
 {
     return (d->state == XHR_OPENED && d->send_invoked) || d->state == XHR_HEADERS_RECEIVED ||
            d->state == XHR_LOADING;
 }
 
-/* THE BYTES AN UNKNOWN ARGUMENT CROSSES AS. Web IDL's DOMString / ByteString / USVString conversion PASSES
-   unknown external input THROUGH untouched — idl_args.c states why, and it is deliberate: opacity has to
-   survive a coercion or the value stops forking control flow and stops being solvable at a sink — so a member
-   body that wants BYTES must ask for the concolic's own display SHAPE. That is the projection Fetch's §5.4
-   URL and Headers' value already take. Coercing one instead reaches §7.1.19 ToString, which owes C a real
-   JSString and has no answer for an unknown: that abort is what ended a real axios page at its first request,
-   on this member's `url`. `plen` may be NULL, exactly as JS_ToCString's is; the result is released with
-   JS_FreeCString either way. */
+/* The bytes an argument crosses as: a String's own, or an unknown's display shape, since Web IDL's string
+   conversions pass unknown input through unconverted and ToString over it has no answer. `plen` may be NULL.
+   Release with JS_FreeCString. */
 static const char *xhr_arg_cstring(JSContext *ctx, JSValueConst v, size_t *plen)
 {
     const char *sh, *r;
@@ -311,27 +200,10 @@ static const char *xhr_arg_cstring(JSContext *ctx, JSValueConst v, size_t *plen)
     return r;
 }
 
-/* THE ADDRESS THIS OBJECT'S REQUEST IS FILED UNDER, WHICH IS NOT THE SAME QUESTION AS WHICH ORIGIN IT
-   REACHES — and §3.5.1 The open() method step 11.3, "Set this's request URL to parsedURL", answers only the
-   second. A URL built out of unknown external input reaches that parse as its display SHAPE (xhr_arg_cstring
-   above), and a parse is not an identity-preserving projection of one: URL Standard §1.3 "Percent-encoded
-   bytes" states that "The path percent-encode set is a percent-encode set consisting of the query
-   percent-encode set and U+003F (?), U+005E (^), U+0060 (`), U+007B ({), and U+007D (})", so `/api/{state}.id`
-   serializes back as `…/api/%7Bstate%7D.id` — an absolute address whose holes are spelled in a grammar nothing
-   downstream reads. core/fetch/fetch.c refuses exactly that on its own Fetch §5.4 "Request class"
-   edge, in its own words `A shape stays the shape`, and this component had no NAME for the distinction — so
-   the two facts it already holds were read by whichever spelling each caller happened to reach for.
-   WHAT ONE SPELLING FOR TWO QUESTIONS COST: the @H sighting was filed under the SHAPE and the reply's asset
-   verdict under the SERIALIZATION, and solver/endpoint.c recomputes that identity FROM THE SHAPE ALONE
-   (`path_scan`'s own banner says so, which is what makes an example-free recompute answer the same string) —
-   so a verdict for an unknown-input address named NO record, and a static file stayed on the learned API
-   surface as an endpoint with nothing anywhere saying a record's kind had gone undecided.
-   THE OTHER QUESTION KEEPS THE SERIALIZATION AND THAT IS THE SPLIT RATHER THAN AN OMISSION: which origin a
-   request reaches is what the chokepoint decides SOP, CORS and credentials from, and only the parse states it
-   — so `xhr_request_op` and Fetch §4.1's blocking read `url`, and everything that NAMES this request to the @H
-   surface reads this. Projected to bytes by `xhr_arg_cstring` and never by a coercion, which answers
-   byte-identically to the shape solver/endpoint.c's `url_display` takes: the two keys are ONE STRING by
-   construction rather than two that agree today. */
+/* The address this request is named by on the @H surface: the page's own concolic where there is one, else the
+   serialized `url`. The two differ because a parse percent-encodes a shape's braces, and solver/endpoint.c
+   recomputes the key from the shape. `url` answers the other question, which origin the request reaches, and is
+   what the zone is sent. Project it with xhr_arg_cstring, which spells the shape as endpoint.c does. */
 static JSValueConst xhr_request_address(const XhrData *d)
 {
     DCHECK(!JS_IsNull(d->url),
@@ -351,7 +223,6 @@ static const XhrData *xhr_of(JSValueConst v)
     return d;
 }
 
-/* The write accessor: captures the record into the running flow's head before answering it mutable. */
 static XhrData *xhr_of_for_write(JSValueConst v)
 {
     XhrData *d = JS_GetOpaque(v, g_xhr_class);
@@ -359,13 +230,8 @@ static XhrData *xhr_of_for_write(JSValueConst v)
     return d;
 }
 
-/* WRITE ONE OF THE TWELVE, and never `JS_FreeValue(ctx, d->f); d->f = <build one>;` — see cow.h. The record
-   and its layout are bound HERE rather than at each call, so no site can pass a slot from one record with the
-   layout of another. Every write below goes through it; the CONSTRUCTOR does not, and that is the one honest
-   exception: before JS_SetOpaque the record is unreachable by the collector and its slots hold no value to
-   release. */
-/* THE ADDRESS PASSES THROUGH: the asserts inside are about the SLOT, so they must name the WRITE and not this
-   line — see cow.h's THE SITE TRAVELS WITH THE OPERATION. */
+/* Writes one JSValue slot of a captured record (solver/cow.h). The constructor alone assigns slots directly,
+   because its record is not yet reachable. `file` and `line` are the caller's, for cow.h's asserts. */
 static void xhr_set_at(JSContext *ctx, JSValueConst owner, XhrData *d, JSValue *slot, JSValue v,
                        const char *file, int line)
 {
@@ -395,22 +261,9 @@ static void xhr_end_fetch(JSContext *ctx, XhrData *d, bool withdraw)
     }
 }
 
-/* THE COLLECTOR'S TWO ENTRIES REACH THE RECORD THROUGH JS_GetAnyOpaque, NEVER THROUGH g_xhr_class.
- *
- * core/agent_state.h states the obligation and why it exists: every host's teardown is platform_agent_free()
- * … JS_RunGC … JS_FreeRuntime, so both of these run with this component's class id already back at 0, and
- * `JS_GetOpaque(val, 0)` answers NULL for every object of the class. The finalizer would then have leaked the
- * XhrData and the twelve owned values XHR_VALS names, per live XMLHttpRequest — malloc'd bytes plus JSValues
- * whose references were never given back. The gc_mark is the worse of the two: an unmarked child keeps the
- * internal reference gc_decref subtracts, so gc_scan reads it as rooted from OUTSIDE the heap and the
- * `xhr` ⇄ `xhr.upload` cycle the mark exists for is never collected at all.
- * The id is not read because it is not needed — the collector dispatched HERE THROUGH the class, so the class
- * is a fact these functions already have.
- *
- * THE `if (!d) return;` STAYS, and that is the difference from a component whose mint is atomic. Between
- * JS_NewObjectProtoClass and JS_SetOpaque, js_xhr_ctor_step allocates the upload object, two Arrays, two
- * Strings and an ArrayBuffer — every one of which may collect — so a half-built XMLHttpRequest carrying no
- * record IS reachable by these entries, and a DCHECK here would fire on a correct program. */
+/* The collector's entries read the record with JS_GetAnyOpaque, never through g_xhr_class: they run after
+   platform_agent_free has returned the class id to 0 (core/agent_state.h). A NULL record is legitimate here,
+   since the constructor allocates between making the object and setting its opaque. */
 static void xhr_finalizer(JSRuntime *rt, JSValue val)
 {
     JSClassID id = 0;
@@ -432,19 +285,13 @@ static void xhr_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
 
     (void)id;
     if (!d) return;
-    /* THE UPLOAD OBJECT IS A CYCLE waiting to happen — a page routinely holds the XHR from a listener it
-       registered on `upload`, and the XHR holds the upload. Without this the pair is unreachable to the
-       collector and every `xhr.upload` a page touches is a leak the runtime's own walk reports. */
+    /* The upload object is commonly in a cycle with this one, through a listener that closes over the request. */
     for (i = 0; i < sizeof(XHR_VALS) / sizeof(XHR_VALS[0]); i++)
         JS_MarkValue(rt, *(JSValue *)((char *)d + XHR_VALS[i]), mark_func);
 }
 
-/* ---- Fetch §2.2.2 "Headers"'s header list, as a JS Array of [name, value] ---------------------------------
- *
- * §2.2.2's operations over the shape §COW requires — the header list and its `contains` are defined THERE, not
- * in §5.1 "Headers class", which stood on both sentences and is the IDL object that CALLS them. The NAME is
- * stored as the page wrote it (§3.5.2 sends what it was given) and every comparison is ASCII case-insensitive,
- * which is what "a header list list contains a header name name" means. */
+/* Fetch §2.2.2 "Headers"'s header list as a JS Array of tuples. The name keeps the page's spelling, and every
+   comparison is ASCII case-insensitive. */
 
 static uint32_t hl_len(JSContext *ctx, JSValueConst arr)
 {
@@ -542,9 +389,7 @@ static char *hl_get(JSContext *ctx, JSValueConst arr, const char *name)
     return out;
 }
 
-/* §5.1 "combine (name, value)": if the list already contains an entry with this name, append `, value` to the
-   FIRST one; otherwise append the pair. §3.5.2's example — X-Test: one then two arriving as `one, two` — is
-   this operation and nothing else. */
+/* Fetch §2.2.2's combine: append `, value` to the first entry with this name, or append a new entry. */
 static char *hl_join(const char *a, const char *b)
 {
     char *joined = lexbor_malloc(strlen(a) + strlen(b) + 3);
@@ -622,26 +467,10 @@ static void hl_to_header_list(JSContext *ctx, JSValueConst arr, HeaderList *out)
     }
 }
 
-/* ---- §3.6.6's four MIME operations, over MIME Sniffing §4's RECORD ------------------------------------------
- *
- * There were two functions here — a `mime_essence` that cut the string at the first ';' and a `mime_charset`
- * that walked for a `charset=` — with a comment naming their own limit. The limit is now a component:
- * core/mime/mime_type.c is §4.4's parser, §4.5's serializer and §4.6's groups, and Fetch §6's data: URL
- * processor needed the same record, which is exactly the second caller that comment forbade.
- *
- * WHAT THE STANDARD SAYS THESE RETURN IS A RECORD, NOT AN ESSENCE, and the difference is observable at three
- * of the four: "get a final MIME type" is what the blob arm gives `Blob.type` (its `charset` belongs there),
- * "get a final encoding" reads `parameters["charset"]` off two records, and `overrideMimeType()` stores one.
- *
- * THE OVERRIDE MIME TYPE IS HELD AS ITS §4.5 SERIALIZATION, not as a C record. Every field of an
- * XMLHttpRequest a flow can change is a JSValue so the COW delta captures it (see this file's head comment); a
- * malloc'd record on the data would be state no delta can park and no session can resume. The write parses and
- * stores the serialization — which is where §3.6.8 puts the failure substitution — and each read parses it
- * back, §4.4 and §4.5 being inverses over a parsed record. */
+/* §3.6.6's MIME operations over core/mime/mime_type.h's record. The override MIME type is stored as its MIME
+   Sniffing §4.5 serialization, because a field a flow changes is a JSValue, and each read parses it back. */
 
-/* The standard names a LITERAL MIME type as a substitute in three places (§3.6.6's text/xml, §3.6.8's
-   application/octet-stream, and the stored-override recovery below). Building the record by PARSING the
-   literal is what keeps one way of making a record; a hand-assembled one would be a second. */
+/* A MIME type the standard names as a literal, built by parsing it. */
 static void xhr_mime_literal(MimeType *out, const char *literal)
 {
     bool ok;
@@ -716,48 +545,17 @@ static int xhr_final_encoding(JSContext *ctx, const XhrData *d)
     return enc;
 }
 
-/* IS A GLOBAL A `Window` OBJECT — the question XHR §3.5.1 "The open() method" asks at step 1 and again at step
-   9, XHR §3.5.3 "The timeout getter and setter" asks at its setter's step 1, and XHR §3.6.8 "The responseType
-   getter and setter" asks at its setter's steps 1 and 3. FIVE asks, one answer, so a realm that must be told no
-   is told no in one place rather than in five `if`s that were each right for the wrong reason.
+/* Whether the running realm's global is a `Window` (Web IDL §3.3.8 "[Global]"), which §3.5.1 steps 1 and 9,
+   §3.5.3 and §3.6.8 ask. The interface is also exposed in workers.
 
-   THE ARGUMENT THIS USED TO ANSWER BY IS RETIRED AND IS WRITTEN DOWN RATHER THAN DELETED, because a reader who
-   re-derives it from this interface's own exposure set will re-add it. It said that every realm this engine
-   builds is a Window realm — that there is no DedicatedWorkerGlobalScope and no SharedWorkerGlobalScope, so
-   `[Exposed=(Window,DedicatedWorker,SharedWorker)]` reduces to its first member — and the body was
-   `return true`. It was true of core/platform.c's per-DOCUMENT column and it stopped being true when
-   core/realm.h's per-REALM column began building realms of every kind. This component declares itself to THAT
-   column, so it is PLACED in a `DedicatedWorkerGlobalScope` realm, and every one of the five asks above was
-   answering about a realm it was not in. The same retirement is why core/dom/document.c's reader of the
-   realm-is-a-document pointer is release-fatal: a realm kind with no Document now exists.
-
-   IT IS READ OFF WEB IDL §3.3.8 "[Global]"'s GLOBAL NAMES AND NEVER OFF A REALM KIND OF THIS FILE'S OWN. The
-   mask core/realm.h resolves once per realm is the corpus's own vocabulary, and core/idl_args.h DERIVES the
-   `Window` question from the generated [Global] rows rather than asserting it — so the day a second [Global]
-   interface names `Window`, that derivation's own check fires instead of this line quietly answering yes.
-
-   THE REALM IT ASKS ABOUT IS THE ONE THE MEMBER IS RUNNING IN, which is exactly "the current global object" that
-   four of the five asks name. XHR §3.5.1 step 1 names "this's relevant global object" instead, and those are two
-   concepts. NAMED RESIDUAL. WHAT IS NOT COVERED: an XMLHttpRequest whose `open` is reached through ANOTHER
-   realm's prototype answers step 1 out of the calling prototype's realm rather than out of the receiver's.
-   WHAT THE NEXT DIFF BUILDS: the receiver's own realm, recorded on XhrData where the object is constructed and
-   read by step 1 in place of `ctx`. HOW ITS ABSENCE WOULD SHOW: open()'s first step throwing, or declining to
-   throw, against a global that is not the one the receiver belongs to — observed where a receiver and the
-   prototype its `open` came off belong to realms that disagree about whether their global is a `Window`.
-   RETIREMENT: this record goes when XhrData carries that realm and step 1 reads it.
-
-   XHR §3.5.4 "The withCredentials getter and setter" WAS ON THE OLD LIST AND ASKS NOTHING OF THE KIND. Its
-   setter steps are "If this's state is not unsent or opened, then throw an "InvalidStateError" DOMException.
-   If this's send() invoked is true, then throw an "InvalidStateError" DOMException. Set this's cross-origin
-   credentials to the given value." — no global test at all, and the code correctly never asked one there. A list
-   that names a section which does not ask is a mis-aimed citation no instrument here can see, so the correction
-   is recorded where the claim was made. */
+   Named residual. Not covered: §3.5.1 step 1 asks about this's relevant global object, and an `open` taken from
+   another realm's prototype answers from the calling realm. Next diff builds: the object's own realm recorded
+   on XhrData at construction and read by step 1. Absence shows as: open() on another realm's object throws, or
+   does not, by the calling realm's global. */
 static bool xhr_global_is_window(JSContext *ctx)
 {
     return idl_global_names_are_window(realm_global_names(ctx));
 }
-
-/* ---- the receiver check every member performs -------------------------------------------------------------- */
 
 static const XhrData *xhr_receiver(JSContext *ctx, JSValueConst this_val)
 {
@@ -766,13 +564,11 @@ static const XhrData *xhr_receiver(JSContext *ctx, JSValueConst this_val)
     return d;
 }
 
-/* The same check for a member that writes the record, which it captures first. */
+/* As xhr_receiver, for a member that writes the record. */
 static XhrData *xhr_receiver_for_write(JSContext *ctx, JSValueConst this_val)
 {
     return xhr_receiver(ctx, this_val) ? xhr_of_for_write(this_val) : NULL;
 }
-
-/* ---- §3.4 the readyState getter ------------------------------------------------------------------------------ */
 
 static JSValue js_xhr_get_ready_state(JSContext *ctx, JSValueConst this_val, int magic)
 {
@@ -782,11 +578,7 @@ static JSValue js_xhr_get_ready_state(JSContext *ctx, JSValueConst this_val, int
     return JS_NewInt32(ctx, d->state);
 }
 
-/* ---- §3.5.1 open() ------------------------------------------------------------------------------------------
- *
- * WHERE THIS MACHINE RESTS. Every step of §3.5.1 up to and including the state write runs on values Web IDL
- * has already converted, and the LAST step fires an event — which runs the page's listeners, so it is a
- * suspension point and the algorithm is a machine rather than a body. */
+/* §3.5.1 open(). Its last step fires an event, which runs page code, so the member is a machine. */
 #define OPEN_STAGES(X) \
     X(OPEN_STEPS, "XHR §3.5.1 open() steps 1-12.1 (validate the method, parse the URL, terminate the fetch " \
                   "controller, reset the object's variables, and set the state to opened)") \
@@ -820,9 +612,9 @@ static void xhr_reset_request(JSContext *ctx, JSValueConst self, XhrData *d)
     xhr_set(ctx, self, d, &d->request_body_root, JS_NULL);
     d->request_body_is_shape = 0;   /* the arm goes with the body it describes */
     d->request_body_class = FETCH_BODY_NONE;
-    d->request_prov = -1;           /* …and the grade goes with the request it is about */
-    d->request_pinned = -1;         /* …as does the witness mark composed beside it */
-    d->request_driven = -1;         /* …and the drive mark */
+    d->request_prov = -1;           /* the grade goes with the request it is about */
+    d->request_pinned = -1;
+    d->request_driven = -1;
     d->upload_listener = 0;
     /* "Set this's response to a network error", which is the initial value of every response field. */
     d->network_error = 1;
@@ -836,63 +628,18 @@ static void xhr_reset_request(JSContext *ctx, JSValueConst self, XhrData *d)
     d->response_object_failure = 0;
 }
 
-/* THE ARGUMENT THE DECLARATION CONVERTED, which is the only one a declared member's body may read.
- *
- * Web IDL §3.7.7 "Operations" — create an operation function — runs "the method steps of operation, with
- * idlObject as this and VALUES as the argument values", where `values` is what §3.6 "Overload resolution
- * algorithm" produced out of `args`. `args` is what the effective overload set was SIZED by; it is never what
- * the steps read. core/idl_args.c hands `values` to a step body as its own (argc, argv) pair, while
- * `step_arg` reads the MACHINE's operands — which for a declared member is `args`.
- *
- * READING `step_arg` HERE SKIPPED THE WHOLE CONVERSION, and it did so silently for every call this component
- * ever served: §3.2.11 "ByteString"'s ToString and its "if the value of any element of x is greater than 255,
- * then throw a TypeError" never ran on `method`, and §3.2.12 "USVString"'s "converting string to a sequence of
- * scalar values" never ran on `url`, `username` or `password`. The visible half was an ABORT: a page object
- * reached §7.1.19 ToString ( arg ) at the byte consumer below, from a C activation with no flow base under it,
- * so `xhr.open({toString(){…}}, {toString(){…}})` ended the document. Step 8's own comment two screens down
- * asserts the opposite of what the code did — it says the declaration converts a `USVString?` null and
- * undefined to the IDL null, which is exactly true of `values` and false of `args`. That sentence is THIS
- * FILE'S and not §7.1.19's, so it is stated rather than quoted: a run of our own prose inside quotation marks
- * beside a citation is read by the audit as a claim about the STANDARD, and the nearest one wins.
- *
- * Out of range reads undefined, for the reason step_arg's does: that is what an optional argument means at
- * this level, and §3.6's required-arity TypeError has already run, so positions 0 and 1 are always present. */
+/* Argument `i` as Web IDL §3.6 converted it, or undefined past the end. A member body reads only these:
+   `step_arg` reads the machine's raw operands, which have not been converted. */
 static JSValueConst xhr_idl_arg(int argc, JSValueConst *argv, int i)
 {
     return i < argc ? argv[i] : JS_UNDEFINED;
 }
 
-/* §3.5.1 STEPS 2-4 OVER A METHOD NOBODY KNOWS — the three worlds the algorithm has, and why they are three.
- *
- * Web IDL declares `method` a ByteString, and core/idl_args.h's IDL_CONCOLIC_CROSSES passes unknown external
- * input through that conversion UNCONVERTED on purpose, so that opacity survives it. That is why this arm has
- * to exist rather than being an exotic case: an orphan drive of any XHR wrapper reaches open() with an
- * ARGUMENT of a function the bundle shipped and never called, and `unfetch` — `request.open(options.method ||
- * 'get', url, true)` — is the shape, one arm of that `||` being the unknown itself.
- *
- * READING BYTES OFF IT WAS THE DEFECT, AND SO IS SUBSTITUTING ITS DISPLAY SHAPE. ECMAScript §7.1.19 ToString (
- * arg ) steps 9-12 hand an Object to §7.1.1 ToPrimitive ( input [ , preferredType ] ), which over an unknown
- * is the identity, so the byte consumer owed C a JSString it could not have and ended the document. Asking for
- * the SHAPE instead — the projection this file already takes for `url` — would not abort and would be worse:
- * `{orphan.f3.arg1}.method` is not a token, so step 2 would throw a "SyntaxError" DOMException and delete the
- * request, which is the endpoint this tool exists to emit. A predicate decided by running it over a string no
- * run ever computed is inventing 6 for `x > 5`, spent on a BRANCH rather than on a report.
- *
- * SO THE ALGORITHM DECLARES ITS COMPLETIONS AND THE SOLVER PICKS ONE PER FLOW. That is not this member's own
- * answer: core/idl_args.c's idl_number_of already writes the same one down for the same shape one IDL type
- * over, where an unknown's EXAMPLE lands on a conversion's throw arm while its domain still permits the
- * success arm — both arms must run, asked of solver_outcome over the value, exactly as JSON.parse forks its
- * SyntaxError arm.
- *
- * THEY ARE ENUMERATED AS OBSERVABLE OUTCOMES AND NOT AS BRANCHES OF THE PROSE. What the page can see is that
- * open() returned, or that it threw one of two named DOMExceptions; there is no fourth, because the operand is
- * a value rather than an algorithm that could settle nothing. The two refusals are disjoint by Fetch §2.2.1
- * Methods, whose "A forbidden method is a method that is a byte-case-insensitive match for `CONNECT`, `TRACE`,
- * or `TRACK`" makes a forbidden method a method — so step 2 and step 3 partition the domain rather than
- * overlapping, and the same section's "A method is a byte sequence that matches the method token production"
- * is the whole of what step 2 asks.
- *
- * Outcome 0 is the ordinary completion, which is quickjs-step.h's one numbering rule. */
+/* §3.5.1 steps 2-4 over an unknown method. An unknown passes the ByteString conversion unconverted, so its
+   token and forbidden tests are asked as one outcome fork with the three completions a page can observe: open()
+   goes on, or throws a SyntaxError, or throws a SecurityError. Its display shape is never tested in its place,
+   because a shape is not a token and that would drop the request. A forbidden method is a method (Fetch §2.2.1
+   "Methods"), so the three are disjoint. */
 enum { OPEN_M_OK = 0, OPEN_M_NOT_A_METHOD, OPEN_M_FORBIDDEN, OPEN_M_OUTCOMES };
 #define OPEN_METHOD_OP "XHR §3.5.1 open() steps 2-4 over the method"
 /* "this's timeout is not 0", asked by §3.5.1 open() step 9 and by §3.5.6 send()'s wait: two questions over one
@@ -923,17 +670,10 @@ static int xhr_timeout_nonzero(JSContext *ctx, JSStepHdr *hdr, JSValueConst t, c
 }
 #define OPEN_CREDENTIALS_OP "XHR §3.5.1 open() step 8 (set the username and password)"
 
-/* WHICH OF THOSE THREE THE STEPS REACH WHEN RUN ON THE UNKNOWN'S OWN EXAMPLE — step_fork_run's `real`, and a
-   DIFFERENT declaration from the numbering above: not "which completion is the ordinary one" but "which one
-   does this operation reach on the concrete value the run already carries". Stating it is
-   what marks the ordinary completion PRIMARY and the other two FORCED, so a request built on this arm reaches
-   solver/engine.h's provenance as what it is. JS_OUTCOME_REAL_UNSTATED is the POSITIVE answer for an unknown
-   carrying no example — the fork still happens, both arms still run, and neither is marked forced.
-   `*pnorm` is Fetch §2.2.1 Methods' "normalize a method" RUN on that example (the caller js_free's it), and it
-   is NULL for every outcome but OPEN_M_OK — which is what drops the example on an arm that contradicts it.
-   THE EXAMPLE MUST ALREADY BE A STRING AND THIS DOES NOT COERCE ONE: §7.1.19 ToString over an object would run
-   the page's own valueOf from a C activation with no flow base under it, so an example of any other type is
-   reported as NO example rather than converted. */
+/* Which of those outcomes the unknown's own example reaches, for step_fork_run's `real`;
+   JS_OUTCOME_REAL_UNSTATED when it has no String example. An example of another type is not converted, which
+   would run page code outside a flow. `*pnorm` is the example's normalized method for OPEN_M_OK (the caller
+   js_frees it) and NULL for the other outcomes. */
 static int xhr_open_method_real(JSContext *ctx, JSValueConst mv, char **pnorm)
 {
     JSValue ex = concolic_example(ctx, mv);
@@ -1048,7 +788,7 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
     if (hdr->stage == OPEN_STEPS) {
         const char *u;
-        JSValue mval;   /* step 4's NORMALIZED METHOD — owned, placed by steps 2-4 below and consumed at 11.2 */
+        JSValue mval;   /* step 4's normalized method, owned until step 11.2 stores it */
         UrlRecord rec;
         bool ok;
         FetchAddressClass url_address;
@@ -1062,16 +802,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         s->cb[0] = s->cb[1] = s->cb[2] = s->cb[3] = JS_UNDEFINED;
         d = xhr_receiver(ctx, hdr->this_val);
         if (!d) return JS_STEP_ABRUPT;
-        /* THE DECLARATION'S PROMISE, ASSERTED WHERE THE BODY RELIES ON IT AND NOT AT THE CONSUMER THAT DIES.
-           OPEN_ARGS declares ByteString, USVString, any, USVString? and USVString?, so after §3.6 every string
-           position holds a real String, the IDL null, or the undefined an absent optional argument means. The
-           one exception is unknown external input, which core/idl_args.h's IDL_CONCOLIC_CROSSES passes through
-           UNCONVERTED on purpose so that opacity survives a coercion. Anything else means this body is reading
-           the machine's raw `args` instead of §3.6's `values` — and that defect is INVISIBLE for a plain
-           string and only aborts at the first page object several steps later, in a file that is not this one,
-           which is exactly why the check belongs at the read rather than at the byte consumer.
-           POSITION 2 IS EXEMPT BY ITS TYPE: `async` is declared `any` so that step 7's rule can be the argument
-           COUNT (see below), and `any` crosses as itself. */
+        /* Every string position now holds a String, null, undefined or an unknown. Anything else means the body
+           read the raw operands. Position 2, `async`, is a boolean. */
         for (i = 0; i < argc; i++) {
             JSValueConst a = xhr_idl_arg(argc, argv, i);
             DCHECK(i == 2 || JS_IsString(a) || JS_IsNull(a) || JS_IsUndefined(a) || concolic_is(a),
@@ -1080,20 +812,7 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                    "resolution algorithm's `values`, so a body reading the machine's raw `args` has skipped "
                    "§3.2.11 ByteString and §3.2.12 USVString for every call it ever served");
         }
-        /* XHR §3.5.1 "The open() method" STEP 1 IS A CONJUNCTION AND THIS ENGINE DROPPED THE FIRST CONJUNCT:
-           "If this's relevant global object is a Window object and its associated Document is not fully active,
-           then throw an "InvalidStateError" DOMException." The Window half was missing, on the argument
-           xhr_global_is_window used to carry, and this is the FIRST step of the FIRST member an XHR script
-           calls — so in a `DedicatedWorkerGlobalScope` realm, where the step does not apply at all, it reached
-           core/dom/document.c's release-fatal reader of the realm-is-a-document pointer instead.
-           THE ORDER IS THE REPAIR AND NOT MERELY THE TRUTH: `&&` short-circuits, so a realm whose global is not
-           a `Window` never asks the second question — which is what "the step does not apply" means. Such a
-           realm CONTINUES to step 2, with nothing thrown and nothing defaulted; a `DCHECK` here would instead
-           abort on a case the algorithm handles correctly, and a realm kind is not this codebase's value to
-           assert about in any event (CLAUDE.md §WHOSE-BYTES-STATE-THE-VALUE).
-           NOTHING EARLIER SEES THE OPERAND. What runs before step 1 is Web IDL §3.7.7 "Operations"' receiver
-           check, which `xhr_receiver` performs, and Web IDL §3.6 "Overload resolution algorithm"'s conversions
-           — neither of which is realm-kind-sensitive — and `open` carries no [Exposed=Window] of its own. */
+        /* Step 1. A realm whose global is not a Window has no Document to ask, so the global test comes first. */
         if (xhr_global_is_window(ctx) && !document_fully_active(ctx))
             return JS_ThrowDOMException(ctx, "InvalidStateError",
                                         "open() on an XMLHttpRequest whose document is not fully active"), -1;
@@ -1104,10 +823,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             if (concolic_is(mv)) {
                 int arm = s->method_arm, real = xhr_open_method_real(ctx, mv, &norm);
 
-                /* NOTHING OF THIS MACHINE'S IS HELD ACROSS THE ASK, which quickjs-step.h requires because the
-                   SIBLING'S SNAPSHOT IS TAKEN AT THE JS_STEP_FORK. The answer lands back on this same call:
-                   the driver re-enters at this stage, everything above is a re-read of values the declaration
-                   already converted, and step_fork_run's own phase hands the arm back rather than re-asking. */
+                /* This machine holds nothing across the ask: the sibling's snapshot is taken at the fork. The
+                   driver re-enters this stage with the arm. */
                 if (!s->method_answered) {
                     r = step_fork_run(ctx, hdr, mv, OPEN_METHOD_OP, OPEN_M_OUTCOMES, real, &arm);
                     if (r > 0) { js_free(ctx, norm); return r; }
@@ -1123,12 +840,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                          : (JS_ThrowDOMException(ctx, "SyntaxError",
                                                  "open() with a method that is not a token"), -1);
                 }
-                /* STEP 4 OVER AN UNKNOWN IS A DERIVATION AND NEVER A DECISION. Fetch §2.2.1 Methods — "To
-                   normalize a method, if it is a byte-case-insensitive match for `DELETE`, `GET`, `HEAD`,
-                   `OPTIONS`, `POST`, or `PUT`, byte-uppercase it" — answers an unknown with an unknown in
-                   BOTH of its worlds, so there is nothing here to fork over and only a new value to name. The
-                   example is the real operation run on the operand's own example, and is absent on the two
-                   arms that example contradicts: a forced sibling drops it. */
+                /* Step 4 over an unknown derives a new unknown and asks nothing further. Its example is the
+                   operation run on the operand's example, and is absent on the arms that example contradicts. */
                 mval = concolic_new_derived(ctx, "normalize a method", &mv, 1,
                                             norm ? JS_NewString(ctx, norm) : JS_UNDEFINED);
                 js_free(ctx, norm);
@@ -1139,9 +852,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 const char *m = JS_ToCString(ctx, mv);
 
                 if (!m) return JS_STEP_ABRUPT;
-                /* Steps 2-4 as ONE operation, through the implementation Fetch §5.3 step 25 already uses: not
-                   a method is a SyntaxError here where Fetch throws a TypeError, and a forbidden one is a
-                   SecurityError — so the shared operation answers and this member names its own errors. */
+                /* Steps 2-4 through Fetch's own operation, which throws a TypeError for both refusals where
+                   §3.5.1 names a SyntaxError and a SecurityError. */
                 norm = request_method_check(ctx, m);
                 if (!norm) {
                     JSValue exc = JS_GetException(ctx);   /* the shared operation's TypeError is not this member's */
@@ -1162,9 +874,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         if (!u) { JS_FreeValue(ctx, mval); return JS_STEP_ABRUPT; }
         url_record_init(&rec);
         url_address = concolic_is(xhr_idl_arg(argc, argv, 1)) ? FETCH_ADDRESS_UNKNOWN : FETCH_ADDRESS_CONCRETE;
-        /* A concolic argument is grounded on its example where the example parses: that is the URL step 7
-           parses for the session the example came from. Otherwise its shape is parsed, as before, for the
-           request's identity alone. */
+        /* An unknown argument is parsed from its example where the example parses. Otherwise its display shape
+           is parsed, only to identify the request. */
         if (url_address == FETCH_ADDRESS_UNKNOWN) {
             JSValue ex = concolic_example(ctx, xhr_idl_arg(argc, argv, 1));
 
@@ -1192,11 +903,9 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         /* Step 7: an OMITTED async argument is true; an `undefined` one is not omitted, which is the legacy
            note §3.5.1 makes explicitly — so the count decides, never the value. */
         if (argc > 2) async = JS_ToBool(ctx, xhr_idl_arg(argc, argv, 2)) != 0;
-        /* Step 8: the credentials, set into the parsed URL when it has a host. Step 7 already left them null
-           for the omitted-argument call, and the declaration converts `USVString?` null and undefined to the
-           IDL null — so the two tests below ARE step 8's two conditions and there is no third to add. An
-           unknown credential crosses that conversion unconverted: the URL is then a derivation over the
-           address and both credentials (open_credentials_unknown), never bytes coerced from one. */
+        /* Step 8. Step 7 left both credentials undefined when `async` was omitted, and null and undefined set
+           nothing. An unknown credential makes the URL a derivation over the address and both credentials
+           (open_credentials_unknown). */
         {
             JSValueConst user = xhr_idl_arg(argc, argv, 3), pass = xhr_idl_arg(argc, argv, 4);
             if (rec.host.kind != URL_HOST_NULL) {
@@ -1243,9 +952,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             xhr_set(ctx, hdr->this_val, w, &w->url, JS_NewString(ctx, ser ? ser : ""));
             free(ser);
         }
-        /* AND THE ARGUMENT ITSELF, kept beside the serialization for the @H surface — see `url_src`. Held only
-           when it carries something the serialization does not: a plain string IS its own parse, so storing
-           one would make every endpoint carry a second copy of its own address. */
+        /* Beside the serialization, for the @H surface (`url_src`), and only where the argument says more than
+           its parse. */
         if (JS_IsUninitialized(url_src))
             url_src = concolic_is(xhr_idl_arg(argc, argv, 1)) ? JS_DupValue(ctx, xhr_idl_arg(argc, argv, 1))
                                                               : JS_NULL;
@@ -1274,8 +982,6 @@ static const IdlStepDecl XHR_OPEN_DECL = {
     js_xhr_open_step, sizeof(JSXhrOpenState), js_xhr_open_visit, NULL,
     "XHR §3.5.1 open(method, url, async, username, password)", OPEN_STEPS_LABELS
 };
-
-/* ---- §3.5.2 setRequestHeader() -------------------------------------------------------------------------------- */
 
 #define XHR_SRH_STAGES(X) \
     X(XHR_SRH_RUN, "XHR §3.5.2 setRequestHeader() steps 1-6 (step 4's header-name test over an unknown name forks)")
@@ -1370,8 +1076,6 @@ static const IdlStepDecl XHR_SRH_DECL = {
     js_xhr_set_request_header_step, 0, xhr_srh_visit, NULL, "XHR §3.5.2 setRequestHeader(name, value)", XHR_SRH_STEPS
 };
 
-/* ---- §3.5.3 timeout, §3.5.4 withCredentials, §3.5.5 upload ------------------------------------------------- */
-
 static JSValue js_xhr_get_timeout(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const XhrData *d = xhr_receiver(ctx, this_val);
@@ -1427,12 +1131,8 @@ static JSValue js_xhr_get_upload(JSContext *ctx, JSValueConst this_val, int magi
     return JS_DupValue(ctx, d->upload);
 }
 
-/* ---- §3.6.1-§3.6.5, §3.6.7-§3.6.8 the plain response members ------------------------------------------------ */
-
-/* §3.6.1 The responseURL getter: "return the empty string if this's response's URL is null; otherwise its
-   serialization with the exclude fragment flag set". BOTH halves are already in the record — the empty string
-   is what xhr_reset_response leaves, and xhr_take_reply is where the fragment is excluded, so that the source
-   identity this reply's bytes carry and the address the page reads are one answer. */
+/* §3.6.1's responseURL getter. xhr_take_reply stores the serialization without its fragment, and
+   xhr_reset_response the empty string. */
 static JSValue js_xhr_get_response_url(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const XhrData *d = xhr_receiver(ctx, this_val);
@@ -1557,10 +1257,8 @@ static JSValue js_xhr_override_mime_type(JSContext *ctx, JSValueConst this_val, 
         return JS_ThrowDOMException(ctx, "InvalidStateError", "overrideMimeType() while loading or done");
     mime = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
     if (!mime) return JS_EXCEPTION;
-    /* Steps 2-3: the override MIME type is the result of PARSING the argument, and an unparsable one is
-       application/octet-stream. What is stored is §4.5's serialization of that record — so
-       `overrideMimeType("TEXT/XML; CHARSET=\"Shift_JIS\"")` is held as `text/xml;charset=Shift_JIS`, which is
-       the record and not the argument. It used to keep the argument verbatim and re-split it at every read. */
+    /* Steps 2-3: the parsed argument, or application/octet-stream when it does not parse, held as its
+       serialization. */
     if (!mime_type_parse(&m, mime, strlen(mime)))
         xhr_mime_literal(&m, "application/octet-stream");
     ser = mime_type_serialize(&m);
@@ -1607,28 +1305,10 @@ static JSValue js_xhr_set_response_type(JSContext *ctx, JSValueConst this_val, J
     return JS_UNDEFINED;
 }
 
-/* ---- §3.6.6 the response body ------------------------------------------------------------------------------- */
-
-/* WHERE THESE BYTES CAME FROM, ASKED OF THE TWO MEMBERS WHOSE VALUE **IS** THE CONTENT.
- *
- * §3.6.9 The response getter's text arm and §3.6.10 The responseText getter hand the page a STRING it computes
- * with, and §3.6.9's json arm hands it a RECORD it reads fields off. Those are the values §solver's trust
- * boundary is written about: "a config/data fetch is ALWAYS loaded so its fields become concrete examples,
- * while its use in a BRANCH still forks (a loaded `features.admin:false` must NOT concretize the gate, or the
- * admin endpoint is lost)". Handed over bare, `cfg.region` is right and `if (cfg.admin)` takes exactly one
- * arm — and a member the server did not send for THIS visitor answers `undefined`, which is the logged-in
- * surface buried behind a gate that never forked. The triple answers both from one place: the bytes that were
- * actually sent are the EXAMPLE, and the value is opaque for control flow, so the gate forks either way.
- *
- * THE OTHER ARMS DO NOT ASK, and that is a fact about their VALUES rather than an omission here. §3.6.9's
- * arraybuffer and blob arms answer with a CONTAINER over the same bytes — the page writes
- * `new Uint8Array(xhr.response)`, and a concolic in the container's place breaks the construction instead of
- * describing it — and the document arm answers a Document, whose CONTENT is read back through the DOM, where
- * every string a flow takes out of it is that component's to state.
- *
- * THE NAME IS core/fetch/reply_source.h's, NOT THIS FILE'S. `fetch()` and this component are two doors onto
- * one fact and a name minted at each door is two names for one unknown; the address they name it after is
- * §3.6.1 The responseURL getter's on this side and `response.url` on the other. */
+/* §3.6.9 and §3.6.10's text, and §3.6.9's parsed JSON, are the reply's content, so the page gets an unknown
+   whose example is the bytes the server sent: a field read gives the value, and a branch on it still forks. The
+   arraybuffer, blob and document arms return a container the page constructs from, so they are not wrapped.
+   `value` is consumed. The source is named by core/fetch/reply_source.h, as fetch()'s is. */
 static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned types, JSValue value)
 {
     const char *url;
@@ -1641,9 +1321,7 @@ static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned type
        address would file the attacker's bytes as application state. */
     if (JS_IsException(value) || !concolic_is_exploring() || d->attacker_served)
         return value;
-    /* TWO DOORS WRAPPING ONE READ would report a derivation the run never made — the composed shape would name
-       a read of a read. §3.6.9's json arm caches its result in `response_object` and step 4 answers with the
-       cached one, so a second mint over it is this file having wrapped its own value twice. */
+    /* §3.6.9 caches the json arm's result, so an unknown arriving here has already been wrapped. */
     DCHECK(!concolic_is(value),
            "an XMLHttpRequest response value reached the provenance question already carrying one — two doors "
            "have wrapped one read, and the value would report a derivation the run never performed");
@@ -1654,10 +1332,8 @@ static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned type
     CHECK(url != NULL, "XMLHttpRequest: OOM reading the address a reply came from");
     src = reply_source_name(url, ulen);
     JS_FreeCString(ctx, url);
-    /* UNLIKE a Response, an XMLHttpRequest cannot be handed bytes the page composed: every byte it holds came
-       out of xhr_take_reply, which writes the address in the same breath. The two members that reach here do
-       so only at LOADING or DONE and only past their own network-error arms, so an address-less reply here is
-       a reply record that arrived without one. */
+    /* Every byte this object holds came through xhr_take_reply, which writes the address with it, and neither
+       reader gets here for a network error. */
     DCHECK(src != NULL,
            "an XMLHttpRequest reached §3.6.9/§3.6.10 with received bytes and no address — xhr_take_reply "
            "writes the received bytes and the response's URL together, so bytes without an address are that "
@@ -1668,12 +1344,9 @@ static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned type
     n = strlen(src) + 3;
     shape = (char *)lexbor_malloc(n);
     CHECK(shape != NULL, "XMLHttpRequest: OOM spelling the provenance of a reply");
-    snprintf(shape, n, "{%s}", src);   /* a declared source's shape IS its provenance in braces — concolic.h */
-    /* concolic_new AND NOT concolic_source_wrap: a server's reply is unknown input the ATTACKER did not
-       author, and minting it through the attacker door would increment the count an empty @S surface is read
-       against — reporting a page that read no attacker source as one that read many. */
-    /* THE WORLD'S: a reply is bytes a SERVER stated, which the comment above already distinguishes from the
-       attacker door. Either way nothing in the document this engine was served spells them. */
+    snprintf(shape, n, "{%s}", src);   /* in braces, the shape of a declared source */
+    /* concolic_new rather than concolic_source_wrap: the attacker did not author a server's reply, and the wrap
+       counts an attacker source read. */
     r = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, types, value);   /* consumes `value` as the example */
     /* The text arms make a String and the json arm a ParseJSON value, whatever the reply sends. A pin answers
        the bytes themselves, whose reads are real. */
@@ -1684,12 +1357,8 @@ static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned type
     return r;
 }
 
-/* §3.6.6 "get a text response": decode the received bytes with the final encoding, defaulting to UTF-8.
-   THE DECODE IS SPLIT FROM THE PROVENANCE WRAP BELOW BECAUSE IT HAS A SECOND READER AND THE WRAP MUST NOT.
-   `xhr_take_reply`'s program route wants §3.6.6's CHARACTERS — the source text a page that went on to
-   `eval(xhr.responseText)` would have compiled — and a concolic is not a program: handing the compiler one
-   would ask it to parse a DISPLAY SHAPE. The wrap belongs to the two members whose VALUE is the content,
-   which is what the paragraph above this pair is about, and a program is not one of them. */
+/* §3.6.6 "get a text response" from step 2: the received bytes decoded with the final encoding, UTF-8 by
+   default. A plain string and never an unknown, because xhr_take_reply compiles it as a program. */
 static JSValue xhr_decode_text(JSContext *ctx, const XhrData *d)
 {
     const uint8_t *bytes;
@@ -1699,10 +1368,6 @@ static JSValue xhr_decode_text(JSContext *ctx, const XhrData *d)
     JSValue out;
 
     if (d->network_error) return JS_NewString(ctx, "");
-    /* THE RECEIVED BYTES, DECODED HERE AND NOWHERE EARLIER. This decode is the point of the algorithm, and
-       until the reply record carried bytes it was the SECOND one: the trusted zone had already run UTF-8 over
-       the response, so a `charset=shift_jis` reply arrived as U+FFFD and `xhr_final_encoding` chose a decoder
-       for bytes that no longer existed. */
     bytes = fetch_body_bytes(ctx, d->received, &len);
     enc = xhr_final_encoding(ctx, d);
     if (enc < 0) enc = encoding_lookup("utf-8", 5);
@@ -1713,23 +1378,16 @@ static JSValue xhr_decode_text(JSContext *ctx, const XhrData *d)
     return out;
 }
 
-/* …AND THE SAME CHARACTERS AS A VALUE THE PAGE READS, which is where the provenance question is asked and
-   the only place it may be: §3.6.9 The response getter's text arm and §3.6.10 The responseText getter are the
-   two readers whose result the page computes with. */
+/* "Get a text response" as the value a page reads, for §3.6.9's text arm and §3.6.10. */
 static JSValue xhr_text_response(JSContext *ctx, const XhrData *d)
 {
-    /* §3.6.6 "get a text response" step 1: "If xhr's response's body is null, then return the empty string."
-       A network error's empty string is no server's bytes, so it is answered before the provenance wrap,
-       whose address assert holds for every response that has a body. A page reads this whenever a handler
-       runs after a failed request (`onloadend`, or a handler the solver drives uncalled). */
+    /* Step 1: a null body is the empty string. No server sent it, so it is not wrapped. */
     if (d->network_error) return JS_NewString(ctx, "");
     /* Step 5 returns the result of decode, a String whatever bytes the server sends. */
     return xhr_reply_content(ctx, d, idl_member_types("XMLHttpRequest", "responseText"), xhr_decode_text(ctx, d));
 }
 
-/* §3.6.6 "set a document response". The HTML arm is lexbor's parser over a document with NO browsing context —
-   which is what "with scripting disabled" means here rather than a flag: a document.c document has no
-   navigable, no Window and therefore nothing to run a script in. */
+/* §3.6.6 "set a document response". The document has no browsing context, which is what disables scripting in it. */
 static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const XhrData *d)
 {
     MimeType final_mime;
@@ -1750,13 +1408,7 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
         return;
     }
     if (!mime_type_is_html(&final_mime)) {
-        /* STEP 6's XML ARM: "Otherwise, let document be a document that represents the result of running the
-           XML parser with XML scripting support disabled on xhr's received bytes. If that fails (unsupported
-           character encoding, namespace well-formedness error, etc.), then return null."
-           THE FAILURE IS THE SPEC'S NULL AND NOT A `parsererror`, which is where this differs from HTML
-           §8.5.1's XML arm over the same parser: the `parsererror` document is that section's own consequence,
-           and this section's is that `responseXML` stays null. So the report is READ and discarded — the
-           partial tree with it, since `d->response_object` is only written on the success path below. */
+        /* Step 6's XML arm. A failed parse returns null, so the report and the partial tree are discarded. */
         XmlParseReport report;
         lxb_dom_node_t *xroot;
         content_type = mime_type_essence(&final_mime);
@@ -1765,26 +1417,17 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
         dom = dom_document_create();
         CHECK(dom != NULL, "XMLHttpRequest: OOM building the response document");
         xroot = lxb_dom_interface_node(dom);
-        /* FLOW-PRIVATE: the response Document is this operation's own, made immediately above. */
+        /* flow-private: this operation made the document */
         if (!xml_parse_document(lxb_dom_interface_document(dom), xroot, DOM_PARSE_ROOT_PRIVATE,
                                 (const char *)bytes, len, &report)) {
             free(content_type);
-            /* core/dom/node_interface.h's destroy and NOT lexbor's: a document's nodes come out of the AGENT's
-               heap, so `lxb_html_document_destroy` would hand back arenas every other document in this
-               instance is still allocating out of. */
+            /* Its nodes come from the agent's heap, so dom_document_destroy and never lexbor's own destroy. */
             dom_document_destroy(dom);
             return;                                                                             /* null */
         }
         url = JS_ToCString(ctx, d->response_url);
-        /* Steps 8-11, as on the HTML arm below and for its reasons. AN XML DOCUMENT: this arm's document is
-           "the result of running the XML parser", and only the HTML arm carries §3.6.6's "Flag document as an
-           HTML document" step — so §4.5's default type `xml` stands, which is what `responseXML` on an XML
-           response must be for `createCDATASection` and for the parse-boundary correction to stay away.
-           AND IT IMPLEMENTS `Document`: XHR §3.6.6 "set a document response" says "let document be a document
-           that represents the result of running the XML parser" and the word XMLDocument does not occur
-           anywhere in that standard, so `xhr.responseXML instanceof XMLDocument` is false — the same split
-           HTML §8.5.1's parseFromString makes, and the reason core/dom/document.h states the interface
-           separately from the type. */
+        /* Steps 8-11. The document keeps DOM §4.5's type `xml` and implements Document: this standard never
+           names XMLDocument. */
         xhr_set_w(ctx, self, response_object,
                 document_new(ctx, dom, url ? url : "", DOCUMENT_IFACE_DOCUMENT,
                              document_kind(/*is_xml*/true, content_type)));
@@ -1792,35 +1435,22 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
         free(content_type);
         return;
     }
-    /* Step 10's content type. DOM §4.5 gives a document a content type that is a STRING, and every other place
-       the platform sets one sets an ESSENCE (createDocument's application/xml, DOMParser's own type) — so the
-       essence is what a document holds, and the parameters stay on the record this algorithm read them from. */
+    /* Step 10. A document's content type is an essence, without parameters. */
     content_type = mime_type_essence(&final_mime);
     mime_type_free(&final_mime);
     bytes = fetch_body_bytes(ctx, d->received, &len);
     dom = dom_document_create();
     CHECK(dom != NULL, "XMLHttpRequest: OOM building the response document");
-    /* Step 5's charset: the final encoding, then the prescan, then UTF-8. lexbor's parser takes UTF-8, and the
-       received bytes now reach it AS THE BYTES THE SERVER SENT — they used to arrive re-encoded out of a JS
-       string the reply record's producer had already decoded, so the sentence that stood here ("decoded by the
-       string boundary rather than by the prescan") described a boundary that no longer exists. What is still
-       owed is the WIRING, not the prescan: §3.6.6 step 5 runs the final encoding, then the meta-charset
-       prescan (html_prescan_byte_stream, core/html/html_encoding_sniff.h), then UTF-8, and this arm runs the
-       third of those three. The citation that stood here named §13.2.3.3 for that prescan and was WRONG: the
-       prescan is defined inside HTML §13.2.3.2 "Determining the character encoding", while §13.2.3.3 is
-       "Character encodings", the list of encodings a user agent must support. Steps 6 and 9 land with it —
-       "a known definite encoding" is not Encoding §6.1's `decode`, which lets a BOM overrule the label — and
-       both need `document_new` to take an encoding, which is one change to its contract. */
-    /* FLOW-PRIVATE: the response Document is this operation's own, made immediately above. */
+    /* Named residual. Not covered: step 5's charset, which is the final encoding, then the meta prescan (HTML
+       §13.2.3.2 "Determining the character encoding"), then UTF-8; this arm always parses as UTF-8, and steps 6
+       and 9 with it. Next diff builds: the final encoding or html_prescan_byte_stream's answer, decoded before
+       the parse, and an encoding argument on document_new. Absence shows as: `responseXML.characterSet` is
+       "UTF-8" and its text is mis-decoded for a document in another encoding. */
+    /* flow-private: this operation made the document */
     CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)bytes, len) == LXB_STATUS_OK,
           "XMLHttpRequest: the response document could not be parsed");
     url = JS_ToCString(ctx, d->response_url);
-    /* Steps 8-11: the document's encoding, content type, URL and origin. document_new takes the address and
-       §4.5's creation pair; the origin is the realm's, which is what a document made in this realm has.
-       "FLAG DOCUMENT AS AN HTML DOCUMENT" is §3.6.6's own step on this arm and it is the `is_xml` half — a
-       fact the content type cannot stand in for, because step 9 sets that to finalMIME's essence and an HTML
-       MIME type is not only "text/html" (`application/xhtml+xml` is an XML MIME type and takes the arm
-       above, but `text/html;charset=…`'s essence is what lands here). */
+    /* Steps 8-11. §3.6.6 flags this document as an HTML document, which its content type cannot say. */
     xhr_set_w(ctx, self, response_object,
             document_new(ctx, dom, url ? url : "", DOCUMENT_IFACE_DOCUMENT,
                          document_kind(/*is_xml*/false, content_type)));
@@ -1828,7 +1458,7 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
     free(content_type);
 }
 
-/* §3.6.9 the response getter — a STEP GETTER because the "document" and "json" arms PARSE, which is work of
+/* §3.6.9 the response getter, a step getter because the "document" and "json" arms parse, which is work of
    the page's size and must be able to yield. */
 #define RESPONSE_STAGES(X) \
     X(RESPONSE_BUILD, "XHR §3.6.9 the response getter steps 1-6 (the text arm, or building the response " \
@@ -1870,8 +1500,7 @@ static int js_xhr_response_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     if (hdr->stage == RESPONSE_JSON) goto json;
     JS_FreeValue(ctx, cb_result);
     cb_result = JS_UNDEFINED;
-    /* Step 1: the text arms answer while LOADING as well as when done, which is the whole reason a page can
-       stream a text response. */
+    /* Step 1: the text arms answer while loading too. */
     if (d->response_type == RT_EMPTY || d->response_type == RT_TEXT) {
         if (d->state != XHR_LOADING && d->state != XHR_DONE) { *presult = JS_NewString(ctx, ""); return 0; }
         *presult = xhr_text_response(ctx, d);
@@ -1887,9 +1516,7 @@ static int js_xhr_response_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         size_t len = 0;
         const uint8_t *bytes = fetch_body_bytes(ctx, d->received, &len);
         JSValue buf;
-        /* A COPY, because §3.6.9 step 5 makes a NEW ArrayBuffer the page owns and may detach: handing back the
-           received bytes themselves would let `structuredClone(xhr.response, {transfer:[…]})` detach the
-           response the object still holds. */
+        /* Step 5 makes a new ArrayBuffer the page may detach, so this copies. */
         buf = JS_NewArrayBufferCopy(ctx, bytes, len);
         if (JS_IsException(buf)) {
             /* "If this throws an exception, then set this's response object to failure and return null." */
@@ -1902,9 +1529,7 @@ static int js_xhr_response_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     } else if (d->response_type == RT_BLOB) {
         size_t len = 0;
         const uint8_t *bytes = fetch_body_bytes(ctx, d->received, &len);
-        /* Step 6: "a new Blob object representing this's received bytes with type set to the result of get a
-           final MIME type" — the RECORD, and a Blob's type is a string, so it is §4.5's serialization. The
-           essence alone dropped the `charset` a page reads straight back off `blob.type`. */
+        /* Step 6: a Blob's type is the final MIME type's serialization, parameters included. */
         MimeType m;
         char *type;
         xhr_final_mime(ctx, d, &m);
@@ -1921,7 +1546,7 @@ static int js_xhr_response_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         DCHECK(d->response_type == RT_JSON, "the response getter reached an arm §3.6.9 does not have");
         if (d->network_error) { *presult = JS_NULL; return 0; }
         bytes = fetch_body_bytes(ctx, d->received, &len);
-        /* Step 7's "parse JSON from bytes", which is Infra §6's TWO steps: the UTF-8 decode, which turns a
+        /* Step 7's "parse JSON from bytes", which is Infra §6's two steps: the UTF-8 decode, which turns a
            malformed sequence into the U+FFFD the parser sees, then %JSON.parse% over that string, called as a
            request so the parse rests at the quantum. */
         s->started = 1;
@@ -1953,8 +1578,7 @@ json:
             *presult = JS_NULL;
             return 0;
         }
-        /* §3.6.9 step 4 answers with this's response object once it is set, so `xhr.response === xhr.response`:
-           the parse's value, derived from the reply's text, is cached once. */
+        /* Step 4 answers with this from now on, so `xhr.response === xhr.response`. */
         xhr_set_w(ctx, hdr->this_val, response_object, parsed);
         *presult = JS_DupValue(ctx, d->response_object);
         return 0;
@@ -1982,7 +1606,7 @@ static JSValue js_xhr_get_response_text(JSContext *ctx, JSValueConst this_val, i
     return xhr_text_response(ctx, d);
 }
 
-/* §3.6.11 responseXML — a STEP GETTER for the same reason `response` is: it parses. */
+/* §3.6.11 responseXML, a step getter because it parses. */
 #define RESPONSE_XML_STAGES(X) \
     X(RESPONSE_XML_BUILD, "XHR §3.6.11 the responseXML getter steps 1-6 (set a document response for this, " \
                           "then return this's response object)")
@@ -2022,27 +1646,16 @@ static const IdlStepDecl XHR_RESPONSE_XML_DECL = {
     "XHR §3.6.11 the responseXML getter", RESPONSE_XML_STEPS
 };
 
-/* ---- the fetch/response LIFECYCLE machine ------------------------------------------------------------------
- *
- * ONE machine for everything after `send()` has built the request: placing it with the host, the pause, §3.5.6's
- * processResponse, "handle response end-of-body", "handle errors" and "the request error steps". It is a STEP
- * CLOSURE over [xhr, mode, event name] so it can be reached two ways from one definition:
- *   - `send()` on a SYNCHRONOUS object CALLS it (step_call_run), so the send machine parks on the call and the
- *     flow suspends inside send() exactly as §3.5.6's "Pause until…" says;
- *   - `send()` on an ASYNCHRONOUS object CALLS it too, and the machine places the request and ends: the
- *     zone's answer is delivered to a closure in XHR_MODE_RESPONSE as a task of the flow, which runs on in
- *     the meantime (solver/engine.h's engine_host_request_async);
- *   - `abort()` CALLS it in error mode, because the request error steps §3.5.7 The abort() method step 2 runs
- *     are §3.5.6 The send() method's own — that is where the standard DEFINES them — so they are the identical
- *     sequence rather than a second one.
- * Writing the sequences twice — once for the send machine and once for a task — is how two copies of an event
- * order drift, and the order IS the spec. */
-/* The third mode is the ASYNCHRONOUS send's response: the machine enqueued by send() places the request and
-   ends, and the delivery of the zone's answer (engine_host_request_async) calls a closure in this mode with
-   it, as Fetch §4.1 "Main fetch"'s processResponse task on the networking task source. */
-/* The fourth is §3.5.6's timeout firing for an asynchronous send: "If req's done flag is unset, then set
-   this's timed out to true and terminate this's fetch controller", after which "handle errors" runs the
-   request error steps with `timeout`. */
+/* The fetch and response lifecycle: placing the request, the wait, processResponse, handle response
+   end-of-body, handle errors and the request error steps. One step closure over [xhr, mode, event], so the
+   event order is written once.
+   - XHR_MODE_FETCH: send() calls it. Synchronous, the flow blocks inside the call; asynchronous, it places the
+     request and ends.
+   - XHR_MODE_RESPONSE: the task that delivers an asynchronous send's answer (engine_host_request_async), Fetch
+     §4.1 "Main fetch"'s processResponse on the networking task source.
+   - XHR_MODE_ERROR: abort() calls it, since §3.5.7 step 2 runs §3.5.6's request error steps.
+   - XHR_MODE_TIMEOUT: §3.5.6's timeout fired for an asynchronous send, which ends in the same steps with
+     `timeout`. */
 enum { XHR_MODE_FETCH = 0, XHR_MODE_ERROR, XHR_MODE_RESPONSE, XHR_MODE_TIMEOUT };
 static JSValue xhr_run_closure(JSContext *ctx, JSValueConst xhr, int mode, int which);
 enum { XHR_CD_OBJECT = 0, XHR_CD_MODE, XHR_CD_EVENT };
@@ -2098,17 +1711,14 @@ enum { RUN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_xhr_run_steps[] = { RUN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
+    JSStepHdr hdr;      /* first: the driver writes the def and the operand bounds through it */
     uint32_t  req;      /* the outstanding host request, or 0 */
     uint8_t   phase;    /* the dispatch request's own phase */
     JSValue   ev;       /* the event in flight (owned) */
     EventFireCb   cb;    /* the dispatch's request buffer */
     double    transmitted, length;
-    /* WHICH request error this is, DECIDED ONCE at XR_ERR_BEGIN and held. It cannot be re-derived at each
-       later stage: "handle errors" reads `send() invoked`, which step 2 of the request error steps has already
-       cleared, so a re-derivation after the first dispatch answers XHR_ERR_NONE — and a machine that then
-       defaulted would fire `abort` for a network error. The closure's own event is the ABORT entry's; this is
-       the one the sequence is actually running. */
+    /* The request error, decided once at XR_ERR_BEGIN: the request error steps clear send() invoked, which
+       handle errors reads, so asking again would answer differently. */
     uint8_t   which;
 } JSXhrRunState;
 
@@ -2155,23 +1765,9 @@ static double xhr_response_length(JSContext *ctx, const XhrData *d)
     return n;
 }
 
-/* Fetch §4.1 "Main fetch"'s METHOD half of the same nulling — "either request's method is `HEAD` or
-   `CONNECT`" — asked of the method this flow has actually pinned. `CONNECT` is not tested because XHR cannot
-   carry one: §3.5.1 "The open() method" throws a SecurityError for a forbidden method, which Fetch §2.2.1
-   "Methods" defines as "a byte-case-insensitive match for `CONNECT`, `TRACE`, or `TRACK`", and the comparison
-   is against the UPPERCASE spelling because §3.5.1 has already run Fetch's "normalize a method" over it.
-   AN UNPINNED METHOD CANNOT REACH THIS QUESTION, AND THIS LINE USED TO ANSWER IT FALSE AND CALL THAT A
-   RESIDUAL. The silent arm is deleted and the route that makes it unreachable is asserted instead, which is
-   the same shape `xhr_request_op` one function down already uses over this same field and for a neighbouring
-   reason. The chain is entirely inside this component: §3 gives the response "a network error" initially and
-   `d->network_error` carries it; `xhr_main_fetch_local` answers an UNKNOWN method INSIDE THIS AGENT and
-   returns before it takes any reply, so nothing clears that flag; and processResponse step 3 — "If this's
-   response is a network error, then return" — sends the lifecycle machine to the request error steps at
-   `XR_RESPONSE`. Steps 4-13 never run, so step 7 is never asked. A concolic method arriving here is therefore
-   a ROUTE this engine controls having been broken, never anything a page said, which is what makes it a
-   DCHECK rather than a refusal.
-   §4.1's METHOD HALF IS THEREFORE WHOLE AT THIS SITE RATHER THAN NARROWED. `HEAD` is compared against the
-   spelling §3.5.1 normalized to, `CONNECT` cannot be opened at all, and the third case does not arrive. */
+/* Fetch §4.1 "Main fetch"'s "request's method is `HEAD` or `CONNECT`" test for a null body, on the uppercase
+   spelling §3.5.1 normalized to. open() refuses CONNECT, and an unknown method never has a response, because
+   xhr_main_fetch_local answers it with a network error. */
 static int xhr_method_nulls_body(JSContext *ctx, const XhrData *d)
 {
     const char *m;
@@ -2211,9 +1807,7 @@ static int xhr_handle_errors(const XhrData *d)
 static const char *const XHR_ERR_EVENT[] = { NULL, "timeout", "abort", "error" };
 static const char *const XHR_ERR_EXC[] = { NULL, "TimeoutError", "AbortError", "NetworkError" };
 
-/* §3.5.6 STEP 6'S GRADE, READ BACK — see the `request_prov` field for why it is stored rather than re-asked.
-   The read is asserted and never defaulted for that field's own reason: the value a miss would supply is 0,
-   which is the strongest of the three. */
+/* Asserted and never defaulted: a missing grade would read as 0, the strongest. */
 static int xhr_request_prov(const XhrData *d)
 {
     DCHECKF(d->request_prov >= 0,
@@ -2224,9 +1818,7 @@ static int xhr_request_prov(const XhrData *d)
     return d->request_prov;
 }
 
-/* …AND THE WITNESS MARK BESIDE IT, read back for the provenance's reason and asserted for the SHARPER of the
-   two: the value a miss would supply is 0, which is `unpinned`, and `unpinned` is what safe-fetch.js's value
-   arm FIRES on. A provenance read wrongly mislabels a reply; this read wrongly spends an act. */
+/* Asserted because a missing mark would read as 0, `unpinned`, and let the zone send the request. */
 static int xhr_request_pinned(const XhrData *d)
 {
     DCHECKF(d->request_pinned >= 0,
@@ -2238,7 +1830,6 @@ static int xhr_request_pinned(const XhrData *d)
     return d->request_pinned;
 }
 
-/* …and the drive mark, read back and asserted for the witness mark's reason. */
 static int xhr_request_driven(const XhrData *d)
 {
     DCHECKF(d->request_driven >= 0,
@@ -2247,8 +1838,7 @@ static int xhr_request_driven(const XhrData *d)
     return d->request_driven;
 }
 
-/* Take the host's reply onto the record. A null reply — or none at all — leaves the response a network error,
-   which is what §5.5's network error is on the Fetch side too. */
+/* Takes the host's reply onto the record. A null or absent one leaves the response a network error. */
 static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValueConst reply)
 {
     JSValue st_v, hs_v, bd_v;
@@ -2256,8 +1846,7 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     int32_t status = 0;
 
     if (!JS_IsObject(reply)) return;
-    /* §2.2.5's body, as the byte sequence every producer of this record now writes (core/fetch/fetch.h). A
-       `null` or absent one is the network error §3.5.6 leaves the response as. */
+    /* Fetch §2.2.4's body as a byte sequence. A null or absent one is the network error. */
     bd_v = JS_GetPropertyStr(ctx, reply, "body");
     if (JS_IsNull(bd_v) || JS_IsUndefined(bd_v)) { JS_FreeValue(ctx, bd_v); return; }
     DCHECK(JS_IsArrayBuffer(bd_v),
@@ -2268,24 +1857,12 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     hs_v = JS_GetPropertyStr(ctx, reply, "headers");
     JS_ToInt32(ctx, &status, st_v);
     d->status = status;
-    /* Fetch §2.2.6 "Responses"' STATUS MESSAGE, THROUGH THE ONE READER OF THAT FIELD (core/fetch/fetch.h) —
-       the second of the two hand-written reads of it, and the one whose default was written out as a test:
-       `JS_IsString(stx_v) ? dup : JS_NewString(ctx, "")`. Asking `JS_IsString` and then answering `""` is not
-       a check, it is the defaulted-field shape with the branch visible: §2.2.6 says a response's status message
-       is "the empty byte sequence" unless stated otherwise and that HTTP/2 replies "will always have the empty
-       byte sequence", so the arm taken when the producer has stopped writing the field is the same two bytes
-       the commonest correct producer writes. §3.6.3 The statusText getter is what a page reads off this, and
-       for a request the trusted zone REFUSED it is the refusal's own reason — the only account of it anybody
-       gets. The reader asserts the field instead, and this record cannot be the network error it answers NULL
-       for: `xhr_take_reply` returned above unless the reply is an object with a body. */
+    /* §3.6.3 statusText, through core/fetch/fetch.h's one reader of the field, which asserts that the producer
+       wrote it. */
     {
         char *stx = fetch_reply_status_text(ctx, reply);
-        /* A `CHECK` AND NOT A `DCHECK`, BECAUSE THIS POINTER IS DEREFERENCED IN EVERY BUILD. The reader
-           answers NULL for the JSON `null` alone and this function returned above for anything that is not an
-           object carrying a body, so a NULL here is the two disagreeing about what a network error is — and
-           `JS_NewString` would read through it in the build where a dev-only guard is compiled out, which
-           trades a named abort for a segfault. There is no `?: ""` under it: that is the very default this
-           diff removes, and it would answer §3.6.2 The statusText getter with a phrase no producer wrote. */
+        /* The reader answers NULL only for a null reply, which returned above. Dereferenced in every build, so
+           a CHECK. */
         CHECK(stx != NULL,
               "XMLHttpRequest read a NULL status message off a reply that is not a network error — "
               "core/fetch/fetch.h's fetch_reply_status_text answers NULL for the JSON `null` alone, and "
@@ -2305,15 +1882,13 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     }
     xhr_set(ctx, self, d, &d->received, JS_DupValue(ctx, bd_v));
     d->attacker_served = fetch_reply_attacker_served_is(ctx, reply);
-    /* No redirect is modelled here, so the response's URL is the request's — see the file comment.
-       IT IS SERIALIZED WITHOUT ITS FRAGMENT, HERE AND NOT AT THE GETTER. §3.6.1 The responseURL getter says
-       "otherwise its serialization with the exclude fragment flag set", and §3.5.1 The open() method keeps the
-       fragment on the REQUEST's URL, so duplicating `url` reported `…/a#frag` where a browser reports `…/a`.
-       Doing it at the write rather than at the read is what makes the getter and the reply's SOURCE IDENTITY
-       (core/fetch/reply_source.h) one answer: a fragment is never sent, so two addresses differing only there
-       are one reply, and naming it under both would split every predicate over its bytes in two.
-       The exclusion is the URL PARSER'S — the record is run back over the serialization and asked to serialize
-       it again without its fragment, rather than this file deciding where a fragment starts. */
+    /* The request's URL without its fragment, which is what both §3.6.1 and the reply's source identity
+       (core/fetch/reply_source.h) need.
+
+       Named residual. Not covered: a redirected response's URL is the last of Fetch §2.2.6's URL list, which
+       the reply carries as `urlList` and core/fetch/fetch.c reads. Next diff builds: this address read from
+       that list. Absence shows as: after a redirect `responseURL` is the address the page requested, and a
+       program's relative addresses resolve against it. */
     {
         size_t ulen = 0;
         const char *u = JS_ToCStringLen(ctx, &ulen, d->url);
@@ -2323,9 +1898,7 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
 
         CHECK(u != NULL, "XMLHttpRequest: OOM reading the request URL a reply answered");
         url_record_init(&rec);
-        /* NO BASE: XHR §3.5.1 The open() method step 5 — "Let parsedURL be the result of encoding-parsing a
-           URL url, relative to this's relevant settings object" — already resolved this, so what `url` holds
-           is absolute. */
+        /* Absolute, because §3.5.1 step 5 resolved it. */
         ok = url_parse(&rec, u, ulen, NULL);
         JS_FreeCString(ctx, u);
         DCHECK(ok, "an XMLHttpRequest's own URL is a string the URL parser refuses — XHR §3.5.1 The open() "
@@ -2337,47 +1910,15 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
         free(ser);
     }
     d->network_error = 0;
-    /* AND WHAT THE BODY TEACHES, WHICH NOTHING READ. CLAUDE.md §Learning-from-replies: "a consumed reply is
-       ALWAYS fetched to fill examples", and "the JS/JSON a server returns is the richest source of real
-       example values" — and solver/reply_decode.h carried, correctly, a residual saying that an
-       XMLHttpRequest's reply body is read by nobody. The reason was the TRANSPORT and not a policy: every
-       other request in this engine parks on a (method, url) pair and is answered at solver/engine.c's
-       `engine_provide`, which is where that file is called from; §3.5.6's send() is the one SYNCHRONOUS
-       rendezvous, keyed by a request id, and solver/pending.c excludes that kind from the address index BY
-       CONSTRUCTION — so there was no pair at `engine_host_answer` to learn under and the address stayed on
-       the @H surface with no example values from any of its bodies.
-       THIS IS THAT ONE SITE. It holds the reply record AND the pair it answers, and it is reached EXACTLY
-       once per reply: the two callers are the two arms of Fetch §4.1 main fetch — a request this agent
-       answered itself, and one the trusted host answered — and `xhr_main_fetch_local` returning true is what
-       clears `s->req`, so a send takes one of them and never both.
-       THE ADDRESS IS `xhr_request_address` AND NOT `response_url`, WHICH IS AN IDENTITY QUESTION RATHER THAN
-       A SPEC ONE. `reply_decode_learn` uses it twice: as the BASE a body's relative addresses resolve
-       against, and as half the key its asset verdict is filed under (`endpoint_mark_asset`). The second
-       decides it — a verdict naming a different string retracts nothing while reading as a retraction — and
-       the accessor is what makes this the string `xhr_record_endpoint` filed the @H sighting under rather
-       than one that merely agreed with it wherever the page wrote a literal address.
-       THIS NAMED `url` AND SAID THAT STRING WAS BOTH THE ONE `xhr_request_op` HANDS THE TRUSTED ZONE AND THE
-       ONE THE SIGHTING IS FILED UNDER. The first conjunct is still true and the second was FALSE for exactly
-       the addresses this tool exists to find — a request built out of unknown external input — and a sentence
-       asserting a guarantee is BUILT ON rather than checked, so the arm the guarantee excluded was never
-       written. It is rewritten rather than deleted because the identity is what a reader re-derives.
-       AND THE BASE IS UNCHANGED FOR A LITERAL ADDRESS AND IS NOW THE SHAPE FOR AN UNKNOWN ONE, which the URL
-       parser refuses where that shape is relative: no base at all is the honest answer for an address no run
-       computed, and resolving a body's chunk addresses against a serialization whose holes are spelled
-       `%7B…%7D` was resolving them against a directory the page never composed.
-       §3.6.1 The responseURL getter's fragment exclusion is a fact about what a PAGE reads back, not about
-       which record this reply answers.
-       NOT A SECOND LEARNING DOOR: it is the one entry, called from the one place this transport can reach it,
-       and it holds no state — everything it learns goes to solver/endpoint.c, which is global and takes no COW
-       capture for the reason that header gives (what a server said is not a fact about a flow's world). */
+    /* What the body teaches the @H surface (solver/reply_decode.h). Fetch's requests learn in engine_provide,
+       keyed by method and address; an XMLHttpRequest is keyed by a request id, so it learns here, once per
+       reply. The address is xhr_request_address, the one xhr_record_endpoint filed the sighting under, because
+       a verdict filed under another string would retract nothing. */
     {
         const char *lm = JS_ToCString(ctx, d->method);
         const char *lu = xhr_arg_cstring(ctx, xhr_request_address(d), NULL);
 
-        /* BOTH HALVES OR NEITHER, AND NEITHER IS DEFAULTABLE. An UNKNOWN method never reaches here — both
-           arms answer one before a reply exists (`xhr_main_fetch_local` returns for a concolic method, and
-           `xhr_request_op` refuses one by name) — so a failure is OOM or this component holding something
-           §3.5.1 The open() method never wrote. */
+        /* An unknown method has no reply, so a failure here is OOM. */
         CHECK(lm != NULL && lu != NULL,
               "XMLHttpRequest: OOM reading back the (method, url) pair a reply answered — the reply register "
               "is keyed on that pair, so a half-named one can only file what it learns under an endpoint "
@@ -2386,116 +1927,41 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
         JS_FreeCString(ctx, lm);
         JS_FreeCString(ctx, lu);
     }
-    /* …AND A REPLY WHOSE BYTES ARE JAVASCRIPT IS A PROGRAM HERE TOO. THAT IS A DECISION, AND THE AXIS IT WAS
-       DOUBTED ON DOES NOT SEPARATE THIS DOOR FROM THE ONE THAT ALREADY COMPILES.
+    /* A reply whose computed type is JavaScript is queued as a program, as fetch()'s is: the page holds the text
+       and can evaluate it, whichever API asked. The preload link types and images are not, because their bytes
+       never reach the page's code. It is queued on the flow that sent, before the events, so its endpoints exist
+       when the page reacts.
 
-       solver/reply_decode.h carried a residual asking whether a JavaScript-typed reply arriving by XHR is a
-       program this engine runs, and it put the question on Fetch §2.2.5 "Requests"' DESTINATION: §3.5.6 "The
-       send() method" step 6 states ELEVEN members of its request and a destination is not one of them, so an
-       XMLHttpRequest keeps the default — "A request has an associated destination, which is destination type.
-       Unless stated otherwise it is the empty string" — which is outside that section's own `script-like` set
-       ("audioworklet", "paintworklet", "script", "serviceworker", "sharedworker", or "worker"), while a
-       `<script src>` is "script" and is inside it. Every clause of that is true and it settles nothing,
-       because the door this engine already compiles through is not the `<script src>` one. IT IS `fetch()`,
-       AND `fetch()`'S DESTINATION IS THE EMPTY STRING TOO: §5.4 "Request class" mentions a destination only as
-       an IDL attribute and its getter ("The destination getter are to return this's request's destination")
-       and never sets one, §5.6 "Fetch methods" does not contain the word, and §2.2.5's own destination table
-       puts `fetch()` and `XMLHttpRequest` in ONE ROW — destination "", CSP directive `connect-src`, against
-       "script"/`script-src` for HTML's `<script>`. So the destination axis separates BOTH of these doors
-       jointly from `<script src>`, and this engine decided that case when it built the arm in
-       solver/engine.c's FLOW_PENDING_RESOLVE delivery. A difference the two doors do not have cannot be the
-       reason one of them refuses.
+       The text is §3.6.6's decode, which is what `eval(xhr.responseText)` would compile, and the base is the
+       response's URL (HTML §8.1.4.1 "Scripts"). A reply with no address is not queued, because a program needs one.
 
-       WHAT THIS ENGINE ACTUALLY DISCRIMINATES ON IS WRITTEN AT `engine_pending_resource_url` (solver/engine.h)
-       AND IT IS NOT THE DESTINATION: HTML §4.6.8.20 Link type "preload", HTML §4.6.8.12 Link type
-       "modulepreload" and HTML §4.8.4.3.5 "Updating the image data" park a kind of their own PRECISELY so a
-       JavaScript-typed reply is NOT compiled, and the reason that entry gives is that "None of these standards
-       evaluates anything here" — modulepreload's own example calling the module "already ready (but not
-       evaluated) in the module map". What those three share is not a destination; it is that the PAGE'S OWN
-       CODE never receives the bytes. The RESOLVE arm's stated reason is the same fact read positively — "if
-       the page did not itself hand those bytes to a `<script>` element nothing ever compiled them" — which
-       presupposes the page HAS them and COULD have. §3.6.6 "Response body" hands them over: §3.6.10 "The
-       responseText getter" is the decoded text, and `xhr.responseText` into an `eval` is how a bundle loads a
-       lazy chunk without a `<script>`. So an XMLHttpRequest is on the same side of this engine's own line as
-       `fetch()`, and CLAUDE.md §Learning-from-replies' "a fetch whose body is JAVASCRIPT is ALWAYS fetched +
-       EXECUTED" is keyed on the BODY and the RESOURCE rather than on which API asked — solver/reply_decode.c
-       states the general form at its own decision: what a program is owed is to be RUN.
-
-       WHY THIS DOOR AND NOT solver/reply_decode.c, WHICH IS WHERE THE NEXT READER WILL REACH FIRST. That file
-       runs on the HOST's time, and the queue below reaches a row that requires a flow switched in; a yielded
-       flow keeps its stamp up deliberately, so asking there would write the program into an arbitrary
-       member's row table. This site is inside §3.5.6's own step machine — the flow that SENT, on a later turn
-       than step 6 — so the program lands on the timeline that asked for it, which is what §State-isolation
-       requires. It is also BEFORE §3.6's `readystatechange` and `load`, the position the RESOLVE arm takes
-       ahead of the page's own reaction: a chunk that arrives after the reaction waiting for it is a chunk
-       whose endpoints that reaction has already not seen. And it is not a second compile DOOR: there is one
-       entry, `engine_queue_fetched_script`, and this calls it.
-
-       THE DECODE IS §3.6.6'S AND NOT HTML §8.1.4.2 "Fetching scripts"', WHICH IS A CHOICE AND NOT A
-       CONVENIENCE. The two differ — §3.6.6 runs the FINAL encoding, which §3.6.7 "The overrideMimeType()
-       method" can set and which defaults to UTF-8 — and the bytes that matter here are the ones the page
-       would have compiled had it gone on to eval them, which are §3.6.6's by construction. Reaching for the
-       script decode would be answering a `<script src>`'s question on a transport that has none.
-
-       THE ADDRESS IS `response_url`, WHICH DISAGREES WITH THE CALL ABOVE FOR A REASON RATHER THAN BY
-       OVERSIGHT. That one is filed under the IDENTITY this request was owed under — whichever accessor states
-       it, which is that paragraph's to name and not this one's — because a verdict under a different string
-       retracts nothing while reading as a retraction. This asks a different question: HTML §8.1.4.2 creates
-       the script with the RESPONSE'S URL and §8.1.4.1 "Scripts" keeps it as the program's base URL, so a
-       chunk that redirected resolves its own relative addresses against where it came FROM. The two answers
-       are allowed to differ because they are two questions, and a program's base is never an identity.
-       THE GUARD IS THE RESOLVE ARM'S AND HAS ITS REASON: `engine_queue_fetched_script` refuses an
-       address-less program, and a reply whose URL did not serialize is a record that cannot say where its
-       bytes came from. It is guarded rather than asserted for that arm's reason too — the refusal is about a
-       record, not about this component's own logic.
-
-       WHAT IS NOT SETTLED, AND IT IS NOT SETTLED AT EITHER DOOR. A page under a CSP with no `'unsafe-eval'`
-       and a `script-src` that does not admit this reply's origin cannot execute these bytes by ANY route —
-       not `eval`, not an injected element — so compiling them explores a world that page cannot reach, which
-       is the one thing §Solver-half's "a BRANCH the page's own code could take, not an act no client
-       performs" rules out. That is true of `fetch()` identically and of this door no more, and nothing in
-       this tree reads a policy before either compile. It is named here rather than answered because a
-       refusal on it would have to refuse BOTH doors, which is a decision about the compile entry and not
-       about this transport. */
+       A page whose policy allows neither `eval` nor this origin's scripts could not run these bytes. Neither this
+       path nor fetch()'s consults the policy, and a check belongs in engine_queue_fetched_script, where it covers
+       both. */
     {
         char *ct;
         MimeType cm;
 
-        /* THIS DOOR WAS ASKED, RECORDED BEFORE ANY TYPE IS READ. It is the denominator the queue below is the
-           numerator of, and until both existed `no program was ever queued from an XMLHttpRequest reply` and
-           `this door was never reached` were one silence — which take opposite work, the first being a
-           question about what the replies were and the second about whether a page sends any. It is raised
-           HERE and not after the gate for CLAUDE.md §AN-INVARIANT-OVER-A-GATED-OPERATION's reason: the gate
-           below DECLINES CORRECTLY for every reply whose computed type is not JavaScript, which is most of
-           them, so a census of what landed reports each correct refusal as this door failing.
-           THE POPULATION IS `a reply RECORD this door examined for a program`, which is what the two early
-           returns above already leave: this function returns for anything that is not an object and for a
-           body that is absent or null, so a network error is not in it — and solver/engine.c's sibling door
-           guards its own raise on the reply being a record for exactly that reason, so the two rows are one
-           population rather than a ratio of two things. See solver/engine.h's `net_prog_*` block. */
+        /* Counted for every reply examined, before its type is read, so the queued count below has its
+           denominator (solver/engine.h's `net_prog_*`). */
         engine_note_net_prog_xhr_ask();
         ct = fetch_reply_computed_type(ctx, reply);
 
-        /* THE TYPE IS THE HOST'S DECISION AND IS NEVER RE-SNIFFED HERE, exactly as the sibling door and
-           solver/reply_decode.c both say at their own extracts: SECURITY.md puts sniffing in the trusted
-           zone, `computedType` is what that zone stamped, and a record whose type does not parse is not a
-           program — there is no sniff this process may run to find out otherwise. */
+        /* The type is the trusted zone's to compute and is never sniffed here. One that does not parse is not a
+           program. */
         if (mime_type_extract(&cm, ct) && mime_type_is_javascript(&cm)) {
             JSValue txt = xhr_decode_text(ctx, d);
             size_t src_n = 0;
             const char *src = JS_ToCStringLen(ctx, &src_n, txt);
             const char *base = JS_ToCString(ctx, d->response_url);
 
-            /* A `CHECK` FOR THE SAME REASON THE STATUS MESSAGE ABOVE IS ONE: both are dereferenced in every
-               build, and `src_n` is read rather than `strlen` because a decoded body may hold a U+0000 and a
-               browser runs the whole of it (the length the queue entry takes exists for that). */
+            /* Dereferenced in every build, so a CHECK. The length is carried because the text may hold U+0000. */
             CHECK(src != NULL && base != NULL,
                   "XMLHttpRequest: OOM reading a JavaScript reply's source text or its address — §8.1.4.2 "
                   "\"Fetching scripts\" needs both to make a program out of a response");
             if (*base) {
                 engine_queue_fetched_script(document_doc(ctx), src, src_n, base);
-                /* …AND THIS DOOR QUEUED ONE. Beside the call rather than inside the entry, because that entry
-                   holds the bytes and the address and cannot see which transport carried them. */
+                /* Counted here because the queue entry cannot tell which transport the bytes came by. */
                 engine_note_net_prog_xhr_queued();
             }
             JS_FreeCString(ctx, base);
@@ -2508,54 +1974,24 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     JS_FreeValue(ctx, st_v); JS_FreeValue(ctx, hs_v); JS_FreeValue(ctx, bd_v);
 }
 
-/* XHR §3.5.6 "The send() method" STEP 6'S CREDENTIALS MODE, IN ONE PLACE. Step 6 is "Let req be a new
-   request, initialized as follows", and one of its eleven members is "credentials mode: If this's cross-origin
-   credentials is true, then `include`; otherwise `same-origin`." — the field §3.5.4 "The withCredentials getter
-   and setter" writes and nothing else reads.
-   IT IS A FUNCTION AND NOT A TERNARY AT EACH SITE because §3.5.6's request is composed TWICE in this file — as
-   the `FetchRequest` Fetch §4.3 Scheme fetch is asked about, and as the JSON record the trusted host is handed
-   — and those are the SAME request. Two spellings of one member is the shape that has nothing to make them
-   agree; the wire words are core/fetch/fetch.h's `fetch_credentials_token` and appear nowhere in this file. */
+/* §3.5.6 step 6's credentials mode, for both of the forms this file builds the request in. */
 static FetchCredentialsMode xhr_credentials_mode(const XhrData *d)
 {
     return d->cross_origin_credentials ? FETCH_CREDENTIALS_INCLUDE : FETCH_CREDENTIALS_SAME_ORIGIN;
 }
 
-/* The request the host is owed, as one self-describing JSON record: `{method, url, credentials, provenance,
-   headers, body}`. It is JSON because the ANSWER already crosses that way (main.c's qjs_host_answer parses one)
-   and because a host that must route this to safeFetch needs every field — SECURITY.md's chokepoint cannot
-   decide about a method it was never told, and a tab-separated line cannot carry a body. It is written with
-   core/json_buf.h rather than with a JS value: every string here is one this engine built, so there is no
-   `toJSON` and no Proxy trap to run, which is exactly the distinction quickjs.h makes when it deletes
-   JS_JSONStringify. Caller frees with free().
-   `provenance` IS WHAT THE REQUEST IS EVIDENCE OF — CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE, and the one
-   field the FIRING DECISION is made from. Every OTHER request this engine builds already states it: a park
-   carries it on the pending line (solver/engine.h's PENDING_PROVENANCE_*), a navigation and a route
-   declaration take it from `engine_provenance_of_running_path`. This record did not, so the one seam whose
-   requests are made ENTIRELY by running the page's code — which is precisely where a forced arm's values end
-   up — reached `safe-fetch.js` with nothing to decide from, and the chokepoint would have to either default
-   it (the permissive arm, for the population most likely to be forced) or refuse every XHR.
-   IT IS `engine_provenance_of_running_path` AND NOT A LOCAL TERNARY over `flow_path_forced`, for the reason
-   that function's own header gives: one composition, in one place, for every request built by running code.
-   It answers `derived` or `forced` and never `observed`, which is a fact about this act rather than a
-   narrowing — `observed`'s first conjunct is HTML §4.12.1.1 "Processing model"'s `parser document`, and an
-   XMLHttpRequest has no parser behind it by construction.
-   IT IS NOW READ OFF THE RECORD RATHER THAN ASKED HERE, AND THAT IS THE SAME COMPOSITION AND NOT A SECOND
-   ONE: the ask moved to §3.5.6 step 6, where the request is created, and this line spells what that step
-   answered through the mapping that already owns the vocabulary. What it buys is the field's whole reason —
-   the REPLY is graded by what the request was FIRED at, so the grade the chokepoint made its firing decision
-   from and the grade the engine learns the body under cannot be two different readings of one path. */
+/* The request for the trusted zone, as one JSON record: every field the zone's policy needs, the reply being
+   JSON too. Built with core/json_buf.h because every string is the engine's own, so no `toJSON` or Proxy trap
+   can run. The provenance, pin and drive are the ones step 6 recorded, so the zone decides on the grade the
+   reply is learned under. The caller frees it with free(). */
 static char *xhr_request_op(JSContext *ctx, const XhrData *d)
 {
     JsonBuf b = { 0 };
     uint32_t n = hl_len(ctx, d->author_headers), i;
     const char *m, *u;
 
-    /* THE ONE KIND OF REQUEST THIS OP CANNOT STATE. The trusted zone hands `method` to a real `fetch()`, so a
-       value the run never computed may not reach it — and one never does, because xhr_main_fetch_local
-       answers an unknown method itself and this op is composed only for what it hands on. Defaulting the
-       field instead is what the assert exists to stop: a fabricated `GET` is indistinguishable at the
-       chokepoint from a `GET` the bundle really built. */
+    /* xhr_main_fetch_local answers an unknown method itself, so one never reaches here. A default in its place
+       would be a request the page did not make. */
     DCHECK(!concolic_is(d->method),
            "an XMLHttpRequest whose method is UNKNOWN EXTERNAL INPUT reached the trusted zone's request op — "
            "Fetch §4.1 main fetch answers that request inside this agent precisely because there are no bytes "
@@ -2571,17 +2007,11 @@ static char *xhr_request_op(JSContext *ctx, const XhrData *d)
     json_buf_raw(&b, ","); json_buf_key(&b, "url");
     json_buf_str(&b, u);
     json_buf_raw(&b, ","); json_buf_key(&b, "credentials");
-    /* §3.5.6 step 6's member, through the one spelling — see xhr_credentials_mode above and
-       core/fetch/fetch.h's `fetch_credentials_token`, which is where the three words Fetch §2.2.5 "Requests"
-       defines are written. This line used to hold two of them inline, which made this seam the only place in
-       the engine that could say a credentials mode at all and said it in a vocabulary of its own. */
     json_buf_str(&b, fetch_credentials_token(xhr_credentials_mode(d)));
-    /* §3.5.6 step 6's mode, the literal `cors` row of the same request the scheme-fetch route builds, through
-       core/fetch/fetch.h's one spelling: the trusted zone runs Fetch §4.10 "CORS check" from it. */
+    /* The literal `cors` of step 6's list, from which the zone runs Fetch §4.10 "CORS check". */
     json_buf_raw(&b, ","); json_buf_key(&b, "mode");
     json_buf_str(&b, fetch_mode_token(FETCH_MODE_CORS));
-    /* §3.5.6 step 6's "use-CORS-preflight flag: Set if this's upload listener is true" — step 5 set the
-       listener flag on this record before the request was built. The zone preflights from it (Fetch §4.1). */
+    /* Step 6's use-CORS-preflight flag, which is step 5's upload listener flag. */
     json_buf_raw(&b, ","); json_buf_key(&b, "useCorsPreflight");
     json_buf_raw(&b, d->upload_listener ? "true" : "false");
     /* §3.5.6's request states neither, so they are Fetch §2.2.5's initial "client" and empty string, spelled
@@ -2597,10 +2027,6 @@ static char *xhr_request_op(JSContext *ctx, const XhrData *d)
     json_buf_raw(&b, ","); json_buf_key(&b, "provenance");
     json_buf_str(&b, engine_provenance_token(xhr_request_prov(d)));
     json_buf_raw(&b, ","); json_buf_key(&b, "pinned");
-    /* …AND WHETHER THE ADDRESS MAY REST ON A WITNESS THIS ENGINE CHOSE, through the ONE forward mapping
-       (solver/engine.h's `engine_pinned_token`) rather than a ternary of this file's own — the same move the
-       credentials line above records, for the same reason: a seam that spells a vocabulary inline is the only
-       place in the engine that can say it, and it says it in a dialect. */
     json_buf_str(&b, engine_pinned_token(xhr_request_pinned(d)));
     json_buf_raw(&b, ","); json_buf_key(&b, "driven");
     json_buf_str(&b, engine_driven_token(xhr_request_driven(d)));
@@ -2656,38 +2082,14 @@ static char *xhr_request_op(JSContext *ctx, const XhrData *d)
     return json_buf_take(&b);
 }
 
-/* THE ENDPOINT THIS OBJECT IS ABOUT TO REQUEST, onto the @H surface — the tool's headline output, and this
-   component was not on it. Every request host-edge funnels one endpoint into `endpoint_record`
-   (solver/endpoint.h) and there were five such edges across six call sites — `fetch()`, a form submission
-   (one site for its GET and one for its POST), a taint-carrying `<script src>`, a reply's decoded URLs and a
-   multipart batch's sub-requests. Not this one. So a page whose
-   client is axios — whose browser adapter IS XMLHttpRequest, and which is what a large share of real bundles
-   ship — learned NOTHING, and the zero it produced was indistinguishable from a page with no API at all. A
-   fixture calling `api.get('/users', {params:{page:2}})` emitted 0 endpoints against 8889 flows; the same
-   request written as `fetch()` emitted 1.
- *
- * §3.5.6 step 6 IS THE PLACE, because that is where the spec itself assembles `req` out of exactly these four
- * — "method: this's request method / URL: this's request URL / header list: this's author request headers /
- * body: this's request body" — so nothing here re-derives what the record already holds. (IT SAID STEP 5 AND
- * THAT WAS OFF BY ONE, in the direction §Browser-half warns of: §3.5.6 has TWELVE top-level steps counted with
- * list depth tracked, step 5 is "If one or more event listeners are registered on this's upload object, then
- * set this's upload listener to true" and step 6 is "Let req be a new request, initialized as follows". The
- * QUOTATION above was right about the section the whole time, which is why nothing reported it: the auditor
- * checks that a step number RESOLVES, never that it is the step the prose is describing.) Before §4.1 decides
- * WHO answers, for the same reason `fetch()` records before its own network edge: a `data:` URL this agent
- * resolves itself is a request the page made, and an endpoint is what the page's code composed, never what
- * came back.
- *
- * THE CONTENT-TYPE IS READ OFF THE AUTHOR HEADERS AND NOWHERE ELSE. `fetch()` has to consult §5.4 step 37.4's
- * extracted type because its own list may not name one; here step 4 has already SET `Content-Type` into the
- * author request headers (the `text/html;charset=UTF-8` / `application/xml;charset=UTF-8` /
- * extractedContentType branches), so by this line the list is the whole answer and a second source would be a
- * second way of being right. */
+/* Records the request on the @H surface at §3.5.6 step 6, before Fetch §4.1 decides who answers it: an endpoint
+   is what the page composed, whether or not it is sent. The body's type is read from the author headers, where
+   step 4 put it. */
 static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
 {
     uint32_t n = hl_len(ctx, d->author_headers), i;
     EndpointHeader *eh = NULL;
-    const char **owned = NULL;   /* the 3n cstrings (name, value, root) borrowed for the call, freed after it */
+    const char **owned = NULL;   /* the 3n strings (name, value, root) borrowed for the call */
     EndpointBody eb;
     const EndpointBody *ebp = NULL;
     const char *method;
@@ -2698,12 +2100,7 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
     DCHECK(!JS_IsNull(d->url), "an XMLHttpRequest reached §3.5.6's request record with no URL — send() runs "
                                "only on an `opened` object and XHR §3.5.1 The open() method step 12.1, Set "
                                "this's state to opened, is what opens one");
-    /* THE METHOD AS THE PAGE COMPUTED IT — the shape where §3.5.1 step 4's normalization derived one over
-       unknown external input, the bytes otherwise. It was `"GET"` for anything that was not a String, which is
-       the defaulted-field defect in the one column an endpoint is read by: a method no run ever computed
-       reported as the safest one there is, indistinguishable from a `GET` the bundle really builds. §@H's line
-       is that an equality-pinned or run-computed value is concrete and everything else is a domain-annotated
-       SHAPE, and concolic_name_cstr is the one speller of that projection. */
+    /* A method no run computed is shown as its shape, never as a default. */
     DCHECK(JS_IsString(d->method) || concolic_is(d->method),
            "an XMLHttpRequest reached §3.5.6's request record with a method that is neither bytes nor unknown "
            "external input — XHR §3.5.1 The open() method step 11.2 sets it from its own step 4 and send() "
@@ -2737,41 +2134,26 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
         body_ct = hl_get(ctx, d->author_headers, "content-type");
         if (body) {
             eb.mime = body_ct; eb.bytes = body; eb.len = body_len;
-            /* §3.5.6 step 4's arm, carried from the extraction rather than re-derived from the characters —
-               which cannot be done, since a display shape and a body that spells one are the same bytes. */
+            /* Carried from the extraction, because a display shape and a body that spells one are the same bytes. */
             eb.kind = d->request_body_is_shape ? EPB_SHAPE : EPB_SENT;
             /* The unknown's root the store site carried beside the arm, borrowed for the call. */
             eb.root = d->request_body_is_shape && JS_IsString(d->request_body_root)
                     ? JS_ToCString(ctx, d->request_body_root) : NULL;
-            /* AND NO SPAN RECORD, STATED RATHER THAN LEFT UNWRITTEN — `eb` is declared field by field, so a
-               member nobody assigns is read out of whatever the stack held, and a count with no array is the
-               half-record solver/endpoint.c's own assert refuses. This is a POSITIVE statement and not a
-               default: this producer does not know which bytes of its payload are unknown input, and cannot.
+            /* This producer does not know which of its bytes are unknown input.
 
-               Named residual. Not covered: core/fetch/body.c's span record, which names which byte ranges of
-               the payload entered from which unknown; the store site frees the BodyState that holds it. Next
-               diff: the store site keeps the spans beside the bytes and this line projects body_state_spans as
-               core/fetch/fetch.c does. Absence shows as one serializer's output posted through `fetch` and
-               through `xhr.send` reported with byte-range fields and with none. */
+               Named residual. Not covered: core/fetch/body.c's span record, which names the byte ranges of the
+               payload that came from each unknown; the store site frees the BodyState that holds it. Next diff
+               builds: the store site keeps the spans beside the bytes and this line projects body_state_spans,
+               as core/fetch/fetch.c does. Absence shows as: a payload sent through `fetch` is reported with
+               byte ranges, and the same payload through `xhr.send` without them. */
             eb.span = NULL;
             eb.nspan = 0;
             ebp = &eb;
         }
     }
-    /* The CONCOLIC where open() was given one, so the surface reports the shape AND the example it carries;
-       the serialization otherwise, which for a plain address is the same string XHR §3.5.1 The open() method
-       step 5 parsed. */
-    /* AND THE OFFER, ON THE LINE BEFORE THE DOOR. It counts OFFERS and never records — the surface's own gate
-       may still suppress this one, and telling those two apart is what the ask/outcome split it feeds exists
-       for. It is raised HERE, inside the LIFECYCLE machine, and not on any `send()` state: the asynchronous
-       arm's send state is torn down before this task runs, so "did this construction offer an address" is a
-       question no send state can answer about itself. solver/endpoint.h states why that makes it a row of its
-       own rather than the partition the other three rows are over. */
+    /* An offer, which the surface's own gate may still decline (solver/endpoint.h). Raised here and not in
+       send(), whose state is gone before an asynchronous request is built. */
     endpoint_xhr_edge_offered();
-    /* …AND THE GRADE OF THE REQUEST THIS SIGHTING IS OF, off the record rather than asked again. It is the
-       SAME value — this runs in §3.5.6 step 6's own turn, where the ask was made — and reading it here made
-       the sighting, the trusted zone's record and the reply's learning three independent answers to one
-       question about one exchange. See the `request_prov` field. */
     endpoint_record(ctx, method, xhr_request_address(d), eh, (int)n, ebp,
                     xhr_request_prov(d), xhr_request_driven(d), EPD_XHR, xhr_credentials_mode(d));
     body = NULL;
@@ -2785,35 +2167,11 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
     JS_FreeCString(ctx, method);
 }
 
-/* Fetch §4.1 MAIN FETCH, for the request §3.5.6 sends, as far as it is answered inside this agent. Returns true
-   when the request is one this agent answers ITSELF — the response is already on the record when it does,
-   either as a reply taken or as the network error §3 says the response starts as — so the trusted host is owed
-   nothing and there is nothing to wait for.
- *
- * IT IS THE ROUTING §4.3 IS, not a test that selects a fallback: a `data:` URL has nothing for the trusted
- * host to request, and it used to be handed to it anyway. The wire then carried
- * `GET text/xml,<template …> HTTP/1.1` with an empty `Host:` and wptserve answered 400 — a malformed request
- * to a server that had never heard of the URL, for every `xhr.open("GET", "data:…")` in the corpus.
- *
- * STEP 7 IS HERE AND NOT ONLY IN core/fetch, because §3.5.6 hands `req` to the SAME algorithm `fetch()`
- * performs — its step 11 (this's synchronous is false) and its step 12 (this's synchronous is true) each
- * reach "Set this's fetch controller to the result of fetching req …", the two arms of one request — and a
- * component that owns a second door onto the network owns every step in front of it.
- * (THIS SAID §3.5.6 STEP 4 IS "Fetch req" AND BOTH HALVES WERE WRONG: step 4 is the body-and-Content-Type
- * step, and the words "Fetch req" occur nowhere in the XMLHttpRequest Standard — in this tree's committed
- * corpus or in the live edition. A two-word run in quotation marks is under the auditor's six-word floor and
- * a step number that RESOLVES is all its step channel asks, so both halves were invisible to every instrument
- * here; it was found by counting §3.5.6's twelve top-level steps with list depth tracked, which the committed
- * step index corroborates.)
- * Answering it anywhere else would leave `xhr.open("GET", "http://host:25/")` reaching the trusted
- * zone with the one request the standard says must never be made.
- *
- * AND §4.3 Scheme fetch IS NOT WRITTEN OUT HERE. This function used to carry its own copy of the switch — a `data` arm and
- * nothing else — while core/fetch carried a second copy with a `data` arm AND a `blob` arm, so `fetch(blobUrl)`
- * was answered inside this agent and the identical `xhr.open("GET", blobUrl)` was sent to a trusted zone that
- * can fetch nothing but an HTTP(S) scheme. Two copies of one switch is what that asymmetry IS. §4.3 is
- * core/fetch/scheme_fetch.c now, with its own parse, and this component runs it rather than restating it: an
- * arm added there is answered here at the same instant, which is the whole reason it is one component. */
+/* Fetch §4.1 "Main fetch" for the request §3.5.6 sends, as far as this agent answers it. True when it does,
+   with the response already on the record: a reply taken, or the network error every response starts as. False
+   when the trusted zone must answer. Steps 4, 6 and 7 run here because an XMLHttpRequest does not pass through
+   pending_park_request, where every other request runs them. Fetch §4.3 "Scheme fetch" is
+   core/fetch/scheme_fetch.c's. */
 static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
 {
     const char *u;
@@ -2823,119 +2181,27 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     JSValue reply = JS_UNDEFINED;
     bool parsed, local;
 
-    /* A METHOD THIS AGENT CANNOT SPELL, AND WHY REFUSING IT HERE IS NOT A NETWORK POLICY.
-       An unknown method has no bytes, and both consumers below owe real ones: Fetch §4.3 Scheme fetch's `blob`
-       arm READS the method, and the trusted zone hands it to an actual `fetch()`. Neither may be given a value
-       no run computed — a defaulted `GET` there is the wrong report rather than a partial one, and the request
-       that went out would be one no page ever made.
-       WHAT IS DECIDED HERE IS NOT WHETHER TO SEND IT BUT WHETHER IT CAN BE COMPOSED AT ALL, which is a fact
-       about this engine's own state and not a claim about the world. The policy stays at safe-fetch.js, which
-       never sees this request because there is nothing to state to it. CLAUDE.md's
-       §A-REQUEST-CARRIES-THE-PROVENANCE arrives at the same place from the other side: an XMLHttpRequest is
-       credentialed by construction, a method not established to be in RFC 9110 §9.2.1 Safe Methods' safe set
-       is not established to leave the server's state alone, and this one came off a forced arm. THAT LAST
-       CLAUSE USED TO READ "the one combination that is never a setting", AND IT IS REWRITTEN RATHER THAN
-       DELETED BECAUSE IT IS THE REASONING A READER RE-DERIVES (CLAUDE.md
-       §AND-THAT-ABSOLUTE-IS-RETIRED-BY-THE-PROJECT-OWNER): stripping the cookie never made a request
-       uncorrelated with the person, since the authority can be in the ADDRESS — a presigned URL, a reset or
-       invite token, a signed webhook — and the address can have been DERIVED from a credentialed read; and
-       §9.2.1 grades what a client INTENDS rather than what a server does. Those three are SIGNALS the egress
-       policy surfaces per-origin for a person to decide, and their correct output where nobody has widened
-       the origin is the DEFAULT rather than a refusal — derive it in full, report it, do not send it, a
-       derived-and-unfired request being the report rather than a gap in it. §3.5.6 step 6's endpoint record
-       one frame up is where the report happened.
-       IT IS THE SAME SHAPE AS THE BLOCK BELOW AND NOT A SECOND MECHANISM: §3's response IS a network error
-       already, so this is nothing written and everything not done — the lifecycle machine's "handle errors"
-       fires the request error steps on the way out, which for §3.5.6 is an `error` event.
-       NAMED RESIDUAL — NOT COVERED: the world in which the real method IS one §9.2.1 calls safe, where a
-       browser would have made the request and the reply would have been learned.
-       THE MECHANISM HALF OF THIS CLAUSE IS REFUSED, AND IT IS REWRITTEN RATHER THAN DELETED BECAUSE IT IS
-       THE DESIGN A READER RE-DERIVES FROM THE GAP. It asked for "one more ask over the same operand this
-       member already forks at OPEN_METHOD_OP — whether this method is in that safe set — so the flow
-       standing on its true arm has a method it can COMPOSE AND STATE". It was re-derived before being built
-       and it fails on TWO independent legs, either of which is enough.
-       FIRST, A MEMBERSHIP FORK YIELDS A SET AND THE CALLER NEEDS BYTES. RFC 9110 §9.2.1 "Safe Methods" —
-       "Of the request methods defined by this specification, the GET, HEAD, OPTIONS, and TRACE methods are
-       defined to be safe" — and TRACE cannot be opened, so the true arm narrows an unknown to THREE
-       spellings and pins none of them. Both consumers want one: §4.3's `blob` arm reads the method and the
-       trusted zone hands it to a real `fetch()`. Picking one off that arm is the defect this member's own
-       endpoint record already names, a method no run ever computed being reported as the safest one there
-       is — and CLAUDE.md §@H's line is that only an equality-pinned or run-computed value is
-       concrete while a value known only to satisfy a GATE stays a shape. A fork whose arms pin nothing
-       cannot hand this line a method.
-       SECOND, THE COMPLETIONS WOULD BE NAMED AFTER THE POLICY AND NOT AFTER A STEP. Every other fork over
-       this operand is a spec branch the page can observe: OPEN_METHOD_OP's three are §3.5.1 steps 2-3 and
-       show as two different DOMExceptions, and SEND_METHOD_OP's two are §3.5.6 step 3 and show in whether
-       the body is sent. No algorithm asks the safe question here — the string "safe method" occurs ZERO
-       times in the whole Fetch Standard — and §9.2.1 states its own purpose as something a USER AGENT
-       APPLIES: "it allows a user agent to apply appropriate constraints on the automated use of unsafe
-       methods". A fork cut on that predicate is CLAUDE.md §Learning-from-replies' safety `if` inside the
-       engine, wearing a completion set. THE TEST THAT SEPARATES THE TWO IS NOT "DOES IT DECIDE FIRING" BUT
-       "WHOSE STEP IS THIS BRANCH" — a fork named after a step some standard takes is the algorithm; one
-       named after a partition only a policy consults is the policy, however carefully its arms avoid
-       sending anything.
-       AND THE PARTITION NEXT DOOR IS THE SPEC-REAL ONE, which is worth naming because it is one line away
-       and is not this: Fetch §2.2.1 "Methods" — "A CORS-safelisted method is a method that is `GET`, `HEAD`,
-       or `POST`" — IS consulted by an algorithm, and it is a different set (POST is CORS-safelisted and not
-       safe; OPTIONS is safe and not CORS-safelisted). A fork over the method that this engine may legitimately
-       want is that one, asked where §4.x consults it, and it does not make a method spellable either.
-       WHAT THE NEXT DIFF BUILDS IS THEREFORE NOT A FORK AT ALL: this refusal is keyed on `concolic_is`, and
-       the question it means to ask is whether the operand carries a SPELLABLE EXAMPLE — §3.5.1 step 4 runs
-       "normalize a method" on the operand's own example and `concolic_new_derived` carries the result, so
-       that population is run-computed rather than invented and is exactly what §@H calls concrete. Keying
-       the refusal on the example rather than on the carrier moves a decision this member is currently making
-       to the one place that owns it, and leaves this line stating what it already claims to state — a fact
-       about whether there are bytes to put in the field. HOW ITS ABSENCE SHOWS: a bundle whose only
-       request is built from an uncalled function's argument emits its endpoint and never a reply, so that @H
-       record carries no server-learned example values while the sibling arm that took a literal method does.
-       AND WHAT CLOSING IT BUYS IS NOT PARITY WITH THAT SIBLING, which the sentence above invites and which
-       CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE forbids: a request composed on an arm nothing observed is
-       FORCED by its PATH whatever its method spells, so its reply is learned and CARRIED AS FORCED and never
-       merged into the observed pool. The gain is real and it is forced example values, not the literal
-       sibling's. */
+    /* An unknown method has no bytes for either consumer, scheme fetch's `blob` arm and the zone's send, so the
+       request ends as a network error. The endpoint is already recorded. Forking on RFC 9110 §9.2.1's safe
+       methods would not help: that arm still names no one method, and safety is the egress policy's question.
+
+       Named residual. Not covered: an unknown method whose example is known, which §3.5.1 step 4 normalized and
+       which could be sent, its reply learned as forced. Next diff builds: this refusal keyed on the absence of
+       an example. Absence shows as: an endpoint requested only through an uncalled function's method argument
+       is reported with no learned reply. */
     if (concolic_is(d->method))
         return true;
 
     u = JS_ToCString(ctx, d->url);
     CHECK(u != NULL, "XMLHttpRequest: OOM reading the request URL back to switch on its scheme");
     url_record_init(&rec);
-    /* XHR §3.5.1 The open() method step 5 parsed this URL and step 11.3 stored the record, which this
-       component keeps SERIALIZED, so it is absolute and carries a scheme; a re-parse that refuses it is this
-       component having stored something that is not a URL. */
     parsed = fetch_parse_url(ctx, &rec, u, strlen(u)) && rec.scheme;
     DCHECK(parsed, "XMLHttpRequest: the URL XHR §3.5.1 The open() method stored will not parse back — its "
                    "step 5 parses the URL and its step 11.3 sets the request URL to that record, whose "
                    "serialization is what this component holds, and every item of that form is absolute");
-    /* §4.1 MAIN FETCH STEP 7: "If should request be blocked due to a bad port, should fetching request be
-       blocked as mixed content, should request be blocked by Content Security Policy, or should request be
-       blocked by Integrity Policy Policy returns blocked, then set response to a network error." §3's response
-       IS a network error already, so blocking is nothing
-       written and everything not done: the request is never placed, and the lifecycle machine's "handle
-       errors" fires the request error steps on the way out — which for §3.5.6 is an `error` event, or a
-       NetworkError thrown out of a synchronous send.
-       BOTH CHECKS OR NEITHER. The step is one disjunction, and this component owns it for the same reason the
-       header note above gives — §3.5.6 steps 11 and 12 hand `req` to the same algorithm `fetch()` performs
-       ("Set this's fetch controller to the result of fetching req …", once per synchronicity arm) — so
-       answering only the port half here would make `connect-src 'none'` block a `fetch()` and permit the
-       identical request written as an XMLHttpRequest: one policy answering differently depending on which
-       door the page used. §6.8.1 gives an XHR the EMPTY destination exactly as it gives `fetch()` one, so both
-       are governed by `connect-src`, and a request that has not been redirected has a redirect count of 0. */
-    /* THE DISJUNCTION IS NO LONGER WRITTEN HERE — it was one of FOUR hand-written copies of §4.1 step 7, and
-       core/fetch/fetch.h's fetch_main_blocked is the one component they collapsed into. What this site still
-       states is what only it knows: §6.8.1's EMPTY destination for an XHR, and the metadata §3.5.6 sets.
-       AND THIS IS THE SECOND SITE, NOT A FIFTH COPY, WHICH IS A FACT ABOUT THE TRANSPORT AND NOT A CONCESSION.
-       Every other request in this engine reaches solver/engine.c's pending_park_request, which runs step 7 for
-       all of them; an XMLHttpRequest does not — §3.5.6's send() is the one SYNCHRONOUS rendezvous
-       (engine_host_request, the FLOW_PENDING_HOSTREQ kind), which is keyed by a request id rather than by a
-       (method, url) pair and never passes that door. Reshaping it to fit would change what that door means,
-       so this component asks the question itself, of the same component, with its own answers to the two
-       things a caller states. */
-    /* FETCH §4.1 "Main fetch" STEP 6, BEFORE STEP 7. XHR §3.5.6's request has the EMPTY destination, which is
-       none of Mixed Content §4.1's three, so this call answers NULL today and the address is unchanged. It is
-       made because a step some request-creating sites run and others do not is one missing capability wearing
-       two names — the same argument core/fetch/fetch.h makes about the disjunction below, which had four
-       hand-written copies and a fifth entry with none. */
-    /* §4.1 step 4 first, with the metadata step 7 below states. */
+    /* Step 6 answers NULL for the empty destination this request has. It runs so that every request site runs
+       the same steps. */
+    /* Step 4, with the metadata step 7 takes below. */
     if (parsed) fetch_main_report_csp(ctx, u, /*destination*/ "", csp_request_metadata_unstated());
     {
         char *up = fetch_main_upgrade(ctx, u, /*destination*/ "", /*initiator*/ NULL);
@@ -2948,21 +2214,10 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     }
     if (parsed &&
         fetch_main_blocked(ctx, u, /*destination*/ "",
-                           /* FETCH §2.2.5's TWO METADATA FIELDS, UNSTATED, and here the claim is the
-                              strongest of the four this engine makes: the words `nonce` and `integrity` do
-                              not occur ANYWHERE in the XMLHttpRequest Standard. §3.5.6 "The send() method"
-                              builds its request from §3.5.1 The open() method's stored method and URL and
-                              this object's own state, and there is no element behind it for Fetch §2.2.5's
-                              note — "generally populated from attributes and flags on the HTML element
-                              responsible for creating a request" — to draw from. Nor does it set a parser
-                              metadata, which is that same note's other field. All three are the initial
-                              empty string. */
+                           /* §3.5.6 sets no nonce, integrity or parser metadata, so each is the initial empty
+                              string. */
                            csp_request_metadata_unstated(),
-                           /* AND THE MODE, WHICH THAT STANDARD STATES OUTRIGHT AND DOES NOT DERIVE. XHR
-                              §3.5.6 "The send() method" initializes its request with "mode `cors`" as a
-                              literal row of the list that builds it — beside the credentials mode, which IS
-                              conditional on this object's cross-origin credentials flag. So the two fields
-                              come from the same list and only one of them is a decision. */
+                           /* the literal `cors` of §3.5.6 step 6's list */
                            FETCH_MODE_CORS)) {
         url_record_free(&rec);
         JS_FreeCString(ctx, u);
@@ -2970,12 +2225,8 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     }
     url_record_free(&rec);
 
-    /* §4.3 SCHEME FETCH, over §3.5.6's request. The METHOD is on it because §4.3's `blob` arm reads it — "If
-       request's method is not `GET` … return a network error" — and XHR §3.5.1 The open() method step 4,
-       Normalize method, normalized it, so this
-       component states what it has rather than letting the switch read a field nobody filled. §5.4's captured
-       blob URL entry is JS_UNDEFINED: XHR §3.5.1 parses a URL STRING and has no Request object to have
-       captured with, so §4.3 reads the entry off the store as the URL's own. */
+    /* Fetch §4.3 "Scheme fetch". No blob URL entry was captured, because §3.5.1 parses a string, so the store
+       answers for the URL. */
     m = JS_ToCString(ctx, d->method);
     CHECK(m != NULL, "XMLHttpRequest: the request reached §4.1 main fetch with no method — XHR §3.5.1 The "
                      "open() method step 4 normalizes one and its step 11.2 sets it on the object before the "
@@ -2984,14 +2235,9 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     memset(&req, 0, sizeof req);
     req.method = m;
     req.url = u;   /* the two fields §4.3 Scheme fetch reads */
-    /* …AND THE CREDENTIALS MODE, WHICH §4.3 DOES NOT READ AND THIS REQUEST HAS ANYWAY. It is the same request
-       §3.5.6 step 6 built — the one the trusted host is handed when §4.3 answers `HTTP(S) scheme` — so a
-       record that stated the member on one route and not the other would be two requests wearing one name.
-       Stating it here is also what keeps the field's zero meaning what core/fetch/fetch.h says it means: a
-       producer that never wrote it, rather than a producer whose route happened not to need it. */
+    /* The rest of the request is stated as the zone is told it, though scheme fetch reads only the URL and the
+       method. */
     req.credentials = xhr_credentials_mode(d);
-    /* …AND §3.5.6's MODE, the literal `cors` row of that same list — stated on the record for the credentials
-       mode's reason exactly: the park and the scheme-fetch route must carry one request, not two. */
     req.mode = FETCH_MODE_CORS;
     /* §3.5.6's list states no referrer and no referrer policy, so they are Fetch §2.2.5's initial values. */
     req.referrer = "client";
@@ -2999,14 +2245,11 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     req.address = (FetchAddressClass)d->url_address;
     switch (scheme_fetch(ctx, &req, JS_UNDEFINED, &reply)) {
     case SCHEME_FETCH_RESPONSE:
-        /* Through the ONE reply object every answer to this component takes, exactly as a host reply is. */
         xhr_take_reply(ctx, self, d, reply);
         JS_FreeValue(ctx, reply);
         local = true;
         break;
     case SCHEME_FETCH_NETWORK_ERROR:
-        /* §3 already has the response as a network error, so there is nothing to write for it: "handle errors"
-           fires the request error steps on the way out. */
         local = true;
         break;
     default:
@@ -3068,29 +2311,13 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->hdr.stage = XR_WAIT;
             goto wait;
         }
-        /* §3.5.6 STEP 6 — "Let req be a new request, initialized as follows" — AND THE ONE FACT ABOUT THAT
-           REQUEST THIS ENGINE STATES THAT THE STANDARD'S ELEVEN MEMBERS DO NOT: what it is evidence of.
-           ASKED HERE, ONCE, BECAUSE THIS IS THE TURN THE REQUEST IS CREATED ON. `engine_prov_of_running_path`
-           reads the path that is STANDING, so it answers about this act only while this act is what is
-           happening — and the reply to this request lands on a LATER turn with the flow parked in between,
-           which is §scheduler's "an operation that becomes a work item takes its inputs with it; anything it
-           reads back off the object it acts on is read at the wrong TIME" with a network round trip in the
-           middle. Every consumer below takes it from the record. */
+        /* Step 6 creates the request, and what it is evidence of is a fact about the path running now. The
+           reply lands on a later turn, so every consumer reads these from the record. */
         d->request_prov = (int8_t)engine_prov_of_running_path();
-        /* …AND THE NARROWER FACT ABOUT THE SAME PATH, ON THIS LINE BECAUSE IT IS THE SAME INSTANT. Whether the
-           trusted zone may SPEND this act is a different question from what its reply is worth (CLAUDE.md
-           §A-REQUEST-CARRIES-THE-PROVENANCE decides the first "from the provenance the request declares
-           BESIDE its method and credential state"), and this seam carried the second and not the first — so a
-           request the page's own code made reached the chokepoint with the witness mark UNSTATED, and the one
-           arm that answers the analysed document's own data requests cannot fire on an act that does not
-           carry the fact. */
         d->request_pinned = (int8_t)engine_pinned_of_running_path();
         d->request_driven = (int8_t)engine_driven_of_running_path();
-        /* §3.5.6 step 6's request record, onto the @H surface, before §4.1 chooses who answers it. */
+        /* step 6's request onto the @H surface, before §4.1 chooses who answers it */
         xhr_record_endpoint(ctx, d);
-        /* Fetch §4.1: main fetch decides WHO answers. A request this agent answers itself — a port §2.9 blocks,
-           or a scheme §4.3 resolves here — has its response on the record already and owes the host nothing, so
-           the wait below has nothing to wait for. */
         if (xhr_main_fetch_local(ctx, self, d)) {
             s->req = 0;
             if (!d->synchronous) {
@@ -3186,9 +2413,7 @@ wait:
             }
             s->req = 0;
         }
-        /* The upload has finished transmitting the moment the request is answered — the host answers a request
-           whole, so there are no chunk boundaries between and processRequestBodyChunkLength never runs.
-           requestBodyTransmitted therefore equals requestBodyLength exactly once. */
+        /* The host answers whole, so the body is transmitted once and in full. */
         {
             size_t blen = 0;
 
@@ -3197,10 +2422,7 @@ wait:
             s->transmitted = s->length;
         }
         if (d->synchronous) {
-            /* §3.5.6's synchronous arm runs "handle response end-of-body" and NOTHING ELSE — no
-               processResponse, no headers-received state, no progress event. It reaches that algorithm
-               through its one entry, which is what makes step 6's synchronous test and steps 3-5's operands
-               a property of the algorithm rather than of this caller. */
+            /* §3.5.6's synchronous arm runs handle response end-of-body and nothing else. */
             s->hdr.stage = XR_EOB_BEGIN;
         } else {
             /* processRequestEndOfBody steps 1-2: upload complete becomes true, and an object with no upload
@@ -3250,38 +2472,9 @@ wait:
         if (r < 0) return JS_STEP_ABRUPT;
         /* "If this's state is not headers received, then return" — a listener may have aborted or reopened. */
         if (d->state != XHR_HEADERS_RECEIVED) return JS_STEP_DONE;
-        /* STEP 7, WHICH STOOD UNASKED AND MADE EVERY BODYLESS REPLY LOOK LIKE A BODY. §3.5.6's processResponse
-           step 7 is "If this's response's body is null, then run handle response end-of-body for this and
-           return", and the three stages below it are steps 8-13's — the length, processBodyChunk, and
-           "Incrementally read this's response's body". Without this arm a 204 answered `readyState === 3`,
-           fired a `readystatechange` a browser never fires there, and fired a `progress` event before
-           end-of-body's own; the reply carries no bytes either way, so the defect was the EVENTS rather than
-           the data and nothing downstream could report it.
-           THE RECORD CANNOT SAY "NULL BODY" AND THE STATUS CAN, WHICH IS FETCH'S OWN KEYING RATHER THAN A
-           SUBSTITUTE FOR IT. Fetch §4.1 "Main fetch" is what nulls the body — "If response is not a network
-           error and either request's method is `HEAD` or `CONNECT`, or internalResponse's status is a null
-           body status, set internalResponse's body to null and disregard any enqueuing toward it (if any)" —
-           and a null body reaches this engine as the EMPTY byte sequence, because the trusted zone's reader
-           answers that for a stream that was never there. Step 3 above has already returned for a network
-           error, the other reason §5.3 "Body mixin" gives for a null body, so what is left of the disjunction
-           at THIS step is the method and the status. `CONNECT` is unreachable: §3.5.1 "The open() method"
-           throws a SecurityError for it, Fetch §2.2.1 "Methods" making it a forbidden method.
-           A NAMED RESIDUAL STOOD HERE CLAIMING §4.1's METHOD HALF WAS NARROWED, AND IT WAS FALSE AT BIRTH —
-           REWRITTEN RATHER THAN DELETED, BECAUSE THE READING THAT PRODUCED IT IS THE ONE A READER
-           RE-DERIVES. It said a method still CONCOLIC here takes the not-null-body arm, that §3.5.6 step 3's
-           fork leaves `GET` and `HEAD` both in its bodyless arm, and that the next diff was therefore a
-           SECOND declared fork over that same operand. Every clause of that is true ABOUT STEP 3 and the
-           conclusion does not follow, because the population it names is EMPTY: an unknown method is
-           answered inside this agent and never reaches a response at all, so this line is never asked about
-           one. `xhr_method_nulls_body` now asserts that route instead of answering past it, and §4.1's
-           method half is WHOLE at this site rather than narrowed.
-           THE METHOD THAT PRODUCED IT IS THE FINDING AND THE CLAUSE IS ONLY ITS SYMPTOM. Both halves of the
-           disjunction were verified against the standards, and the question never asked was the one a
-           residual owes its own operand: WHICH STEP FIRST SEES THIS INPUT. Fetch §4.1 "Main fetch" runs
-           BEFORE this one and disposes of the unknown-method case two steps upstream, so a clause reasoning
-           only about §3.5.6's own steps could not see it. A NOT-COVERED clause naming a POPULATION is a
-           hypothesis about this tree; one naming a PROPERTY is a statement about the spec, and only the
-           second is worth what this file's conventions rate a residual at. */
+        /* processResponse step 7: a null body goes straight to end-of-body, with no LOADING state and no
+           `progress`. A null body arrives as an empty one, so the test is Fetch §4.1 "Main fetch"'s own: a null
+           body status, or a method that nulls it. A network error has already returned. */
         if (fetch_status_is_null_body(d->status) || xhr_method_nulls_body(ctx, d)) {
             s->hdr.stage = XR_EOB_BEGIN;
         } else {
@@ -3291,62 +2484,19 @@ wait:
     if (s->hdr.stage == XR_LOADING) {
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        /* processBodyChunk steps 1-3, run ONCE because the reply arrives whole.
-           NAMED RESIDUAL — these three stages are CORRECT for a body delivered in one piece and are NARROWER
-           than step 13's "Incrementally read this's response's body", which Fetch §2.2.4 "Bodies" defines as
-           a LOOP ("Perform the incrementally-read loop given reader, taskDestination, processBodyChunk,
-           processEndOfBody, and processBodyError"). NOT COVERED: this algorithm's own step 2, which XHR
-           §3.5.6 states as "If not roughly 50ms have passed since these steps were last invoked, then
-           return" — it has no operand to read, because nothing on this
-           object records when these steps last ran; with one invocation the condition is vacuously satisfied,
-           so the omission is unobservable and only a second invocation could expose it. WHAT THE NEXT DIFF
-           BUILDS: the chunk seam itself, in spec order — a reply record whose body GROWS (core/fetch/fetch.c
-           asserts today that a record does NOT already carry one), a park the delivery RESUMES without
-           RETIRING (solver/pending_index.h: a record "leaves the outstanding set for good" when answered, and
-           is "keyed at most once"), and only then this stage looping back to the wait.
-           AND THAT CLAUSE IS SHORT BY THE MEMBER UNDERNEATH ALL THREE, WHICH IS IN THE TRUSTED ZONE AND NOT IN
-           THIS ENGINE — RECORDED HERE RATHER THAN REPAIRED, BECAUSE A NEXT-DIFF CLAUSE IS READ ONCE, BY
-           SOMEBODY WHO HAS ALREADY DECIDED TO DO THE WORK. Its three members are the right three and they are
-           all ENGINE-SIDE, so a lane that builds them has a receiver for a chunk and no producer that can
-           reach it: a zone that walks the pending list SEQUENTIALLY and AWAITS each line's
-           body breaks from that loop only when the stream ends. A body with no end therefore never returns, the service
-           round never resolves, and `hostSchedule` restores `state = "hot"` only in that round's `.then`, so
-           the instance leaves the rankable set for the rest of the session and CANNOT STEP. Chunks delivered
-           into linear memory by a landed ABI entry would be interpreted by nobody.
-           SO THE LANDING ORDER IS NOT THE DEPENDENCY ORDER, and the member with a consumer TODAY is the one
-           that is not in this list: a door that can carry a body whose arrival outlives one round. It is a
-           live defect on its own, reached with no EventSource anywhere — an ordinary `fetch()` or a `send()`
-           to an endpoint that holds its body open freezes that document's frontier — and the shape it needs
-           is an in-flight table that
-           ISSUES without blocking the step loop and refuses to re-issue a `(method, url)` still in flight.
-           THAT SECOND HALF IS WHY THE ENGINE OWES NO THIRD STATE ON ITS JOIN. `engine_pending_fetches` skips
-           an entry only once it carries a value or a refusal, so a request whose bytes are still arriving is
-           RE-LISTED every round BY DESIGN; a host that dedups its own in-flight set answers that correctly,
-           and one that does not would re-issue the request instead. A lane reading this list alone would go
-           looking for a STREAMING arm on the join, which is a second answer to a question the host already
-           owns.
-           AND THAT ROUND NO LONGER AWAITS THE BODY, WHICH RETIRES THE HALF OF THIS RECORD THAT IS ABOUT THE
-           TRUSTED ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above
-           verbatim because it is what a lane re-derives, and every clause of it was true when written.
-           The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
-           DELIVERS it on a later round: the three doors inside a service round — the pending seam, `xhr.send` and
-           `document.fetch` — return at once, so an instance stays rankable while a server holds a reply open.
-           WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE: `hostSchedule`'s `ops.admit()`
-           awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the LEVEL-1
-           LOOP rather than one instance, which is worse and is a subproblem of its own.
-           SO THE MEMBERS THIS RECORD ORDERS ARE NOW REACHABLE: a chunk placed in linear memory has a round that
-           can step the flow which reads it, and this list is a work queue rather than a producer with no turn.
-           HOW ITS ABSENCE SHOWS:
-           a page counting its own `progress` events, or accumulating in `onprogress`, sees exactly one before
-           end-of-body for a reply of any size, where a browser fires one per ~50ms of arrival. */
+        /* processBodyChunk, run once because the reply arrives whole.
+
+           Named residual. Not covered: §3.5.6 step 13's incremental read (Fetch §2.2.4 "Bodies"), and with it
+           the test that returns unless about 50ms have passed since the last chunk. Next diff builds: a reply
+           record whose body grows and a park a chunk resumes without retiring (solver/pending_index.h), then
+           this stage looping back to the wait. The zone's fetches already run without holding a service round
+           (host/src/fetch.rs). Absence shows as: a page sees one `progress` event before end-of-body for a
+           reply of any size. */
         d->state = XHR_LOADING;
         s->length = xhr_response_length(ctx, d);
         {
             size_t len = 0;
             (void)fetch_body_bytes(ctx, d->received, &len);
-            /* THE RECEIVED BYTES' COUNT, which is now the response's own byte count. It was the length of a JS
-               string re-encoded to UTF-8, so `progress.loaded` disagreed with `Content-Length` for every
-               response holding a byte outside ASCII. */
             s->transmitted = (double)len;
         }
         s->hdr.stage = XR_RSC_LOADING;
@@ -3365,26 +2515,9 @@ wait:
         if (r < 0) return JS_STEP_ABRUPT;
         s->hdr.stage = XR_EOB_BEGIN;
     }
-    /* ---- "handle response end-of-body", through its ONE entry ------------------------------------------
-       THREE CALLERS REACHED THIS ALGORITHM AND EACH INLINED A DIFFERENT PREFIX OF IT, which is the defect
-       the `RUN_STAGES` machine's own banner already names ("Writing the sequences twice — once for the send machine
-       and once for a task — is how two copies of an event order drift, and the order IS the spec"). The
-       asynchronous arm ran steps 1-2 above and left 3-5 to a stage that belongs to a DIFFERENT algorithm;
-       the synchronous arm ran 1-2 and 7-8 for itself and answered 3-5 with zeroes; and processResponse step
-       7 had no way in at all, which is why it was never built. Steps 1-5 are stated here once and every
-       caller routes to this stage.
-       STEPS 3-5 ARE THE RESPONSE'S NUMBERS AND THEY ARE COMPUTED WHERE THE ALGORITHM COMPUTES THEM. "Let
-       transmitted be xhr's received bytes's length", then "Let length be the result of extracting a length
-       from this's response's header list" and "If length is not an integer, then set it to 0" — and the two
-       fields they land in are SHARED with processRequestEndOfBody's upload events, which fire with the
-       REQUEST body's numbers. A shared carrier is not a shared answer: the synchronous arm zeroed them
-       precisely so the request's length would not be reported on the response's `load`, and that workaround
-       is deleted here because the values this stage writes are the ones step 10 and step 11 are owed. A
-       synchronous object's `load` and `loadend` therefore stop reporting `loaded: 0` for every reply.
-       STEP 6 IS CONDITIONED AND THE CONDITION IS THIS ROUTE. "If xhr's synchronous is false, then fire a
-       progress event named progress at xhr with transmitted and length" — so a synchronous object goes
-       straight to steps 7-8, which is what it did before by jumping past XR_EOB_PROGRESS and is stated here
-       as the step's own test rather than as a jump a reader has to reconstruct. */
+    /* Handle response end-of-body, the one entry its three callers route to. Steps 3-5 compute the response's
+       own lengths, because the two fields last held the upload's. Step 6's `progress` is for an asynchronous
+       object only. */
     if (s->hdr.stage == XR_EOB_BEGIN) {
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
@@ -3495,18 +2628,12 @@ error_steps:
     return JS_STEP_DONE;
 }
 
-/* XHR §3.2 "Garbage collection"'s second paragraph for a SYNCHRONOUS send: "If an XMLHttpRequest object is
- * garbage collected while its connection is still open, the user agent must terminate the XMLHttpRequest
- * object's fetch controller." This machine's teardown is when the connection loses its only reader, so the
- * requirement lands here and not in xhr_finalizer. `s->req` is a synchronous send's controller; XR_WAIT clears
- * it when the answer is taken, so a non-zero one at teardown is a machine abandoned with its request
- * outstanding (a flow dropped under HTML §7.5.10, or a chain freed under a throw). An asynchronous send's
- * controller is the object's `controller`, and its machine has ended once the request is placed; the flow's
- * release lets go of it (solver/engine.c's flow_hand_sends).
- * engine_host_terminate is Fetch §2 Infrastructure's terminate: the entry leaves its register, a reply already
- * on it goes with it, and the blocked flow is askable again; the request stays with the zone. Terminate and not
- * abort, because nothing is left standing at the read to raise an abort's error at. `take_result` is not read:
- * this machine's completion is undefined on every path. */
+/* §3.2 "Garbage collection"'s second paragraph, for a synchronous send: collecting the object while its
+   connection is open terminates the fetch controller. `s->req` is that controller, and XR_WAIT clears it when
+   the answer is taken, so one still set belongs to a machine abandoned with its request outstanding.
+   engine_host_terminate takes the request and any reply off the register; the zone keeps the request. An
+   asynchronous send's controller is on the object, and its flow's release lets go of it (flow_hand_sends in
+   solver/engine.c). `take_result` is unread, since the completion is undefined on every path. */
 static JSValue js_xhr_run_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSXhrRunState *s = st;
@@ -3514,10 +2641,6 @@ static JSValue js_xhr_run_fini(JSContext *ctx, void *st, bool take_result)
     (void)take_result;
     if (s->req) {
         engine_host_terminate(ctx, s->req);
-        /* AND THE CONTROLLER IS SPENT. `fini` is called once per state, so a second read of this field is
-           unreachable through the driver — which is exactly why it is cleared here rather than left: the field
-           is this component's fetch controller and a torn-down machine has none, so anything that could still
-           see the state must see that. */
         s->req = 0;
     }
     return JS_UNDEFINED;
@@ -3543,8 +2666,6 @@ static JSValue xhr_run_closure(JSContext *ctx, JSValueConst xhr, int mode, int w
     return JS_NewStepClosure(ctx, g_run_stepid, 0, 3, data);
 }
 
-/* ---- §3.5.6 send() ------------------------------------------------------------------------------------------ */
-
 #define SEND_STAGES(X) \
     X(SEND_CHECKS, "XHR §3.5.6 send() steps 1-3 (the state and send() invoked checks, and dropping the body " \
                    "for a GET or a HEAD)") \
@@ -3569,23 +2690,12 @@ typedef struct {
     JSValue body;       /* the converted body, held across the extraction (owned) */
     JSValue fn;         /* the lifecycle machine a SYNCHRONOUS send calls (owned) */
     double  body_len;
-    /* WHETHER THIS STATE ENTERED §3.5.6 AT ALL, AND WHETHER ITS CONSTRUCTION COMPLETED — the two facts the @H
-       edge census below needs and cannot ask anyone for. `began` is a FLAG and not a test on a slot for
-       core/fetch's reason exactly: SEND_CHECKS can PARK (§3.5.6 step 3's declared fork over a concolic
-       method) and a parked stage is re-entered at its first line, so a raise on entry would count one call
-       many times. `placed` is the same for the SYNCHRONOUS arm, which parks inside its own call to the
-       lifecycle machine and re-enters SEND_RUN.
-       BOTH ARE PLAIN BYTES AND NEITHER IS DECLARED TO `visit`, which is correct and is the one thing to check
-       when adding a field here: a deep fork BYTE-COPIES this struct, so a scalar is carried to both arms with
-       no ownership to split — and carrying them is what makes a forked arm's own teardown file itself under
-       the stage IT was standing at rather than under its parent's. */
+    /* For the @H edge census (js_xhr_send_release): whether this state entered §3.5.6, and whether it placed
+       its request. Flags, because a parked stage re-enters at its first line. js_xhr_send_visit declares
+       neither: a fork copies plain bytes to both arms. */
     uint8_t began;
     uint8_t placed;
-    /* THE MIRROR IS THE SAME WIDTH AS THE THING IT MIRRORS. JSStepHdr::stage is a `uint16_t`, and a narrower
-       copy of it would not be a smaller number, it would be a DIFFERENT stage: stage 258 truncates to 2,
-       which this machine's table names, so the teardown would file a state under an arm it never stood at and
-       the partition would still sum. `release` is handed the body state alone, so `hdr->stage` is not in its
-       hand and the stage has to be mirrored here. */
+    /* JSStepHdr::stage, mirrored at the same width because `release` is not given the header. */
     uint16_t stage_at;
 } JSXhrSendState;
 
@@ -3599,11 +2709,9 @@ static void js_xhr_send_visit(JSContext *ctx, void *st, JSStepVisit *v)
     STEP_CB_FOREACH(s->cb, i) v->val(ctx, &s->cb[i]);
 }
 
-/* §3's `XMLHttpRequestBodyInit` = `(Blob or BufferSource or FormData or URLSearchParams or USVString)`. Web
-   IDL §3.2.25 picks an INTERFACE arm for a platform object of that interface and the USVString arm for
-   everything else — including a plain `{}`, which reaches the server as "[object Object]" and is what a page
-   that forgot JSON.stringify actually sends. The four brand tests are each the owning component's own, so this
-   is a list of who to ASK and never a second copy of what a Blob is. */
+/* Whether `v` takes an interface arm of `(Blob or BufferSource or FormData or URLSearchParams or USVString)`
+   (Web IDL §3.2.25). Everything else, a plain object included, takes the USVString arm. Each brand test is its
+   component's own. */
 static bool xhr_body_is_interface_arm(JSValueConst v)
 {
     size_t n = 0;
@@ -3617,22 +2725,13 @@ static bool xhr_body_is_interface_arm(JSValueConst v)
     return false;
 }
 
-/* §3.5.6 STEP 3 OVER A METHOD NOBODY KNOWS — "If this's request method is `GET` or `HEAD`, then set body to
- * null." §3.5.1's steps 2-4 leave an unknown method narrowed to a method that is not a forbidden one, and
- * nothing in that narrowing says which method it is, so this predicate has both its worlds and the algorithm
- * declares them rather than reading bytes that do not exist.
- *
- * OUTCOME 0 IS THE ONE THAT KEEPS THE BODY, which is quickjs-step.h's numbering rule applied to a predicate
- * whose arms are not success and failure. The other arm DELETES the request body — the @H payload and the
- * bytes a sink is reached with. The two arms are otherwise symmetric, so the ordinary completion is decided by
- * which one loses something. */
+/* §3.5.6 step 3, "If this's request method is `GET` or `HEAD`, then set body to null", over an unknown method:
+   a fork, because §3.5.1's narrowing does not decide it. Outcome 0 keeps the body, since the other arm loses
+   the payload. */
 enum { SEND_M_BODY_RIDES = 0, SEND_M_BODYLESS, SEND_M_OUTCOMES };
 #define SEND_METHOD_OP "XHR §3.5.6 send() step 3 over the request method"
 
-/* WHICH OF THE TWO STEP 3 REACHES ON THE UNKNOWN'S OWN EXAMPLE — step_fork_run's `real`, exactly as
-   xhr_open_method_real answers it for §3.5.1, and JS_OUTCOME_REAL_UNSTATED where the method carries no example
-   or carries one that is not already a String (coercing one here would run the page's valueOf from a C
-   activation with no flow base under it). */
+/* Which arm the unknown's String example reaches, as xhr_open_method_real answers for §3.5.1. */
 static int xhr_send_method_real(JSContext *ctx, JSValueConst mv)
 {
     JSValue ex = concolic_example(ctx, mv);
@@ -3658,23 +2757,13 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     int r;
 
     if (hdr->stage == SEND_CHECKS) {
-        /* §3.5.6's `optional Document or XMLHttpRequestBodyInit? body = null`, declared IDL_ANY because every
-           arm of that union crosses as itself. It is read from §3.6's `values` and not from the machine's raw
-           `args` for the reason xhr_idl_arg records: `(void)argc; (void)argv;` stood here, discarding the very
-           vector the declaration exists to produce, and the two happen to be the same VALUE only for as long
-           as the declared type stays `any` — a silence that would end the day SEND_ARGS names a real type. */
         JSValueConst body = xhr_idl_arg(argc, argv, 0);
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
         s->ev = s->body = s->fn = JS_UNDEFINED;
         s->cb[0] = s->cb[1] = s->cb[2] = s->cb[3] = JS_UNDEFINED;
-        /* THE CONSTRUCTION BEGAN — the ASK this edge owes the @H surface, raised at the one place that runs
-           exactly once per page-level `send()` call that reached this body, and BEFORE the three throws
-           below, because a call the page made and the engine threw out of is a network call site REACHED and
-           is the whole population these rows exist to make visible. Gated on a flag: this stage PARKS on
-           §3.5.6 step 3's fork and a parked stage is re-entered at its first line. solver/endpoint.h states
-           why it may not be paired with the teardown rows by a containment — a deep-fork copy inherits the
-           flag and does NOT come through here. */
+        /* Counts the call once, before the throws below, for the @H edge census: a call that threw was still a
+           request site the page reached (solver/endpoint.h). */
         if (!s->began) {
             s->began = 1;
             endpoint_xhr_edge_began();
@@ -3685,9 +2774,7 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         if (d->send_invoked)
             return JS_ThrowDOMException(ctx, "InvalidStateError", "send() while a request is in flight"), -1;
         if (concolic_is(d->method)) {
-            /* Step 3 as a declared fork — see SEND_METHOD_OP. NOTHING OF THIS MACHINE'S IS HELD AT THE ASK:
-               `s->body` is not dup'd until below, and everything above is a re-read of the object's own state
-               that the re-entry repeats harmlessly (send() invoked is not set until SEND_FLAGS). */
+            /* Nothing of this machine's is held at the ask, and the re-entry repeats only reads. */
             int arm = 0;
 
             r = step_fork_run(ctx, hdr, d->method, SEND_METHOD_OP, SEND_M_OUTCOMES,
@@ -3708,11 +2795,8 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         STEP_GOTO(hdr->stage, SEND_BODY_STR, &s->phase, &hdr->get_phase, NULL);
     }
     if (hdr->stage == SEND_BODY_STR) {
-        /* The union's USVString arm: a value that is not one of the interface arms is ToString'd, and that is
-           the page's code. body_extract takes the string arm as an ALREADY-CONVERTED string, which is what
-           this stage produces. An unknown crosses as itself, as fetch's body does: §7.1.1 over it is the
-           identity, and body_extract's string arm holds the unknown (core/fetch/body.h's `unknown`), where a
-           ToString here would park the coercion and end the send with no request. */
+        /* The USVString arm runs ToString, which may be the page's code. An unknown crosses as itself, for
+           body_extract to hold. */
         if (!JS_IsNull(s->body) && !JS_IsUndefined(s->body) && !concolic_is(s->body) &&
             !xhr_body_is_interface_arm(s->body)) {
             JSValue str;
@@ -3738,22 +2822,19 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         if (!JS_IsNull(s->body) && !JS_IsUndefined(s->body)) {
             BodyState b = { 0 };
             char *mime = NULL;
-            /* §3.5.6 step 4's Document arm is not reachable here: a Document is not one of BodyInit's arms and
-               this engine has no `(Document or XMLHttpRequestBodyInit)` serializer, so a Document takes the
-               union's USVString arm above. That is a fidelity gap in the ARM CHOICE and it is named rather
-               than hidden — building it is "serialize a Document", which the DOM half owes. */
-            /* §3.5.6 step 4 extracts with no keepalive flag — XHR has no such concept, which is exactly what
-               §5.2's `= false` default states for every caller that does not name one. */
+            /* Named residual. Not covered: step 4's Document body, which takes the USVString arm above. Next
+               diff builds: a Document arm in the union, sending its serialization. Absence shows as:
+               `xhr.send(document)` sends "[object HTMLDocument]". */
             const char *bbytes = NULL;
             size_t blen = 0;
             if (body_extract(ctx, &b, s->body, /*keepalive*/ false, &mime) < 0) { free(mime); return -1; }
-            /* What the body is, asked of the union rather than of `bytes == NULL`: an unknown body's bytes are
-               its display shape, so the slot keeps the arm and the class beside the bytes, and a host never
-               sends a shape.
+            /* body_extract says what the bytes are. An unknown body's are its display shape, so the class is
+               kept beside them and the zone never sends a shape.
+
                Named residual. Not covered: an unknown body's length is its display shape's, so `loadstart` and
-               `progress` report that length where §3.5.6's requestBodyLength is unknown. Next diff: the slot
-               states an unknown length and the upload events carry it. Absence shows as an `xhr.send(unknown)`
-               whose progress events carry the byte count of a display shape. */
+               `progress` report that length. Next diff builds: a slot that states an unknown length, which the
+               upload events carry. Absence shows as: the progress events of `xhr.send(unknown)` carry the byte
+               count of a display shape. */
             d->request_body_is_shape = (body_state_content(&b, &bbytes, &blen) == BODY_SHAPE);
             d->request_body_class = (uint8_t)fetch_body_class_of(&b, false);
             xhr_set(ctx, hdr->this_val, d, &d->request_body,
@@ -3828,18 +2909,14 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     }
 
     DCHECK(hdr->stage == SEND_RUN, "the send() machine resumed at a stage §3.5.6 does not have");
-    /* §3.5.6's fetch, through the lifecycle machine, CALLED from here in both arms. Asynchronous: "Set this's
-       fetch controller to the result of fetching req" inside send(), so the machine places the request and
-       returns at once, and its response arrives as a task (XHR_MODE_RESPONSE). Synchronous: "Pause until"
-       the answer, so this flow parks on the call and the lifecycle machine parks on the host — one
-       suspension, at the exact line the page wrote. A request error inside it THROWS, which is §3.5.6's
-       request error steps step 4 and reaches the page as send()'s own exception. */
+    /* Both arms call the lifecycle machine here. Asynchronous, it places the request and returns. Synchronous,
+       this flow parks on the call and the machine on the host, and a request error inside it is thrown as
+       send()'s own exception. */
     if (JS_IsUndefined(s->fn)) {
         s->fn = xhr_run_closure(ctx, hdr->this_val, XHR_MODE_FETCH, XHR_ERR_NONE);
         if (JS_IsException(s->fn)) { s->fn = JS_UNDEFINED; JS_FreeValue(ctx, in); return -1; }
-        /* THE PLACEMENT, INSIDE THIS `if` AND NOT BELOW IT. The synchronous arm PARKS in the call beneath and
-           re-enters SEND_RUN, and this block is the one that runs once — so the flag and the raise sit where
-           the closure is minted rather than where the call is made. */
+        /* Counted where the closure is made, which runs once; a synchronous call parks and re-enters this stage
+           below. */
         DCHECK(!s->placed,
                "an XMLHttpRequest send state placed §3.5.6's fetch twice — the edge census would count one "
                "construction as two completions");
@@ -3858,21 +2935,8 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     return 0;
 }
 
-/* THE STAGE THIS STATE IS STANDING AT, MIRRORED ONTO THE STATE SO THE TEARDOWN CAN READ IT — the same
- * wrapper core/fetch/fetch.c carries and for the same three reasons. `release` is handed the body state and
- * nothing else, so `hdr->stage` is not in its hand, and WHICH STAGE a construction died at is this census's
- * whole content.
- *
- * IT IS A WRAPPER AND NOT A LINE AT THE TOP OF THE BODY. This machine's stages FALL THROUGH: one entry at
- * SEND_CHECKS can run §3.5.6 steps 1-11 end to end and leave standing at SEND_RUN, so a mirror taken on the
- * way IN records the stage a state was ENTERED at, which for every state that dies after its first entry is
- * the wrong answer — and wrong in the direction that piles the whole population onto the first row. Taken on
- * the way OUT it is right on both edges a state can leave by: the body sets `hdr->stage` to the stage it will
- * resume at before returning a park, and a body that THREW leaves it at the stage the throw came from.
- *
- * IT IS ALSO WHY THERE IS NO MIRROR AT THE `STEP_GOTO`s INSIDE. Writing it at each of them is the same fact
- * in six places, with an obligation at every stage a later diff adds and nothing to catch the one that is
- * missed — the second-list shape core/idl_args.h's own `visit` contract exists to end, one field over. */
+/* Mirrors the stage onto the state for js_xhr_send_release. Taken on the way out because the stages fall
+   through: at a park the header holds the stage it resumes at, and at a throw the stage that threw. */
 static int js_xhr_send_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                             JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -3882,19 +2946,9 @@ static int js_xhr_send_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     return r;
 }
 
-/* THE OUTCOME HALF OF THE EDGE CENSUS, HERE BECAUSE HERE IS WHERE EVERY SEND STATE ENDS — originals and
- * deep-fork copies alike, whether the member completed or was abandoned parked, since core/idl_args.c's
- * teardown discharges this release on both edges.
- *
- * IT RELEASES NOTHING AND THAT IS NOT A GAP. `release` is core/idl_args.h's entry for what the DECLARATION
- * CANNOT NAME — a foreign C allocation, a lexbor handle — and this machine has none: every slot it owns is a
- * JSValue `js_xhr_send_visit` names, which the driver re-takes at a fork and gives back at the teardown, and
- * idl_args_result's own assert folds the visit into a number to check that a release did not touch them. So
- * this entry exists for the census alone, and touching a declared slot from here is what that assert fires on.
- *
- * `began` IS THE GATE AND NOT A GUARD PAST A BROKEN INVARIANT: a state torn down before SEND_CHECKS ran never
- * entered §3.5.6 at all, so it belongs to the ARGUMENT CONVERSION's population and not to this one, which
- * solver/endpoint.h names as this census's own residual rather than folding in as an extra arm. */
+/* The outcome half of the @H edge census, run for every send state however it ends, fork copies included. It
+   releases nothing, since js_xhr_send_visit declares every slot. A state that never entered §3.5.6 died
+   converting its argument and is not counted. */
 static void js_xhr_send_release(JSContext *ctx, void *st)
 {
     JSXhrSendState *s = st;
@@ -3907,8 +2961,6 @@ static const IdlStepDecl XHR_SEND_DECL = {
     js_xhr_send_step, sizeof(JSXhrSendState), js_xhr_send_visit, js_xhr_send_release,
     "XHR §3.5.6 send(body)", SEND_STEPS
 };
-
-/* ---- §3.5.7 abort() ------------------------------------------------------------------------------------------ */
 
 #define ABORT_STAGES(X) \
     X(ABORT_BEGIN, "XHR §3.5.7 abort() steps 1-2 (abort the fetch controller, then decide whether the " \
@@ -3952,9 +3004,7 @@ static int js_xhr_abort_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
            step 2's request error steps are this object's answer. */
         xhr_end_fetch(ctx, d, true);
         d->aborted = 1;
-        /* Step 2's "if this's state is opened with this's send() invoked being true, headers received, or
-           loading" — the same three-state disjunction §3.2 Garbage collection states, read from the one
-           place that states it. */
+        /* Step 2's condition is §3.2's (xhr_gc_window). */
         if (xhr_gc_window(d)) {
             DCHECK(!d->synchronous,
                    "abort() reached the request error steps on a SYNCHRONOUS XMLHttpRequest — §3.5.6's step 4 "
@@ -3992,8 +3042,6 @@ static const IdlStepDecl XHR_ABORT_DECL = {
     "XHR §3.5.7 abort()", ABORT_STEPS
 };
 
-/* ---- §3.1 the constructor ------------------------------------------------------------------------------------ */
-
 #define XHR_CTOR_STAGES(X) \
     X(XHR_CTOR_BUILD, "XHR §3.1 new XMLHttpRequest() step 1 (set this's upload object to a new " \
                       "XMLHttpRequestUpload object)")
@@ -4027,10 +3075,8 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     JS_FreeValue(ctx, proto);
     if (JS_IsException(upload)) { JS_FreeValue(ctx, obj); return -1; }
     d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
-    /* INITIALIZATION, NOT A WRITE — so this is the one place the twelve are assigned directly rather than
-       through xhr_set. The record is zeroed and unreachable until JS_SetOpaque below, so no slot holds a
-       value to release and no collector can walk one; xhr_set here would free whatever the zeroes decode
-       to. Every assignment AFTER this function is a write and goes through xhr_set. */
+    /* Initialization, not writes: the record is unreachable until JS_SetOpaque and its slots hold nothing to
+       release, so these are assigned directly and not through xhr_set. */
     d->upload = upload;
     d->method = d->url = d->url_src = d->request_body = d->request_body_root = d->override_mime =
         d->response_object = JS_NULL;
@@ -4055,24 +3101,8 @@ static const IdlStepDecl XHR_CTOR_DECL = {
     "XHR §3.1 new XMLHttpRequest()", XHR_CTOR_STEPS
 };
 
-/* ---- install -------------------------------------------------------------------------------------------------- */
-
-/* XHR's `XMLHttpRequest` interface declares two `open` overloads and the longer one writes
-   `undefined open(ByteString method, USVString url, boolean async, optional USVString? username = null,
-   optional USVString? password = null)` — so `async` is a `boolean` and is declared as one.
-   IT WAS IDL_ANY, WHICH LEFT THE BODY TO COERCE IT, AND THE BODY CANNOT. §7.1.2 ToBoolean's last step is
-   "Return true" and unknown external input wears an ordinary Object, so `xhr.open(m, u, cfg.sync)` was an
-   asynchronous request in every world and the SYNCHRONOUS one — which §3.5.1 step 9 makes observable, since
-   `async` false with a non-zero timeout is an "InvalidAccessError" — was never explored. (Step 9 counted with
-   list DEPTH tracked: step 8's host branch holds a nested list whose two items are ITS sub-steps, and a flat
-   `<li>` count promotes them to peers and reports this one as step 11.) IDL_BOOLEAN is
-   IDL_CONCOLIC_FORKS, so §7.1.2 ToBoolean is asked at the branch seam at the boundary.
-   The step-7 reading below is UNCHANGED by that, and it is why this position may be declared a boolean at all:
-   §3.5.1 step 7 is "If the async argument is omitted, set async to true, and set username and password to
-   null", with the note "Unfortunately legacy content prevents treating the async argument being undefined
-   identical from it being omitted" — so the ARGUMENT COUNT decides omission, and an explicit `undefined` is a
-   value §3.2.3 converts to false. The conversion places `undefined` for the absent position and the body's
-   `argc > 2` is what tells the two apart. */
+/* §3's longer `open` overload. §3.5.1 step 7 decides an omitted `async` by the argument count, so an explicit
+   `undefined` is false; the body tests `argc`. */
 static const IdlArgType OPEN_ARGS[5] = {
     IDL_BYTESTRING, IDL_USVSTRING, IDL_BOOLEAN, IDL_USVSTRING_NULLABLE, IDL_USVSTRING_NULLABLE
 };
@@ -4089,10 +3119,7 @@ void xhr_init(JSContext *ctx)
     JSRuntime *rt = JS_GetRuntime(ctx);
 
     DCHECK(g_xhr_rt == NULL || g_xhr_rt == rt, "XMLHttpRequest was declared into a second runtime");
-    /* NOT `if (g_ready) return;`. This component has exactly ONE declaration site — core/platform.c's row —
-       so the test could never be true, and what it could do was hide a release that left the latch set: the
-       second agent would then get an XMLHttpRequest reporting itself declared with every step id belonging to
-       a runtime that is gone. core/agent_state.h names the three components where that had already happened. */
+    /* Declared once per agent, by core/platform.c's row. */
     DCHECK(!g_ready, "xhr_init ran twice — one instance is one document is one agent");
     g_xhr_rt = rt;
     JS_NewClassID(rt, &g_xhr_class);
@@ -4119,50 +3146,22 @@ void xhr_init(JSContext *ctx)
     g_response_getter_id = idl_getter_id_step(ctx, &XHR_RESPONSE_DECL, 0);
     g_response_xml_getter_id = idl_getter_id_step(ctx, &XHR_RESPONSE_XML_DECL, 0);
     g_run_stepid = JS_RegisterStepDef(rt, &js_xhr_run_def);
-    /* THIS COMPONENT'S CONSTRUCTION MACHINE, HANDED TO THE @H SURFACE'S EDGE CENSUS. It is `SEND_STEPS` and
-       NOT `js_xhr_run_steps`: solver/endpoint.h holds the refutation of the clause that named the other one,
-       and the short of it is that `send()` is where an XMLHttpRequest request is CONSTRUCTED and where it can
-       throw or park without ever reaching a door, while the lifecycle machine's stages are all downstream of
-       the record. The table is `SEND_STEPS` itself and never a copy — literals with static storage, so the
-       surface may key rows on it for the life of the session and a stage added to SEND_STAGES adds a row
-       there with no edit at all. `IDL_STEP_FIRST` is PASSED rather than assumed by the reader, because a
-       member's stages are numbered from it and which constant that is belongs to core/idl_args.h.
-       AND THE NAME A PROGRAM SPELLS TO REACH THIS MACHINE AT ALL IS THE INTERFACE'S AND NOT `send`'s. A program
-       reaches this construction only through the constructor, so the free identifier it must resolve is the one
-       `idl_define_global_property_reference` installs below — a member name would match nothing, since `send` is
-       reached through a receiver and is never a global. The surface keys its compile report on it so that a
-       bundle spelling `XMLHttpRequest` whose call rows read zero is a FINDING there rather than a zero
-       indistinguishable from a bundle that spells none. */
+    /* The @H edge census counts by this machine's stages, because send() is where a request is built and can
+       throw or park before it is recorded. A program reaches it only by the constructor's name. */
     endpoint_xhr_edge_declare("XMLHttpRequest", SEND_STEPS, IDL_STEP_FIRST);
-    /* §5 is part of THIS standard and every event this component fires is one of its instances, so it is
-       declared from here rather than by each host separately — the same rule fetch_init follows for §5's
-       Headers and §6's Response. */
+    /* §5's ProgressEvent belongs to this standard, so it is declared from here. */
     progress_event_init(ctx);
     g_ready = 1;
     agent_state_flag("xml_http_request", &g_ready, "the declaration latch");
     agent_state_ptr("xml_http_request", &g_xhr_rt, "the runtime this interface's machines were registered in");
-    /* THE THREE CLASSES, which were held by this component and declared to nobody — so core/agent_state.h's
-       pairing never asked about them and xhr_free never gave them back. JS_NewClassID returns the EXISTING
-       value when the slot is non-zero, so a second agent's xhr_init handed JS_NewClass1 an id registered in a
-       runtime that is gone; §The class id doubles as nothing here (this component latches on `g_ready`), so
-       the re-registration DID happen and it happened against a number the new runtime never allocated. */
     agent_state_class("xml_http_request", &g_xhr_class, "§3's XMLHttpRequest class");
     agent_state_class("xml_http_request", &g_upload_class, "§3.4's XMLHttpRequestUpload class");
     agent_state_class("xml_http_request", &g_xhr_et_class, "§3.3's XMLHttpRequestEventTarget class");
-    /* THE SECTION NUMBERS BELOW WERE BOTH WRONG AND THIS FILE ALREADY HELD THE RIGHT ONES: XHR_CTOR_STAGES
-       says "§3.1 new XMLHttpRequest()" and XHR_OPEN_DECL says "§3.5.1 open(...)", while these two labels said
-       §3.5.1 and §3.5.2 — one row of the standard's own list off, so the constructor was named after open()
-       and open() after §3.5.2 "The setRequestHeader() method". Verified against the live standard's own
-       heading list rather than recalled. */
     agent_state_id("xml_http_request", &g_ctor_stepid, "§3.1's constructor machine");
     agent_state_id("xml_http_request", &g_open_stepid, "§3.5.1's open machine");
     agent_state_id("xml_http_request", &g_send_stepid, "§3.5.6's send machine");
     agent_state_id("xml_http_request", &g_abort_stepid, "§3.5.7's abort machine");
     agent_state_id("xml_http_request", &g_run_stepid, "the request-running machine");
-    /* AND THE NINE MEMBER-POOL ENTRIES. They are the same kind of slot as the five machines above and were
-       simply not on the list — which is the arm the pairing passes in silence, because a component that
-       declares SOME of what it holds produces character-for-character the report of one that holds only
-       that. */
     agent_state_id("xml_http_request", &g_id_set_request_header, "§3.5.2's setRequestHeader()");
     agent_state_id("xml_http_request", &g_id_get_response_header, "§3.6.4's getResponseHeader()");
     agent_state_id("xml_http_request", &g_id_get_all, "§3.6.5's getAllResponseHeaders()");
@@ -4175,7 +3174,7 @@ void xhr_init(JSContext *ctx)
     realm_declare_intrinsic(xhr_install_realm);
 }
 
-/* §3's states, as `const unsigned short` on BOTH the interface object and its prototype — which is what Web IDL
+/* §3's states, as `const unsigned short` on both the interface object and its prototype — which is what Web IDL
    §3.7.5 says a constant is, and what `client.DONE` in §3.6.4's own example reads. */
 static const JSCFunctionListEntry XHR_CONSTANTS[] = {
     JS_PROP_INT32_DEF("UNSENT", XHR_UNSENT, JS_PROP_ENUMERABLE),
@@ -4185,70 +3184,15 @@ static const JSCFunctionListEntry XHR_CONSTANTS[] = {
     JS_PROP_INT32_DEF("DONE", XHR_DONE, JS_PROP_ENUMERABLE),
 };
 
-/* THE ONE MEMBER OF `XMLHttpRequest` THIS USER AGENT MUST NOT HAVE. PRIVATE STATE TOKEN API §8 Integration
-   with XMLHttpRequest puts `undefined setPrivateToken(PrivateToken privateToken)` on this interface by a
-   partial, and the published corpus carries that partial FLAT — with no way to say that a user agent which
-   does not ship the API does not have it. Most do not. So the engine says it here, where the gap auditor and
-   the next reader of this prototype read one answer instead of each re-deriving it.
-   EVERY SECTION NUMBER BELOW REPEATS ITS STANDARD'S NAME, because a bare one in this file names the WRONG
-   DOCUMENT: XMLHttpRequest is this file's own standard and its numbers run in the same range.
-   ITS THREE STEPS ARE PERFORMABLE AND THAT IS EXACTLY WHY INSTALLING THEM WOULD BE WRONG. PRIVATE STATE TOKEN
-   API §8.1 Attach PrivateToken states them in full — throw "InvalidStateError" unless the state is "opened",
-   throw again if the send() flag is set, then "Set this's private state token to privateToken" — and the whole
-   observable effect of that store is PRIVATE STATE TOKEN API §8.2 send() monkeypatch, which adds one step
-   running "set private token properties for request from private token" over the stored token and the request.
-   What consumes THAT is PRIVATE STATE TOKEN API §12.1's `Sec-Private-State-Token` header field, its §9
-   Issuing Protocol and its §10 Redeeming Tokens — none of them built, and none of them a conversion. A member
-   installed with those three steps and nothing behind them answers `typeof xhr.setPrivateToken === "function"`
-   — which IS the feature detection a page writes — with a yes, and then attaches no token: a capability CLAIM
-   with no capability under it, which is §NO STUBS' dedicated no-effect member standing where the spec states a
-   real effect. Absent, this engine is exactly a user agent that does not ship the API, which most browsers
-   are, and the page's own TypeError is the forcing function.
-   THE SAME DECISION'S OTHER HALF IS core/fetch/request.c's REQUEST_INIT, which declines to declare the
-   `privateToken` member PRIVATE STATE TOKEN API §6.1 "Definitions" adds to `RequestInit` — FOR THE REASON
-   ABOVE AND NO OTHER. The two halves state ONE argument, so a reason retired at either is retired here, and
-   that file holds the full record of the one that was.
-   A SECOND REASON STOOD IN THIS PARAGRAPH AND IS RETIRED, named rather than deleted because a reader who
-   re-derives it will re-introduce it: it said `PrivateToken`'s `issuers` is `sequence<USVString>` and that
-   IdlArgType had no such row, which made the member undeclarable whatever anyone decided about the feature.
-   Its REASONING was right and is why that row exists at all — `IDL_SEQUENCE_DOMSTRING` is a DIFFERENT type,
-   since WEB IDL §3.2.12 "USVString" converts its value to a sequence of scalar values (every unpaired
-   surrogate replaced) and an issuer is an origin that goes on the wire. Only its claim about THIS TREE
-   moved: `IDL_SEQUENCE_USVSTRING` is a row of IdlArgType at core/idl_args.h, added for File System Access's
-   accepted file types, so all four of `PrivateToken`'s members are declarable today and no re-derivation of
-   the retired reason survives one grep of that enum — which is what retires this record rather than a date.
-   IT ALSO CONTRADICTED THE LINE IT SAT ABOVE, which is how a drifting half announces itself from inside one
-   of them: this paragraph ended "never the signature" while the sentence before it gave a signature reason,
-   so the file held two answers to one question and a reader got whichever they reached last. Nothing
-   mechanical reports that — both sentences are prose, and the audit row the decision is kept visible by
-   (`node engine/idlgen.mjs` naming `RequestInit: privateToken`) says nothing about the reason either half
-   gives for it.
-   WHAT WOULD CHANGE THIS IS THE FEATURE, AND NOW NOTHING ELSE — the issuing protocol, the redemption and
-   the header field named above, no one of them a signature and no one of them supplied by installing a
-   member. */
+/* `setPrivateToken` comes from the Private State Token API's partial. Its steps only store a token for that
+   API's send() change, which needs the issuing and redemption protocols and the `Sec-Private-State-Token`
+   header. None is built, so installing it would answer a page's feature test with a capability that does
+   nothing. core/fetch/request.c leaves `privateToken` off RequestInit for the same reason. */
 static const char *const XHR_ABSENT[] = { "setPrivateToken" };
 
-/* XHR §3 "Interface XMLHttpRequest"'s THREE Web IDL §3.7.3 INTERFACE PROTOTYPE OBJECTS, their §3.7.1 INTERFACE
-   OBJECTS, AND §3.8's PROPERTY REFERENCES FOR ALL THREE — FOR ONE REALM.
-   THE INTERFACE OBJECTS ARE HERE BECAUSE §3.8 IS GIVEN A REALM. Web IDL §3.8 "Platform objects implementing
-   interfaces" is "To define the global property references on target, given realm realm", step 1 being "Let
-   interfaces be a list that contains every interface that is exposed in realm" — the population is a REALM's
-   and the algorithm names no Document. XHR §3 declares all three of `XMLHttpRequestEventTarget`,
-   `XMLHttpRequestUpload` and `XMLHttpRequest` `[Exposed=(Window,DedicatedWorker,SharedWorker)]`, so a realm
-   whose global object implements a `DedicatedWorker` or `SharedWorker` interface is owed all three — and while
-   they were placed from core/platform.c's per-document column, such a realm reaches no
-   platform_document_install and got none of them.
-   NOTHING THIS COMPONENT READS AT INSTALL TIME IS A DOCUMENT'S. XHR does hold per-document state — XHR §3.5.1
-   The open() method's steps 5-6 parse the URL — "Let parsedURL be the result of encoding-parsing a URL url",
-   relative to the relevant settings object — and
-   XHR §3.5.4 The withCredentials getter and setter feeds §3.5.6 send()'s credentials mode — but every one of
-   those is read from the RUNNING realm when the member is CALLED, not when the interface object is minted, so
-   the move takes no input with it and strands none. The install ignored its `PlatformDocument` argument
-   outright, which is the same fact stated by the column.
-   THE THREE PROTOTYPES ARE IN HAND AT THE MINT, so the three JS_GetClassProto re-reads the per-document entry
-   made are gone — each was a second answer to a question this function had just settled. The three
-   JS_SetClassProto handovers move to the END for that reason: the locals own their objects until the realm
-   does, rather than being borrowed back out of the class slot they were already given to. */
+/* §3's three interface prototype objects and interface objects, for one realm. They are a realm's and not a
+   Document's because the interfaces are exposed in workers too. Nothing here reads a Document: the members read
+   the running realm when called. */
 void xhr_install_realm(JSContext *ctx)
 {
     JSValue et_p, up_p, xhr_p, prev;
@@ -4258,9 +3202,7 @@ void xhr_install_realm(JSContext *ctx)
     DCHECK(JS_IsNull(prev), "xhr_install_realm ran twice in one realm");
     JS_FreeValue(ctx, prev);
 
-    /* `interface XMLHttpRequestEventTarget : EventTarget` — the seven event handler attributes and nothing
-       else. It is a real prototype in the chain because a page reads it: `XMLHttpRequest.prototype.__proto__
-       .__proto__ === EventTarget.prototype`. */
+    /* `interface XMLHttpRequestEventTarget : EventTarget` has only the seven event handler attributes. */
     et_p = event_target_derived_proto(ctx);
     idl_interface_tag(ctx, et_p, "XMLHttpRequestEventTarget");
     event_target_install_handlers(ctx, et_p, EH_XHR);
@@ -4303,16 +3245,8 @@ void xhr_install_realm(JSContext *ctx)
                          "redemption protocol this user agent does not ship — so an installed member would "
                          "answer a page's typeof detection yes and then attach no token");
 
-    /* WEB IDL §3.8's STEP 3.1.3 FOR EACH OF THE THREE — "Perform DefineMethodProperty(target, id,
-       interfaceObject, false)" — with each prototype the local this function just built rather than one read
-       back out of a class slot. `XMLHttpRequestEventTarget` and `XMLHttpRequestUpload` declare no constructor,
-       so their §3.7.1 interface objects are minted over idl_illegal_ctor; `XMLHttpRequest` declares one, and
-       its object carries §3's five states a second time because Web IDL §3.7.5 Constants puts a constant on
-       the interface object AND its prototype.
-       THE EXPOSURE IS THE DOOR'S ANSWER, NOT A CONDITION HERE: idl_define_global_property_reference asks Web
-       IDL §3.3.7 [Exposed] step 1 against this realm's §3.3.8 [Global] global names, keyed by the identifier
-       it is already handed, so nothing at this site re-derives what the corpus states — and nothing about
-       WHICH realms carry these three names changed when they left the per-document column. */
+    /* Neither XMLHttpRequestEventTarget nor XMLHttpRequestUpload declares a constructor. The states are on the
+       interface object and on the prototype (Web IDL §3.7.5 "Constants"). */
     {
         JSValue global = JS_GetGlobalObject(ctx);
         JSValue ctor;
@@ -4335,24 +3269,11 @@ void xhr_install_realm(JSContext *ctx)
     JS_SetClassProto(ctx, g_xhr_et_class, et_p);
     JS_SetClassProto(ctx, g_upload_class, up_p);
     JS_SetClassProto(ctx, g_xhr_class, xhr_p);
-    /* XHR §5 IS NOT BUILT OR PLACED HERE, AND THE SECOND HALF OF THAT IS NEW. progress_event_init declared
-       its own per-realm intrinsic, so building XHR §5's prototype a second time would leave everything
-       already chained to the first answering out of a discarded object — and now that its Web IDL §3.7.1
-       Interface object rides that same intrinsic, the `progress_event_install(ctx, global)` this function's
-       per-document half used to end with is gone rather than moved. A conversion that carried the three names
-       above across and dropped that tail call would take `ProgressEvent` out of EVERY realm, Window included,
-       with nothing to say so: XHR §5's prototype would still be built, `progress_event_new` would still mint
-       every event this component and core/file/file_reader.c fire, and only the page-visible constructor name
-       would be missing. engine/host/test_forced.c's exposure_selftest carries the row that catches it.
-       EVERY NUMBER HERE REPEATS ITS STANDARD'S NAME for the reason this file's XHR_ABSENT banner already
-       gives: a bare `§5` in this file is resolved by FILE VOTE, and `§5's INTERFACE OBJECT` was placed on
-       Web IDL — whose §5 is "Extensibility" — because "interface object" is Web IDL's term and not this
-       standard's. */
+    /* XHR §5's ProgressEvent installs itself with a realm intrinsic of its own (progress_event_init). */
 }
 
 void xhr_free(JSRuntime *rt)
 {
-    /* NOT `if (!g_ready) return;` — the declare pass of core/platform.c's one list is unconditional. */
     DCHECK(g_ready, "XMLHttpRequest was released in an agent that never declared it");
     DCHECK(rt == g_xhr_rt, "XMLHttpRequest was released against a runtime that is not the one it declared in");
     progress_event_free(rt);
@@ -4360,10 +3281,7 @@ void xhr_free(JSRuntime *rt)
     g_xhr_rt = NULL;
     g_ctor_stepid = g_open_stepid = g_send_stepid = g_abort_stepid = -1;
     g_run_stepid = -1;
-    /* core/agent_state.h's one policy: a class id is given back like every other slot, because a carried id
-       names a class in a RUNTIME that is gone. What this costs is stated there and paid above —
-       xhr_finalizer and xhr_gc_mark reach the record through JS_GetAnyOpaque, since both run after this
-       column and neither may look their record up under an id this line has already returned. */
+    /* xhr_finalizer and xhr_gc_mark run after this, which is why they do not read the class id. */
     g_xhr_class = g_upload_class = g_xhr_et_class = 0;
     g_id_set_request_header = g_id_get_response_header = g_id_get_all = g_id_override_mime = -1;
     g_set_timeout_id = g_set_with_credentials_id = g_set_response_type_id = -1;

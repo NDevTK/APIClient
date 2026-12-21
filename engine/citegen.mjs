@@ -1380,32 +1380,10 @@ const SPECS = [
      tree actually produces — asked of a refusal and of a resolution. */
   { key: "xml", label: "Extensible Markup Language (XML) 1.0 (Fifth Edition)", kind: "xmlspec",
     base: "https://www.w3.org/TR/xml/", edition: "final", anchors: ["xml", "xml-1-0"] },
-  /* SERVICE WORKERS, AND THE ROW WAS ASKED FOR BY NAME BY A COMPONENT THAT REFUSED TO WRITE A CITATION WITHOUT
-     IT. `core/workers/worker_global_scope.c` carries a record whose own words are that no number for this
-     standard is written there DELIBERATELY: the standard had no row here and no foreign row either, its
-     numbers for `ServiceWorker` and `ServiceWorkerContainer` are low ones HTML also carries, and that file's
-     vote is HTML — so a citation of them would not have been SHIELDED but ACCUSED, with a quoted title beside
-     it being exactly what the mismatch channel judges. That record names the repair as a corpus or foreign row
-     in THIS tool, measured over the whole corpus rather than over the standard being added, and says it is not
-     that component's to make. This is it, and it is an INDEX rather than a foreign row for the reason the
-     `file system` and `sri` rows already argue: a foreign row STOPS a wrong answer and only an index ANSWERS,
-     and there is a citation here to answer.
-     No site in the audited tree writes this standard's name before a number today; the row stands so the
-     component above can cite it, and a citation written against it is checked from its first run.
-     THE ANCHOR IS THE TWO-WORD PLURAL NAME AND NOTHING SHORTER, which is the `mathml`/`database`/`core` hazard
-     both lists already record from the other end. `serviceworker` as one word is written constantly here — an
-     IDL interface name, a Fetch destination string, an exposure-set flag, a CSP directive key — so a one-word
-     anchor would be consulted at sites discussing none of this and is the coincidence generator `keepTerm`
-     refuses for terms. The SINGULAR is left off too: this tree writes it as ordinary prose about a kind of
-     worker rather than as a document's name, and the two sites where it stands nearest a number are both
-     naming HTML.
-     AND `test_forced.c`'S PARENTHESISED GLOBAL-NAME LIST IS WHY THE SHORTER ANCHOR WOULD HAVE COST SOMETHING
-     RATHER THAN MERELY BOUGHT NOTHING. It writes a worker realm's global names as a tuple and then a number of
-     the XMLHttpRequest Standard immediately after the closing bracket, so the token nearest that number is an
-     interface name this standard owns and the number belongs to a different document — and this standard HAS a
-     section at it. anchorTokens cannot reach that site at all, because its tail regex must end on a letter or
-     digit and that text ends on a colon; the tuple is still the shape the one-word anchor would have been
-     wrong about, so it is recorded here rather than discovered later. */
+  /* Service Workers. Its numbers are low ones HTML also carries, so without an index a citation of it in a file
+     whose vote is HTML would be judged against HTML. The anchor is the two-word plural name only: `serviceworker`
+     is an IDL name, a Fetch destination, an exposure flag and a CSP key, and the singular is ordinary prose about
+     a kind of worker. */
   { key: "serviceworkers", label: "Service Workers", kind: "bikeshed",
     base: "https://w3c.github.io/ServiceWorker/", edition: "maintained", anchors: ["service workers"] },
   /* WEB ANIMATIONS LEVEL ONE, AND THE LEVEL IS THE WHOLE OF WHAT HAD TO BE ESTABLISHED BEFORE A ROW COULD BE
