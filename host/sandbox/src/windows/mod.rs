@@ -1,13 +1,16 @@
 //! The Windows backend, on Chromium's sandbox/win model, each role's grants in one table (policy.rs). A sandboxed
 //! program starts at low integrity under a restricted token (token.rs) or, for the network role, in a
-//! low-privilege AppContainer (appcontainer.rs), created under mitigation policies, win32k lockdown among them, in
-//! a job object that kills it when the zone's handle closes, forbids breakaway and a second process, and withholds
-//! the desktop, clipboard, global atoms and other processes' USER handles, on an alternate window station and
-//! desktop (desktop.rs). Its lockdown gives up the token it started with; its seal prohibits dynamic code. Its
-//! channel is one end of an overlapped named pipe, which it holds as its standard input and nothing else.
+//! low-privilege AppContainer (appcontainer.rs), created under mitigation policies (mitigations.rs), in a job
+//! object that kills it when the zone's handle closes, forbids breakaway and a second process, and withholds the
+//! desktop, clipboard, global atoms and other processes' USER handles, on an alternate window station and desktop
+//! (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
+//! (handle_closer.rs) and takes the remaining mitigations; its seal prohibits dynamic code. Its channel is one end
+//! of an overlapped named pipe, which it holds as its standard input and nothing else.
 
 mod appcontainer;
 mod desktop;
+mod handle_closer;
+mod mitigations;
 pub(crate) mod platform;
 mod policy;
 mod pump;
@@ -38,6 +41,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::{Exit, Role};
 
+#[cfg(feature = "probe")]
+pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
@@ -261,8 +266,10 @@ fn channel() -> Stream {
     Stream(unsafe { OwnedHandle::from_raw_handle(h) })
 }
 
-/// The program's side of its role's policy: its token lowered. Answers its end of the channel, taken first. `read`
-/// is the spawner's `Spec::read`, which it granted: each is checked readable under the final token.
+/// The program's side of its role's policy, in the order of target_services.cc's LowerToken: the token lowered, the
+/// handles opened under the token it started with closed, then the mitigations its start-up would not survive.
+/// Answers its end of the channel, taken first. `read` is the spawner's `Spec::read`, which it granted: each is
+/// checked readable under the final token.
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> Stream {
     let mut in_job = 0;
     // SAFETY: the pseudo-handle of this process and a writable BOOL.
@@ -278,7 +285,10 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> Stream {
         "a sandboxed program runs in its sandbox's job object"
     );
     let channel = channel();
-    token::lower(&policy::of(role), &channel);
+    let policy = policy::of(role);
+    token::lower(&policy, &channel);
+    handle_closer::close(policy.close);
+    mitigations::lock_down();
     for p in read {
         let readable = if p.is_dir() {
             std::fs::read_dir(p).map(drop)
@@ -294,25 +304,9 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> Stream {
     channel
 }
 
-/// The final policy: dynamic code prohibited (Arbitrary Code Guard), so no executable memory is mapped or
-/// made after the program's own, as the Linux allowlist refuses PROT_EXEC.
+/// The final policy: no executable memory after the program's own, as the Linux allowlist refuses PROT_EXEC.
 pub(crate) fn seal(_role: Role) {
-    use windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_DYNAMIC_CODE_POLICY;
-    use windows_sys::Win32::System::Threading::{
-        ProcessDynamicCodePolicy, SetProcessMitigationPolicy,
-    };
-    let mut p = PROCESS_MITIGATION_DYNAMIC_CODE_POLICY::default();
-    // ProhibitDynamicCode is the flags word's first bit.
-    p.Anonymous.Flags = 1;
-    // SAFETY: a live policy struct of the size passed.
-    let r = unsafe {
-        SetProcessMitigationPolicy(
-            ProcessDynamicCodePolicy,
-            (&p as *const PROCESS_MITIGATION_DYNAMIC_CODE_POLICY).cast(),
-            size_of::<PROCESS_MITIGATION_DYNAMIC_CODE_POLICY>(),
-        )
-    };
-    assert!(r != 0, "prohibiting dynamic code failed: {}", last_error());
+    mitigations::prohibit_dynamic_code();
 }
 
 /// The token's grants hold for a path's object however it is reached, so a program opens a granted path as it

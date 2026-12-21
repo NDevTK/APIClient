@@ -3,8 +3,7 @@
 //! API names no OS type: a process is spawned for a `Role`, and each backend turns the role into its own
 //! policy (on Linux namespaces, an empty root, no capabilities, Landlock and a seccomp-bpf allowlist; on
 //! Windows Chromium's restricted token, job object, integrity level and mitigation policies; on macOS a Seatbelt
-//! profile). The Windows backend (windows/) states its own residual: the parts of Chromium's model for that OS
-//! it does not build yet.
+//! profile).
 //!
 //! The spawner calls `channel` and `Sandboxed::spawn`, and holds the process and its channel in a `Pump`
 //! (pump.rs) or ends it with `Sandboxed::end`; the program calls `lockdown` first in main, takes its
@@ -179,6 +178,13 @@ fn pid_list(pids: &[u32]) -> String {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// How many of this process's handles name `\Device\DeviceApi`, `\Device\KsecDD` and the shell's global counters,
+/// which the engine and chrome roles' lockdown closes (windows/handle_closer.rs). Only the `probe` feature builds it.
+#[cfg(all(windows, feature = "probe"))]
+pub fn open_objects_for_probe() -> [usize; 3] {
+    backend::open_objects()
 }
 
 /// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux and macOS, the __fastfail that Rust's

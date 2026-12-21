@@ -27,37 +27,24 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
-use windows_sys::Win32::System::SystemServices::JOB_OBJECT_UILIMIT_ALL;
+use windows_sys::Win32::System::SystemServices::{
+    COMPONENT_FILTER, COMPONENT_KTM, JOB_OBJECT_UILIMIT_ALL,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, SetThreadToken,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_COMPONENT_FILTER,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, SetThreadToken, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 
-use super::policy;
+use super::policy::{self, Policy};
 use super::token::{check, impersonation_level, owned, raw, restricted_token};
-use super::{KILLED, last_error, wide};
+use super::{KILLED, last_error, mitigations, wide};
 use crate::{Exit, Role};
-
-/// winbase.h's creation mitigation flags, as Chromium's sandbox/win/src/process_mitigations.cc applies them:
-/// heap corruption terminates, bottom-up and high-entropy ASLR, strict handle checks, no legacy extension
-/// points, and no image loaded from a remote share or carrying the low mandatory label.
-const MITIGATIONS: u64 =
-    (1 << 12) | (1 << 16) | (1 << 20) | (1 << 24) | (1 << 32) | (1 << 52) | (1 << 56);
-
-/// winbase.h's PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON: no win32k system call,
-/// so no USER or GDI code runs, as Chromium locks down its renderers. Every role: the chrome rasterizes into
-/// pixels the zone presents, so it reaches no desktop.
-const WIN32K_LOCKDOWN: u64 = 1 << 28;
-
-/// The creation mitigation policies of `role`.
-fn mitigations(_role: Role) -> u64 {
-    MITIGATIONS | WIN32K_LOCKDOWN
-}
 
 /// The job: killed when the zone's handle closes, one process and no breakaway, an unhandled exception ending
 /// it, and every USER restriction.
@@ -232,8 +219,8 @@ pub(crate) struct Process {
 }
 
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
-    let m = mitigations(spec.role);
-    spawn_with(spec, m)
+    let policy = policy::of(spec.role);
+    spawn_with(spec, &policy)
 }
 
 /// `spawn` with every layer of the role but win32k lockdown: the sandbox probe's control for that layer.
@@ -241,19 +228,19 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
 pub(crate) fn spawn_without_win32k_lockdown(
     spec: crate::Spec<'_>,
 ) -> Result<Process, crate::Refused> {
-    let m = mitigations(spec.role) & !WIN32K_LOCKDOWN;
-    spawn_with(spec, m)
+    let mut policy = policy::of(spec.role);
+    policy.creation[0] &= !policy::WIN32K_DISABLE;
+    spawn_with(spec, &policy)
 }
 
-/// Starts `spec.program` under the creation mitigation policies `mitigations`.
-fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate::Refused> {
+/// Starts `spec.program` under the spawner's side of `policy`.
+fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::Refused> {
     let chan = spec.channel.0;
     // broker_services.cc's CreateSandboxProcess: the program's primary token is its final level, and while it
     // starts (the loader, its DLLs' initialization, user32's connection to its desktop) its main thread
     // impersonates the initial token, which lockdown reverts. For a role in an AppContainer the kernel makes the
     // primary token from the creation attributes, and the initial token is made one (MakeTokens).
     let container = super::appcontainer::of(spec.role, spec.program);
-    let policy = policy::of(spec.role);
     let token = restricted_token(policy.final_token, policy.lockdown_default_dacl);
     let initial = restricted_token(policy.initial_token, policy.lockdown_default_dacl);
     let (token, initial) = match &container {
@@ -329,11 +316,20 @@ fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate:
         &[
             "handle list",
             "mitigation policy",
+            "component filter",
             "security capabilities",
             "all application packages policy",
         ]
     } else {
-        &["handle list", "mitigation policy"]
+        &["handle list", "mitigation policy", "component filter"]
+    };
+    let mitigations = mitigations::supported(policy.creation);
+    // The second word is passed only where a flag of it is asked for, as ConvertProcessMitigationsToPolicy does:
+    // UpdateProcThreadAttribute refuses one that is zero.
+    let mitigations = &mitigations[..if mitigations[1] == 0 { 1 } else { 2 }];
+    // MITIGATION_KTM_COMPONENT: no kernel transaction manager.
+    let filter = COMPONENT_FILTER {
+        ComponentFlags: COMPONENT_KTM,
     };
     let count = attributes.len() as u32;
     let mut size = 0usize;
@@ -346,7 +342,7 @@ fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate:
         unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) },
         "InitializeProcThreadAttributeList",
     );
-    // SAFETY: `handles`, `mitigations` and `contained` outlive CreateProcessAsUserW, which reads them.
+    // SAFETY: `handles`, `mitigations`, `filter` and `contained` outlive CreateProcessAsUserW, which reads them.
     unsafe {
         check(
             UpdateProcThreadAttribute(
@@ -365,12 +361,24 @@ fn spawn_with(spec: crate::Spec<'_>, mitigations: u64) -> Result<Process, crate:
                 list,
                 0,
                 PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY as usize,
-                (&mitigations as *const u64).cast(),
-                size_of::<u64>(),
+                mitigations.as_ptr().cast(),
+                size_of_val(mitigations),
                 std::ptr::null_mut(),
                 std::ptr::null(),
             ),
             "the mitigation policies",
+        );
+        check(
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_COMPONENT_FILTER as usize,
+                (&raw const filter).cast(),
+                size_of::<COMPONENT_FILTER>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ),
+            "the component filter",
         );
         if let Some(a) = &contained {
             check(

@@ -821,7 +821,9 @@ mod probe {
     use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
     };
@@ -829,13 +831,19 @@ mod probe {
         ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation,
         SECURITY_ATTRIBUTES, TOKEN_GROUPS, TokenLogonSid,
     };
-    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_DATA, SYNCHRONIZE};
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess,
+        CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessMitigationPolicy,
+        PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy,
+        ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessSideChannelIsolationPolicy,
+        ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy, ProcessSystemCallDisablePolicy,
     };
 
     use super::common::{self, row};
-    use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
+    use apiclient_sandbox::{
+        END_GRACE, Role, Sandboxed, Spec, channel, lockdown, open_objects_for_probe,
+    };
 
     /// An engine-role child that opens the file named on its command line under its initial token and again
     /// after its lockdown, and reports `<before>|<after>`, each the OS error or 0 for success.
@@ -1162,49 +1170,234 @@ mod probe {
         }
     }
 
+    /// Opens a handle to each object the handle closer closes, as the system DLLs that keep one do, and leaks it.
+    /// Answers each open's OS error, 0 for success.
+    fn open_closed_objects() -> [i32; 3] {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::IntoRawHandle;
+        let device = |name: &str| match std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_DATA | SYNCHRONIZE)
+            .open(format!(r"\\?\GLOBALROOT\Device\{name}"))
+        {
+            Ok(f) => {
+                f.into_raw_handle();
+                0
+            }
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        let name = wide("windows_shell_global_counters");
+        // SAFETY: a named section of the paging file; the handle is kept for the process.
+        let section = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE,
+                0,
+                4096,
+                name.as_ptr(),
+            )
+        };
+        let counters = if section.is_null() { os_error() } else { 0 };
+        [device("DeviceApi"), device("KsecDD"), counters]
+    }
+
+    /// The mitigation policies the kernel reports of a process: the rows' names, the policy each is read from
+    /// (winnt.h's PROCESS_MITIGATION_*_POLICY, one flags word) and its bits.
+    const POLICIES: [(&str, PROCESS_MITIGATION_POLICY, u32); 9] = [
+        (
+            "mitigation: legacy extension points",
+            ProcessExtensionPointDisablePolicy,
+            0b1,
+        ),
+        (
+            "mitigation: fonts not the system's",
+            ProcessFontDisablePolicy,
+            0b1,
+        ),
+        (
+            "mitigation: images on a remote share",
+            ProcessImageLoadPolicy,
+            0b01,
+        ),
+        (
+            "mitigation: images labelled low",
+            ProcessImageLoadPolicy,
+            0b10,
+        ),
+        (
+            "mitigation: images Microsoft did not sign",
+            ProcessSignaturePolicy,
+            0b1,
+        ),
+        (
+            "mitigation: file system control calls",
+            ProcessSystemCallDisablePolicy,
+            0b100,
+        ),
+        (
+            "mitigation: indirect branch prediction",
+            ProcessSideChannelIsolationPolicy,
+            0b1,
+        ),
+        (
+            "mitigation: strict handle checks",
+            ProcessStrictHandleCheckPolicy,
+            0b11,
+        ),
+        ("mitigation: dynamic code", ProcessDynamicCodePolicy, 0b1),
+    ];
+
+    /// Each of POLICIES in force in this process, as `1` or `0`.
+    fn policies() -> String {
+        POLICIES
+            .iter()
+            .map(|&(name, policy, bits)| {
+                let mut flags = 0u32;
+                // SAFETY: a writable flags word of the size passed.
+                let r = unsafe {
+                    GetProcessMitigationPolicy(
+                        GetCurrentProcess(),
+                        policy,
+                        (&raw mut flags).cast(),
+                        size_of::<u32>(),
+                    )
+                };
+                assert!(r != 0, "{name}: {}", os_error());
+                if flags & bits == bits { '1' } else { '0' }
+            })
+            .collect()
+    }
+
+    /// 0 where a volatile transaction manager opens, else the OS error. ktmw32.dll is loaded at run time, so no
+    /// child of the probe needs it to start.
+    fn transaction_manager() -> i32 {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        type Create =
+            unsafe extern "system" fn(*mut SECURITY_ATTRIBUTES, *const u16, u32, u32) -> HANDLE;
+        // SAFETY: a NUL-terminated name and CreateTransactionManager's ktmw32.h signature.
+        unsafe {
+            let m = LoadLibraryW(wide("ktmw32.dll").as_ptr());
+            assert!(!m.is_null(), "ktmw32.dll: {}", os_error());
+            let create: Create = std::mem::transmute(
+                GetProcAddress(m, c"CreateTransactionManager".as_ptr().cast()).expect("export"),
+            );
+            // TRANSACTION_MANAGER_VOLATILE, at the default commit strength.
+            let h = create(std::ptr::null_mut(), std::ptr::null(), 1, 0);
+            if h == INVALID_HANDLE_VALUE || h.is_null() {
+                return os_error();
+            }
+            CloseHandle(h);
+        }
+        0
+    }
+
+    /// The OS error of loading the DLL file `name`, which is no image, by its name alone:
+    /// ERROR_BAD_EXE_FORMAT (193) where the loader's search finds it, ERROR_MOD_NOT_FOUND (126) where it does not.
+    fn load_by_name(name: &str) -> i32 {
+        use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_DATAFILE, LoadLibraryExW};
+        // SAFETY: a NUL-terminated name and no file handle.
+        let m = unsafe {
+            LoadLibraryExW(
+                wide(name).as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_AS_DATAFILE,
+            )
+        };
+        assert!(m.is_null(), "{name} is no image and loaded");
+        os_error()
+    }
+
     /// A child of `role` that acts before its lockdown, under its initial token, and again after its seal, and
-    /// reports `<name>=<value>` for each act, `<before>|<after>` where it did it twice.
-    fn layers_child(role: Role) -> ! {
+    /// reports `<name>=<value>` for each act, `<before>|<after>` where it did it twice (`dll` with a comma);
+    /// `planted` names a file beside the program.
+    fn layers_child(role: Role, planted: &str) -> ! {
         let events = labelled_events();
-        let act = || events.map(event_write);
+        let opened = open_closed_objects();
+        let mut dll = Vec::new();
+        let mut act = || {
+            // The engine's final token opens no file, whatever the search finds.
+            dll.push(if role == Role::Network {
+                load_by_name(planted)
+            } else {
+                0
+            });
+            [
+                format!("{}", event_write(events[0])),
+                format!("{}", event_write(events[1])),
+                format!("{:?}", open_objects_for_probe()),
+                policies(),
+            ]
+        };
+        let ktm = transaction_manager();
         let before = act();
-        let mut locked = lockdown(role, &[]);
+        let read: Vec<std::path::PathBuf> = match role {
+            Role::Network => vec![beside_me(planted)],
+            Role::Engine | Role::Chrome => Vec::new(),
+        };
+        let read: Vec<&std::path::Path> = read.iter().map(|p| p.as_path()).collect();
+        let mut locked = lockdown(role, &read);
         let mut chan = locked.channel();
         let _sealed = locked.seal();
         let after = act();
-        write!(
-            chan,
-            "low={}|{};untrusted={}|{};logon={}",
-            before[0],
-            after[0],
-            before[1],
-            after[1],
-            logon_entries()
-        )
-        .expect("the report");
+        let mut line = format!(
+            "opened={opened:?};ktm={ktm};logon={};dll={},{}",
+            logon_entries(),
+            dll[0],
+            dll[1]
+        );
+        for (name, (b, a)) in ["low", "untrusted", "handles", "policies"]
+            .iter()
+            .zip(before.iter().zip(&after))
+        {
+            line.push_str(&format!(";{name}={b}|{a}"));
+        }
+        chan.write_all(line.as_bytes()).expect("the report");
         std::process::exit(0);
     }
 
-    /// The rows of policy.rs's table, read from one child of the role it grants least.
+    /// The path of the file `name` in this program's directory.
+    fn beside_me(name: &str) -> std::path::PathBuf {
+        std::env::current_exe()
+            .expect("this binary's path")
+            .with_file_name(name)
+    }
+
+    /// The token, handle and mitigation rows of policy.rs's table, read from one child of each role. The
+    /// module tampering protection has none: the kernel reports it nowhere, and a clean start is what it leaves.
     fn layer_rows(me: &std::path::Path) -> Vec<common::Row> {
-        let args = [OsStr::new("sandbox_probe"), OsStr::new("--layers")];
-        let engine = report_of(me, Role::Engine, Layers::All, &args);
-        // What the report states of `name`.
-        let fact = |name: &str| {
-            engine
+        let planted = format!("apiclient-probe-planted-{}.dll", std::process::id());
+        let file = beside_me(&planted);
+        std::fs::write(&file, b"no image").expect("the planted file");
+        let child = |name: &str, role: Role, read: &[&std::path::Path]| {
+            let args = [
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--layers"),
+                OsStr::new(name),
+                OsStr::new(&planted),
+            ];
+            report_reading(me, role, Layers::All, &args, read)
+        };
+        let engine = child("engine", Role::Engine, &[]);
+        let network = child("network", Role::Network, &[file.as_path()]);
+        let found = load_by_name(&planted);
+        std::fs::remove_file(&file).expect("removing the planted file");
+        // What a report states of `name`.
+        let fact = |report: &(String, apiclient_sandbox::Exit), name: &str| {
+            report
                 .0
                 .split(';')
                 .find_map(|f| f.strip_prefix(name)?.strip_prefix('='))
-                .map_or_else(|| format!("{engine:?}"), str::to_owned)
+                .map_or_else(|| format!("{report:?}"), str::to_owned)
         };
-        let pair = |v: String| {
-            let (b, a) = v.split_once('|').unwrap_or((v.as_str(), ""));
+        let pair = |v: &str| {
+            let (b, a) = v.split_once('|').unwrap_or((v, ""));
             (b.to_owned(), a.to_owned())
         };
-        let (low_before, low) = pair(fact("low"));
-        let (_, untrusted) = pair(fact("untrusted"));
-        let (logon, own_logon) = (fact("logon"), logon_entries());
-        vec![
+        let (low_before, low) = pair(&fact(&engine, "low"));
+        let (_, untrusted) = pair(&fact(&engine, "untrusted"));
+        let (handles_before, handles) = pair(&fact(&engine, "handles"));
+        let own = (logon_entries(), transaction_manager(), policies());
+        let mut rows = vec![
             // The refusal is the label's: the same token sets an event of the same DACL labelled untrusted.
             row(
                 "untrusted integrity: a write to an object labelled low",
@@ -1213,12 +1406,44 @@ mod probe {
                 low == "5" && untrusted == "0" && low_before == "0",
             ),
             row(
-                "lockdown default DACL: entries for the logon session in a new object's DACL",
-                &logon,
-                own_logon,
-                logon == "0" && own_logon > 0,
+                "lockdown default DACL: a new object grants the logon session nothing",
+                fact(&engine, "logon"),
+                own.0,
+                fact(&engine, "logon") == "0" && own.0 > 0,
             ),
-        ]
+            // DeviceApi, KsecDD and the shell's counters, each opened by the child before its lockdown.
+            row(
+                "handle closer: handles the program started with",
+                &handles,
+                (&handles_before, fact(&engine, "opened")),
+                handles == "[0, 0, 0]" && !handles_before.contains('0'),
+            ),
+            row(
+                "component filter: a transaction manager",
+                (fact(&engine, "ktm"), fact(&network, "ktm")),
+                own.1,
+                fact(&engine, "ktm") == "5" && fact(&network, "ktm") == "5" && own.1 == 0,
+            ),
+            row(
+                "DLL search: a file beside the program",
+                fact(&network, "dll"),
+                found,
+                fact(&network, "dll") == "193,126" && found == 193,
+            ),
+        ];
+        let (_, engine_policies) = pair(&fact(&engine, "policies"));
+        let (_, network_policies) = pair(&fact(&network, "policies"));
+        for (i, &(name, ..)) in POLICIES.iter().enumerate() {
+            let at = |s: &str| s.chars().nth(i).unwrap_or('?');
+            let (armed, control) = ((at(&engine_policies), at(&network_policies)), at(&own.2));
+            rows.push(row(
+                name,
+                armed,
+                control,
+                armed == ('1', '1') && control == '0',
+            ));
+        }
+        rows
     }
 
     /// How a row starts its child: the role's whole sandbox, or every layer of it but win32k lockdown.
@@ -1279,8 +1504,13 @@ mod probe {
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
         }
-        if args.len() == 2 && args[1] == "--layers" {
-            layers_child(Role::Engine);
+        if args.len() == 4 && args[1] == "--layers" {
+            let role = match args[2].as_str() {
+                "engine" => Role::Engine,
+                "network" => Role::Network,
+                r => panic!("no role {r}"),
+            };
+            layers_child(role, &args[3]);
         }
         if args.len() == 5 && args[1] == "--app-container" {
             app_container_child(&args[2], &args[3], &args[4]);
