@@ -412,13 +412,8 @@ mod tests {
             loop {
                 self.pool.deliver();
                 self.task_runner.run_until_idle();
-                if !self.pool.has_task_in_flight()
-                    && !self.pool.wait_for_posted(Some(std::time::Duration::ZERO))
-                {
+                if !self.pool.wait_for_posted_while_task_in_flight() {
                     return;
-                }
-                if self.pool.has_task_in_flight() {
-                    self.pool.wait_for_posted(None);
                 }
             }
         }

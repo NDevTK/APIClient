@@ -163,14 +163,21 @@ impl ThreadPool {
         }
     }
 
-    /// Whether a pool task is still running.
-    pub fn has_task_in_flight(&self) -> bool {
-        self.shared
+    /// Blocks while nothing waits for delivery and a pool task runs; true when something waits, false when nothing
+    /// does and no pool task runs. Both are read under one lock, since a finishing task posts its reply and leaves
+    /// the count in one step: two reads could miss the reply and the task both.
+    pub fn wait_for_posted_while_task_in_flight(&self) -> bool {
+        let queue = self
+            .shared
             .queue
             .lock()
-            .expect("no thread panics holding the pool's queue")
-            .in_flight
-            > 0
+            .expect("no thread panics holding the pool's queue");
+        let queue = self
+            .shared
+            .posted
+            .wait_while(queue, |q| q.posted.is_empty() && q.in_flight > 0)
+            .expect("no thread panics holding the pool's queue");
+        !queue.posted.is_empty()
     }
 
     /// Blocks until another thread posted something not yet delivered, or `timeout` passes; true when something
