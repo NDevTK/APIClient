@@ -43,12 +43,13 @@ How each claim was obtained:
 
 The network process links the crate. The zone links only the state types that cross the protocol (§3).
 
-## 2. Dependencies: the project's own code, a library only as it is
+## 2. Dependencies: the project's own code, and no new library
 
-The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md (e6b2f4b71):
-- a library is used only as it is, and only where that has no downside, with the reason stated where it is used;
-- a library that would need a fork or customizing to fit a rule here is written as our own code;
-- a common task is no reason for a dependency;
+The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md:
+- no new library is taken on; an OS's own system calls and interfaces, and declarations of them, are the platform;
+- behaviour a page or a peer can observe is never left to a library, the C library included;
+- a crate already here stays only where the table below says why our own would be worse, and may otherwise serve
+  only as a test's oracle;
 - a cryptographic primitive keeps its crate only where doing better in our own code is hard. Better means
   constant time where a secret is involved, BoringSSL's results on its test vectors, and no loss of speed against
   the crate. The crypto rows below are judged one primitive at a time on that test.
