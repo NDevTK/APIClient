@@ -1218,6 +1218,11 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
     return a;
 }
 
+/* Named residual. Not covered: css-grid-1 §11.1 "Grid Sizing Algorithm" step 3, the columns resolved a second time where
+   an item's min-content contribution changed over the sized rows, as one with a preferred aspect ratio does. Next: a
+   second rows context in core/layout/layout_job.h holding the first round's row sizes, under which the columns are
+   asked again, with step 4's rows after them. Absence shows as an item with an `aspect-ratio` beside a taller sibling
+   as wide as its column's first round and not its row's height through the ratio. */
 bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     GridAxisSizing g;
