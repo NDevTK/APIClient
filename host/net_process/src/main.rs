@@ -7,14 +7,17 @@
 //! MessagePumpEpoll on Linux, MessagePumpKqueue on macOS, MessagePumpForIO on Windows), whose waits take the
 //! pool's connections' watches and the stack's task runner's next due time.
 //!
-//!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name>]
+//!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name> | --type=dns-sockets]
 //!
+//! `--type=dns-sockets` runs the DNS socket process in its place (dns_sockets.rs), under the same sandbox.
 //! The zone starts it through host/sandbox (apiclient_net::NetProcess::spawn). `--sandbox-control exec` is the
 //! sandbox's armed control: once sealed, the process attempts execve(2), which the allowlist kills with SIGSYS.
 //! `--sandbox-control lookup:<name>` is the broker's: once sealed, the process opens a socket of its own and looks
 //! up `<name>`, writes what each answered on its channel (`network_acts`), and ends.
 
 mod broker;
+#[cfg(target_os = "linux")]
+mod dns_sockets;
 mod request_check;
 mod url_loader;
 
@@ -27,12 +30,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_net::protocol::{self, FromProcess, ToProcess};
 use apiclient_net::{PrivacyMode, Request, SendError};
+use apiclient_net_stack::base::message_loop::loop_clock::LoopClock;
 use apiclient_net_stack::base::message_loop::message_pump::{
     DelayedRunTime, Delegate, NextWorkInfo,
 };
 use apiclient_net_stack::base::message_loop::{MessagePumpForIo, WorkScheduler};
-use apiclient_net_stack::base::single_thread_task_runner::SingleThreadTaskRunner;
-use apiclient_net_stack::base::time::{Time, TimeDelta, TimeTicks};
+use apiclient_net_stack::base::time::Time;
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
 use apiclient_net_stack::cert::crl_set::CrlSet;
@@ -63,6 +66,14 @@ fn main() {
     }
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "linux")]
+    if args[1..] == ["--type=dns-sockets"] {
+        dns_sockets::run(apiclient_sandbox::lockdown(
+            apiclient_sandbox::Role::Network,
+            &[],
+        ));
+        return;
+    }
     let (control, lookup) = match &args[1..] {
         [] => (false, None),
         [k, v] if k == "--sandbox-control" && v == "exec" => (true, None),
@@ -241,53 +252,6 @@ struct Serve<'a> {
     zone_ended: Cell<bool>,
 }
 
-/// The stack's task runner on the process's monotonic clock, as ThreadControllerWithMessagePumpImpl runs a
-/// thread's tasks under its pump: each DoWork moves the runner's clocks to now and runs every task then due, and
-/// the next due time bounds the pump's wait. A connection's timers are live-network behaviour no flow replays,
-/// so the runner reads the real clock.
-struct LoopClock {
-    task_runner: Rc<SingleThreadTaskRunner>,
-    start: std::time::Instant,
-}
-
-impl LoopClock {
-    fn new() -> Self {
-        let since_epoch = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("the clock is after 1970");
-        Self {
-            task_runner: SingleThreadTaskRunner::new(
-                Time::from_milliseconds_since_unix_epoch(
-                    i64::try_from(since_epoch.as_millis())
-                        .expect("milliseconds since 1970 fit an i64"),
-                ),
-                TimeTicks::default(),
-            ),
-            start: std::time::Instant::now(),
-        }
-    }
-
-    /// Runs the tasks due at `now`, the clocks moved there first.
-    fn run_due_tasks(&self, now: std::time::Instant) {
-        let ticks = TimeTicks::from_microseconds(
-            i64::try_from((now - self.start).as_micros()).expect("a process's uptime fits"),
-        );
-        self.task_runner
-            .advance_tick_clock(ticks - self.task_runner.now_ticks());
-        self.task_runner.run_until_idle();
-    }
-
-    /// The instant the next task is due, if any is pending.
-    fn next_due(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let delay = self.task_runner.next_pending_task_delay();
-        (delay != TimeDelta::MAX).then(|| {
-            now + std::time::Duration::from_micros(
-                u64::try_from(delay.in_microseconds().max(0)).expect("a clamped delay is positive"),
-            )
-        })
-    }
-}
-
 impl Serve<'_> {
     /// Writes `a` to the zone until a write finds the zone ended, after which the loop ends.
     fn answer(&self, a: FromProcess) {
@@ -419,15 +383,7 @@ impl Delegate for Serve<'_> {
         if self.zone_ended.get() {
             self.pump.quit();
         }
-        let recent_now = std::time::Instant::now();
-        NextWorkInfo {
-            delayed_run_time: match self.clock.next_due(recent_now) {
-                None => DelayedRunTime::Max,
-                Some(t) if t <= recent_now => DelayedRunTime::Immediate,
-                Some(t) => DelayedRunTime::At(t),
-            },
-            recent_now,
-        }
+        self.clock.next_work_info()
     }
 
     fn do_idle_work(&self) {}

@@ -1,5 +1,6 @@
 //! Chromium base/message_loop: the IO pump the network process's stack runs on, one per OS.
 
+pub mod loop_clock;
 pub mod message_pump;
 #[cfg(target_os = "linux")]
 pub mod message_pump_epoll;

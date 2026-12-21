@@ -51,6 +51,9 @@ fn common() -> Filter {
 /// control (`--sandbox-control lookup:`) is a name lookup, which reads its refusal: socket(2), openat and
 /// newfstatat answer EPERM, as Chromium's baseline policy answers a filesystem call (fs_denied_errno), and
 /// glibc's resolver calls uname.
+///
+/// The zone also hands it datagram sockets (the DNS socket process), and the kernel lets a connected one send to any
+/// other address named in the call, so sendto is allowed only without one; sendmsg and sendmmsg are not allowed.
 fn network_filter() -> Filter {
     let mut f = common();
     for nr in [
@@ -60,12 +63,12 @@ fn network_filter() -> Filter {
         libc::SYS_epoll_wait,
         libc::SYS_recvmsg,
         libc::SYS_getpeername,
-        libc::SYS_sendto,
         libc::SYS_recvfrom,
         libc::SYS_uname,
     ] {
         f.allow(nr);
     }
+    f.allow_if(libc::SYS_sendto, &[ArgMask::eq(4, 0), ArgMask::eq(5, 0)]);
     for nr in [libc::SYS_socket, libc::SYS_openat, libc::SYS_newfstatat] {
         f.errno(nr, libc::EPERM);
     }
@@ -113,27 +116,40 @@ mod tests {
     }
 
     fn under_filter(role: Role, nr: libc::c_long, args: [libc::c_long; 3]) -> Under {
-        let prog = filter(role).program();
+        // SAFETY: a syscall over integers.
+        in_child(Some(role), || unsafe {
+            libc::syscall(nr, args[0], args[1], args[2], 0, 0, 0)
+        })
+    }
+
+    /// How a forked child ends after `call`, a syscall's return value, under `role`'s filter or none.
+    fn in_child(role: Option<Role>, call: impl Fn() -> libc::c_long) -> Under {
+        let role_filter = role.map(filter);
+        let prog = role_filter.map(|f| f.program()).unwrap_or_default();
         let fprog = libc::sock_fprog {
             len: u16::try_from(prog.len()).expect("the filter's length fits sock_fprog's u16"),
             filter: prog.as_ptr().cast_mut(),
         };
-        // SAFETY: the child makes only async-signal-safe calls (prctl, syscall, _exit) on memory the parent
-        // made before the fork.
+        // SAFETY: the child makes only async-signal-safe calls (prctl, `call`'s syscall, _exit) on memory the
+        // parent made before the fork.
         let pid = unsafe { libc::fork() };
         assert!(pid >= 0, "fork failed: {}", std::io::Error::last_os_error());
         if pid == 0 {
             // SAFETY: `fprog` points at `prog`, alive in this child's copy of the parent's memory; the syscall's
             // arguments are integers.
             unsafe {
-                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-                    || libc::syscall(libc::SYS_seccomp, libc::SECCOMP_SET_MODE_FILTER, 0, &fprog)
-                        != 0
+                if !prog.is_empty()
+                    && (libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                        || libc::syscall(
+                            libc::SYS_seccomp,
+                            libc::SECCOMP_SET_MODE_FILTER,
+                            0,
+                            &fprog,
+                        ) != 0)
                 {
                     libc::_exit(255);
                 }
-                let r = libc::syscall(nr, args[0], args[1], args[2], 0, 0, 0);
-                libc::_exit(if r == -1 {
+                libc::_exit(if call() == -1 {
                     *libc::__errno_location()
                 } else {
                     0
@@ -194,6 +210,18 @@ mod tests {
                 Under::Killed(libc::SIGSYS),
             ),
             (
+                "connect",
+                libc::SYS_connect,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
+                "sendmsg",
+                libc::SYS_sendmsg,
+                [0, 0, 0],
+                Under::Killed(libc::SIGSYS),
+            ),
+            (
                 "fcntl F_SETFD",
                 libc::SYS_fcntl,
                 [0, libc::F_SETFD.into(), 0],
@@ -225,5 +253,59 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A datagram socket connected to one peer sends to another the call names, unless the network policy ends the
+    /// process for it; to its peer it still sends. The kernel's own answer, without the policy, is the control.
+    #[test]
+    fn a_handed_datagram_socket_reaches_only_its_peer() {
+        use std::net::{SocketAddr, UdpSocket};
+        use std::os::fd::AsRawFd;
+        let [peer, other, socket] = [(); 3].map(|()| UdpSocket::bind("127.0.0.1:0").unwrap());
+        for s in [&peer, &other] {
+            s.set_read_timeout(Some(std::time::Duration::from_millis(200)))
+                .unwrap();
+        }
+        socket.connect(peer.local_addr().unwrap()).unwrap();
+        let SocketAddr::V4(other_at) = other.local_addr().unwrap() else {
+            unreachable!("an IPv4 socket's address")
+        };
+        let address = libc::sockaddr_in {
+            sin_family: libc::AF_INET as libc::sa_family_t,
+            sin_port: other_at.port().to_be(),
+            sin_addr: libc::in_addr {
+                s_addr: u32::from_ne_bytes(other_at.ip().octets()),
+            },
+            sin_zero: [0; 8],
+        };
+        let fd = socket.as_raw_fd();
+        // SAFETY: a live socket, one octet and a live sockaddr_in, or no address.
+        let send = |addressed: bool| unsafe {
+            let (at, len) = if addressed {
+                (&raw const address, size_of::<libc::sockaddr_in>())
+            } else {
+                (std::ptr::null(), 0)
+            };
+            libc::syscall(libc::SYS_sendto, fd, b"q".as_ptr(), 1usize, 0, at, len)
+        };
+        let received = |s: &UdpSocket| s.recv(&mut [0; 8]).is_ok();
+
+        assert_eq!(in_child(None, || send(true)), Under::Answered(0));
+        assert!(
+            received(&other),
+            "the kernel sends to an address the call names"
+        );
+
+        assert_eq!(
+            in_child(Some(Role::Network), || send(true)),
+            Under::Killed(libc::SIGSYS)
+        );
+        assert!(!received(&other), "the refused send left the process");
+
+        assert_eq!(
+            in_child(Some(Role::Network), || send(false)),
+            Under::Answered(0)
+        );
+        assert!(received(&peer));
     }
 }

@@ -1,7 +1,6 @@
 //! socket.rs on Linux and macOS: a descriptor passed as SCM_RIGHTS over the channel's AF_UNIX stream (unix(7)).
 
 use std::collections::VecDeque;
-use std::net::TcpStream;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 
@@ -17,8 +16,8 @@ pub(crate) struct Inbox(VecDeque<OwnedFd>);
 /// rights, so one is all that arrives at once; the room above it lets a truncation be told from a full buffer.
 const MAX_FDS: usize = 4;
 
-pub(crate) fn hand_off(socket: TcpStream, _target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
-    Ok((Vec::new(), Some(OwnedFd::from(socket))))
+pub(crate) fn hand_off(socket: OwnedFd, _target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
+    Ok((Vec::new(), Some(socket)))
 }
 
 /// A frame queued for a channel, and the descriptor that goes out with its first byte.
@@ -40,6 +39,33 @@ pub(crate) fn send_part(sock: RawFd, o: &mut Outgoing, off: usize, flags: libc::
         o.fd = None;
     }
     n
+}
+
+/// All of `bytes` on the blocking `chan`, `fd` with the first of them.
+pub(crate) fn write_handing(
+    chan: &UnixStream,
+    bytes: Vec<u8>,
+    fd: Attached,
+) -> std::io::Result<()> {
+    let mut outgoing = Outgoing { bytes, fd };
+    let mut off = 0;
+    #[cfg(target_os = "linux")]
+    let flags = libc::MSG_NOSIGNAL;
+    #[cfg(not(target_os = "linux"))]
+    let flags = 0;
+    while off < outgoing.bytes.len() {
+        let n = send_part(chan.as_raw_fd(), &mut outgoing, off, flags);
+        match usize::try_from(n) {
+            Ok(n) => off += n,
+            Err(_) => {
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One sendmsg of `bytes` with `fd` as SCM_RIGHTS, flags as send(2)'s; answers its return value.
@@ -127,7 +153,7 @@ pub(crate) fn read_receiving(
 
 /// The socket a frame named, non-blocking (O_NONBLOCK through fcntl(2), which the network role's policy allows,
 /// where std's set_nonblocking would ask ioctl(2)).
-pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
+pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> OwnedFd {
     assert!(
         bytes.is_empty(),
         "a socket handed over a Unix channel carries no bytes in its frame, and this one carries {}",
@@ -151,5 +177,5 @@ pub(crate) fn take(inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
         "fcntl(F_SETFL) on a handed socket failed: {}",
         std::io::Error::last_os_error()
     );
-    fd.into()
+    fd
 }

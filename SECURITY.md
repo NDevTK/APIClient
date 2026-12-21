@@ -15,6 +15,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Web page and its bundle | untrusted | attacker code, run only inside an engine instance |
 | Engine instance (the Memory64 WASM build, `host/engine`) | untrusted | one OS-sandboxed process per agent cluster (`host/sandbox`), the WASM sandbox inside it, and no import but the list `host/engine/src/imports.rs` states, checked at the link and at instantiation |
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no engine instance reaches it |
+| DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the registry, the cookie jar, the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no

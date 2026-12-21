@@ -81,8 +81,8 @@ impl Resolver {
 /// Named residual. Not covered: Chrome's own DNS client (HostResolverManager's DnsTask over DnsTransaction,
 /// kAsyncDns, on by default on Linux), which Chrome runs first and leaves for this call only where
 /// DnsConfigServiceLinux reads a configuration it does not handle, nor HostResolverManager's IPv6 reachability and
-/// loopback-only probes, which set this call's family and flags. Next diff: the client's members in
-/// docs/net-stack-design.md §4 step 12, DnsQuery and DnsResponse first. Its absence shows as a send's name
+/// loopback-only probes, which set this call's family and flags. Next diff: HostResolverManager's task sequence over
+/// dns_client_sockets.rs's transactions (docs/net-stack-design.md §4 step 12, member 4). Its absence shows as a send's name
 /// resolved by glibc's queries (A and AAAA) where Chrome's client sends its own, an HTTPS query among them.
 fn lookup(peer: &Peer) -> Result<Vec<SocketAddr>, NoConnection> {
     let all = host_resolver_system_task::system_host_resolver_call(

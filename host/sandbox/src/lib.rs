@@ -58,6 +58,13 @@ pub struct Channel(backend::Stream);
 impl Channel {
     /// Closes this end; the peer reads the end of the stream.
     pub fn close(self) {}
+
+    /// Ends the stream both ways while another thread still holds this end: the peer, and a read here, read its end.
+    #[cfg(unix)]
+    pub fn shut_down(&self) {
+        // The peer may have ended it first (ENOTCONN).
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 /// The end a spawned process receives, handed to `Spec`.
@@ -252,6 +259,11 @@ impl Sandboxed {
         Sandboxed {
             process: backend::spawn_unconfined(spec),
         }
+    }
+
+    /// The OS process ids of the sandbox as this process sees them, the program's last (`pump::Peer::pids`).
+    pub fn pids(&self) -> Vec<u32> {
+        self.process.pids()
     }
 
     /// Lets the program end itself for at most `grace`, then kills the sandbox and every process in it, and

@@ -31,5 +31,10 @@ name = "net_process_connect_errors"
 path = "../../testing/native/net_process_connect_errors.rs"
 harness = false
 
+[[test]]
+name = "net_process_dns"
+path = "../../testing/native/net_process_dns.rs"
+harness = false
+
 [lints]
 workspace = true

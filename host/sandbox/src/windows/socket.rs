@@ -2,12 +2,12 @@
 //! carries the WSAPROTOCOL_INFOW the process opens its copy from (WSASocketW with FROM_PROTOCOL_INFO), as
 //! Chromium's network::TransferableSocket moves one.
 
-use std::net::TcpStream;
-use std::os::windows::io::IntoRawSocket;
+use std::os::windows::io::{FromRawSocket, IntoRawSocket, OwnedSocket};
 
 use windows_sys::Win32::Networking::WinSock::{
-    FROM_PROTOCOL_INFO, INVALID_SOCKET, SOCKET, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
-    WSADATA, WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW, WSASocketW, WSAStartup,
+    FIONBIO, FROM_PROTOCOL_INFO, INVALID_SOCKET, SOCKET, WSA_FLAG_NO_HANDLE_INHERIT,
+    WSA_FLAG_OVERLAPPED, WSADATA, WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW,
+    WSASocketW, WSAStartup, ioctlsocket,
 };
 
 pub(crate) type RawSocket = std::os::windows::io::RawSocket;
@@ -21,7 +21,7 @@ pub(crate) struct Inbox;
 
 const INFO: usize = std::mem::size_of::<WSAPROTOCOL_INFOW>();
 
-pub(crate) fn hand_off(socket: TcpStream, target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
+pub(crate) fn hand_off(socket: OwnedSocket, target: u32) -> std::io::Result<(Vec<u8>, Attached)> {
     // The zone's handle closes when `socket` drops at the end of this call; the target holds its own copy.
     let raw = socket.into_raw_socket() as SOCKET;
     // SAFETY: a zeroed WSAPROTOCOL_INFOW is valid output storage.
@@ -44,6 +44,18 @@ pub(crate) fn hand_off(socket: TcpStream, target: u32) -> std::io::Result<(Vec<u
         std::slice::from_raw_parts((&info as *const WSAPROTOCOL_INFOW).cast::<u8>(), INFO)
     };
     Ok((bytes.to_vec(), Attached))
+}
+
+/// All of `bytes`, which carry the socket's protocol info, on `chan`.
+pub(crate) fn write_handing(
+    chan: &super::Stream,
+    bytes: Vec<u8>,
+    Attached: Attached,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut w = chan;
+    w.write_all(&bytes)?;
+    w.flush()
 }
 
 pub(crate) fn read_receiving(
@@ -70,7 +82,7 @@ fn winsock() {
     });
 }
 
-pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
+pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> OwnedSocket {
     winsock();
     assert!(
         bytes.len() == INFO,
@@ -105,11 +117,13 @@ pub(crate) fn take(_inbox: &mut Inbox, bytes: &[u8]) -> TcpStream {
         "WSASocketW refused the socket the zone duplicated into this process: Winsock error {err}"
     );
     // SAFETY: `s` is a valid socket this process now owns, which nothing else holds.
-    let stream = unsafe {
-        <TcpStream as std::os::windows::io::FromRawSocket>::from_raw_socket(s as RawSocket)
-    };
-    stream
-        .set_nonblocking(true)
-        .expect("ioctlsocket(FIONBIO) on a socket this process owns succeeds");
-    stream
+    let socket = unsafe { OwnedSocket::from_raw_socket(s as RawSocket) };
+    let mut nonblocking = 1;
+    // SAFETY: `s` is the live socket `socket` owns, and `nonblocking` is ioctlsocket's in-out argument.
+    let rc = unsafe { ioctlsocket(s, FIONBIO, &mut nonblocking) };
+    assert!(
+        rc == 0,
+        "ioctlsocket(FIONBIO) on a socket this process owns failed"
+    );
+    socket
 }
