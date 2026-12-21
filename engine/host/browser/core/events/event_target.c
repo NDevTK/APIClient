@@ -679,6 +679,30 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
     return any;
 }
 
+static JSValue handler_map(JSContext *ctx, JSValueConst target, int create);
+
+/* The value of a listener record's callback, a new reference: for an event handler's place in the list, the handler's
+   own value, JS_NULL where that is null or not compiled yet.
+
+   Named residual. Not covered: a handler a content attribute gives (`<button onclick="…">`) that no event has reached,
+   whose value is its source text. Next diff builds: get the current value of the event handler (HTML §8.1.8.1) for the
+   act walk of core/events/listener_act.c, resting as the dispatch's does. Absence shows as: a page whose clicks are
+   inline handlers driven by no click. */
+static JSValue rec_listener_value(JSContext *ctx, JSValueConst target, JSAtom type, JSValueConst rec)
+{
+    JSValue cb = JS_GetPropertyStr(ctx, rec, "cb"), map;
+
+    if (JS_VALUE_GET_PTR(cb) != JS_VALUE_GET_PTR(g_handler_marker)) return cb;
+    JS_FreeValue(ctx, cb);
+    map = handler_map(ctx, target, 0);
+    if (!JS_IsObject(map)) { JS_FreeValue(ctx, map); return JS_NULL; }
+    cb = JS_GetProperty(ctx, map, type);
+    JS_FreeValue(ctx, map);
+    if (JS_IsFunction(ctx, cb)) return cb;
+    JS_FreeValue(ctx, cb);
+    return JS_NULL;
+}
+
 /* Calls `visit` with the type and callback of each listener not removed, until it returns true. Returns whether
    it did. */
 bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
@@ -699,7 +723,7 @@ bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
             len = JS_IsArray(arr) ? arr_len(ctx, arr) : 0;
             for (k = 0; k < len && !stopped; k++) {
                 JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
-                JSValue cb = JS_GetPropertyStr(ctx, rec, "cb");
+                JSValue cb = rec_listener_value(ctx, event_target_receiver(ctx, target), tab[i].atom, rec);
                 JSValue removed = JS_GetPropertyStr(ctx, rec, "removed");
 
                 DCHECK(JS_IsBool(removed), "a listener record's removed flag is not a boolean — listener_record "
@@ -734,7 +758,7 @@ char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValue
             len = JS_IsArray(arr) ? arr_len(ctx, arr) : 0;
             for (k = 0; k < len && !type; k++) {
                 JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
-                JSValue cb = JS_GetPropertyStr(ctx, rec, "cb");
+                JSValue cb = rec_listener_value(ctx, event_target_receiver(ctx, target), tab[i].atom, rec);
                 JSValue removed = JS_GetPropertyStr(ctx, rec, "removed");
 
                 DCHECK(JS_IsBool(removed), "a listener record's removed flag is not a boolean — listener_record "
