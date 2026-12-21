@@ -13,6 +13,7 @@ pub mod opt_record_rdata;
 pub mod public;
 pub mod record_parsed;
 pub mod record_rdata;
+pub mod serial_worker;
 
 #[cfg(test)]
 mod dns_config_service_linux_unittest;
@@ -36,3 +37,5 @@ mod opt_record_rdata_unittest;
 mod record_parsed_unittest;
 #[cfg(test)]
 mod record_rdata_unittest;
+#[cfg(test)]
+mod serial_worker_unittest;

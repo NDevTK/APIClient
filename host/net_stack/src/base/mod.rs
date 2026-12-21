@@ -37,6 +37,7 @@ pub mod string_number_conversions;
 pub mod string_split;
 pub mod string_tokenizer;
 pub mod string_util;
+pub mod thread_pool;
 pub mod time;
 pub mod timer;
 pub mod upload_bytes_element_reader;
