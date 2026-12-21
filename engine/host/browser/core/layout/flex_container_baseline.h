@@ -20,7 +20,9 @@
 /* `container`'s first baseline, as the distance from its top content edge, with `*has` false when it has no
    flex item (§8.5: "the flex container has no first main-axis baseline set"). False is "not yet". */
 bool flex_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, CssPx *out);
-/* The same baseline read with a drive of its own; the return value is `*has`. */
+/* The half of LAYOUT_Q_BASELINE's body (core/layout/box_baseline.h) that derives it, which nothing else calls. */
+bool flex_container_first_baseline_run(lxb_dom_element_t *container, bool *has, CssPx *out);
+/* The same baseline read; the return value is `*has`. */
 bool flex_container_first_baseline(lxb_dom_element_t *container, CssPx *out);
 
 #endif

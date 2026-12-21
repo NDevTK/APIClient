@@ -88,14 +88,13 @@ bool float_placement_margin_width_ask(lxb_dom_element_t *f, CssPx *out)
 static bool get_measure_ask(lxb_dom_element_t *f, lxb_dom_element_t *cb, lxb_dom_element_t *root, CssPx *w, CssPx *h,
                             CssPx *cb_w)
 {
-    const lxb_dom_element_t *rec_cb;
     CssPx rec_w;
     char fbuf[160];
 
     if (!float_placement_margin_width_ask(f, w) || !used_value_margin_edge_ask(f, true, h) ||
         !float_placement_content_left_ask(cb, root) || !used_value_content_ask(cb, false, cb_w))
         return false;
-    DCHECKF(!flow_placement_cb_width_peek(f, &rec_w, &rec_cb) || (rec_cb == cb && rec_w.px == cb_w->px),
+    DCHECKF(!used_value_containing_block_width_held(f, &rec_w) || rec_w.px == cb_w->px,
             "%s: §10.1's recorded containing-block width (%g) is not its static-position containing block's content "
             "width (%g); a float's containing block is the nearest block container ancestor's content edge",
             box_subject(f, fbuf, sizeof fbuf), rec_w.px, cb_w->px);
@@ -207,7 +206,7 @@ static bool get_earlier_ask(lxb_dom_element_t *f, lxb_dom_element_t **root, size
 
 bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_FLOAT_PLACE, f, NULL, 1u);
+    LayoutQuestion q = layout_question(LAYOUT_Q_FLOAT_PLACE, f, 1u);
     LayoutAnswer a;
     lxb_dom_element_t *cb;
     CssPx start;

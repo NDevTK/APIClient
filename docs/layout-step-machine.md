@@ -1,110 +1,102 @@
 # Layout as a step machine
 
 Layout is a pass over page-grown input, so it yields at the work quantum and parks and resumes hot or cold like
-every other pass. This file states how. `engine/host/browser/core/layout/layout_job.h` holds the mechanism's
-contract. The code's named residuals there and in `engine/residuals.mjs` hold what is not built yet.
+every other pass. This file states the design. The contracts are in `engine/host/browser/core/layout/layout_job.h`,
+and what is not built yet is in that file's named residuals (`engine/residuals.mjs` lists them).
 
 ## The invariant
 
-Layout never recurses on the C stack. Its frames are layout questions held on the job's heap stack. A body runs
-only from the drive loop (`block_flow_drive_deferred`). The drive loop runs only under the owning step machine's
-resting drive. No body calls the drive loop, and no ask runs a body. So during layout the C stack holds the
-step machine, its resting drive, one body and that body's asks. Each ask is a memo probe or a push. The depth is
-the same whatever the box tree.
+Layout never recurses on the C stack over the box tree. Its frames are layout questions on the job's heap stack.
+A question is a kind, an element and a parameter (`layout_question.h`), asked in the grid and flex sizing context
+that is open. Every kind has one body, in the table `BF_BODIES` (`block_flow.c`), and a body runs only from the drive
+loop, `block_flow_drive_deferred`. So the C stack holds a driver, one body and that body's own functions, whatever the
+depth of the tree.
 
-The static form of the invariant is `engine/recgate.mjs`: no layout function reaches itself through direct calls.
-Each conversion below removes the direct call it replaces. Its progress is read as recgate's cycle count, and as
-the member count of the component holding `bf_box`. That component is one cycle, so the count falls only when
-the component dissolves.
+The job (`layout_job.c`) holds the stack, a memo of answers keyed by question and sizing context, and the records whose
+parts a pass fills in steps: line boxes, intrinsic sizes, the cascade and placement.
 
-## The frame
+## Asks and reads
 
-A frame is one stacked question: kind, element, parameter and the grid/flex sizing context it was asked in.
+A body gets another box's number in one of two ways.
 
-- **Body with a page-grown loop.** This covers a child list, a line's items, a table's cells and a flex line's
-  members. The entry or the formatting context's record holds a cursor at the step the body stopped at. Today
-  that is `LayoutBfCursor` for a §9.4.1 stack, `IsHeld` for an intrinsic measurement, and the line box record's
-  fills. A body resumes at its cursor.
-- **Body whose own work is one box's.** It re-runs from its start, and the memo serves its finished asks.
+- An **ask** (`*_ask`) answers true with the value, or false for "not yet", and every caller up to the body returns
+  the false. A step machine under a resting drive uses asks, since it returns to its own step.
+- A **read** (`LAYOUT_READ`) answers a value. Where the memo holds none, the question is pushed and the run ends
+  there: `layout_job_miss` takes the C stack back to the drive loop with one `longjmp`.
 
-So the resumable state of a formatting context is the question that lays it out, plus its record in the job.
-A cursor names DOM nodes. It stays valid across a rest because no DOM write happens while a driven job is alive
-in its flow's member call. `solver/dom_cow.c` asserts this.
+The drive loop then computes the top question and runs the body again. Every answer the body already met is served
+from the memo, so the second run reaches the read that missed and passes it. Nothing runs after a miss, and no
+value is made up for one. Code between a body and a read therefore needs no "not yet" path, and an operand list
+beside a read, which would have to name exactly what the read reads, does not exist.
 
-## Suspend and the quantum
+### Why it ends
 
-1. An ask that misses pushes its question as suspended and answers "not yet".
-2. The asker propagates "not yet" to its own body.
-3. That body stages its cursor and suspends (`layout_job_suspend`).
-4. The drive loop computes the topmost suspended question.
+A run ends with an answer, with a question pushed that the memo does not hold, or with the drive's allowance spent. The
+questions of one document are finitely many (`layout_job.h` says why, contexts included), each is answered once, and an
+answer is never withdrawn while its body's asker is on the stack. So each run that misses is followed by a run that
+gets further. A question already on the stack is its own input and has no answer; the ask names the cycle in a `DFAIL`,
+whose release arm answers zero or "none", so a release run neither loops nor ends the instance. The memo slot holds the
+"on the stack" bit, so the test costs one probe. There is no cap on runs, questions or depth.
 
-The resting drive stops when the activation's engine work reaches the rest unit, `REST_UNIT_LAYOUT_WORK` in
-`solver/rest_unit.c`. Layout runs no opcodes, so that work is its host work, charged in the opcode unit by its
-input as it happens (`thread_work_charge`): a question body by the box, a line box fill by its items and box
-metrics, a scan by one style ask per element whose match it closes, a cascade build by its selector tests. A
-served read charges nothing, so a body re-run after a rest, which reads again what it read before, adds no work. A body, a fill
-or a scan reads `layout_job_allowance_spent` before each step and holds its place where it answers true. No count
-of boxes, items or elements decides a rest, so a rest falls at the same work on every page and on every host.
+### What a run may hold
 
-The unit is chosen in work as every rest unit is. Its ceiling is bound (2): one activation, plus the body past
-its last check, which the drive cannot interrupt, plus its driver's own reads, stays under the scheduler's
-slice; a quarter of the slice in force (`quantum_slice_work`) leaves the other three quarters for those, so a
-driver that states a smaller slice (test_forced's `--slice-work`) gets layout rests at its scale. Its floor is a rest's cost: a
-yield, a re-rank and a re-entry whose suspended bodies re-run their asks against the memo. That cost is not
-work, so a finer unit buys a nearer offer the ceiling already bounds with CPU the currency does not see; the
-unit is the ceiling's. The cascade's rule and emit counts (`REST_UNIT_CASCADE_RULES`, `REST_UNIT_CASCADE_EMITS`)
-still stop an activation beside the work; they are the cascade's to move into work.
+A `longjmp` runs no cleanup, so each thing a body holds is declared to the job in one of four ways.
 
-At a rest, `layout_job_leave` asserts the job holds only suspended entries, so a rest carries no C state.
+| Held | Declared by | At a miss |
+| --- | --- | --- |
+| A temporary block | `layout_job_scratch_alloc`, freed by its frame | the drive loop frees it |
+| Another component's object | `layout_job_hold_begin` | its `release` runs |
+| A record's step | `layout_job_commit_begin`, around the writes | a miss inside is a `DFAIL` |
+| The contexts a held pass read | `layout_job_reads_begin` | they are added to the pass's record |
 
-## What is converted, in order of the cut it makes
+Every run ends with a check in a dev build: the C heap grew by what the commits kept, and by nothing else. An
+allocation outside the table above is reported with its body. The sizing context, the drive and the thread-work span
+are the drive loop's to restore, and a miss with no body running is a `CHECK`.
 
-Every converted path deletes its old direct call in the same diff. The greedy vertex cut of recgate's component
-names the hubs: `used_value_content_px`, `uv_operands_ask`, the drive loop, `used_value_px`, `th_heights`,
-`get_place_through`, `flow_border_box_origin_ask`, `intrinsic_inline_sizes`, `uv_pass_size` and
-`block_flow_auto_height_ask`.
+## Work stays linear
 
-1. **Held asks that call a child's ask directly** become stacked kinds, and the child's ask pushes. Examples:
-   - intrinsic sizes: `intrinsic_inline_sizes_ask` with `is_block_context_steps`, `is_table_steps`,
-     `is_run_steps` and the flex measurement;
-   - the origin arms of `flow_border_box_origin_ask`;
-   - `uv_operands_ask` with `container_selector_extents_ask`;
-   - table heights;
-   - float placement.
+A body whose work is one box's runs again from its start. A body with a page-grown loop (a child list, a line's
+items, a table's cells) would make each miss cost the loop again, so it holds its place:
 
-   Their callers already answer "not yet". Their held records already resume.
-2. **Open-chain kinds** become stacked kinds whose answer the memo holds, and their reader a served read of that
-   answer. `LAYOUT_Q_USED_VALUE_PX` is one: its body asks the length's exact operands, one question per
-   ancestor on the containing-block chain, and each reader inside layout asks the lengths it reads before
-   `used_value_px` reads them. `LAYOUT_Q_UV_SIZED` is still computed per read.
-3. **Read twins** are readers with a nested synchronous drive, such as `block_flow_auto_height`,
-   `intrinsic_inline_run_sizes`, `block_flow_establishes_inline_context` and `flow_border_box_origin`. Inside
-   layout, the caller takes the answer from its ask through an out parameter, so no separate read can be reached
-   unasked. The synchronous drive stays only at entries outside layout. Each of those entries moves under a
-   step machine's resting drive: rendering's measure, Intersection Observer's read, `scrollTop`/`scrollLeft`,
-   the focus-area test and the intrinsic label width.
-4. **Residency re-derivation** of a shed answer (`lj_rederive`, `intrinsic_inline_run_sizes_ask`'s `rederive`)
-   runs a nested drive at the ask. It becomes a paid question that is pushed like a miss, and its body runs
-   uncharged under the same drive.
-5. **Diagnostics.** `box_subject` and `layout_question_ask` format from values already held and never build a
-   cascade, so an abort message never lays out.
+- a §9.4.1 stack stages a cursor at each step boundary (`LayoutBfCursor`);
+- a line box fill and an intrinsic measurement keep a held record, one step at a time.
+
+A held step reads everything it needs and then writes. The writes are one commit, so a miss leaves the record at the
+step's start, and the step runs again whole. A cursor and a record name DOM nodes. They stay valid across a rest
+because no DOM write happens while a driven job is alive in its flow's member call, which `solver/dom_cow.c` asserts.
+
+## Rests and the quantum
+
+A step machine enters its job and opens a resting drive. The drive stops when the activation's engine work reaches the
+rest unit, `REST_UNIT_LAYOUT_WORK` in `solver/rest_unit.c`. Layout runs no opcodes, so that work is its host work,
+charged in the opcode unit by its input as it happens (`thread_work_charge`): a body by the box, a line box fill by its
+items and box metrics, a scan by one style ask per element, a cascade build by its selector tests. A served read charges
+nothing, so a body that runs again adds no work for what it reads again. A body, a fill or a scan reads
+`layout_job_allowance_spent` before each step and holds its place where it answers true. No count of boxes, items or
+elements decides a rest, so a rest falls at the same work on every page and every host.
+
+The unit's ceiling is one activation plus what its driver cannot interrupt, kept under the scheduler's slice: a quarter
+of the slice in force (`quantum_slice_work`). Its floor is a rest's cost, a yield and a re-entry whose bodies re-run
+their reads against the memo, which the currency does not see; so the unit is the ceiling's. The cascade's rule and emit
+counts (`REST_UNIT_CASCADE_RULES`, `REST_UNIT_CASCADE_EMITS`) also stop an activation.
+
+At a rest `layout_job_leave` asserts that the job holds only suspended entries, so a rest carries no C state.
 
 ## Per flow, fork and park
 
-**The job.** The job lives in its step machine's state (`layout_job_step_ops`). It is never module state.
-A fork's clone is the empty job plus a kept selector decline, and both arms re-derive (`lj_restart`). A hot park
-keeps the job in the parked step state.
+The job lives in its step machine's state (`layout_job_step_ops`), never in module state. A fork's clone is the empty
+job plus a kept selector decline, and both arms derive again. A hot park keeps the job in the parked step state.
 
-**Cold park.** `layout_job_step_ops` has no `write`/`read` today, so a flow parked mid-layout is a
-`stepField tree` gap, and it is rebuilt by re-execution from its recipe. The write to build is the job's shed form
-(`layout_job_shed`):
-- the paid keys;
-- the suspended entries with their cursors;
-- the sizing contexts;
-- the in-progress parts of the placement, cascade, line box and intrinsic records.
+A job may shed its answers under memory pressure and keep which questions were paid for. An ask of a paid question
+derives it again in a residency span, uncharged, on a drive nested at the ask, one level deep, since inside the span a
+paid question is pushed like any other. So a flow that shed keeps the work clock of one that did not.
 
-Nodes are named as the flow graph names DOM nodes. The read rebuilds the job, and a paid key is re-derived in a
-residency span, uncharged. So the resumed flow's work clock and rest points are the hot flow's.
+A cold park writes no job: `layout_job_step_ops` has no `write` or `read`, and a flow parked in the middle of layout is
+rebuilt from its recipe. Layout reads no nondeterministic input, so the re-execution reaches the same rest, in the same
+build or another. `engine/replaygate.mjs` checks it by parking each document halfway.
 
-**Across builds** only the recipe applies. Layout reads no nondeterministic input, so a re-execution reaches the
-same rest.
+## How it is measured
+
+`engine/recgate.mjs` counts the cycles of the call graph in a dev binary, with `BF_BODIES`' entries as the drive loop's
+edges. A cycle that crosses the table is a frame that opens a drive of its own above a body. A cycle that does not is
+direct recursion, and `--why=NAME` prints the chain to cut: the box whose number closes it becomes a question.

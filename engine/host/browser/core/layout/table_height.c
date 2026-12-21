@@ -650,7 +650,7 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
 
 bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHeights **out)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_HEIGHTS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_HEIGHTS, table_ref_key(table), assigned ? 1u : 2u);
     static const TableUsedHeights NONE;
     LayoutAnswer a;
 

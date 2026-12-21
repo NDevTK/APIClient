@@ -34,8 +34,8 @@
  * flow's writes stay in that flow's delta. A host-time baseline write while a driven job is alive is
  * refused at solver/dom_cow.c for the same reason. */
 /* NAMED RESIDUAL, the reads outside a body. Not covered: a read no body's run is beneath (a step machine's own frame,
- * after or beside its asks) drives its question in place, one level deep, and the step cannot rest there. Next:
- * those reads asked under the step's resting drive. How its absence shows: a flow's slice overrun inside a layout
+ * after or beside its asks) drives its question in place, one drive above a step and never one above a body, and the
+ * step cannot rest there. Next: those reads asked under the step's resting drive. How its absence shows: a flow's slice overrun inside a layout
  * member with `_layoutJobRests` flat. */
 
 /* The resting drive. `scrollIntoView`'s step machine is the drive of its scrolling-area walk: a node's
@@ -46,13 +46,16 @@
  * activation has spent rest_unit_items(REST_UNIT_LAYOUT_WORK) of engine work, so a node whose derivation is wide
  * rests mid-node, and a body whose child list is long rests mid-walk, rather than only a deep one. */
 
-/* NAMED RESIDUAL, cycles that cross no question kind. Not covered: the layout call graph has recursion
- * cycles that pass through none of the three kinds (intrinsic sizes, line-box atomic extents, the
- * containing-block origin, margins with a size operand), and their frames still nest on the C stack within
- * one body, as do the synchronous entries whose drive a body reaches. Next: a question kind at each cut of
- * those cycles.
- * How its absence shows: a deep document's C stack grows with its depth along a frame cycle that names no
- * `bf_box`, `uv_sized` or `used_value_px`. */
+/* NAMED RESIDUAL, the style of a query container. Not covered: an element's match reads its size containers' styles and
+ * extents, and a question's formatter reads a style, so those functions call each other directly. The walk from the
+ * root down (container_selector_extents_ask) answers each ancestor before its descendants, which keeps the nesting at
+ * one style inside another; the call graph does not show that. Next: a settled style as a question kind. How its
+ * absence shows: engine/recgate.mjs reports a cycle holding `cssom_style_ask`. */
+
+/* NAMED RESIDUAL, a box's limits. Not covered: `uv_limit` derives a grid item's automatic minimum in its reader's frame,
+ * so a run's measurement, the sizing rules and a static position call each other directly and may nest a frame for each
+ * box a chain of them crosses. Next: a box's limits on one axis as a question kind, which cuts that cycle. How its
+ * absence shows: engine/recgate.mjs reports a cycle holding `uv_limit`. */
 
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_JOB_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_JOB_H
@@ -96,6 +99,21 @@ typedef struct {
     CssPx  pos, run_pos, run_neg, esc_pos, esc_neg, baseline;
 } LayoutBfCursor;
 
+/* What LAYOUT_Q_UV_SIZED answers: the used value of the final pass CSS 2.1 §10.4 "Minimum and maximum widths"
+   ran, in the box css-sizing-3 §3.3 exposes, and, with `substituted`, the length that pass ran with in place of
+   the computed one. */
+typedef struct {
+    CssPx used, len;
+    bool  substituted;
+} LayoutSized;
+
+/* A length that may be absent: for LAYOUT_Q_BASELINE whether the container has a first baseline set, and its distance
+   from the container's top content edge; for LAYOUT_Q_CB_EXTENT whether the extent is definite, and the extent. */
+typedef struct {
+    bool  has;
+    CssPx px;
+} LayoutMaybePx;
+
 /* What a stacked question answers, one member per kind: `bf` for LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK, `grid`
    for LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis, held in the job's answer storage),
    `flex_cross` for LAYOUT_Q_FLEX_CROSS (a content-box extent), `flex_lines` for LAYOUT_Q_FLEX_LINES
@@ -107,7 +125,9 @@ typedef struct {
    `column` container's automatic block size, core/layout/flex_intrinsic_size.h), `px` for
    LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_widths` and `table_heights` for
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
-   in the answer storage), and `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box). */
+   in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
+   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, and `sized` for
+   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
 struct TableUsedHeights;
@@ -127,6 +147,8 @@ union LayoutAnswer {
     const struct TableUsedWidths  *table_widths;
     const struct TableUsedHeights *table_heights;
     FlowFloatBox                  float_box;
+    LayoutMaybePx                 maybe;
+    LayoutSized                   sized;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -336,7 +358,7 @@ void layout_job_line_metrics_charge(size_t n);
    context; it pushes nothing and re-derives nothing, so a dev check may call it inside an unpriced span. */
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
 
-/* Ask a stacked question (any kind but UV_SIZED). Asserts a drive is open: every ask has one
+/* Ask a question. Asserts a drive is open: every ask has one
    beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is
    pushed suspended and the caller answers "not yet" (an ask) or ends its run (a read). No body runs inside its
    asker's frame: the drive loop is the one caller of a body, so the C stack a body uses does not grow with the depth
@@ -475,13 +497,7 @@ bool layout_job_declined(const LayoutJob *job);
    again. */
 int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job);
 
-/* ---- the open chain, for the kinds that are not stacked in release ------------------------------------- */
-
-/* Push a computing question that its own frame pops, and pop it. The kinds asked through these never
-   suspend: no frame between them and their drive propagates "not yet". */
-size_t layout_job_open(LayoutQuestion q);
-void layout_job_close(size_t at);
-bool layout_job_top_is(size_t at);
+/* ---- the cycle test ------------------------------------------------------------------------------------- */
 
 /* How many entries down the identical question is already on the current job's stack, 1 for the top, 0 for
    none; and the stack rendered top first, stopping after `frames` entries. Both are total: a DFAILF message
@@ -511,25 +527,6 @@ const char *layout_question_chain(unsigned frames, char *buf, size_t cap, bool *
 } while (0)
 #else
 #define LAYOUT_QUESTION_REPEAT_CHECK(question, remedy) ((void) 0)
-#endif
-
-/* A question its own frame opens and closes, stacked in dev builds only. `at` is a `size_t` on the asking
-   frame. The close is checked at the site that opened, so a frame that returned without closing is named. */
-#if APICLIENT_DEV
-#define LAYOUT_QUESTION_OPEN(at, question, remedy) do {                                                      \
-    LAYOUT_QUESTION_REPEAT_CHECK((question), (remedy));                                                      \
-    (at) = layout_job_open((question));                                                                      \
-} while (0)
-#define LAYOUT_QUESTION_CLOSE(at) do {                                                                       \
-    DCHECK(layout_job_top_is((at)),                                                                          \
-           "a layout question is being closed by a frame whose entry is not the top of the job's stack, so " \
-           "a frame between them returned without closing its own; close at every return of the entry that " \
-           "opened");                                                                                        \
-    layout_job_close((at));                                                                                  \
-} while (0)
-#else
-#define LAYOUT_QUESTION_OPEN(at, question, remedy)  ((void) 0)
-#define LAYOUT_QUESTION_CLOSE(at)                   ((void) 0)
 #endif
 
 #endif

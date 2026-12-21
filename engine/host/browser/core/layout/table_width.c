@@ -642,7 +642,7 @@ static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, Tabl
 
 bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWidths **out)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_WIDTHS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_WIDTHS, table_ref_key(table), assigned ? 1u : 2u);
     static const TableUsedWidths NONE;
     LayoutAnswer a;
 

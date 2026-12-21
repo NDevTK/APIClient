@@ -208,16 +208,6 @@ static bool lj_is_bf(LayoutQuestionKind kind)
     return kind == LAYOUT_Q_BF_BOX || kind == LAYOUT_Q_BF_WALK;
 }
 
-/* The kinds the memo holds and the stack suspends; every other kind is opened and closed by its own frame. */
-static bool lj_is_stacked(LayoutQuestionKind kind)
-{
-    return lj_is_bf(kind) || kind == LAYOUT_Q_GRID_AXIS || kind == LAYOUT_Q_FLEX_CROSS ||
-           kind == LAYOUT_Q_FLEX_LINES || kind == LAYOUT_Q_FLEX_PLACE || kind == LAYOUT_Q_INTRINSIC_INLINE ||
-           kind == LAYOUT_Q_CONTENT_BOX || kind == LAYOUT_Q_ORIGIN || kind == LAYOUT_Q_FLEX_MAIN_BLOCK ||
-           kind == LAYOUT_Q_USED_VALUE_PX || kind == LAYOUT_Q_TABLE_WIDTHS ||
-           kind == LAYOUT_Q_TABLE_HEIGHTS || kind == LAYOUT_Q_FLOAT_PLACE;
-}
-
 static void lj_memo_grow(LayoutJob *job)
 {
     size_t cap = job->memo_cap != 0 ? job->memo_cap * 2 : 64, i;
@@ -227,7 +217,7 @@ static void lj_memo_grow(LayoutJob *job)
     for (i = 0; i < job->memo_cap; i++) {
         if (job->memo[i].gen != job->gen) continue;
         *lj_probe(tab, cap, job->gen, layout_question(job->memo[i].kind, (lxb_dom_element_t *)job->memo[i].el,
-                                                      NULL, job->memo[i].code), job->memo[i].ctx) = job->memo[i];
+                                                      job->memo[i].code), job->memo[i].ctx) = job->memo[i];
     }
     free(job->memo);
     job->memo = tab;
@@ -294,7 +284,7 @@ static void lj_answers_free(LayoutJob *job)
 
 /* ---- the stack ------------------------------------------------------------------------------------------ */
 
-static size_t lj_push(LayoutJob *job, LayoutQuestion q, LjState state)
+static void lj_entry_push(LayoutJob *job, LayoutQuestion q)
 {
     if (job->n == job->cap) {
         size_t cap = job->cap != 0 ? job->cap * 2 : 64;
@@ -306,11 +296,11 @@ static size_t lj_push(LayoutJob *job, LayoutQuestion q, LjState state)
         job->cap = cap;
     }
     job->stack[job->n].q = q;
-    job->stack[job->n].state = state;
+    job->stack[job->n].state = LJ_SUSPENDED;
     job->stack[job->n].staged = job->stack[job->n].resumed = false;
     job->stack[job->n].ctx = job->stack[job->n].outer = job->ctx;
     job->stack[job->n].reads = job->stack[job->n].reads_at = 0;
-    return job->n++;
+    job->n++;
 }
 
 /* Pushes stacked question `q`, asked in the current context, suspended for its drive, and opens its memo slot. */
@@ -331,7 +321,7 @@ static void lj_push_stacked(LayoutJob *job, LayoutQuestion q)
     }
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
-    (void)lj_push(job, q, LJ_SUSPENDED);
+    lj_entry_push(job, q);
 }
 
 /* Whether every entry is suspended: the one shape a job may keep across a rest. */
@@ -1012,14 +1002,8 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
     DCHECK(job == lj_current(), "a drive was continued under a job other than the one it began on");
     if (job->n == job->base) return false;
     e = &job->stack[job->n - 1];
-    DCHECKF(e->state == LJ_SUSPENDED && lj_is_stacked(e->q.kind),
-            "a drive found a %s entry of kind %d at the top of its stack — only a deferred stacked question "
-            "(a §9.4.1 contribution or stack, a grid axis, a flex cross size, lines or placement operands, or a "
-            "box's intrinsic inline sizes, content extent, used length, border-box origin or `column` container's block "
-            "size, a table's column widths or row heights, or a float's margin box) is left "
-            "above a drive's mark, "
-            "because every other entry is closed by its own frame",
-            e->state == LJ_COMPUTING ? "computing" : "suspended", (int)e->q.kind);
+    DCHECKF(e->state == LJ_SUSPENDED, "a drive found the question of kind %d at the top of its stack computing; a "
+            "body run answers or suspends its entry before the drive loop takes the next", (int)e->q.kind);
     DCHECK(!layout_job_drive_spent(d),
            "a resting drive was continued after it spent its allowance; its driver rests instead");
     if (job->resting && job->drives > 1 && !thread_work_residency_open()) {
@@ -1097,9 +1081,8 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
     LayoutJob *job = lj_current();
     LjSlot *s;
 
-    DCHECK(lj_is_stacked(q.kind) && q.element != NULL && q.code != 0 && out != NULL,
-           "a stacked layout question was peeked with a kind the job does not stack, no element, no parameter "
-           "or nowhere to put the answer");
+    DCHECK(q.element != NULL && q.code != 0 && out != NULL,
+           "a layout question was peeked with no element, no parameter or nowhere to put the answer");
     s = job->memo_cap != 0 ? lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx) : NULL;
     if (s == NULL || s->gen != job->gen || s->a == NULL) return false;
     *out = *s->a;
@@ -1112,8 +1095,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     bool bf = lj_is_bf(q.kind);
     LjSlot *s;
 
-    DCHECK(lj_is_stacked(q.kind) && q.element != NULL && q.code != 0,
-           "a stacked layout question was asked with a kind the job does not stack, no element or no parameter");
+    DCHECK(q.element != NULL && q.code != 0, "a layout question was asked with no element or no parameter");
     DCHECK(job->drives > 0,
            "a stacked layout question was asked with no drive open — its asker is a body or a reader, and a "
            "reader that cannot propagate \"not yet\" is itself a drive, so a drive is always beneath it");
@@ -1194,8 +1176,7 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
     DCHECKF(at + 1 == job->n, "a stacked layout question answered at entry %zu of a stack of %zu — a body "
             "answers only when every question it asked is closed", at, job->n);
     e = &job->stack[at];
-    DCHECK(e->state == LJ_COMPUTING && lj_is_stacked(e->q.kind),
-           "a layout body answered an entry that is not a computing stacked question");
+    DCHECK(e->state == LJ_COMPUTING, "a layout body answered an entry that is not computing");
     DCHECK(job->nest > 0, "a layout body answered with no body computing above its drive");
     DCHECK(!e->staged || e->resumed,
            "a contribution body answered with a staged walk it never resumed; the body's run took a path to "
@@ -1233,8 +1214,7 @@ static void lj_suspend(LayoutJob *job, size_t at)
 
     DCHECKF(at < job->n && at >= job->base, "a body suspended entry %zu outside its drive's range [%zu, %zu)",
             at, job->base, job->n);
-    DCHECK(job->stack[at].state == LJ_COMPUTING && lj_is_stacked(job->stack[at].q.kind),
-           "a body suspended an entry that is not a computing stacked layout question");
+    DCHECK(job->stack[at].state == LJ_COMPUTING, "a body suspended an entry that is not computing");
     for (i = at + 1; i < job->n; i++)
         DCHECK(job->stack[i].state == LJ_SUSPENDED,
                "a body returned \"not yet\" while a question above it is still computing — \"not yet\" "
@@ -1541,36 +1521,19 @@ bool layout_job_bf_step(void)
     return !lj_quota_spent(job);
 }
 
-/* ---- the open chain ------------------------------------------------------------------------------------- */
-
-size_t layout_job_open(LayoutQuestion q)
-{
-    DCHECK(!lj_is_stacked(q.kind), "a stacked layout question is asked through layout_job_ask");
-    return lj_push(lj_current(), q, LJ_COMPUTING);
-}
-
-bool layout_job_top_is(size_t at)
-{
-    LayoutJob *job = lj_current();
-
-    return at + 1 == job->n && job->stack[at].state == LJ_COMPUTING;
-}
-
-void layout_job_close(size_t at)
-{
-    LayoutJob *job = lj_current();
-
-    DCHECK(at + 1 == job->n, "a layout question was closed that is not the top of its job's stack");
-    job->n--;
-}
+/* ---- the cycle test ------------------------------------------------------------------------------------- */
 
 unsigned layout_question_repeat(LayoutQuestion q)
 {
     LayoutJob *job = lj_current();
+    const LjSlot *s;
     unsigned up = 0;
     size_t i;
 
-    if (q.element == NULL) return 0;
+    if (q.element == NULL || job->memo_cap == 0) return 0;
+    /* The slot holds whether the question is on the stack, so only a repeat pays the walk that says how far down. */
+    s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
+    if (s->gen != job->gen || !s->open) return 0;
     for (i = job->n; i > 0; i--) {
         up++;
         if (job->stack[i - 1].ctx == job->ctx && layout_question_same(job->stack[i - 1].q, q)) return up;

@@ -1266,7 +1266,7 @@ bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a)
 static bool gt_axis_ask(lxb_dom_element_t *container, bool vertical, GridSizingConstraint constraint,
                         bool as_if_empty, const struct GridAxisAnswer **out)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_GRID_AXIS, container, NULL,
+    LayoutQuestion q = layout_question(LAYOUT_Q_GRID_AXIS, container,
                                        gt_code(vertical, constraint, as_if_empty));
     static const struct GridAxisAnswer NONE;
     LayoutAnswer a;

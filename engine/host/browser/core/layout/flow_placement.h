@@ -1,16 +1,15 @@
-/* What a layout job knows about a box's placement: three facts in one record, each an answer a walk already
- * computed. Where a box sits on CSS 2.1 §9.4.1 "Block formatting contexts"' stack, where its border box is
- * (CSS 2 §8.1's origin, placed through CSS 2.1 §10.1's cases), and CSS 2.1 §10.1's containing-block width. A
- * box's contribution to its parent's stack is not here: it is a layout question (core/layout/layout_job.h).
- * The three are functions of the same inputs, the tree and the cascade, so they share one table keyed by
+/* What a layout job knows about a box's placement: two facts in one record, each an answer a walk already
+ * computed. Where a box sits on CSS 2.1 §9.4.1 "Block formatting contexts"' stack, and where its border box is
+ * (CSS 2 §8.1's origin, placed through CSS 2.1 §10.1's cases). A box's contribution to its parent's stack and its
+ * containing block's extents are not here: they are layout questions (core/layout/layout_job.h). The two are functions of the same inputs, the tree and the cascade, so they share one table keyed by
  * element, one probe and one lifetime. */
 
 /* The stack position is a record the walk writes, not a remembered return value. §9.4.1 lays boxes out "one
  * after the other, vertically, beginning at the top of a containing block", so a walk of one container
  * establishes every child's top; `block_flow_child_top_ask` asks about one child, and a memo of its return value
  * would still run one walk of N children per child asked. The walk reports every position it passes, so the
- * first ask about any child answers its siblings'. The origin and the width are recursions over ancestors,
- * for which remembering the return value is the collapse; their sections below state that. */
+ * first ask about any child answers its siblings'. The origin is a recursion over ancestors, for
+ * which remembering the return value is the collapse; its section below states that. */
 
 /* The record's lifetime is its job's (layout_job_placement), for all of that job's activations. Nothing here decides whether an entry is still good: the job's
  * validity argument (no DOM write while a job's activation holds the thread; a driven job rests only inside
@@ -85,24 +84,6 @@ bool flow_placement_origin_ask(const lxb_dom_element_t *el, FlowPoint *out, cons
 bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, const lxb_dom_element_t **cb_out);
 void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
                                   const lxb_dom_element_t *derived_from);
-
-/* ---- CSS 2.1 §10.1 "Definition of 'containing block'"'s width ------------------------------------------
- * The recursion shape again: §10.1's fourth case answers out of the nearest block container ancestor's used
- * width, which CSS 2.1 §10.3.3 "Block-level, non-replaced elements in normal flow"' constraint equation
- * derives from its own containing block's, so the climb terminates at the first answered ancestor.
- * A hit asserts the arm dispatch and not the number: re-deriving the number would re-enter this entry, while
- * which ancestor §10.1 chose is computed `display`, `position` and the tree. §10.1's first case has no
- * ancestor, so its number (the initial containing block's, one read) is what is compared. `cb_out` is the
- * ancestor the second, third and fourth cases chose, NULL for the first.
- * NAMED RESIDUAL. Not covered: §10.1's height, so percentage heights against definite ancestors pay the
- * climb. Next: the same pair over the same key for that quantity, with definiteness as its extra field. How
- * its absence shows: engine/layout_cost.mjs's `deep` column for the height chain staying superlinear. */
-bool flow_placement_cb_width_ask(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out);
-bool flow_placement_cb_width_peek(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out);
-void flow_placement_cb_width_record(const lxb_dom_element_t *el, CssPx width, const lxb_dom_element_t *cb);
-/* Takes back the census's count of an ask whose derivation a layout body's miss ended (a LayoutJobHold's release);
-   the body's next run asks again. */
-void flow_placement_cb_width_unasked(void *unused);
 
 /* ---- What a container's §9.4.1 stack writes for its other readers ----------------------------------------
  * The stack (core/layout/layout_job.h's LAYOUT_Q_BF_WALK, run once per job and resumed where it stopped) writes
@@ -211,8 +192,7 @@ bool flow_placement_children_style_peek(const lxb_dom_element_t *box, BoxTreeChi
    may be differenced across two samples. `asks` counts §9.4.1 stack positions asked, `served` those this
    record answered, `walks` those that ran the walk; `asks == served + walks` is asserted. `placements`
    counts positions the walks reported; `placements / walks` is the amortization the record buys.
-   `origin_*` and `cb_width_*` are the two recursions' asks, answers and derivations, each closing the same
-   way; the shortfall is `derived` because a missed ask runs one equation over an answered ancestor. A
+   `origin_*` is that recursion's asks, answers and derivations, closing the same way; the shortfall is `derived` because a missed ask runs one equation over an answered ancestor. A
    derivation made with no record held is still counted, so a run that holds none has `*_asks ==
    *_derived` and nothing served. */
 typedef struct {
@@ -223,9 +203,6 @@ typedef struct {
     long long origin_asks;
     long long origin_served;
     long long origin_derived;
-    long long cb_width_asks;
-    long long cb_width_served;
-    long long cb_width_derived;
 } FlowPlacementCensus;
 void flow_placement_census(FlowPlacementCensus *out);
 

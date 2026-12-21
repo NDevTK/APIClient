@@ -984,7 +984,7 @@ static bool fl_lines_ask(lxb_dom_element_t *container, const struct FlexLinesAns
     LayoutAnswer a;
 
     DCHECK(container != NULL && out != NULL, "a flex container's lines were asked with no container or no answer");
-    q = layout_question(LAYOUT_Q_FLEX_LINES, container, NULL, 1);
+    q = layout_question(LAYOUT_Q_FLEX_LINES, container, 1);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A flex container's lines asked for themselves: an item's measurement or the container's main size read "
         "an item's used main size, which these lines decide. Fix it at the rule that re-enters, never by a "

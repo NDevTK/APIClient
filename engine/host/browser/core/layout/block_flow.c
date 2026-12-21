@@ -15,6 +15,7 @@
 #include "core/css/css_style_declaration.h"   /* the style ask §9.4.2's scan makes before each read */
 #include "core/timing/thread_work.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_baseline.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
@@ -3202,7 +3203,7 @@ static bool bf_box(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     LayoutQuestion q;
 
     DCHECK(el != NULL, "a box's contribution to §9.4.1's stack was asked for with no element");
-    q = layout_question(LAYOUT_Q_BF_BOX, el, NULL, (unsigned) pass + 1u);
+    q = layout_question(LAYOUT_Q_BF_BOX, el, (unsigned) pass + 1u);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "Both routes into this entry are broken by construction, so a repeat is one of them re-opened. "
         "Descending: the walk takes its boxes from `bf_block_box_at`, which returns only in-flow block-level "
@@ -3255,7 +3256,7 @@ static bool bf_stack_ask(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     LayoutQuestion q;
 
     DCHECK(el != NULL, "a §9.4.1 stack was asked for with no container");
-    q = layout_question(LAYOUT_Q_BF_WALK, el, NULL, (unsigned) pass + 1u);
+    q = layout_question(LAYOUT_Q_BF_WALK, el, (unsigned) pass + 1u);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A container's stack asked, inside itself, for something only its finished stack answers: a child's "
         "position, its own content height or baseline, a run's start or its anonymous boxes. The asking rule "
@@ -3278,38 +3279,38 @@ static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     return true;
 }
 
-/* The body of each stacked kind, called by the drive loop alone. */
-static LayoutBody bf_body_of(LayoutQuestionKind kind)
-{
-    switch (kind) {
-    case LAYOUT_Q_BF_BOX:
-    case LAYOUT_Q_BF_WALK:          return bf_question_run;
-    case LAYOUT_Q_GRID_AXIS:        return grid_track_question_run;
-    case LAYOUT_Q_FLEX_CROSS:       return flex_cross_size_question_run;
-    case LAYOUT_Q_FLEX_LINES:       return flex_line_question_run;
-    case LAYOUT_Q_FLEX_PLACE:       return flex_position_question_run;
-    case LAYOUT_Q_INTRINSIC_INLINE: return intrinsic_size_question_run;
-    case LAYOUT_Q_CONTENT_BOX:      return used_value_content_question_run;
-    case LAYOUT_Q_ORIGIN:           return flow_position_origin_question_run;
-    case LAYOUT_Q_FLEX_MAIN_BLOCK:  return flex_intrinsic_main_block_question_run;
-    case LAYOUT_Q_USED_VALUE_PX:    return used_value_px_question_run;
-    case LAYOUT_Q_TABLE_WIDTHS:     return table_widths_question_run;
-    case LAYOUT_Q_TABLE_HEIGHTS:    return table_heights_question_run;
-    case LAYOUT_Q_FLOAT_PLACE:      return float_placement_question_run;
-    default:
-        CHECK_FAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "
-                   "stacks only the kinds dispatched here");
-        return NULL;
-    }
-}
+/* The body of each kind, called by the drive loop alone. engine/recgate.mjs reads this table by its name and adds its
+   edges to the call graph. */
+static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
+    [LAYOUT_Q_BF_BOX]           = bf_question_run,
+    [LAYOUT_Q_BF_WALK]          = bf_question_run,
+    [LAYOUT_Q_GRID_AXIS]        = grid_track_question_run,
+    [LAYOUT_Q_FLEX_CROSS]       = flex_cross_size_question_run,
+    [LAYOUT_Q_FLEX_LINES]       = flex_line_question_run,
+    [LAYOUT_Q_FLEX_PLACE]       = flex_position_question_run,
+    [LAYOUT_Q_INTRINSIC_INLINE] = intrinsic_size_question_run,
+    [LAYOUT_Q_CONTENT_BOX]      = used_value_content_question_run,
+    [LAYOUT_Q_ORIGIN]           = flow_position_origin_question_run,
+    [LAYOUT_Q_FLEX_MAIN_BLOCK]  = flex_intrinsic_main_block_question_run,
+    [LAYOUT_Q_USED_VALUE_PX]    = used_value_px_question_run,
+    [LAYOUT_Q_UV_SIZED]         = used_value_sized_question_run,
+    [LAYOUT_Q_TABLE_WIDTHS]     = table_widths_question_run,
+    [LAYOUT_Q_TABLE_HEIGHTS]    = table_heights_question_run,
+    [LAYOUT_Q_FLOAT_PLACE]      = float_placement_question_run,
+    [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
+    [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
+};
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)
 {
     LayoutQuestion q;
     size_t at;
 
-    while (!layout_job_drive_spent(d) && layout_job_drive_next(d, &q, &at))
-        layout_job_body_run(q, at, bf_body_of(q.kind));
+    while (!layout_job_drive_spent(d) && layout_job_drive_next(d, &q, &at)) {
+        CHECKF((unsigned)q.kind < LAYOUT_Q__COUNT && BF_BODIES[q.kind] != NULL,
+               "layout question kind %d has no body in BF_BODIES; add its row", (int)q.kind);
+        layout_job_body_run(q, at, BF_BODIES[q.kind]);
+    }
     return !layout_job_drive_spent(d);
 }
 

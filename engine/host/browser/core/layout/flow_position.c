@@ -1035,7 +1035,7 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     if (!flow_placement_peek(el, &top)) return true;
     /* The used lengths the composition reads are peeked, never asked: a check inside an assert takes no question,
        and a shed may have released them. A relative box's percentage offset reads its containing block's. */
-    if (!flow_placement_cb_width_peek(el, &x, NULL) || !used_value_px_held(el, "margin-left") ||
+    if (!used_value_containing_block_width_held(el, &x) || !used_value_px_held(el, "margin-left") ||
         !used_value_px_held(el, "margin-right") || !used_value_px_held(el, "width") ||
         !used_value_px_held(el, "padding-left") || !used_value_px_held(el, "padding-right") ||
         !used_value_px_held((lxb_dom_element_t *)cb, "padding-left") ||
@@ -1213,7 +1213,7 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
         *out = p;
         return true;
     }
-    q = layout_question(LAYOUT_Q_ORIGIN, el, NULL, 1u);
+    q = layout_question(LAYOUT_Q_ORIGIN, el, 1u);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A box's border-box origin asked for itself: a term of its own placement read the origin being derived. "
         "Fix it at the rule that re-enters, never by a limit.");

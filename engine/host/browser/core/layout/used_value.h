@@ -275,8 +275,11 @@ bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
    itself. Asserts the height does not behave as auto. */
 CssPx used_value_definite_content_height_px(lxb_dom_element_t *el);
 
-/* The body of LAYOUT_Q_CONTENT_BOX (core/layout/layout_job.h's LayoutBody). */
+/* The bodies of LAYOUT_Q_CB_EXTENT, LAYOUT_Q_CONTENT_BOX and LAYOUT_Q_UV_SIZED (core/layout/layout_job.h's
+   LayoutBody). */
+bool used_value_cb_question_run(LayoutQuestion q, LayoutAnswer *a);
 bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a);
+bool used_value_sized_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* CSS 2.1 §10.4's or §10.7's maximum of `el`'s box on the physical axis `vertical` names, as the used pass
    resolves it and in the content box (css-sizing-3 §3.3's conversion, floored at zero): true with `*out`, or
@@ -497,6 +500,8 @@ bool used_value_establishes_positioning_cb(lxb_dom_element_t *el, bool fixed);
    the border-edge width of the table box inside it, as described by section 17.5.2"). A second entry because
    the first case has no box and the wrapper is a box the first entry cannot name. */
 CssPx used_value_containing_block_width(lxb_dom_element_t *el);
+/* The same width where the current job holds it, asking nothing: an assertion's read. */
+bool used_value_containing_block_width_held(lxb_dom_element_t *el, CssPx *out);
 
 /* CSS 2.1 §10.1's initial containing block of `el`'s document, its height when `vertical` and otherwise its
    width: "for continuous media, it has the dimensions of the viewport". */

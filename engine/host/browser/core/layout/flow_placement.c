@@ -34,11 +34,6 @@ typedef struct {
        the out-of-flow arms and the §17.5 table arms each derive their point some other way, so a non-NULL
        here says "this point is that equation" and a NULL says "this component has no second route to it". */
     const lxb_dom_element_t *origin_cb;
-    /* CSS 2.1 §10.1's WIDTH for this box, and the ANCESTOR the arm dispatch chose — NULL for §10.1's first
-       case, whose rectangle is no element's box, which is the one thing that record's check needs to know
-       about how the number was produced. See core/layout/flow_placement.h's §10.1 section. */
-    CssPx                    cb_width;
-    const lxb_dom_element_t *cb_width_cb;
     /* CSS 2.2 §9.2.1.1's anonymous block boxes of this box, appended by its stack; owned. `has_anon` is the
        stack having answered, which closes the list. `anon_again` counts the boxes a re-derivation of the closed
        stack (layout_job_shed's residency span) has appended again, each asserted equal to the one recorded. */
@@ -70,7 +65,6 @@ typedef struct {
     FlowFloatAvoid           float_avoid;
     bool                     has_top;
     bool                     has_origin;
-    bool                     has_cb_width;
     bool                     has_anon;
     bool                     has_run_first, has_run_after, has_table_box, has_floats, has_float_scan;
     bool                     has_float_box, has_bfc_entry, has_bfc_frame, has_float_avoid;
@@ -98,9 +92,6 @@ STATIC_INSTRUMENT static long long g_placements;
 STATIC_INSTRUMENT static long long g_origin_asks;
 STATIC_INSTRUMENT static long long g_origin_served;
 STATIC_INSTRUMENT static long long g_origin_derived;
-STATIC_INSTRUMENT static long long g_cb_width_asks;
-STATIC_INSTRUMENT static long long g_cb_width_served;
-STATIC_INSTRUMENT static long long g_cb_width_derived;
 STATIC_INSTRUMENT static long long g_anon_asks;
 STATIC_INSTRUMENT static long long g_anon_served;
 STATIC_INSTRUMENT static long long g_anon_derived;
@@ -327,56 +318,6 @@ bool flow_placement_origin_ask(const lxb_dom_element_t *el, FlowPoint *out, cons
     if (!flow_placement_origin_peek(el, out, cb_out)) return false;
     g_origin_served++;
     return true;
-}
-
-bool flow_placement_cb_width_peek(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out)
-{
-    const FpEntry *e;
-
-    DCHECK(el != NULL, "CSS 2.1 §10.1 \"Definition of 'containing block'\"' width record was asked about no "
-                       "box");
-    DCHECK(out != NULL, "CSS 2.1 §10.1's width record was asked with nowhere to put the answer");
-    e = fp_fact_peek(el);
-    if (e == NULL || !e->has_cb_width) return false;
-    *out = e->cb_width;
-    if (cb_out != NULL) *cb_out = e->cb_width_cb;
-    return true;
-}
-
-bool flow_placement_cb_width_ask(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out)
-{
-    g_cb_width_asks++;
-    if (!flow_placement_cb_width_peek(el, out, cb_out)) return false;
-    g_cb_width_served++;
-    return true;
-}
-
-void flow_placement_cb_width_unasked(void *unused)
-{
-    (void)unused;
-    g_cb_width_asks--;
-}
-
-void flow_placement_cb_width_record(const lxb_dom_element_t *el, CssPx width, const lxb_dom_element_t *cb)
-{
-    FpEntry *e;
-
-    DCHECK(el != NULL, "CSS 2.1 §10.1's width record was handed a width with no box to attach it to");
-    /* The count before the guard, for the origin record's reason. */
-    g_cb_width_derived++;
-    e = fp_entry_for_write(el);
-    if (e == NULL) return;
-    /* Derived twice in one pass is unreachable for the origin's reason: core/layout/used_value.c asks this
-       record before it derives. Two different answers mean the cascade moved inside the pass. */
-    DCHECKF(!e->has_cb_width || fp_same_example(e->cb_width, width),
-            "CSS 2.1 §10.1's containing-block width was derived twice in one pass for one box and the two "
-            "disagree: %g then %g. core/layout/used_value.c reads this record before it derives, so a "
-            "second derivation means a read missed a key a write had landed — and two different answers "
-            "mean the document moved under the pass on an axis its tree version cannot see",
-            e->cb_width.px, width.px);
-    e->cb_width = width;
-    e->cb_width_cb = cb;
-    e->has_cb_width = true;
 }
 
 bool flow_placement_anon_peek(const lxb_dom_element_t *el, const BlockFlowAnonBox **v, size_t *n)
@@ -875,18 +816,6 @@ void flow_placement_census(FlowPlacementCensus *out)
     out->origin_asks = g_origin_asks;
     out->origin_served = g_origin_served;
     out->origin_derived = g_origin_derived;
-    /* AND CSS 2.1 §10.1's WIDTH PAIR, WHOSE SHORTFALL IS A DERIVATION FOR THE ORIGIN'S REASON — a missed ask
-       runs §10.1's own arm over an ancestor this pass has usually already answered, never a walk. */
-    DCHECKF(g_cb_width_asks == g_cb_width_served + g_cb_width_derived,
-            "CSS 2.1 §10.1 \"Definition of 'containing block'\"' width census does not close: %lld asks "
-            "against %lld served and %lld derived. Every ask is answered out of this record or derives the "
-            "width and records it, with no third arm — so a gap is a return between the ask and the record, "
-            "and the share a reader takes off these rows would be over a denominator that is not the "
-            "population",
-            g_cb_width_asks, g_cb_width_served, g_cb_width_derived);
-    out->cb_width_asks = g_cb_width_asks;
-    out->cb_width_served = g_cb_width_served;
-    out->cb_width_derived = g_cb_width_derived;
     DCHECKF(g_anon_asks == g_anon_served + g_anon_derived,
             "CSS 2.2 §9.2.1.1's anonymous-box census does not close: %lld asks against %lld served and %lld "
             "derived; every answered ask is served from the record or derives and records",

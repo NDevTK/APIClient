@@ -1973,38 +1973,6 @@ lxb_dom_element_t *used_value_stacking_container(lxb_dom_element_t *el)
     return cb.element;
 }
 
-/* TWO RECORDED EXAMPLES, COMPARED FOR AN ASSERTION AND FOR NOTHING ELSE — the same private comparison
-   core/layout/flow_placement.c and core/layout/flow_position.c each hold, written here a third time rather
-   than exported for the reason both of them give: a public equality over a `CssPx` is a predicate a caller
-   can branch on, and §Solver-half forbids a C branch on a concolic's EXAMPLE because it deletes the arm the
-   other world takes. Inside a `DCHECK` there is no arm to delete. NaN equals itself here, because two runs
-   of one derivation that both produced NaN agree. */
-static bool uv_same_example(CssPx a, CssPx b)
-{
-    return a.px == b.px || (a.px != a.px && b.px != b.px);
-}
-
-/* §10.1's ARM DISPATCH, RE-READ FROM THE CASCADE FOR AN ASSERTION AND FOR NOTHING ELSE — the check
-   core/layout/flow_placement.h's §10.1 section is written around.
-   IT RE-READS `uv_cb` AND NOT THE NUMBER, AND THAT SCOPE IS THE WHOLE OF WHAT IT CLAIMS. Re-deriving the
-   width means the ancestor's content size, which is the ancestor's used `width`, which is the entry this is
-   a check ON — and a check that recomputes through the checked entry is exponential in depth, which is the
-   shape core/layout/flow_placement.h tells its reader to look for. What re-reads with no re-entry at all is
-   WHICH ancestor §10.1 chose: `uv_cb` reaches computed `display` and `position` and the tree and reaches no
-   used value on any arm, so this is a CASCADE-axis check — the one axis the pass's tree version is blind to
-   — and it says nothing whatever about the number on the arms that name an element.
-   §10.1's FIRST AND THIRD CASES ARE CHECKED BY THEIR NUMBER, because those two name no element at all: the
-   rectangle is the viewport, `uv_icb` is one read that re-enters nothing, and the arm that recorded a NULL
-   ancestor is therefore the one arm whose VALUE this can compare. */
-static bool uv_cb_width_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb, CssPx rec)
-{
-    UvCb now = uv_cb(el);
-
-    if (now.box == UV_CB_INITIAL || now.box == UV_CB_VIEWPORT)
-        return cb == NULL && uv_same_example(rec, uv_icb(el, false));
-    return now.element == cb;
-}
-
 /* The grid container `el` is a grid item of, or NULL: css-grid-1 §6 "Grid Items"' in-flow child of a box whose
    `display` is `grid` or `inline-grid`, through the box tree's `contents` splice. A box-less element and an
    absolutely positioned one (§9) are no item. */
@@ -2084,57 +2052,28 @@ static CssPx uv_anon_cell_width(UvCb cb)
     return w;
 }
 
-/* THE CONTAINING BLOCK'S WIDTH — §10.1's first case answered by the viewport, its second by the CONTENT EDGE
-   of the ancestor box, and §17.4's wrapper by §17.4's own sentence.
-   ASKED OF THE PASS FIRST, FOR core/layout/flow_placement.h's REASON AND NOT AS AN OPTIMISATION OF THIS
-   FILE'S OWN: §10.1's second case derives this number from the ancestor's own used width, which CSS 2.1
-   §10.3.3 "Block-level, non-replaced elements in normal flow"' equation derives from ITS containing block's,
-   so the body below climbs the whole chain on every ask and a document N levels deep pays the sum of its
-   boxes' depths. That is a RECURSION and not a walk, which is what makes a remembered return value the
-   collapse here and the wrong instrument one component over — that header argues both halves, and CSS 2
-   §8.1's border-box origin is the same recursion already routed through it.
-   OUTSIDE A PASS NOTHING IS HELD AND NOTHING IS ANSWERED, so a page reading CSSOM VIEW §6's members between
-   two renders gets the same freshly-climbed number it always did.
-   THE SINGLE EXIT IS A LABEL AND NOT A GUARDING FORWARDER, for the reason `uv_sized` states at its own: a
-   forwarder costs a C FRAME PER ASK, and C FRAMES PER LEVEL OF NESTING is a number this component is
-   measured by, so the guard would move the census it is a guard for. */
-CssPx used_value_containing_block_width(lxb_dom_element_t *el)
+/* The containing block's width: §10.1's first case answered by the viewport, its second by the content edge of the
+   ancestor box, and §17.4's wrapper by §17.4's own sentence. The body of LAYOUT_Q_CB_EXTENT's inline axis. */
+static CssPx uv_cb_width_compute(lxb_dom_element_t *el)
 {
     UvCb cb;
-    LayoutJobHold hold;
-    CssPx w;
-    const lxb_dom_element_t *rec_cb = NULL;
     lxb_dom_element_t *grid = uv_grid_item_container(el);
 
     /* css-grid-1 §3.3 "Grid Areas": "A grid item's grid area forms the containing block into which it is laid
        out", so its width is the area's (core/layout/grid_track.h), not §10.1's walk, which refuses a grid
-       container as an ancestor. Asked before the pass's record, whose agreement check re-derives that walk. */
+       container as an ancestor. */
     if (grid != NULL) return grid_item_area_inline_size(grid, el);
-    if (flow_placement_cb_width_ask(el, &w, &rec_cb)) {
-        DCHECKF(uv_cb_width_agrees(el, rec_cb, w),
-                "CSS 2.1 §10.1's recorded containing-block width for this box was derived against an ancestor "
-                "the cascade no longer names — recorded %g. The arm dispatch reads computed `display` and "
-                "`position` and the tree, so this is one of two things and they take opposite work: the "
-                "record answered for a box it does not hold, which is core/layout/flow_placement.c's probe "
-                "and the only code that decides which entry a key reaches, OR a computed value moved INSIDE "
-                "the pass, which is the axis its tree version cannot see and which solver/dom_cow.c's "
-                "attribute chokepoint exists to make impossible. If that chokepoint did not fire, the change "
-                "arrived by a route it does not own and the route is the finding",
-                w.px);
-        return w;
-    }
-    layout_job_hold_begin(&hold, flow_placement_cb_width_unasked, NULL);
     cb = uv_cb(el);
     DCHECK(cb.box != UV_CB_GRID_AREA, "a grid item's containing-block width reached §10.1's walk past its arm");
 
-    if (cb.box == UV_CB_INITIAL) { w = uv_icb(el, false); goto done; }
+    if (cb.box == UV_CB_INITIAL) return uv_icb(el, false);
     /* §10.1's THIRD case. The rectangle is css-position-3 §2.1's initial fixed containing block — "in
        continuous media, the layout viewport (whose size matches the dynamic viewport size)" — and §10.1's
        first case is "the dimensions of the viewport" for the same medium, so the two tags differ in their
        ORIGIN and agree in their EXTENT. `uv_icb` is the entry that asks the element's own document's realm
        for that number, so this arm routes to it rather than asking the viewport a second way and being free
        to disagree with §10.1's first case about the width of one rectangle. */
-    if (cb.box == UV_CB_VIEWPORT) { w = uv_icb(el, false); goto done; }
+    if (cb.box == UV_CB_VIEWPORT) return uv_icb(el, false);
     /* §10.1's FOURTH case: "the containing block is formed by the PADDING EDGE of the ancestor". CSS 2 §8.1
        "Box dimensions" nests the padding box immediately outside the content box, so the extent owed is that
        ancestor's content width plus the padding on both sides — the pair `uv_surround` already answers, from
@@ -2145,14 +2084,12 @@ CssPx used_value_containing_block_width(lxb_dom_element_t *el)
     if (cb.box == UV_CB_POSITIONED_PADDING) {
         UvSurround s = uv_surround(cb.element, false);
 
-        w = css_px_add(uv_content_size(cb.element, false, s), s.padding);
-        goto done;
+        return css_px_add(uv_content_size(cb.element, false, s), s.padding);
     }
     if (cb.box == UV_CB_POSITIONED_INLINE) {
         UsedValueInlineCb r = uv_inline_cb(cb.element);
 
-        w = css_px_sub(r.right, r.left);
-        goto done;
+        return css_px_sub(r.right, r.left);
     }
     /* CSS 2 §17.4 Tables in the visual formatting model: "The width of the table wrapper box is the
        border-edge width of the table box inside it, as described by section 17.5.2." It is the CONTENT edge
@@ -2172,10 +2109,8 @@ CssPx used_value_containing_block_width(lxb_dom_element_t *el)
        `border-collapse: collapse` the base was 295, the collapsed table's content width, which the row also
        is there. */
     if ((cb.box == UV_CB_TABLE_WRAPPER || cb.box == UV_CB_ANON_TABLE_WRAPPER) &&
-        uv_table_box_kind(el) == TABLE_BOX_CELL) {
-        w = uv_table_row_used_width(el);
-        goto done;
-    }
+        uv_table_box_kind(el) == TABLE_BOX_CELL)
+        return uv_table_row_used_width(el);
     if (cb.box == UV_CB_ANON_TABLE_WRAPPER) {
         char nbuf[160];
 
@@ -2194,18 +2129,10 @@ CssPx used_value_containing_block_width(lxb_dom_element_t *el)
                "the table box, which is what leaves the wrapper with no border and no padding and makes its "
                "CONTENT edge the same rectangle as the border edge §17.4 states its width over. If any of "
                "those three is now the wrapper's, this composition is measuring the wrong box");
-        w = used_value_border_edge_px(cb.element, false);
-        goto done;
+        return used_value_border_edge_px(cb.element, false);
     }
-    if (cb.box == UV_CB_ANON_CELL) {
-        w = uv_anon_cell_width(cb);
-        goto done;
-    }
-    w = uv_content_size(cb.element, false, uv_surround(cb.element, false));
-done:
-    layout_job_hold_end(&hold);
-    flow_placement_cb_width_record(el, w, cb.element);
-    return w;
+    if (cb.box == UV_CB_ANON_CELL) return uv_anon_cell_width(cb);
+    return uv_content_size(cb.element, false, uv_surround(cb.element, false));
 }
 
 /* THE CONTAINING BLOCK'S `direction`, with §10.1's FIRST-case exception stated once. "The 'direction' property
@@ -2552,7 +2479,8 @@ static bool uv_abs_height_from_insets(lxb_dom_element_t *el)
 
 static CssPx uv_ratio_percentage_basis(lxb_dom_element_t *cb, const UsedAspectRatio *r);
 
-bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
+/* The containing block's height, or false where it is indefinite: the body of LAYOUT_Q_CB_EXTENT's block axis. */
+static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
 {
     UvCb cb = uv_cb(el);
     UsedAspectRatio ratio;
@@ -2624,6 +2552,60 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
     }
     if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return false;
     *out = uv_content_size(cb.element, true, uv_surround(cb.element, true));
+    return true;
+}
+
+static LayoutQuestion uv_cb_question(lxb_dom_element_t *el, bool vertical)
+{
+    return layout_question(LAYOUT_Q_CB_EXTENT, el, vertical ? 2u : 1u);
+}
+
+static bool uv_cb_question_ask(lxb_dom_element_t *el, bool vertical, LayoutAnswer *a)
+{
+    LayoutQuestion q = uv_cb_question(el, vertical);
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A box's containing block extent asked for itself: the ancestor's extent read a size of the box that resolves "
+        "against it. Fix it at the rule that re-enters, never by a limit.");
+    return layout_job_ask(q, a);
+}
+
+bool used_value_cb_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    DCHECKF(q.kind == LAYOUT_Q_CB_EXTENT && q.element != NULL && (q.code == 1 || q.code == 2),
+            "a containing block extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    a->maybe.has = true;
+    a->maybe.px = css_px(0.0);
+    if (q.code == 2) a->maybe.has = uv_cb_height_compute(q.element, &a->maybe.px);
+    else             a->maybe.px = uv_cb_width_compute(q.element);
+    return true;
+}
+
+CssPx used_value_containing_block_width(lxb_dom_element_t *el)
+{
+    LayoutAnswer a;
+
+    DCHECK(el != NULL, "a containing block's width was asked for with no element");
+    LAYOUT_READ(uv_cb_question_ask(el, false, &a));
+    return a.maybe.px;
+}
+
+bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out)
+{
+    LayoutAnswer a;
+
+    DCHECK(el != NULL && out != NULL, "a containing block's height was asked for with no element or no answer");
+    LAYOUT_READ(uv_cb_question_ask(el, true, &a));
+    if (a.maybe.has) *out = a.maybe.px;
+    return a.maybe.has;
+}
+
+bool used_value_containing_block_width_held(lxb_dom_element_t *el, CssPx *out)
+{
+    LayoutAnswer a;
+
+    if (!layout_job_peek(uv_cb_question(el, false), &a)) return false;
+    *out = a.maybe.px;
     return true;
 }
 
@@ -5323,36 +5305,23 @@ typedef struct {
     CssPx     used;  /* that pass's used value, in the box css-sizing-3 §3.3 exposes */
 } UvSized;
 
-/* `len` is the computed size step 1 runs with: the property's own, or css-sizing-3 §5.2.1's substitution for a
-   cyclic percentage, which `cyc` applies to the limits (used_value_replaced_contribution_px). */
-static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len, UvCyclic cyc)
+/* The final pass runs again with `px` as the computed size. */
+static void uv_sized_again(lxb_dom_element_t *el, UvBox box, bool vertical, CssPx px, LayoutSized *r)
 {
-#if APICLIENT_DEV
-    size_t open;   /* this question's entry on the job's stack; release stacks none */
-#endif
-    UvSized r;
+    r->substituted = true;
+    r->len = px;
+    r->used = uv_pass_size(el, uv_len_px(px), box, vertical);
+}
+
+/* The body's algorithm. `len` is the computed size step 1 runs with (uv_sized_len), and `cyc` the pass whose cyclic
+   percentages the limits resolve as (css-sizing-3 §5.2.1). */
+static LayoutSized uv_sized_compute(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len, UvCyclic cyc)
+{
+    LayoutSized r;
     UvLimits lim;
 
-    /* The single exit below closes the question on every path; §10.4's flex and table returns are early, so
-       they jump to it. A guarding forwarder would cost a C frame per ask. */
-    r.len = len;
-    LAYOUT_QUESTION_OPEN(open,
-                         layout_question(LAYOUT_Q_UV_SIZED, el, vertical ? "height" : "width",
-                                         (unsigned) box + 1u),
-                         "THE REPEAT IS THIS BOX'S OWN FINAL PASS STANDING AS ITS OWN INPUT, and the two "
-                         "shapes that reach it WITHOUT crossing `used_value_px` are the two this kind exists "
-                         "to name: css-flexbox-1 §9.4 \"Cross Size Determination\"' step 7 re-entering "
-                         "`used_value_block_level_content_px` for the item it is already laying out, and "
-                         "CSS 2.1 §10.3.7's solve re-entering `used_value_abs_offset_px` for the box whose "
-                         "offset it is already solving. FIX IT AT THE RULE THAT RE-ENTERS: read the chain for "
-                         "the first node whose operand the frame below ALREADY HOLDS and pass it down rather "
-                         "than re-deriving it, which is what `used_value_block_level_content_px` does one "
-                         "line later with css-sizing-3 §3.3's conversion — spelled out in its own words "
-                         "rather than taken from `uv_content_size`, because that helper re-enters. AND A "
-                         "THIRD SHAPE CROSSES `used_value_px` AND IS STILL INVISIBLE TO ITS KIND: a `width` "
-                         "ask and a `margin-left` ask are two DIFFERENT used-value questions that resolve to "
-                         "this ONE size question, so the pair repeats here and nowhere else — which is why "
-                         "this kind is not redundant with the one above it");
+    r.substituted = false;
+    r.len = css_px(0.0);
     /* STEP 1 — the TENTATIVE used value, "calculated WITHOUT 'min-width' and 'max-width'". It runs before the
        limits are even read, which is also what sends the box types §10 does not own to their own section — a
        flex or grid item to its crash, and a table box to CSS 2.1 §17.5.2 Table width algorithms: the
@@ -5371,57 +5340,53 @@ static UvSized uv_sized_as(lxb_dom_element_t *el, UvBox box, bool vertical, CssL
         CssPx flexed;
 
         if (uv_flex_item_main_size(el, box, vertical, &flexed)) {
-            r.len = uv_len_px(flexed);
-            r.used = flexed;
-            goto done;
+            r.substituted = true;
+            r.len = r.used = flexed;
+            return r;
         }
     }
     /* An absolutely positioned box's automatic size through its ratio is the size §10.3.7's or §10.6.4's equation is
        solved with, as css-sizing-4 §4.2 has it, so its offsets and `auto` margins are solved from it. */
-    if (box == UV_BOX_ABS && uv_len_is_auto(r.len)) {
+    if (box == UV_BOX_ABS && uv_len_is_auto(len)) {
         UsedAspectRatio ratio;
 
-        if (uv_ratio_dependent(el, box, vertical, &ratio))
-            r.len = uv_len_px(uv_ratio_transfer(el, &ratio, used_value_px(el, vertical ? "width" : "height"), vertical));
+        if (uv_ratio_dependent(el, box, vertical, &ratio)) {
+            r.substituted = true;
+            r.len = uv_ratio_transfer(el, &ratio, used_value_px(el, vertical ? "width" : "height"), vertical);
+            len = uv_len_px(r.len);
+        }
     }
-    r.used = uv_pass_size(el, r.len, box, vertical);
+    r.used = uv_pass_size(el, len, box, vertical);
     /* §10.4's THREE STEPS DO NOT RUN OVER A TABLE BOX, and that is the section's own sentence rather than a
        shortcut: "In CSS 2.1, the effect of 'min-width' and 'max-width' on tables, inline tables, table cells,
        table columns, and column groups is undefined", with §10.7 saying the same of rows and row groups. So the
        tentative value IS the used value here, and `uv_limits`' assert that no table box ever reaches it stays
        true — which is what it is for. The comment above used to say the crashes were what kept a table out of
        that assert; §17.5.2 now ANSWERS for a table's width, so the return is what keeps it out. */
-    if (box == UV_BOX_TABLE) goto done;
+    if (box == UV_BOX_TABLE) return r;
     lim = uv_limits(el, box, vertical, cyc);
     {
         ReplacedElement rep;
 
-        if (uv_ratio_table_applies(el, box, vertical, r.len, &lim, cyc, &rep)) {
-            r.len = uv_len_px(uv_ratio_table(el, &rep, box, vertical, cyc));
-            r.used = uv_pass_size(el, r.len, box, vertical);
-            goto done;
+        if (uv_ratio_table_applies(el, box, vertical, len, &lim, cyc, &rep)) {
+            uv_sized_again(el, box, vertical, uv_ratio_table(el, &rep, box, vertical, cyc), &r);
+            return r;
         }
     }
     /* STEP 2 — "if the tentative used width is greater than 'max-width' … using the computed value of
        'max-width' as the computed value for 'width'". */
-    if (lim.has_max && r.used.px > lim.max.px) {
-        r.len = uv_len_px(css_px_min(r.used, lim.max));
-        r.used = uv_pass_size(el, r.len, box, vertical);
-    }
+    if (lim.has_max && r.used.px > lim.max.px)
+        uv_sized_again(el, box, vertical, css_px_min(r.used, lim.max), &r);
     /* STEP 3 — "if the RESULTING width is smaller than 'min-width' …", over step 2's output and not over
        step 1's, which is what makes `min-width` win a conflict. */
-    if (lim.has_min && r.used.px < lim.min.px) {
-        r.len = uv_len_px(css_px_max(r.used, lim.min));
-        r.used = uv_pass_size(el, r.len, box, vertical);
-    }
+    if (lim.has_min && r.used.px < lim.min.px)
+        uv_sized_again(el, box, vertical, css_px_max(r.used, lim.min), &r);
     DCHECK(!lim.has_max || !lim.has_min || lim.min.px <= lim.max.px || r.used.px >= lim.min.px,
            "§10.4/§10.7 ran with a `min-` limit ABOVE the `max-` one and the floor did not win. The two steps "
            "are ordered so that it does — step 3 is stated over step 2's result — and this is the "
            "configuration the OTHER algorithm normalises away with \"take the max-width and max-height as "
            "max(min, max)\". A used value below the floor here means the two steps ran in the wrong order or "
            "step 3's own re-run did not take");
-done:
-    LAYOUT_QUESTION_CLOSE(open);
     return r;
 }
 
@@ -5470,44 +5435,91 @@ static CssLength uv_preferred_len(lxb_dom_element_t *el, UvBox box, bool vertica
     return uv_len_px(w);
 }
 
-static UvSized uv_sized(lxb_dom_element_t *el, UvBox box, bool vertical)
-{
-    return uv_sized_as(el, box, vertical, uv_preferred_len(el, box, vertical), UV_CYCLIC_NONE);
-}
-
 static bool uv_len_has_pct(CssLength len)
 {
     return len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED;
 }
 
-CssPx used_value_replaced_contribution_px(lxb_dom_element_t *el, bool min_content)
+/* The computed size §10.4's step 1 runs with in pass `cyc`: the preferred size, or css-sizing-3 §5.2.1's
+   substitution for a cyclic percentage in a replaced element's contribution. */
+static CssLength uv_sized_len(lxb_dom_element_t *el, UvBox box, bool vertical, UvCyclic cyc)
 {
-    UvBox box;
-    CssLength width;
-    UvSized r;
+    const CssLength as_auto = { CSS_LENGTH_KEYWORD, css_px(0.0), 0.0, CSS_KEYWORD_AUTO, NULL };
+    CssLength len = uv_preferred_len(el, box, vertical);
 
-    DCHECK(el != NULL && replaced_element_of(el).replaced,
-           "css-sizing-3 §5.2.1's replaced contribution was asked of no element or of a non-replaced one");
-    box = uv_box_kind(el);
-    width = uv_preferred_len(el, box, false);
-    if (min_content && (uv_len_has_pct(width) || uv_len_has_pct(css_computed_length(el, "max-width")))) {
+    switch (cyc) {
+    case UV_CYCLIC_NONE: return len;
+    case UV_CYCLIC_MIN_CONTENT:
         /* §5.2.1: "If the box is replaced, a cyclic percentage in the value of any max size property or
            preferred size property (width/max-width/height/max-height), is resolved against zero when
            calculating the min-content contribution in the corresponding axis." Chrome 155.0.8059.84 compresses
            the whole content width to zero instead: an img of width 200 with `max-width: calc(50% + 30px)`, or
            with `width: calc(50% + 30px)`, in a `width: min-content` box contributes 0 where the text gives 30
            (fixture replacedpct, rows d and g). The engine follows Chrome; §10.4's floor still applies. */
-        width = uv_len_px(css_px(0.0));
-    } else if (uv_len_has_pct(width)) {
+        if (uv_len_has_pct(len) || uv_len_has_pct(css_computed_length(el, "max-width"))) return uv_len_px(css_px(0.0));
+        return len;
+    case UV_CYCLIC_MAX_CONTENT:
         /* "treated ... for the purpose of calculating the box's max-content contributions only as that
            property's initial value". */
-        const CssLength as_auto = { CSS_LENGTH_KEYWORD, css_px(0.0), 0.0, CSS_KEYWORD_AUTO, NULL };
-
-        width = as_auto;
+        return uv_len_has_pct(len) ? as_auto : len;
     }
-    r = uv_sized_as(el, box, false, width, min_content ? UV_CYCLIC_MIN_CONTENT : UV_CYCLIC_MAX_CONTENT);
-    if (!uv_is_border_box(el)) return r.used;
-    return css_px_sub(r.used, uv_surround_total(uv_surround(el, false)));
+    DFAIL("a used size was asked in a cyclic-percentage pass css-sizing-3 §5.2.1 does not name; add its arm here");
+    return len;
+}
+
+/* LAYOUT_Q_UV_SIZED's parameter: one more than the axis bit, the box type's four and the cyclic pass's two. */
+static unsigned uv_sized_code(UvBox box, bool vertical, UvCyclic cyc)
+{
+    DCHECK((unsigned)box < 16u && (unsigned)cyc < 4u, "a used size's box type or cyclic pass outgrew its bits");
+    return 1u + ((vertical ? 1u : 0u) | (unsigned)box << 1 | (unsigned)cyc << 5);
+}
+
+bool used_value_sized_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    unsigned c = q.code - 1u;
+    bool vertical = (c & 1u) != 0;
+    UvBox box = (UvBox)(c >> 1 & 15u);
+    UvCyclic cyc = (UvCyclic)(c >> 5);
+
+    DCHECKF(q.kind == LAYOUT_Q_UV_SIZED && q.element != NULL && q.code == uv_sized_code(box, vertical, cyc),
+            "a used size body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    a->sized = uv_sized_compute(q.element, box, vertical, uv_sized_len(q.element, box, vertical, cyc), cyc);
+    return true;
+}
+
+static bool uv_sized_question_ask(lxb_dom_element_t *el, UvBox box, bool vertical, UvCyclic cyc, LayoutAnswer *a)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_UV_SIZED, el, uv_sized_code(box, vertical, cyc));
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A box's used size asked for itself. Fix it at the rule that re-enters: read the stack for the first question "
+        "whose operand the asking frame already holds and pass it down.");
+    return layout_job_ask(q, a);
+}
+
+/* §10.4's result for `el` laid out as `box`. The answer holds no computed length, whose calculation tree the
+   cascade owns, so an unsubstituted one is read again here. */
+static UvSized uv_sized(lxb_dom_element_t *el, UvBox box, bool vertical)
+{
+    LayoutAnswer a;
+    UvSized r;
+
+    LAYOUT_READ(uv_sized_question_ask(el, box, vertical, UV_CYCLIC_NONE, &a));
+    r.used = a.sized.used;
+    r.len = a.sized.substituted ? uv_len_px(a.sized.len) : uv_preferred_len(el, box, vertical);
+    return r;
+}
+
+CssPx used_value_replaced_contribution_px(lxb_dom_element_t *el, bool min_content)
+{
+    LayoutAnswer a;
+
+    DCHECK(el != NULL && replaced_element_of(el).replaced,
+           "css-sizing-3 §5.2.1's replaced contribution was asked of no element or of a non-replaced one");
+    LAYOUT_READ(uv_sized_question_ask(el, uv_box_kind(el), false,
+                                      min_content ? UV_CYCLIC_MIN_CONTENT : UV_CYCLIC_MAX_CONTENT, &a));
+    if (!uv_is_border_box(el)) return a.sized.used;
+    return css_px_sub(a.sized.used, uv_surround_total(uv_surround(el, false)));
 }
 
 /* CSS 2.1 §10.6.4 "Absolutely positioned, non-replaced elements"' and §10.3.7's TWO MARGINS, SPLIT OFF FROM
@@ -5709,7 +5721,7 @@ static bool uv_px_without_question(lxb_dom_element_t *el, unsigned code, LayoutA
 
 static bool uv_px_question_ask(lxb_dom_element_t *el, unsigned code, LayoutAnswer *a)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_USED_VALUE_PX, el, NULL, code);
+    LayoutQuestion q = layout_question(LAYOUT_Q_USED_VALUE_PX, el, code);
 
     if (uv_px_without_question(el, code, a)) return true;
     LAYOUT_QUESTION_REPEAT_CHECK(q,
@@ -5726,7 +5738,7 @@ bool used_value_px_held(lxb_dom_element_t *el, const char *name)
 
     DCHECK(el != NULL, "a used value's residency was asked of no element");
     return code != 0 && (uv_px_without_question(el, code, &a) ||
-                         layout_job_peek(layout_question(LAYOUT_Q_USED_VALUE_PX, el, NULL, code), &a));
+                         layout_job_peek(layout_question(LAYOUT_Q_USED_VALUE_PX, el, code), &a));
 }
 
 CssPx used_value_px(lxb_dom_element_t *el, const char *name)
@@ -5744,7 +5756,7 @@ CssPx used_value_px(lxb_dom_element_t *el, const char *name)
    its own C frame, and the content extent of a box is derived once per job and sizing context. */
 static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, LayoutAnswer *a)
 {
-    LayoutQuestion q = layout_question(LAYOUT_Q_CONTENT_BOX, el, NULL, vertical ? 2u : 1u);
+    LayoutQuestion q = layout_question(LAYOUT_Q_CONTENT_BOX, el, vertical ? 2u : 1u);
 
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A box's content extent asked for itself: a term of its own used size read the extent being derived. "
@@ -5808,32 +5820,13 @@ bool used_value_surround_ask(lxb_dom_element_t *el, bool vertical)
            uv_px_question_ask(el, UV_PX_PADDING + (vertical ? 3u : 2u), &a);
 }
 
-/* The used lengths `used_value_containing_block_width(el)` reads, asked: an ancestor's width and horizontal
-   paddings where §10.1's second or fourth case names its content or padding edge, or §17.4's wrapper its table's
-   border edge. Each of those is its own question, whose body asks the next containing block's, so the chain is
-   one stacked question per ancestor. False ("not yet") when one was deferred. */
+/* `used_value_containing_block_width(el)` asked, except a grid item's, whose readers ask its area's columns. False
+   ("not yet") when it was deferred. */
 static bool uv_cb_width_ask(lxb_dom_element_t *el)
 {
-    UvCb cb;
-    CssPx w;
     LayoutAnswer a;
-    const TableUsedWidths *columns;
 
-    if (uv_grid_item_container(el) != NULL || flow_placement_cb_width_peek(el, &w, NULL)) return true;
-    cb = uv_cb(el);
-    /* A cell's is its row's (`uv_table_row_used_width`), and an anonymous cell's content width, both §17.5.2's
-       columns of their table. */
-    if (cb.box == UV_CB_ANON_CELL)
-        return table_widths_question_ask(table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
-                                             ? table_ref_of_element(cb.element)
-                                             : table_box_table_of(cb.element),
-                                         true, &columns);
-    if ((cb.box == UV_CB_TABLE_WRAPPER || cb.box == UV_CB_ANON_TABLE_WRAPPER) &&
-        uv_table_box_kind(el) == TABLE_BOX_CELL)
-        return table_widths_question_ask(table_box_table_of(el), true, &columns);
-    if (cb.box != UV_CB_PRINCIPAL && cb.box != UV_CB_POSITIONED_PADDING && cb.box != UV_CB_TABLE_WRAPPER)
-        return true;
-    return uv_px_question_ask(cb.element, UV_PX_WIDTH + 1u, &a) && used_value_surround_ask(cb.element, false);
+    return uv_grid_item_container(el) != NULL || uv_cb_question_ask(el, false, &a);
 }
 
 /* What `uv_edge_px(el, vertical, …)` reads, asked: the box's used size and its surround on the axis, or for a row
@@ -5860,23 +5853,20 @@ bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical)
     return uv_px_question_ask(el, vertical ? 1u : 4u, &a) && uv_px_question_ask(el, vertical ? 3u : 2u, &a);
 }
 
-/* The used lengths `used_value_containing_block_height(el)` reads, asked: a positioned ancestor's padding box, or
-   the content height of a containing block whose height does not behave as auto. A grid area's rows and an
-   inline containing block's line boxes are asked by their own readers. False ("not yet") when one was
-   deferred. */
+/* `used_value_containing_block_height(el)` asked where the containing block is an ancestor's principal or padding box;
+   a grid area's rows and an inline containing block's line boxes are asked by their own readers. False ("not yet")
+   when it was deferred. */
 static bool uv_cb_height_ask(lxb_dom_element_t *el)
 {
     UvCb cb = uv_cb(el);
     LayoutAnswer a;
     UsedAspectRatio r;
 
-    if (cb.box == UV_CB_POSITIONED_PADDING)
-        return uv_content_question_ask(cb.element, true, &a) && used_value_surround_ask(cb.element, true);
-    if (cb.box != UV_CB_PRINCIPAL) return true;
-    if (used_value_height_behaves_as_auto(cb.element) && uv_ratio(cb.element, uv_box_kind(cb.element), &r))
+    if (cb.box != UV_CB_PRINCIPAL && cb.box != UV_CB_POSITIONED_PADDING) return true;
+    if (cb.box == UV_CB_PRINCIPAL && used_value_height_behaves_as_auto(cb.element) &&
+        uv_ratio(cb.element, uv_box_kind(cb.element), &r))
         return true;   /* read where it is used (`uv_ratio_percentage_basis`) */
-    if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return true;
-    return uv_content_question_ask(cb.element, true, &a);
+    return uv_cb_question_ask(el, true, &a);
 }
 
 bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical)

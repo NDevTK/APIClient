@@ -854,7 +854,7 @@ bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
     LayoutAnswer a;
 
     DCHECK(el != NULL && out != NULL, "a column container's block size was asked with no element or no answer");
-    q = layout_question(LAYOUT_Q_FLEX_MAIN_BLOCK, el, NULL, 1u);
+    q = layout_question(LAYOUT_Q_FLEX_MAIN_BLOCK, el, 1u);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A column flex container's block size asked for itself: an item's block size read the container's. "
         "Fix it at the rule that re-enters, never by a limit.");

@@ -2,7 +2,8 @@
 /* The call-graph recursion census: every cycle of direct calls and tail calls in a linked native engine binary.
  * A cycle is C-stack recursion, which a flow cannot park inside and whose depth an input can grow until the stack
  * overflows; the standing target is zero. The graph comes from the binary's own disassembly, so it is what
- * compiled, after inlining. Calls through a function pointer do not appear, so the count is a floor.
+ * compiled, after inlining. A call through a function pointer does not appear there, so the count is a floor; the
+ * tables in DISPATCH below are read from the binary's data and their entries added as their caller's edges.
  *
  *   node engine/recgate.mjs <native binary> [--list] [--why=NAME]
  *
@@ -70,6 +71,27 @@ function control() {
                                            `${cycles(graph).length}, so a reading of the binary would mean nothing`);
 }
 
+/* The dispatch tables whose entries one function calls: the table's symbol and that caller. */
+const DISPATCH = [{ table: 'BF_BODIES', caller: 'layout_job_body_run' }];
+
+/* The functions a table holds, read from its relocations in the position-independent binary: each entry is a
+   relative relocation inside the symbol's extent whose addend is the function's address. */
+function tableEntries(table, nameAt) {
+  const tool = (cmd, args) => execFileSync(cmd, args, { maxBuffer: 1 << 30, encoding: 'utf8' });
+  const sym = tool('nm', ['-S', bin]).split('\n').map((l) => l.split(' ')).filter((c) => c[3] === table);
+  if (sym.length !== 1) die(`the binary defines ${sym.length} symbol(s) named ${table}, where DISPATCH names one`);
+  const lo = parseInt(sym[0][0], 16), hi = lo + parseInt(sym[0][1], 16), out = [];
+  for (const m of tool('readelf', ['-rW', bin]).matchAll(/^([0-9a-f]+)\s+[0-9a-f]+\s+R_\w+_RELATIVE\s+([0-9a-f]+)\s*$/gm)) {
+    const at = parseInt(m[1], 16);
+    if (at < lo || at >= hi) continue;
+    const fn = nameAt.get(parseInt(m[2], 16));
+    if (!fn) die(`${table} holds 0x${m[2]}, which starts no function`);
+    out.push(fn);
+  }
+  if (!out.length) die(`${table} read as empty, so its caller's edges would be missing from the graph`);
+  return out;
+}
+
 /* A function's area, by what it links from: Lexbor by its symbol prefix (its objects carry relative paths),
    everything else by the source path its debug line names. */
 function area(name, file) {
@@ -102,6 +124,13 @@ for await (const line of createInterface({ input: od.stdout, crlfDelay: Infinity
 const odCode = await odExit;
 if (odCode !== 0) die(`objdump exited ${odCode} on ${bin}, so the graph is partial and nothing was judged`);
 if (!addr.has('main')) die(`${bin} disassembled to no \`main\`, so it is not the engine binary this census reads`);
+
+const nameAt = new Map([...addr].map(([name, a]) => [parseInt(a, 16), name]));
+let tabled = 0;
+for (const { table, caller } of DISPATCH) {
+  if (!edges.has(caller)) die(`no function ${caller}, which DISPATCH names as the caller of ${table}`);
+  for (const fn of tableEntries(table, nameAt)) if (!edges.get(caller).has(fn)) { edges.get(caller).add(fn); tabled++; }
+}
 
 const found = cycles(edges);
 const members = [...new Set(found.flat())].filter((n) => addr.has(n));
@@ -140,8 +169,9 @@ if (why) {
 }
 const selfLoops = found.filter((c) => c.length === 1).length;
 console.log(`[recgate] ${found.length} cycle(s) over ${addr.size} function(s) and ` +
-            `${[...edges.values()].reduce((s, e) => s + e.size, 0)} direct call edge(s): ` +
+            `${[...edges.values()].reduce((s, e) => s + e.size, 0) - tabled} direct call edge(s) and ${tabled} from ` +
+            `dispatch tables (${DISPATCH.map((d) => d.table).join(', ')}): ` +
             `${found.length - selfLoops} mutual, ${selfLoops} self (listed with --list); by area ` +
             [...byArea].map(([a, n]) => `${a} ${n}`).join(', '));
-console.log('[recgate] not read: a call through a function pointer, so this count is a floor');
+console.log('[recgate] not read: a call through any other function pointer, so this count is a floor');
 process.exit(found.length ? 1 : 0);

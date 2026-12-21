@@ -24,7 +24,7 @@ static void gb_require_no_baseline_alignment(lxb_dom_element_t *container, lxb_d
                box_subject(item, buf, sizeof buf));
 }
 
-bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
+bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, CssPx *out)
 {
     GridPlacement p;
     BoxTreeChild c;
@@ -82,6 +82,11 @@ bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
     if (!inner_has && !used_value_border_edge_ask(first, true, &inner)) return false;
     *out = css_px_add(top, inner);
     return true;
+}
+
+bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
+{
+    return box_baseline_container_ask(container, has, out);
 }
 
 bool grid_container_first_baseline(lxb_dom_element_t *container, CssPx *out)

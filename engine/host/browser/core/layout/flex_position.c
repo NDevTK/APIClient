@@ -611,7 +611,7 @@ void flex_position_item_offset(lxb_dom_element_t *container, lxb_dom_element_t *
 
     DCHECK(x != NULL && y != NULL, "a flex item's position was asked with nowhere to put it");
     (void)fp_require_built(container, item);
-    LAYOUT_READ(layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, NULL, 1), &a));
+    LAYOUT_READ(layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, 1), &a));
     /* A cycle's zero answer is no placement (layout_job_ask), so the item stands at the container's origin. */
     *x = *y = css_px(0.0);
     for (i = 0; a.flex_place != NULL && i < a.flex_place->n; i++)
@@ -669,7 +669,7 @@ bool flex_position_operands_ask(lxb_dom_element_t *container)
     LayoutAnswer a;
 
     DCHECK(container != NULL, "a flex container's placement operands were asked with no container");
-    q = layout_question(LAYOUT_Q_FLEX_PLACE, container, NULL, 1);
+    q = layout_question(LAYOUT_Q_FLEX_PLACE, container, 1);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A flex container's placement operands asked for themselves: an item's used size or baseline read an "
         "item's placement in the same container. Fix it at the rule that re-enters, never by a limit.");

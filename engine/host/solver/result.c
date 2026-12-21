@@ -2619,13 +2619,10 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 one walk pays for. `origin*` is CSS 2 §8.1 "Box
                                 dimensions"' border-box origin, derived from the containing block's (§10.1 second
                                 case), in or out of a render; read `originDerived` against a document's depth.
-                                `cbWidth*` is CSS 2.1 §10.1 "Definition of
-                                'containing block'"'s width (fourth case), the extent to `origin*`'s point through
-                                a separate chain. Each `*Asks == *Served + *Derived` closes and is asserted. */
+                                Each `*Asks == *Served + *Derived` closes and is asserted. */
                              "\"_layout\":{\"childTopAsks\":%lld,\"childTopServed\":%lld,"
                              "\"childTopWalks\":%lld,\"placements\":%lld,"
-                             "\"originAsks\":%lld,\"originServed\":%lld,\"originDerived\":%lld,"
-                             "\"cbWidthAsks\":%lld,\"cbWidthServed\":%lld,\"cbWidthDerived\":%lld},"
+                             "\"originAsks\":%lld,\"originServed\":%lld,\"originDerived\":%lld},"
                              /* What the run spent on css-cascade-5 §4.2 "Cascaded Values".
                                 core/css/css_cascade_pass.h states the two shapes that compound: §7.2 inheritance
                                 makes an inherited read climb, and css-logical-1 §4 makes two inherited properties
@@ -2679,7 +2676,6 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      JSON_BUF_PIECE,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,
-                     place.cb_width_asks, place.cb_width_served, place.cb_width_derived,
                      casc.asks_life, casc.served_life, casc.resolved_life,
                      casc.computed_asks_life, casc.computed_served_life, casc.computed_resolved_life,
                      cuts.taken, cuts.unparked, cuts.shed, cuts.arms, cuts.served, cuts.held_peak, cuts.holds_met,

@@ -14,6 +14,38 @@
 #include "core/layout/table_box.h"
 #include "core/layout/used_value.h"
 
+static bool bb_is_grid(CssDisplay d)
+{
+    return css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
+}
+
+bool box_baseline_container_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
+{
+    LayoutQuestion q;
+    LayoutAnswer a;
+
+    DCHECK(container != NULL && has != NULL && out != NULL,
+           "a container's baseline was asked for with no container or nowhere to put it");
+    q = layout_question(LAYOUT_Q_BASELINE, container, 1u);
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A container's baseline asked for itself: the position or the baseline of the item that gives it read the "
+        "container's own. Fix it at the rule that re-enters, never by a limit.");
+    if (!layout_job_ask(q, &a)) return false;
+    *has = a.maybe.has;
+    *out = a.maybe.px;
+    return true;
+}
+
+bool box_baseline_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    DCHECKF(q.kind == LAYOUT_Q_BASELINE && q.element != NULL && q.code == 1u,
+            "a baseline body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    a->maybe.px = css_px(0.0);
+    return bb_is_grid(css_computed_display(q.element))
+               ? grid_container_first_baseline_run(q.element, &a->maybe.has, &a->maybe.px)
+               : flex_container_first_baseline_run(q.element, &a->maybe.has, &a->maybe.px);
+}
+
 bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
 {
     CssDisplay d;
@@ -24,7 +56,7 @@ bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
     *has = false;
     if (replaced_element_of(el).replaced) return true;
     d = css_computed_display(el);
-    if (css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID)) {
+    if (bb_is_grid(d)) {
         if (!grid_container_first_baseline_ask(el, has, &inner)) return false;
     } else if (flex_item_display_is_flex_container(d)) {
         if (!flex_container_first_baseline_ask(el, has, &inner)) return false;

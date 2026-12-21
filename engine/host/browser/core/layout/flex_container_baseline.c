@@ -104,7 +104,7 @@ static bool fcb_cross_axis_ask(lxb_dom_element_t *container, bool *has, CssPx *o
     return true;
 }
 
-bool flex_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
+bool flex_container_first_baseline_run(lxb_dom_element_t *container, bool *has, CssPx *out)
 {
     FlexLineMember *m = NULL, chosen;
     size_t n, i, pick = SIZE_MAX;
@@ -153,6 +153,11 @@ bool flex_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
     chosen = m[pick];
     layout_job_scratch_free(m);
     return fcb_member_baseline_ask(container, &chosen, out);
+}
+
+bool flex_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, CssPx *out)
+{
+    return box_baseline_container_ask(container, has, out);
 }
 
 bool flex_container_first_baseline(lxb_dom_element_t *container, CssPx *out)

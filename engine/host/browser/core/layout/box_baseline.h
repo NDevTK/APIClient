@@ -11,11 +11,18 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 
 /* `el`'s first baseline as the distance from its border-box top, with `*has` false when it has no first
    baseline set, which the caller's alignment context then synthesizes. False is "not yet". */
 bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out);
-/* The same baseline read with a drive of its own; the return value is `*has`, and `*out` is written only then. */
+/* The same baseline read; the return value is `*has`, and `*out` is written only then. */
 bool box_first_baseline(lxb_dom_element_t *el, CssPx *out);
+
+/* Flex or grid container `container`'s first baseline from its top content edge, as LAYOUT_Q_BASELINE: an item that is
+   itself such a container is another question, so nested containers nest no C frame. False is "not yet". */
+bool box_baseline_container_ask(lxb_dom_element_t *container, bool *has, CssPx *out);
+/* The body of LAYOUT_Q_BASELINE (core/layout/layout_job.h's LayoutBody). */
+bool box_baseline_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 #endif

@@ -545,7 +545,7 @@ bool flex_cross_size_content_based_ask(lxb_dom_element_t *container, CssPx *out)
     LayoutAnswer a;
 
     DCHECK(container != NULL && out != NULL, "a content-based cross size was asked with no container or no answer");
-    q = layout_question(LAYOUT_Q_FLEX_CROSS, container, NULL, 1);
+    q = layout_question(LAYOUT_Q_FLEX_CROSS, container, 1);
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A flex container's content-based cross size asked for itself: an item's height or baseline read the "
         "container's own automatic height, which is indefinite while it is computed. Fix it at the rule that "
