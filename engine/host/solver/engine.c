@@ -16759,6 +16759,7 @@ static CowDelta *g_slice_delta;
 void engine_request_park(void) {
     DCHECK(g_sess_live, "a park was requested of an engine with no live session — the host would store an empty "
                         "residue over a real one");
+    DCHECK(!engine_parking(), "a park was requested of a frontier already being written down");
     g_park_req = 1;
 }
 
@@ -16774,48 +16775,70 @@ const char *engine_park_why(void) {
     return cold_park_records() > 0 ? "requested" : "none";
 }
 
-static void engine_shed_cuts(JSContext *ctx, int all);
+static void engine_shed_standby(JSContext *ctx, Flow *s);
 
 /* Written stubs whose snapshot the stop's park shed before its walk (engine_park_shed_stubs), lifetime: sheds of
    flow_sold_shed's that are no exit of the refusal edge's asks (`parkShedStubs`). */
 static long g_park_shed_stubs;
 
-/* Every written stub's snapshot given back before the stop's park walks the frontier: its record is its recipe
-   (cold.c's park_stub_replays), so its bytes, here or on the disk tier, its graph, frozen chains, DOM base and pin
-   blob are freed rather than moved for the walk's funding. flow_sold_shed re-files the order's index and the
-   written list, never the registry, so the walk over flow_at is unmoved. */
-static void engine_park_shed_stubs(JSContext *ctx)
-{
-    JSRuntime *rt = JS_GetRuntime(ctx);
-    Flow *f;
-
-    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
-        if (!flow_cold(f) || f->sold == NULL) continue;
-        JS_GCResidencyBegin(rt);
-        JS_GCReleaseScopeBegin(rt, f->delta ? cow_delta_fork_gen(f->delta) : 0);
-        flow_sold_shed(ctx, f);
-        JS_GCReleaseScopeEnd(rt);
-        JS_GCResidencyEnd(rt);
-        g_park_shed_stubs++;
-    }
+/* The work residency caused, in the instance's unit: the scoped collections a sale owes and the whole-heap ones
+   only RAM pressure owed (JS_GCOwe), engine_collect_slice's, the sales' and restores' own passes
+   (engine_sale_charge), and the park's (engine_park_step). It is never a flow's or the instance's service, so a run that relocated nothing has the
+   same schedule and service.
+   Lifetime. engine_residency_work adds the host work residency spans re-derived (thread_work_residency_units). */
+static int64_t g_residency_work;
+static void engine_residency_charge(uint64_t units) {
+    DCHECKF(units <= (uint64_t)(INT64_MAX - g_residency_work),
+            "banking %llu units would overflow the residency work counter (%lld)", (unsigned long long)units,
+            (long long)g_residency_work);
+    g_residency_work += (int64_t)units;
+    quantum_step_turn_point(QUANTUM_TURN_RESIDENCY, units);
 }
 
-/* Write the whole frontier down and state that it has been written: the one park, reached from the two exits that
- * end a session holding live members (the host asking for RAM back, and nothing left to convert into work). The
- * running flow is switched out first, since cold_park reads every flow's decision state from its own blob; from then
- * on the frontier is a set of snapshots, each written in full for the host to store under this bundle's key.
- *
- * Named residual. Not covered: a park rests nowhere, so one step holds the thread for the whole write, linear in the
- * frontier and its paths. Next diff builds: a park that keeps its registry cursor and returns to the host between
- * members, with the host's deliveries held until it ends. Absence shows as `_cold.stepWidest.park` far above
- * `stepWidest.flows`. */
-static void engine_park_frontier(JSContext *ctx, Flow *cur)
+/* A written stub's snapshot given back before the stop's park writes it: its record is its recipe (cold.c's
+   park_stub_replays), so its bytes, here or on the disk tier, its graph, frozen chains, DOM base and pin blob are
+   freed rather than moved for the walk's funding. flow_sold_shed re-files the order's index and the written list,
+   never the registry, so a walk over flow_at is unmoved. */
+static void engine_park_shed_stub(JSContext *ctx, Flow *f)
 {
-    const int64_t t0 = quantum_thread_us();
-    const int members = flow_count();
+    JSRuntime *rt = JS_GetRuntime(ctx);
 
+    if (!flow_cold(f) || f->sold == NULL) return;
+    JS_GCResidencyBegin(rt);
+    JS_GCReleaseScopeBegin(rt, f->delta ? cow_delta_fork_gen(f->delta) : 0);
+    flow_sold_shed(ctx, f);
+    JS_GCReleaseScopeEnd(rt);
+    JS_GCResidencyEnd(rt);
+    g_park_shed_stubs++;
+}
+
+/* The one park, reached from the two exits that end a session holding live members (the host asking for RAM back,
+ * and nothing left to convert into work): the whole frontier written in full, for the host to store under this
+ * bundle's key. It is a pass over page-grown input, so it rests at the work quantum with a cursor into the registry.
+ *
+ * What holds while it rests: no flow is switched in and none is picked, no collection or sale begins, and no record
+ * reaches a member, since the step answers ENGINE_STEP_PARKING and the ABI's intake refuses until DONE. So the
+ * registry the cursor stands in keeps its members and their order, which `members` asserts at every step. */
+typedef enum { PARK_IDLE = 0, PARK_RESTORES, PARK_CUTS, PARK_VISITS, PARK_WRITES } ParkPhase;
+static struct {
+    ParkPhase phase;
+    int next;       /* the registry position the phase resumes at */
+    int members;
+    int64_t us;     /* the pricing clock at the open, for @PARKED */
+} g_park;
+
+bool engine_parking(void) { return g_park.phase != PARK_IDLE; }
+
+static void engine_park_open(JSContext *ctx, Flow *cur)
+{
+    DCHECK(g_park.phase == PARK_IDLE && !g_parked, "a park was opened inside another, or over a frontier already written");
+    g_park.phase = PARK_RESTORES;
+    g_park.next = 0;
+    g_park.members = flow_count();
+    g_park.us = quantum_thread_us();
     /* A park's two ends on stderr, so a host ended inside one says so. */
-    fprintf(stderr, "@PARKING {\"members\":%d}\n", members);
+    fprintf(stderr, "@PARKING {\"members\":%d}\n", g_park.members);
+    /* Every flow's decision state is read from its own blob. */
     if (cur) flow_switch_out(ctx, cur);
 #if APICLIENT_DEV
     /* With no register in a flow's hands, each pending record's holders are recounted against its counts. */
@@ -16825,46 +16848,112 @@ static void engine_park_frontier(JSContext *ctx, Flow *cur)
     }
     pending_index_audit_end();
 #endif
-    /* A restoring stub never picked parks restorable again: its kept records are installed, which runs nothing. */
-    for (int i = 0; flow_at(i) != NULL; i++)
-        if (flow_at(i)->restore) cold_restore_install(ctx, flow_at(i));
-    /* A snapshot has no recipe of its own (its path replayed is its parent's history), so it is shed, not written. */
-    engine_shed_cuts(ctx, 1);
-    engine_park_shed_stubs(ctx);
-    /* An unwritten stub's answers its sale left unrowed (pending_stand_ins_take), rowed on its trail, which the park
-       writes and its resumed replay is answered from; its stand-ins are not written. */
-    for (int i = 0; flow_at(i) != NULL; i++)
-        if (flow_cold(flow_at(i)) && flow_at(i)->restore == NULL) engine_trail_arrivals(flow_at(i));
-    /* The questions this instance was asked and did not start are handed back first; they are not this instance's
-       work to save. A token is the zone's name for a flow suspended in another instance, carries no generation and
-       does not outlive the zone session, so it may never enter a recipe (engine.h). Returning them lets cold_park's
-       assert name the one shape that has no recipe yet: an operation already started. */
-    engine_retract_operations(ctx);
-    /* And a peer's message already turned into a task goes back onto its delivery queue, the one queue a park
-       writes, so the resumed session delivers it by that queue's order (flow_job_retract_external). */
-    for (int i = 0; flow_at(i) != NULL; i++) flow_job_retract_external(ctx, flow_at(i));
-    cold_park();
-    /* And the foreign segments the residue carries, announced before the deaths below because the zone acts on
-       them in that order: these worlds belong to peers and outlive this session in the park document, so the zone
-       holds their deaths for the instance that resumes this document; the ones below are ours and end here. */
-    {
-        const char *const *carried;
-        int n_carried = world_segments_park(&carried);
-        engine_notify_worlds_parked(ctx, carried, n_carried);
-    }
-    /* And every world this session put on the wire is dead to its peers, announced between the park and the
-       close, the last point at which a notice of ours is still drained. The frontier is recipes from the line
-       above and a resumed session mints in a disjoint generation (world.h), so no name this session sent is used
-       again, while a peer still holds a segment for each. The flows released by the host's teardown after this
-       returns find nothing left to announce. */
-    {
-        const char *const *gone;
-        int n_gone = world_session_gone(&gone);
-        engine_notify_worlds_gone(ctx, gone, n_gone);
-    }
+}
+
+/* The residue is written: what this instance's peers must hear, in the order the zone acts on it, and the close. */
+static void engine_park_close(JSContext *ctx)
+{
+    const char *const *worlds;
+    int n;
+
+    /* The foreign segments the residue carries belong to peers and outlive this session in the park document, so
+       the zone holds their deaths for the instance that resumes it. */
+    n = world_segments_park(&worlds);
+    engine_notify_worlds_parked(ctx, worlds, n);
+    /* Every world this session put on the wire is dead to its peers: a resumed session mints in a disjoint
+       generation (world.h), so no name this one sent is used again, while a peer still holds a segment for each. */
+    n = world_session_gone(&worlds);
+    engine_notify_worlds_gone(ctx, worlds, n);
+    /* No queued job dies with the session: a member may rest holding jobs its timeline has not reached, which the
+       replay its recipe drives causes again (cold.h). */
+    for (int i = 0; i < flow_count(); i++)
+        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
+                "the park closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no recipe — "
+                "its queue would die with the session unwritten",
+                i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
     g_parked = 1;
-    fprintf(stderr, "@PARKED {\"members\":%d,\"records\":%ld,\"bytes\":%lld,\"us\":%lld}\n", members,
-            cold_park_records(), (long long)cold_park_bytes(), (long long)(quantum_thread_us() - t0));
+    g_park.phase = PARK_IDLE;
+    fprintf(stderr, "@PARKED {\"members\":%d,\"records\":%ld,\"bytes\":%lld,\"us\":%lld}\n", g_park.members,
+            cold_park_records(), (long long)cold_park_bytes(), (long long)(quantum_thread_us() - g_park.us));
+}
+
+/* The open park's next quantum: true once the residue is written. Its phases, each over the whole registry:
+ *
+ * PARK_RESTORES: a restoring stub never picked parks restorable again, so its kept records are installed, which
+ *   runs nothing.
+ * PARK_CUTS: a snapshot has no recipe of its own (its path replayed is its parent's history), so it is shed.
+ * PARK_VISITS: a written stub's snapshot is given back; an unwritten stub's answers its sale left unrowed
+ *   (pending_stand_ins_take) are rowed on its trail, which the park writes and its resumed replay is answered from;
+ *   and a peer's message already turned into a task goes back onto its delivery queue, the one queue a park writes.
+ *   Then the questions this instance was asked and has not answered are handed back: a token is the zone's name for
+ *   a flow suspended in another instance and does not outlive the zone session, so it may not enter a recipe.
+ * PARK_WRITES: the document, a quantum of its bytes a step. */
+static bool engine_park_step(JSContext *ctx)
+{
+    const int64_t from = g_residency_work, budget = quantum_slice_work();
+    Flow *f;
+
+    DCHECK(g_park.phase != PARK_IDLE && flow_running() == NULL && cow_current() == NULL,
+           "a park was stepped unopened, or with a flow switched in");
+    DCHECKF(g_park.phase <= PARK_CUTS || flow_count() == g_park.members,
+            "the frontier holds %d members and the park resting in it opened over %d — a member it has passed would "
+            "leave unwritten", flow_count(), g_park.members);
+    if (g_park.phase == PARK_RESTORES) {
+        for (; (f = flow_at(g_park.next)) != NULL; g_park.next++) {
+            if (g_residency_work - from >= budget) return false;
+            engine_residency_charge(THREAD_WORK_UNITS_PER_PARK_VISIT);
+            if (f->restore) cold_restore_install(ctx, f);
+        }
+        g_park.phase = PARK_CUTS;
+    }
+    if (g_park.phase == PARK_CUTS) {
+        for (;;) {
+            if (g_residency_work - from >= budget) return false;
+            if ((f = source_cut_next_shed(1, NULL)) == NULL) break;
+            engine_residency_charge(THREAD_WORK_UNITS_PER_PARK_VISIT);
+            engine_shed_standby(ctx, f);
+        }
+        g_park.members = flow_count();
+        g_park.next = 0;
+        g_park.phase = PARK_VISITS;
+    }
+    if (g_park.phase == PARK_VISITS) {
+        for (; (f = flow_at(g_park.next)) != NULL; g_park.next++) {
+            if (g_residency_work - from >= budget) return false;
+            engine_residency_charge(THREAD_WORK_UNITS_PER_PARK_VISIT);
+            engine_park_shed_stub(ctx, f);
+            if (flow_cold(f) && f->restore == NULL) engine_trail_arrivals(f);
+            flow_job_retract_external(ctx, f);
+        }
+        engine_retract_operations(ctx);
+        cold_park_begin();
+        g_park.phase = PARK_WRITES;
+        return false;
+    }
+    {
+        const size_t bytes0 = cold_park_bytes();
+        const int64_t left = budget - (g_residency_work - from);
+        const bool written = cold_park_write_members((size_t)(left > 0 ? left : 1) * 1024 /
+                                                         THREAD_WORK_UNITS_PER_KI_PARK_BYTES + 1);
+
+        engine_residency_charge((uint64_t)(cold_park_bytes() - bytes0) * THREAD_WORK_UNITS_PER_KI_PARK_BYTES / 1024);
+        if (!written) return false;
+    }
+    engine_park_close(ctx);
+    return true;
+}
+
+/* A step of the park, opened where none stands, from either exit. */
+static int engine_park_slice(JSContext *ctx, Flow *cur)
+{
+    if (g_park.phase == PARK_IDLE) {
+        engine_park_open(ctx, cur);
+        g_sess_cur = NULL;
+    }
+    if (!engine_park_step(ctx)) return ENGINE_STEP_PARKING;
+    g_park_req = 0;
+    engine_session_close();
+    return ENGINE_STEP_DONE;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -17060,24 +17149,11 @@ typedef struct {
     uint64_t items;   /* what the census's passes read, in engine_sale_charge's unit */
 } SaleCensus;
 
-/* The work residency caused, in the instance's unit: the scoped collections a sale owes and the whole-heap ones
-   only RAM pressure owed (JS_GCOwe), engine_collect_slice's, and the sales' and restores' own passes
-   (engine_sale_charge). It is never a flow's or the instance's service, so a run that relocated nothing has the
-   same schedule and service.
-   Lifetime. engine_residency_work adds the host work residency spans re-derived (thread_work_residency_units). */
-static int64_t g_residency_work;
-
 /* A sale's or a restore's own host work, `items` read by its passes (THREAD_WORK_UNITS_PER_KI_SALE_ITEMS' unit),
    banked as residency work, and the host offered its turn after it (quantum_step_turn_point), which outside a
    slice, where RAM pressure sells, does nothing. */
 static void engine_sale_charge(uint64_t items) {
-    const uint64_t units = (items * THREAD_WORK_UNITS_PER_KI_SALE_ITEMS + 1023) / 1024;
-
-    DCHECKF(units <= (uint64_t)(INT64_MAX - g_residency_work),
-            "banking %llu sale units would overflow the residency work counter (%lld)", (unsigned long long)units,
-            (long long)g_residency_work);
-    g_residency_work += (int64_t)units;
-    quantum_step_turn_point(QUANTUM_TURN_RESIDENCY, units);
+    engine_residency_charge((items * THREAD_WORK_UNITS_PER_KI_SALE_ITEMS + 1023) / 1024);
 }
 
 /* Answers 0, holding nothing, when the walk's or the survey's storage was refused. */
@@ -19511,19 +19587,11 @@ static int engine_sched_slice(void) {
         cur = NULL;
         g_sess_cur = NULL;
     }
-    /* The park is taken here, before the first pick: engine_park_frontier switches the running flow out first,
-       since the walk reads every flow's decision state from its own blob. Not a drop and not a bound: every member
-       is written in full, and the instance teardown that follows frees the RAM the host asked for. Level-1
+    /* The park is taken here, before the first pick, with no flow switched in. Not a drop and not a bound: every
+       member is written in full, and the instance teardown that follows frees the RAM the host asked for. Level-1
        eviction is a whole document's engine leaving memory; its residue coming back is the same admission step,
        ranked by the same order. */
-    if (g_park_req) {
-        engine_park_frontier(ctx, cur);
-        cur = NULL;
-        g_park_req = 0;
-        g_sess_cur = NULL;
-        engine_session_close();
-        return ENGINE_STEP_DONE;
-    }
+    if (g_park_req) return engine_park_slice(ctx, cur);
     /* Nothing is re-admitted here. A slice that ended on its work quantum handed the thread to a host with nothing
        to answer, so clearing host-owed marks at every slice would launder them through the exit a busy slice
        always takes, and a frontier blocked on the host could never be swept to its end, making the stall
@@ -20351,8 +20419,7 @@ static int engine_sched_slice(void) {
            below holds without this walk (its premise cites the walk), then move this assert below the park
            beside the jobs assert. Absence shows as: a peer's message the park would have written aborting at
            this loop instead of parking. A peer owed an operation's answer is not asserted here:
-           engine_park_frontier's first act, engine_retract_operations, clears flow_owes_answer for every flow
-           and tells the peer, and engine_retract_span's postcondition and cold_park_flow assert it after that
+           the park's engine_retract_operations clears flow_owes_answer for every flow and tells the peer, and engine_retract_span's postcondition and cold_park_flow assert it after that
            repair. */
         /* The same rule for a routed record, a work item as a job is: flow_finish asserts it for a flow that
            runs out of work, and a flow that leaves this loop alive would drop the record in flow_registry_free,
@@ -20421,26 +20488,9 @@ static int engine_sched_slice(void) {
     if (flow_count() > 0) {
         /* Refused only if no stub stands: a member sold under memory pressure is runnable work. */
         g_park_refused = cold_park_records() == 0 && flow_cold_count() == 0;
-        engine_park_frontier(ctx, g_sess_cur);
-        g_sess_cur = NULL;
+        g_park_req = 1;
+        return engine_park_slice(ctx, g_sess_cur);
     }
-    /* No queued job dies with the session. A member that rests holding jobs is a legal state: the waiting arm of a
-       refused synchronous request stays suspended inside the task that asked (an asynchronous XMLHttpRequest
-       places its rendezvous from its send task), so a task queued behind that one is work its timeline has not
-       reached. The replay its recipe drives re-causes it (cold.h), and cold_park_flow refuses the one kind a replay
-       does not re-cause (flow_job_external). So each holder must have had its recipe written. */
-    for (int i = 0; i < flow_count(); i++)
-        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
-                "the session closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no "
-                "recipe — the park above writes every member, so its queue would die with the session unwritten",
-                i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
-    /* And the claim is asserted where it is made: a resting member is deprioritized and paged, resumable across
-       sessions, never terminated, so at the instant the session stops existing every standing member must have
-       its recipe written; otherwise its timeline ends with the process while `live` counted it and the result
-       document names no residue. */
-    DCHECK(flow_count() == 0 || engine_frontier_paged(),
-           "the session closed over live members whose recipes were never written — a resting member is paged, never "
-           "dropped, so a new exit must take the park above");
     engine_session_close();
     return ENGINE_STEP_DONE;
 }
@@ -20546,8 +20596,7 @@ int engine_sched_step(void) {
     int r;
     JSRuntime *gc_rt;
     bool collecting, relieving = false;
-    const int64_t work_in = g_service_work;
-    const int parked_in = g_parked;
+    const int64_t work_in = g_service_work + engine_residency_work();
     /* The earliest reading this engine takes on its own thread, the function's first statement: everything between
        here and engine_sched_slice's entry (arming the quantum, restoring the flow stamp and capture route, the stray
        check) is thread the engine spent, so a span opened past it would report that work as the host's and the
@@ -20583,7 +20632,7 @@ int engine_sched_step(void) {
        objects, which would restart the trial at every step, and the collection is itself the cheapest relief. */
     DCHECK(g_sess_ctx != NULL, "a step was taken with no session context");
     gc_rt = JS_GetRuntime(g_sess_ctx);
-    collecting = JS_GCOwed(gc_rt);
+    collecting = JS_GCOwed(gc_rt) && !engine_parking();   /* a park standing at a rest finishes first */
     /* The host's time, with no flow stepping and no frontier walk open: where RAM pressure sells, as
        engine_reclaim_at_rest requires. A requested park is the whole frontier relocating to the cold tier, so
        pressure sells nothing ahead of it: a member it sold the park writes again, and an episode that keeps the
@@ -20662,13 +20711,14 @@ int engine_sched_step(void) {
                "`loop_us` was narrowed");
         g_loop_us += t_out - t_in;
         {
-            const StepSpan k = g_parked != parked_in ? STEP_SPAN_PARK : collecting ? STEP_SPAN_COLLECT
+            const StepSpan k = r == ENGINE_STEP_PARKING || g_parked ? STEP_SPAN_PARK
+                               : collecting ? STEP_SPAN_COLLECT
                                : relieving ? STEP_SPAN_RELIEVE : STEP_SPAN_FLOWS;
 
             g_step_span[k].n++;
             if (t_out - t_in > g_step_span[k].us) {
                 g_step_span[k].us = t_out - t_in;
-                g_step_span[k].work = g_service_work - work_in;
+                g_step_span[k].work = g_service_work + engine_residency_work() - work_in;
             }
         }
         /* Carried for the next slice's gap, so the host's time between slices is measured from a reading already
@@ -21176,7 +21226,7 @@ static void run_scheduler(JSContext *ctx, const char *recipes) {
            next step boundary with no flow switched in. */
         if (g_park_hook && g_park_hook())
             engine_request_park();
-        r = engine_sched_step();
+        while ((r = engine_sched_step()) == ENGINE_STEP_PARKING) continue;
         if (r == ENGINE_STEP_DONE)
             break;
         /* The host pays every slice, not only at a stall. ENGINE_STEP_STALLED is returned only when the run queue

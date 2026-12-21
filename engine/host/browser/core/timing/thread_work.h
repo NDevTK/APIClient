@@ -43,6 +43,11 @@
    entry, since both are a hash-set probe per item. What sets it is a sale's own CPU over its items, read on real
    sites under RAM pressure. */
 #define THREAD_WORK_UNITS_PER_KI_SALE_ITEMS 266
+/* The whole-frontier park (solver/engine.c's engine_park_step), per 1024 bytes of the document it writes, and per
+   member a pass visits without writing. Residency work, which decides where the park rests and nothing else. The
+   first is one booking park's 52 us per KiB over 0.222 us per opcode; the second a placeholder, not measured. */
+#define THREAD_WORK_UNITS_PER_KI_PARK_BYTES 235
+#define THREAD_WORK_UNITS_PER_PARK_VISIT 32
 /* What 1024 JS object births retire on their flow's clock (quickjs.h's JSFlowControlHooks.birth_units_per_ki): their
    share of the whole-heap collections the heap's growth owes (quickjs.c's js_trigger_gc). A placeholder, not a
    value: on gitpod's recorded replay (8ac4dbdb, release) a collection did 9.08 units of collector work per live JS

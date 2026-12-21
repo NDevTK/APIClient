@@ -478,8 +478,8 @@ async function drive(opts) {
      aborted at that assert, having completed every render before it. The condition is the step code and not a
      flag of this file's own. */
   if (code !== 0) {
-    M.ccall('qjs_request_park', 'void', [], []);
-    await M.ccall('qjs_step', 'number', [], [], { async: true });
+    if (code !== 4) M.ccall('qjs_request_park', 'void', [], []);
+    while (await M.ccall('qjs_step', 'number', [], [], { async: true }) === 4) continue;   /* ENGINE_STEP_PARKING */
   }
   M.ccall('qjs_teardown', 'void', [], []);
   return { code, frames, served, result, errors, painted };

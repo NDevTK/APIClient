@@ -581,8 +581,8 @@ void engine_host_baseline(void);
 void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival);
 /* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the first slice that schedules
    flows (a collection owed or standing takes the steps before it, each a collector slice answering
-   ENGINE_STEP_YIELD), writes the park document (read by main.c's qjs_park_next) and answers
-   ENGINE_STEP_DONE, and the flows' memory goes with the instance the host then tears down. Nothing is dropped:
+   ENGINE_STEP_YIELD), writes the park document (read by main.c's qjs_park_next) a quantum of members a step, each
+   answering ENGINE_STEP_PARKING until the last answers ENGINE_STEP_DONE, and the flows' memory goes with the instance the host then tears down. Nothing is dropped:
    the residue comes back through the same admission step it left by. Requires a live session (asserted). */
 void engine_request_park(void);
 /* One member's write in a park (cold.c), funded at the RAM floor as a sale is: `begin` gives the sale's block back
@@ -641,6 +641,8 @@ void engine_rest_refused_json(char *buf, size_t cap);
    is a dropped work item. It is engine-wide; a single flow's release asks the flow's own `paged`
    (solver/flow.h), because a partial self-park writes a tail while the rest keeps running. */
 int  engine_frontier_paged(void);
+/* Whether the frontier is being written down, between the step that began it and the one that answers DONE. */
+bool engine_parking(void);
 /* Why this session's residue was written, for the result document's `_parkWhy`: "refused" when the whole frontier
    was written because every member rests on a request the trusted zone or this engine refused (nothing but a
    change of egress policy or of program can move it), "requested" when the residue holds members written for
@@ -648,8 +650,8 @@ int  engine_frontier_paged(void);
 const char *engine_park_why(void);
 
 /* `{kind:{"steps":…,"widestUs":…,"widestWork":…}}` over the kinds of step: one that ran flows, a collection, a RAM
-   relief, a park. The widest is on the pricing clock and `widestWork` is that step's service work, so a pass that holds
-   the thread uncharged reads as a wide step of little work; the stretch census sees only turns, which a park and a
+   relief, a park. The widest is on the pricing clock and `widestWork` is that step's service and residency work, so a
+   pass that holds the thread uncharged reads as a wide step of little work; the stretch census sees only turns, which a park and a
    relief are not. Static storage. */
 const char *engine_step_widest_json(void);
 

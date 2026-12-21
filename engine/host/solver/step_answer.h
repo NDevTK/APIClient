@@ -14,5 +14,9 @@
    owed (engine_host_owes) and steps again. A stall is a bill: stepping again without paying converts nothing into
    work, so a driver treats an unpaid stall as its terminator, never a step count. */
 #define ENGINE_STEP_STALLED 3
+/* The frontier is being written down (engine_request_park, or a session ending over members that rest on refusals)
+   and the pass rested. Nothing runs and nothing may arrive: a record handed now could be for a member already
+   written. The host reads the step's notices, hands the instance nothing and steps again, until DONE. */
+#define ENGINE_STEP_PARKING 4
 
 #endif

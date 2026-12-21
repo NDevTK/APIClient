@@ -404,9 +404,10 @@ const t0 = Date.now();
 for (;;) {
   const r = await M.ccall("qjs_step", "number", [], [], { async: true });
   if (r === 0) break;                 /* ENGINE_STEP_DONE — the frontier is empty (or was written out) */
+  if (r === 4) continue;              /* ENGINE_STEP_PARKING — it is being written out, and takes nothing meanwhile */
   if (r !== 2 && r !== 3)
-    fail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3) — the ABI carries three codes ` +
-         "and this driver branches on all three, so a fourth is a contract that moved under it");
+    fail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3)/PARKING(4) — the ABI carries four ` +
+         "codes and this driver branches on all of them, so a fifth is a contract that moved under it");
 
   const now = Date.now();
   if (now - lastSample >= SAMPLE_MS) {

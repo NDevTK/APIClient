@@ -138,8 +138,8 @@ async function drive(gluePath, html, steps) {
      assert names, the park is the one that matches what this driver is. The step after it performs it. A
      session that answered DONE has no frontier to park, and engine_request_park refuses one by name. */
   if (code !== 0) {
-    M.ccall('qjs_request_park', 'void', [], []);
-    await M.ccall('qjs_step', 'number', [], [], { async: true });
+    if (code !== 4) M.ccall('qjs_request_park', 'void', [], []);
+    while (await M.ccall('qjs_step', 'number', [], [], { async: true }) === 4) continue;   /* ENGINE_STEP_PARKING */
   }
   M.ccall('qjs_teardown', 'void', [], []);
   return { code, records, result: res };
@@ -212,7 +212,7 @@ const CMDS = {
     if (arts.size === 0)
       fail('this document produced NO dump record. The program was appended to every timeline live at ' +
            '`qjs_begin`; a frontier that never reached it answers nothing, which is a fact about the RUN ' +
-           '(qjs_step ended ' + out.code + ', 0=DONE 2=YIELD 3=STALLED) and not about the page\'s geometry');
+           '(qjs_step ended ' + out.code + ', 0=DONE 2=YIELD 3=STALLED 4=PARKING) and not about the page\'s geometry');
     let world = flags['--world'];
     if (world === undefined) {
       if (arts.size !== 1)
@@ -236,7 +236,7 @@ const CMDS = {
     if (positional.length !== 0) fail('usage: render_engine.mjs dump --glue <qjs.mjs> --doc <f.html>');
     const { stamp, out, arts } = await run(flags);
     const lines = ['render-engine dump', ...stampLines(stamp),
-                   '  qjs_step ended ' + out.code + '   (0=DONE 2=YIELD 3=STALLED)',
+                   '  qjs_step ended ' + out.code + '   (0=DONE 2=YIELD 3=STALLED 4=PARKING)',
                    '  _flows=' + JSON.stringify(out.result._flows) +
                    '  pageErrors=' + JSON.stringify(out.result.pageErrors),
                    '  timelines that answered: ' + arts.size];

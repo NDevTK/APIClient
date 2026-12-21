@@ -20187,11 +20187,13 @@ TF_UNIT int abi_main(int argc, char **argv)
         /* THE NOTICES ARE DRAINED ON EVERY ROUND, including the one that ends the session: an emission the
            last step produced is exactly the one a drain placed before the terminator would lose. */
         abi_notices();
-        DCHECK(!parking || step == ENGINE_STEP_DONE,
+        DCHECK(!parking || step == ENGINE_STEP_DONE || step == ENGINE_STEP_PARKING,
                "this host asked the engine to page its frontier out and the step that followed did not take "
                "the park — the residue is still live, so the teardown is about to release flows whose recipes "
                "were never written");
         if (step == ENGINE_STEP_DONE) break;
+        /* The frontier is being written down, which takes no answer and no ask. */
+        if (step == ENGINE_STEP_PARKING) continue;
         /* WHAT THE FRONTIER LOOKS LIKE RIGHT NOW — @SWAP/@COLD/@HEAP/@WFQ/@FORKAT, from solver/engine.c's one
            emitter, which decides for itself whether this round is a sample. This driver's output IS a stream
            of lines, which is the whole of why it prints them: the same five censuses ride the `@RESULT`

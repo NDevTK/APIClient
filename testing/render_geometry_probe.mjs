@@ -225,8 +225,8 @@ async function drive(gluePath, html, steps) {
      fired here on the first run of this file, which is the engine refusing a driver rather than a defect in
      it. Of the three exits the assert names, the park is the one that matches what this driver is: a zone
      that will not spend the act. The step after it is what performs the park. */
-  M.ccall('qjs_request_park', 'void', [], []);
-  await M.ccall('qjs_step', 'number', [], [], { async: true });
+  if (code !== 4) M.ccall('qjs_request_park', 'void', [], []);
+  while (await M.ccall('qjs_step', 'number', [], [], { async: true }) === 4) continue;   /* ENGINE_STEP_PARKING */
   M.ccall('qjs_teardown', 'void', [], []);
   return { code, requests: [...seen].map(([u, m]) => m + ' ' + u), result: res };
 }

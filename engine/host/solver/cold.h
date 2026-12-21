@@ -639,21 +639,14 @@ void cold_census_release(ColdCensus *out);
    did before that release. */
 void cold_park_flow(Flow *f);
 
-/* WRITE THE WHOLE FRONTIER OUT — the loop over the primitive above, and nothing else. That is the Level-1
-   eviction §scheduler describes: the host ranks DOCUMENTS' engines, asks the lowest-value one to give up its
-   residue, and the RAM comes back when that instance is torn down. Called with no flow switched in, which the
-   primitive asserts per flow. It is deliberately not the TAIL SELECTION a lone over-budget engine needs — which
-   flows go and how far down the frontier to go — see the OOM CHECK in engine.c's flow-compile path.
-   A FRONTIER WITH NO MEMBERS WRITES NO BYTES AT ALL, which is the positive answer cold_park_write describes
-   and not a refusal. The host decides WHEN it wants the residue and the engine decides what the residue IS, so
-   a park asked for over an empty registry is ANSWERED rather than rejected — and an engine reaches that state
-   honestly: a peer holding a reference into this document keeps the session live past its own last flow, and
-   an engine that met the RAM floor may have sold every flow it had through the primitive above. What a park
-   may NOT do is write a PREAMBLE with no flow under it — the generation, a peer's segment — because that is a
-   non-empty recipe string the host stores like any residue, and the next session then takes it over its boot
-   flow and opens on an empty frontier, which is a document nothing will ever explore again. Both ends assert
-   it: this writer refuses to leave a document naming no flow, and cold_resume refuses to read one. */
-void cold_park(void);
+/* The whole frontier written out through cold_park_flow, in the registry's order. `begin` opens the document (its
+   generation and the foreign segments) and `write_members` writes members until `bytes` were appended or none is
+   left, answering true once the last is written and the residue is checked against its own preview; the caller asks
+   again after a false. Between the two no flow is switched in, picked, added or removed, and no record reaches a
+   member (engine.c's engine_park_step asserts them). A frontier with no members writes no bytes at all, never a
+   document that names no flow, which cold_resume refuses. */
+void cold_park_begin(void);
+bool cold_park_write_members(size_t bytes);
 
 /* THE PARK DOCUMENT AS THIS FILE HOLDS IT — the ';'-joined records, which is exactly the string cold_resume
    parses. "" until a flow is written, and that emptiness is the POSITIVE answer engine_sched_begin reads as

@@ -91,7 +91,8 @@ pub enum Call {
     RecordTake,
     /// qjs_level1_account: the instance's Level 1 account, its novel value and the pulls it was served.
     Level1Account,
-    /// qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
+    /// qjs_request_park: the frontier is written down from the next step boundary, a quantum a step, each answering
+    /// PARKING until the last answers DONE.
     RequestPark,
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
     SpillWritten(u64),

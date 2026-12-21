@@ -3756,7 +3756,7 @@ void cold_park_flow(Flow *f)
        `deliver_q` as the [record, senderOrigin, due, sent] entry it was made from before they reach here
        (flow_job_retract_external), so it is written as an 'm' record and delivered again on resume. */
     DCHECK(flow_job_external(f) == 0,
-           "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_frontier and the pager hand "
+           "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_step and the pager hand "
            "every such task back to `deliver_q` (flow_job_retract_external) before the park, so this park was "
            "reached by a door that did not");
     DCHECK(f->standby_of == NULL, "a held snapshot was parked — every park sheds the standbys first");
@@ -4024,68 +4024,40 @@ void cold_park_flow(Flow *f)
     f->paged = 1;   /* its recipe exists: flow_release may now let its parked continuation go (flow.h) */
 }
 
-void cold_park(void)
-{
-    Flow *f;
-    int i;
-    /* WHAT THIS PARK IS ABOUT TO WRITE, AND WHAT IT DID — the two-sided half of the preview's contract. The
-       host DECIDED to evict on the strength of the preview, so the residue it gets has to be the residue it was
-       shown; the census ACCUMULATES across the several parks a session may take (a partial self-park writes a
-       tail and the whole-frontier park writes the rest into the same document), which is why the comparison is
-       against a delta and not against a total. */
+/* A whole-frontier park between two of its rests: the member it writes next, and what its end checks the residue
+   against: the preview a host may have evicted on, and the census and cross-session counts before the first member
+   (each accumulates across the several parks a session may take). `restorable_asked`: a host chose its moment by
+   cold_park_restorable, so the dry walk of the writers is run once more and compared. */
+static struct {
+    bool open;
+    int next;
     ColdPreview would;
-    ColdParked before, after;
-    long deep_written = 0, restorable_would = 0;
-    ColdParkCross cross_before = g_cross;
-    /* A host that chose its moment by cold_park_restorable is shown to have been told what the park writes; the
-       shipped hosts never ask, and the count runs every writer once more, so a park for them is not checked. */
-    const bool restorable_asked = APICLIENT_DEV && g_preview_census.asks_restorable > 0;
+    ColdParked before;
+    ColdParkCross cross_before;
+    long deep_written, restorable_would;
+    bool restorable_asked;
+} g_park_run;
 
-    /* AN EMPTY FRONTIER WRITES NOTHING, AND NOTHING IS A POSITIVE ANSWER — see park_writes_document. This
-       REFUSED such a park, on the reasoning that an empty document would store "nothing left to do" over the
-       residue the origin had; both halves of that were wrong. The residue the origin had is what
-       engine_sched_begin resumed INTO this frontier, so a frontier that is empty now is one that consumed it
-       and deleting the entry is the honest report — and the refusal was standing in front of a writer that
-       could not produce an empty document anyway, because the generation record below was written before
-       anything was counted. What the park OWED was the emptiness, not the refusal.
-       AND THE STATE IT REFUSED IS ONE THE DESIGN REQUIRES, in two shapes that have nothing exotic about them: a
-       document a peer holds a reference into keeps its session live after its own last flow finishes
-       (engine_sched_slice answers STALLED for it), and an engine that met the RAM floor may have sold every
-       flow it had through cold_park_flow — which reaches here with a document already full of records and a
-       registry with none. A park is a seam whose answer is the HOST's; what it writes is the engine's, and
-       "nothing" is one of the things it writes. */
-    cold_park_preview(&would);
-    cold_parked(&before);
+void cold_park_begin(void)
+{
+    DCHECK(!g_park_run.open, "a whole-frontier park began inside another");
+    memset(&g_park_run, 0, sizeof g_park_run);
+    g_park_run.open = true;
+    g_park_run.cross_before = g_cross;
+    g_park_run.restorable_asked = APICLIENT_DEV && g_preview_census.asks_restorable > 0;
+    cold_park_preview(&g_park_run.would);
+    cold_parked(&g_park_run.before);
     /* The heap and the document show the baseline while members are written, so a shared object's body is written
        as every member's entries apply over it (park_heap_slots), and a DOM entry and a node it created read as
        parked (park_dom_member). */
     cow_install_baseline(pending_ctx());
     dom_cow_install_baseline();
     cow_kinds_walk_begin();
-    /* …and the members it writes restorable are the ones the dry walk counts, which is what lets a host choose a
-       moment by cold_park_restorable. */
-    if (restorable_asked) restorable_would = park_restorable_count();
-    /* ANOTHER INSTANCE'S FLOW STATE LIVES HERE, AND IT CROSSES BY NAME. A foreign world's segment is a peer
-       document's timeline materialized in this instance; it belongs to a flow this frontier does not contain,
-       so no 'f' or 'c' record below names it and no replay of ours re-derives it. This file REFUSED the park
-       over it — correctly, while nothing carried it — and the refusal is deleted rather than kept beside the
-       mechanism: what a segment IS across the tier is the VECTOR it was materialized from, world_segment is a
-       pure function of that vector, and re-running it in the resumed session rebuilds the segment the way the
-       first arrival built it (solver/world.h). The invariant the refusal was standing in for did not
-       disappear — a vector is the whole recipe only while the segment holds no WRITES — and it is asserted at
-       its origin, on the segment, where both the delta and its name are in one hand.
-       WRITTEN HERE AND NOT IN THE PER-FLOW PRIMITIVE, because it is a fact about this ENGINE leaving memory:
-       a PARTIAL self-park writes a tail of flows and the instance keeps running, so it holds its peers'
-       segments exactly as it did before. That is also what the preview's `worlds` row is for — it is the one
-       row the two parks answer differently.
-       FIRST IN THE DOCUMENT AFTER THE GENERATION, and in MATERIALIZATION order, so the resume's forward pass
-       has every ancestor in place before it rebuilds anything forked from one.
-       AND ONLY INTO A DOCUMENT THAT EXISTS. The generation and the peers' segments are both preamble — they
-       name the namespace the flows below them resume into, and the timelines those flows may still be answered
-       from — so writing either into a document that names no flow produces bytes whose only effect is to make
-       an empty residue look like a residue. That is the whole of what park_writes_document decides, and it is
-       decided here rather than at each record because this is the one block that can run with nothing after
-       it. */
+    if (g_park_run.restorable_asked) g_park_run.restorable_would = park_restorable_count();
+    /* A foreign world's segment is a peer document's timeline materialized here, which no member's record names and
+       no replay of ours re-derives. It crosses as the vector it was materialized from (solver/world.h), first after
+       the generation and in materialization order, so a resume's forward pass holds every ancestor before what
+       forks from it; and only into a document that names a flow, since a preamble alone would read as a residue. */
     if (park_writes_document()) {
         const char *const *carried;
         int n_carried = world_segments_park(&carried), k;
@@ -4096,57 +4068,56 @@ void cold_park(void)
             g_parked_census.worlds++;
         }
     }
-    for (i = 0; (f = flow_at(i)) != NULL; i++) {
+}
+
+bool cold_park_write_members(size_t bytes)
+{
+    const size_t from = cold_park_bytes();
+    ColdParked after;
+    Flow *f;
+
+    DCHECK(g_park_run.open, "a park's members were written before the park began or after it ended");
+    for (; (f = flow_at(g_park_run.next)) != NULL; g_park_run.next++) {
         int funded;
 
+        if (cold_park_bytes() - from >= bytes) return false;
         DCHECK(!flow_cold(f) || f->sold == NULL,
-               "a written stub reached the stop's park's walk — engine_park_frontier sheds every written stub's "
-               "snapshot before it, since its record is its recipe, so the walk's funding moves no stub's bytes");
+               "a written stub reached the park's write — engine_park_step sheds every written stub's snapshot "
+               "before it, since its record is its recipe, so the write's funding moves no stub's bytes");
         funded = engine_park_fund_begin();
-        if (park_flow_deep(f)) deep_written++;
+        if (park_flow_deep(f)) g_park_run.deep_written++;
         cold_park_flow(f);
         engine_park_fund_end(funded);
     }
+    if (cold_park_bytes() != from) return false;   /* the end's walks take a rest of their own */
     cow_kinds_walk_end();
     park_twins_check();
     cold_parked(&after);
-    DCHECKF(!restorable_asked || g_cross.restorable - cross_before.restorable == restorable_would,
+    DCHECKF(!g_park_run.restorable_asked ||
+                g_cross.restorable - g_park_run.cross_before.restorable == g_park_run.restorable_would,
             "the park wrote %ld restorable member(s) and the dry walk of its own writers over the same frontier "
             "counted %ld — the two run one function over one copy of the names, so a difference is a gap one of "
             "them reads from state the other does not see",
-            g_cross.restorable - cross_before.restorable, restorable_would);
-    /* THE RESIDUE IS THE ONE THE HOST WAS SHOWN. Not a restatement of the loop above: the preview walks the
-       frontier and the park writes RECORDS, so this is where "one record per member, and of the kind the host
-       was told" is stated. It fires on a member that left between the two walks, on a kind added to one
-       selection and not the other, and on a cold_park_flow that returned without writing. */
-    DCHECK(after.flows - before.flows == would.flows &&
-           after.cands - before.cands == would.cands &&
-           after.worlds - before.worlds == would.worlds &&
-           after.orphans - before.orphans == would.orphans &&
-           after.commits - before.commits == would.commits &&
-           after.delivers - before.delivers == would.delivers &&
-           deep_written == would.deep,
-           "the park wrote a different residue from the one its own preview described — the host evicted this "
-           "engine on the strength of that description, so whatever it is storing is not what it was told it "
-           "was storing, and the difference is per record KIND rather than a count it could notice");
-    /* AND THE DOCUMENT NAMES A FLOW OR IT DOES NOT EXIST — the writer's half of the invariant cold_resume
-       states from the other end ("a parked frontier rebuilt no flows at all"). Asserted HERE because this is
-       the only writer that can run with nothing after it: cold_park_flow writes a flow record every time it is
-       called, so a document made only of partial parks cannot fail this. The failure it catches has no symptom
-       of its own — a preamble with no flows under it is a NON-EMPTY recipe string, which the host stores like
-       any residue and the next session takes over its boot flow, opening on an empty frontier and re-parking
-       the same nothing for every session after it. */
+            g_cross.restorable - g_park_run.cross_before.restorable, g_park_run.restorable_would);
+    /* The residue is the one the preview described, per record kind: a member that left between the two walks, a kind
+       added to one selection alone, or a member the frontier gained while the park rested fires here. */
+    DCHECK(after.flows - g_park_run.before.flows == g_park_run.would.flows &&
+           after.cands - g_park_run.before.cands == g_park_run.would.cands &&
+           after.worlds - g_park_run.before.worlds == g_park_run.would.worlds &&
+           after.orphans - g_park_run.before.orphans == g_park_run.would.orphans &&
+           after.commits - g_park_run.before.commits == g_park_run.would.commits &&
+           after.delivers - g_park_run.before.delivers == g_park_run.would.delivers &&
+           g_park_run.deep_written == g_park_run.would.deep,
+           "the park wrote a different residue from the one its own preview described — the host evicts an engine on "
+           "the strength of that description");
     DCHECK(g_park_recs == 0 || g_parked_census.flows + g_parked_census.cands > 0,
-           "the park wrote a document that names no flow — every other record in it (the generation, a peer's "
-           "segment, a frozen decision chain) exists to serve the flows named beside it, so this residue "
-           "resumes nothing while still reading as a residue: the host stores it, the next session chooses it "
-           "over a boot flow, and that document is never explored again");
-    /* …AND WHAT IT WROTE IS WHAT IT COUNTED. The preamble above is the one block in this file that can run
-       with no flow after it, so a whole-frontier park over an empty registry writes records that no later
-       park_open_rec closes and that cold_park_flow's own ask is never reached to close either. */
+           "the park wrote a document that names no flow — every other record in it serves the flows named beside "
+           "it, so the next session would choose this residue over a boot flow and open on an empty frontier");
     park_doc_agrees();
     /* The park's last block leaves RAM with the rest, so the document is read between parks (cold_park_page). */
     park_seal();
+    g_park_run.open = false;
+    return true;
 }
 
 /* See cold.h. A block on the disk tier is read into the open block, which is empty between parks. */

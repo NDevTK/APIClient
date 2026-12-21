@@ -414,20 +414,30 @@ const fail = (why) => { console.error('[route] FAILED: ' + why); process.exit(1)
    before the fold was deleted: 10,839,500 steps of the peer with `_switches:0`, `_flows:1`, no emission, and
    `_jobsRun` frozen at 10 — and DONE on the very next step once the reply it was owed was supplied. */
 const STEP_DONE = 0, STEP_YIELD = 2, STEP_STALLED = 3;
+/* The frontier is being written down (solver/step_answer.h): the instance is handed nothing and stepped again. */
+const STEP_PARKING = 4;
+
+/* The step that ends a requested park, past each one that rested in it. */
+async function parkStepOf(e) {
+  let r;
+  do r = await e.M.ccall('qjs_step', 'number', [], [], { async: true }); while (r === STEP_PARKING);
+  return r;
+}
 
 /* ONE STEP of `e`, then everything the host owes it. Answers the engine's own code. */
 async function service(e) {
   const r = await e.M.ccall('qjs_step', 'number', [], [], { async: true });
   /* THE CODE IS CHECKED FOR MEMBERSHIP AND NEVER DEFAULTED. A value outside the three is an ABI that moved
      under a driver still speaking the old one, which is exactly what this file was the casualty of. */
-  if (r !== STEP_DONE && r !== STEP_YIELD && r !== STEP_STALLED)
-    fail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3) — the ABI carries three codes ` +
-         'and this zone branches on all three, so a fourth is a contract that moved under this driver');
+  if (r !== STEP_DONE && r !== STEP_YIELD && r !== STEP_STALLED && r !== STEP_PARKING)
+    fail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3)/PARKING(4) — the ABI carries four ` +
+         'codes and this zone branches on all of them, so a fifth is a contract that moved under this driver');
   /* THE NOTICES ARE DRAINED FIRST, BECAUSE ONE OF THEM PROVISIONS THE INSTANCE A REQUEST IN THE SAME ROUND
      NAMES. The ABI orders the three registers one `qjs_step` fills against none of the others, and
      `navigable.create` is what puts a document into `engines`: read after the request register, a
      `windowproxy.get` naming that document would find no holder for a round. */
   await drainNotices(e);
+  if (r === STEP_PARKING) return { step: r };
   for (const line of e.str('qjs_pending').split('\n').filter(Boolean)) {
     const t = line.split('\t');
     if (t.length !== 17 || t.some((x, i) => i !== 1 && i !== 8 && x === ''))
@@ -900,7 +910,7 @@ console.log(`phase 3: \`a\` took ${heldRead()[0]}'s first answer and ${heldOf(he
 const parked = engines[0];
 const postsAtPark = posts.length;
 parked.M.ccall('qjs_request_park', 'void', [], []);
-const parkStep = await parked.M.ccall('qjs_step', 'number', [], [], { async: true });
+const parkStep = await parkStepOf(parked);
 const residue = await parkDocument(parked);
 console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.doc.length} bytes: ${residue.doc}`);
 /* THE PARK'S OWN NOTICES, TAKEN BEFORE THE INSTANCE GOES: every world this session sent is dead from here on,
@@ -1184,7 +1194,7 @@ if (process.argv[2] === 'park-probe') {
                [peer.cs('park-probe'), peer.cs(sample.op), peer.cs('0'), peer.cs(sample.sent)]);
   /* NOT PUMPED. The record is in `perform_q` and no flow has stepped it, which is disjunct (1) exactly. */
   peer.M.ccall('qjs_request_park', 'void', [], []);
-  const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });
+  const st = await parkStepOf(peer);
   const res = await parkDocument(peer);
   console.log(`park-probe: the peer parked holding an unstepped record — step ${st}, residue ${res.doc.length} bytes`);
   console.log('park-probe: NO ABORT. cold.c now carries the record across a park, or the DCHECK it was ' +

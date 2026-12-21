@@ -139,6 +139,7 @@ impl ExportTable {
 pub const ENGINE_STEP_DONE: i32 = 0;
 pub const ENGINE_STEP_YIELD: i32 = 2;
 pub const ENGINE_STEP_STALLED: i32 = 3;
+pub const ENGINE_STEP_PARKING: i32 = 4;
 
 fn i32_of(v: &Val) -> i32 {
     match v {
@@ -614,7 +615,8 @@ impl EngineInstance {
         self.call("qjs_set_spill_store", &[], &mut []);
     }
 
-    /// main.c's qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
+    /// main.c's qjs_request_park: the frontier is written down from the next step boundary, a quantum a step, each
+    /// answering PARKING until the last answers DONE.
     pub fn qjs_request_park(&mut self) {
         self.call("qjs_request_park", &[], &mut []);
     }

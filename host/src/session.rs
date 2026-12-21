@@ -40,7 +40,9 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use apiclient_compositor::{Frame, Ink, flatten, surface_at};
-use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
+use apiclient_engine::abi::{
+    ENGINE_STEP_DONE, ENGINE_STEP_PARKING, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts,
+};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
@@ -487,7 +489,11 @@ struct Instance {
     /// Where the instance's reply clocks start on the cluster's line (reply-schedule.js's path origin).
     path_origin: u64,
     state: State,
+    /// Its frontier is to be written down: asked by the zone (qjs_request_park), or begun by the engine.
     parking: bool,
+    /// Its last step answered ENGINE_STEP_PARKING: members of its frontier are written, so nothing is handed to it
+    /// until a step answers DONE.
+    writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
     partial_owed: bool,
@@ -1761,6 +1767,7 @@ impl Session {
             path_origin: 0,
             state: State::Running,
             parking: false,
+            writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
             inbox: Vec::new(),
@@ -2300,7 +2307,8 @@ impl Session {
                 self.instances[i].observed,
                 "the zone routed the person's act to {doc}, which a solving instance holds"
             );
-            if self.instances[i].state.ended() {
+            // Nor does one on a world that ended or is being written down.
+            if self.instances[i].state.ended() || self.instances[i].writing {
                 continue;
             }
             debug_assert!(
@@ -2751,6 +2759,9 @@ impl Session {
             .root
             .expect("the history holds entries only of a presented document");
         let i = self.index_of(root);
+        if self.instances[i].writing {
+            return;
+        }
         let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
         self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
         if let Err(f) = handed {
@@ -3356,6 +3367,10 @@ impl Session {
     /// Instance `i`'s inbox written, what the product gained since its last handover stated, the person's stop
     /// asked, and its step sent.
     fn send_step(&mut self, i: usize) -> Result<(), EngineFailure> {
+        // What arrives while the frontier is written down waits in the inbox, as it does for a finished instance.
+        if self.instances[i].writing {
+            return self.instances[i].process.send_step();
+        }
         for d in std::mem::take(&mut self.instances[i].inbox) {
             let me = &mut self.instances[i];
             match d {
@@ -3443,7 +3458,7 @@ impl Session {
         let me = &mut self.instances[i];
         learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
-        // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
+        // written down from the next step boundary until a step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping && !(me.observed && closing) {
@@ -3539,6 +3554,12 @@ impl Session {
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
         let me = &mut self.instances[i];
+        if step == ENGINE_STEP_PARKING {
+            // A frontier whose every member rests on a refusal is written down without the zone asking.
+            (me.parking, me.writing) = (true, true);
+            return self.notices(i);
+        }
+        me.writing = false;
         if !me.observed {
             absorb(&mut self.store, me)?;
             let account = level1::Account::parse(&me.process.qjs_level1_account()?)
@@ -3559,12 +3580,7 @@ impl Session {
                 report.record(&record);
             }
         }
-        let notices = me.process.qjs_host_notices()?;
-        let notices = engine_text(&notices, "the engine's notices")?;
-        for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            let effect = notice::judge(&self.reg, at, line)?;
-            self.apply(i, effect)?;
-        }
+        self.notices(i)?;
         self.present(i)?;
         if step == ENGINE_STEP_DONE {
             self.instances[i].state = State::Done;
@@ -3684,7 +3700,7 @@ impl Session {
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
     /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
     /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
-    /// that step.
+    /// that step, and one whose frontier is being written down after the step that ends it.
     fn pay_partials(
         &mut self,
         out: &BTreeMap<u64, usize>,
@@ -3694,7 +3710,7 @@ impl Session {
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
             let stepping = pick_of.contains_key(&i) || out.values().any(|&k| k == i);
-            if !x.partial_owed || x.state == State::Gone || stepping {
+            if !x.partial_owed || x.state == State::Gone || x.writing || stepping {
                 continue;
             }
             let at = x.partial_at();
@@ -3705,6 +3721,19 @@ impl Session {
             }
         }
         next
+    }
+
+    /// The one-way notices instance `i` posted, judged and applied in the order it posted them.
+    fn notices(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let me = &mut self.instances[i];
+        let at = me.id;
+        let notices = me.process.qjs_host_notices()?;
+        let notices = engine_text(&notices, "the engine's notices")?;
+        for line in notices.split('\n').filter(|l| !l.is_empty()) {
+            let effect = notice::judge(&self.reg, at, line)?;
+            self.apply(i, effect)?;
+        }
+        Ok(())
     }
 
     /// The solving root: the first solving instance seated, whose document is the session's `@RESULT`. Instances
@@ -5311,6 +5340,7 @@ impl Session {
             path_origin,
             state: State::Running,
             parking: false,
+            writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
             inbox: Vec::new(),

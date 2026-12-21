@@ -861,6 +861,12 @@ static void qjs_init_install(QjsPendingDocument *p)
     qjs_pending_free(p);
 }
 
+/* An entry that hands the frontier a record: refused from the park's first step on, because the member it is for may
+   already be written, and its residue would come back without it. */
+#define DCHECK_TAKES_ARRIVALS() \
+    DCHECK(!engine_parking(), "a record was handed to a frontier being written down — after a step that answered " \
+                              "ENGINE_STEP_PARKING the host hands this instance nothing until DONE")
+
 /* A second document of this agent cluster, joined to the instance already running it. `qjs_init` roots the agent
  * (runtime, class registrations, origin, world registry, frontier) once; every other document of this
  * `(browsing-context group, origin)` cluster that this agent did not create arrives here: a same-origin frame the
@@ -899,6 +905,7 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     /* A join needs an agent to join (qjs_init) and a frontier for this document's scripts (qjs_begin). A host may
        hold the instance between the two (it reads the bundle id there); a document joined then would never run a
        line and would read as one with no scripts. */
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_pending == NULL,
            "qjs_join ran while the root document's load was still filling — qjs_load is called until it answers "
            "0 before anything else of this instance");
@@ -1320,6 +1327,7 @@ QJS_EXPORT void qjs_set_presented(void)
 QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person's click was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
     CHECK(doc != NULL && doc[0] != '\0', "the person's click was handed with no document name");
@@ -1331,6 +1339,7 @@ QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client
    (engine_person_traverse). Host time, between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_traverse(int delta)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person's history traversal was handed to an instance that does not run "
                                         "the person's world, or before its frontier was seeded");
     engine_person_traverse((int32_t)delta);
@@ -1345,6 +1354,7 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
     EngineKey k = { .pressed = pressed != 0, .repeat = repeat != 0, .key = key, .code = code, .text = text,
                     .location = (uint32_t)location, .key_code = (uint32_t)key_code, .modifiers = (uint32_t)modifiers };
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person's key was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
     CHECK(key != NULL && code != NULL && text != NULL, "qjs_person_key was handed no key, code or text");
@@ -1374,6 +1384,7 @@ QJS_EXPORT const char *qjs_person_act(const char *record)
 {
     const char *why;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && !g_observed_world, "the person's act was relayed to the person's own world, or before the "
                                          "frontier was seeded");
     CHECK(record != NULL, "qjs_person_act was handed no record");
@@ -1385,6 +1396,7 @@ QJS_EXPORT const char *qjs_person_act(const char *record)
    between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_ended(void)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && !g_observed_world, "the person's world's end was stated to the person's own world, or before "
                                          "the frontier was seeded");
     engine_person_world_ended();
@@ -1400,6 +1412,7 @@ QJS_EXPORT const char *qjs_person_display(const char *lines)
     uint32_t call;
     const char *why;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && !g_observed_world, "the person's display reading was relayed to the person's own world, or "
                                          "before the frontier was seeded");
     CHECK(lines != NULL, "qjs_person_display was handed no text");
@@ -1414,6 +1427,7 @@ QJS_EXPORT const char *qjs_person_display(const char *lines)
    when it ends. Host time, between steps, after qjs_begin; the last act the zone hands it. */
 QJS_EXPORT void qjs_person_leave(int closed)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person left an instance that does not run the person's world, or "
                                         "before its frontier was seeded");
     CHECKF(closed == 0 || closed == 1, "the zone handed a leave whose closed flag is %d", closed);
@@ -1425,6 +1439,7 @@ QJS_EXPORT void qjs_person_leave(int closed)
    (engine_person_quit). Host time, between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_quit(void)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person asked to close the browser of an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
     engine_person_quit();
@@ -1435,6 +1450,7 @@ QJS_EXPORT void qjs_person_quit(void)
    (engine_person_navigate). Host time, between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_navigate(void)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person navigated an instance that does not run the person's world, or "
                                         "before its frontier was seeded");
     engine_person_navigate();
@@ -1450,6 +1466,7 @@ QJS_EXPORT const char *qjs_person_resize(const char *lines)
     uint32_t call;
     const char *why;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person's resize was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
     CHECK(lines != NULL, "qjs_person_resize was handed no text");
@@ -1502,6 +1519,7 @@ QJS_EXPORT const char *qjs_person_hit_intent(void)
    hands it to the chrome's instance, whose document it composed. */
 QJS_EXPORT void qjs_apply_view_state(const char *records)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the zone's view state was handed to an instance that does not run one "
                                         "presented world, or before its frontier was seeded");
     CHECK(records != NULL, "qjs_apply_view_state was handed no records");
@@ -1517,6 +1535,7 @@ QJS_EXPORT void qjs_receive_cookies(const char *pairs_json)
 {
     JSValue list;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_ctx != NULL, "qjs_receive_cookies ran before qjs_init built the agent whose jar it writes");
     DCHECK(JS_FlowGen() == 0 && cow_current() == NULL,
            "qjs_receive_cookies ran with a flow's stamp or capture route up — the fields would land in that "
@@ -1606,10 +1625,12 @@ QJS_EXPORT void qjs_begin(const char *recipes, const char *writer)
     g_begun = 1;
 }
 
-/* One cooperative quantum of the one dispatch loop, answering the scheduler's three codes, which are three
+/* One cooperative quantum of the one dispatch loop, answering the scheduler's four codes, which are four
  * different things to do next. ENGINE_STEP_YIELD leaves every flow where it was and the frontier runnable: the
  * thread is asked for, so a host with nothing else to do steps straight back in. ENGINE_STEP_DONE means the frontier
- * is empty and the session's hooks are uninstalled. ENGINE_STEP_STALLED means every member is parked on something
+ * is empty, or written down, and the session's hooks are uninstalled. ENGINE_STEP_PARKING means it is being written
+ * down: the host steps again and hands the instance nothing until DONE (DCHECK_TAKES_ARRIVALS). ENGINE_STEP_STALLED
+ * means every member is parked on something
  * only this host can supply: a yield asks to be outranked and a stall asks to be paid, and stepping again before
  * paying converts nothing into work (a driver that treats a stall as a yield spins). The host's own turn is taken
  * inside the step (qjs_set_host_turn), so this is a promising export the host awaits. */
@@ -1653,11 +1674,11 @@ QJS_EXPORT int qjs_step(void)
            "qjs_step is returning to the host with the last flow's CAPTURE ROUTE still up — every field the "
            "host writes on a record it builds is recorded as a creation in that flow's COW head, and its next "
            "context switch deletes them, so the reply arrives at its delivery stripped to an empty object");
-    /* Three values, and this entry is where that holds: the membership check stops a fourth from reaching a host
-       whose branches are written against these three. */
-    DCHECK(r == ENGINE_STEP_DONE || r == ENGINE_STEP_YIELD || r == ENGINE_STEP_STALLED,
-           "the scheduler answered a step with a code this ABI does not carry — the host branches on DONE, "
-           "YIELD and STALLED, so a fourth value reaches it as whichever branch happens to be the fallback");
+    /* Four values, and this entry is where that holds: the membership check stops a fifth from reaching a host
+       whose branches are written against these. */
+    DCHECK(r == ENGINE_STEP_DONE || r == ENGINE_STEP_YIELD || r == ENGINE_STEP_STALLED || r == ENGINE_STEP_PARKING,
+           "the scheduler answered a step with a code this ABI does not carry — the host branches on DONE, YIELD, "
+           "STALLED and PARKING, so a fifth value reaches it as whichever branch happens to be the fallback");
     /* A stall is a bill, so it names what is owed: the two registers this ABI's host can read. There are two stall
        causes. engine_sched_step stalls for engine_host_owes (both registers' union; its dev walk asserts every
        outstanding entry is tellable through one) and for a document held open, whose last timeline waits for a
@@ -2393,6 +2414,7 @@ QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *re
 {
     PendRequestKey key = { method, mode, referrer_policy, referrer, headers, request_body, occurrence, url };
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a reply was provided to an engine that never ran");
     /* The request this answers is its identity, in the order the join emitted it; a zone calling with fewer
        fields lands its URL in another field, which engine_provide's mappings refuse. */
@@ -2421,6 +2443,7 @@ QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *re
 QJS_EXPORT void qjs_provide_body(const char *token, const char *state, const char *body, unsigned body_len,
                                  const char *meta)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a body record was provided to an engine that never ran");
     DCHECK(token != NULL && state != NULL && body != NULL && meta != NULL,
            "a body record was provided with no token, state or bytes — an empty piece passes an address and a "
@@ -2434,6 +2457,7 @@ QJS_EXPORT void qjs_provide_body(const char *token, const char *state, const cha
    policy grades the axis). The pairing assert is engine_decline's, as qjs_provide's is engine_provide's. */
 QJS_EXPORT void qjs_decline(const char *line, const char *reason)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a request was refused to an engine that never ran");
     DCHECK(line != NULL && *line != '\0' && !strchr(line, '\n'),
            "a refusal arrived naming no line, or more than one — it answers the one qjs_pending line the zone "
@@ -2477,6 +2501,7 @@ QJS_EXPORT const char *qjs_host_notices(void)
 QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned completion,
                                 const char *body, unsigned body_len)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "an answer was provided to an engine that never ran");
     DCHECK(completion == ENGINE_COMPLETION_NORMAL || completion == ENGINE_COMPLETION_THROW,
            "the trusted zone answered a request with a completion type ECMA-262 6.2.4 does not have — an "
@@ -2521,6 +2546,7 @@ QJS_EXPORT void qjs_host_reply(unsigned req, const char *how, const char *grants
 {
     JSValue v;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a send's answer was provided to an engine that never ran");
     DCHECK(how != NULL && grants != NULL && reach != NULL && json != NULL && (body != NULL || body_len == 0),
            "a send's answer arrived without its `how`, its `grants`, its `reach` or its record, or with a length "
@@ -2544,6 +2570,7 @@ QJS_EXPORT void qjs_host_reply(unsigned req, const char *how, const char *grants
  * `qjs_host_answer`. */
 QJS_EXPORT int qjs_host_decline(unsigned req, const char *reason)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a request was refused to an engine that never ran");
     DCHECK(reason != NULL && *reason != '\0',
            "the trusted zone refused a synchronous request with no REASON — the flow parked on it will not "
@@ -2577,6 +2604,7 @@ QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const c
     char *end = NULL;
     long long at;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a record was routed to an engine whose frontier was never seeded — there is no scheduler to "
                     "run the delivery, so it would be dropped");
     CHECK(due != NULL && *due, "a record was routed with no due point — the zone states one for every route");
@@ -2593,6 +2621,7 @@ QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const c
  * the sender) and no sender origin (no page code runs). `world` is world_serialize's grammar, verbatim. */
 QJS_EXPORT void qjs_world_gone(const char *world)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a world's death was announced to an engine whose frontier was never seeded — a foreign "
                     "segment is materialized by a delivery or an operation, and neither can have arrived");
     engine_world_gone(g_ctx, world);
@@ -2611,6 +2640,7 @@ QJS_EXPORT void qjs_perform(const char *token, const char *record, const char *d
     char *end = NULL;
     long long at;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a cross-agent operation was asked of an engine whose frontier was never seeded — there is "
                     "no timeline to perform it in and no scheduler to run the program that answers it");
     CHECK(due != NULL && *due, "an operation was handed with no due point — the zone states one for every operation");
@@ -2633,6 +2663,7 @@ QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const cha
     int type = ENGINE_COMPLETION_NORMAL, taken;
     JSValue v;
 
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a peer's completion was delivered to an engine that never ran");
     DCHECK(completion != NULL && *completion,
            "a peer's completion arrived with no text — a completion record carries its TYPE in front of its "
@@ -2667,6 +2698,7 @@ QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const cha
  * waiting standby (engine_host_exhausted). */
 QJS_EXPORT void qjs_host_answers_exhausted(unsigned req)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a peer's exhaustion was delivered to an engine that never ran");
     engine_host_exhausted(g_ctx, (uint32_t)req);
 }
@@ -2753,8 +2785,9 @@ QJS_EXPORT void qjs_set_host_turn(unsigned ms)
 
 /* RAM pressure, from the one zone that can see it: the host holds every live engine and the summed working set,
    so the decision is the host's and the timing the engine's. The park is taken at the next step boundary with no
-   flow switched in, when every flow's state is a snapshot; that step answers DONE and the residue leaves in the
-   result document's `_park`, for the host to store in IndexedDB and hand to a later qjs_begin. Asking is not
+   flow switched in, when every flow's state is a snapshot: that step and the ones after it answer PARKING until the
+   last answers DONE, and the residue leaves in the result document's `_park`, for the host to store in IndexedDB and
+   hand to a later qjs_begin. Asking is not
    parking: the engine runs until that boundary. */
 QJS_EXPORT void qjs_request_park(void)
 {
@@ -2773,6 +2806,7 @@ QJS_EXPORT void qjs_request_park(void)
    reporting findings would be reporting on a document it changed. */
 QJS_EXPORT void qjs_request_dump(const char *program)
 {
+    DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun, "a dump was asked of an engine whose frontier was never seeded — there is no timeline to "
                     "run the program in, and the register the driver then reads reports a document that "
                     "produced nothing rather than a question nobody was there to answer");

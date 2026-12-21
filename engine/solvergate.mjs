@@ -760,9 +760,10 @@ async function child(docPath, schedName) {
     for (;;) {
       const r = await e.M.ccall("qjs_step", "number", [], [], { async: true });
       if (r === 0) break;   /* ENGINE_STEP_DONE — the frontier is empty (or was written out) */
+      if (r === 4) continue;   /* ENGINE_STEP_PARKING — it is being written out, and takes nothing meanwhile */
       if (r !== 2 && r !== 3)
-        gateFail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3) — the ABI carries three ` +
-                 "codes and this gate branches on all three, so a fourth is a contract that moved under it");
+        gateFail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3)/PARKING(4) — the ABI carries ` +
+                 "four codes and this gate branches on all of them, so a fifth is a contract that moved under it");
       /* The host's own boundary question, before the reply and not after it. The shipped host's round asks
          for a snapshot of an engine that is HOT — one with owed replies outstanding, which is the state a
          fetching engine is in for most of a real analysis — so the snapshot is taken here, where this
