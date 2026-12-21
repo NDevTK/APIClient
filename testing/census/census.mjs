@@ -39,15 +39,17 @@ const die = (msg) => { console.error('[census] ' + msg); process.exit(2); };
 let censusStop = false;
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { censusStop = true; });
 
-/* MiB of room in the shared memory cgroup: its limit, less what it is charged, plus the page cache it could
-   drop. Absent (null) where the cgroup files are not readable, which `run` refuses rather than guesses past. */
+/* MiB of room in the shared memory cgroup: its limit, less what it is charged, plus the page cache it could drop:
+   the active file pages as well as the inactive, since a build leaves gigabytes of the former, but not those mapped
+   by a running program or still to be written. Absent (null) where the cgroup files are not readable, which `run`
+   refuses rather than guesses past. */
 export function roomMiB(cg = CGROUP) {
   try {
-    const lim = Number(readFileSync(join(cg, 'memory.limit_in_bytes'), 'utf8'));
-    const use = Number(readFileSync(join(cg, 'memory.usage_in_bytes'), 'utf8'));
-    const m = /^total_inactive_file (\d+)$/m.exec(readFileSync(join(cg, 'memory.stat'), 'utf8'));
-    if (!m) return null;
-    return Math.floor((lim - use + Number(m[1])) / 1048576);
+    const bytes = (f) => Number(readFileSync(join(cg, f), 'utf8'));
+    const stat = readFileSync(join(cg, 'memory.stat'), 'utf8');
+    const of = (k) => Number(new RegExp(`^total_${k} (\\d+)$`, 'm').exec(stat)[1]);
+    const cache = of('inactive_file') + of('active_file') - of('mapped_file') - of('dirty');
+    return Math.floor((bytes('memory.limit_in_bytes') - bytes('memory.usage_in_bytes') + Math.max(0, cache)) / 1048576);
   } catch { return null; }
 }
 
