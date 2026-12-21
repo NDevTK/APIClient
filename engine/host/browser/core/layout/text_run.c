@@ -19,6 +19,7 @@
 #include "core/css/css_font_selector.h"
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/line_break.h"
 #include "core/layout/text_run.h"
 #include "core/layout/layout_job.h"
@@ -250,11 +251,11 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint
 /* Whether this kind contributes a code point to [UAX14]: the partition `finish` sizes its arrays by, fills them
    by and asserts agreement over. An inline box edge is outside it (css-text-3 §5.5 "Line Breaking Details":
    "inline box boundaries do not introduce a forced line break or soft wrap opportunity in the flow"); a forced
-   break (HTML §15.3.4's `display-outside: newline`) and an atomic inline are inside it (see text_run.h). */
+   break and a break opportunity (HTML §15.3.4) and an atomic inline are inside it (see text_run.h). */
 static bool tr_kind_has_code_point(TextRunItemKind kind)
 {
     return kind == TEXT_RUN_ITEM_CHAR || kind == TEXT_RUN_ITEM_FORCED_BREAK ||
-           kind == TEXT_RUN_ITEM_ATOMIC;
+           kind == TEXT_RUN_ITEM_BREAK_OPPORTUNITY || kind == TEXT_RUN_ITEM_ATOMIC;
 }
 
 /* Whether this kind occupies a stored inline size on its line. It is not the complement of the partition above:
@@ -415,21 +416,40 @@ static void tr_append_forced_break(TextRunMeasure *m, lxb_dom_element_t *style)
     m->in_white_space_run = false;
 }
 
-void text_run_measure_add_forced_break(TextRunMeasure *m, lxb_dom_element_t *style)
+/* The element whose text a phrasing break is: its box-tree parent (text_run.h). */
+static lxb_dom_element_t *tr_break_parent(const TextRunMeasure *m, lxb_dom_element_t *el)
 {
-    DCHECK(m != NULL && style != NULL,
-           "a forced line break was added with no accumulator or no element. CSS 2.2 §10.8's step 1 is over "
-           "every inline-level box on the line and this is one of them, so its own `line-height` and first "
-           "available font are operands of the line's height — there is no break without the box it is");
-    DCHECK(!m->finished,
-           "a forced line break was added to a measurement that has already produced its answers. [UAX14] ran "
-           "over the code points as they stood, so this is one accumulator being used for two runs");
-    /* The [UAX14] pass will include this position, so the unhonoured tailoring is asserted here too: a context
-       of nothing but `<br>`s adds no text node. The spacing model is not asserted: §7.2's tracking and §7.1's
-       word spacing sit beside character units and word separators, and a forced break is neither and has no
-       advance. */
+    lxb_dom_element_t *parent;
+
+    DCHECK(m != NULL && el != NULL && !m->finished,
+           "a phrasing break was added with no accumulator, no element, or to a measurement already closed");
+    /* The [UAX14] pass includes this position, so the unhonoured tailoring is asserted here too: a context of
+       nothing but breaks adds no text node. */
     tr_require_no_line_break_tailoring();
-    tr_append_forced_break(m, style);
+    parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
+    DCHECK(parent != NULL, "a phrasing break on a line has no box-tree parent");
+    return parent;
+}
+
+void text_run_measure_add_forced_break(TextRunMeasure *m, lxb_dom_element_t *br)
+{
+    tr_append_forced_break(m, tr_break_parent(m, br));
+    m->items[m->count - 1].src = lxb_dom_interface_node(br);
+}
+
+/* U+200B ZERO WIDTH SPACE, class ZW: LB7 `× ZW` forbids a break before it and LB8 `ZW SP* ÷` allows one after. It
+   leaves css-text-3 §4.1.1's white space run open, so the spaces around a `wbr` collapse together as Chrome's do. */
+#define TR_ZERO_WIDTH_SPACE 0x200BU
+
+void text_run_measure_add_break_opportunity(TextRunMeasure *m, lxb_dom_element_t *wbr)
+{
+    TextRunItem *it = tr_append_item(m, TEXT_RUN_ITEM_BREAK_OPPORTUNITY, tr_break_parent(m, wbr));
+
+    DCHECK(line_break_class_of(TR_ZERO_WIDTH_SPACE) == LB_CLASS_ZW,
+           "U+200B's [UAX14] class is not ZW in core/layout/line_break_class.c, so LB8 no longer puts a `wbr`'s "
+           "opportunity after it");
+    it->cp = TR_ZERO_WIDTH_SPACE;
+    it->src = lxb_dom_interface_node(wbr);
 }
 
 /* css-text-3 §5.5's atomic inline, as the one code point [UAX14] needs to decide its two boundaries: U+FFFC
@@ -928,7 +948,7 @@ static void tr_line_sum_open(TextRunLineSum *s, size_t lo)
 }
 
 /* Add item `s->at` to the line. A sized item closes the open run and is summed wherever it lands; a forced
-   break closes it and adds nothing. A collapsible space before the first kept item is §4.1.2's leading removal.
+   break or a break opportunity closes it and adds nothing. A collapsible space before the first kept item is §4.1.2's leading removal.
    A character after the last kept one is summed into `sum` alone, because §4.1.2 removes it from this line and
    keeps it if content follows, where a preserved tab is positioned against everything before it; a hanging
    space after the last item of the line's size is in `sum` and `hung` and not in `size`, for the same reason. */
@@ -956,7 +976,7 @@ static void tr_line_sum_add(const TextRunMeasure *m, TextRunLineSum *s, TextRunS
         }
         return;
     }
-    if (it->kind == TEXT_RUN_ITEM_FORCED_BREAK) {
+    if (it->kind == TEXT_RUN_ITEM_FORCED_BREAK || it->kind == TEXT_RUN_ITEM_BREAK_OPPORTUNITY) {
         tr_end_close(m, &s->sum);
         tr_end_close(m, &s->hung);
         tr_end_close(m, &s->size);
@@ -1115,6 +1135,8 @@ static bool tr_opportunity_enabled(const TextRunMeasure *m, size_t left_item, si
            "css-text-3 §5.5's soft wrap opportunity was asked about an item past the end of the collected run");
     left = &m->items[left_item];
     right = &m->items[right_item];
+    /* A `wbr`'s own, which no `white-space` disables (text_run.h). */
+    if (left->kind == TEXT_RUN_ITEM_BREAK_OPPORTUNITY) return true;
     DCHECK((left->kind == TEXT_RUN_ITEM_CHAR || left->kind == TEXT_RUN_ITEM_ATOMIC) &&
                (right->kind == TEXT_RUN_ITEM_CHAR || right->kind == TEXT_RUN_ITEM_ATOMIC),
            "css-text-3 §5.5's soft wrap opportunity was asked about a boundary one of whose sides is an inline "
@@ -1743,6 +1765,21 @@ bool text_run_measure_item_is_forced_break(const TextRunMeasure *m, size_t i)
     tr_require_answers(m);
     DCHECK(i < m->count, "an item of a collected run was read past its end");
     return m->items[i].kind == TEXT_RUN_ITEM_FORCED_BREAK;
+}
+
+bool text_run_measure_item_is_break_opportunity(const TextRunMeasure *m, size_t i)
+{
+    tr_require_answers(m);
+    DCHECK(i < m->count, "an item of a collected run was read past its end");
+    return m->items[i].kind == TEXT_RUN_ITEM_BREAK_OPPORTUNITY;
+}
+
+bool text_run_measure_item_is_break_of(const TextRunMeasure *m, size_t i, const lxb_dom_element_t *el)
+{
+    tr_require_answers(m);
+    DCHECK(i < m->count && el != NULL, "an item past a collected run's end was tested, or against no element");
+    return (m->items[i].kind == TEXT_RUN_ITEM_FORCED_BREAK || m->items[i].kind == TEXT_RUN_ITEM_BREAK_OPPORTUNITY) &&
+           m->items[i].src == lxb_dom_interface_node((lxb_dom_element_t *)el);
 }
 
 bool text_run_measure_item_is_atomic(const TextRunMeasure *m, size_t i)

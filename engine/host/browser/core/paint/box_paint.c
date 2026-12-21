@@ -45,6 +45,7 @@
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
+#include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h" /* the `replaced` bit that separates item 4's THIRD arm from
                                             its second — an inline-block is atomic and is not replaced */
 #include "core/layout/used_value.h"   /* used_value_border_widths_px — CSS 2.1 §8.5's four USED widths, which
@@ -1268,6 +1269,11 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
     int side;
     bool ink = false, ok = true;
 
+    /* A `br`'s or `wbr`'s own box properties reach nothing (core/layout/text_run.h's phrasing breaks). */
+    if (phrasing_break_of(el) != PHRASING_BREAK_NONE) {
+        bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA);
+        return true;
+    }
     if (!css_used_color(el, "background-color", &color)) return false;
     if (color.a != 0.0) ink = true;
     used_value_border_widths_px(el, width);

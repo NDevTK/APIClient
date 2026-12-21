@@ -2256,6 +2256,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tablews.h"
 #include "fixture/numberform.h"
 #include "fixture/floatshift.h"
+#include "fixture/phrasingbreak.h"
 #include "fixture/restwalks.h"
 #include "fixture/flexabspseudo.h"
 #include "fixture/uichrome.h"
@@ -2950,6 +2951,7 @@ TF_DOCS[] = {
     { "tablews", HTML_TABLEWS },
     { "numberform", HTML_NUMBERFORM },
     { "floatshift", HTML_FLOATSHIFT },
+    { "phrasingbreak", HTML_PHRASINGBREAK },
     { "restwalks", HTML_RESTWALKS },
     { "flexabspseudo", HTML_FLEXABSPSEUDO },
     { "uichrome", HTML_UICHROME },

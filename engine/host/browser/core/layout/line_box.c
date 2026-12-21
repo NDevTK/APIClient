@@ -482,9 +482,8 @@ static bool lb_has_nonzero_box_edges(lxb_dom_element_t *el)
    more than boundaries, and core/layout/phrasing_break.h answers which (the fact is HTML's, so no CSS property
    can be asked, and a name test here would duplicate core/layout/intrinsic_size.c's).
    The forced break is collected: text_run.h's forced-break item carries the U+000A css-text-3 §4 names, the
-   fill divides the run there, and the `br` contributes its `line-height` to the line it ends. The opportunity
-   (`wbr`) crashes, naming what it needs. The answer says whether the element was placed: a `br` emits no pair
-   of edges and is not descended into, since §15.3.4's declaration replaces the box. */
+   fill divides the run there. The opportunity (`wbr`) is collected as U+200B. The answer says whether the element
+   was placed: neither emits a pair of edges or is descended into, since §15.3.4's declaration replaces the box. */
 static bool lb_phrasing_break(TextRunMeasure *m, lxb_dom_element_t *el)
 {
     switch (phrasing_break_of(el)) {
@@ -492,30 +491,7 @@ static bool lb_phrasing_break(TextRunMeasure *m, lxb_dom_element_t *el)
         text_run_measure_add_forced_break(m, el);
         return true;
     case PHRASING_BREAK_OPPORTUNITY:
-        DFAIL("HTML §15.3.4 \"Phrasing content\" gives `wbr` the UA declaration `display-outside: "
-              "break-opportunity`, which puts a SOFT WRAP OPPORTUNITY on this line — css-text-3 §5 says "
-              "\"wrapping is only performed at an allowed break point, called a soft wrap opportunity\", and "
-              "the UA \"must minimize the amount of content overflowing a line by wrapping the line at a soft "
-              "wrap opportunity, if one exists\". THE ITEM KIND IS NO LONGER WHAT IS MISSING AND NEITHER IS "
-              "THE BREAK MACHINERY: core/layout/text_run.h now carries a third kind for `br`'s FORCED break, "
-              "collected with the U+000A css-text-3 §4 names as HTML's newline so that [UAX14] LB5 and LB6 "
-              "decide its two boundaries, and the fill already weighs every soft wrap opportunity in a run "
-              "against each line's available width. TWO THINGS ARE LEFT AND BOTH ARE ABOUT THE OPPORTUNITY "
-              "RATHER THAN THE BREAK. (1) The code point: an opportunity item's is U+200B ZERO WIDTH SPACE, "
-              "whose [UAX14] class is ZW, so LB7 `× ZW` forbids a break before it and LB8 `ZW SP* ÷` allows "
-              "one after — a DIFFERENT pair of rules from the forced break's, reached by a different class. "
-              "(2) WHOSE `white-space` DECIDES IT, which is the half a forced break never has to answer "
-              "because §5.5 makes a forced break forced \"regardless of the white-space value\". "
-              "`tr_opportunity_enabled` implements §5.5's two cases — the box DIRECTLY CONTAINING a character "
-              "that disappears at the break, and otherwise the NEAREST COMMON ANCESTOR of the two characters "
-              "— and a `wbr` is neither: the opportunity is created by the ELEMENT, so it is the `wbr`'s own "
-              "computed `white-space` that governs. That is not a refinement, it is the case §15.3.4's own "
-              "`nobr wbr { white-space: normal; }` rule exists to make work, and reading the nearest common "
-              "ancestor instead would answer `nowrap` for exactly the document that rule is written about. "
-              "THE ATOMIC INLINE IS NO LONGER THE THING THIS WAITS FOR: text_run.h's fourth item kind carries "
-              "§5.5's \"soft wrap opportunity before and after each replaced element or other atomic inline\" "
-              "as a U+FFFC of class CB, and this element needs a DIFFERENT code point under DIFFERENT rules, "
-              "which is why the two were never one case. BUILD the two above");
+        text_run_measure_add_break_opportunity(m, el);
         return true;
     case PHRASING_BREAK_NONE:
         return false;
@@ -676,11 +652,11 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
               "`block_flow_next_block_box` stopped agreeing with the other is the fix");
     /* §10.8's step 2 for this box, asked at the walk because it is about the box (whether its `A'` and `D'`
        are measured from its neighbours' baseline) and the walk reaches each box once, while the per-line pass
-       reaches it once per item. It is asked of a `br` too: the break is an inline-level box on the line it
-       ends, so `lb_line_walk_item` takes its `A'` and `D'` (`<br style="line-height:100px">` makes a 100px line).
-       It is asked of a replaced element before its item is collected, because `lb_atomic_aligned_extent` puts that box
+       reaches it once per item. It is not asked of a `br` or a `wbr`, whose own style reaches nothing
+       (text_run_measure_add_forced_break). It is asked of a replaced element before its item is collected, because `lb_atomic_aligned_extent` puts that box
        wholly above the baseline only under `baseline`'s "if the box does not have a baseline, align the bottom
        margin edge with the parent's baseline". */
+    if (inline_box && lb_phrasing_break(m, el)) return LB_CHILD_PLACED;
     lb_require_baseline_alignment(el);
     /* CSS 2.2 §9.2.2's atomic inline-level box, collected as the one opaque box it is: css-text-3 §5.5's
        atomic item, a margin-box inline size carrying U+FFFC (class CB), identical to the replaced arm's. Where
@@ -725,9 +701,6 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
         text_run_measure_add_atomic(m, el, used, used);
         return LB_CHILD_PLACED;
     }
-    /* The elements that change where the run breaks are placed before anything else is collected for them,
-       since the fill is a function of the break positions. A phrasing break is not also an inline box. */
-    if (lb_phrasing_break(m, el)) return LB_CHILD_PLACED;
     /* css-text-3 §5.5 puts this box's two edges at its boundaries and not at every break inside it ("inline
        box boundaries do not introduce a forced line break or soft wrap opportunity in the flow"), so they are
        emitted around the descent and the run's break mapping decides each one's line: a box spanning three
@@ -1012,7 +985,9 @@ static bool lb_line_walk_item_ask(const TextRunMeasure *m, size_t i)
     lxb_dom_element_t *box = text_run_measure_item_style(m, i);
 
     if (text_run_measure_item_is_float(m, i) || text_run_measure_item_is_placeholder(m, i) ||
-        text_run_measure_item_is_text(m, i) || text_run_measure_item_is_atomic(m, i) || lb_is_text_wrapper(box))
+        text_run_measure_item_is_text(m, i) || text_run_measure_item_is_atomic(m, i) ||
+        text_run_measure_item_is_forced_break(m, i) || text_run_measure_item_is_break_opportunity(m, i) ||
+        lb_is_text_wrapper(box))
         return true;
     return used_value_margins_ask(box, false) && used_value_margins_ask(box, true) &&
            used_value_surround_ask(box, false) && used_value_surround_ask(box, true);
@@ -1025,6 +1000,7 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     bool text = text_run_measure_item_is_text(m, i);
     bool kept = text && text_run_measure_item_is_kept_text(m, i);
     bool brk = text_run_measure_item_is_forced_break(m, i);
+    bool wbr = text_run_measure_item_is_break_opportunity(m, i);
     bool atom = text_run_measure_item_is_atomic(m, i);
 
     DCHECK(i < w->line.to, "CSS 2.2 §10.8's walk over one line box took an item past the line's end");
@@ -1044,7 +1020,8 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     /* The box-edges test runs last because `lb_has_nonzero_box_edges` reads used values, which crash for box
        types this engine does not lay out; asking it of a box an earlier conjunct answered for would turn a
        measured line into an abort. */
-    if (text ? kept : atom || (!lb_is_text_wrapper(box) && lb_has_nonzero_box_edges(box))) w->exists = true;
+    if (text ? kept : atom || wbr || (!brk && !lb_is_text_wrapper(box) && lb_has_nonzero_box_edges(box)))
+        w->exists = true;
     if (brk) w->breaks++;
     /* An atomic inline renders, so a line can end with one; that keeps the last conjunct from reading a forced
        break through a following image, though LB5 `LF !` already makes that unreachable. */
@@ -1066,7 +1043,7 @@ static bool lb_run_has_line_box(const TextRunMeasure *m)
             continue;
         }
         if (text_run_measure_item_is_atomic(m, i) || text_run_measure_item_is_forced_break(m, i) ||
-            lb_has_nonzero_box_edges(text_run_measure_item_style(m, i)))
+            text_run_measure_item_is_break_opportunity(m, i) || lb_has_nonzero_box_edges(text_run_measure_item_style(m, i)))
             return true;
     }
     return false;
@@ -3319,13 +3296,13 @@ static bool lb_box_items(const TextRunMeasure *m, lxb_dom_element_t *el, size_t 
 
     for (i = 0; i < count; i++) {
         if (text_run_measure_item_style(m, i) != el) continue;
-        /* The three non-edge kinds are excluded by name: a character or forced break carries an element that is
+        /* The non-edge kinds are excluded by name: a character or a phrasing break carries an element that is
            not this box's boundary, and an atomic inline is "a single opaque box" with one item. None can belong
            to `el` here (it is a non-replaced inline box and the walk does not descend into atomics); the test
            makes that a statement, so no such kind delimits a fragment. */
         if (text_run_measure_item_is_text(m, i) || text_run_measure_item_is_forced_break(m, i) ||
-            text_run_measure_item_is_atomic(m, i) || text_run_measure_item_is_float(m, i) ||
-            text_run_measure_item_is_placeholder(m, i))
+            text_run_measure_item_is_break_opportunity(m, i) || text_run_measure_item_is_atomic(m, i) ||
+            text_run_measure_item_is_float(m, i) || text_run_measure_item_is_placeholder(m, i))
             continue;
         if (found == 0) first = i;
         last = i;
@@ -3390,6 +3367,19 @@ static bool lb_atomic_item(const TextRunMeasure *m, lxb_dom_element_t *el, size_
     return found == 1;
 }
 
+/* The one run item of a `br` or `wbr`, by the same rule; false is "not in this run". */
+static bool lb_break_item(const TextRunMeasure *m, lxb_dom_element_t *el, size_t count, size_t *at)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        if (text_run_measure_item_is_break_of(m, i, el)) {
+            *at = i;
+            return true;
+        }
+    return false;
+}
+
 bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
                                    LineBoxFragment **out, size_t *count)
 {
@@ -3406,7 +3396,9 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        baseline, so the atomic composition below is one arithmetic over both shapes. */
     CssPx below = css_px(0.0);
     size_t n, i, b, nf = 0;
-    bool atomic;
+    bool atomic, brk;
+    /* The element whose font and baseline the fragment has: a phrasing break is text of its parent. */
+    lxb_dom_element_t *content = el;
 
     DCHECK(el != NULL && establishing != NULL && out != NULL && count != NULL,
            "CSSOM VIEW §6's box fragments were asked for with no element or nowhere to report them");
@@ -3430,31 +3422,12 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
     atomic = replaced_element_of(el).replaced || css_computed_display_is(el, CSS_KEYWORD_INLINE_BLOCK) ||
              css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID) ||
              css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX);
-    /* HTML §15.3.4 "Phrasing content"'s `br { display-outside: newline; }` and `wbr { display-outside:
-       break-opportunity; }` reach here as `display: inline` boxes (core/layout/phrasing_break.h), and
-       `lb_child` puts them on the line as a forced break or an opportunity rather than as a box with two
-       boundaries, so they have no edge items for the range below. */
-    if (phrasing_break_of(el) != PHRASING_BREAK_NONE)
-        DFAIL("CSSOM VIEW §6's box fragments were asked for an element HTML §15.3.4 \"Phrasing content\" gives "
-              "a `display-outside` of `newline` or `break-opportunity` — a `br` or a `wbr`. CSS 2.2 §9.4.2's "
-              "run holds it as the BREAK it is and not as an inline box with two boundaries, so it has no edge "
-              "items to delimit a fragment with. THE SINGLE-ITEM DELIMITATION IS BUILT AND IS NOT WHAT THIS "
-              "WAITS FOR: `lb_atomic_item` below delimits a fragment by an item's OWN INDEX and the loop after "
-              "it composes the rectangle, so what is left is one ROUTE and one DERIVATION, and each names a "
-              "different absence. THE ROUTE: that lookup asserts the item is text_run.h's ATOMIC kind, which "
-              "is the kind css-text-3 §5.5 \"Line Breaking Details\" gives \"each replaced element or other "
-              "atomic inline\" and is NOT the FORCED-BREAK kind a `br` is collected as — widen it to the "
-              "item's own element and let each caller state the kind it expects. THE DERIVATION: an atomic "
-              "inline's block axis hangs its MARGIN BOX from the line's baseline (CSS 2.2 §10.8's "
-              "`vertical-align` `baseline`: \"if the box does not have a baseline, align the bottom margin "
-              "edge with the parent's baseline\"), and a `br` has no margin box to hang — the box it generates "
-              "is one no CSS module sizes, because no module defines `display-outside: newline` at all "
-              "(core/layout/phrasing_break.h states that in full), so there is no `Applies to:` line to read a "
-              "width or a height off. Its border area is a ZERO-WIDTH rectangle at its item's position with "
-              "§10.6.1's content area out of its own first available font, which `lb_line_walk_item` already "
-              "reads for it (`<br style=\"line-height:100px\">` makes a line 100px tall). A `wbr` does not "
-              "reach even that: `lb_phrasing_break` crashes for the soft wrap opportunity itself, one walk "
-              "earlier, so it is that crash and not this one that gates it");
+    /* HTML §15.3.4's `br` and `wbr` are one item each with no edges (core/layout/phrasing_break.h). Chrome
+       159.0.8154.112 reports a `br` as a zero-width rectangle at its line's end, as tall as its parent's font's
+       ascent and descent, whatever its own box properties say. A `wbr` gets the same rectangle here, for a caller
+       that places it; getClientRects() reports none (core/dom/element_view.c). */
+    brk = !atomic && phrasing_break_of(el) != PHRASING_BREAK_NONE;
+    if (brk) content = lb_box_parent(el);
     lb_require_horizontal_tb(el);
     if (!lb_establishing_context(lxb_dom_interface_node(el), &ctx)) return false;
     style = ctx.style;
@@ -3469,8 +3442,8 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        report of which fragments carry which edge. An atomic inline's one item is its margin box
        (`used_value_margin_edge_px`; §9.4.2: "horizontal margins, borders, and padding are respected between
        these boxes"), and it is unsplit, so both margins come off its one fragment. */
-    lead = used_value_px(el, "margin-left");
-    trail = used_value_px(el, "margin-right");
+    lead = brk ? css_px(0.0) : used_value_px(el, "margin-left");
+    trail = brk ? css_px(0.0) : used_value_px(el, "margin-right");
     if (atomic) {
         /* CSS 2.2 §10.8.1's `vertical-align` definition decides an atomic inline's block axis, not §10.6.1: "For
            all other elements, the box used for alignment is the margin box", and `baseline`: "Align the
@@ -3497,7 +3470,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         below = lb_atomic_aligned_extent(el).below;
         drop = used_value_px(el, "margin-bottom");
         extent = used_value_border_edge_px(el, true);
-    } else {
+    } else if (!brk) {
         /* CSS 2 §8.1 "Box dimensions"' two nestings between this box's content area and its border area on the
            block axis, stated over the content area by §10.6.1 ("the vertical padding, border and margin of an
            inline, non-replaced box start at the top and bottom of the content area"). Read once: §9.4.2's split
@@ -3542,10 +3515,11 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
            plus its descendants' items between, an atomic's the one item of §9.2.2's "single opaque box". Either
            may answer "not on this box", a positive statement for an element on one side of a broken child. */
         lo_item = hi_item = 0;
-        if (atomic) {
-            /* `lb_atomic_item` leaves `lo_item` untouched when there is no item here, so the `+ 1` is inside the
-               arm that established it. */
-            present = lb_atomic_item(&f->m, el, lines[n - 1].to, &lo_item);
+        if (atomic || brk) {
+            /* The lookup leaves `lo_item` untouched when there is no item here, so the `+ 1` is inside the arm that
+               established it. */
+            present = brk ? lb_break_item(&f->m, el, lines[n - 1].to, &lo_item)
+                          : lb_atomic_item(&f->m, el, lines[n - 1].to, &lo_item);
             if (present) hi_item = lo_item + 1;
             has_open = has_close = true;
         } else {
@@ -3629,10 +3603,10 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
                        padding and border outside it: "the vertical padding, border and margin of an inline,
                        non-replaced box start at the top and bottom of the content area, and has nothing to do with
                        the 'line-height'." The line's height is not read for this rectangle. */
-                    CssPx own = css_px_sub(baseline, lb_line_shift(f, i, el));
+                    CssPx own = css_px_sub(baseline, lb_line_shift(f, i, content));
 
-                    frags[nf].block_start = css_px_sub(css_px_sub(own, css_font_ascent_px(el)), before);
-                    frags[nf].block_end = css_px_add(css_px_add(own, css_font_descent_px(el)), after);
+                    frags[nf].block_start = css_px_sub(css_px_sub(own, css_font_ascent_px(content)), before);
+                    frags[nf].block_end = css_px_add(css_px_add(own, css_font_descent_px(content)), after);
                 }
                 nf++;
             }
@@ -3652,7 +3626,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        lines partition the items, so it meets one line; and `lb_atomic_item` answers not present on every
        §9.2.1.1 box but its own, since the section breaks only inline boxes. A count above one is the fill
        putting one item on two lines, or this element collected into two anonymous block boxes. */
-    DCHECK(!atomic || nf == 1,
+    DCHECK(!(atomic || brk) || nf == 1,
            "an ATOMIC INLINE-LEVEL box was reported as MORE THAN ONE box fragment. CSS 2.2 §9.2.2 "
            "\"Inline-level elements and inline boxes\" makes it \"a single opaque box\", so it is never the "
            "box §9.4.2 \"SPLIT[s] into several boxes … distributed across several line boxes\", and it is not "
@@ -3902,6 +3876,9 @@ bool line_box_inline_margin_span_ask(lxb_dom_element_t *el, lxb_dom_element_t **
             *lo = css_px_min(*lo, frags[i].block_start);
             *hi = css_px_max(*hi, frags[i].block_end);
         }
+    } else if (phrasing_break_of(el) != PHRASING_BREAK_NONE) {
+        *lo = frags[0].inline_start;
+        *hi = frags[0].inline_end;
     } else {
         /* §9.4.2's split sentence decides which coordinate each fragment contributes: the first fragment's
            start and the last's end are the box's boundaries, every other edge a split where "margins, borders,

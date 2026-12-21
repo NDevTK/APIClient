@@ -35,6 +35,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
@@ -1530,6 +1531,8 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
               "with a single DOMRect describing \"the bounding box of the element as defined by the SVG "
               "specification\", SVG 2's object bounding box, which this engine does not lay out. Build it beside "
               "the CSS border box, in its own component");
+    /* A `wbr` reports no rectangle in Chrome 159.0.8154.112, where a `br` reports one (core/layout/phrasing_break.h). */
+    if (phrasing_break_of(el) == PHRASING_BREAK_OPPORTUNITY) return 0;
     kind = element_view_fragment_kind(el);
     /* Step 3's count, "one for each box fragment", "in content order". An inline box has one per line box it
        spans, which `flow_inline_fragment_rects` reports in fill order: CSS 2 §9.4.2 distributes the run in

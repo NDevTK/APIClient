@@ -107,6 +107,8 @@ typedef enum {
                                  point — CSS 2.2 §8.1 "Box dimensions"' margin box, put on the line by CSS 2.2
                                  §9.4.2 "Inline formatting contexts", and the U+FFFC whose [UAX14] class CB
                                  puts an opportunity on each side of it */
+    TEXT_RUN_ITEM_BREAK_OPPORTUNITY, /* HTML §15.3.4's `display-outside: break-opportunity`: U+200B, whose
+                                 [UAX14] class ZW puts an opportunity after it, and no size */
     TEXT_RUN_ITEM_FLOAT,      /* CSS 2.2 §9.5's float at its place in the content: out of flow, so no size and
                                  no code point (css-text-3 §5.5: "out-of-flow boxes ... do not introduce a
                                  forced line break or soft wrap opportunity in the flow") */
@@ -331,12 +333,14 @@ void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t);
    "Margin properties"); the measurement floors the two answers, so no sum is asked to be positive. */
 void text_run_measure_add_box_edge(TextRunMeasure *m, lxb_dom_element_t *style, CssPx size);
 
-/* Add one forced line break at the current position: HTML §15.3.4 "Phrasing content"'s `br { display-outside:
-   newline; }` (core/layout/phrasing_break.h). `style` is the `br`, an inline-level box on the line whose
-   `line-height` and first available font are CSS 2.2 §10.8 step 1 operands (`<br style="line-height:100px">`
-   makes a 100px line). No code point argument: U+000A is fixed by the declaration. No advance: the break draws
-   nothing, and measuring U+000A would add the font's .notdef width. */
-void text_run_measure_add_forced_break(TextRunMeasure *m, lxb_dom_element_t *style);
+/* Add HTML §15.3.4 "Phrasing content"'s forced break, a `br`, or its break opportunity, a `wbr`
+   (core/layout/phrasing_break.h). The item is text of the element's box-tree parent, whose `line-height`, font and
+   baseline it takes, and the element's own style reaches nothing: Chrome 159.0.8154.112 keeps a 20px line around
+   `<br style="font-size:32px;line-height:40px">` and ignores its `vertical-align`, margins, padding and border. The
+   code point is fixed by the declaration, and neither has an advance. A `wbr`'s opportunity is enabled whatever
+   `white-space` says: that Chrome wraps `abc<wbr>def` in a 30px `white-space: nowrap` box. */
+void text_run_measure_add_forced_break(TextRunMeasure *m, lxb_dom_element_t *br);
+void text_run_measure_add_break_opportunity(TextRunMeasure *m, lxb_dom_element_t *wbr);
 
 /* Add one atomic inline at the current position: css-text-3 §5.5's "each replaced element or other atomic
    inline", sized by its margin box (CSS 2 §8.1 "Box dimensions": "the four margin edges define the box's margin
@@ -493,6 +497,11 @@ bool text_run_measure_item_is_kept_text(const TextRunMeasure *m, size_t i);
    folding them would make `<div><br></div>` contain no line box, which CSS 2.2 §8.3.1's collapse-through note
    would read as a box its margins collapse through. */
 bool text_run_measure_item_is_forced_break(const TextRunMeasure *m, size_t i);
+
+/* Whether item `i` is a `wbr`'s break opportunity, which makes its line exist as a character does (Chrome
+   159.0.8154.112 gives `<div><wbr></div>` a line), and whether it is the `br` or `wbr` `el`'s own item. */
+bool text_run_measure_item_is_break_opportunity(const TextRunMeasure *m, size_t i);
+bool text_run_measure_item_is_break_of(const TextRunMeasure *m, size_t i, const lxb_dom_element_t *el);
 
 /* Whether item `i` is an atomic inline: §9.4.2's "and no other in-flow content", so a line holding an `<img>`
    exists. It also chooses CSS 2.2 §10.8's step 1 height: "for replaced elements, inline-block elements, and

@@ -401,20 +401,7 @@ static IsChildNext is_child(TextRunMeasure *m, IsFloats *fl, lxb_dom_element_t *
             fl->left = fl->right = fl->below = false;
             return IS_CHILD_PLACED;
         case PHRASING_BREAK_OPPORTUNITY:
-            DFAIL("HTML §15.3.4 \"Phrasing content\" gives `wbr` the UA declaration `display-outside: "
-                  "break-opportunity`, which puts a SOFT WRAP OPPORTUNITY inside this run — and css-sizing-3 "
-                  "§2.1 defines the MIN-CONTENT inline size as the size \"if ALL soft wrap opportunities "
-                  "within the box were taken\", so an opportunity this walk cannot see reports a `<wbr>`-split "
-                  "word as one unbreakable segment and gives CSS 2.2 §10.3.5's shrink-to-fit a preferred "
-                  "minimum width no line of this run has. It leaves the max-content answer alone, since §2.1 "
-                  "takes NONE of them — which is why this is one absent capability with two different wrong "
-                  "answers rather than one. THE ITEM KIND IS NO LONGER WHAT IS MISSING: text_run.h carries "
-                  "`br`'s FORCED break, collected as the U+000A css-text-3 §4 names so [UAX14] LB5 and LB6 "
-                  "decide its boundaries. An opportunity needs a DIFFERENT code point and a different pair of "
-                  "rules — U+200B ZERO WIDTH SPACE, class ZW, under LB7 `× ZW` and LB8 `ZW SP* ÷` — and it "
-                  "needs §5.5's enabling question answered from the `wbr`'s OWN computed `white-space`, which "
-                  "is neither of the two cases `tr_opportunity_enabled` implements. BUILD both in "
-                  "core/layout/text_run.c, where core/layout/line_box.c's own `wbr` crash names the same two");
+            text_run_measure_add_break_opportunity(m, el);
             return IS_CHILD_PLACED;
         case PHRASING_BREAK_NONE:
             break;

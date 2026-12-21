@@ -25,6 +25,7 @@
 #include "core/layout/containment.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/used_value.h"
 #include "solver/rest_unit.h"
@@ -46,6 +47,8 @@ typedef struct {
     lxb_dom_node_t *node;     /* the element */
     JSContext      *rctx;     /* the ELEMENT's relevant realm — where its offsetParent's wrapper is minted */
     bool            has_box;  /* "the element has an associated box" — element_view.h's one predicate */
+    bool            has_extent;  /* `has_box`, and not a `br` or `wbr`, whose offset members Chrome 159.0.8154.112
+                                    answers as 0 under a non-null offsetParent */
     bool            is_root;  /* "the element is the root element" */
     bool            is_body;  /* "the element is the body element" */
 } HevTarget;
@@ -66,6 +69,7 @@ static void hev_target_of_element(lxb_dom_element_t *el, HevTarget *t)
            "a page can hold a node of was built by one, and the only trees without a record are the solver's "
            "own scratch parses, which are handed to nobody");
     t->has_box = element_view_has_box(t->node);
+    t->has_extent = t->has_box && phrasing_break_of(lxb_dom_interface_element(t->node)) == PHRASING_BREAK_NONE;
     t->is_root = document_document_element_of(doc) == t->node;
     t->is_body = document_body_of(doc) == t->node;
     DCHECK(!(t->is_root && t->is_body),
@@ -257,7 +261,7 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
     FlowPoint o;
 
     /* step 1 */
-    if (t->is_body || !t->has_box) return element_view_length_long(ctx, css_px(0.0));
+    if (t->is_body || !t->has_extent) return element_view_length_long(ctx, css_px(0.0));
     /* step 2 */
     op = hev_offset_parent(t);
     o = flow_border_box_origin(el);
@@ -294,7 +298,7 @@ static JSValue hev_offset_extent(JSContext *ctx, const HevTarget *t, bool vertic
     ElementViewFragments kind;
 
     /* step 1 */
-    if (!t->has_box) return element_view_length_long(ctx, css_px(0.0));
+    if (!t->has_extent) return element_view_length_long(ctx, css_px(0.0));
     /* step 2's count, decided before its extent */
     kind = element_view_fragment_kind(el);
     if (kind == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
@@ -368,13 +372,13 @@ static bool hev_member_ask(const HevTarget *t, HtmlElementViewMember member)
         return true;
     case HEV_OFFSET_TOP:
     case HEV_OFFSET_LEFT:
-        if (t->is_body || !t->has_box) return true;
+        if (t->is_body || !t->has_extent) return true;
         if (!flow_border_box_origin_ask(el, &o)) return false;
         op = hev_offset_parent(t);
         return op == NULL || flow_border_box_origin_ask(op, &o);
     case HEV_OFFSET_WIDTH:
     case HEV_OFFSET_HEIGHT:
-        if (!t->has_box) return true;
+        if (!t->has_extent) return true;
         switch (element_view_fragment_kind(el)) {
         case ELEMENT_VIEW_FRAGMENTS_LINE_BOXES:
             ok = flow_inline_fragment_rects_ask(el, &frags, &n);
