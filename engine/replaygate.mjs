@@ -37,19 +37,20 @@ const SLICE_WORK = "1999";
    `PASS: the residue …` and otherwise the harness's `=> OK`; failing that, the last DCHECK/DFAIL/@WHY line, or the exit
    status, names what stopped it. */
 function run(doc, mode, extra) {
+  const resumes = extra.includes("--cold-resume");
   const log = join(out, `${doc}.${mode}.log`);
   const cmd = ["timeout", timeout, "nice", "-n", "19", resolve(bin), "--doc", doc, ...extra];
   const full = heavy ? [heavy, ...cmd] : cmd;
   const r = spawnSync(full[0], full.slice(1), { cwd, encoding: "utf8", maxBuffer: 1 << 30 });
   const text = (r.stdout ?? "") + (r.stderr ?? "");
   writeFileSync(log, text);
-  const ok = r.status === 0 && (mode === "resume" ? /^PASS: the residue /m : /=> OK/).test(text);
+  const ok = r.status === 0 && (resumes ? /^PASS: the residue /m : /=> OK/).test(text);
   /* The wall-clock backstop (exit 124) is a distinct signal: the run neither passed nor failed, so it is reported as
      a timeout and leaves the document unscored for that mode rather than failing it. */
   const timedOut = r.status === 124;
   /* A resumed residue no pick can reach states NOT ASKED (test_forced exits 1): the replay was not exercised,
      so like the backstop it leaves the mode unscored rather than failing it. */
-  const notAsked = mode === "resume" && /^NOT ASKED/m.test(text);
+  const notAsked = resumes && /^NOT ASKED/m.test(text);
   const stop = text.split("\n").filter((l) => /DCHECK|DFAIL|CHECK failed|@WHY|INCOMPLETE|^FAIL: /.test(l)).pop();
   return { ok, timedOut: timedOut || notAsked, rc: r.status,
            why: ok ? "" : timedOut ? `timed out at ${timeout} s` : notAsked ? "not asked: no pick reached the residue"
