@@ -1,136 +1,17 @@
 /* HTML §10.2.1.1 "The WorkerGlobalScope common interface" and §10.2.1.2 "Dedicated workers and the
- * DedicatedWorkerGlobalScope interface" — the OBJECTS a worker realm is made of, and the members whose value
- * this engine can compute, each on the object Web IDL puts it on.
- *
- * WHAT THIS COMPONENT IS, AND WHY IT IS THE FIRST THING A WORKER REALM OWES. Every member of both sections
- * lands on one of exactly three objects: WorkerGlobalScope.prototype, DedicatedWorkerGlobalScope.prototype, or
- * the global object itself. Web IDL decides which, and it decides it by whether the declaring interface
- * carries [Global] — §3.7.3 Interface prototype object's [Global] conditional reads "If interface is not
- * declared with the [Global] extended attribute, then: Define the regular attributes of interface on
- * interfaceProtoObj, given realm", and §3.8 Platform objects implementing interfaces' internally create a new
- * object takes the other arm: "If interface is declared with the [Global] extended attribute, then: Define
- * the regular operations of interface on instance, given realm. Define the regular attributes of interface on
- * instance, given realm."
- * IT IS NOT §3.7.3's LAST CONDITIONAL, AND THIS SENTENCE SAID IT WAS. The one after it is
- * "If the [LegacyNoInterfaceObject] extended attribute was not specified on interface, then …", which is what
- * defines `constructor` on an interface prototype object — so the paragraph below, which says
- * DedicatedWorkerGlobalScope.prototype "carries nothing but `constructor`", rests on the very conditional
- * this one called last. Corrected rather than deleted, because a reader who re-derives the ordering from the
- * two arms alone will re-introduce it: §3.7.3 has TWO conditionals after the [Unscopable] block, and the
- * [Global] one is the first of them.
- * `WorkerGlobalScope` is `[Exposed=Worker]` and NOT [Global], so its members are on ITS PROTOTYPE;
- * `DedicatedWorkerGlobalScope` is `[Global=(Worker,DedicatedWorker),Exposed=DedicatedWorker]`, so its own
- * members are OWN PROPERTIES OF THE GLOBAL and its prototype carries nothing but `constructor`. None of those
- * three objects existed, so this is not the smallest piece of §10.2.1.1 that could be built — it is the piece
- * every other piece is placed onto.
- *
- * REAL CHROME AGREES WITH BOTH ARMS, MEASURED RATHER THAN ASSUMED — and it is recorded here because the
- * opposite was relayed to this file as a fact. The brief that produced this diff said real Chrome DIVERGES and
- * puts some of §10.2.1.2's members on a prototype; CLAUDE.md's own answer to that ("Real Chrome is
- * CONFIRMATION, never the source of truth — the spec is") would have had the same code written either way, so
- * what the check bought is not the design but the knowledge that there is no divergence to record. Chrome
- * 148.0.7778.167, headless, a dedicated worker over a blob: script, reading
- * `Object.getOwnPropertyDescriptor` on each of the three objects: every member WorkerGlobalScope declares —
- * `self`, `location`, `navigator`, `importScripts`, `onerror`, `onlanguagechange`, `onrejectionhandled`,
- * `onunhandledrejection` — and every member its WindowOrWorkerGlobalScope include brings is an own property of
- * `WorkerGlobalScope.prototype`; every member DedicatedWorkerGlobalScope declares — `name`, `postMessage`,
- * `close` — and every member ITS includes bring — `onmessage`, `onmessageerror` from MessageEventTarget,
- * `requestAnimationFrame`, `cancelAnimationFrame` from AnimationFrameProvider — is an OWN PROPERTY OF THE
- * GLOBAL. `DedicatedWorkerGlobalScope.prototype` carries not one of them. That is §3.7.3's two arms exactly.
- *
- * WHAT MAKES THE FALSE CLAIM PLAUSIBLE IS WORTH MORE THAN THE CORRECTION: most of these names ARE on a
- * prototype, so a reader who checks a few and stops sees a prototype and calls it a divergence. The
- * discriminator is never WHERE a member is, it is WHICH INTERFACE DECLARES IT — and `WorkerGlobalScope` is
- * the not-[Global] one, which is why its members are on a prototype in a browser and must be here too.
- *
- * THE TWO DIVERGENCES THAT MEASUREMENT DID FIND ARE ABOUT EXISTENCE AND NOT ABOUT PLACEMENT: `onoffline` and
- * `ononline` are declared by §10.2.1.1 and are ABSENT from Chrome's WorkerGlobalScope entirely — absent from
- * all three objects — so a build that installs them is stricter than Chrome and correct, and a page's
- * `"ononline" in self` reads `false` there and will read `true` here. The spec is what this engine follows.
- *
- * A WORKER IS A DIFFERENT AGENT, AND THE BOUNDARY IT WOULD CROSS IS AN AGENT'S AND NOT AN INSTANCE'S — THE
- * SENTENCE THAT STOOD HERE SAID OTHERWISE AND WAS SPEC-WRONG. It read CLAUDE.md's
- * §AN-INSTANCE-IS-AN-ORIGIN-KEYED-AGENT-CLUSTER as making a worker global a separate INSTANCE from the Window
- * that owns it, and that inference does not follow from the standard. HTML §8.1.2.2 "Integration with the
- * JavaScript agent cluster formalism" owns the allocation: "To obtain a dedicated/shared worker agent, given
- * an environment settings object outside settings and a boolean isShared, return the result of obtaining a
- * worker/worklet agent given outside settings, isShared, and true", so the isTopLevel argument IS isShared —
- * false for a DEDICATED worker — and that arm reads "Set agentCluster to the agent cluster which contains
- * ownerAgent". The section says it in its own note: "However, dedicated worker and worklet agents might be in
- * the same cluster." SECURITY.md keys one WASM instance on the agent CLUSTER — `(browsing-context group,
- * origin)` — so a dedicated worker of a same-origin script is a SECOND AGENT INSIDE THE OWNER'S INSTANCE, and
- * the peer that §10.2.4's step 4 obtains is in this process and this instance.
- * ONE ORIGIN GENUINELY CROSSES, AND IT IS NAMED RATHER THAN GENERALISED AWAY: §10.2.6.2 "Script settings for
- * workers" makes the worker environment's origin "a unique opaque origin if worker global scope's url's
- * scheme is" the string data, and the OWNER's origin otherwise — so a `data:` worker is a second ORIGIN,
- * therefore a second cluster key, therefore a second instance. Every other dedicated worker is not. (The
- * quotation stops one word short of the spec's own quoted literal on purpose: a nested quotation mark ends
- * the run engine/citegen.mjs compares, and the half after it would then reach the corpus as a fragment with
- * no opening mark.)
- * THE CONCLUSION SURVIVES THE PREMISE, WHICH IS WHY THIS IS A CORRECTION AND NOT A REVERSAL. What may cross is
- * still serialized and never a live reference: the worker agent is an Agent Record and a realm in its owner's
- * runtime (core/platform.c), and StructuredSerialize is the only door between two agents' objects. What changes is WHO
- * PROVISIONS THE PEER, and the old premise would have sent the next diff to build a cross-instance transport
- * (a mojom hop, offscreen routing, a second WASM instance) for a peer that never leaves this one.
- * §10.2.1.2's `postMessage` is the one member here that crosses: it posts through the global's inside port,
- * which run a worker (core/workers/worker.c) entangles with the Worker's outside port in the owner's realm.
- *
- * AND TWO OF THE FOUR NAMES TAKE THE OTHER ARM, WHICH THE RECORD ABOVE DERIVED FOR THE DEDICATED CASE AND LEFT
- * A READER TO GENERALISE. That correction quotes §8.1.2.2's forwarding and then ONE of the two arms it selects
- * between — "false for a DEDICATED worker", and the arm that arm reaches. The algorithm it forwards INTO has
- * two, and the other one is where every remaining worker name in browser/platform_names.h lands. Obtain a
- * worker/worklet agent takes `isTopLevel`, and its TRUE arm is "Set agentCluster to a new agent cluster"
- * followed by "Set agentCluster's is origin-keyed to true"; only its FALSE arm asserts an owner and reads
- * "Set agentCluster to the agent cluster which contains ownerAgent". So `isShared` true — a SHARED worker —
- * mints a NEW origin-keyed cluster, and SECURITY.md keying one WASM instance on `(browsing-context group,
- * origin)` makes that a SECOND INSTANCE, which is the transport the record above exists to say a DEDICATED
- * worker does not need. A SERVICE worker is further still: §8.1.2.2 states "To obtain a service worker agent,
- * return the result of obtaining a worker/worklet agent given null, true, and false", so it takes the TRUE arm
- * AND passes no outside settings at all — there is no owner agent for it to share a cluster with, which is why
- * the FALSE arm's "Assert: outside settings is not null" is not a step it could ever reach.
- * SO THE FOUR NAMES ARE THREE SUBJECTS AND ONLY ONE OF THEM IS THIS DIRECTORY'S. `Worker` is in-heap and is
- * built by core/workers/worker.c; `SharedWorker` needs a second instance and the
- * SharedWorkerGlobalScope interface of HTML §10.2.1.3 "Shared workers and the SharedWorkerGlobalScope
- * interface", which this build has nowhere; `ServiceWorker` and `ServiceWorkerContainer` need a second
- * instance AND are declared outside HTML altogether, by a standard whose own registration model HTML
- * §10.2.4 "Processing model" states no step of — so nothing core/workers/worker.c builds unblocks either of
- * them. WHICH standard, and why no § of it is written here, is this record's last
- * paragraph.
- * THE MEASURED COST OF NOT SAYING SO, because this paragraph exists BECAUSE a reader generalised the arm: a
- * brief scoped all four names as one subject on the strength of the banner above, called them collectively a
- * missing door to "a worker agent", and justified the work by where `Navigator.serviceWorker` ranks in
- * engine/absentrank.mjs's cost ordering — the ONE member of the four that is furthest from every item of the
- * remainder, needing a second cluster and a second standard. The ordering conclusion it reached was right and
- * its reason named the wrong member, which is the split CLAUDE.md rates worst: a reader who checks the
- * conclusion finds it holds and inherits the method.
- * THE TELL IS A PARAMETER RENAMED AS IT IS FORWARDED, and it is free: `isShared` goes in and `isTopLevel`
- * comes out, so one bit carries two vocabularies and a reader of EITHER algorithm alone sees a name whose
- * sense is settled in the other. Read the FORWARDING algorithm, never the one that names your case.
- * NO SECTION NUMBER IS WRITTEN FOR THE SERVICE WORKERS STANDARD HERE, DELIBERATELY, AND THE REASON IS A
- * FINDING RATHER THAN A STYLE CHOICE. That standard has no row in engine/specindex/ and no foreign row in
- * engine/citegen.mjs's OTHER_SPECS, and its section numbers for these two interfaces are low ones HTML also
- * carries — so a citation of them in THIS file, whose vote is HTML, would not be shielded but ACCUSED, and a
- * quoted title beside it is exactly what the mismatch channel judges. A later reader adding the number to
- * "complete" this citation manufactures the finding. The repair is a corpus or foreign row in that tool,
- * measured over the WHOLE corpus and not over the standard being added, and it is not this component's.
- * RETIREMENT: this record goes when browser/idl_exposure.h's generated rows carry the agent-cluster arm each
- * [Global] name's agent takes, so a scope list over these names is READ FROM THE TABLE rather than derived
- * from this paragraph — at which point grouping them by hand is not a mistake a reader can make.
- *
- * WHICH REALM IT BUILDS INTO IS §3.3.7 [Exposed] STEP 1's OWN QUESTION, ASKED OF THE CORPUS. core/realm.h runs
- * every declared intrinsic for EVERY realm, Window realms included, and §3.8's define the global property
- * references opens with "Let interfaces be a list that contains every interface that is exposed in realm" — so
- * the gate below is that step and not a predicate this file invented. It is asked through
- * idl_exposed_in_realm, which reads browser/idl_exposure.h's generated rows, so a Window realm declines
- * because `DedicatedWorkerGlobalScope` is IDL_GLOBAL_DEDICATEDWORKER and a Window realm's global names are
- * IDL_GLOBAL_WINDOW — nothing here restates that, and a SharedWorker realm declines by the same arithmetic
- * because §10.2.1.3's SharedWorkerGlobalScope is a different interface this build does not have.
- *
- * WHAT §10.2.1.1 AND §10.2.1.2 STILL OWE, AS NAMED RESIDUALS, is at the bottom of this file. Each states what
- * is not covered, what the next diff builds, and how its absence shows. They are residuals and not `DFAIL`s
- * because the code here is CORRECT and NARROWER than the two sections: a member this engine cannot compute is
- * honestly ABSENT (§NO STUBS), and a page's own `self.location` then throws where a browser answers — which is
- * the forcing function, not a gap to paper over with a value nobody derived. */
+   DedicatedWorkerGlobalScope interface": the global object of a dedicated worker realm and its two interface
+   prototype objects.
+
+   Web IDL places a member by the interface that declares it. WorkerGlobalScope is not [Global], so its members
+   and those of the mixins it includes go on WorkerGlobalScope.prototype (§3.7.3 "Interface prototype object").
+   DedicatedWorkerGlobalScope is [Global], so its own members go on the global object (§3.8 "Platform objects
+   implementing interfaces") and its prototype holds only `constructor` and the class string. Chrome 148 places
+   every member the same way, and has no `onoffline` or `ononline` here, which this file installs.
+
+   A dedicated worker is a second agent in its owner's agent cluster (HTML §8.1.2.2 "Integration with the
+   JavaScript agent cluster formalism"), so it runs in the owner's instance and the two exchange only serialized
+   data, through the ports core/workers/worker.c entangles. A shared or service worker agent gets a new cluster,
+   and so a second instance. */
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
@@ -141,119 +22,26 @@
 #include "core/events/message_port.h"
 #include "core/workers/worker_global_scope.h"
 
-/* §10.2.1.2's INTERFACE, AS THE CLASS THE REALM'S GLOBAL OBJECT CARRIES — one class id doing the two jobs
-   core/frame/window.c's does, and for the same two reasons.
-   AS A BRAND: Web IDL §3.8's "value implements interface" is a question about [[PrimaryInterface]], and a
-   class id is what this engine spells that with. The global object is created by the context before any host
-   class exists, so it is GIVEN this one at the install below, exactly as §7.2.2's is.
-   AS A PER-REALM PROTOTYPE SLOT: §3.7 gives every realm its own DedicatedWorkerGlobalScope.prototype, and
-   quickjs's per-context class-proto array is where a realm's copy lives. A module static holding one would be
-   the defect core/realm.h exists to abolish — every worker realm in the agent would answer out of whichever
-   realm happened to build it first. */
+/* The class of a worker realm's global object. It is the brand Web IDL §3.8's implements test reads, and its
+   per-context class-proto slot holds the realm's DedicatedWorkerGlobalScope.prototype.
+   WorkerGlobalScope.prototype is that object's [[Prototype]], so it needs no class of its own. */
 static JSClassID g_dwgs_class;
-
-/* WHY THERE IS NO SECOND CLASS FOR §10.2.1.1's PROTOTYPE, AND WHY THE CONSUMER THIS ONCE NAMED IS THE WRONG
-   ONE. WorkerGlobalScope.prototype is reachable in its realm as `WorkerGlobalScope.prototype` and as the
-   [[Prototype]] of the object below it, and nothing in this build asks a realm for it by hand — so a class id
-   whose only purpose is a slot nobody reads would be plumbing built ahead of its consumer. THAT ARGUMENT IS
-   KEPT, because it is still why the slot is absent. What was wrong is the next-diff clause that stood beneath
-   it, naming §10.2.1.3's SharedWorkerGlobalScope as the diff that needs one: that interface is built NOWHERE
-   in this tree, and a consumer has arrived which is not it. It is Web IDL §3.7.3's not-[Global] arm over the
-   members `WorkerGlobalScope includes WindowOrWorkerGlobalScope` brings in — a Window realm places those on
-   its global because Window IS [Global], and a worker realm may not, so each is owed THIS object.
-   AND A CLASS ID ALONE WOULD NOT HAVE SERVED IT, which is what a reader obeying the old clause would have
-   found only after building the slot. THE THREE THINGS SUCH A MEMBER NEEDED ARE BUILT, IN ONE DIFF, because
-   none of them had a reader until the last one was there — and what each one WAS is rewritten rather than
-   deleted, because it is what a reader re-derives when the next member arrives:
-     (a) THE OBJECT, EARLY ENOUGH — worker_global_scope_proto above, which reads §3.7.3's chain back off the
-         per-realm class-proto slot and needs no second class id. What made it (a) is that core/realm.h runs
-         the intrinsics in core/platform.c's DECLARATION order, so this row has to stand ahead of every
-         component that asks; it now does, and that entry ASSERTS it rather than leaving it remembered.
-         Derive the order rather than trusting this sentence — the rows move:
-           `git grep -nE '^ *\{ "(performance|crypto|indexed_db|worker_global_scope)",' -- '*core/platform.c'`
-     (b) §3.7.6's PREAMBLE OVER AN INTERFACE THAT IS NOT Window — core/idl_args.c's idl_install_replaceable_on,
-         which takes §3.7.6 step 1.1.2.3's `target` as the declaring interface's own predicate and identifier
-         and carries it to idl_attribute_this as an argument. IT IS THE PER-INSTALL DATUM AND NOT THE
-         PER-REALM ONE, WHICH IS THE HALF A READER GETS BACKWARDS AND WHICH THIS ENTRY ITSELF ONCE DID: it
-         quoted idl_check_global_target's remedy — give the install the declaring interface's own brand as
-         data — as the work idl_attribute_this's crash owes, and the two crashes are two ARMS. §3.7.3's
-         not-[Global] arm places a member on the interface that DECLARES it, so there the brand is the
-         INSTALL's to state and idl_check_global_target's remedy is right about it; a member on a GLOBAL takes
-         §3.8's create-instance arm and there `target` is the instance's own [[PrimaryInterface]] — the
-         REALM's to state, which no install holds. What is built is the FIRST arm only.
-         SO THE SECOND ARM IS STILL OWED AND IS NAMED HERE RATHER THAN LEFT TO BE READ OUT OF THIS RECORD'S
-         ABSENCE. NOT COVERED: §3.7.6's preamble for a member on the worker GLOBAL — the five §10.2.1.2
-         declares, of which `name` is `[Replaceable]`. NEXT DIFF: idl_attribute_this's NULL-`target` arm takes
-         its brand from the realm, the way core/events/event_target.h's event_target_set_click_terms takes a
-         predicate from a component a layer may not name. HOW ITS ABSENCE SHOWS: that function's own DCHECKF
-         over idl_global_names_are_window fires in a dev build at the first READ of such a member, and in
-         release the read throws naming interface Window from the worker global's own realm.
-     (c) THE INSTALLS — core/timing/performance.c's `performance` and core/indexeddb/indexed_db.c's
-         `indexedDB`, each placed by the component that owns the member for `Window`, because Web IDL §2.3
-         "Interface mixins" makes a mixin's members the INCLUDING interface's own. THIS CLAUSE READ `THE
-         INSTALLS, on wgs_p` AND THE OBJECT IS NO LONGER THE CALLER'S TO NAME — corrected rather than
-         deleted, since a reader who re-derives it from (a) will write `wgs_p` at the call again. Those two
-         components asked this file for the object and branched on whether one came back, which is a
-         hand-picked list of realm kinds; core/idl_args.c's idl_global_member_target asks §3.7.3's
-         conditional of the generated band instead, and this component REGISTERS its answer there. Neither
-         component includes this header any more. This entry said their placement would be asserted by WGS_ASSERT_PLACED as §10.2.1.1's `self` is,
-         and it is NOT: that macro takes the three objects this file holds and those installs are in two other
-         components, so what asserts them is core/idl_args.c's pair over the generated band, from both arms —
-         which is stronger than a witness here could be, because it does not need this file to know which
-         members exist. Corrected rather than dropped because a reader who re-derives it from `self`'s
-         neighbour will add a witness row here for a member this file must not name.
-   HOW THE ABSENCE SHOWED: a realm whose §3.3.8 [Global] names are a worker's aborted while its intrinsics
-   were still installing, at core/idl_args.c's idl_realm_global_declares DCHECKF, which named the member and
-   the installing site — so the member was not merely misplaced, it was unreachable in that realm. That is
-   still what a member of residual (7) reaching a worker global looks like, which is why the sentence stays.
-   RETIREMENT: this record goes when every member `WorkerGlobalScope includes WindowOrWorkerGlobalScope`
-   brings is placed by §3.7.3's arm, because the three things are then not a shape anybody has to re-derive. */
 
 bool dedicated_worker_global_scope_implements(JSValueConst v)
 {
-    /* No interface inherits from DedicatedWorkerGlobalScope, so its class id is the whole set. A value that is
-       not an object is not a platform object, so the object test comes first. */
+    /* No interface inherits from DedicatedWorkerGlobalScope, so its class id is the whole set. */
     return JS_IsObject(v) && g_dwgs_class != 0 && JS_GetClassID(v) == g_dwgs_class;
 }
 
 bool worker_global_scope_implements(JSValueConst v)
 {
-    /* §3.8: "value is a platform object and the inclusive inherited interfaces of value.[[PrimaryInterface]]
-       contains interface". browser/idl_inheritance.h states the ancestry this reads —
-       `{ "DedicatedWorkerGlobalScope", "WorkerGlobalScope", IDL_PROTO_INHERITS }` — so the one interface below
-       is the whole of the set today. */
+    /* DedicatedWorkerGlobalScope is the only interface built that inherits from WorkerGlobalScope. */
     return dedicated_worker_global_scope_implements(v);
 }
 
-/* WEB IDL §3.7.3 "Interface prototype object" — `WorkerGlobalScope.prototype` IN THIS REALM, which is where
- * §3.7.3's not-[Global] arm puts every member `WorkerGlobalScope` declares and every member its
- * `includes WindowOrWorkerGlobalScope` brings. JS_UNDEFINED in a realm that has none. OWNED.
- *
- * IT IS THE `(a)` OF THE BANNER OVER `g_dwgs_class` AND IT NEEDS NO SECOND CLASS ID. A realm's copy of the
- * object below it is quickjs's per-context class-proto slot, and §3.7.3's chain is built parent-first four
- * lines apart in one function — so the parent IS the [[Prototype]] of the child, and reading it back is one
- * hop rather than a slot of its own. What a second class id would buy is a place to put an object this
- * already has a place for, which is the plumbing-ahead-of-its-consumer that banner declines.
- *
- * THE CONSUMER IS core/idl_args.c, AND THIS SENTENCE USED TO NAME THE MEMBER-OWNING COMPONENTS INSTEAD —
- * rewritten rather than deleted, because the reasoning that named them is correct and is what a reader
- * repeats. It said Web IDL §2.3 "Interface mixins" makes a mixin's members the INCLUDING interface's own, so
- * `performance` is a `Window` member in a Window realm and a `WorkerGlobalScope` member in a worker one, and
- * the value, the getter and the magic are that component's either way — all true, and none of it makes the
- * OBJECT that component's to ask for. Which object is §3.7.3's conditional over the generated band, so
- * core/idl_args.c asks it and this function is REGISTERED there (idl_set_global_ancestor_terms, at the init
- * below) rather than called from a dozen directories. What that buys is not tidiness: a component asking THIS
- * function and branching on whether an object came back is asking WHICH REALM KIND THIS IS, which answers
- * correctly for the two realms this engine builds and installs onto the GLOBAL in every ServiceWorker,
- * SharedWorker and Worklet realm browser/idl_exposure.h already has a row for.
- * HANDING THE MEMBER ITSELF TO THIS FILE WOULD STILL BE WRONG, which is the half that has not changed: it
- * would move the member away from the section that defines it.
- *
- * THE ORDER IS A CHECKED FACT AND NOT A REMEMBERED ONE, which is the whole of what the assert below is for:
- * core/realm.h runs the per-realm intrinsics in core/platform.c's DECLARATION order, so this component's row
- * must stand ahead of every component that asks — and a row that drifts back past one of them would otherwise
- * show up as that component's own install aborting one file away, at core/idl_args.c's
- * idl_realm_global_declares DCHECKF, naming a member instead of an ordering. */
+/* This realm's WorkerGlobalScope.prototype, or JS_UNDEFINED in a realm that has none. Owned by the caller.
+   core/idl_args.c calls it, through idl_set_global_ancestor_terms, to place a member the realm's [Global] interface
+   does not declare; a component that owns such a member asks idl_global_member_target and never this function. */
 JSValue worker_global_scope_proto(JSContext *ctx)
 {
     JSValue dwgs_p, wgs_p;
@@ -273,8 +61,7 @@ JSValue worker_global_scope_proto(JSContext *ctx)
         JS_FreeValue(ctx, dwgs_p);
         return JS_UNDEFINED;
     }
-    /* §3.7.3's proto step, read back: "set proto to the interface prototype object in realm of that inherited
-       interface" — `DedicatedWorkerGlobalScope : WorkerGlobalScope`, established at construction below. */
+    /* Web IDL §3.7.3 makes this prototype the child's [[Prototype]]; the install below builds the chain. */
     wgs_p = JS_GetPrototype(ctx, dwgs_p);
     JS_FreeValue(ctx, dwgs_p);
     CHECK(!JS_IsException(wgs_p), "reading WorkerGlobalScope.prototype off its child's [[Prototype]] threw");
@@ -286,88 +73,41 @@ JSValue worker_global_scope_proto(JSContext *ctx)
     return wgs_p;
 }
 
-/* THE SAME BRAND, IN THE SHAPE core/events/event_target.h REGISTERS PREDICATES IN — a named forwarder that
-   drops the realm, exactly as core/dom/node.c writes one per tree term. The events layer may not name this
-   directory (a host that installs events would then link the worker interfaces), so the fact travels as data
-   the owning component states, and the `ctx` the hook carries is the shape every other term of that header
-   has rather than something this answer reads: an interface brand is a property of the OBJECT. */
+/* worker_global_scope_implements in the shape core/events/event_target.h registers predicates in. The events
+   layer may not include this directory, so the brand reaches it as data. */
 static bool wgs_event_implements(JSContext *ctx, JSValueConst target)
 {
     (void)ctx;
     return worker_global_scope_implements(target);
 }
 
-/* ---- §10.2.1.1's `self` -----------------------------------------------------------------------------------
- *
- * "The self attribute must return the WorkerGlobalScope object itself."
- *
- * IT IS ON WorkerGlobalScope.prototype AND NOT ON THE GLOBAL, which is the one placement decision in this file
- * a reader is most likely to expect the other way round. `self` is declared by WorkerGlobalScope, and
- * WorkerGlobalScope is not the [Global] interface — DedicatedWorkerGlobalScope is — so Web IDL §3.7.3's
- * "If interface is not declared with the [Global] extended attribute" arm applies to it and its regular
- * attributes are defined on its interface prototype object. §3.7.6 Attributes says the same rule from the
- * member's side: "Regular attributes are exposed on the interface prototype object, unless the attribute is
- * unforgeable or if the interface was declared with the [Global] extended attribute, in which case they are
- * exposed on every object that implements the interface." A page reads the difference:
- * `Object.getOwnPropertyDescriptor(self, "self")` is undefined and
- * `Object.getOwnPropertyDescriptor(WorkerGlobalScope.prototype, "self").get` is a function.
- * §7.2.2's `self` is a DIFFERENT MEMBER with a different placement and a different descriptor — Window's is
- * `[Replaceable]` and Window IS [Global], so core/frame/window.c installs it on the global through
- * idl_install_replaceable_value. This one is a plain readonly attribute; borrowing that spelling would give a
- * worker a member the IDL does not declare. */
+/* HTML §10.2.1.1: "The self attribute must return the WorkerGlobalScope object itself." A plain readonly attribute
+   of WorkerGlobalScope, unlike Window's `self`, which is [Replaceable] and an own property of the global. */
 static JSValue js_wgs_self(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue js;
 
     (void)magic;
-    /* §3.7.6's create an attribute getter, step 1.1.2.1: "Let jsValue be the this value, if it is not null or
-       undefined, or realm's global object otherwise." This is not a convenience — it is what makes a bare
-       `self` work at all in a worker, where the reference resolves through the global object's binding and the
-       getter is reached with no receiver. */
+    /* Web IDL §3.7.6 "Attributes", create an attribute getter step 1.1.2.1: an absent receiver is the realm's
+       global object, which is how a bare `self` reaches this getter. */
     if (JS_IsNull(this_val) || JS_IsUndefined(this_val))
         js = JS_GetGlobalObject(ctx);
     else
         js = JS_DupValue(ctx, this_val);
-    /* Step 1.1.2.2's security check is HTML §7.2.1's, whose own first step is "If platformObject is not a
-       Window or Location object, then return" — a WorkerGlobalScope is neither, so the standard's answer here
-       is to do nothing. Stated rather than performed, because reaching for
-       core/frame/window_proxy.c from this file would make every host that builds a worker realm link the
-       Window layer for a step that is defined to be a no-op over its operand. */
-    /* Step 1.1.2.3: "If jsValue does not implement target, then ... throw a TypeError." A RECEIVER IS
-       PAGE-SUPPLIED INPUT, so this is a TypeError and never a DCHECK — `WorkerGlobalScope.prototype.self` and
-       `Object.getOwnPropertyDescriptor(WorkerGlobalScope.prototype,"self").get.call({})` are two things a
-       forcing solver writes constantly, and an assert here would hand any page an abort switch over the
-       engine. */
+    /* Step 1.1.2.2's security check does nothing here: HTML §7.2.1 returns at once for an object that is
+       neither a Window nor a Location. The receiver is the page's, so Web IDL §3.7.6 step 1.1.2.3 refuses a
+       wrong one with a TypeError. */
     if (!worker_global_scope_implements(js)) {
         JS_FreeValue(ctx, js);
         return JS_ThrowTypeError(ctx, "'self' called on an object that does not implement interface "
                                       "WorkerGlobalScope");
     }
-    /* Step 1.1.3's getter steps, which §10.2.1.1 states in one sentence: the object itself. */
     return js;
 }
 
-/* ---- WHERE A MEMBER LANDS, ASSERTED WHERE THE PLACEMENT IS DECIDED --------------------------------------
- *
- * Web IDL §3.7.3 "Interface prototype object" and §3.8 "Platform objects implementing interfaces" put a member
- * on one of three objects and the arm is chosen by whether the DECLARING interface carries [Global]. That is
- * the one decision this file makes over and over, it is made at an INSTALL — a call whose target is an
- * argument — and nothing about a wrong target fails: the member works, `self.onmessage = f` still fires, and
- * only a `getOwnPropertyDescriptor` a page never writes can tell. So it is asserted here rather than left to
- * the fixture, which measures ONE realm built by ONE host and cannot speak for the next member added.
- *
- * IT NAMES BOTH OPERANDS AND NEITHER IS A LITERAL COPIED FROM THE OTHER: the member's IDENTIFIER, which the
- * install was given, and the OBJECT it was given, compared against the three this function was handed. A
- * violated placement therefore reports which object holds the member and which one the arm required, rather
- * than restating the call.
- *
- * EVERY VALUE IT STANDS ON IS THIS ENGINE'S. The three objects were built four lines up and no script has run
- * in this realm — realm intrinsics are installed before any page code exists — so there is no page-supplied
- * byte anywhere in the question, which is what makes a DCHECK the right macro rather than a refusal.
- *
- * [[GetOwnProperty]] IS THE OPERATION AND IT RUNS NONE OF THE PAGE'S CODE, which is JS_GetOwnPropertyNoUserCode's
- * own declared claim (a class with no exotic own-property hook answers out of its shape). A prototype-walking
- * read would answer 1 for all three objects of any chain and assert nothing at all. */
+/* Asserts that `member` is an own property of exactly the one object Web IDL puts it on. A wrong install target
+   is otherwise silent, because a read finds the member through the prototype chain either way. No page code has
+   run in this realm, and JS_GetOwnPropertyNoUserCode runs none. */
 #if APICLIENT_DEV
 typedef enum { WGS_ON_GLOBAL, WGS_ON_DWGS_PROTO, WGS_ON_WGS_PROTO } WgsPlacement;
 
@@ -407,56 +147,14 @@ static void wgs_assert_placed(JSContext *ctx, const char *member, WgsPlacement w
 }
 #define WGS_ASSERT_PLACED(c, m, w, g, d, p) wgs_assert_placed((c), (m), (w), (g), (d), (p))
 
-/* EVERY SET THIS FILE INSTALLS BY A BIT, AUDITED BY DERIVING THAT SET FROM THE ROWS THAT CARRY THE BIT
- * rather than by naming its members here. An install below passes a MIXIN — one bit — because that is what an
- * install is allowed to know; naming the members in this function would put a second copy of core/events/'s
- * own table in this file, which is the thing every note in that enum argues against. Walking the rows asks
- * the list that OWNS the set which members the bit named, so a row newly given the bit is audited the day it
- * lands rather than the day somebody remembers to add a line here for it.
- *
- * IT TAKES THE BIT AND THE PLACEMENT AS ARGUMENTS BECAUSE THIS FILE INSTALLS BY TWO BITS ONTO TWO DIFFERENT
- * OBJECTS, and the second pair used to be audited by two calls naming `onmessage` and `onmessageerror` — which
- * this banner itself named as the very second copy it argues against, and then left standing. The clause is
- * retired by being obeyed rather than deleted, because a reader who re-derives the split will reach for two
- * hand-written calls again: HTML §10.2.1.1's own six ride EH_WORKER_GLOBAL_SCOPE onto `wgs_p` by Web IDL
- * §3.7.3's not-[Global] arm, and HTML §9.4.3 "The MessageEventTarget mixin"'s ride EH_PORT onto the global by
- * §3.8's, so the two differ in BIT and in TARGET and in nothing else.
- * WHAT THE HAND-WRITTEN PAIR RISKED IS NOT A TYPO — IT IS A ROW GAINING THE BIT. A by-name audit checks a
- * SUBSET of what its install placed, and the subset is silent: core/events/event_target.h gives `onclose` a
- * BIT OF ITS OWN precisely so that it does not ride this one, so EH_PORT's membership is a boundary somebody
- * DREW rather than a size, and a third row given the bit would be installed on this global and audited by
- * nothing — which is the one placement question this file says can be asked nowhere else. Derive the set
- * rather than trusting a size stated here:
- *   `git grep -n EH_PORT -- '*core/events/event_target.c'`
- * RETIREMENT: this record goes when no WGS_ASSERT_PLACED call in this file names an event handler attribute,
- * because the second copy is then unspellable rather than merely absent.
- *
- * HOW MANY MEMBERS THAT BIT NAMES IS NOT ASKED HERE, and the REASON THAT STOOD HERE WAS FALSE WHEN IT WAS
- * WRITTEN — the third site of one wrong claim, and the two that were repaired did not reach it. It said this
- * function does not run, on the ground that the exposure gate at the top of the install returns first in a
- * Window realm and that no realm in this build has `DedicatedWorkerGlobalScope` among its global names.
- * test_forced.c's exposure_selftest builds two such realms through realm_install_intrinsics, so the gate does
- * not return and this audit has run on every build since; and it did so AT THE COMMIT THAT WROTE THE SENTENCE,
- * which is the part that makes this a method failure rather than drift. The check is one command and it
- * answers at the writing revision as well as at today's: `git show <that-commit>:engine/host/test_forced.c |
- * grep realm_install_intrinsics`.
- * THE CONCLUSION IS KEPT AND IS NOW STOOD ON THE REASON THAT IS TRUE. The count lives in
- * core/events/event_target.c's row validation, beside the two §8.1.8.2 table counts it is the same kind of
- * claim as, because a count beside THIS install is silent in every agent that never builds a worker realm —
- * it would answer for the fixture's two and for no production agent at all, which is the opposite of what a
- * row-table invariant is for. What is left here is the PLACEMENT question, which needs the three objects this
- * function is holding and can be asked nowhere else. */
+/* Asserts the placement of every event handler attribute whose row in core/events/event_target.c carries
+   `mask`, the set event_target_install_handlers installs for that mask. */
 static void wgs_assert_handlers_placed(JSContext *ctx, int mask, WgsPlacement where,
                                        JSValueConst g, JSValueConst dwgs_p, JSValueConst wgs_p)
 {
     int n = event_target_handler_attribute_count(), i;
 
-    /* AND THE EMPTY WALK NEEDS NO ASSERT OF ITS OWN, which was written here and removed rather than kept:
-       a bit no row carries would make this loop run zero times and pass in silence, and the state that
-       produces it CANNOT REACH HERE — event_target_install_handlers aborts on exactly that mask a few lines
-       above, in the same dev build this function only exists in, and in a release build neither check is
-       compiled at all. An assert whose failing state an earlier assert has already stopped is a check with
-       no program behind it, however well its message reads. */
+    /* event_target_install_handlers has already refused a mask that no row carries, so this walk is never empty. */
     for (i = 0; i < n; i++) {
         if (!(event_target_handler_attribute_mask(i) & mask))
             continue;
@@ -469,17 +167,13 @@ static void wgs_assert_handlers_placed(JSContext *ctx, int mask, WgsPlacement wh
 #define WGS_ASSERT_HANDLERS_PLACED(c, m, w, g, d, p) ((void)0)
 #endif
 
-/* ---- THE REALM ---------------------------------------------------------------------------------------- */
-
-/* HTML §10.2.1.2: "All messages received by that port are immediately retargeted at the
-   DedicatedWorkerGlobalScope object" — the global's inside port, a per-realm value that run a worker sets once
-   (core/workers/worker.c), and the declared postMessage pool entry. */
+/* The inside port of this realm's global (HTML §10.2.1.2), which run a worker sets once, and postMessage's pool
+   entry. */
 static JSClassID g_inside_port_slot = JS_INVALID_CLASS_ID;
 static int g_id_post = -1;
 
-/* §10.2.1.2's postMessage(message, transfer) and postMessage(message, options): "run the message port post
-   message steps providing this's inside port, message and options". A [Global] interface's operation takes the
-   realm's global for an absent receiver (Web IDL §3.7.7 Operations). */
+/* HTML §10.2.1.2's postMessage(message, transfer) and postMessage(message, options): the message port post
+   message steps on the inside port. An absent receiver is the realm's global (Web IDL §3.7.7 "Operations"). */
 static JSValue js_dwgs_post(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue port, r;
@@ -503,11 +197,8 @@ static void worker_global_scope_install_realm(JSContext *ctx)
 {
     JSValue wgs_p, dwgs_p, g, prev;
 
-    /* WEB IDL §3.8's define the global property references STEP 1 — "Let interfaces be a list that contains
-       every interface that is exposed in realm" — asked of the ONE generated table that states it. A Window
-       realm runs this intrinsic like every other and has nothing to build here; that is the algorithm
-       answering, not a fallback being selected, and deleting the thing it selects against would leave the
-       question still to be asked. */
+    /* Every realm runs this intrinsic; only one the interface is exposed in has anything to build (Web IDL
+       §3.8, define the global property references step 1). */
     if (!idl_exposed_in_realm(ctx, "DedicatedWorkerGlobalScope")) return;
 
     DCHECK(g_dwgs_class != 0,
@@ -520,144 +211,43 @@ static void worker_global_scope_install_realm(JSContext *ctx)
            "object the realm has thrown away");
     JS_FreeValue(ctx, prev);
 
-    /* §3.7.3's PROTO STEP, TWICE, AND EACH LINK IS ESTABLISHED AT CONSTRUCTION. "Otherwise, if interface is
-       declared to inherit from another interface, then set proto to the interface prototype object in realm of
-       that inherited interface" — `WorkerGlobalScope : EventTarget` and
-       `DedicatedWorkerGlobalScope : WorkerGlobalScope`, so the chain is
-       global -> DedicatedWorkerGlobalScope.prototype -> WorkerGlobalScope.prototype -> EventTarget.prototype
-       -> Object.prototype. Built parent-first so there is no instant at which either object exists outside its
-       chain — which is also what lets idl_interface_tag assert §3.7.3's proto step, since it reads the class
-       string the PARENT already carries against browser/idl_inheritance.h's row. */
+    /* Built parent first, so each prototype is made with its [[Prototype]] already in place and
+       idl_interface_tag can check the chain: global, DedicatedWorkerGlobalScope.prototype,
+       WorkerGlobalScope.prototype, EventTarget.prototype. */
     wgs_p = event_target_derived_proto(ctx);
     idl_interface_tag(ctx, wgs_p, "WorkerGlobalScope");
-    /* Web IDL §3.7.3 Interface prototype object's [Global] CONDITIONAL, taken in its NOT arm because
-       WorkerGlobalScope is not the [Global] interface: "If interface is not declared with the [Global]
-       extended attribute, then: Define the regular attributes of interface on interfaceProtoObj, given
-       realm". It is NOT §3.7.3's last conditional — the one after it is [LegacyNoInterfaceObject]'s, which is
-       what puts `constructor` on both prototypes here, and this comment called the [Global] one last while
-       relying on that next one two objects further down.
-       WHAT THIS ENGINE CAN COMPUTE OF §10.2.1.1 is `self` and the six event handler IDL attributes below; the
-       residuals at the bottom of this file say what each remaining member is blocked on and how its absence
-       shows. THE COUNT THAT STOOD HERE — "the other five" — matched no enumeration: §10.2.1.1 declares TEN
-       members, so nine were owed when it was written and three are owed now, and the number is dropped rather
-       than corrected because a count beside a list is a number nobody adds up. */
     idl_install_accessor(ctx, wgs_p, "self", js_wgs_self, 0, -1);
-    /* HTML §10.2.1.1 The WorkerGlobalScope common interface's OWN EVENT HANDLER TABLE — "The following are
-       the event handlers (and their corresponding event handler event types) that must be supported, as
-       event handler IDL attributes, by objects implementing the WorkerGlobalScope interface" — installed by
-       the ONE bit that names exactly that set.
-       Spelling the six names here instead would be the hand-copied list core/realm.h exists to abolish, and a
-       second copy of core/events/event_target.c's table; what this file states is WHICH SET, and the audit
-       below reads back which members that set turned out to name.
-       ON `wgs_p` AND NOT ON THE GLOBAL, which is the same §3.7.3 arm `self` takes and the opposite object
-       from §10.2.1.2's `onmessage` pair further down. The discriminator is never where a handler ends up in a
-       browser, it is WHICH INTERFACE DECLARES IT: these six are WorkerGlobalScope's, and WorkerGlobalScope is
-       not [Global].
-       IT REACHES §8.1.8.1's SPECIAL ERROR EVENT HANDLING, which is what the member buys beyond its own
-       descriptor. That algorithm's step 4 — "Let special error event handling be true if event is an
-       ErrorEvent object, event's type is `error`, and event's currentTarget implements the
-       WindowOrWorkerGlobalScope mixin" — reads the mixin through
-       event_target_implements_window_or_worker_global_scope, whose WorkerGlobalScope half this file registers
-       at its own init; until now no worker global held an `onerror` entry in its event handler map, so that
-       third conjunct was never asked with one and the five-argument invocation was unreachable. The map is
-       written on the object the page assigns THROUGH — §8.1.8.1's determine the target of an event handler
-       returns its argument for anything that is not a body or frameset element — so `self.onerror = f` in a
-       worker writes the GLOBAL's map through an accessor that lives on the prototype, which is the object
-       HTML §8.1.4.6 Runtime script errors fires `error` at. */
+    /* HTML §10.2.1.1's own six event handler IDL attributes. `onerror` here is what HTML §8.1.8.1 "Event
+       handlers"' special error event handling reads for an ErrorEvent whose currentTarget is a worker global. */
     event_target_install_handlers(ctx, wgs_p, EH_WORKER_GLOBAL_SCOPE);
 
     dwgs_p = JS_NewObjectProto(ctx, wgs_p);
     CHECK(!JS_IsException(dwgs_p), "DedicatedWorkerGlobalScope.prototype could not be allocated");
     idl_interface_tag(ctx, dwgs_p, "DedicatedWorkerGlobalScope");
-    /* NOTHING IS INSTALLED ON dwgs_p, AND THAT IS §3.7.3 RATHER THAN AN OMISSION: DedicatedWorkerGlobalScope
-       IS declared with [Global], so the "If interface is not declared with the [Global] extended attribute"
-       arm is not taken and its prototype object gets its @@toStringTag and its `constructor` and no member at
-       all. Its members belong on the global object, by §3.8's create-instance arm — see the residual below for
-       why none of them is placed there yet. */
+    /* No member goes on this one: DedicatedWorkerGlobalScope is [Global]. */
 
     g = JS_GetGlobalObject(ctx);
-    /* THE BRAND. §3.8 gives a platform object a [[PrimaryInterface]]; the global object was created by the
-       context before any host class existed, so it is given one here — the same thing core/frame/window.c
-       does at §7.2.2's install, and for the same reason. The class owns no per-object data, which is what
-       JS_SetGlobalClass requires of a class handed to an already-built object. */
+    /* The context creates the global object before any host class exists, so its class is set here. */
     CHECK(JS_SetGlobalClass(ctx, g_dwgs_class) == 0,
           "the global object would not take the DedicatedWorkerGlobalScope class — Web IDL §3.8's "
           "[[PrimaryInterface]] is what every brand check in this realm reads, so a global without it "
           "implements nothing and §10.2.1.1's members would throw at their own realm's global object");
     JS_SetPrototype(ctx, g, dwgs_p);
-    /* ECMAScript gives THE GLOBAL OBJECT an own @@toStringTag of "global", and it shadows the §3.7.3 interface
-       tag on the prototype — so `Object.prototype.toString.call(self)` would answer "[object global]" where a
-       browser answers "[object DedicatedWorkerGlobalScope]". That own property belongs to a plain host global,
-       and this one is a platform object implementing an interface. The identical delete is at §7.2.2's
-       install for the identical reason. */
+    /* ECMAScript's own @@toStringTag, "global", would shadow the interface's class string on the prototype. */
     JS_DeleteProperty(ctx, g, JS_WellKnownSymbolAtom(JS_WKS_TO_STRING_TAG), 0);
 
-    /* §10.2.1.1's `self` LANDED WHERE §3.7.3 PUT IT — asserted at the install, over the three objects this
-       function has in hand, because the target of an install is an argument and a wrong one is silent. */
     WGS_ASSERT_PLACED(ctx, "self", WGS_ON_WGS_PROTO, g, dwgs_p, wgs_p);
-    /* …AND §10.2.1.1's SIX, over whichever rows the bit turned out to name rather than over a list restated
-       here. It runs at the same place and for the same reason `self`'s does: the target of an install is an
-       ARGUMENT, a wrong one is silent, and this function is where all three objects are in hand. */
     WGS_ASSERT_HANDLERS_PLACED(ctx, EH_WORKER_GLOBAL_SCOPE, WGS_ON_WGS_PROTO, g, dwgs_p, wgs_p);
 
-    /* ---- §10.2.1.2's MEMBERS: THE OTHER ARM OF THE SAME SPLIT, ON THE INSTANCE -----------------------------
-       WEB IDL §2.3 "Interface mixins" MAKES A MIXIN'S MEMBERS THIS INTERFACE'S OWN: "An includes statement is
-       a definition (matching IncludesStatement) used to declare that all objects implementing an interface I
-       (identified by the first identifier) must additionally include the members of interface mixin M
-       (identified by the second identifier)." So `DedicatedWorkerGlobalScope includes MessageEventTarget`,
-       which §10.2.1.2 writes directly beneath its IDL block, declares `onmessage` and `onmessageerror` ON THE
-       [Global] INTERFACE. HTML §9.4.3 "The MessageEventTarget mixin" states them for the OBJECTS rather than
-       for a prototype: "The following are the event handlers (and their corresponding event handler event
-       types) that must be supported, as event handler IDL attributes, by objects implementing the
-       MessageEventTarget interface".
-       So §3.8's create-instance arm is the one that applies and they are OWN PROPERTIES OF THE GLOBAL — the
-       opposite object from `self`, installed out of the same two sections of one standard, and the two land
-       apart because of which interface DECLARES each and for no other reason.
-
-       IT RUNS BEFORE THE TWO PROPERTY REFERENCES BELOW BECAUSE §3.8 PUTS IT THERE. Its create-instance steps
-       read "Define the regular attributes of interface on instance, given realm" and, three steps later,
-       "Define the global property references on instance, given realm" — the interface's own members first,
-       the interface objects after. Nothing in this realm can observe the difference today, and the order is
-       the algorithm's rather than this file's taste: a later member whose install reads the global's own shape
-       would be the first thing that could.
-
-       THE MASK IS A SET AND NOT A LIST OF NAMES. core/events/event_target.h's EH_PORT is the bit for exactly
-       {`onmessage`, `onmessageerror`}, so it is §9.4.3's whole set and nothing else. Spelling the two names out
-       here instead would be the hand-copied list core/realm.h exists to abolish, and it would put a second
-       copy of §9.4.3's table in this file beside event_target.c's.
-       ITS NAME SAYS MessagePort AND ITS POPULATION IS FOUR INTERFACES, WHICH IS NOT A DEBT — the reflex on
-       seeing that is to ask for it to be renamed EH_MESSAGE_EVENT_TARGET, and that rename would be WRONG.
-       Three of the four reach the pair through the mixin (`MessagePort includes MessageEventTarget`, `Worker
-       includes MessageEventTarget`, and this one); HTML §9.5 "Broadcasting to other browsing contexts"
-       declares the same two names in BroadcastChannel's OWN IDL, with no includes statement anywhere — so a
-       bit named after the mixin would be carried by an interface that does not include it. What the bit is is
-       the NAME SET, which is what a bitmask over event handler names is for and why it can serve all four.
-
-       AND THE HANDLERS ARE INSTALLABLE ON A [Global] OBJECT TODAY, WHICH IS THE PART THE RESIDUAL BELOW USED
-       TO DENY — see (5)(a), which is corrected rather than deleted. event_target_install_handlers goes through
-       `idl_install_accessor_step`, whose getter and setter are POOL MEMBERS; only the PLAIN-C forms are minted
-       through core/idl_args.c's idl_mint_plain_getter, which is the mint that wraps a global attribute in
-       §3.7.6's opening steps against the Window brand. Two doors, one of them already carrying the receiver's
-       interface as data. */
+    /* DedicatedWorkerGlobalScope's own members, on the global, ahead of the interface objects as §3.8 orders them.
+       EH_PORT names HTML §9.4.3 "The MessageEventTarget mixin"'s two handlers, `onmessage` and `onmessageerror`;
+       BroadcastChannel declares the same two without the mixin, so the bit is not named after it. */
     event_target_install_handlers(ctx, g, EH_PORT);
-    /* …AND §9.4.3's SET, ON THE OTHER OBJECT, over whichever rows THAT bit turned out to name. Two calls
-       naming the two members stood here and were the second copy the audit's own banner argues against; what
-       they could not see is a row newly given EH_PORT, which would be installed on this global and audited by
-       nothing. Same walk, same three objects, different bit and different arm. */
     WGS_ASSERT_HANDLERS_PLACED(ctx, EH_PORT, WGS_ON_GLOBAL, g, dwgs_p, wgs_p);
-    /* §10.2.1.2's postMessage, a regular operation of the [Global] interface, so §3.8's create-instance arm
-       defines it on the global itself. */
     idl_install_method(ctx, g, "postMessage", g_id_post);
 
-    /* §3.8's define the global property references, step 3.1 — for both interfaces, because both are exposed
-       in this realm and §3.8's population is every interface that is, not every interface that has a member
-       here. `WorkerGlobalScope` is `[Exposed=Worker]` and this realm's global names contain `Worker`;
-       `DedicatedWorkerGlobalScope` is `[Exposed=DedicatedWorker]` and they contain that too. Neither declares
-       a constructor — §3.3.8 [Global] forbids one on the second ("the interface must not define a constructor
-       operation") — so idl_interface_object's illegal-constructor mint is §3.7.1's object for both, and
-       `new WorkerGlobalScope()` is the TypeError a browser throws.
-       THE EXPOSURE IS THE DOOR'S ANSWER: idl_define_global_property_reference asks §3.3.7 step 1 itself,
-       keyed by the identifier it is handed, so nothing at this site re-derives what the corpus states. */
+    /* Web IDL §3.8, define the global property references step 3.1. Neither interface declares a constructor,
+       so both interface objects throw when constructed. */
     idl_define_global_property_reference(ctx, g, "WorkerGlobalScope",
                                          idl_interface_object(ctx, "WorkerGlobalScope", wgs_p));
     idl_define_global_property_reference(ctx, g, "DedicatedWorkerGlobalScope",
@@ -670,8 +260,7 @@ static void worker_global_scope_install_realm(JSContext *ctx)
 void worker_global_scope_init(JSContext *ctx)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
-    /* No finalizer and no gc_mark: the object this class is given is the realm's global, whose union has never
-       held opaque data — which is exactly what JS_SetGlobalClass refuses a class that would touch it. */
+    /* No finalizer or gc_mark: JS_SetGlobalClass refuses a class that owns opaque data. */
     JSClassDef d = { "DedicatedWorkerGlobalScope", NULL, NULL, NULL, NULL };
 
     JS_NewClassID(rt, &g_dwgs_class);
@@ -680,29 +269,16 @@ void worker_global_scope_init(JSContext *ctx)
     agent_state_class("worker_global_scope", &g_dwgs_class,
                       "HTML §10.2.1.2's DedicatedWorkerGlobalScope — the class the worker realm's global "
                       "object carries and the per-realm slot its prototype lives in");
-    /* HTML §8.2 The WindowOrWorkerGlobalScope mixin's SECOND includes statement, handed to the component that
-       asks it. §8.1.8.1 Event handlers' event handler processing algorithm step 4 reads "event's
-       currentTarget implements the WindowOrWorkerGlobalScope mixin", and the events layer holds the Window
-       half through its tree; this is the other half, and without it that step answers the mixin question with
-       the Window brand and denies a worker global the five-argument invocation §10.2.1.1's `attribute
-       OnErrorEventHandler onerror` gives it.
-       AGENT-SCOPED, NOT PER REALM: the brand is the class id declared on the line above, which is the agent's,
-       so a second registration per worker realm would be the second claimant that entry aborts on. */
+    /* The event handler processing algorithm (HTML §8.1.8.1) asks whether currentTarget implements
+       WindowOrWorkerGlobalScope; this registers the worker half. Per agent, because the class id is. */
     event_target_set_worker_global_scope_terms(wgs_event_implements);
-    /* WEB IDL §3.7.3's NOT-[Global] ARM, HANDED TO THE LAYER THAT MAY NOT NAME THIS DIRECTORY. A member of
-       `WorkerGlobalScope` — which is every member its `includes WindowOrWorkerGlobalScope` and
-       `includes FontFaceSource` bring, as §2.3 Interface mixins makes them — is defined on the object
-       worker_global_scope_proto returns, and the component that OWNS such a member (core/crypto/crypto.c's
-       `crypto`, core/indexeddb/indexed_db.c's `indexedDB`) must not have to know that. core/idl_args.c asks
-       §3.7.3's conditional against browser/idl_exposure.h's generated band and calls this function only when
-       the band says the realm's own [Global] interface does not declare the name, so a Window realm never
-       reaches it and a worker realm always does. AGENT-SCOPED for the same reason the line above is: the
-       function is realm-aware and answers JS_UNDEFINED where there is no such object. */
+    /* Where core/idl_args.c puts a member the realm's own [Global] interface does not declare. Per agent: the
+       function reads the realm it is given. */
     idl_set_global_ancestor_terms(worker_global_scope_proto, worker_global_scope_implements,
                                   "WorkerGlobalScope");
     {
-        /* §10.2.1.2 declares both overloads exactly as §9.4.4 does for MessagePort, so the same two positions:
-           the message, then the sequence-or-dictionary split with StructuredSerializeOptions' one member. */
+        /* The two overloads, as MessagePort declares them (HTML §9.4.4): the message, then a sequence or a
+           dictionary. */
         static const IdlArgType POST_ARGS[2] = { IDL_ANY, IDL_SEQUENCE_OBJECT_OR_DICT };
         static const IdlDictMember POST_OPTS[] = { { "transfer", IDL_SEQUENCE_OBJECT, false, NULL, 0 } };
 
@@ -718,320 +294,51 @@ void worker_global_scope_init(JSContext *ctx)
 void worker_global_scope_free(JSRuntime *rt)
 {
     (void)rt;
-    /* GIVEN BACK BEFORE core/events/event_target.c's own release, which asserts it: this row is declared AFTER
-       `event_target` in core/platform.c's list, and its reverse-declaration order is what makes that ordering
-       a checked fact rather than a remembered one. */
+    /* Before event_target's release, which asserts these terms were given back. core/platform.c declares this
+       component after `event_target` and releases in reverse. */
     event_target_set_worker_global_scope_terms(NULL);
     idl_set_global_ancestor_terms(NULL, NULL, NULL);
-    /* The prototype is the REALM's — quickjs frees the per-context class-proto array with the context — so
-       there is no reference here to give back, only the handle. THE LAST LINE, per core/agent_state.h. */
     agent_state_undo("worker_global_scope");
 }
 
-/* ---- WHAT §10.2.1.1 AND §10.2.1.2 STILL OWE ---------------------------------------------------------------
- *
- * Each of these is a NAMED RESIDUAL and not a `DFAIL`: the code above is correct for what it does and narrower
- * than the two sections, so there is no state to crash on — the crash would fire on a realm this file builds
- * correctly. Each states what is not covered, what the next diff builds, and how its absence shows.
- *
- * (1) §10.2.1.1's `location`. NOT COVERED: `readonly attribute WorkerLocation location`, whose value
- *     §10.2.1.1 states as "the WorkerLocation object whose associated WorkerGlobalScope object is the
- *     WorkerGlobalScope object". NEXT DIFF: HTML §10.3.3 "The WorkerLocation interface" as a component under
- *     this directory, over the WorkerGlobalScope's own §10.2.1.1 `url` — which is itself unset, because
- *     §10.2.6 "Creating workers" is what sets it. ABSENCE SHOWS AS: `self.location` is `undefined` in a worker
- *     realm and `"location" in self` is false, where a browser answers a WorkerLocation.
- *
- * (2) §10.2.1.1's `navigator`. NOT COVERED: `readonly attribute WorkerNavigator navigator`. NEXT DIFF: HTML
- *     §10.3.2 "The WorkerNavigator interface". ABSENCE SHOWS AS: `self.navigator` is `undefined`, so a
- *     bundle's `navigator.userAgent` read throws a TypeError on its first line in a worker.
- *
- * (3) §10.2.1.1's `importScripts`. NOT COVERED: `undefined importScripts((TrustedScriptURL or USVString)...
- *     urls)`. NEXT DIFF: HTML §10.3.1 "Importing scripts and libraries", which is a fetch and an execution per
- *     URL and therefore a step machine on the one frontier rather than a C loop. ABSENCE SHOWS AS:
- *     `typeof importScripts` is `"undefined"`, so a classic worker's first line throws.
- *
- * (4) §10.2.1.1's SIX EVENT HANDLER IDL ATTRIBUTES — `onerror`, `onlanguagechange`, `onoffline`, `ononline`,
- *     `onrejectionhandled`, `onunhandledrejection` — ARE BUILT, and this entry is kept because two of the
- *     three things it said are now false and a reader who re-derives them will re-introduce them. It said
- *     "none of the six is installed" and that the NEXT DIFF was a new EH_WORKER_GLOBAL_SCOPE bit; that bit
- *     exists, it is carried by exactly those six rows of core/events/event_target.c's handler list, and the
- *     install is at §3.7.3's not-[Global] arm above with a placement audit that DERIVES the set from those
- *     rows. Its third claim was RIGHT and is why the member was worth building: `onerror` needed nothing
- *     beyond the bit, because §8.1.8.1's step 4 had already stopped asking the Window brand.
- *     WHAT IS STILL OWED IS NOT A MEMBER AND IT IS NOT THE REALM EITHER, AND THE SENTENCE THAT STOOD HERE
- *     SAYING OTHERWISE WAS FALSE WHEN IT WAS WRITTEN. It said that no host in this build calls
- *     realm_install_intrinsics with `DedicatedWorkerGlobalScope`, so that the exposure gate at the top of
- *     worker_global_scope_install_realm returns before anything it builds is built, and that the install
- *     itself had never executed in any realm. (Its words are not reproduced as a quotation because a quoted
- *     run spanning several comment lines is read by engine/citegen.mjs as a QUOTATION OF THE SPEC the
- *     nearest citation names, and this tree's own retired prose then reports as a fabricated one.)
- *     test_forced.c's exposure_selftest has made that call TWICE, for two realms, since the commit that added
- *     the §8.1.3.5 branch — which is an ANCESTOR of the commit that wrote the sentence. So the gate does not return, and the six accessors, the `self` accessor, the
- *     two prototypes, the two interface objects and every placement assert in this file have run on every
- *     build since.
- *     IT IS KEPT RATHER THAN DELETED BECAUSE THE METHOD IS WHAT THE NEXT READER WOULD COPY, and the method is
- *     the whole finding: this was not a claim that went stale as the tree moved — the tree had not moved —
- *     it is a claim that was never checked, because its author asked WHICH HOST BUILDS A WORKER REALM by
- *     picturing the shipped entry point instead of grepping the call. A fixture IS a host here: `main.c` and
- *     `test_forced.c` are ALTERNATIVES, each owning the program's entry, and the smoke the build runs is the
- *     second one. The check was one `git grep realm_install_intrinsics`, and it answers at the writing
- *     revision and not only today.
- *     WHAT WAS ACTUALLY OWED WAS EXECUTION. A realm existed and no SCRIPT had ever run in one, so every
- *     member's BODY was unexercised: `self`'s answer, its Web IDL §3.7.6 Attributes brand check, the class
- *     string a page reads through `Object.prototype.toString`, the brand a page reads through `instanceof`,
- *     and the six accessors' getter and setter. Those are facts about what a CALL answers and no
- *     descriptor read can decide one. test_forced.c's exposure_selftest now runs a program in that realm as
- *     a flow, under two schedules, and asserts all seven.
- *     HTML §8.1.8.1 Event handlers' special error event handling is reached on a worker global: a listener's
- *     uncaught exception in a worker realm enters HTML §8.1.4.6 Runtime script errors, which fires `error` at
- *     the realm's global, where `self.onerror` is installed. A worker program's own uncaught throw does not
- *     reach it yet (solver/engine.c's flow_step_agent states that residual).
- *     WHAT IS NOT A RESIDUAL HERE, stated because the reflex is to read it as one: `languagechange`,
- *     `offline` and `online` are dispatched by no algorithm in this build — but nor are they for `Window`,
- *     where the identical three rows have carried EH_WINDOW all along, so installing them on a second
- *     declaring interface adds no shape-only member that was not already this list's standing state. The
- *     three that DO have a producer reach the worker global unchanged: core/events/report_exception.c fires
- *     `error` and core/html/unhandled_rejection.c fires `unhandledrejection` and `rejectionhandled`, each at
- *     JS_GetGlobalObject of the running realm rather than at a Window.
- *
- * (5) §10.2.1.2's `name`, `postMessage` and `close` — the three members the interface DECLARES IN ITS OWN IDL
- *     BLOCK, as against the two its MessageEventTarget include brings, which are installed above. NOT
- *     COVERED: `name` and `close`; `postMessage` is installed above. Separate things block the two — and (e)
- *     is a third member of the same §3.8 arm that no reading of §10.2.1.2 can find, because another standard
- *     declares it in a partial:
- *       (a) THE SHARED ONE, WHOSE SCOPE THIS ENTRY GOT WRONG AND WHICH IS WHY `onmessage` LANDED WITHOUT IT.
- *           Web IDL §3.7.6's create an attribute getter step 1.1.2.3 throws "if jsValue does not implement
- *           target", and core/idl_args.c's idl_attribute_this resolves the receiver through
- *           core/frame/window_proxy.c and throws a TypeError naming interface Window. THE CLAIM THAT USED TO
- *           STAND HERE — that this is the step every attribute installed on a realm's [Global] object is
- *           minted through — IS FALSE, and it is the shape CLAUDE.md's §AN-OVER-CLAIM-IS-REFUTABLE names: an
- *           absolute about every member of a population, written from one door. There are TWO doors.
- *           idl_mint_plain_getter takes the Window-branded wrapper only `if (on_global)`, and it is reached
- *           only by the PLAIN-C-getter forms — idl_install_accessor, idl_install_accessor_no_user_code,
- *           idl_install_replaceable and idl_install_replaceable_value. `idl_install_accessor_step`, whose
- *           getter and setter are POOL MEMBERS, mints through idl_mint_accessor and never touches it; a pool
- *           member's receiver brand is per-member DATA (`idl_this_iface`), which is the very repair this entry
- *           says the next diff must build and which that half of the machine already has. §10.2.1.2's
- *           `onmessage`/`onmessageerror` are step accessors, so they are installed above and this blocks
- *           nothing about them.
- *           WHAT IT DOES STILL BLOCK is every PLAIN-C attribute ON A WORKER GLOBAL, which is `name` here
- *           (`[Replaceable]`, so idl_install_replaceable). IT NO LONGER BLOCKS RESIDUAL (7), AND THAT CLAUSE
- *           IS CORRECTED RATHER THAN DROPPED because the reasoning that put it here is the reasoning a
- *           reader repeats: every WindowOrWorkerGlobalScope attribute is declared by `WorkerGlobalScope`,
- *           which is NOT [Global], so §3.7.3's not-[Global] arm places it on the PROTOTYPE and it is not on a
- *           global at all — idl_install_replaceable_on states its `target` there and idl_install_accessor
- *           mints a plain getter raw, so neither reaches this step. What blocks (7)'s members now is that
- *           each is a member of a component that has not asked for that object yet.
- *           NEXT DIFF: §3.7.6 step 1.1.2.3's `target` becomes THIS realm's [Global] interface — THE BRAND
- *           ALONE, WHICH IS ONE DATUM AND NOT THREE. This clause used to say the receiver resolution AND the
- *           brand both had to come from that interface, and two of the three opening steps refute it, each by
- *           its own body rather than by where it was written: 1.1.2.1 is window_proxy_this_object, which
- *           returns the realm's global for an absent receiver and otherwise dups the one it was handed,
- *           naming no interface at all — js_wgs_self above writes those same two lines by hand for a
- *           WorkerGlobalScope receiver — and 1.1.2.2 is window_proxy_security_check, whose own first step
- *           returns for a receiver that is neither a Window nor a Location, so it falls through for any other
- *           interface already. Only 1.1.2.3, window_proxy_implements_window, is Window's. The cost of the old
- *           clause was a repair priced at three mechanisms rather than one, which is the only thing about
- *           the SIZE of this work that correction moves. idl_attribute_this asserts exactly that gap at its own head —
- *           a DCHECKF over idl_global_names_are_window(realm_global_names(ctx)) — so the crash names the
- *           repair from inside the file that owes it, and the retired argument beside it (that Window was the
- *           only [Global] interface here) is recorded there rather than left standing.
- *           AND THE LAYERING IS THE REASON IT IS NOT ONE DIFF WITH THIS ONE. The brand that `target` would
- *           have to be for a worker realm is worker_global_scope_implements, which lives in THIS directory,
- *           and core/idl_args.c may not include core/workers/ — core/ depending on workers/ inverts the
- *           dependency and would make every host that installs an attribute link the worker layer. So the
- *           brand travels as DATA the realm's [Global] interface STATES, registered where the realm is built,
- *           the way core/events/event_target.h's event_target_set_click_terms already hands a component's
- *           predicate to a layer that must not name it. THAT SHAPE IS NOW BUILT AND THIS ARM IS NOT SERVED BY
- *           IT, which is the distinction to keep rather than to read as progress:
- *           idl_set_global_ancestor_terms carries this component's brand to core/idl_args.c exactly as
- *           described — and it is §3.7.3's NOT-[Global] arm's brand, the one a member on
- *           `WorkerGlobalScope.prototype` needs. What (a) is about is §3.8's arm, a member on the worker
- *           GLOBAL, where `target` is the instance's own [[PrimaryInterface]] and the registration above has
- *           nothing to say: its predicate answers for `WorkerGlobalScope` and the receiver there implements
- *           `DedicatedWorkerGlobalScope`. So the transport exists and the datum for this arm does not, which
- *           is a smaller residual than it was and is not this one discharged.
- *           ABSENCE SHOWS AS: a PLAIN-C attribute installed on a worker global reaches that DCHECKF in a dev
- *           build, and in a release build throws "does not implement interface Window" when read from its own
- *           realm's global object — and NEITHER happens for a step accessor, which is what makes the two doors
- *           distinguishable by a one-line probe rather than by reading the mint.
- *       (b) `name` HAS NO PRODUCER. §10.2.1.1 says "A WorkerGlobalScope object has an associated name (a
- *           string). It is set during creation", and the algorithm that does the setting is HTML §10.2.4
- *           "Processing model"'s run a worker, whose own step is "Set worker global scope's name to
- *           options["name"]". core/workers/worker.c's run a worker converts WorkerOptions' `name` and stores it
- *           nowhere, because the member that would read it is blocked by (a).
- *           THE NUMBER HERE WAS §10.2.6 "Creating workers", WHOSE TITLE IS EXACTLY RIGHT AND WHICH DEFINES NO
- *           SUCH ALGORITHM: §10.2.6.3 Dedicated workers and the Worker interface is where the constructor
- *           CALLS run a worker, and §10.2.4 is where run a worker IS. citegen caught it; a reader who looked
- *           §10.2.6 up would have found a real heading about creating workers and stopped. NEXT DIFF: (a), then
- *           the name stored by run a worker and read by this member. ABSENCE SHOWS AS: `self.name`
- *           is `undefined` where a browser answers the string the `Worker` constructor was given.
- *       (d) `close` NEEDS A FLAG THAT HAS NOWHERE TO LIVE. §10.2.1.2's "The close() method steps are to close
- *           a worker given this", and close a worker's two steps are to "discard any tasks that have been
- *           added to workerGlobal's relevant agent's event loop's task queues" and to set the closing flag,
- *           which §10.2.2 "The event loop" declares: "Each WorkerGlobalScope object has a closing flag which
- *           must be initially false". Both operands are the WORKER's event loop, whose record each agent
- *           owns (core/agent.h's install column, run for the worker agent run a worker obtains). NEXT DIFF: this
- *           member, discarding the worker agent's queued tasks and setting the flag on its event loop record.
- *           ABSENCE SHOWS AS: `typeof
- *           self.close` is `"undefined"`.
- *       (e) `onrtctransform` IS THE ONLY MEMBER OF THIS INTERFACE'S OWN SURFACE THAT NO PARAGRAPH IN THIS FILE
- *           NAMED, and the reason is worth more than the member: it is declared by a PARTIAL in ANOTHER
- *           STANDARD, so every count in this list was taken by reading §10.2.1.2 and every one of them missed
- *           it. engine/idlgen.mjs, which flattens the partials, is what surfaced it.
- *           NOT COVERED: `attribute EventHandler onrtctransform`, declared by WEBRTC ENCODED TRANSFORM §6.4
- *           "Events" in its `partial interface DedicatedWorkerGlobalScope`. Its OBJECT is already settled and
- *           is this global by §3.8's arm, exactly as (a)-(d)'s are: browser/idl_exposure.h's generated band
- *           carries the name as IDL_GLOBAL_DEDICATEDWORKER.
- *           IT IS NOT AN idl_members_excluded DECLARATION EITHER, WHICH IS THE REFLEX AND WOULD FABRICATE A
- *           CONDITION. That entry's contract is a member whose existence the SPEC makes conditional in prose,
- *           with its `why` being the spec sentence; §6.4 states an IDL block and no condition over this member
- *           at all, so declaring it excluded would assert of a standard something no sentence of it says.
- *           WHAT BLOCKS IT IS A PRODUCER. The one step
- *           in that standard that fires the event is WEBRTC ENCODED TRANSFORM §5.2 "Constructor"'s
- *           "Fire an event named rtctransform using RTCTransformEvent with transformer set to transformer on transformer's relevant global object",
- *           and the constructor it is a step of is §5 "RTCRtpScriptTransform interface"'s `[Exposed=Window]`
- *           one, whose argument is a `Worker` (HTML §10.2.6.3, built in core/workers/worker.c). It is the only
- *           member on this arm whose ordering is decided outside HTML.
- *           NEXT DIFF: NOT THIS MEMBER, which is the whole content of the entry rather than a deferral inside
- *           it. Installing the handler ahead of its producer is what §NO STUBS and CLAUDE.md's
- *           partially-built-interface rule forbid together: a worker bundle that guards on
- *           `"onrtctransform" in self` would read TRUE here and register a handler for an event no algorithm
- *           in this build can fire, abandoning the branch that works for one that cannot — and §5's
- *           `RTCRtpScriptTransform` and §6's `RTCRtpScriptTransformer` are both outside idlgen's audited set
- *           entirely, so there is nothing for the true branch to reach. The diff that makes that branch
- *           survivable is those two interfaces; this member is the LAST of it
- *           and not the first.
- *           HOW ITS ABSENCE SHOWS: in a worker realm `"onrtctransform" in self` is false where a browser
- *           answers true, and the name stands in engine/idlgen.mjs's ABSENT list for this interface — which is
- *           the only instrument in this tree that reads the partial at all, and is where it was found.
- *           RETIREMENT: this record goes when `RTCRtpScriptTransform` carries a Web IDL §3.7.3 tag in this
- *           tree, because the member is an ordinary gap with a producer from that moment and owes no entry.
- *
- (7) THE MIXINS BOTH INTERFACES INCLUDE, WHICH IS THE LARGEST OF THESE AND THE ONE THIS LIST DID NOT NAME
- *     UNTIL engine/idlgen.mjs WAS RUN. NOT COVERED: `WorkerGlobalScope includes WindowOrWorkerGlobalScope`
- *     (HTML §8.2 "The WindowOrWorkerGlobalScope mixin") and `includes FontFaceSource`, and
- *     `DedicatedWorkerGlobalScope includes AnimationFrameProvider` (HTML §8.12 "Animation frames"). Its fourth
- *     include, `MessageEventTarget`, is BUILT — see the install above; this entry named it while it was not,
- *     and it is struck here rather than left to read as owed. Web IDL §2.3 "Interface mixins"
- *     is what makes each of those a member here and not a separate surface: "An includes statement is a
- *     definition (matching IncludesStatement) used to declare that all objects implementing an interface I
- *     (identified by the first identifier) must additionally include the members of interface mixin M
- *     (identified by the second identifier)." So every one of them is owed exactly as a declared member is. That is roughly twenty names, and it dwarfs (1)-(5) put together.
- *     NEXT DIFF: none of them alone — each mixin member belongs to the component that already owns it for
- *     Window (core/timing/timer.c's four timer names, core/fetch/fetch.c's `fetch`, core/structured_clone.c's
- *     `structuredClone`), so what this owes is a per-realm install in each of those components rather than a
- *     line here. THE SUBPROBLEM UNDERNEATH THEM IS NO LONGER (5)(a), AND THE SENTENCE IS REWRITTEN RATHER
- *     THAN DELETED BECAUSE ITS REASONING IS WHAT A READER REPEATS. It said each of these is an own property of
- *     a [Global] object and would be minted through the Window brand at step 1.1.2.3 — and the first half is
- *     what was wrong: `WorkerGlobalScope` is NOT [Global], so §3.7.3's not-[Global] arm puts every one of
- *     them on this file's `wgs_p` and none of them on a global. The banner over `g_dwgs_class` holds the arm
- *     that was owed and it is built; what each of these members needs now is the two lines
- *     core/timing/performance.c and core/indexeddb/indexed_db.c write, in its own component. (5)(a) is still
- *     the subproblem under the five members §10.2.1.2 DECLARES, which really are own properties of the
- *     global. (The earlier correction that stands is the second half: step 1.1.2.3's brand, never the
- *     receiver resolution, which names no interface at all.)
- *     AND `the two lines core/timing/performance.c and core/indexeddb/indexed_db.c write` IS NO LONGER WHAT
- *     THEY WRITE — corrected here because this clause is the LIST a reader builds from, so a stale remedy in
- *     it is executed rather than merely read. Each of those components wrote five lines that asked
- *     worker_global_scope_proto for an object and branched on whether one came back; both now write ONE line
- *     naming their own member and no realm kind at all, and NEITHER INCLUDES THIS HEADER ANY MORE. The line
- *     is `idl_install_accessor(ctx, idl_global_member_target(ctx, global, "<member>"), …)` for a plain
- *     readonly attribute and `idl_install_replaceable_member(ctx, global, "<member>", …)` for a
- *     [Replaceable] one, the second resolving §3.7.6's `target` from the same registration that supplied the
- *     object. So what each member of this residual owes is one line in its own component and nothing here.
- *     AND THAT LAST SENTENCE IS FALSE OF EVERY MEMBER THIS RESIDUAL STILL OWES, WHICH IS A CORRECTION AND NOT
- *     A REFINEMENT — it is kept rather than deleted because it is TRUE of the three that are done and a
- *     reader who re-derives the remedy from them will write it again. One line is what a member costs when its
- *     component ALREADY HAS a per-realm install column: `crypto`, `indexed_db` and `performance` each register
- *     a realm intrinsic through core/realm.h, so the only thing their conversion changed was the TARGET of an
- *     install that already ran in every realm. Every remaining member's component has no such column — its
- *     install is a thunk in core/platform.c's per-DOCUMENT one, which asserts its realm's Web IDL §3.3.8
- *     [Global] global names are `Window` and which a worker realm therefore NEVER REACHES. So the target was
- *     never the thing that was wrong: THERE WAS NO CALL. A reader who obeys the sentence above and edits the
- *     target alone has written a line that does not execute in the realm this entry is about, and nothing
- *     says so. Derive the split rather than trusting either sentence:
- *       `git grep -n realm_declare_intrinsic -- '*<component>.c'`
- *     answers for the component that owns the member; an empty answer means the conversion is a COLUMN MOVE
- *     (register the intrinsic, route the install through idl_global_member_target, delete the per-document
- *     thunk AND the row's install entry) and not a one-line edit. core/structured_clone.c is the worked
- *     example and HTML §2.7.11 "Structured cloning API"'s `structuredClone` is the first member to take it.
- *     AND THE MOVE IS NOT AVAILABLE TO EVERY MEMBER EITHER, WHICH IS THE SECOND HALF THE SENTENCE HID: it is
- *     available exactly where the member's value is computable in a realm that has no Document. `fetch` has
- *     taken the move: its client is the worker's environment record (core/dom/document.c answers the base URL,
- *     referrer source and policy container for a worker realm) and its receiver resolution has a worker arm.
- *     `origin` still owes §10.2.6.2 "Script settings for workers"' creation URL as entry (1) names it. `isSecureContext` HAS its operand — core/realm.h answers
- *     §8.1.3.5 "Secure contexts" step 1.2.1 for a worker realm — and its GETTER does not: core/frame/window.c's
- *     resolves a receiver through core/frame/window_proxy.c's navigable and asserts it is this realm's, which
- *     a worker has none of, so that member owes a getter before it owes a column. `crossOriginIsolated` owes
- *     NEITHER: core/frame/agent_cluster.c's getter ignores its receiver entirely and reads the cluster off the
- *     realm, so it is a column move like `structuredClone`'s — with one extra step, because the function that
- *     installs it installs HTML §7.1.2's `originAgentCluster` beside it, which browser/idl_exposure.h states
- *     as `Window` alone. Routing BOTH through idl_global_member_target is what separates them and needs no
- *     realm test: §3.3.7 [Exposed] step 1 refuses the Window-only member at the door in a worker realm and
- *     sends the other to §3.7.3's prototype. (Read the getter before believing either half of this sentence;
- *     the pair was first written here with BOTH getters called receiver-bound and one of them is not.)
- *     `btoa`, `atob`, `createImageBitmap`, `scheduler`, `caches`, `trustedTypes` and `fonts` are installed for
- *     NO realm today, so they are ordinary absences and owe this entry nothing at all.
- *     AND `reportError` WAS IN THAT LIST AND HAS LEFT IT, WHICH MOVES IT OUT OF THIS ENTRY IN THE DIRECTION THE
- *     LIST CANNOT EXPRESS — the sentence is kept above with the name struck from it rather than rewritten in
- *     place, because `installed for NO realm today` is what a reader re-derives from an ABSENT count and it is
- *     the reasoning that made the name ordinary. core/frame/window.c installs it for a Window realm now,
- *     through idl_global_member_target exactly as this entry prescribes, so the OBJECT question is settled
- *     here too: §8.2's members reach §3.7.3's not-[Global] arm through `WorkerGlobalScope` and this file's
- *     `wgs_p` is what that call already answers. WHAT BLOCKS IT IS NOT THIS ENTRY AND NOT A COLUMN MOVE.
- *     HTML §8.1.4.6 Runtime script errors STEP 7.2 is "If global implements DedicatedWorkerGlobalScope, queue
- *     a global task on the DOM manipulation task source …", and core/events/report_exception.c states that
- *     step as a PRODUCER ASSERTION rather than as code — over the path `DedicatedWorkerGlobalScope`, which is
- *     a §3.8 global property reference this file defines. So a worker realm reporting an exception nothing
- *     cancelled meets that assertion on its FIRST call, and installing the member here ahead of step 7.2 is
- *     the partially-built interface §NO STUBS forbids: a worker bundle's `if (self.reportError)` flips TRUE
- *     onto a branch no realm in this build can finish, abandoning the fallback that works today.
- *     NEXT DIFF FOR IT: report_exception.c's own step-7.2 entry — step 5's `omitError` parameter that
- *     report_exception_run does not take, and step 7.2's global task at the worker's owner — and THEN one line
- *     here. It is the LAST of that work and not the first, and it is ordered outside HTML §10.2.4's run a
- *     worker rather than behind it, because the member needs no worker EVENT LOOP and no `url`.
- *     HOW ITS ABSENCE SHOWS, distinctly from the names still in the list above: `typeof reportError` reads
- *     `"undefined"` in a realm whose global object implements `DedicatedWorkerGlobalScope` while reading
- *     `"function"` in a Window realm of the same agent, so engine/idlgen.mjs charges ONE member ABSENT on
- *     these two interfaces and on neither of Window's rows — one declaration, three placements, split.
- *     ABSENCE SHOWS AS: `typeof setTimeout` is `"undefined"` in a worker realm, so the very first line of most
- *     bundled worker code throws — and, in the auditor rather than the engine, as the ABSENT counts idlgen
- *     prints against these two interfaces, which were ZERO before this component existed because an interface
- *     with no §3.7.3 tag anywhere is outside its audited set entirely.
- *
- * (8) A COST THIS DIFF IMPOSES ON THE AUDITOR AND NOT ON THE ENGINE, recorded because it will be read as a
- *     regression by whoever runs idlgen next. Making DedicatedWorkerGlobalScope the SECOND [Global] interface
- *     in this tree leaves idlgen unable to attribute the members core/frame/window.c installs on its `g`: it
- *     reports them UNPROVEN, saying in its own words that the receiver is reached conditionally from two
- *     tagged prototypes — which is the auditor's message and not any standard's — because both [Global]
- *     interfaces declare names like `name`, `postMessage` and `close` and a static walk cannot say which
- *     global a variable is. Nothing about those installs changed. NEXT DIFF: nothing here — the repair is in
- *     the auditor, which must attribute a [Global] install by the realm the install site states rather than by
- *     the member's name, and engine/idlgen.mjs is outside this component. HOW IT SHOWS: the UNPROVEN category
- *     in idlgen's verdict, with every row naming a core/frame/window.c line and no row naming this file.
- *     THE `because` CLAUSE ABOVE WAS ALREADY THE RIGHT DISCRIMINATOR AND THE AUDITOR DID NOT HAVE IT — that
- *     half is built, and it is recorded here rather than left to read as owed. `both [Global] interfaces
- *     declare names like name, postMessage and close` is TRUE of the five members this interface's own IDL and
- *     its AnimationFrameProvider include declare, and FALSE of the ten its WindowOrWorkerGlobalScope include
- *     brings, whose host interface is WorkerGlobalScope — which is not [Global], so Web IDL §3.8 Platform
- *     objects implementing interfaces can never put one of them on a global at all: its arm reads "Define the
- *     regular operations of interface on instance, given realm", OF INTERFACE being the instance's own
- *     [[PrimaryInterface]], and the inherited interfaces enter that algorithm only in the loop that copies
- *     UNFORGEABLES. idlgen's attribution join now asks that, so those ten left the blind spot and are charged
- *     ABSENT on this interface as well as on WorkerGlobalScope.
- *     WHAT IS STILL OWED IS THE REALM AND ONLY THE REALM, which is the half no source reader can close: for a
- *     name BOTH [Global] interfaces declare, nothing in the C says which realm the install ran in. That is the
- *     runtime invariant idlgen's own global-object blind spot names — a per-realm record of the member names
- *     installed ON THE GLOBAL, asserted where the target object is in hand and read back against the realm's
- *     own stated [Global] identifier. HOW THE REMAINDER SHOWS: the UNPROVEN rows against this interface are
- *     now exactly the members it DECLARES, so a row here naming a member it merely inherits is that join
- *     having been widened back.
- *
- * (6) §3.7.3's IMMUTABLE PROTOTYPE. NOT COVERED: §3.7.3 gives a [Global] interface's prototype object — and
- *     every prototype object in its inheritance chain — "the internal methods ... specific to immutable
- *     prototype exotic objects", which the two objects above are not. NEXT DIFF: an immutable-prototype form
- *     of the two mints here, which core/frame/window.c owes at §7.2.2 for the identical reason and by the
- *     identical §3.7.3 sentence, so it is ONE mechanism and not two. ABSENCE SHOWS AS:
- *     `Object.setPrototypeOf(WorkerGlobalScope.prototype, null)` succeeds in this engine and throws a
- *     TypeError in a browser. */
+/* Named residual: WorkerGlobalScope's `location`. Not covered: the attribute and its WorkerLocation. Next diff
+   builds: HTML §10.3.3 "The WorkerLocation interface" over the worker global scope's url, which run a worker
+   must first set. Absence shows as: `"location" in self` is false in a worker. */
+
+/* Named residual: WorkerGlobalScope's `navigator`. Not covered: the attribute and its WorkerNavigator. Next
+   diff builds: HTML §10.3.2 "The WorkerNavigator interface". Absence shows as: `navigator.userAgent` throws in
+   a worker. */
+
+/* Named residual: WorkerGlobalScope's `importScripts`. Not covered: the operation. Next diff builds: HTML
+   §10.3.1 "Importing scripts and libraries" as a step machine, since it fetches and runs a script per URL.
+   Absence shows as: `typeof importScripts` is "undefined" in a classic worker. */
+
+/* Named residual: DedicatedWorkerGlobalScope's `name`. Not covered: the attribute, which is [Replaceable] on
+   the global. Next diff builds: idl_attribute_this's brand for a realm whose [Global] interface is not Window,
+   stated by that interface, since core/idl_args.c may not include this directory; then run a worker (HTML
+   §10.2.4 "Processing model") stores options["name"], which core/workers/worker.c converts and drops. Absence
+   shows as: `self.name` is undefined in a worker given a name, and a plain C attribute installed on this global
+   aborts in idl_attribute_this. */
+
+/* Named residual: DedicatedWorkerGlobalScope's `close`. Not covered: the operation. Next diff builds: close a
+   worker, which discards the worker event loop's queued tasks and sets the closing flag of HTML §10.2.2 "The
+   event loop" on the agent's event loop record. Absence shows as: `typeof self.close` is "undefined". */
+
+/* Named residual: DedicatedWorkerGlobalScope's `onrtctransform`, from WebRTC Encoded Transform §6.4 "Events".
+   Not covered: the attribute. Next diff builds: RTCRtpScriptTransform and RTCRtpScriptTransformer first, because
+   the former's constructor is the only producer of the event and a page that detects the handler would otherwise
+   wait for an event nothing fires. Absence shows as: `"onrtctransform" in self` is false in a worker. */
+
+/* Named residual: the mixin members (HTML §8.2 "The WindowOrWorkerGlobalScope mixin" and §8.12 "Animation
+   frames"). Not covered: the timers, `queueMicrotask`, `reportError`, `origin`, `isSecureContext`,
+   `crossOriginIsolated`, `requestAnimationFrame` and `cancelAnimationFrame`, whose components install them per
+   Document, which a worker realm never has. Next diff builds: in each of those components, a realm intrinsic
+   (realm_declare_intrinsic) that installs on idl_global_member_target's object in place of the per-Document
+   install, as core/structured_clone.c does. `origin` also needs the worker's settings object, and
+   `isSecureContext` a getter that does not resolve a navigable. Absence shows as: `typeof setTimeout` is
+   "undefined" in a worker. */
+
+/* Named residual: immutable prototypes (Web IDL §3.7.3). Not covered: the prototype object of a [Global]
+   interface, and each one it inherits from, is an immutable prototype exotic object. Next diff builds: an
+   immutable-prototype mint, which core/frame/window.c needs too. Absence shows as:
+   `Object.setPrototypeOf(WorkerGlobalScope.prototype, null)` succeeds. */

@@ -1408,8 +1408,8 @@ for (const [iface, paths] of AUDITED) {
      install of `setTimeout` was read as possibly being ITS member and left its gap unreported: the ABSENT
      column understated by exactly the inherited mixin, and the blind-spot band held rows nothing about a
      running realm could ever decide differently.
-     IT IS ALSO WHAT WOULD MASK THE WRONG-TARGET INSTALL. core/workers/worker_global_scope.c's residual (7)
-     names the next diff for these members as "a per-realm install in each of those components", and the
+     It is also what would mask the wrong-target install. core/workers/worker_global_scope.c's mixin
+     residual names the next diff for these members as a per-realm install in each component that owns one, and the
      tempting spelling of that is the one every Window component already has — onto the global. That install
      would be a §3.8 violation whose only symptom is a descriptor read; under the chain test it would CLEAR
      DedicatedWorkerGlobalScope's row while WorkerGlobalScope.prototype stayed empty. Under this one it stays
