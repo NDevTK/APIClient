@@ -3216,18 +3216,9 @@ const LEVELLED = /^[a-z]+(-[a-z0-9]+)*-[0-9]+$/;
  * two-word tail `in xml` then falls through to XML 1.0 — which does not have a §6.2, so a correct citation of
  * Namespaces in XML was reported as a section the standard does not have. The AFTER text is already flattened
  * this way before its term is read; the BEFORE text was not, and that asymmetry was the bug. */
-/* THE FOUR SHAPE PATTERNS THAT READ `Module` AND `Level` ARE CASE-INSENSITIVE, AND THAT IS NOT TIDINESS —
-   THEY ENUMERATED TWO CASINGS AND THIS TREE WRITES A THIRD. classifyAnchor lowercases every token it
-   compares, so the NAME half of the anchor layer has always been case-blind; only these SHAPE regexes were
-   not, and they spelled `(?:Module|module)` and `(?:Level|level)` — which is every casing except the one
-   this codebase uses for a banner. `event_target.c` writes `CSS ANIMATIONS MODULE LEVEL 1 §5.3` and `CSS
-   TRANSITIONS MODULE LEVEL 1 §6.3`, both citing a section those standards title exactly as HTML titles its
-   own; with `LEVEL` matching nothing, the join never ran, the citations came back unanchored, and the file
-   vote put them at HTML — whose §5.3 is "Sample microdata vocabularies" and whose §6.3 is "Inert subtrees".
-   The term `event handlers` then reported both as misattributed. Two accusations, a document neither comment
-   named, and the whole cause was an alternation with two arms.
-   IT IS THE `mixed` DEFECT AGAIN, ONE LAYER DOWN: a matcher keyed on a spelling the tree does not write
-   protects nothing, and an arm that never fires is indistinguishable from no arm at all. */
+/* The four shape patterns that read `Module` and `Level` are case-insensitive, as classifyAnchor is: a
+   citation whose module title is in capitals, as in a banner comment, would otherwise stay unanchored, and
+   the file vote would hand its section number to another standard. */
 const MODULE_BEFORE_LEVEL = /[ \t]+Module(?=[ \t]+Level[ \t]+[0-9]+(?:\.[0-9]+)*$)/i;
 const MODULE_BEFORE_VERSION = /[ \t]+Module(?=[ \t]+[0-9]+(?:\.[0-9]+)*$)/i;
 

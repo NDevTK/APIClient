@@ -269,11 +269,9 @@ void event_set_path(JSContext *ctx, JSValueConst ev, JSValueConst path)
     JS_FreeValue(ctx, slots);
 }
 
-/* §2.2's COMPOSED FLAG, and §2.9's FIRST EVENT PATH ITEM — the two halves DOM §4.8's get-the-parent condition
-   needs off the EVENT ("returns null if event's composed flag is unset and shadow root is the ROOT of event's
-   path's first event path item's invocation target"). The other half of that sentence is a question about the
-   TREE, and it is answered where nodes are known: this file must not learn what a node is, for the reason
-   event_target.c's own header gives — naming the DOM here makes every host that installs events link lexbor. */
+/* DOM §2.2's composed flag and, below, the first item of the event's path: what a shadow root's get the parent
+   (§4.8) needs from the event. The tree's half of that test is core/dom/node.c's, because naming the DOM here
+   would make every host that installs events link Lexbor. */
 bool event_composed(JSContext *ctx, JSValueConst ev)
 {
     return event_read_flag(ctx, ev, "composed");

@@ -1,11 +1,14 @@
-/* DOM §2.9 Dispatching events' activation behaviour, for the HTML elements that define one this engine builds:
- * HTML §4.6.5's follow the hyperlink for `a` and `area` (core/html/hyperlink.c), and §4.10.6's button and
- * §4.10.5.1.18-20's input activation behaviours (core/html/html_form.c). The events layer takes one pair, so the
- * kinds meet here and each is the element's own component's.
- *
- * An element is one kind or the other, so the dispatch picks by kind; which kind runs is fixed at the behaviour's
- * first entry and kept in `phase`, since a submission parks on the page's `submit` listeners and a listener may
- * change the element while it does. */
+/* The activation behavior of DOM §2.9 "Dispatching events", for the HTML elements that define one this engine
+   builds: following the hyperlink of an `a` or `area` (HTML §4.6.5, core/html/hyperlink.c), and the submit and
+   reset buttons of §4.10.5.1.18 to §4.10.5.1.20 and §4.10.6 (core/html/html_form.c).
+
+   An element is one kind or the other. The kind is fixed at the behavior's first entry and kept in `phase`,
+   because a submission parks on the page's `submit` listeners, which may change the element.
+
+   Named residual. Not covered: checkbox and radio inputs (HTML §4.10.5.1.15 and §4.10.5.1.16), `label` (§4.10.4)
+   and `summary` (§4.11.2). Next diff builds: the inputs' behavior, which fires `input` and `change`, with the
+   legacy-pre-activation behavior that toggles the checkedness; then the label's click on its labeled control and
+   the summary's toggle of its details. Absence shows as: `checkbox.click()` leaving `checked` unchanged. */
 #include "check.h"
 #include "core/html/activation_behavior.h"
 #include "core/html/html_form.h"

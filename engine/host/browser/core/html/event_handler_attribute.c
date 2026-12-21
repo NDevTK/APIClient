@@ -81,12 +81,9 @@ static void eha_apply(JSContext *ctx, lxb_dom_element_t *el, lxb_dom_node_t *n, 
             JS_FreeValue(ctx, target);
             return;
         }
-        /* STEPS 5.2, 5.3, 5.5 AND 5.6 — the handler map, its entry, the internal raw uncompiled handler, and
-           activate an event handler. Step 5.4's LOCATION is the one item of §8.1.8.1's tuple that is not
-           carried, and core/events/event_target.c's uncompiled_new says why at the mint: it is "the script
-           location that TRIGGERED the execution of these steps", which is the address and line of whatever ran
-           the setAttribute rather than anything this element knows, and its only consumer is a syntax error
-           reported by a compile that does not exist yet. */
+        /* Steps 5.2, 5.3, 5.5 and 5.6. Step 5.4's location, the script position that set the attribute, is not
+           carried: only the report of a handler that does not parse reads it, which is the named residual in
+           core/events/event_target.c's handler_current_run. */
         event_target_set_uncompiled_handler(ctx, target, index, value, value_len);
     }
     JS_FreeValue(ctx, target);
