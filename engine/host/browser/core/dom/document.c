@@ -2258,12 +2258,6 @@ int document_encoding_of(const lxb_dom_document_t *dom)
     return d->encoding;
 }
 
-/* HTML §13.2.3.2 "Determining the character encoding"'s answer, written onto the document it is about. DOM §4.5
- * "Interface Document" gives every document utf-8 "unless stated otherwise", which doc_rec_new writes; this is the
- * one algorithm that states otherwise, and it is a navigation's step (the bytes and response metadata belong to the
- * load), so the loader calls it and nothing reachable from a Document can re-derive it later.
- * It is per flow, through the byte capture, since the encoding is a POD `int` on this
- * record, and the `document` object owns the record's storage for a flow parked in a load. */
 void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t n)
 {
     Document *d = doc_here(ctx);
@@ -2349,10 +2343,10 @@ void document_message_routes(JSContext *ctx, bool *frame, bool *opener)
     *opener = window_proxy_is_top_level(proxy) && window_proxy_opener_policy(proxy) == OPENER_POLICY_UNSAFE_NONE;
 }
 
-void document_set_encoding(JSContext *ctx, int encoding)
+/* Writes DOM §4.5 "Interface Document"'s encoding, which doc_rec_new made utf-8. The value is per flow, through the
+   byte capture, and the `document` object owns the record's storage for a flow parked in a load. */
+static void doc_write_encoding(JSContext *ctx, Document *d, int encoding)
 {
-    Document *d = doc_here(ctx);
-
     DCHECK(encoding >= 0,
            "a Document's encoding was set to a failure — §13.2.3.2's last step is a DEFAULT and therefore "
            "always answers, so a negative id here is a caller that skipped the algorithm and passed on a raw "
@@ -2363,6 +2357,19 @@ void document_set_encoding(JSContext *ctx, int encoding)
            "that parks inside this load");
     cow_capture_host_state(ctx, d->doc_obj, &d->encoding, sizeof d->encoding);
     d->encoding = encoding;
+}
+
+void document_set_encoding(JSContext *ctx, int encoding)
+{
+    doc_write_encoding(ctx, doc_here(ctx), encoding);
+}
+
+void document_set_encoding_of(JSContext *ctx, const lxb_dom_document_t *dom, int encoding)
+{
+    Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "DOM §4.5's encoding was set on a document with no record");
+    doc_write_encoding(ctx, d, encoding);
 }
 
 /* The bytes an address value stands for (see core/dom/document.h). One function, not an `if` at each arrival

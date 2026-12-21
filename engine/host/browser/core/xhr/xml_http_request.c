@@ -40,6 +40,7 @@
 #include "core/fetch/request.h"
 #include "core/file/blob.h"
 #include "core/html/form_data.h"
+#include "core/html/html_encoding_sniff.h"
 #include "core/infra_json.h"
 #include "core/html/html_parse.h"   /* the one place a Document is parsed */
 #include "core/mime/mime_type.h"
@@ -1393,9 +1394,11 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
     MimeType final_mime;
     char *content_type;
     const uint8_t *bytes;
-    size_t len = 0;
+    size_t len = 0, text_n = 0;
     lxb_html_document_t *dom;
     const char *url;
+    char *text;
+    int charset;
 
     if (d->network_error) return;                        /* step 1: a null body */
     xhr_final_mime(ctx, d, &final_mime);                 /* step 2 */
@@ -1441,19 +1444,26 @@ static void xhr_set_document_response(JSContext *ctx, JSValueConst self, const X
     bytes = fetch_body_bytes(ctx, d->received, &len);
     dom = dom_document_create();
     CHECK(dom != NULL, "XMLHttpRequest: OOM building the response document");
-    /* Named residual. Not covered: step 5's charset, which is the final encoding, then the meta prescan (HTML
-       §13.2.3.2 "Determining the character encoding"), then UTF-8; this arm always parses as UTF-8, and steps 6
-       and 9 with it. Next diff builds: the final encoding or html_prescan_byte_stream's answer, decoded before
-       the parse, and an encoding argument on document_new. Absence shows as: `responseXML.characterSet` is
-       "UTF-8" and its text is mis-decoded for a document in another encoding. */
+    /* Step 5.1-5.3's charset: the final encoding, then the meta prescan of the first 1024 bytes, then UTF-8. A byte
+       order mark overrides it for the text and for the document's encoding both (Encoding §6.1 "Legacy hooks for
+       standards" decode; Chrome 159.0.8154.112 answers characterSet "UTF-8" for a UTF-8 BOM under a windows-1252
+       label). */
+    charset = encoding_bom_sniff((const char *)bytes, len);
+    if (charset < 0) charset = xhr_final_encoding(ctx, d);
+    if (charset < 0) charset = html_prescan_byte_stream((const char *)bytes, len < 1024 ? len : 1024);
+    if (charset < 0) charset = encoding_utf8();
+    text = encoding_decode((const char *)bytes, len, charset, &text_n);
+    CHECK(text != NULL, "XMLHttpRequest: OOM decoding the response document");
     /* flow-private: this operation made the document */
-    CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)bytes, len) == LXB_STATUS_OK,
+    CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)text, text_n) == LXB_STATUS_OK,
           "XMLHttpRequest: the response document could not be parsed");
+    free(text);
     url = JS_ToCString(ctx, d->response_url);
     /* Steps 8-11. §3.6.6 flags this document as an HTML document, which its content type cannot say. */
     xhr_set_w(ctx, self, response_object,
             document_new(ctx, dom, url ? url : "", DOCUMENT_IFACE_DOCUMENT,
                          document_kind(/*is_xml*/false, content_type)));
+    document_set_encoding_of(ctx, lxb_dom_interface_document(dom), charset);   /* step 8 */
     if (url) JS_FreeCString(ctx, url);
     free(content_type);
 }
@@ -1882,28 +1892,20 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     }
     xhr_set(ctx, self, d, &d->received, JS_DupValue(ctx, bd_v));
     d->attacker_served = fetch_reply_attacker_served_is(ctx, reply);
-    /* The request's URL without its fragment, which is what both §3.6.1 and the reply's source identity
-       (core/fetch/reply_source.h) need.
-
-       Named residual. Not covered: a redirected response's URL is the last of Fetch §2.2.6's URL list, which
-       the reply carries as `urlList` and core/fetch/fetch.c reads. Next diff builds: this address read from
-       that list. Absence shows as: after a redirect `responseURL` is the address the page requested, and a
-       program's relative addresses resolve against it. */
+    /* The response's URL (Fetch §2.2.6 "Responses", the last of its URL list) without its fragment: what §3.6.1
+       "The responseURL getter" answers, the base a program in the body resolves against, and the reply's source
+       identity (core/fetch/reply_source.h). */
     {
-        size_t ulen = 0;
-        const char *u = JS_ToCStringLen(ctx, &ulen, d->url);
+        char *u = fetch_reply_url(ctx, reply), *ser;
         UrlRecord rec;
-        char *ser;
         bool ok;
 
-        CHECK(u != NULL, "XMLHttpRequest: OOM reading the request URL a reply answered");
+        CHECK(u != NULL, "XMLHttpRequest: a reply that is not a network error stated no URL");
         url_record_init(&rec);
-        /* Absolute, because §3.5.1 step 5 resolved it. */
-        ok = url_parse(&rec, u, ulen, NULL);
-        JS_FreeCString(ctx, u);
-        DCHECK(ok, "an XMLHttpRequest's own URL is a string the URL parser refuses — XHR §3.5.1 The open() "
-                   "method step 11.3 stores the RECORD its step 5 parse produced and this component keeps the "
-                   "SERIALIZATION of it, so a refusal here is that serialization and that parser disagreeing");
+        ok = url_parse(&rec, u, strlen(u), NULL);
+        DCHECKF(ok, "the last URL of a reply's URL list does not parse (%s) — the zone serializes the URL it fetched",
+                u);
+        free(u);
         ser = ok ? url_serialize(&rec, /*exclude_fragment*/ true) : NULL;
         url_record_free(&rec);
         xhr_set(ctx, self, d, &d->response_url, JS_NewString(ctx, ser ? ser : ""));

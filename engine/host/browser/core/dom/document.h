@@ -397,6 +397,9 @@ int document_encoding_of(const lxb_dom_document_t *dom);
    its `Content-Type` are the navigation's, not the Document's — so the answer is written here. Per flow, like
    the address. */
 void document_set_encoding(JSContext *ctx, int encoding);
+/* The same write for a second document of the realm, whose creator determined its encoding (XHR §3.6.6 "Response
+   body"'s "Set document's encoding to charset"). `dom` has a record: call it after document_new. */
+void document_set_encoding_of(JSContext *ctx, const lxb_dom_document_t *dom, int encoding);
 /* HTML §7.7 "The `X-Frame-Options` header"'s input for this realm's Document, stated once by the creating
    operation: the response's `X-Frame-Options` as Fetch §2.2.2's get, decode, and split answers it, or NULL for a
    response that carried none (and for a Document created from no response). Copied. */

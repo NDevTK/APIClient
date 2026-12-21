@@ -961,8 +961,8 @@ JSContext *g_probe_ctx;
  * silence, so a row can tell "no arm ran this program" from "an arm ran it with no element" — two facts that
  * an absent param cannot separate. */
 /* `len` is the body's byte count, or 0 for a body that is a C string (an image's bytes hold NULs); `status` is
-   the reply's, or 0 for 200. */
-typedef struct { const char *at; const char *type; const char *body; size_t len; int status; } TfServed;
+   the reply's, or 0 for 200; `to` is the address a redirect ends at, or NULL for a reply that followed none. */
+typedef struct { const char *at; const char *type; const char *body; size_t len; int status; const char *to; } TfServed;
 /* The regexp literal rxmod.js and rxworker.js each hold: 327680 pattern characters by macro repetition (see
    fixture/rxmodule.h and fixture/rxworker.h). */
 #define RXM_A16 "aaaaaaaaaaaaaaaa"
@@ -1310,6 +1310,13 @@ static const TfServed TF_SERVED[] = {
       "  fetch('/api/fpw-parsed');"
       "  new Function('x', body);"
       "};" },
+    /* HTML_XHRREDIRECT's chunk, redirected to another directory, and the module it imports relative to where it
+       came from; and its document in windows-1252. */
+    { "https://x.test/chunk/xrchunk.js", "text/javascript",
+      "import('./xrdep.js').then(function (m) { xrDep(m.v); });", 0, 0,
+      "https://x.test/moved/deep/xrchunk.js#f" },
+    { "https://x.test/moved/deep/xrdep.js", "text/javascript", "export var v = 'deep';" },
+    { "https://x.test/files/xr1252.html", "text/html;charset=windows-1252", "<p>caf\xe9" },
     /* HTML_WORKERERROR's dedicated worker throws in its message handler (DOM's inner invoke reports it);
        HTML_WORKERERROR_CANCEL's throws at its top level (run a classic script step 8 reports it). */
     { "https://x.test/chunk/weerr.js", "text/javascript",
@@ -1979,7 +1986,8 @@ static int fixture_provide(JSContext *ctx) {
             reply = g_tf_host && g_tf_host->reply ? g_tf_host->reply(ctx, &ask) : JS_UNINITIALIZED;
             if (JS_IsUninitialized(reply))
                 reply = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
-                                        &eh, rbody, rlen, (const char *const *)&abs, 1, rtype, "basic");
+                                        &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
+                                        sv && sv->to ? 2 : 1, rtype, "basic");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -2573,6 +2581,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fileparsedrop.h"
 #include "fixture/fileparseworker.h"
 #include "fixture/workererror.h"
+#include "fixture/xhrredirect.h"
 #include "fixture/uspiter.h"
 #include "fixture/hdrclass.h"
 #include "fixture/fileparsetext.h"
@@ -3271,6 +3280,7 @@ TF_DOCS[] = {
     { "idbkpcycle", HTML_IDBKPCYCLE },
     { "idbkpinject", HTML_IDBKPINJECT },
     { "xhrcred", HTML_XHRCRED },
+    { "xhrredirect", HTML_XHRREDIRECT },
     { "fpakey", HTML_FPAKEY },
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
@@ -8006,7 +8016,8 @@ static int hostreq_answer_all(JSContext *ctx)
                 if (sv) header_list_append(&eh, "content-type", sv->type);
                 v = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
                                     &eh, sv ? sv->body : rbody, sv ? tf_served_len(sv) : strlen(rbody),
-                                    (const char *const *)&url, 1, sv ? sv->type : "application/json", "basic");
+                                    (const char *const[]){ url, sv ? sv->to : NULL }, sv && sv->to ? 2 : 1,
+                                    sv ? sv->type : "application/json", "basic");
                 header_list_free(&eh);
                 free(url);
             } else {
