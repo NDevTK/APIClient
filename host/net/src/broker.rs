@@ -14,6 +14,10 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+#[cfg(unix)]
+use std::os::fd::AsFd as _;
+#[cfg(windows)]
+use std::os::windows::io::AsSocket as _;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +27,7 @@ use apiclient_sandbox::pump::Waker;
 
 use crate::host_resolver_system_task::{self, HostResolverFlags};
 use crate::protocol::{ConnectCause, NoConnection};
+use crate::tcp_socket_options::set_default_options_for_client;
 #[cfg(unix)]
 use apiclient_net_stack::base::net_errors_posix::map_connect_error;
 #[cfg(windows)]
@@ -174,8 +179,9 @@ impl Connecting {
 
 /// Connects to the first of `resolved` that accepts within the connection's timeout. Without one, the error is
 /// the last attempt's (TransportConnectSubJob's), through MapConnectError; the timeout running out is
-/// ConnectJob::OnTimeout's ERR_TIMED_OUT.
-fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection> {
+/// ConnectJob::OnTimeout's ERR_TIMED_OUT. The socket carries a client socket's options before anything is written
+/// to it.
+pub(crate) fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection> {
     let end = Instant::now() + CONNECT_TIMEOUT;
     let mut why = Vec::new();
     let mut error: NetError = ERR_TIMED_OUT;
@@ -186,7 +192,13 @@ fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection>
             break;
         }
         match TcpStream::connect_timeout(a, left) {
-            Ok(stream) => return Ok(Made { stream, resolved }),
+            Ok(stream) => {
+                #[cfg(unix)]
+                set_default_options_for_client(stream.as_fd());
+                #[cfg(windows)]
+                set_default_options_for_client(stream.as_socket());
+                return Ok(Made { stream, resolved });
+            }
             Err(e) => {
                 // connect_timeout's own expiry carries no errno: it is the job's timeout.
                 error = e.raw_os_error().map_or(ERR_TIMED_OUT, map_connect_error);

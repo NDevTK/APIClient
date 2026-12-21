@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, TcpStream, UdpSocket};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd as _, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, mpsc};
@@ -31,6 +31,7 @@ use apiclient_sandbox::{
 };
 
 use crate::dns_socket_protocol::{FromProcess, LEN_BYTES, MAX_PAYLOAD, SocketKind, ToProcess};
+use crate::tcp_socket_options::set_default_options_for_client;
 
 /// UDPSocketPosix's kBindRetries, kPortStart and kPortEnd.
 const BIND_RETRIES: usize = 10;
@@ -38,8 +39,6 @@ const PORT_START: i32 = 1024;
 const PORT_END: i32 = 65535;
 /// OwnedUDPSocketCount::kMaxUdpSockets: a socket past it fails to open, which a DnsUdpTracker reads as low entropy.
 const MAX_UDP_SOCKETS: usize = 6000;
-/// TCPSocketPosix::SetDefaultOptionsForClient's kTCPKeepAliveSeconds.
-const TCP_KEEP_ALIVE_SECONDS: libc::c_int = 45;
 
 /// An operation out on a socket: what its answer fills, and whom it runs.
 #[derive(Default)]
@@ -483,20 +482,6 @@ struct ZoneStreamSocket {
     connecting: RefCell<Option<(OwnedFd, CompletionOnceCallback)>>,
 }
 
-/// setsockopt(2) of an int. A socket keeps working without the option, so Chrome does not read the failure.
-fn set_option(fd: &OwnedFd, level: libc::c_int, name: libc::c_int, value: libc::c_int) {
-    // SAFETY: a live socket and an int option.
-    unsafe {
-        libc::setsockopt(
-            fd.as_raw_fd(),
-            level,
-            name,
-            (&raw const value).cast(),
-            size_of::<libc::c_int>() as libc::socklen_t,
-        );
-    }
-}
-
 /// SocketPosix's Open and TCPSocketPosix's SetDefaultOptionsForClient, then connect(2) started: the socket, and
 /// whether the connection is made already.
 fn start_connect(peer: &SocketAddr) -> Result<(OwnedFd, bool), std::io::Error> {
@@ -512,20 +497,7 @@ fn start_connect(peer: &SocketAddr) -> Result<(OwnedFd, bool), std::io::Error> {
     }
     // SAFETY: a new descriptor nothing else owns.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    set_option(&fd, libc::SOL_TCP, libc::TCP_NODELAY, 1);
-    set_option(&fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
-    set_option(
-        &fd,
-        libc::SOL_TCP,
-        libc::TCP_KEEPIDLE,
-        TCP_KEEP_ALIVE_SECONDS,
-    );
-    set_option(
-        &fd,
-        libc::SOL_TCP,
-        libc::TCP_KEEPINTVL,
-        TCP_KEEP_ALIVE_SECONDS,
-    );
+    set_default_options_for_client(fd.as_fd());
     let rc = match peer {
         SocketAddr::V4(at) => {
             let address = libc::sockaddr_in {

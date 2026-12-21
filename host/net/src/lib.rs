@@ -18,6 +18,7 @@ pub mod host_resolver_system_task;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
+mod tcp_socket_options;
 pub mod tls_sessions;
 
 use std::collections::{BTreeMap, BTreeSet};

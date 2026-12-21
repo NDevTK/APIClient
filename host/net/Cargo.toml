@@ -21,9 +21,10 @@ apiclient-sandbox.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
-# ws2_32's getaddrinfo and WSAStartup (host_resolver_system_task.rs): the OS's own interface.
+# ws2_32's getaddrinfo and WSAStartup (host_resolver_system_task.rs), and setsockopt and WSAIoctl, whose signature
+# names System::IO's OVERLAPPED (tcp_socket_options.rs): the OS's own interface.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
 
 # testing/wire_native.mjs's driver: replays Chrome's captured requests through the network process.
 [[example]]
