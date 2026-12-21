@@ -3,9 +3,8 @@
 //! and is answered as it ends, on the process's own stack: url_loader.rs runs net_stack's URLRequestHttpJob over
 //! its transport pool, HTTP/1.1 or, where TLS negotiates h2, HTTP/2. Each new connection is a socket the zone
 //! connected and handed over (broker.rs). One thread reads the channel and hands each message to the stack's
-//! thread, waking its wait; the stack's thread runs this OS's MessagePumpForIo (net_stack's base/message_loop:
-//! MessagePumpEpoll on Linux, MessagePumpKqueue on macOS, MessagePumpForIO on Windows), whose waits take the
-//! pool's connections' watches and the stack's task runner's next due time.
+//! thread, waking its wait; the stack's thread runs this OS's MessagePumpForIo (net_stack's base/message_loop),
+//! whose waits take the pool's connections' watches and the stack's task runner's next due time.
 //!
 //!   apiclient-net-process [--sandbox-control exec | --sandbox-control lookup:<name> | --type=dns-sockets]
 //!
