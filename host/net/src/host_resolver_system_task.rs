@@ -119,7 +119,7 @@ impl AddressInfo {
 
 /// IPEndPoint::FromSockAddr over an entry's address; None for a family other than AF_INET and AF_INET6.
 fn ip_end_point(ai: &sys::AddrInfo) -> Option<SocketAddr> {
-    let len = usize::try_from(ai.ai_addrlen).expect("a sockaddr's length fits usize");
+    let len = sys::addrlen(ai);
     match ai.ai_family {
         sys::AF_INET if len >= std::mem::size_of::<sys::SockaddrIn>() => {
             // SAFETY: an AF_INET entry's ai_addr points at a sockaddr_in of the length checked above.
@@ -206,6 +206,11 @@ mod sys {
     #[cfg(test)]
     pub use libc::{AF_UNIX, EAI_FAMILY};
 
+    /// An entry's ai_addrlen, a socklen_t.
+    pub fn addrlen(ai: &AddrInfo) -> usize {
+        usize::try_from(ai.ai_addrlen).expect("a sockaddr's length fits usize")
+    }
+
     /// An IPv4 entry's address and port, in host order.
     pub fn v4(a: &SockaddrIn) -> (u32, u16) {
         (u32::from_be(a.sin_addr.s_addr), u16::from_be(a.sin_port))
@@ -241,6 +246,11 @@ mod sys {
     pub const AF_UNIX: i32 = WinSock::AF_UNIX as i32;
     #[cfg(test)]
     pub const EAI_FAMILY: i32 = WinSock::WSAEAFNOSUPPORT;
+
+    /// An entry's ai_addrlen, a size_t on Windows.
+    pub fn addrlen(ai: &AddrInfo) -> usize {
+        ai.ai_addrlen
+    }
 
     /// An IPv4 entry's address and port, in host order.
     pub fn v4(a: &SockaddrIn) -> (u32, u16) {
@@ -305,6 +315,9 @@ mod tests {
     /// its code; a name holding NUL is ERR_NAME_NOT_RESOLVED.
     #[test]
     fn errors() {
+        // AddressInfo::Get's caller starts Winsock (SystemHostResolverCall's EnsureWinsockInit).
+        #[cfg(windows)]
+        sys::ensure_winsock_init();
         // SAFETY: all zeroes is the empty hints.
         let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
         hints.ai_family = sys::AF_UNIX;
@@ -324,6 +337,9 @@ mod tests {
     /// AI_CANONNAME fills the first entry's canonical name.
     #[test]
     fn canonical_name() {
+        // AddressInfo::Get's caller starts Winsock (SystemHostResolverCall's EnsureWinsockInit).
+        #[cfg(windows)]
+        sys::ensure_winsock_init();
         // SAFETY: all zeroes is the empty hints.
         let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
         hints.ai_flags = sys::AI_CANONNAME;
