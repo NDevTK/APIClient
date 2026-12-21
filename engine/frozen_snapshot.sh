@@ -137,11 +137,8 @@ mkdir -p "$REACH"
 export APICLIENT_REACH_STORE="$REACH"
 
 # RESOLVE EVERY REVISION IN THE PARENT, BEFORE CLONING, AND PASS THE SHA.
-# A clone's `origin/*` is built from the source repository's LOCAL branches, not from its remote-tracking ones,
-# so inside a snapshot `origin/main` means "the parent's local main" — which in a shared checkout is whatever a
-# lane committed and has not pushed. A baseline frozen "at origin/main" can therefore be the very commit you
-# are measuring against, and the before/after is then one revision compared with itself: both sides identical,
-# every column unchanged, and nothing saying the comparison was empty.
+# The snapshot's `origin/*` are the source's own remote-tracking refs as they stood at the freeze, so a revision
+# named inside it later can have moved in the source; the SHA cannot.
 SHA=$(git -C "$SRC" rev-parse --verify "$REV^{commit}")
 DIR="$ROOT/snap-$LANE-$(echo "$SHA" | cut -c1-8)"
 
@@ -471,8 +468,19 @@ fi
 # shape recorded one paragraph down for the retired second clone, and the shape this whole file exists to
 # prevent: a freeze that never happened, reported by whoever ran it as a snapshot that "did not work".
 if [ -z "$REUSE" ]; then
-  if ! CLONE_ERR=$(git clone --shared -n "$SRC" "$DIR" 2>&1 >/dev/null); then
-    echo "REFUSING: git clone --shared into $DIR failed — $CLONE_ERR" >&2; exit 1
+  # Built by hand rather than with `git clone --shared`: git ignores --shared for a shallow source and copies
+  # the whole pack instead. The object store is linked, the shallow boundary and remote-tracking refs copied.
+  link_clone() {
+    local common; common=$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir) &&
+    git init -q "$DIR" &&
+    echo "$common/objects" > "$DIR/.git/objects/info/alternates" &&
+    { [ ! -f "$common/shallow" ] || cp "$common/shallow" "$DIR/.git/shallow"; } &&
+    git -C "$SRC" for-each-ref --format='create %(refname) %(objectname)' refs/remotes/origin |
+      grep -v '^create refs/remotes/origin/HEAD ' | git -C "$DIR" update-ref --stdin &&
+    git -C "$DIR" config remote.origin.url "$SRC"
+  }
+  if ! CLONE_ERR=$(link_clone 2>&1 >/dev/null); then
+    echo "REFUSING: linking a snapshot repository at $DIR failed — $CLONE_ERR" >&2; exit 1
   fi
   if ! CO_ERR=$(git -C "$DIR" checkout --detach "$SHA" 2>&1 >/dev/null); then
     echo "REFUSING: checkout --detach $SHA in $DIR failed — $CO_ERR" >&2; exit 1
