@@ -1,23 +1,10 @@
-/* THE WEB IDL ARGUMENT COERCION, AS ONE MACHINE.
- *
- * Nearly every DOM member this engine implements has the same shape: some of its arguments are DOMStrings, and
- * everything after the conversion touches only the component's own Lexbor tree, which the page cannot reach.
- * The conversion is the part that CAN run the page's code — `el.getAttribute({toString(){ for(;;){} }})` is a
- * page loop — and it was a JS_ToCString from C in element.c, document.c, timer.c and node.c alike.
- *
- * ONE MACHINE RATHER THAN ONE PER MEMBER, because that is what the members actually have in common, and because
- * a per-member machine is a per-member chance to get the resumption wrong. It is the same declaration the
- * engine already makes for its own coerce-then-compute builtins: the member DECLARES which arguments the spec
- * coerces, this performs those coercions on the trampoline, and the body is called with the strings in place —
- * where it has no user code left to reach, which is exactly what the declaration asserts.
- *
- * The cursor is the ARGUMENT INDEX, so a resume comes back to the argument it was on and not to the start:
- * `setAttribute({toString(){…}}, {toString(){…}})` coerces two, and a suspension in the first must not re-run
- * it. That is the whole reason this is a machine and not a loop.
- *
- * A member's def is registered once and lives in a static pool, because JS_RegisterStepDef BORROWS the
- * definition and it must outlive the runtime. `arg` carries the pool index, which is how one step function
- * serves every member — the same thing the engine's own contiguous STEPDEF blocks do. */
+/* Web IDL argument conversion, as one step machine for every declared member. A member declares its argument
+   types, this converts them on the running flow, where a `toString` or a getter is page code that may park, and
+   the member's body then runs with the converted values. The cursor is the argument index, so a resume
+   continues at the argument it was on.
+
+   A member's definition is registered once and lives in the pool below, because JS_RegisterStepDef borrows it.
+   `arg` carries the pool index. */
 #include <string.h>
 
 #include <stdbool.h>
@@ -677,24 +664,12 @@ typedef struct {
        does not declare it converts every position it lists. It was IDL_MAX_DECLARED + 1, a sentinel that could
        only exist while there was a ceiling to derive it from, and that named a position no member had. */
     int        first_optional;
-    /* §3.6's LENGTH-DIFFERING OVERLOAD SPLIT, as the two numbers steps 3-4 and step 15.3 need and the
-       declaration's single `first_optional` cannot carry. `split_at` is the LAST POSITION THE SHORTER ENTRY
-       DECLARES, or -1 for the members that declare none — which is nearly all of them. It arrives one of two
-       ways and means the same thing either way: READ OFF THE TYPE LIST where the two entries also differ in
-       TYPE there (idl_type_is_length_split), or STATED by idl_overload_length_split_at where they share it and
-       the type list therefore cannot say. Only the first of those makes step 15.2's type a second question —
-       see the conversion loop's `step4_only_longer`.
-       `split_longer_optional` is the LONGER entry's OWN first optional position, declared through
-       idl_overload_split_optional_from and asserted present at the seal, because the entry that survives
-       steps 3-4 is the one whose optionality step 15.3 reads and the shorter entry's is the wrong list.
-       `has_split` IS WHETHER THERE IS ONE AND `split_at` IS WHERE, WHICH USED TO BE ONE `int` ANSWERING BOTH
-       — the §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS shape, with -1 doing duty as "no split" and as "the
-       shorter entry declares NO POSITIONS". They agreed for every member that existed because every declared
-       split's shorter entry had at least one argument, and the stricter question (is there a split) owned the
-       sentinel while the looser one lost with nothing to say it had been asked. HTML §4.10.7 "The select
-       element"'s `remove()` is the member where they differ: its two entries are `remove()` and
-       `remove(long index)`, so the shorter one ends BEFORE position 0 and its `split_at` is -1 — a real
-       position-before-the-list, exactly as `first_optional`'s "there are none" is one PAST it. */
+    /* A member with two overload entries of different length (Web IDL §3.6 steps 3-4 and 15.3). `split_at` is
+       the last position the shorter entry declares, and may be -1 when it declares none (HTML §4.10.7's
+       `remove()` beside `remove(long index)`), so `has_split` says whether there is a split at all. It is read
+       off the type list where the entries' types also differ there (idl_type_is_length_split), and stated by
+       idl_overload_length_split_at where they do not. `split_longer_optional` is the longer entry's own first
+       optional position (idl_overload_split_optional_from). */
     int        split_at;
     bool       has_split;
     int        split_longer_optional;
@@ -843,25 +818,10 @@ static const char *const IDL_EPILOGUE_STEPS[] = {
 };
 #define IDL_EPILOGUE_NSTEPS ((int)(sizeof IDL_EPILOGUE_STEPS / sizeof *IDL_EPILOGUE_STEPS))
 
-/* THE STAGES A MEMBER HAS WHEN IT DECLARES NO ALGORITHM OF ITS OWN — which is not "no stages". Every declared
- * member passes through the prologue and the epilogue whether or not anything runs between them, and a flow
- * RESTS in both (an argument's `toString`, a lifecycle callback), so those rest points need naming for exactly
- * the reason every other rest point does: a parked flow reports where it is, and a cold-tier resume resolves
- * that label back to a stage.
- *
- * This exists because the runtime now REFUSES a definition that declares neither (js_step_def_check, at
- * JS_RegisterStepDef), and the refusal caught something worth having caught. Both halves of the declaration
- * were being written AFTER the registration: a plain member never got one at all, and a step member got its
- * algorithm and its joined step list assigned to the pool entry once idl_method_id_step had returned from
- * idl_method_id_dict — so at the moment the runtime was handed the definition, EVERY member's was empty. The
- * fix belongs here rather than in the check, because a member whose only stages are the shared ones still has
- * stages, and answering the runtime with "none" was never true of any member.
- *
- * Built once, joined from the same two lists by the same loops rather than restated as a third literal — the
- * drift this file avoids everywhere else. This is the answer for a member that HAS no algorithm of its own, and
- * for no other member: a step member is built with its own joined list from the start and never wears this one
- * even briefly. It used to — the two were assigned here and replaced after the registration — which meant the
- * runtime checked this list and never saw the one the member would actually rest against. */
+/* The stage list of a member that declares no algorithm of its own. Its flow still rests in the shared prologue
+   and epilogue, so those stages need names for a parked flow to resume by (js_step_def_check requires them).
+   Joined once from the lists the step members use; a step member is registered with its own joined list and
+   never this one. */
 static const char *const *idl_plain_steps(void)
 {
     static const char *joined[IDL_STEP_FIRST + IDL_EPILOGUE_NSTEPS + 1];
@@ -913,25 +873,9 @@ static void idl_pool_reserve(int i)
         g_nchunks++;
     }
 }
-/* THE GUARD BELOW USED TO TEST `i / IDL_POOL_CHUNK < g_nchunks`, WHICH IS A DIFFERENT NUMBER FROM THE ONE ITS
-   OWN MESSAGE NAMES, AND THE GAP BETWEEN THEM IS EXACTLY THE POPULATION THE CHECK EXISTS FOR. A block is
-   allocated WHOLE, so `g_nchunks * IDL_POOL_CHUNK` is the pool's CAPACITY and `g_n` is what anybody declared;
-   every index in between is a slot the pool owns and no declaration ever filled. `idx = g_n++` makes every id
-   this file ever hands out strictly less than `g_n`, so the tighter test cannot refuse a caller that asked
-   correctly — it is free, and it is the whole of the difference.
-   WHO STANDS IN THE GAP: a FILE-SCOPE STATIC holding an id ACROSS AN AGENT. `idl_args_pool_free` puts `g_n`
-   back to 0 and frees the blocks, so the next agent re-declares from index 0 and its pool is SHORTER for as
-   long as it is still declaring — and a static that survived carries an index from the first agent's platform
-   into the second's. Under the old predicate the blocks were often already big enough, so the read was ADMITTED
-   and answered a member of whatever the new agent had grown into that slot; under this one it aborts, naming
-   the file to register.
-   core/fetch/body.c had written that failure down at its own site before this was fixed — "g_body_text_stepid
-   keeps an index into a member pool ... and body_install's own DCHECK on it PASSES, installing whatever member
-   the next agent's pool has grown into that slot under `textStream`" — so the defect was OBSERVED by one
-   component and left as a property of the guard rather than repaired in it.
-   THIS IS THE MISSING INVARIANT AND NOT N REWRITTEN CALLERS. 14 files hold an `idl_*_id` result in a
-   file-scope static and register nothing with core/agent_state.h; one added total covers every one of them and
-   every future spelling of the same mistake, where a per-file repair covers only the ones somebody found. */
+/* Bounded by what was declared and not by the pool's capacity: a block is allocated whole, so the capacity
+   would admit an index that a file-scope static carried over from a previous agent, and answer with an
+   unrelated member. */
 static IdlMember *idl_member(int i)
 {
     DCHECK(i >= 0 && i < g_n, "an IDL member was read at an index the pool never made — see the guard above: a "
@@ -1481,34 +1425,14 @@ static bool idl_type_is_length_split(IdlArgType t)
            t == IDL_INTERFACE_OR_DOMSTRING_BY_ARITY || t == IDL_INTERFACE_OR_USVSTRING;
 }
 
-/* §3.6's SAME-LENGTH SPLIT — the other half of what `a member declaring two overload entries` can mean,
-   and the half whose surviving entry is a fact about the page's VALUE rather than about the call's arity.
-   Both type lists are the same length, so steps 3-4 remove neither at any arity the member can be called at
-   and the whole decision is step 12's clause chain at the distinguishing argument index.
-   THE TWO PREDICATES DO NOT PARTITION WHAT A SPLIT CAN BE. Web IDL §2.5.8 "Overloading" expands each ENTRY
-   into one tuple per arity, so two entries of DIFFERENT length still meet as equal-length tuples at every arity
-   both reach, and step 8 sets a distinguishing argument index there exactly as it does for two entries that end
-   together. HTML §8.11.1 "The ImageData interface" is such a member — steps 3-4 remove its shorter constructor
-   only at the one arity the longer one alone reaches — so it is BOTH kinds at once and declares BOTH numbers.
-   THE RESIDUAL THAT STOOD HERE IS RETIRED BY THE DIFF THAT REMOVED THIS SENTENCE, and what it asked for is
-   what `JSIdlArgsState::ovl_entry` and IDL_ULONG_OR_DICT_BY_ENTRY are. Its clause said to write the record "at
-   the distinguishing index", and building only that would have left it UNWRITTEN at the arity where steps 3-4
-   leave one entry and step 8 therefore never sets `d` — so the record is seeded from `argc` first and refined
-   at `d` second, which is §3.6's own order. Its second miss is the one this file had no name for: it assumed
-   the distinguishing index IS `split_at`, which was true of every member that existed and is false of the first
-   member the capability was built for.
- *
- * NAMED RESIDUAL — A THIRD ENTRY. WHAT IS NOT COVERED: `ovl_entry` holds ONE bit of choice, so a member whose
- * effective overload set has THREE entries standing at one arity would have the third folded into whichever of
- * two this record can name, and §3.6 step 12 removes "all other entries" from a set of any size. The platform
- * declares no such member, and the seal refuses one by refusing a second split rather than by counting entries.
- * WHAT THE NEXT DIFF BUILDS: `ovl_entry` widened to an entry INDEX over a declared entry list, with the split
- * rows above naming which index each of their outcomes selects instead of a shorter/longer pair. HOW ITS
- * ABSENCE WOULD SHOW: a reader would find a member whose IDL declares three constructors or three same-named
- * operations reaching one arity, and would have nowhere to state the third entry's type list — observable as a
- * declaration that cannot be written rather than as a call that answers wrongly, which is why the code is
- * narrower here and not incorrect.
- * RETIREMENT: this record goes when `ovl_entry` names an entry by index rather than by which of two it is. */
+/* A split whose two entries have the same length, so the page's value chooses between them, by Web IDL §3.6
+   step 12 at the distinguishing argument index. A member can be both kinds: two entries of different length
+   still meet at every arity both reach (§2.5.8 "Overloading"), as HTML §8.11.1's ImageData constructor does,
+   and it declares both numbers.
+
+   Named residual. Not covered: a third entry. `ovl_entry` tells two apart, and the seal refuses a second split.
+   Next diff builds: `ovl_entry` as an index into a declared list of entries, each split naming the index it
+   selects. Absence shows as: an interface with three overloads that reach one arity cannot be declared. */
 static bool idl_type_is_value_split(IdlArgType t)
 {
     return t == IDL_SEQUENCE_OBJECT_OR_DICT || t == IDL_ULONG_OR_IMAGE_DATA_ARRAY;
@@ -1584,22 +1508,9 @@ static bool idl_split_longer_survived(const IdlMember *m, int argc)
     return m->has_split && argc > m->split_at + 1;
 }
 
-/* §3.6 STEP 15.3's OPTIONALITY, READ OFF THE ENTRY THAT SURVIVED — "let optionality be the value at index i in
-   the list of optionality values of the REMAINING entry". For every member with no length-differing split
-   there is one entry and the declaration's own number IS that list; for a member that declares one, the
-   surviving entry decides — however that split was stated, since the removal at steps 3-4 is by argument count
-   in both forms. idl_args_seal asserts that such a member declared the longer entry's number, so there is
-   nothing to fall back to here.
-   THIS IS THE FACT AND THE TWO FUNCTIONS BELOW ARE THE QUESTIONS ASKED OF IT, which is the
-   §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS split and not a matter of taste — an ENTRY ORDINAL and an ARGUMENT
-   COUNT are both plain `int`, so a caller holding one and passing the other COMPILES SILENTLY. That is measured
-   rather than feared: this function's second parameter was an argument count, the diff that gave the record an
-   entry ordinal changed it to one, and THREE callers went on passing a count with no diagnostic anywhere. The
-   three outcomes were all different and only one of them was loud — at 0 the answer was right by coincidence,
-   at 1 it returned the LONGER entry's optionality list for a call steps 3-4 leave standing on the SHORTER one
-   and nothing said so, and past that it aborted here. So no caller outside this file names an entry at all:
-   the conversion-time question takes the STATE, which is where the record lives, and the declaration-time one
-   takes nothing. A `const JSIdlArgsState *` is the one parameter an argument count cannot be passed to. */
+/* The first optional position of the entry that survived (Web IDL §3.6 step 15.3); for a member with no length
+   split, the declaration's own. `entry` is an ordinal, and an argument count passed in its place would compile,
+   so callers outside this file use the two functions below, which take the call's state or nothing. */
 static int idl_first_optional_of(const IdlMember *m, int entry)
 {
     DCHECK(entry == IDL_OVL_SHORTER || entry == IDL_OVL_LONGER,
@@ -1752,24 +1663,13 @@ static const char *idl_typed_array_name(int kind)
    rather than at whichever call happens to reach that position first. The reverse is asserted too: a T
    declared at a position whose type is something else describes a member that is not this one, which is
    exactly how a setter stated from an INSTALL lands on whichever component declared last (IDL_LAST_DECL_ONLY). */
-/* WHAT ONE DECLARED MEMBER LIST OWES ITS OWN TYPES, run once when the platform is sealed — two pairs, each two
- * directions asked of one predicate, in the shape idl_seal_check_enums uses at an argument position:
- *   - §3.2.18 Enumeration types' `E`, which idl_type_admits_enumeration names the types that read;
- *   - the DICTIONARY a member's type nests, which idl_type_pushes_level names the types that read.
- *
- * THE ADDRESS IS IN THE MESSAGE AND NOT IN THIS LINE, which is the whole reason this is allowed to be a shared
- * helper: a DCHECK stamps the file and line it is WRITTEN at, so an invariant checked here would report this
- * function for every declaration in the engine. What a reader has to be sent to is a DECLARATION, and a
- * declaration is named by its dictionary and its member — so the caller states WHOSE list this is (`whose_kind`
- * and `whose_name`, in two pieces so nothing has to be composed into a buffer on a path a release build
- * compiles out) and the assert names the member inside it. There are two callers and both are the seal's; the
- * pair they print is what identifies the row to edit, and this function's own line identifies nothing.
- *
- * A MEMBER LIST IS REACHED BY TWO ROADS and the sweep has to walk both, because they are recorded in two
- * places: a member's own dictionary argument is an ANONYMOUS list the pool holds (`IdlMember::dict`), and every
- * NAMED dictionary — an algorithm's own (idl_dict_declare) and every one a member's type nests — is in the
- * intern table, which idl_dict_intern fills recursively. A sweep over only the first would be silent about
- * exactly the dictionaries whose declaration is furthest from any argument position. */
+/* Checks one declared member list at the seal: a member has an enumeration exactly when its type reads one
+   (idl_type_admits_enumeration), and a nested dictionary exactly when its type pushes a level
+   (idl_type_pushes_level). The caller names whose list it is, because an assert here reports this line for
+   every declaration.
+
+   The seal walks two places: a member's own dictionary argument is an anonymous list in the pool, and every
+   named or nested dictionary is in the intern table. */
 static void idl_seal_check_dict_members(const IdlDictMember *ms, int n,
                                         const char *whose_kind, const char *whose_name)
 {
@@ -2034,80 +1934,17 @@ static void idl_seal_check_enums(void)
     }
 }
 
-/* ---- Web IDL §3.7 Interfaces' implementation-check an object, its `interface` INPUT, ACROSS EVERY MEMBER ---
- *
- * ONE INTERFACE HAS ONE IMPLEMENTATION TEST. §3.7's implementation-check takes a single `interface`, and
- * idl_this_iface pairs a PREDICATE with an IDENTIFIER by hand at every member that states one — so two members
- * of one interface can name two different tests, and the disagreement then decides which receivers each of
- * them accepts with nothing to say so. A member branded against a NEIGHBOURING component's predicate is the
- * same defect and reads as a copy-paste that compiled: it is the only kind of receiver bug that makes a member
- * refuse a receiver a browser accepts, which is a page-visible TypeError on a correct call rather than a
- * missing refusal. It is asked at the SEAL for idl_seal_check_ifaces' own reason — a declaration cannot see
- * the other declarations of its own interface, and the conversion would only find out on the first call that
- * reaches a member, so an interface nothing on this page happens to call would carry the disagreement to
- * whichever page does.
- *
- * THE OTHER DIRECTION IS NOT ASSERTED AND MUST NOT BE. One predicate legitimately answers for two identifiers
- * wherever this engine has a single class for an interface and for something that inherits it — a member of
- * `StyleSheet` reached on the only stylesheet objects that exist is answered by the very test a member of
- * `CSSStyleSheet` uses — so requiring the pairing to be injective would refuse a correct declaration.
- *
- * IT IS DEV-ONLY BODY AND NOT ONLY DEV-ONLY ASSERTS, WHICH IS A DELIBERATE DIFFERENCE FROM THE TWO CHECKS
- * ABOVE. The comparison below DEREFERENCES `this_iface`, and what guarantees it is non-NULL beside a non-NULL
- * `this_is` is a DCHECK in idl_this_iface — which is compiled out in exactly the build a live `strcmp` would
- * still run in. Leaving the loop live would trade a dev abort for a release segfault, so the read lives where
- * the statement that makes it safe lives.
- *
- * ── HALF OF THAT RESIDUAL IS DISCHARGED AND ITS NEXT-DIFF CLAUSE WAS WRONG TWICE ────────────────────────────
- * What stood here said the pool holds no member→interface link, and named as the next diff "the receiver
- * predicate recorded against the INTERFACE PROTOTYPE OBJECT … read at idl_install_method, the one point every
- * installed operation converges on, so an unbranded member installed on a converted prototype aborts naming
- * itself". The LINK is built — idl_assert_receiver_is_target resolves an install target to the interface whose
- * §3.7.3 object it is, and asks the half of the question that needs no convention: a member that DOES state a
- * receiver must state the interface §3.7.6 Attributes and §3.7.7 Operations call `target`, which is the
- * definition whose members are being defined on that object. Both of the clause's other halves are RECORDED
- * HERE RATHER THAN DELETED, because a reader who re-derives them will write them again.
- *   IT IS NOT ONE POINT. `idl_install_method` expands to idl_install_method_at, and idl_install_method_exposed_at
- *   forwards to it — but idl_install_method_unforgeable_at is a SECOND operation entry that calls neither, and
- *   §3.7.6's two accessor forms are two more. The address is therefore threaded from the caller and the
- *   question asked at each, exactly as idl_global_member_refused's is.
- *   AND `ABORTS NAMING ITSELF` IS THE WRONG SEVERITY, WHICH IS THE HALF THAT WOULD HAVE BEEN EXECUTED. A
- *   component converts PER MEMBER and not per component: a member that states no receiver still carries the
- *   receiver test its own body always had, while a converted neighbour's body carries a DCHECK where that test
- *   was — so an abort over an interface's unbranded members fires on members this engine answers CORRECTLY,
- *   which §Offensive-programming calls guarding an EXPECTATION rather than an error. Derive it rather than
- *   taking a count: `git grep -l idl_this_iface engine/host/browser` names the converted components, and in any
- *   one of them a declared member's body and an undeclared member's body differ by exactly that.
- *
- * NAMED RESIDUAL — COVERAGE IS STILL THE HALF THIS CANNOT ASK, AND IT IS THE HALF THAT MATTERS MOST WHILE THE
- * PLATFORM IS BEING CONVERTED. WHAT IS NOT COVERED: whether a member installed on an interface's §3.7.3 object
- * states a receiver AT ALL. Nothing in this engine can tell a member that has not been converted yet — correct,
- * and refusing its own receivers one step later than §3.7 does — from one whose component finished converting
- * and which simply forgot, because the difference is a test in a C BODY and no engine-side derivation reaches
- * it. WHAT THE NEXT DIFF BUILDS: the component's own STATEMENT that an interface's conversion is finished,
- * `idl_receivers_complete(ctx, proto, iface)` called where the component has just installed that interface's
- * members, asserting against a per-prototype record written where idl_assert_receiver_is_target returns for a
- * member with no receiver — a record and not a walk of the finished object, because a step function carries its
- * pool entry in a magic no public entry reads back (there is no JS_StepIdOf and quickjs-step.h declares none),
- * so the members on a prototype cannot be recovered from the prototype. Each conversion diff then ends in that
- * one line, and from that line on the interface cannot gain an unbranded member. HOW ITS ABSENCE WOULD SHOW:
- * the observation is over an INTERFACE and not over a member — call each of an interface's own operations on a
- * plain object; a converted interface answers uniformly with §3.7's TypeError, and a member that states nothing
- * is the one that reaches its body instead, with nothing in the engine disagreeing.
- * AND THAT DIFF OWES A MEASUREMENT RATHER THAN AN ASSUMPTION — how many installs reach a §3.7.3 object at all,
- * against how many land on the targets §3.7.6 Attributes' and §3.7.7 Operations' unforgeable-and-[Global] arm
- * sends elsewhere, and how many of the first state nothing. It is a RUNTIME measurement, and the cheap substitute
- * answers the opposite: install order is a property of the CALL GRAPH and a line-number pass over the source
- * reads LEXICAL order, so a component whose installs sit in a helper DEFINED ABOVE THE FUNCTION THAT TAGS AND
- * THEN CALLS IT reads as tagging late when the tag precedes the call by one line. Ask it where the tag and the
- * install both actually run.
- * THE ORDERING IS NO LONGER A PRECONDITION, which retires the other half of that clause: this once said that a
- * prototype tagged AFTER its first install was an ordering to be fixed at those components rather than a case
- * this check could skip. A target whose §3.7.3 census row does not exist yet takes the same arm as a [Global]
- * object — it is not an interface prototype object AS FAR AS THIS REALM HAS BEEN TOLD — so the check answers
- * the same either way and no component owes an ordering for it. What that costs is coverage and not
- * correctness, and it is part of the measurement above rather than a separate question.
- */
+/* Asserts, at the seal, that every member of one interface states the same receiver predicate (idl_this_iface),
+   since Web IDL §3.7's implementation-check has one `interface`. The converse is not required: one predicate
+   may answer for an interface and for one that inherits it. The whole body is dev-only, because it dereferences
+   `this_iface`, which only a DCHECK keeps from being NULL. */
+
+/* Named residual. Not covered: whether a member installed on an interface's prototype object states a receiver at
+   all. An unconverted member tests its receiver in its body, later than §3.7 does, and nothing tells that from a
+   converted component's omission. Next diff builds: a component's statement that an interface is done,
+   `idl_receivers_complete(ctx, proto, iface)`, called after its installs and checked against a per-prototype record
+   written where idl_assert_receiver_is_target returns for a member with no receiver. Absence shows as: of one
+   interface's operations called on a plain object, one reaches its body where the others throw §3.7's TypeError. */
 static void idl_seal_check_receivers(void)
 {
 #if APICLIENT_DEV
@@ -2146,44 +1983,11 @@ static int idl_declared_positions(const IdlMember *m)
     return m->variadic ? m->nargs - 1 : m->nargs;
 }
 
-/* WEB IDL §3.7.7 Operations' `length`, DERIVED FROM THE DECLARATION AND NEVER PASSED IN.
- *
- * §3.7.7's create-an-operation-function ends verbatim: "Compute the effective overload set for regular
- * operations … with identifier id on target and with argument count 0, and let S be the result. Let length be
- * the length of the shortest argument list in the entries in S. Let F be CreateBuiltinFunction(steps, length,
- * id, « », realm)." §3.7.1 Interface object and §3.7.2 Legacy factory functions say the SAME sentence for a
- * constructor and for a legacy factory function, over their own effective overload sets, so one derivation
- * serves all three shapes this pool mints.
- *
- * IT IS THE NUMBER §3.6 STEP 5's ARITY CHECK ALREADY COMPUTES, and that is not a coincidence — both are "how
- * many arguments does the entry that survived require", asked at argument count 0. Web IDL §2.5.8 Overloading's
- * compute-the-effective-overload-set is what makes them the same: with N = 0, step 5.4's `max` is the member's
- * own maxarg, so step 5.7's variadic expansion (i runs n to max − 1) appends NOTHING and only step 5.9's
- * trailing loop can shorten a tuple. That loop breaks when "arguments[i] is not optional (i.e., it is not
- * marked as optional and is not a final, variadic argument)", so it walks back over exactly the positions this
- * declaration calls optional PLUS a variadic tail — which is `idl_first_optional` and `idl_declared_positions`
- * respectively, and the shortest tuple in S is therefore the smaller of the two.
- *
- * THE SPLIT MEMBERS ARE THE CASE WORTH CHECKING, AND THEY COME OUT RIGHT BY THE ALGORITHM RATHER THAN BY LUCK.
- * `idl_shortest_first_optional` names the SHORTER entry OUTRIGHT, and §3.7.7's "shortest argument list in
- * the entries in S" is exactly that: S holds both entries' tuples, the shorter entry's type list ends at
- * `split_at`, and idl_seal_check_splits asserts `first_optional <= split_at + 1` and that a split member is
- * not variadic — so
- * the shorter entry's own shortest tuple is at most `split_at + 1`, the longer entry's is at least that (its
- * own first optional is declared PAST the split), and the minimum over S is the shorter entry's. `postMessage`
- * is 1 and `scroll` is 0, which is what a browser answers.
- *
- * IT USED TO REACH THAT SAME ANSWER THROUGH `idl_split_longer_survived(m, 0)` RATHER THAN BY NAMING THE
- * ENTRY, and the retired reasoning is rewritten rather than deleted because a reader who re-derives it
- * writes `0` again — and `0` is now an ENTRY ORDINAL, whose agreement with the old ARGUMENT COUNT is the
- * coincidence idl_first_optional_of's own comment exists to deny. The paragraph above is what makes the two
- * agree; nothing about the number does.
- *
- * A PER-CALL-SITE `length` PARAMETER IS WHAT THIS REPLACES. Seven mixin installs reaching ONE declaration
- * disagreed with each other about it — five said 1 and two said 0 for the identical arity — and `new Event()`'s
- * interface object carried the DECLARED ARITY 2 where §3.7.1 computes 1. Neither could be caught from the
- * outside: a `length` is a number a page reads and a feature detection branches on, and nothing compared it
- * with the declaration standing one file away. */
+/* A member's `length`, derived from its declaration: the shortest argument list in its effective overload set
+   at argument count 0 (Web IDL §3.7.7 "Operations"; §3.7.1 and §3.7.2 say the same for constructors and legacy
+   factory functions). That is what the arity check requires, the lesser of the first optional position and the
+   declared positions without a variadic tail. A split member answers for its shorter entry, whose shortest list
+   is never longer than the longer entry's. */
 static int idl_member_length_of(const IdlMember *m)
 {
     int declared  = idl_declared_positions(m);
@@ -2417,28 +2221,11 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
             }
             return 0;
         }
-        /* §3.2.25 over `(DOMString or D)`, in the union algorithm's own ORDER: null and undefined take the
-           dictionary arm (step 4 "If V is null or undefined"), any Object takes it (step 11 "If V is an
-           Object", whose 11.4 names the dictionary — step 10's callback clause names no entry, since this
-           union declares no callback type), and everything else falls through to step 15 "If types includes
-           a string type, then return the result of converting V to that type".
-           THE NUMBERS HERE WERE 4, 10 AND 12, AND THE LAST TWO WERE WRONG — step 10 is "If IsCallable(V) is
-           true" and step 12 is "If V is a Boolean", so each clause was cited as a neighbour that does
-           something else. That exact pair was found and repaired at the ARGUMENT resolution site and in the
-           declaration, and this THIRD copy of the same sentence was left standing: a spec sentence written at
-           several sites is diffed against its siblings before any of them is diffed against the spec, because
-           a repair made in one copy is invisible from the others. §3.2.25's steps 4 through 14 each hold a
-           nested list, so a flat item count of that algorithm drifts from step 4 onward.
-           AND FOR AN UNKNOWN ELEMENT THE ARM IS FORKED RATHER THAN CROSSED, which is the same answer the same
-           union gets at an argument position and was NOT the answer here. Crossing placed the unknown in the
-           list and every consumer of that list asks `JS_IsString`, which a concolic fails BY CONSTRUCTION —
-           so `{elements: [location.hash]}` was read as a SanitizerElementNamespaceWithAttributes and had its
-           `name` fetched off the unknown, the arm decided by a fact about this engine's value class rather
-           than by the page's value. Step 11.4 runs §3.2.17's member WALK and step 15 runs none, so the two
-           arms differ in what the conversion PERFORMS and no single placed value is on both.
-           Outcome 0 is the dictionary arm, per step_fork_run's rule that outcome 0 is the ordinary
-           completion: it is the arm §3.2.25 gives the Object an unknown is represented BY, and the arm every
-           consumer of the crossed value already reached. */
+        /* Web IDL §3.2.25 over `(DOMString or D)` for an element: null, undefined (step 4) and any Object (step
+           11.4) take the dictionary arm, and everything else the string (step 15). An unknown element forks
+           between the two, because step 11.4 walks the dictionary's members and step 15 does not, so no one
+           placed value is right for both. Outcome 0 is the dictionary, the arm an unknown takes as the Object
+           it is represented by. */
         if (f->elem == IDL_SEQUENCE_DICT) {
             /* `sequence<D>` — §3.2.17 IS the whole element conversion, so there is no clause chain to walk and
                nothing about the element to test. THAT IS WHY A CONCOLIC ELEMENT IS NOT FORKED HERE and the arm
@@ -2521,27 +2308,12 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
     return 0;
 }
 
-/* ---- `? GetMethod(V, %Symbol.iterator%)`: THE ARM, AS A REQUEST -------------------------------------------
- *
- * TWO ALGORITHMS ASK THIS ONE QUESTION, and they are stated here once because a second copy is a second notion
- * of GetMethod that can answer differently:
- *   - §3.2.25 Union types over `(DOMString or sequence<DOMString>)` and `(double or sequence<double>)`. The
- *     member types are a flat type and a sequence and NOTHING else, so steps 4 through 10 name no arm the
- *     union has and the whole decision is step 11.2 against the flat clause below it.
- *   - §3.6 Overload resolution algorithm step 12's SEQUENCE clause — "Otherwise: if V is an Object and there
- *     is an entry in S that has … a sequence type … and after performing the following steps, Let method be
- *     ? GetMethod(V, %Symbol.iterator%). method is not undefined, then remove from S all other entries."
- * Either way it is a [[Get]] of the PAGE'S value, so this is a rest point, and which arm it answered has to
- * survive the rest.
- *
- * WHY THE METHOD IS HANDED TO THE CURSOR RATHER THAN RE-READ. §3.2.21.1's "creating a sequence from an
- * iterable" takes the iterable AND the method the caller already obtained — which is why §3.6 step 14 says
- * "creating a sequence of type T from V and method" rather than converting V afresh. A cursor that read
- * @@iterator itself would perform the property access twice for one conversion, which a Proxy `get` trap
- * counts and an accessor can answer differently the second time. iter_cursor_init_from_method is that second
- * entry, and it is why the method is never held on this state across a park: it is consumed on the entry that
- * completes the read. Its phases (IDL_UNI_ASK and the two arms) are declared with the LEVEL above, because a
- * level starts holding one and the level machinery stands before this. */
+/* Which arm a value takes by `? GetMethod(V, %Symbol.iterator%)`, for Web IDL §3.2.25 over a union of a flat
+   type and a sequence (step 11.2) and for §3.6 step 12's sequence clause. It is a read of the page's value, so
+   a rest point, and the answer outlives the rest.
+
+   The method goes to the cursor and is not read again, because §3.2.21.1 creates a sequence from the iterable
+   and the method the caller already has. A second read would be visible to a Proxy or an accessor. */
 
 /* Resolve the arm at `v`: `flat_arm` (there is no @@iterator) or `seq_arm` (there is, with this machine's
    cursor already planted on the method the page gave). §3.2.25 step 2's null arm is the CALLER's — it runs
@@ -3060,46 +2832,17 @@ static int idl_union_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w
     return idl_numeric_unknown(ctx, hdr, d->flat, v, ask, pv);
 }
 
-/* ---- §3.2.23's record<K, V>, AS A PUSHED FRAME ------------------------------------------------------------
- *
- * WEB IDL §3.2.23 "Records — record<K, V>"'s *convert a JavaScript value to record*, reached as a DICTIONARY
- * MEMBER. The section holds TWO sibling algorithms and the spec NAMES them, so every citation here names the
- * one it means rather than a bare step number: a plain "§3.2.23 step 2" is ambiguous between
- * *convert a JavaScript value to record* and *convert a record to a JavaScript value*.
- *
- * THE ALGORITHM IS NOT WRITTEN HERE AND MUST NOT BE. core/idl_iter.c's RecordCursor IS §3.2.23's
- * JavaScript-to-record list — step 3's `? O.[[OwnPropertyKeys]]()`, step 4.1's `? O.[[GetOwnProperty]](key)`,
- * step 4.2's present-and-enumerable test and step 4.2.2's `? Get(O, key)` — and it has two live consumers
- * already (Fetch's `record<ByteString, ByteString>` and URL's `record<USVString, USVString>`), each driving it
- * from its own step machine at an ARGUMENT position. What had no route was a record reached as a dictionary
- * MEMBER, so this frame supplies the route and nothing else. A second walk over [[OwnPropertyKeys]] would be
- * the dual system this engine forbids, and it would be the copy that drifts: the cursor performs FIVE
- * operations for `{a: "b", "\uFFFF": "d"}` and not six, because step 4.2.1 converts the key before step
- * 4.2.2's read is issued, and that ordering is observable to a Proxy.
- *
- * WHAT THIS FRAME ADDS IS THE VALUE'S CONVERSION, which the cursor deliberately does not do — it hands back a
- * raw pair and the caller converts it by the record's declared V. Here V is §3.2.25 over
- * `(USVString or sequence<USVString>)`, whose arm is the same `? GetMethod(V, %Symbol.iterator%)` every other
- * sequence union in this file resolves through idl_union_seq_arm. The frame's own `lvl` carries both halves —
- * `lvl.uni_phase` for the arm and `lvl.seq*` for the sequence — which is exactly what a per-level cursor is
- * for, and is why a record's value pushes NO further frame however the page shapes it.
- *
- * THE RESULT IS AN ARRAY OF [key, value] PAIRS AND NOT AN OBJECT WITH PROPERTIES. §3.2.23's result is an
- * Infra ORDERED MAP, and the algorithm that reads it (File System Access §3.2.1 Accepted file types) iterates
- * it in order. A JavaScript object would answer order by ECMAScript's own property-order rules — integer-like
- * keys first, in numeric order — so a record whose keys were "2" and "1" would be read back reversed. Pairs
- * keep insertion order by construction.
- * AND THE MAP SEMANTICS ARE THE MAP'S: *convert a JavaScript value to record* step 4.2.4 is "Set
- * result[typedKey] to typedValue", so two ES keys that converge under Web IDL §3.2.12 USVString's
- * scalar-value replacement are ONE entry that keeps the FIRST's position and takes the LAST's value. Web IDL
- * §3.2.23 says so in its own Note: "It's possible that typedKey is already in result, if K is USVString and
- * key contains unpaired surrogates". Appending blindly would make it two.
- * THE STANDARD IS NAMED IN FRONT OF THAT QUOTATION RATHER THAN LEFT TO THE NEAREST NUMBER ABOVE IT, because
- * the nearest one is §3.2.12 and the sentence is §3.2.23's — a resolver takes the closest preceding citation,
- * so a quotation placed after a list of numbers is judged against whichever came last.
- *
- * Returns >0 (the caller returns it — parked in the page's ownKeys trap, a getter, or an iterator), 0 having
- * advanced the frame, or -1 with a throw live. `in` is CONSUMED. */
+/* Web IDL §3.2.23 "Records — record<K, V>", its *convert a JavaScript value to record*, for a dictionary
+   member. The walk is core/idl_iter.c's RecordCursor. This frame adds the conversion of each value by the
+   record's V, here `(USVString or sequence<USVString>)`, whose arm idl_union_seq_arm resolves; `lvl` holds both
+   cursors, so a value pushes no further frame.
+
+   The result is an Array of [key, value] pairs, because an ordered map keeps insertion order and a JavaScript
+   object does not. A key that converts to one already present keeps the first's position and takes the last's
+   value (step 4.2.4).
+
+   Returns >0 (the caller returns it: parked in the page's code), 0 having advanced the frame, or -1 with a
+   throw live. `in` is consumed. */
 
 /* §3.2.23 step 4.2.1's KEY conversion for a record whose K is USVString — "Let typedKey be key converted to an
    IDL value of type K". A key off [[OwnPropertyKeys]] is a String or a Symbol and nothing else, and §3.2.12
@@ -3339,27 +3082,10 @@ int idl_dict_walk_start(JSContext *ctx, IdlDictWalk *w, JSValueConst src,
     return 0;
 }
 
-/* WHICH §3.2.15 Interface types INTERFACE A DICTIONARY MEMBER BRANDS AGAINST — the CLASS and the NARROWING
- * that says which kind of that class, answered TOGETHER because they are two halves of ONE statement of what
- * the member's declared interface is. `idl_iface_brand(node_class_id())` says "a Node" and can say no more,
- * so `idl_iface_narrow(element_is)` is what makes Intersection Observer §2.3's `required Element target`
- * refuse a Text node; a member that takes only the class takes half a type.
- * A MEMBER THAT STATES ITS OWN CLASS (IdlDictMember::iface) IS NAMING A DIFFERENT INTERFACE, so the
- * declaration's narrowing is not about it and applying one written for the declaration's class would refuse
- * that member's own correct values — HTML §7.2.6.10.1 The NavigateEvent interface's `dictionary
- * NavigateEventInit : EventInit` is the shape that makes this real: `destination`, `signal`, `formData` and
- * `sourceElement` are four members naming four interfaces. So the two travel together or neither is read.
- * AND SUCH A MEMBER STATES ITS OWN NARROWING TOO (IdlDictMember::iface_narrow), which is the half that was
- * missing and the reason "the two travel together" used to end in a NULL. Refusing the declaration's narrowing
- * is right and it is not an answer: `Element? sourceElement` needs a narrowing, and with nowhere on the member
- * to put one the type could only be declared as the class — "a Node" — which crosses a Text node and a
- * Document as an Element, or not declared at all, which is what that member did. Both statements are now the
- * member's, so taking the class from the member takes the narrowing from the member and the pair cannot be
- * half-read. NULL there is the member saying its class names its interface exactly, which is what `FormData?`
- * on that same dictionary says.
- * BOTH INTERFACE ARMS BELOW ASK THIS. The class alone was written out at each of them and they had already
- * drifted: the nullable arm read the declaration's narrowing and the un-nullable one did not, so a class that
- * covers a whole node tree branded and nothing said which kind. */
+/* The interface a dictionary member brands against, as a class and the narrowing that says which kind of that
+   class: a Node class id alone would admit a Text node for `Element target`. The two come together, from the
+   member when it states its own (IdlDictMember::iface, iface_narrow) and otherwise from the declaration. A NULL
+   narrowing from a member says that its class is exactly its interface. */
 static void idl_member_iface(const IdlDictMember *dm, const IdlDictLevel *w,
                              JSClassID *want, bool (**narrow)(JSValueConst v))
 {
@@ -3444,42 +3170,17 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
             w->mphase = 3;
         }
-        /* §3.2.17 (ES-to-IDL list) STEP 4.1.4's OWN QUESTION, ASKED — "If jsMemberValue is not undefined,
-           then:", which is the branch every later step of this loop hangs off (4.1.5's default and 4.1.6's
-           TypeError are its two "otherwise" arms). Over unknown external input whose type facet admits
-           `undefined` it has no answer: a member read off an unknown source, and a page's own read of a member
-           its object lacks (`{rootMargin: cfg.rootMargin}`, solver/absent.c's mint, holding the example
-           `undefined`), are both values that may be undefined. So both arms run for every declared member,
-           a defaulted one included: the absent arm places the default, which is a value the unknown is not.
-           IT IS THE OUTCOME SEAM AND NOT THE BRANCH SEAM, WHICH IS THE ONE DESIGN DECISION HERE. The branch
-           seam is for a predicate a page WRITES, and the page's spelling of this one is `opts.k === undefined`
-           — an equality whose taken arm PINS through concolic_pin, and a pin is stored and read back as a
-           STRING (solver/concolic.c's member read answers a pinned source with JS_NewString). There is no
-           spelling of `undefined` in that vocabulary, so routing this there would answer the absent arm by
-           making every later read of the member the four characters `undefined`, which is the fabrication
-           §@H forbids arriving through the seam that was supposed to be shared. The question this loop is
-           asking is which of §3.2.17's OWN completions it reaches, keyed by (operand, operation, completion),
-           which is what step_fork_run is; the cost is that a page writing the test itself forks a second time
-           over the same fact, which is sound and merely unshared.
-           OUTCOME 0 IS PRESENT, per step_fork_run's one rule on the numbering: it is the ordinary completion,
-           and it is what this loop did before the fork existed — so the ABSENT world is the one this ask ADDS.
-           `real` IS STATED WHERE IT IS COMPUTABLE, which no other outcome ask in this tree does yet. A minted
-           member's example is `example_member` of the SOURCE's example read through the key, so where the
-           source HAS an object example the member's undefined example means the key is absent in it — §3.2.17
-           step 4.1.4 treats a slot holding `undefined` as absent too, so the two shapes that answer alike here
-           are the two the spec already calls one thing. Where the source has no object example the two facts
-           "the example says absent" and "there is no example" are one value and must not be averaged, so the
-           ask says UNSTATED, which is a positive statement: both arms still run and neither is marked forced.
-           `in` IS RELEASED BEFORE THE ASK for the reason the §3.2.25 arm and the boolean arm both state — the
-           request takes no `in` to hand it to and the sibling's snapshot is taken at this return, so nothing
-           of the caller's may be live across it. It is already JS_UNDEFINED on every path that reaches the
-           ask (a concolic source is an Object, so the read above consumed it), and the release is the
-           invariant rather than the current arithmetic.
-           IT IS ITS OWN PHASE BECAUSE THE ASK MUST HAPPEN ONCE PER MEMBER. `mphase` 3 is `the read is behind
-           us and step 4.1.4 has not been asked`: a member whose conversion later PARKS (a ToString, a
-           sequence's pull, a pushed level) re-enters this loop carrying the answer to THAT request in `in`,
-           and an ask standing in front of it would free the answer the parked conversion is waiting for — the
-           same hazard the §3.2.25 arm guards with `started`, one level in. */
+        /* Web IDL §3.2.17 step 4.1.4, "If jsMemberValue is not undefined", for an unknown that may be
+           undefined: a fork, so both the present member and the absent one (its default, or step 4.1.6's
+           TypeError) run. Outcome 0 is present.
+
+           It is an outcome fork and not the branch seam, whose pin is stored as a string and has no spelling of
+           `undefined`. `real` is stated only where the source has an object example, whose undefined member
+           means absent; otherwise the missing example says nothing.
+
+           It has a phase of its own (`mphase` 3) so that it is asked once per member: a later conversion that
+           parks re-enters this loop with its own answer in `in`. `in` is released first because the sibling's
+           snapshot is taken at the ask. */
         if (w->mphase == 3) {
             if (concolic_is(w->mv) && concolic_operand_types(w->mv) == CONCOLIC_TYF_UNDEFINED) {
                 /* Step 4.1.4 answered by the value's own type facet: it is `undefined` in every world this
@@ -3655,23 +3356,10 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                "sequence<E>)` unions. Every other type that answers FORKS is "
                "resolved at an ARGUMENT position by the conversion above, not here, so a member declared one "
                "reaches no arm and is placed unconverted. Give the type its arm in this loop, beside those");
-        /* §3.2.20 Nullable types — T? OVER A NUMERIC INNER TYPE, rewritten BEFORE the arms rather than tested
-           inside the numeric one, which is how the ARGUMENT boundary spells `DOMString?` and `USVString?` one
-           block over. Two rewrites, and each is a step of §3.2.20 rather than a convenience:
-             - A NULL BECOMES THE IDL NULL AND NOTHING IS COERCED — step 2, "if V is null or undefined, then
-               return the IDL nullable type T? value null". IDL_ANY is how this loop spells "crosses as itself",
-               and the value being crossed IS null, so the member is placed holding it. ToNumber(null) is 0 and
-               that is a real number of every one of these types, which is the whole reason the row exists:
-               Cookie Store API §7.2 step 13 branches on `expires` being non-null and its §7.3 step 4 passes a
-               `maxAge` of 0 as a NON-null value, so folding null into 0 answers one world with the other's value.
-             - ANYTHING ELSE TAKES THE INNER TYPE'S OWN CONVERSION — step 3 — so the numeric arm below runs
-               §3.2 exactly as it does for the un-nullable row, and `{expires: NaN}` is still §3.2.7's TypeError.
-           STEP 2's `undefined` IS NOT ASKED HERE AND THAT IS NOT A NARROWING: on a dictionary member an absent
-           member is rewritten to IDL_ANY above — by the default arm for a member that declares one, and by the
-           absent arm for one that does not — so the only null this can see is the PAGE'S OWN, which is the same
-           sentence IDL_INTERFACE_NULLABLE's arm states for itself.
-           A concolic never reaches either rewrite: the numeric arm above converted it, asking the null world
-           itself, and rewrote the member to IDL_ANY. */
+        /* Web IDL §3.2.20 "Nullable types" over a numeric type, resolved before the arms: null crosses as the
+           IDL null and never becomes 0, a value these members give another meaning (Cookie Store API §7.2 step
+           13), and anything else takes the inner type's conversion. An absent member has already become IDL_ANY,
+           so a null here is the page's own, and the numeric arm above has already converted an unknown. */
         if (idl_numeric_nullable_inner(mt) != IDL_ANY)
             mt = JS_IsNull(w->mv) ? IDL_ANY : idl_numeric_nullable_inner(mt);
         /* §3.2.25 over a `(F or sequence<E>)` union for unknown external input: its arms forked over the type
@@ -3717,26 +3405,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             if (r > 0) return r;
             if (r < 0) return -1;
         }
-        /* §3.2.25 over `(T or DOMString)` where T is an INTERFACE, ON A DICTIONARY MEMBER — CSSOM §6.1.2 The
-           CSSStyleSheet Interface's `(MediaList or DOMString) media` is the first, and the argument path
-           resolves the identical union one boundary over.
-           IT IS NOT A REST POINT AND THEREFORE NOT A `r > 0` ARM. §3.2.25's interface clause is "If V is a
-           platform object, then: If types includes an interface type that V implements, then return the IDL
-           value that is a reference to the object V", which reads no property and calls nothing; the sequence
-           unions above park because THEIR arm is step 11.2's `? GetMethod(V, %Symbol.iterator%)`, and this one
-           has no such step. So the arm is decided here and the arms below convert what it chose.
-           THE ARM IS §3.2.15's OWN TEST, through the ONE resolution — the same sentence the argument path
-           states at IDL_STRING_UNLESS_IFACE: a bare class comparison would take the object arm for every value
-           of a class the member NARROWED past, and the narrowing would be a statement two boundaries of one
-           file disagreed about.
-           EVERYTHING THE UNION DOES NOT NAME IS WHAT MAKES THE REST OF §3.2.25 SKIPPABLE. It names no nullable
-           type, no dictionary, no sequence, no record and no callback, so every value that is not a platform
-           object implementing T falls past every Object clause to the string arm — `{media: null}` is the four
-           characters "null" and not the IDL null, which is what a browser answers and what reading the union
-           as "an object is the interface" would get wrong in the other direction.
-           IDL_ANY IS THE OBJECT ARM because that is what "a reference to the object V" is here: no conversion
-           at all, the value placed as itself. Unknown external input never reaches this line — idl_concolic_rule
-           answers CROSSES for this type, so the pass-through above already rewrote the member to IDL_ANY. */
+        /* Web IDL §3.2.25 over `(T or DOMString)`, T an interface: a platform object that implements T, by the
+           member's class and narrowing, crosses as itself, and every other value converts to a string, null
+           included. It reads no property, so it is not a rest point. An unknown has already crossed as IDL_ANY. */
         if (mt == IDL_STRING_UNLESS_IFACE)
             mt = idl_member_implements(ctx, dm, w, w->mv) ? IDL_ANY : IDL_DOMSTRING;
         /* `BodyInit?` ON A DICTIONARY MEMBER — RequestInit's `body` — through the union rule the argument
@@ -4009,48 +3680,15 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         else if (mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT) {
             int res = 0;
 
-            /* §3.2.17 (ES-to-IDL list) step 4.1.4.1 CONVERTS A MEMBER BY ITS DECLARED TYPE, and for a
-               `boolean` that type's whole algorithm is Web IDL §3.2.3 boolean — "Let x be the result of
-               computing ToBoolean(V)" — which is ECMAScript §7.1.2 ToBoolean ( arg ). It runs none of the
-               page's code, so for a value the page determined this is the coercion it always was, taken
-               inside the call below with no request and no fork.
-               OVER UNKNOWN EXTERNAL INPUT IT IS A FORK, AND THIS IS THE DICTIONARY HALF OF THE ANSWER THE
-               ARGUMENT BOUNDARY ALREADY GIVES. §7.1.2's last step is "Return true" and a concolic wears an
-               ordinary Object (solver/concolic.c installs one so a method on an unknown yields another
-               unknown), so the coercion did not answer the question coarsely — it DECIDED it, pinning every
-               unknown flag to `true` and deleting the world in which it is false. That deletion did not stop
-               at this line: the walk's crossing sent the unknown past this arm to the BODY, where
-               idl_dict_bool's plain `JS_ToBool` answered `true` for it, which is why that reader had to
-               refuse. Both worlds are feasible and the algorithms behind this boundary observe different ones
-               — `getRootNode({composed})` answers the shadow-including root or the root, `observe({subtree})`
-               watches a subtree or a node, `attachShadow({clonable})` copies a shadow root or does not — so
-               neither may be picked.
-               IT IS THE BRANCH SEAM AND NOT THE OUTCOME SEAM, exactly as the argument-position conversion's
-               §3.2.3 arm is. quickjs-step.h states the rule at both: a ToBoolean is the SAME PREDICATE
-               `if (p)` asks about, keyed by the value's own branch identity, so `if (cfg.deep)` and
-               `node.cloneNode(cfg.deep)` and `{deep: cfg.deep}` are ONE gate with one pin and one domain.
-               Asked at the outcome seam this would file a second, independent entry over one predicate — a
-               flow that had already pinned `cfg.deep` would fork again and stand on two arms contradicting
-               each other — and it would record none of what a branch records, so an @H parameter the page had
-               gated would print with no domain at all.
-               NOTHING IS NUMBERED, and that is a consequence of the seam rather than an omission: a truth
-               value has exactly two completions and the arm a real session takes is computed by the branch
-               seam out of the value's own example, so this site declares neither an ordering nor a `real`.
-               THE ASK NAMES THE MEMBER, BECAUSE ONE MACHINE MAKES MANY OF THEM. JSStepHdr::fork_ask_key is a
-               content hash of this string and it is what stops one ask's answer being consumed at another's
-               call site — MutationObserverInit declares SIX booleans, so a single constant here would give
-               all six one key and a resume from the fourth would be read as the answer to the first. The name
-               is the DECLARATION's and not a cursor: the member's identifier, its inheritance LEVEL (which
-               is what tells an inherited `bubbles` from a re-declared one, and is fixed at the declaration
-               rather than being a position in anything the page moves), and the dictionary it is declared on.
-               ONLY THE TOP LEVEL CAN BE STANDING HERE, so those three name the ask uniquely across the whole
-               walk: every level BELOW the top is parked at `mphase` 1 on the member that PUSHED it, and a
-               member whose type pushes a level is a dictionary or a sequence and never a boolean.
-               `in` IS RELEASED BEFORE THE ASK for the reason the argument path's §3.2.25 arm states: the
-               request takes no `in` to hand it to, and the sibling's snapshot is taken at this return, so
-               nothing of the caller's may be live across it. `w->mv` is not the caller's — it is the level's
-               own slot, which idl_level_visit names, which is where step_tobool_run requires a borrowed
-               operand to live. */
+            /* A `boolean` member's conversion is ECMA-262 §7.1.2 ToBoolean. Over an unknown it forks, because an
+               unknown is an ordinary Object and ToBoolean would answer `true` in every world. It is the branch
+               seam, as for an argument, so `if (cfg.deep)` and `{deep: cfg.deep}` share one constraint. That
+               seam computes the arm a real session takes, so nothing is numbered.
+
+               The ask is named by the member's identifier, its inheritance level and its dictionary, because one
+               machine asks for many members and an answer must not be taken at another's site. Only the top
+               level can be here, since a level below it is parked on the member that pushed it. `in` is released
+               first, because the sibling's snapshot is taken at the ask; `w->mv` is the level's own slot. */
             DCHECK(idl_concolic_rule(mt) == IDL_CONCOLIC_FORKS,
                    "§3.2.17's boolean member asks §7.1.2 ToBoolean at the branch seam for unknown input while "
                    "idl_args.h no longer declares this boolean type as one that forks — the crossing above "
@@ -4138,28 +3776,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         else if (mt == IDL_ENUM && concolic_is(w->mv)) {
-            /* WEB IDL §3.2.18 ENUMERATION TYPES ON A DICTIONARY MEMBER WHOSE VALUE IS UNKNOWN EXTERNAL INPUT —
-               the dictionary half of the answer the argument boundary gives, exactly as §3.2.3's two arms are
-               one answer at two boundaries. The arm below is the SAME section for a value this flow determined:
-               step 1's ToString is a request there and step 2's membership is decided after it, and neither is
-               performable over an unknown — step_tostring_run has no String to produce for one, which is why
-               this is a separate arm and not a predicate inside that one.
-               IT IS ROUTING AND NOT A FALLBACK SELECTOR. Delete idl_enum_fork and the arm below still has to
-               run §3.2.18 for every determined value; delete that arm and this one still has to enumerate the
-               worlds an unknown stands for. Two questions, two implementations, and the value class is what
-               tells them apart rather than a narrowing anybody chose.
-               `in` IS RELEASED BEFORE THE ASK, for the reason the boolean arm above states: the request takes
-               no `in` to hand it to, and the sibling's snapshot is taken at this return, so nothing of the
-               caller's may be live across it. `w->mv` is the LEVEL's own slot, which idl_level_visit names,
-               which is where a borrowed fork operand has to live.
-               THE ASK NAMES THE MEMBER because one machine makes many of them — the member's identifier, its
-               inheritance LEVEL and the dictionary it is declared on, which is what tells an inherited member
-               from a re-declared one and is fixed at the declaration rather than being a position in anything
-               the page moves. RequestInit declares EIGHT enumeration members, so a single constant here would
-               give all eight one fork_ask_key and a resume from the fourth would be read as the answer to the
-               first. Only the TOP level can be standing here: every level below it is parked at `mphase` 1 on
-               the member that pushed it, and a member whose type pushes a level is a dictionary or a sequence
-               and never an enumeration. */
+            /* Web IDL §3.2.18 "Enumeration types" for an unknown member: a fork over the enumeration's values,
+               since ToString has no String to produce for an unknown. The arm below converts a value this flow
+               determined. The ask is named, and `in` released, as for a boolean member above. */
             DCHECK(idl_concolic_rule(mt) == IDL_CONCOLIC_FORKS,
                    "§3.2.17's enumeration member asks §3.2.18's completions at the outcome seam for unknown "
                    "input while idl_args.h no longer declares IDL_ENUM as a type that forks — the crossing "
@@ -4639,33 +4258,10 @@ static int js_idl_args_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     custom_elements_reactions_push(&s->ce);
     rr = js_idl_args_step_inner(ctx, st, cb_result, out_cb, out_argc);
     custom_elements_reactions_pop();
-    /* WEB IDL §3.7.7's CREATE AN OPERATION FUNCTION, ITS LAST TWO STEPS — and they cover EVERYTHING above,
-     * which is the whole reason they are asked here and not inside any member.
-     *
-     *   "Let steps be the following series of steps … : Try running the following steps: … If jsValue does not
-     *    implement the interface target, throw a TypeError … Let <operation, values> be the result of passing S
-     *    and args to the overload resolution algorithm … set R to the result of running the method steps …
-     *    And then, if an exception E was thrown: If op has a return type that is a promise type, then return
-     *    ! Call(%Promise.reject%, %Promise%, «E»). Otherwise, end these steps and allow the exception to
-     *    propagate."
-     *
-     * THE `Try` OPENS BEFORE THE BRAND CHECK AND CLOSES AFTER THE METHOD STEPS, so a promise-returning
-     * operation NEVER throws synchronously: not for a wrong receiver, not for too few arguments, not for an
-     * argument whose conversion failed, and not for its own algorithm. `crypto.subtle.digest('SHA-256', {})`
-     * rejects; it does not throw, and a bundle that wrote `.catch` around it and nothing else is relying on
-     * exactly that.
-     *
-     * IT REPLACES A PER-MEMBER WORKAROUND AND THAT IS WHY IT IS WORTH A MECHANISM. Without it the only way to
-     * reject rather than throw was for the member to declare types that CANNOT fail — `IDL_ANY` plus
-     * `idl_optional_from(0)` — and then re-derive the argument's type in its own body, which is the
-     * hand-written brand test this file's type list exists to have exactly one of. Every promise-returning
-     * member added since would have had to remember the trick, and the ones that did not would throw where the
-     * platform rejects.
-     *
-     * THE PROMISE IS A NEW ONE, NOT THE MEMBER'S OWN CAPABILITY. §3.7.7 says %Promise.reject%, so a member
-     * whose algorithm already created a capability and then threw hands back a DIFFERENT, rejected promise and
-     * abandons its own — which is what the spec describes and is unobservable, since a promise the member
-     * never returned has no reactions on it. */
+    /* The end of Web IDL §3.7.7's create an operation function: when a member with a promise return type
+       throws, the call returns a promise rejected with the exception. This covers everything above, the
+       receiver check, the arity check and every conversion included, so such a member never throws
+       synchronously. The promise is a new one, whether or not the member had already created its own. */
     if (rr == JS_STEP_ABRUPT && s->hdr.arg >= 0 && s->hdr.arg < g_n && idl_member(s->hdr.arg)->returns_promise) {
         JSValue exc = JS_GetException(ctx);
         JSValue funcs[2];
@@ -4750,35 +4346,13 @@ static int idl_bytestring_check(JSContext *ctx, JSValueConst str)
     return 0;
 }
 
-/* WEB IDL §3.2.26 Buffer source types' TWO REFUSALS, WHICH EVERY ONE OF ITS FOUR CONVERSIONS STATES AND WHICH
- * THIS ENGINE'S TWO BUFFER-SOURCE POSITIONS BOTH OWE. Each of §3.2.26's algorithms — for ArrayBuffer, for
- * SharedArrayBuffer, for DataView and for the twelve typed arrays — is a brand test followed by these two and
- * then a return, and they are asked of the buffer UNDER the value: of V for a buffer, of
- * V.[[ViewedArrayBuffer]] for a view. The submodule's pair answers both arms, which is why this reads as one
- * question rather than as a walk repeated per arm.
- *   - SHARED: "If the conversion is not to an IDL type associated with the [AllowShared] extended attribute,
- *     and IsSharedArrayBuffer(V.[[ViewedArrayBuffer]]) is true, then throw a TypeError."
- *   - RESIZABLE: "If the conversion is not to an IDL type associated with the [AllowResizable] extended
- *     attribute, and IsFixedLengthArrayBuffer(V.[[ViewedArrayBuffer]]) is false, then throw a TypeError."
- * EACH CONDITION IS THE POSITION'S TO STATE, WHICH IS WHAT §3.2.26 WRITES — "if the conversion is not to an
- * IDL type associated with the […] extended attribute" — so the two flags come from the DECLARATION and never
- * from this function's opinion. §4.1 ArrayBufferView carries no extended attribute and §4.2 BufferSource
- * says in its own note that [AllowShared] "cannot be used with BufferSource as ArrayBuffer does not support
- * it" (§4.3 AllowSharedBufferSource is the typedef for that), so both of those rows pass false and false and
- * both refusals are unconditional at them. A SPECIFIC typed array position states its own pair: Encoding
- * §7.4 Interface TextEncoder declares `[AllowShared] Uint8Array destination`, which switches the SHARED
- * refusal off at that one position and leaves the resizable one standing. Hard-coding either answer here was
- * right only while no member in the platform wrote an attribute, and a rule that is true by the accident of
- * what has been built is the one that goes wrong silently the day something is.
- * THE REFUSAL IS NOT PEDANTRY, IT IS THE MEMORY-SAFETY BOUNDARY THIS CONVERSION EXISTS TO DRAW. A
- * length-tracking view over a resizable buffer reports a byte length that is recomputed at every read, so a
- * component that took its window and then let page code run — a `toString`, a getter, a promise resolution —
- * holds a window that no longer describes the allocation. §3.2.26 answers that by keeping such a view out of
- * every position that has not asked for one, which is why the check belongs HERE and not at each fill site:
- * a fill site can only assert that the window it was handed is still inside the buffer, and an assert that
- * fires is a defect that already reached the algorithm.
- * Returns -1 with a TypeError live, or 0. The value has already passed its position's brand test, which is the
- * order §3.2.26 states and is what lets the predicates below require a buffer source. */
+/* Web IDL §3.2.26 "Buffer source types"' two refusals, asked of the buffer under a value that has passed its
+   brand test: one that is shared, or whose view tracks a resizable buffer, throws a TypeError unless the
+   position allows it. Whether it does is the declaration's extended attributes, [AllowShared] and
+   [AllowResizable]. This is a memory-safety boundary: a component that holds a window over a resizable buffer
+   while page code runs would hold a stale one.
+
+   Returns -1 with a TypeError live, or 0. */
 static int idl_buffer_source_refuse(JSContext *ctx, JSValueConst v, const char *type_name,
                                     bool allow_shared, bool allow_resizable)
 {
@@ -4817,69 +4391,16 @@ static int idl_bodyinit_arm(JSContext *ctx, JSValueConst v, IdlArgType *out)
     return 0;
 }
 
-/* WEB IDL §3.7 Interfaces' `implementation-check an object`, WHICH IS THE STANDARD'S OWN NAME FOR THIS AND THE
- * WHOLE REASON THE TWO HALVES BELOW ARE ONE FUNCTION. §3.7 defines it as four steps —
- *
- *   "To implementation-check an object jsValue against the interface interface, with the identifier name and
- *    the type type: 1. Let object to ? ToObject(jsValue). 2. If object is a platform object, then perform a
- *    security check, passing: the platform object object, the identifier name, the type type. 3. If object does
- *    not implement interface, then throw a TypeError. 4. Return object."
- *
- * — and adds, in its own note, "This algo is not yet consistently used everywhere." That note is about the
- * SPEC's own sections: §3.7.7 Operations' create an operation function and §3.7.6 Attributes' creating an
- * attribute getter / creating an attribute setter each still spell the same three steps out inline. They are
- * the same three steps, in the same order, so this engine asks them once.
- * (THE GETTER'S NAME IS "creating an attribute getter" AND THIS LINE SAID "create an attribute getter", which
- * is a phrase that occurs NOWHERE in Web IDL — §3.7.6's define the regular attributes says "Let getter be the
- * result of creating an attribute getter given attr, definition, and realm", and the algorithm itself opens
- * "The attribute getter is created as follows". The SETTER has both spellings — the same call site says
- * "creating an attribute setter" and the note beside it says "the algorithm to create an attribute setter" —
- * so only the getter's was wrong. Corrected here, at the site the claim was made, after fetching the spec:
- * a wrong algorithm NAME is the §Browser-half quotation hazard rather than the citation one, because citegen
- * resolves the SECTION and can say nothing about the words beside it.)
- *
- * THE ORDER IS THE POINT AND IT IS OBSERVABLE. In §3.7.7's try-list the security check is step 2.1.2.2 and the
- * brand TypeError is 2.1.2.3, and only afterwards does 2.1.4 compute the effective overload set that 2.1.5 hands
- * to §3.6 Overload resolution algorithm — so BOTH refusals precede §3.6's arity TypeError and every argument
- * conversion. A receiver brand written in a member's BODY runs after all of that, which is what
- * `Iface.prototype.member.call({}, {toString(){ … }})` reads: the page's `toString` runs, and only then does the
- * TypeError arrive. A browser runs none of it. §3.7.6's two algorithms put the same pair at the same place —
- * the getter's try-list at 1.1.2.2 / 1.1.2.3 and the setter at step 4.5.2 / 4.5.4, whose 4.5.3 computes
- * `validThis` — and the setter's `V` is only READ at step 4.2, never converted, until step 4.6.
- *
- * (THE GETTER'S PAIR READ 2.1.2.2 / 2.1.2.3 HERE, WHICH IS §3.7.7's NUMBERING WRITTEN ONTO §3.7.6's
- * GETTER — corrected at the site the claim was made, after fetching and counting rather than recalling.
- * THE TWO ALGORITHMS DIFFER AT THE TOP LEVEL AND NOWHERE ELSE, which is the whole of why this is easy to
- * write and hard to see: §3.7.7's create an operation function opens "Let id be op's identifier", so its
- * `Let steps be` is step 2 and its try-list is 2.1; §3.7.6's getter opens AT `Let steps be`, so its
- * try-list is 1.1. Every sub-number BELOW the first is then identical between them, so a copied pair
- * looks right at every digit a reader checks except the one they do not.
- * THE FILE ALREADY DISAGREED WITH ITSELF AND THAT WAS THE FINDING: the paragraph immediately below says
- * "§3.7.6's attribute-getter step 1", and the second named residual in idl_implementation_check says
- * "§3.7.6's 1.1.2.1". A citation that contradicts its own siblings is either the only correct one or the
- * only wrong one, and here the majority was right. The same substitution runs the OTHER WAY at
- * idl_set_global_ancestor_terms, where the SETTER's step was given as the getter's 1.1.2.3 — so the
- * defect to look for is a SIBLING ALGORITHM'S numbering, in either direction, and not a typo.)
- *
- * (§3.7.7 step 2 and §3.7.6's attribute-getter step 1 each hold TWO sibling lists — the try-list, and the
- * "And then, if an exception E was thrown" list, and both restart at .1, so a bare 2.1 names two steps.
- * THE CONVENTION FOR THIS WHOLE FILE, STATED HERE ONCE: every §3.7.7 step 2 sub-number written anywhere in it
- * is the TRY-LIST's, and every §3.7.6 attribute-getter step 1 sub-number is that getter's try-list's. It is
- * stated by NAME rather than as "the sub-numbers above", which is a POSITION and therefore covered none of
- * the three sub-numbers standing BELOW this parenthetical — 2.1.2.1 in the paragraph directly under it, and
- * 2.1.2.1 and 2.1.2.4 in the SECOND named residual. The setter's step 4 holds one list, so 4.5.2 is
- * unambiguous. The two-list structure is not recalled: it was counted off the fetched document with list
- * depth tracked, and step 2's second list holds only 2.1 and 2.2 with no children of their own.)
- *
- * STEP 1's ToObject IS PERFORMED BY NOT ALLOCATING, and that is a claim about what it can be observed to do
- * rather than a shortcut. ToObject runs no user code — it has no [Symbol.toPrimitive] arm and no getter — so
- * for a non-object receiver its only effect here is to hand steps 2 and 3 a fresh wrapper, which is not a
- * platform object (step 2 returns) and implements no interface (step 3 throws). Testing the primitive directly
- * reaches the identical TypeError with no wrapper minted. It cannot throw either, because §3.7.7 step 2.1.2.1
- * and §3.7.6's 1.1.2.1 / 4.5.1 have already replaced a null or undefined `this` before ToObject could see one —
- * see the second named residual below for what this engine does and does not do about that replacement.
- *
- * Returns 0 when the member may proceed, or -1 with §3.5's "SecurityError" or §3.7's TypeError live. */
+/* Web IDL §3.7 "Interfaces"' implementation-check an object: the security check, then the receiver's brand.
+   §3.7.7's operations and §3.7.6's attribute getters and setters spell out the same steps, and in all of them
+   both refusals come before the arity check and every argument conversion, so a page's `toString` never runs
+   for a wrong receiver.
+
+   Step 1's ToObject is not performed: a primitive receiver implements no interface either way, and its wrapper
+   runs no page code. In this file a §3.7.7 step 2 sub-number, or a §3.7.6 getter's step 1 sub-number, is the
+   try-list's.
+
+   Returns 0 when the member may proceed, or -1 with the "SecurityError" or the TypeError live. */
 static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueConst js_value)
 {
     /* §3.7 STEP 2, whose `type` is §3.5 Security's third input — "method", "getter" or "setter" — stated at the
@@ -4902,24 +4423,14 @@ static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueC
                "values are declared beside IdlMember and every one of them is set at a mint");
         if (window_proxy_security_check(ctx, js_value, m->name, SEC[m->sec_kind - 1]) < 0) return -1;
     }
-    /* §3.7 STEP 3 — "If object does not implement interface, then throw a TypeError."
-     *
-     * THE MEMBER STATES THE INTERFACE, NEVER THE REMEDY, exactly as it states its argument types: what it
-     * accepts as `this` is a fact about the DECLARATION, and the predicate that answers it belongs to whichever
-     * component owns the interface (see idl_this_iface).
-     *
-     * Named residual — the members that have not stated one yet. What is not covered: a member whose
-     * declaration makes no idl_this_iface call is not brand-checked here; its body tests the receiver after
-     * §3.6's conversions, and a body that finds no receiver of its interface may answer `undefined` instead of
-     * throwing, which is wrong where it does and is what each conversion retires. What the next diff builds:
-     * the next component's declarations call idl_this_iface and its bodies' own receiver tests are DELETED in
-     * that same diff, exactly as core/indexeddb/idb_object_store.c's declarations gained the call and the
-     * `os_brand` call sites its pool members reached were deleted.
-     * How its absence shows: for an unconverted member,
-     * `Iface.prototype.member.call({}, {toString(){ window.ran = true; return "x"; }})` leaves `window.ran`
-     * true and throws afterwards, where a browser throws with `window.ran` still undefined; and its arity
-     * refusal answers "N arguments required" where §3.7.7's try-list reaches 2.1.2.3 before 2.1.4 and a browser
-     * says the receiver is wrong. */
+    /* Step 3. The member states the interface it accepts as `this` (idl_this_iface), and that interface's
+       component owns the predicate.
+
+       Named residual. Not covered: a member that states none. Its body tests the receiver after the
+       conversions, and may answer `undefined` where §3.7 throws. Next diff builds: the next component's
+       declarations call idl_this_iface and its bodies' own tests go in the same diff, as
+       core/indexeddb/idb_object_store.c's did. Absence shows as: `Iface.prototype.member.call({}, {toString(){
+       window.ran = true; return "x"; }})` leaves `window.ran` true, where a browser throws first. */
     if (m->this_is) {
         /* SECOND NAMED RESIDUAL — §3.7.7's step 2.1.2.1 (and §3.7.6's 1.1.2.1 and 4.5.1), "Let jsValue be the
            this value, if it is not null or undefined, or realm's global object otherwise". WHAT IS NOT COVERED:
@@ -5113,43 +4624,13 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            standing on the longer one. So the window between here and the seeding is now a window the assert
            can SEE, and a read added into it fires instead of answering. */
         s->ovl_entry = IDL_OVL_UNSEEDED;
-        /* A RECORD NOBODY OWNS. Every tree mutation happens inside a declared member's body and is drained
-           before that member returns, so anything still waiting here was written by something that is not a
-           declared member — a raw JS_CFUNC_DEF that mutates the tree. Its insertion steps would never run: an
-           inserted <script> would not execute and a custom element would not upgrade, with nothing to show
-           for it.
-           THIS COMMENT SAID THAT WAS "the one shape this machine cannot reach", AND THERE WAS A SECOND ONE.
-           An HTML §7.5.3 "Loading XML documents" load builds its tree through core/dom/node.h's `insert`, so
-           every construct it placed was recorded — and a document LOAD is not a member, so the remedy this
-           message states named no site at all for it: there was nothing to declare. It fired on every `.xhtml`
-           document, script or no script, where the byte-identical `.html` one passed. The entries then sat in
-           the chokepoint's scratch until the page called its first declared member, whose `take` below would
-           have run a whole document's insertion and post-connection steps inside an unrelated call — which is
-           what a release build, with this DCHECK compiled out, actually did.
-           THE LOAD IS RULED OUT AT THE RECORD AND NOT HERE, by core/dom/element.c's tree_steps_can_run: the
-           walk runs a node's steps in the NODE'S document's realm, and this engine installs that realm AFTER
-           the parse, so a load's node has none and is not recorded. That is a fact about the node, which is
-           what lets it survive a load resting between constructs while sibling flows run.
-           AND THE CLAUSE THAT ENDED THIS PARAGRAPH — "a member is once again the only answer" — WAS WRONG
-           TOO, WHICH IS THE THIRD TIME AND IS RECORDED RATHER THAN QUIETLY REPLACED. It is a next-diff clause
-           naming a MECHANISM, which CLAUDE.md rates as the least reliable half of a crash: the SPEC reasoning
-           above it was correct both times and the remedy was not, and a reader who reaches this comment has
-           already decided to do the work, so a wrong one is not caught, it is EXECUTED. THE THIRD SHAPE IS A
-           WRITE MADE ON HOST TIME: engine/host/test_forced.c's paint selftests borrowed the PRESENTED
-           document's tree from plain C — appending a `<p>` for one paint and removing it again — and every
-           test at the record is satisfied, because the node is connected and its document's realm was
-           installed before any paint could be asked for at all. core/dom/element.c's tree_steps_can_run
-           cannot refuse it: there is no fact about the NODE to refuse it by. What is missing is a MEMBER, and
-           unlike the raw JS_CFUNC_DEF below there is no member to declare, because the mutation happened
-           before any flow existed.
-           SO THIS ONE MESSAGE STATED ONE REMEDY FOR TWO STATES THAT TAKE OPPOSITE WORK, which is the shape
-           §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS names, and the remedy it stated was the one that fits the
-           state it did NOT fire on. They are separated below, and the separator is solver/quantum.h's
-           `quantum_slice_open` — this engine's one spelling of host time. It is named here as the thing that
-           TELLS THE TWO APART and is deliberately NOT asked at the record: a gate on it would be choosing
-           between a scheduled path and an unscheduled one, which is the fallback §C-stack bans, and this
-           file's own measurement is that a predicate about whether the engine is executing is the one a
-           reader spells wrongly. */
+        /* Every tree mutation happens in a declared member's body, which drains it before returning, so a
+           record still here has no one to run its insertion steps. There are two causes, which
+           quantum_slice_open (solver/quantum.h) tells apart. In a flow's slice, a raw JS_CFUNC_DEF mutated the
+           tree and must be a declared member. On host time, C changed a presented document's tree with no flow
+           at all. A document load is neither: core/dom/element.c's tree_steps_can_run does not record a node
+           whose document has no realm yet. That function cannot refuse the host's write, since nothing about
+           the node tells it apart. */
         DCHECK(!g_tree || !g_tree->recorded(),
                "a DOM mutation recorded tree steps outside any declared member. TWO STATES REACH THIS AND "
                "THEY TAKE OPPOSITE WORK, told apart by solver/quantum.h's quantum_slice_open. INSIDE A FLOW'S "
@@ -5159,75 +4640,15 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                "/ dom_cow_discard_baseline, which run none of DOM §4.2.3's steps for the same reason HTML "
                "§13.2.6 \"Tree construction\"'s own writes run none — a baseline write is part of the tree "
                "every flow starts from rather than a flow's mutation of it");
-        /* WEB IDL §3.7 Interfaces' IMPLEMENTATION-CHECK, WHICH IS THE ONE ALGORITHM §3.7.7 Operations' and
-         * §3.7.6 Attributes' opening steps both spell out — the security check and the receiver's brand, in
-         * that order. It is asked HERE because here is where every declared member converges: see
-         * idl_implementation_check for the algorithm, the order, and the two residuals.
-         *
-         * AND IT IS BEFORE §3.6 Overload resolution algorithm's ARITY TypeError AND BEFORE EVERY CONVERSION,
-         * WHICH IS OBSERVABLE TWICE OVER. §3.7.7's try-list performs both refusals at its step 2.1.2 and only
-         * reaches "compute the effective overload set" at 2.1.4 — so `setTimeout.call(crossOriginFrame)` with
-         * NO arguments is a "SecurityError" and not "1 argument required, but only 0 present", and
-         * `store.put.call({}, v, {valueOf(){…}})` throws before the page's `valueOf` runs rather than after. A
-         * page reads both differences.
-         *
-         * A PROMISE-RETURNING MEMBER REJECTS RATHER THAN THROWS, and that needs no line here: the `Try` this
-         * abrupt returns into is closed by js_idl_args_step above, whose last two steps turn any abrupt from a
-         * promise-typed operation into %Promise.reject%. That is what a browser does with
-         * `fetch.call(crossOriginFrame, "/")`, and it is why this check must be INSIDE the try rather than at
-         * whatever minted the function.
-         *
-         * THE RESIDUAL IS THE PLAIN-C GETTER ON AN INTERFACE PROTOTYPE, AND IT IS NAMED HERE BECAUSE THIS IS
-         * THE SITE IT WOULD REACH. idl_install_accessor takes an `IdlGetter` — a raw JS_CFUNC_getter_magic with
-         * NO pool entry — so an attribute whose read runs none of the page's code never arrives at this
-         * machine, and neither of §3.7's two steps is performed for it: not §3.5's "getter" security check and
-         * not step 3's brand.
-         * WHAT IS NOT COVERED IS NOW THE PROTOTYPE HALF ONLY. A plain getter installed as an own property of
-         * the realm's [Global] object HAS both steps: idl_mint_plain_getter routes it through §3.7.6's own
-         * opening steps, because there the TARGET settles that the member belongs to the realm's own [Global]
-         * interface, with nothing for the member to state. WHICH interface that is is the REALM's answer and
-         * not the target's — this parenthetical used to read `Window is this engine's only [Global] interface`
-         * and that is retired, `DedicatedWorkerGlobalScope` being the second — so idl_attribute_this asserts it
-         * at the read. On a PROTOTYPE the interface is the member's to declare and this machine is where it
-         * would be asked, which is what leaves the shape standing.
-         * WHAT IS NOT COVERED IS NOW THE PROTOTYPE ATTRIBUTE THAT STATES NO INTERFACE. This sentence stood here
-         * saying that EVERY INTERFACE CONVERTED TO idl_this_iface LEAVES EXACTLY ITS ATTRIBUTE GETTERS BEHIND,
-         * so each conversion ADDS members to this residual rather than retiring it — and it is rewritten rather
-         * than deleted because the reasoning that produced it is what a reader re-derives: converting a
-         * component's OPERATIONS really does leave its attributes where they were, since idl_this_iface is read
-         * at a POOL ENTRY and an attribute has none. What that missed is that the step does not need the pool.
-         * idl_install_accessor_this states the same predicate at the same DECLARATION and performs the same
-         * step at idl_mint_plain_getter's own wrapper, so a getter converts too and the population here
-         * SHRINKS. `git grep -l idl_install_accessor_this engine/host/browser` names the components whose
-         * attributes have been converted; every plain getter still installed through idl_install_accessor is
-         * what is left, and the derivation rather than a count is what stays true as they land.
-         * AND THE CLAUSE THIS ONE REPLACES NAMED A MECHANISM THAT WAS THE WRONG ONE, WHICH IS RECORDED HERE
-         * BECAUSE THE CLAUSE WAS A HYPOTHESIS AND THE READER WHO OBEYS ONE EXECUTES IT. It used to read that
-         * what the next diff builds is a pool entry for a plain getter, since idl_mint_accessor takes a STEP id
-         * and asks the pool for it, so there is no entry to route an IdlGetter through and one has to be minted
-         * for it at idl_mint_plain_getter, the one place a plain getter is created. Its LOCATION was exactly
-         * right and its MECHANISM was not: a pool entry is what §3.6 Overload resolution algorithm's argument
-         * CONVERSION rides, and an attribute getter takes no arguments — so minting one for every plain getter
-         * would turn a body that runs none of the page's code into a step machine to buy a test that needs only
-         * a predicate and an identifier, which is the answer idl_args.h's own no-user-code block already
-         * separates from the step-machine question in as many words. What it cost to obey is why the correction
-         * is kept: the clause named a change to ~468 install sites where the step needed one declaration table,
-         * and the clause's LOCATION is what made its MECHANISM look checked.
-         * THE `length` NUMBER BELOW IS A CORRECTION FROM THAT SAME CLAUSE AND SURVIVES IT, because it is about
-         * a SECTION and not about this tree.
-         * THE `length` NUMBER IS A CORRECTION RECORDED AT THE SITE THAT MADE THE CLAIM. This sentence read
-         * "HTML §7.2.2.4's `parent` and `length`", pairing two members under one section, and §7.2.2.4 holds
-         * `top`, `opener`, `parent` and `frameElement` — `length`'s getter steps are stated in §7.2.2.2, whose
-         * own summary box introduces it beside `window[index]`. It is written down HERE rather than only fixed
-         * because the pairing had already been COPIED once, into core/indexeddb/idb_index_handle.c's twin of
-         * this residual, by a reader repairing that twin's mechanism clause against this one: a wrong number
-         * in a paragraph a second site is told to agree with propagates by exactly the route the agreement
-         * was meant to close. Both sites now carry the section TITLE beside the number, which is what makes
-         * the next mispairing visible to engine/citegen.mjs instead of only to whoever opens the standard.
-         * HOW ITS ABSENCE SHOWS: `Object.getOwnPropertyDescriptor(IDBObjectStore.prototype, "name").get
-         * .call({})` throws from the body's own test rather than from this one, and an unconverted prototype
-         * attribute answers `desc.get.call(crossOriginWindowProxy)` out of the reading realm instead of
-         * throwing "SecurityError". */
+        /* Web IDL §3.7's implementation-check, for every declared member and before the arity check, so
+           `setTimeout.call(crossOriginFrame)` with no arguments is a "SecurityError". It is inside the try that
+           js_idl_args_step closes, so a promise-returning member rejects.
+
+           Named residual. Not covered: a plain C getter on an interface prototype installed by
+           idl_install_accessor, which has no pool entry and so gets neither the security check nor the brand.
+           Next diff builds: idl_install_accessor_this in its place, stating the interface at the install.
+           Absence shows as: `Object.getOwnPropertyDescriptor(proto, name).get.call(crossOriginWindowProxy)`
+           answers out of the reading realm where a browser throws "SecurityError". */
         /* Web IDL §3.7.1 Interface object's construct steps, step 2: "If NewTarget is undefined, then throw a
            TypeError." It precedes the overload resolution of steps 6-7, so no argument is converted first; the
            receiver slot of a JS_CFUNC_step_ctor call is NewTarget. Overridden constructor steps
@@ -5249,29 +4670,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         DCHECK(m->variadic || s->n <= m->nargs,
                "a non-variadic member is converting more positions than its declaration lists — the argument "
                "vector in this state's tail is sized from that same `nargs`, so there is nothing behind them");
-        /* §3.6 STEPS 3-4, RUN ONCE FOR THE WHOLE CALL, BEFORE ANY VALUE IS LOOKED AT. "Initialize argcount to
-           be min(maxarg, n)" and then "Remove from S all entries whose type list is not of length argcount" —
-           a removal by ARGUMENT COUNT, which is a fact about the call and not about a position, so it is
-           settled here and every position below reads the answer. Where it leaves ONE entry, step 8 never sets
-           a distinguishing index and step 12 never runs: the seed IS the answer. Where it leaves both, the
-           split row at `distinguishing` refines it from the page's value and this is the arm the parent
-           keeps.
-           A MEMBER WITH NO SPLIT HAS ONE ENTRY AND READS IDL_OVL_SHORTER, which is its own declaration —
-           `idl_split_longer_survived` is false for a `split_at` of -1, so the seed says "the entry this member
-           declares" rather than naming a second one that does not exist.
-           IT IS HERE, AND NOT WHERE THE STAGE TURNS, BECAUSE STEP 5 IS BELOW IT AND READS IT. Step 5 is "If S
-           is empty, then throw a TypeError", and S is exactly what step 4 has just filtered — so the subject
-           of step 5 is the POST-REMOVAL set, and a step 5 performed first is asking about a set the removal
-           had not yet produced. This engine did perform it in that order, and the read below aborted rather
-           than answering, which is the §ORDER-and-NARROW-behavior-ARE-the-spec failure caught by an assert
-           instead of by a wrong number.
-           THE EMPTINESS TEST AND THE COUNT BELOW IT ARE THE SAME QUESTION, which is the bridge this file
-           rested on and never stated. The effective overload set holds a tuple per ADMISSIBLE ARITY (§2.5.8),
-           so the shortest tuple's length is the count the member requires — no entry being of length argcount,
-           and argcount being below what the surviving entry requires, are ONE fact rather than two, and the
-           check below decides step 5 by the second of them rather than by materialising S and looking. That
-           is why it needs the entry at all, and therefore why it needs the removal to have run.
-           Everything else stage 0 does between the two is argument BOOKKEEPING that neither step reads. */
+        /* Web IDL §3.6 steps 3-4: the argument count leaves an entry, which step 5's arity check and every later
+           position read. Where both entries stand, the split at `distinguishing` refines this from the page's
+           value. A member with no split reads IDL_OVL_SHORTER, its only entry. Step 5 below is the same question
+           as the emptiness of S, because the shortest list in the overload set is the count the entry requires. */
         s->ovl_entry = idl_split_longer_survived(m, s->hdr.argc) ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
         {
             /* §3.6 STEP 5: a call with fewer arguments than the member has REQUIRED ones is a TypeError, and
@@ -5302,26 +4704,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            is optional (a required one was already a TypeError above) and takes §3.6's absent path, so it
            reaches the body as the `undefined` it would have anyway; what changes is only that the dictionary
            behind them exists. A VARIADIC member may not declare one at all, which the conversion asserts. */
-        /* …AND SO IS A POSITION WITH A DECLARED DEFAULT, for exactly the same reason and by §3.6's own step
-           16, whose loop runs "While i is less than the number of arguments callable is declared to take"
-           and whose 16.1 is "If callable's argument at index i is declared with a default value, then append
-           to values that default value". That loop STARTS where the passed arguments ran out, so it is the
-           clause about exactly this case — a member the page stopped short of still receives the IDL's value
-           at every defaulted position behind it.
-           THE SENTENCE QUOTED HERE BEFORE — "if the argument is optional and it has a default value, set the
-           value to that default" — APPEARS NOWHERE IN WEB IDL, and it was attributed to a step 14.2 that is
-           really "Let T be the type at index i in the type list of the remaining entry in S". A fabricated
-           quotation is the one citation error that tells the reader NOT to open the spec, which is why it
-           outlived every number beside it.
-           IT WAS THE DICTIONARY CLAUSE ALONE, AND THE ONE EXISTING USER WAS SAVED BY ACCIDENT. IndexedDB
-           §4.4's `transaction(storeNames, optional IDBTransactionMode mode = "readonly", optional
-           IDBTransactionOptions options = {})` declares a default at position 1, and `db.transaction(["s"])`
-           reached the body with argv[1] undefined — except that position 2 is a dictionary, so the clause
-           above extended the count past 1 and the default was placed anyway. The body's own DCHECK
-           (idl_number_of's, which says an `undefined` at a numeric position means no default was DECLARED)
-           states the rule this now keeps: a
-           member whose defaulted position has no dictionary behind it — Console §1.4.1's
-           `time(optional DOMString label = "default")` — would have reached its body with nothing there. */
+        /* Web IDL §3.6 step 16.1: every defaulted position past the passed arguments gets its default, so the
+           count extends over those as it does over a dictionary. */
         if (!m->variadic) {
             for (r = s->n; r < m->nargs; r++)
                 if (idl_type_is_dictionary(m->types[r]))
@@ -5439,40 +4823,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            the list of optionality values of the REMAINING entry", and the entry that made this position optional is
            exactly the one step 4 just removed — so `postMessage(m, undefined, [p])` converts the string
            "undefined" rather than treating the target origin as absent. */
-        /* …AND IT IS NOT ABOUT A DICTIONARY WHOSE DECLARED DEFAULT *IS* THE DICTIONARY.
-           `store.createObjectStore('s', undefined)` and `store.createObjectStore('s')` are the same call, and
-           both are `options = {}` with every member at its declared default — so such a position falls through
-           to the conversion below, which is what §3.2.17 says converting `undefined` to a dictionary produces.
-           A UNION WHOSE DECLARED DEFAULT IS THE *OTHER* ARM IS THE CASE THAT GATE GOT WRONG, and it got it
-           wrong for as long as no member in the platform wrote one. `optional (boolean or D) x = false` has a
-           default that is NOT a dictionary, so §3.6 step 16.1 places the boolean `false` and §3.2.25 is never
-           reached at all — where falling through to the conversion sends the position's `undefined` to
-           §3.2.25 step 4's dictionary arm and builds an all-defaults D instead. Those are not two spellings of
-           one answer: DOM §4.5's `importNode(node, optional (boolean or ImportNodeOptions) options = false)`
-           reads `subtree` from the boolean and from `the negation of options["selfOnly"]`, whose own default is
-           false — so the two arms answer FALSE and TRUE, and `document.importNode(n)` would have deep-copied
-           the whole subtree where a browser copies one node.
-           THE POPULATION IS ONE ARGUMENT POSITION AND THAT IS DERIVED RATHER THAN ASSERTED. A dictionary-arm
-           union whose declared default is not the dictionary answers exactly once over the harvested corpus,
-           and the shortest command that says so is
-           `grep -rnoE 'Options\) [a-z]+ = f' --include=*.idl node_modules/@webref` — one hit, DOM's own, this
-           member. Widened to every `optional (boolean or …)` position it answers TWO, the other being CSSOM
-           VIEW §6's `scrollIntoView`, whose default IS `{}` and which therefore wants the old gate.
-           AND THE MEMBER-LEVEL TWIN IS REAL AND IS NOT THIS CODE PATH, which is why the claim says ARGUMENT:
-           Media Capture and Streams' `MediaStreamConstraints` declares `(boolean or MediaTrackConstraints)
-           audio = false` as a DICTIONARY MEMBER, whose defaults are placed by §3.2.17's own member walk and not
-           by §3.6 at all. The same shape, one level down, through code this condition never reaches.
-           TWO SPELLING RULES DECIDE HOW THE COMMAND ABOVE IS WRITTEN AND EACH COST A RUN TO FIND. The corpus is
-           scoped with `--include` rather than with a glob, because a wildcard written after a slash is the two
-           characters -Wcomment refuses inside a block comment. And the pattern is the SHORT one because the
-           citation auditor reads any quoted run of six or more words as a spec quotation and reports it against
-           whichever standard the file vote places — a regex is punctuation the normaliser turns into words, so
-           the natural spelling of this search is a fabricated quotation of whatever section stands above it.
-           So the old
-           gate was exact for every member it had and wrong for exactly the one that arrived — which is why
-           this is keyed on whether a default was DECLARED and not on the type: the dictionary fall-through is
-           §3.6's absent arm expressed as a conversion, and a position that states its own default is not in
-           that arm. */
+        /* An omitted dictionary position whose default is the dictionary itself falls through to the
+           conversion, which builds it from `undefined`. A union whose declared default is its other arm must
+           not: `importNode(node, optional (boolean or ImportNodeOptions) options = false)` is given the boolean
+           `false` by §3.6 step 16.1, where converting `undefined` would build an ImportNodeOptions that copies
+           the whole subtree. So this asks whether a default was declared, and not only what the type is. */
         /* THE BOUNDS TEST COMES FIRST AND THAT ORDER IS LOAD-BEARING, not style: `arg_dflts` is allocated with
            one entry per DECLARED position, so a variadic tail's `s->i` is past its end and the default test
            below would read off the allocation. `&&` is what keeps the read inside it. */
@@ -5581,30 +4936,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.25 Union types OVER THE THREE UNIONS WHOSE ARM IS A RUNTIME TYPE TEST ON THE VALUE ITSELF, and
-           they are HERE — below the pass-through — for the reason every other union in this function is, which
-           they were the only three not to obey. The rule this whole block states is that unknown external input
-           reaches no coercion and answers no question about what it IS; §3.2.25 decides a union arm by asking
-           exactly such questions ("If V is an Object …", "If IsCallable(V) is true, then: If types includes a
-           callback function type, then return the result of converting V to that callback function type"), and
-           asking one of a concolic is a CONTROL-FLOW decision over unknown input, which §@S forbids.
-           IT ANSWERED, AND IT ANSWERED THE WRONG WAY. A concolic is an object carrying a [[Call]] —
-           solver/concolic.c installs one so `document.cookie.indexOf("role=admin")` yields another unknown
-           instead of throwing "not a function" and taking the rest of the program with it — so IsCallable over
-           EVERY unknown external input is true, and `(DOMString or Function)` took the callback arm for all of
-           them. HTML §8.7 Timers makes the OTHER arm a code-execution sink (its task substeps: "If handler is a
-           Function, then invoke handler … Otherwise: … Assert: handler is a string … Let script be the result
-           of creating a classic script given handler … Run the classic script script"), so
-           `setTimeout(location.hash, 1)` was routed to the callback arm and announced to nobody: measured on
-           this artifact, an eval sink over the same source fired a verified PoC and the string timer over it
-           produced no @S entry at all. Nothing crashed, because taking a real arm of a real union is not a
-           broken invariant — it is the collapse this pass-through exists to prevent, arriving three types
-           early.
-           WHAT A CONCOLIC DOES NOW is cross as itself, exactly as it does at every other declared type, and the
-           BODY decides — which is the only place that can, because which arm of a union unknown input belongs
-           to is a fact about the member's algorithm and not about the value.
-           §3.2.26 is Buffer source types; the citation on the `(object or DOMString)` clause below said so and
-           was wrong. The clause it is about is this one. */
+        /* Unions decided by a runtime test of the value (Web IDL §3.2.25). They are below the pass-through
+           because an unknown answers every such test from its representation: it is an Object with a [[Call]], so
+           `(DOMString or Function)` would always take the callback, and `setTimeout(location.hash, 1)` would lose
+           its string arm, a code-execution sink. An unknown crosses as itself and the member's body decides. */
         /* BEFORE THE ARMS AND NOT AFTER THEM, because each `if` below OVERWRITES `t` with the arm it chose:
            asked afterwards this would read IDL_ANY or IDL_DOMSTRING and pass for exactly the value it exists to
            catch. It is not a tautology about the current order — it is that order's invariant, stated where a
@@ -5676,43 +5011,13 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_STRING_UNLESS_OBJECT)
             t = JS_IsObject(a) ? IDL_ANY : IDL_DOMSTRING;
 
-        /* §3.2.25 over `(DOMString or D)`, in the union algorithm's own ORDER: null and undefined take the
-           dictionary arm (step 4 "If V is null or undefined"), any Object takes it (step 11 "If V is an
-           Object", whose 11.4 names the dictionary — step 10's callback clause names no entry, since these
-           unions declare no callback type), and everything else falls through to step 15 "If types includes a
-           string type, then return the result of converting V to that type".
-           THE TWO NUMBERS HERE WERE 10 AND 12 AND BOTH WERE WRONG. Step 10 is "If IsCallable(V) is true" and
-           step 12 is "If V is a Boolean" — each clause was cited as a neighbour that does something else, in
-           the file that exists so this conversion is stated once, and the same pair stood in the declaration
-           this site resolves. §3.2.25's steps 4 through 14 each hold a nested list, so a flat item count of
-           that algorithm drifts from step 4 onward; the fix is counting it once with list depth tracked.
-           AND FOR UNKNOWN EXTERNAL INPUT THE ARM IS FORKED RATHER THAN TESTED, which is why this block is no
-           longer below the pass-through by accident of ordering but by a rule idl_args.h states. A concolic
-           wears an ordinary Object — solver/concolic.c gives it one so a method on an unknown yields another
-           unknown instead of throwing "not a function" — so `JS_IsObject` is TRUE over EVERY unknown, for a
-           reason that is a fact about this engine's value class and not about the page's value. Crossing did
-           not avoid that decision, it MOVED it: the placed concolic then failed the `JS_IsString` every body
-           of this type asks, and the dictionary arm was taken anyway with nothing anywhere saying an arm had
-           been chosen. It is the collapse `(dictionary or boolean)` had one type over, in the last union of
-           this platform that still tested rather than asked.
-           WHY IT MAY NOT SIMPLY CROSS, unlike `(DOMString or Function)` and the other two unions above: those
-           place the value ITSELF on either arm, so one placement serves both and the body's own algorithm
-           still decides. Step 11.4 runs §3.2.17's member WALK and step 15 runs none, so here the two arms
-           differ in what the conversion PERFORMS and no single placed value is on both.
-           Outcome 0 is the dictionary arm, per step_fork_run's rule that outcome 0 is the ordinary
-           completion — which is the arm §3.2.25 gave the Object an unknown is represented BY, so the string
-           world is the one the fork ADDS.
-           `real` IS THE MACHINE'S SECOND DECLARATION and this machine can compute it: it is which arm this
-           operation reaches when run on the operand's own EXAMPLE, and an example is a value this engine
-           COMPUTED by running the real operators on real operands, so §3.2.25 over it is decided here rather
-           than guessed. An unknown carrying no example states JS_OUTCOME_REAL_UNSTATED, which is a positive
-           statement and not a fallback — both arms still run and neither is marked forced.
-           IT IS ASKED ONLY WHILE NO WALK IS IN FLIGHT, for the reason the (dictionary or boolean) site below
-           gives at length: the ask RELEASES this machine's outstanding request answer, so re-asking it on a
-           RESUME would destroy the answer a parked member read is waiting for. On the dictionary arm the walk
-           is what parks, so `started` says the arm is already behind us and the test below re-derives it —
-           `JS_IsObject` of a concolic is the dictionary arm, which is outcome 0, so the two agree. On the
-           string arm nothing parks: the value is PLACED and this position is done. */
+        /* Web IDL §3.2.25 over `(DOMString or D)`: null, undefined (step 4) and any Object (step 11.4) take the
+           dictionary, and everything else the string (step 15). An unknown forks, because step 11.4 walks the
+           dictionary's members and step 15 does not, so no one placed value is right for both. Outcome 0 is the
+           dictionary, and `real` is the arm the unknown's own example takes, unstated when it has none.
+
+           Asked only while no walk is in flight, since the ask releases the outstanding request's answer, which
+           a parked member read is waiting for. On a resume the test below gives outcome 0 again. */
         if (t == IDL_STRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a `(DOMString or D)` argument was declared with no dictionary members — the "
                                   "dictionary is half of what that type states");
@@ -5765,31 +5070,12 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_USVSTRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared an overload splitting at a dictionary argument with no "
                                   "dictionary members — the dictionary is half of what that type states");
-            /* AND FOR UNKNOWN EXTERNAL INPUT THE ENTRY IS FORKED RATHER THAN TESTED, for the reason the union
-               one block up is: step 12.11 names the dictionary entry for ANY Object, a concolic wears an
-               ordinary Object, and the entry was therefore chosen from what the SOLVER's value class is rather
-               than from what the page's value is. Crossing did not avoid that choice, it MOVED it — the placed
-               concolic then failed the `JS_IsString` the body asks and the dictionary arm was taken anyway,
-               with nothing anywhere saying an entry had been chosen.
-               THIS BLOCK IS REACHED ONLY AT THE ARITY WHERE STEP 4 REMOVED NEITHER ENTRY: where the longer one
-               survived, `step4_only_longer` above already rewrote this position to its USVString, whose rule is
-               CROSSES, so the unknown passed straight through and this fork is not asked about a question the
-               argument count has already answered.
-               Outcome 0 is the dictionary entry, per step_fork_run's rule that outcome 0 is the ordinary
-               completion — which is the entry step 12.11 gives the Object an unknown is represented BY, so the
-               USVString world is the one the fork ADDS. `real` is §3.6 step 12 run on the operand's own EXAMPLE, which this machine can compute
-               because an example is a value this engine COMPUTED by running the real operators on real
-               operands: an example that is null takes step 12.3's dictionary clause exactly as a real null
-               does, and every other example is a primitive no clause between 12.4 and 12.14 names, so it
-               reaches step 12.15's string entry. An unknown carrying NO example states
-               JS_OUTCOME_REAL_UNSTATED — the same convention the union above uses, and a positive statement
-               rather than a fallback, since both worlds still run and neither is marked forced.
-               IT IS ASKED ONLY WHILE NO WALK IS IN FLIGHT, for the reason the union above gives at length: the
-               ask RELEASES this machine's outstanding request answer, so re-asking it on a RESUME would
-               destroy the answer a parked member read is waiting for. On the dictionary entry the walk is what
-               parks, so `started` says the entry is already behind us and the test below re-derives it —
-               `JS_IsObject` of a concolic is the dictionary, which is outcome 0, so the two agree. On the
-               USVString entry nothing parks: the value is PLACED and this position is done. */
+            /* An unknown at the overload's distinguishing index is forked between the two entries, as the union
+               above is and for its reasons: Web IDL §3.6 step 12.11 would take the dictionary for any Object.
+               It is reached only where step 4 left both entries, since `step4_only_longer` rewrote this
+               position otherwise. Outcome 0 is the dictionary. `real` is step 12 run on the example: a null
+               takes the dictionary (step 12.3) and any other primitive the string (step 12.15). Asked only
+               while no walk is in flight. */
             if (concolic_is(a) && !s->dw.started) {
                 JSValue ex = concolic_example(ctx, a);
                 int arm = 0, real;
@@ -5968,24 +5254,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_SEQUENCE_OBJECT_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared a `sequence<object>`-or-dictionary overload split with no "
                                   "dictionary members — the dictionary is half of what that type states");
-            /* AND OVER UNKNOWN EXTERNAL INPUT THE FEASIBLE SET IS THREE, NOT TWO — which is what separates this
-               row's fork from the two above it, where the value that is not the dictionary is a string the
-               union names and the chain therefore always has a clause left. Neither entry here declares a
-               string, numeric, boolean, bigint or `any` type at this position, so no clause between step
-               12.11's and the end of the chain names an entry and step 12.20's "Otherwise: throw a TypeError"
-               is a REAL WORLD the standard reaches: `port.postMessage(m, "x")` throws where the same call on a
-               Window names a target origin. IT IS THE WORLD A TWO-ARMED FORK WOULD SILENTLY DROP, because
-               unknown external input wears an ordinary Object in this engine and every test below is written
-               over that Object — so nothing here could ever reach the throw for a concolic, and the drop would
-               look exactly like a conversion that succeeded.
-               THE OUTCOMES ARE (0) THE DICTIONARY ENTRY, (1) THE `sequence<object>` ENTRY, (2) STEP 12.20'S
-               TypeError. Outcome 0 is the dictionary per step_fork_run's rule that outcome 0 is the ordinary
-               completion: `JS_IsArray` of a crossed concolic is false, so every body of this shape already read
-               one as an options bag.
-               `real` is §3.6 step 12 run on the operand's own example, stated at the ask.
-               IT IS ASKED ONLY WHILE NO WALK IS IN FLIGHT, for the reason the two forks above give: the ask
-               RELEASES this machine's outstanding request answer, so re-asking it on a RESUME would destroy
-               the answer a parked member read is waiting for. */
+            /* An unknown here has three outcomes. Neither entry has a string, numeric, boolean, bigint or `any`
+               type at this position, so step 12.20's TypeError is reachable: `port.postMessage(m, "x")` throws.
+               Outcome 0 is the dictionary, 1 the `sequence<object>` and 2 the TypeError. `real` is stated at
+               the ask, which is made only while no walk is in flight. */
             if (concolic_is(a) && s->dw.started) {
                 /* A walk in flight is outcome 0, and it and outcome 1's list are what park here, so the arm is
                    re-derived rather than re-asked. The two forks above leave this to the tests that
@@ -6095,24 +5367,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             }
         }
 
-        /* §3.6 STEP 12 AT A DISTINGUISHING INDEX WHOSE TWO TYPES ARE A NUMBER AND A TYPED ARRAY — HTML §8.11.1
-           "The ImageData interface"'s index 0, and the first position in this platform where the entry chosen
-           here is read again at a LATER position. What this writes is `ovl_entry`; what reads it is every
-           position behind, through idl_type_is_entry_typed's collapse and through step 15.3's optionality.
-           IT RUNS ONLY WHERE STEPS 3-4 LEFT BOTH ENTRIES STANDING. Step 8 sets a distinguishing index "If there
-           is more than one entry in S", so at the arity only the longer entry reaches, the seed at stage 1 is
-           already the answer and this position is simply that entry's type — asking the value there would be
-           step 12 running where the algorithm does not have it, and it would fork a world §3.6 never reaches.
-           THE CHAIN HAS TWO CLAUSES THAT CAN NAME AN ENTRY HERE AND NO THIRD, and both are written the same
-           way: a condition ending "there is an entry in S that has one of the following types at position i of
-           its type list", then a LIST of types. The TYPED-ARRAY clause's condition tests that V has a
-           [[TypedArrayName]] internal slot and its list opens with a typed array type whose name equals that
-           slot's value, closing with a union type that has one of them in its flattened member types — so it
-           names the longer entry for a Uint8ClampedArray or a Float16Array, `ImageDataArray`'s two flattened
-           members. Everything else — a Number, a string, a plain Object, null, undefined — reaches the chain's
-           own numeric fallback, whose list names a numeric type and which the shorter entry's `unsigned long`
-           always satisfies. So step 12.20's TypeError is unreachable at this position, and this fork is
-           two-armed where the `…_OR_DICT` rows above are three. */
+        /* Web IDL §3.6 step 12 where the two types are a number and a typed array (HTML §8.11.1 "The ImageData
+           interface"). It writes `ovl_entry`, which every later position reads. It runs only where steps 3-4
+           left both entries, since step 8 sets the index only then. A Uint8ClampedArray or Float16Array names
+           the longer entry and everything else the shorter, whose numeric type always matches, so step 12.20's
+           TypeError is unreachable and an unknown has two outcomes. */
         if (t == IDL_ULONG_OR_IMAGE_DATA_ARRAY) {
             DCHECK(s->i == m->distinguishing,
                    "§3.6's distinguishing argument index was reached at a position the member does not record "
@@ -6170,36 +5429,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    two from answering differently. */
                 first_opt = idl_first_optional(m, s);
             }
-            /* THE LONGER ENTRY'S TYPE IS `ImageDataArray`, AND CONVERTING TO IT IS THIS BLOCK — not a
-               crossing. The retired reasoning is rewritten rather than deleted because it is what a reader
-               re-derives from step 12 alone: `the value standing here has already passed its brand test, so
-               the conversion is §3.2.26's crosses-as-itself, which is what IDL_ANY is`. Both of its halves are
-               wrong, in the two directions this position can be reached from.
-               STEP 12 IS NOT ALWAYS THE THING THAT CHOSE THIS ENTRY. §3.6 step 8 sets a distinguishing index
-               only "If there is more than one entry in S", so at the member's top arity steps 3-4 leave the
-               longer entry alone and NOTHING has looked at the value — there is no brand test to have passed.
-               `new ImageData({}, 1, 2, {})` reached this line with a plain Object and crossed it, and the
-               constructor's own position-0 assert, whose whole subject is that the conversion placed the
-               surviving entry's type, aborted the engine on a page's argument.
-               AND WEB IDL §3.2.26 "Buffer source types" IS NOT A BRAND TEST FOLLOWED BY A RETURN. Its
-               typed-array algorithm is FIVE steps: let T be the IDL type, the [[TypedArrayName]] test, the
-               §3.3.2 "[AllowShared]" refusal, the §3.3.1 "[AllowResizable]" refusal, and only then the
-               reference. Step 12 performs the second of those and no other — its clause reads the slot to pick
-               an ENTRY — and §3.2.25 "Union types"' own typed-array clause says what happens next in as many
-               words: "then return the result of converting V to that type", which is §3.2.26 with all five.
-               WHAT THE TWO MISSING REFUSALS COST IS A PAGE-HELD ABORT SWITCH AND NOT PEDANTRY, which is the
-               argument idl_buffer_source_refuse makes at length and which this position was outside. A
-               length-tracking Uint8ClampedArray over a RESIZABLE buffer crossed here, and HTML §8.11.1 "The
-               ImageData interface"'s own step 2 read its byte length ONCE, at construction, to derive a width
-               and a height the record then keeps — so `ab.resize()` afterwards left an ImageData naming more
-               bytes than its array has. §4.12.5.1.16 "Pixel manipulation"'s *put pixels from an ImageData onto
-               a bitmap* has no step for that state: its only refusal is IsDetachedBuffer, and the accessor
-               that met it had no way to say which refusal it was making.
-               IT IS NOT IDL_TYPED_ARRAY, AND THAT HALF OF THE RETIRED PARAGRAPH WAS RIGHT: that row states ONE
-               `T` beside the position and `ImageDataArray` is a union of two, so declaring it would refuse
-               whichever member the declaration did not name. What the union has instead is its own two-member
-               test, written once, and the two refusals — which need no `T` at all, because BOTH members are
-               declared with neither extended attribute and the pair is therefore false and false for either. */
+            /* The longer entry's type is `ImageDataArray`, a union of two typed arrays, converted here: its
+               brand test, then §3.2.26's two refusals. The brand is tested because at the member's top arity
+               steps 3-4 chose this entry without looking at the value. The refusals matter because the
+               constructor reads the array's length once to derive the image's size, and a view over a resizable
+               buffer could shrink afterwards. IDL_TYPED_ARRAY names one type, so it cannot state this union. */
             if (longer_survived) {
                 int ida_kind;
 
@@ -6254,56 +5488,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "a VARIADIC member declared a dictionary argument — a dictionary is built by the §3.2.17 "
                    "walk into the argument vector and a variadic member's body reads `conv`, so the two never "
                    "meet");
-            /* §3.2.25's ARM FOR `(AddEventListenerOptions or boolean)`, ASKED HERE — at the site that acts on
-               it — because this union's two arms ARE the dictionary and the boolean, and there is no third type
-               to collapse `t` to in the arm block above.
-               For a value the page determined it is the union's own clause order: step 11 "If V is an Object"
-               takes the dictionary arm, and everything else falls to step 12 "If V is a Boolean" / step 18
-               "If types includes boolean" — which is what DOM §2.7 "Interface EventTarget"'s flatten options
-               states as "If options is a boolean, then return options".
-               AND UNDEFINED AND NULL TAKE THE DICTIONARY ARM, WHICH IS STEP 4 AND SITS ABOVE ALL THREE OF
-               THOSE. Web IDL §3.2.25 Union types opens "If V is null or undefined, then:" at step 4, whose one
-               sub-step reads "If types includes a dictionary type, then return the result of converting V to
-               that dictionary type." — so the object test below is the answer to steps 11/12/18 and never to
-               step 4, and asking it alone put `undefined` and `null` on the BOOLEAN arm for both unions of
-               this shape. (§3.2.25 step 2 would take them to the IDL null instead, but only where the union
-               INCLUDES a nullable type, and a `(boolean or D)` union has no arm that admits one — a union that
-               did would be a third enumerator with a third rule, not this one under a wider test.)
-               WHAT IT COST IS TWO MEMBERS AND THE OMITTED-ARGUMENT CALL OF EACH, because §3.6 hands a declared
-               dictionary position `undefined` when the page stops short of it (see idl_type_is_dictionary) and
-               that undefined arrived HERE. `el.togglePopover()` and `el.togglePopover(null)` reached HTML
-               §6.12 The popover attribute's togglePopover step 2 as `force` = false — a forced HIDE — so a
-               hidden popover never opened, where the spec's step 1 leaves `force` null and step 6 shows it.
-               `el.scrollIntoView()` reached CSSOM VIEW §6 Extensions to the Element Interface's step 6 as the
-               boolean false and set `block` to "end", where its step 5's dictionary arm leaves the "start" of
-               step 2 — the opposite alignment, and that body's own step-6 comment already said `()` and
-               `(true)` are the same call, which was true of the spec and not of this engine.
-               THE DICTIONARY ARM IS WHAT THE WALK ALREADY ACCEPTS: §3.2.17 Dictionary types step 1 admits
-               undefined and null (idl_dict_walk_begin asserts exactly that set), and its step 4.1.2 gives
-               every member `undefined`, so both reach §3.2.17 as the empty dictionary `optional … = {}`
-               names and every member's declared default is placed by step 4.1.5.
-               OVER UNKNOWN EXTERNAL INPUT IT IS A FORK AND NOT A TEST, and it was a test. A concolic is an
-               object carrying a [[Call]] — solver/concolic.c installs one so a method on an unknown yields
-               another unknown instead of throwing "not a function" and taking the rest of the program with it
-               — so JS_IsObject is TRUE over EVERY unknown external input, for a reason that is a fact about
-               this engine's value class and not about the page's value. Asked here it sent every unknown down
-               the dictionary arm and DELETED the other world, which is the collapse `(DOMString or Function)`
-               had one type over, arriving in the one union the arm block above never saw.
-               THE ARMS DIFFER IN WHAT THE ALGORITHM OBSERVES, which is why neither may be picked: DOM §2.7's
-               flatten more options leaves `once` false and `passive` and `signal` NULL on the boolean arm and
-               READS all three off the value on the dictionary arm, and a null `passive` is the whole of what
-               makes a wheel listener on a Window passive by default. So BOTH arms run.
-               OUTCOME 0 IS THE DICTIONARY ARM, per step_fork_run's one rule on the numbering — outcome 0 is
-               the ordinary completion. It is also the arm §3.2.25 gives the object an unknown is represented
-               BY, so the boolean world is the one the fork ADDS.
-               IT IS ASKED ONLY ON THE ENTRY THAT STARTS THE WALK, and the reason is NOT that a second ask
-               would fork twice — step_fork_run is idempotent, and its own contract says a park and a
-               cross-session resume both `land back on the ask, which re-derives the same arm from the flow's
-               decision vector`. It is that the ask RELEASES this machine's outstanding request answer first
-               (it takes no `in` to hand it to, and the sibling's snapshot is taken at its return, so nothing of
-               the caller's may be live across it). Asked on a RESUME, that release destroys the very answer the
-               parked member read is waiting for, and the member would come back holding `undefined` where the
-               page's value belongs. `started` is what says the arm is already behind us. */
+            /* Web IDL §3.2.25 over a dictionary and a boolean: undefined and null take the dictionary (step 4),
+               as any Object does (step 11), and everything else the boolean. So `el.togglePopover()` leaves
+               `force` null and `el.scrollIntoView()` keeps "start".
+
+               An unknown forks, because the arms differ in what the algorithm reads: DOM §2.7's flatten more
+               options leaves `passive` and `signal` null on the boolean arm. Outcome 0 is the dictionary. Asked
+               only on the entry that starts the walk, since the ask releases the answer a parked member read is
+               waiting for. */
             if (t != IDL_DICT && !s->dw.started) {
                 /* Step 4 first, then steps 11/12/18 — an Object is the dictionary and everything that is
                    neither an Object nor step 4's two values is the boolean. */
@@ -6412,34 +5604,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 continue;
             }
             if (bool_arm) {
-                /* §2.7 "flatten": a value that is neither an Object nor step 4's undefined-or-null IS the
-                   first member's boolean. NO §3.2.17 CONVERSION RUNS ON
-                   THIS ARM AT ALL — §3.2.25 converts V to exactly one of the two types, and on this arm it is
-                   the boolean — so the walk is never started and there is no half-built dictionary to discard.
-                   The old form minted the object before the arm was known and then abandoned it here, AND ran
-                   §3.2.17 step 4.1.5's defaults over a dictionary this arm does not produce. That was a
-                   §3.2.17 step reached from outside §3.2.17, and it is gone rather than moved into the walk:
-                   what the algorithm reads on this arm is DOM §2.7 Interface EventTarget's flatten more
-                   options — "Let once be false. Let passive and signal be null." ahead of its own
-                   dictionary-only clause — whose values are the ALGORITHM'S and not the
-                   IDL's, and which an absent member already answers (idl_dict_bool reads absent as false).
-                   THE «[ … ]» MAP SPELLING QUOTED HERE BEFORE IS NOT IN DOM. That standard states these
-                   values as three `Let` steps guarding a `If options is a dictionary:` clause, never as a
-                   returned ordered map, so the sentence was a paraphrase wearing quotation marks — the one
-                   citation shape a reader trusts most and verifies least. The CLAIM it was offered for is
-                   unchanged and is why it is rewritten rather than dropped: `once` false and `passive` and
-                   `signal` null on this arm are DOM's own defaults and not Web IDL's, so no §3.2.17 default
-                   is owed here.
-                   No member in the platform observed the difference: the one IDL_DICT_OR_BOOL_FIRST member
-                   declares no default on any of its four, and the IDL_BOOL_OR_DICT arm skipped the loop
-                   outright. It would have observed it the day one did.
-                   AND THE VALUE THE UNION SAYS *IS* THAT MEMBER CROSSES AS ITSELF WHEN IT IS UNKNOWN. DOM §2.7
-                   "Interface EventTarget"'s flatten options is "If options is a boolean, then return options"
-                   — the member IS V, so ToBoolean here would be this boundary coercing unknown external input
-                   after the fork above decided only that V is on the boolean arm, which is not the same fact
-                   as V being TRUE. A concolic object is truthy, so the coercion pinned `capture` for every
-                   unknown while destroying the taint that says it is one. It is placed instead, which is what
-                   every other type does with unknown input, and the taint reaches the member's readers. */
+                /* The boolean arm: the value is the first member (DOM §2.7 "Interface EventTarget", flatten:
+                   "If options is a boolean, then return options"). No dictionary conversion runs, so none of
+                   its defaults are placed, and the readers take an absent member as false or null. An unknown
+                   is placed as itself: the fork above decided that it is a boolean, not that it is true. */
                 JSValue *slot_b = idl_arg_slot(m, s, s->i);
                 JSValue flat = concolic_is(a) ? JS_DupValue(ctx, a) : JS_NewBool(ctx, JS_ToBool(ctx, a));
 
@@ -6941,41 +6109,13 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_BOOLEAN) {
             int res = 0;
 
-            /* Web IDL §3.2.3 boolean: "Let x be the result of computing ToBoolean(V)" then "Return the IDL
-               boolean value that is the one that represents the same truth value as the JavaScript Boolean
-               value x". ToBoolean runs none of the page's code, but the ARGUMENT still crosses CONVERTED:
-               `toggle(t, 1)` forces on, and a body that got the 1 would have to remember to coerce it.
-               AND OVER UNKNOWN EXTERNAL INPUT §3.2.3 IS A FORK, NOT A COERCION — this position is the ONE
-               place that fact can be acted on, which is why it is here and not in the forty-odd bodies that
-               read a boolean argument. ECMAScript §7.1.2 ToBoolean ( arg ) ends "Return true", and a concolic
-               wears an ordinary Object (solver/concolic.c installs one so a method on an unknown yields
-               another unknown instead of throwing), so the coercion answered `true` for every unknown there
-               has ever been — `el.hidden = flags.beta`, `node.cloneNode(cfg.deep)`, `xhr.open(m, u, cfg.sync)`
-               each ran one world and deleted the other with nothing to say so. That is the SAME defect
-               §3.2.25's arm had three hundred lines up, one type below it: a conversion answering from the
-               REPRESENTATION rather than from the page's value, which is not a coarse answer but a DECIDED
-               one.
-               CROSSING IS NOT THE CURE HERE, AND THAT IS WHAT SEPARATES THIS TYPE FROM EVERY STRING AND
-               NUMBER ABOVE. A crossed DOMString reaches a body that asks it for its bytes and carries the
-               taint to a sink; a boolean's only consumer is CONTROL FLOW, so a crossed one has nowhere to go
-               but a `JS_ToBool` in some body — the collapse moved, not removed. See idl_args.h's
-               IDL_CONCOLIC_FORKS.
-               IT IS THE BRANCH SEAM AND NOT THE OUTCOME SEAM, WHICH IS WHY THIS IS step_tobool_run AND NOT THE
-               step_fork_run THE UNION ARM ABOVE USES. quickjs-step.h states the rule at both: a ToBoolean is
-               the SAME PREDICATE `if (p)` asks about, keyed by the value's own branch identity, so
-               `if (cfg.on)` and `el.classList.toggle(t, cfg.on)` are ONE gate and one constraint entry. Asked
-               at the outcome seam this would file a second, independent entry over one predicate — a flow that
-               had already pinned `cfg.on` would fork again and stand on two arms contradicting each other —
-               and it would record NONE of what a branch records, so an @H parameter the page had gated would
-               print with no domain at all. The union arm above is genuinely the other question: which of the
-               conversion's OWN completions this position reaches, which no `if` in the page ever asks.
-               NOTHING IS NUMBERED HERE, and that is a consequence of the seam rather than an omission. A truth
-               value has exactly two completions and the arm a real session takes is computed by the branch
-               seam out of the value's own example, so this site declares neither an ordering nor a `real`;
-               step_tobool_run hands back 0 or 1 and they mean false and true.
-               A VALUE THE PAGE DETERMINED TAKES §7.1.2 ITSELF, inside that same call, with no request and no
-               fork — so there is no `concolic_is` predicate at this call site, because there is no second path
-               for one to select. */
+            /* Web IDL §3.2.3's boolean is ECMA-262 §7.1.2 ToBoolean, and the argument crosses converted. An
+               unknown is an ordinary Object, for which ToBoolean would always answer `true`, so it forks here:
+               a boolean's only use is control flow, and a body handed an unknown one could only convert it.
+
+               It is the branch seam (step_tobool_run) and not an outcome fork, so `if (cfg.on)` and `toggle(t,
+               cfg.on)` share one constraint. A value the page determined is converted inside that call, so
+               there is no test for an unknown here. */
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
             /* THE SITE AND THE RULE ARE TWO HALVES OF ONE STATEMENT, and this is the half that can still be
@@ -7047,23 +6187,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
         if (t == IDL_ENUM && concolic_is(a)) {
-            /* WEB IDL §3.2.18 ENUMERATION TYPES AT AN ARGUMENT POSITION HANDED UNKNOWN EXTERNAL INPUT — the
-               position half of the answer the dictionary member loop gives, and it is HERE, below the
-               pass-through, because the pass-through no longer crosses this type: idl_concolic_rule answers
-               FORKS for it, so a concolic reaches the tail and the ToString below has no String to produce for
-               one. Without this arm it would return JS_STEP_UNKNOWN and the position would be PLACED
-               UNCONVERTED, which is the silent shape rather than the loud one — the same thing that happens
-               today, one line lower and with nothing to say so.
-               ITS WORLDS ARE THE DECLARATION'S, WHICH IS WHY THIS IS THE ONE PLACE THE FACT CAN BE ACTED ON:
-               `E` is stated per POSITION by idl_arg_enum, so the forty-odd bodies that read an enumeration
-               argument hold the string and not the list. `history.scrollRestoration = cfg.mode` is the
-               ordinary spelling — "auto" and "manual" are two documents' worth of behaviour, and picking one
-               for a value nothing is known about deletes the other.
-               THE ASK NAMES THE POSITION AND THE MEMBER, for the reason the dictionary arm's does: one machine
-               makes many of these, so a member declaring two enumeration arguments would otherwise give both
-               one fork_ask_key and a resume would consume one ask's answer at the other's call site. It is
-               composed into the conversion's own scratch buffer, which is where an outstanding fork's `op` has
-               to live — see IdlDictWalk::ask, and see it for why one buffer serves all three asks. */
+            /* Web IDL §3.2.18 "Enumeration types" for an unknown argument: a fork over the enumeration's
+               values, which the position declares (idl_arg_enum) and the body does not see. ToString below has
+               no String to give for an unknown. The ask is named by the position and the member, since a member
+               may declare two, and composed in IdlDictWalk::ask, where an outstanding fork's `op` must live. */
             JSValue chosen = JS_UNDEFINED;
             bool not_a_value = false;
             char subj[96];
@@ -7279,30 +6406,10 @@ static JSValue idl_args_result(JSContext *ctx, void *st, bool take_result)
        because the discharge is the only thing that reads the slot. */
     if (take_result) s->result = JS_UNDEFINED;
 
-    /* THE MEMBER'S OWN RELEASE GOES FIRST, AND IT TOUCHES NO SLOT THE DECLARATION NAMES. It runs first because
-       the work it does is real algorithm work that READS what this machine owns — §4.13.4 step 14's "regardless
-       of whether the above steps threw" lowers a flag off `s->registry` — and it may free only what the
-       declaration does NOT name: a lexbor handle, a foreign C allocation, a flag its algorithm took. That
-       split is measured, not trusted: freeing a declared value is silent both ways it can be written
-       (free-and-null leaves the discharge a no-op; free-without-null makes the discharge the second free), so
-       the declaration is folded into a number on each side of the call and the two must agree.
-       WHAT THE FOLD MEASURES IS SLOT IDENTITY — the tag of every declared slot, and its payload where that is a
-       pointer — AND IT IS DELIBERATELY NOT A REFERENCE COUNT. This bracket USED to fold the heap's count of
-       every declared value and it could not mean what it said: a count records HOW MANY holders an object has
-       and never WHICH, so a `release` that gives back SOMEBODY ELSE'S reference to an object a declared slot
-       also names (§4.13.4's active custom element constructor map is keyed BY a constructor, and `C` is a
-       declared value) moved it by exactly what a `release` discharging the declaration moved it by. Every
-       completed `document.createElement` of a defined name aborted on that, and no measurement separates the
-       two. So the rule this bracket states is the one it can actually decide: a `release` leaves every slot the
-       declaration names naming the same thing. Free-and-null, replace and hand-over move the number;
-       free-WITHOUT-null does not, and reaches the discharge as the second free where the allocator answers —
-       the same trade quickjs.c's fold has always taken for a declared `buf`.
-       IT THEREFORE DOES NOT FORBID a `release` from moving reference counts elsewhere in the agent's object
-       graph.
-       AND IT NAMES THE MEMBER, because this is the ONE point every declared member's teardown converges on: an
-       assert stamped with this line and a remedy phrased as "release only what the declaration does not name"
-       is an instruction with no object, and finding which of the platform's members it meant is a search of
-       every declaration in the tree. The member's own algorithm string is the address. */
+    /* The member's own release runs first, because its algorithm still reads the state, and it may free only
+       what `visit` does not name: a lexbor handle, a foreign allocation, a flag its algorithm took. The
+       fingerprint taken on each side of the call asserts that (JS_StepVisitOwnedFingerprint), and the message
+       names the member, since every declared member's teardown comes here. */
     if (m->step && m->step->release) {
 #if APICLIENT_DEV
         uint64_t owned_before = JS_StepVisitOwnedFingerprint(ctx, m->step->visit, idl_body_state(m, st));
@@ -7348,29 +6455,9 @@ JSValue idl_dict_get(JSContext *ctx, JSValueConst dict, const char *name)
     return JS_GetPropertyStr(ctx, dict, name);
 }
 
-/* …AND A BOOLEAN ONE IS A COERCION, WHICH IS WHY IT ASSERTS WHAT THE READ ABOVE DOES NOT.
-   Web IDL §3.2.17 Dictionary types step 4.1.4.1 converts a `boolean` member by its declared type, which is
-   Web IDL §3.2.3 boolean, which is ECMAScript §7.1.2 ToBoolean ( arg ). That conversion belongs to the
-   MEMBER LOOP and it is performed there, over unknown external input as well as over a value the page
-   determined: the loop asks step_tobool_run at the BRANCH seam, both worlds run, and what it places on the
-   dictionary is a real `true` or a real `false`. So by the time a body reads a member, the fork has already
-   happened and this reader has nothing left to decide.
-   WHICH NARROWS WHAT THE REFUSAL BELOW MEANS TO TWO THINGS, NEITHER OF WHICH IS A MISSING FORK. It named a
-   remedy once — declare the member a step machine and fork at its own stage — that is now both already built
-   and at the wrong seam, so a reader who took it at its word would build a fork that exists.
-   (1) THE OBJECT NEVER WENT THROUGH §3.2.17, so no conversion ran on anything it holds.
-   (2) THE MEMBER IS NOT DECLARED A BOOLEAN in the IdlDictMember list this operation registered, so the loop
-       had no §3.2.3 arm to take for it.
-   A THIRD CASE STOOD HERE AND IS GONE BECAUSE THE THING IT ASKED FOR WAS BUILT: a no-default boolean read off
-   an unknown SOURCE used to cross, since "the member is absent" was a world §3.2.3's two arms cannot express.
-   The member loop asks §3.2.17 step 4.1.4's presence question itself now, so that member reaches its readers
-   as a real truth value on the present arm and as an absence on the other, and there is no route left by
-   which an unknown arrives here holding an unanswered presence question. Both remaining cases are declaration
-   or builder defects. It stays a DCHECK rather than being deleted because nothing else tells them apart from
-   a confident `true`.
-   IT KEEPS THE CALLER'S ADDRESS for the reason idl_args.h states at the macro: one name (`composed`,
-   `capture`) is declared by many dictionaries, and only the pair of the name and the site says which read it
-   was. */
+/* Reads a boolean member. The conversion already ran in the member loop, which forks an unknown, so an unknown
+   here means the object never went through Web IDL §3.2.17, or its dictionary does not declare the member as a
+   boolean. `file` and `line` are the caller's, because many dictionaries declare the same name. */
 bool idl_dict_bool_at(JSContext *ctx, JSValueConst dict, const char *name, const char *file, int line)
 {
     JSValue v = idl_dict_get(ctx, dict, name);
@@ -7876,22 +6963,8 @@ void idl_typed_array(int index, JSTypedArrayEnum kind, bool allow_shared, bool a
     m->arg_views[index].allow_resizable = allow_resizable;
 }
 
-/* See idl_args.h. Same "names the last declaration" rule as idl_optional_from, and it composes with every
-   other post-declaration modifier IN ANY ORDER — this sets one bool and reads nothing another modifier writes,
-   and that bool has exactly one reader, the §3.7.7 completion conversion in js_idl_args_step, at RUNTIME.
-   THIS COMMENT USED TO IMPOSE AN ORDERING AND ITS REASON WAS FALSE IN BOTH HALVES, which is worth writing down
-   rather than deleting, because a reader who re-derives the retired reason will re-introduce the rule. It said
-   this must stand BEFORE idl_optional_from and idl_arg_default "because both of those measure positions
-   against idl_declared_positions, which a variadic tail shortens by one". Neither half survives reading the
-   two functions: they bound their index against `m->nargs` and not against idl_declared_positions, which no
-   modifier shortens and which is called only from the RUNTIME conversion paths; and this function never
-   touches `variadic` or `nargs`, so it could not move either bound if they did. That reason belongs to
-   idl_variadic, which is the modifier that does shorten the declared list.
-   THE ORDERING THAT IS REAL IS idl_optional_from BEFORE idl_arg_default, and it is asserted where it applies —
-   idl_arg_default's own DCHECK reads `m->first_optional` and says so in its message. The cost of the wrong one
-   was not theoretical: two call sites in dom/element_view.c placed their declaration to satisfy it and wrote
-   "for idl_returns_promise's own reason" beside it, so a rule that does not exist had been obeyed and recorded
-   twice by the people who reasoned it out. */
+/* See idl_args.h. It sets one flag that only js_idl_args_step reads at run time, so it composes with the other
+   post-declaration modifiers in any order. */
 void idl_returns_promise(void)
 {
     IdlMember *m;
@@ -8039,46 +7112,15 @@ void idl_this_iface(bool (*is)(JSValueConst v), const char *iface)
     idl_member(g_n - 1)->this_iface = iface;
 }
 
-/* WEB IDL §3.3.10 [PutForwards]'s FORWARDING HALF, WHICH IS A BINDING RULE AND NOT A COMPONENT'S ALGORITHM.
- *
- * §3.3.10 [PutForwards] says what the extended attribute MEANS — "the assignment is 'forwarded' to the
- * attribute (specified by the extended attribute argument) on the object that is currently referenced by the
- * attribute being assigned to" — and §3.7.6 Attributes says what a binding DOES about it, as five steps of
- * "create an attribute setter":
- *     4.5.8.1  Let Q be ? Get(jsValue, id).
- *     4.5.8.2  If Q is not an Object, then throw a TypeError.
- *     4.5.8.3  Let forwardId be the identifier argument of the [PutForwards] extended attribute.
- *     4.5.8.4  Perform ? Set(Q, forwardId, V, false).
- *     4.5.8.5  Return undefined.
- * Not one word of that is about Location, or about a declaration block, or about a MediaList. The two operands
- * — `id` and `forwardId` — are the ONLY thing that differs between the attributes that carry it, which is why
- * this is ONE machine parameterised by a pair and not one body per carrier. It had been the other shape: two
- * components had hand-written the same five steps over their own two names, both of them citing a section
- * number that is [LegacyNamespace] in the edition they were written against, both of them writing 4.5.8.4's
- * flag as `true` where the spec writes `false`, and a third and fourth carrier had no forwarding at all.
- *
- * AND IT IS A STEP MACHINE BECAUSE 4.5.8.4 RUNS THE PAGE'S CODE — twice over, and one of the two is this
- * engine's own. The Get at 4.5.8.1 reaches an accessor or a Proxy trap; the Set at 4.5.8.4 reaches the
- * forwarded-to attribute's SETTER, and HTML §7.2.4 The Location interface's `href` setter is a machine that
- * NAVIGATES — it suspends inside its own assignment while a `navigate` event listener runs. A plain C body
- * performing either with JS_GetPropertyStr/JS_SetPropertyStr is a C activation hosting the page's loops, which
- * is the drive-to-completion this engine aborts on, and against a step-machine setter it is the abort itself.
- *
- * WHAT IT DOES NOT PERFORM IS §3.7.6 steps 4.5.2-4.5.4 — the security check, and the `validThis` TypeError for
- * a receiver that does not implement the attribute's interface. `idl_attribute_this` above is that pair, and it
- * is Window-only by construction (window_proxy.c owns the brand, and the two accessors this file mints itself
- * are all installed on the realm's global); a [PutForwards] carrier is declared on Window, on Document, on
- * Element and on four CSSRule interfaces, so the check needs the RECEIVER'S BRAND to be a fact the pool holds.
- * THE NEXT DIFF IS THAT: a receiver-brand on the declaration, the way idl_iface_brand already carries an
- * ARGUMENT's, consumed here and by idl_attribute_this alike. ITS ABSENCE SHOWS as the WRONG TypeError for a
- * receiver that implements neither interface (4.5.8.2's "not an Object" instead of 4.5.4's, since the Get of a
- * member the receiver does not have answers undefined), and as NO error at all for the one receiver shape that
- * has the property without implementing the target —
- * `Object.getOwnPropertyDescriptor(Document.prototype, "location").set.call(window, u)`, which the spec
- * refuses at 4.5.4 and this forwards.
- *
- * THE STAGES ARE §3.7.6's OWN, one spec step each, and the two requests are why: a machine that could not park
- * at 4.5.8.1 and again at 4.5.8.4 would be driving both to completion. */
+/* Web IDL §3.3.10 [PutForwards], by §3.7.6's create an attribute setter steps 4.5.8.1-4.5.8.5: get the attribute
+   from the receiver, throw a TypeError if that is not an Object, and set the forwarded attribute on it with a
+   false throw flag. One machine serves every carrier, which states the pair of identifiers. It is a machine
+   because the Get and the Set may both run the page's code or park, HTML §7.2.4's `href` setter among them. */
+
+/* Named residual. Not covered: §3.7.6 steps 4.5.2-4.5.4, the security check and the receiver's brand. Next diff
+   builds: a receiver brand on the declaration, read here as idl_this_iface's is. Absence shows as: a receiver
+   of neither interface gets step 4.5.8.2's TypeError and not 4.5.4's, and
+   `Object.getOwnPropertyDescriptor(Document.prototype, "location").set.call(window, u)` navigates. */
 #define IDL_PF_STAGES(X)                                                                                      \
     X(IDL_PF_ENTER, "Web IDL §3.7.6 Attributes, create an attribute setter steps 4.1-4.2, 4.5.1 and 4.5.8 (V " \
                     "is the first argument passed; jsValue is the this value, or the realm's global object "   \
@@ -8272,51 +7314,14 @@ static int idl_inherits_cmp(const void *iface, const void *row)
     return strcmp((const char *)iface, ((const IdlInherits *)row)->iface);
 }
 
-/* §3.7.3 Interface prototype object's PROTO STEP, ASSERTED — the one fact about this engine that the Web IDL
- * gap audit STANDS ON and that nothing, until this, established.
- *
- * §3.7.3 says it in one sentence: "Otherwise, if interface is declared to inherit from another interface, then
- * set proto to the interface prototype object IN REALM of that inherited interface", and then
- * "Set interfaceProtoObj to OrdinaryObjectCreate(proto)". Three other arms cover the rest — a [Global]
- * interface that supports named properties takes §3.7.4 Named properties object's object, DOMException takes
- * %Error.prototype%, everything else %Object.prototype%.
- *
- * WHY IT IS ASSERTED HERE RATHER THAN CHECKED BY THE AUDIT. engine/idlgen.mjs credits a BASE's installed
- * members to every interface that inherits it — `addEventListener` counts for HTMLSpanElement because the IDL
- * says HTMLSpanElement inherits EventTarget — so a prototype built over the WRONG parent reads COMPLETE for
- * every member of the parent the IDL names while a page reaches none of them. That is ~64 members on one row
- * and ~2900 across the HTML family: the largest false COMPLETE the auditor could mint, and it would mint it
- * silently, because the IDL side and the installed side are each read correctly and only the LINK between them
- * was believed. The link is a RUNTIME fact, PER REALM (a member answers out of the realm that defined it, so a
- * chain that is right in the agent's first realm and wrong in a child navigable's is two different answers),
- * so a static approximation of it would be a second plausible answer beside the first rather than a check.
- *
- * IT COSTS NOTHING TO REACH, because §3.7.3's own last line already put the answer on the object: "The class
- * string of an interface prototype object is the interface's qualified name". So the parent IDENTIFIES ITSELF,
- * with the tag this very function writes, and the check is the tag read back one link up. The two arms that
- * name an INTRINSIC carry no class string at all, so those compare object identity against the realm's own
- * %Object.prototype% / %Error.prototype% instead — which is stricter than "carries no tag" and is what stops a
- * prototype parented to some untagged record from passing.
- *
- * ORDER IS PART OF THE INVARIANT AND IS WHY THIS FIRES RATHER THAN WARNS. core/realm.h already states that the
- * per-realm intrinsics run in DECLARATION order because that is the dependency order — "Event declares before
- * MessageEvent, so a realm's Event.prototype exists before the prototype that chains to it". A component that
- * declares itself too early builds its prototype over a parent that does not exist yet, and until now the
- * result was a silently orphaned chain; now it is an abort naming both interfaces.
- *
- * IT READS THE LINK AS §3.7.3 ESTABLISHES IT — AT CONSTRUCTION — AND THAT IS NOT A DETAIL OF WHERE THE CHECK
- * SITS. §3.7.3 resolves proto and then OrdinaryObjectCreate(proto)s the object, so an interface prototype
- * object is never observable outside its chain. Fourteen components instead built the object bare, tagged it,
- * and re-parented it with a JS_SetPrototype a few lines later; every one of those chains was CORRECT by the
- * time the realm finished, and every one of them would have aborted here, because the question was being asked
- * in the window the spec does not leave open. The answer was to close the window rather than to move the
- * question — a check that waits until the realm is finished cannot name the component that built the object,
- * and a component that re-parents can be read by anything that runs in between. The name of that fix is
- * event_target_derived_proto: the parent is resolved FIRST and the object is created over it.
- *
- * EVERY MESSAGE NAMES THE INTERFACE, because this function is reachable from every interface prototype object
- * in the engine and a DCHECK stamps the file and line it is WRITTEN at — so without the identifier the abort
- * would report this one line for all of them and its remedy would name an action with no object. */
+/* Asserts Web IDL §3.7.3's proto step, that an interface prototype object is made over its inherited
+   interface's prototype in the same realm. engine/idlgen.mjs credits a base's members to every interface that
+   inherits it, which is true only if this link is, and it is a per-realm fact that only the engine can check.
+
+   The parent identifies itself by its class string. The two arms whose parent is an intrinsic,
+   %Object.prototype% and %Error.prototype%, are compared by identity. The link is checked as the object is
+   made, so a component resolves the parent first (event_target_derived_proto) and never re-parents. A component
+   that builds before its parent's fires here, which is why core/realm.h runs intrinsics in dependency order. */
 static void idl_assert_inherits(JSContext *ctx, JSValueConst proto, const char *iface)
 {
     const IdlInherits *row;
@@ -8379,60 +7384,10 @@ static void idl_assert_inherits(JSContext *ctx, JSValueConst proto, const char *
 }
 #endif
 
-/* WEB IDL §3.3.14 [Unscopable], AS §3.7.3 Interface prototype object PERFORMS IT — the %Symbol.unscopables%
- * object on the prototype being tagged, built from browser/idl_unscopables.h.
- *
- * §3.3.14 states the OUTCOME and defers the steps: "it indicates that an object that implements an interface
- * with the given interface member will not include its property name in any object environment record with it
- * as its base object … This is achieved by including the property name on the interface prototype object's
- * %Symbol.unscopables% property's value", and then "See § 3.7.3 Interface prototype object for the specific
- * requirements that the use of [Unscopable] entails." §3.7.3 is the algorithm, and it runs its [Unscopable]
- * block immediately after OrdinaryObjectCreate(proto) and BEFORE "Define the regular attributes of interface
- * on interfaceProtoObj" — which is why this is here rather than beside a member install: at this point in the
- * engine's own sequence NOT ONE MEMBER IS ON THE OBJECT YET, exactly as in the standard.
- *
- * IT IS THE SAME CALL AS THE CLASS STRING BECAUSE IT IS THE SAME ALGORITHM. §3.7.3 mints ONE unscopables
- * object per interface prototype object and defines ONE symbol-keyed property on it; the members contribute
- * only their identifiers. An annotation on an install entry would make every member of an interface re-decide
- * a fact about the INTERFACE, and it could not answer §3.7.3's outer condition at all — nothing standing at a
- * member's install knows whether it is the last one. idl_interface_tag is where a prototype object states
- * which interface it is, so it is the only place this question has an answer.
- *
- * THE MEMBER LIST IS DERIVED AND NEVER RESTATED. browser/idl_unscopables.h is generated from the real .idl by
- * engine/idlgen.mjs — the same reader that emits §3.7.3's proto step and §3.3.7's exposure sets — so the day
- * webref moves a [Unscopable] the table moves with it. A hand-kept list here would be the second copy of a
- * fact whose first copy is the artifact this engine's whole IDL toolchain exists to read.
- *
- * WHAT A PAGE SEES, which is the only reason any of this is worth building: ECMAScript §9.1.1.2.1
- * "HasBinding ( name )" step 5 reads %Symbol.unscopables% off the `with` binding object and step 6.b returns
- * false for a blocked name, so `with (el) { append }` reaches the ENCLOSING scope's `append` in a browser and
- * reached Element.prototype.append here. That is not a curiosity: seven of the nine members the corpus
- * declares [Unscopable] come from DOM's ParentNode and ChildNode MIXINS, which post-date the interfaces they
- * are included by, and the annotation is on them precisely because real pages already had bare identifiers of
- * those names inside `with`.
- *
- * ── THAT RESIDUAL IS DISCHARGED, AND ITS CLAUSE WAS HALF WRONG ──────────────────────────────────────────────
- *   What stood here said the ids are not checked against the members the engine installs, and named
- *   core/realm.c's §3.7.3 census as the carrier the next diff would extend. The check is below
- *   (idl_assert_unscopables_name_members) and the census IS the carrier — it records the prototype now, which
- *   is one extra argument and not a second walk: the fact that census already records is that this realm built
- *   an object for that interface, and only the object was being thrown away.
- *   THE CLAUSE WAS WRONG ABOUT THE SITE, WHICH IS THE HALF THAT WOULD HAVE BEEN EXECUTED. It pointed at
- *   realm_assert_interface_objects_asked, on the ground that it is the entry a caller uses to state that the
- *   realm is finished — and that entry states a §3.8 condition, no further property reference will be placed,
- *   while this check needs a
- *   §3.7.6/§3.7.7 one, every member is installed. They are two questions and their populations differ:
- *   core/realm.h says in its own words that "a realm that reaches no document install is not audited by it at
- *   all", and core/platform.c is its only non-fixture caller. Built to the clause, the check would have been
- *   silent for every realm a host brings up without a document — which is the shape a fixture uses. The site
- *   is the END OF THE PER-REALM INTRINSIC LIST instead, which runs for every realm and is the first point at
- *   which all five of this corpus's interfaces have their members: each declares its install with
- *   realm_declare_intrinsic and installs its members in the same function that tags its prototype.
- *   RECORDED RATHER THAN DELETED because the error is the ordinary one this project keeps measuring — a
- *   next-diff clause is a claim about THIS TREE written by someone who knew what was missing and was guessing
- *   at what fills it, and the guess here reached for the one entry that already said the words "the realm is
- *   finished" without asking finished FOR WHAT.
- */
+/* Builds a prototype's %Symbol.unscopables% object (Web IDL §3.3.14 [Unscopable], performed by §3.7.3) from
+   browser/idl_unscopables.h, which engine/idlgen.mjs generates. §3.7.3 makes one such object per interface,
+   before any member is defined, so it belongs to idl_interface_tag and not to a member's install. ECMA-262
+   §9.1.1.2.1 HasBinding reads it, which is why `with (el) { append }` finds the enclosing scope's `append`. */
 static int idl_unscopables_row_cmp(const void *key, const void *row)
 {
     return strcmp((const char *)key, ((const IdlUnscopablesRow *)row)->iface);
@@ -8515,44 +7470,13 @@ static void idl_install_unscopables(JSContext *ctx, JSValueConst proto, const ch
 }
 
 #if APICLIENT_DEV
-/* WEB IDL §3.7.3's [Unscopable] BLOCK, CHECKED AGAINST THE MEMBERS THE ENGINE ACTUALLY INSTALLED — the other
- * end of idl_install_unscopables, and the reason it is a separate entry called from somewhere else.
- *
- * WHAT IT ASKS. §3.7.3's loop writes "member's identifier", so every name in a prototype's %Symbol.unscopables%
- * object is a name that interface HAS. This asks that of the finished object: for each id the artifact
- * carries, the prototype must own a property of that name. A member the corpus declares [Unscopable] and this
- * engine has not built is the divergence — an unscopables entry for a name a page cannot reach, which is a
- * `with` statement declining to resolve a binding for a member that is not there either way, and a lie in
- * `Object.keys(Element.prototype[Symbol.unscopables])`.
- *
- * IT READS THE ARTIFACT AND NOT THE TABLE, which is the whole reason it is worth having. Re-deriving the id
- * list from IDL_UNSCOPABLES and checking THAT against the prototype would compare the table with the engine
- * and never see the install; walking the object the install actually produced compares what SHIPPED with the
- * engine, and catches an id the install wrote that no table row names as well as a member that is absent. It
- * is the same preference for asking a question of the RESULT that this file's other generated-table checks
- * make.
- *
- * IT CANNOT BE ASKED WHERE THE OBJECT IS BUILT, and that is a fact about the standard rather than about this
- * engine: §3.7.3 defines %Symbol.unscopables% BEFORE "Define the regular attributes of interface on
- * interfaceProtoObj", so at idl_install_unscopables not one member is on the object yet and every id would
- * read as absent. The check therefore needs a LATER site and a way back to the object, which is why
- * core/realm.c's §3.7.3 census now carries the prototype as its value.
- *
- * WHY THE END OF THE PER-REALM INTRINSIC LIST AND NOT THE END OF THE REALM. Every interface that carries a row
- * today — CharacterData, Document, DocumentFragment, DocumentType, Element — declares its install with
- * realm_declare_intrinsic and defines its members inside the same function that tags its prototype, so the end
- * of that loop is the first point at which all of them are finished. The other end a realm has,
- * realm_assert_interface_objects_asked, is LATER and would also work for a Window — and it is the wrong site,
- * because core/realm.h says in its own words that "a realm that reaches no document install is not audited by
- * it at all". That entry states a §3.8 condition (no further property reference will be placed) and this one
- * needs a §3.7.6/§3.7.7 condition (every member is installed); the two are different questions and only one of
- * them is true of every realm. Hanging this on the §3.8 entry would have made it silent for exactly the realms
- * a fixture builds directly.
- *
- * A REALM THAT NEVER BUILT THE INTERFACE IS OUTSIDE THE POPULATION AND NOT A FAILURE. The census records the
- * ASK — a prototype was tagged — so a worker realm, which has no Element, has no row and is skipped. A census
- * of what LANDED would fire on every Window-only interface in a worker realm, which is §3.3.7 [Exposed]
- * working. */
+/* Asserts that every name in a prototype's %Symbol.unscopables% object is a member the prototype has. It walks
+   the object the install produced, not the table, so it catches a name no row has as well as an unbuilt member.
+
+   It cannot run where the object is built, since no member is installed yet. It runs at the end of the realm's
+   intrinsic list, where each of these interfaces is finished and which every realm reaches;
+   realm_assert_interface_objects_asked is not reached by a realm without a document. An interface this realm
+   never built has no census row and is skipped. */
 void idl_assert_unscopables_name_members(JSContext *ctx)
 {
     unsigned i, k;
@@ -8845,42 +7769,15 @@ static bool idl_target_is_realm_global(JSContext *ctx, JSValueConst target)
     return same;
 }
 
-/* ---- WEB IDL §3.7.6 Attributes' AND §3.7.7 Operations' `target`, ASKED AT THE INSTALL ----------------------
- *
- * A MEMBER'S RECEIVER INTERFACE IS NOT THE MEMBER'S TO CHOOSE — IT IS THE OBJECT IT IS BEING PUT ON. §3.7.7's
- * create an operation function reads "If jsValue does not implement the interface target, throw a TypeError",
- * and §3.7.6's create an attribute getter reads "If jsValue does not implement target, then:" before its own
- * throw; `target` in both is the "interface or namespace definition" whose members are being defined on this
- * object, never a fact the member states. idl_this_iface lets a member state it BY HAND, so the two can
- * disagree, and an install is the one moment both halves are in scope at once.
- *
- * IT IS THE DEFECT idl_seal_check_receivers CANNOT SEE, and that function's own comment is what names it: a
- * member "branded against a NEIGHBOURING component's predicate … is the only kind of receiver bug that makes a
- * member refuse a receiver a browser accepts". The seal compares members that name ONE identifier; a
- * copy-paste that took the predicate AND the identifier together is self-consistent, so the seal's pairing
- * agrees with itself and every receiver of that member is refused with nothing in this engine to say so.
- *
- * THE TARGET NAMES ITSELF AND THE ROUND TRIP IS WHAT MAKES THAT SOUND. §3.7.3 Interface prototype object says
- * "The class string of an interface prototype object is the interface's qualified name", so the tag
- * idl_interface_tag wrote IS the identifier — but two other entries in this file write that same property on
- * objects that are NOT interface prototype objects (idl_namespace_tag, idl_async_iterator_tag), so reading it
- * alone answers a different question from the one asked. Asking the realm's
- * §3.7.3 census for the object it recorded under that name and requiring it to BE this object rejects both
- * by IDENTITY rather than by naming them, which is what keeps this from being a third list to maintain.
- *
- * A TARGET THAT IS NOT ONE IS OUTSIDE THE POPULATION AND NOT A FAILURE, and that is Web IDL §3.7.7 Operations'
- * own opening sentence: "Regular operations are exposed on the interface prototype object, unless the operation
- * is unforgeable or the interface was declared with the [Global] extended attribute, in which case they are
- * exposed on every object that implements the interface". §3.7.6 Attributes states the same of an attribute, in
- * its own words. So a [Global] object, the instance a [LegacyUnforgeable] operation is defined on and the
- * interface object a static goes on all carry members and none of them is a §3.7.3 object. A prototype whose
- * census row does not exist YET is skipped by the same arm, which is what makes this answer the same whether a
- * component tags before or after its first install — the ordering is not a precondition of this check and no
- * component owes it one.
- *
- * THE ADDRESS TRAVELS WITH THE INSTALL, as it does at idl_global_member_refused and for its reason: a DCHECK
- * stamps the line it is WRITTEN at, every install that carries a pool member reaches this one line, and a
- * remedy with no site to apply it at is a crash nobody can act on. */
+/* Asserts that a member which states a receiver interface (idl_this_iface) states the one whose prototype it is
+   installed on: Web IDL §3.7.6 and §3.7.7 brand a receiver against `target`, the definition whose members go on
+   that object. The seal cannot see a declaration that copied a neighbour's predicate and identifier together,
+   which agrees with itself.
+
+   The target names itself by its class string, and the realm's census confirms by identity that it is that
+   interface's prototype object, since a namespace and an async iterator carry the same property. A [Global]
+   object, an instance with an unforgeable member, an interface object and a prototype not yet in the census are
+   outside the population and are skipped. `at_file` and `at_line` are the install's. */
 #if APICLIENT_DEV
 static void idl_assert_receiver_is_target(JSContext *ctx, JSValueConst target, const char *name, int stepid,
                                           const char *at_file, int at_line)
@@ -8914,42 +7811,11 @@ static void idl_assert_receiver_is_target(JSContext *ctx, JSValueConst target, c
 #define IDL_RECEIVER_IS_TARGET(c, t, n, s, f, l) ((void)0)
 #endif
 
-/* WEB IDL §3.7.6 Attributes' NAME FOR AN ACCESSOR'S FUNCTION OBJECT — the step every mint in this file used to
- * skip, and the reason it went unseen for as long as it did.
- *
- * §3.7.6 states it twice, once per algorithm, and the two sentences are the whole rule. The attribute getter
- * is created with "Let name be the string \"get \" prepended to attribute's identifier." followed by "Let F be
- * CreateBuiltinFunction(steps, 0, name, « », realm)"; the attribute setter ends "Let name be the string
- * \"set \" prepended to id." and "Let F be CreateBuiltinFunction(steps, 1, name, « », realm)". So an
- * attribute's PROPERTY is keyed by the identifier and the FUNCTIONS behind it are not: a browser answers
- * `Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style").get.name` with "get style", never "style".
- *
- * WHY EVERY MINT GOT IT WRONG THE SAME WAY. The identifier is already in the installer's hand and it is
- * already the right string for four other things — the property key, the pool entry, §3.7.6's TypeError, and
- * [Replaceable]'s CreateDataPropertyOrThrow — so passing it on to the mint reads as obviously correct at every
- * site. Nothing in this engine could disagree: the length beside it was derived and asserted, and the name was
- * the one field of the descriptor no local instrument asks about. It took WPT's idlharness.js, which reads
- * `.name` off every member and diffs it against the published IDL, and the assertion it makes is this section
- * quoted back: `assert_equals(desc.get.name, "get " + member.name)`.
- *
- * THE PREFIX GOES ON THE FUNCTION OBJECT AND NOWHERE ELSE, WHICH IS WHAT MAKES THIS ONE COMPOSER RATHER THAN A
- * REWRITE OF THE ARGUMENT. The pool entry keeps the bare identifier because HTML §7.2.1.1 Integration with IDL
- * matches THAT against CrossOriginProperties's [[NeedsGetter]] and [[NeedsSetter]] rows — prefix it and every
- * cross-origin member silently stops matching, which is a security answer changed by a naming fix. The
- * [Replaceable] setter's own data keeps it for the same kind of reason: its steps end in
- * CreateDataPropertyOrThrow(jsValue, id, V), so `window.self = 1` must define `self` and not `set self`.
- * Composing HERE, into a buffer that reaches only the mint, is what keeps those four readers on the identifier
- * while the one reader §3.7.6 is about gets the composed string.
- *
- * `buf` is the CALLER'S, because JS_NewCFunction2 and JS_NewCFunctionData2 both intern the name into an atom
- * (js_new_c_function_data / JS_NewCFunction3 do `JS_NewAtom(ctx, name)`) and retain no pointer — so a stack
- * buffer that outlives the call is all this needs, and the composed string must NEVER be what a caller stores.
- *
- * IT IS NOT `static`, AND THAT IS NOT AN INVITATION. Everything above is performed FOR the installs in this
- * file; what reaches it from outside are the few members defined at a raw JS_DefinePropertyGetSet because no
- * installer form takes a plain C setter yet — see idl_args.h, which states that residual and what retires it.
- * Exporting a composer cannot be misused the way exporting a PREDICATE can: there is no call site at which
- * using this is the wrong thing to do, because using it IS the rule. */
+/* The name of an accessor's function object (Web IDL §3.7.6): `get ` or `set ` before the attribute's
+   identifier. Only the minted function gets this name. The property key, the pool entry, the cross-origin
+   property list and [Replaceable]'s setter all need the bare identifier. `buf` is the caller's, and the mint
+   interns the name, so it need not outlive the call. Not static, for the few members defined by a raw
+   JS_DefinePropertyGetSet (idl_args.h). */
 const char *idl_accessor_name(char *buf, size_t cap, const char *id, IdlAccessorKind kind)
 {
     int n;
@@ -9026,38 +7892,10 @@ void idl_install_accessor_unforgeable_step_at(JSContext *ctx, JSValueConst targe
                              at_line);
 }
 
-/* WEB IDL §3.3.7 [Exposed]'s "is exposed in realm", for the conditions this engine models — see idl_args.h for
-   why the question is asked HERE and the answer is stated by the component as data.
-   THE NUMBER USED TO READ §3.9, WHICH IS "LEGACY PLATFORM OBJECTS" — a section that exists, is about
-   [[GetOwnProperty]] on a legacy caller and has no exposure step in it at all. That is the wrong-citation
-   failure this project calls worse than none: it reads as authoritative and sends the reader to a section that
-   does not say what the code claims. It also could not be caught, and the reason is exactly the blind spot
-   engine/citegen.mjs is required to state beside itself — the section RESOLVED, because §3.9 is a real
-   section, and the citation carried no TITLE for the checker to disagree with. So it carries one now, which is
-   what makes the next such mistake visible instead of silent.
-   The algorithm is defined under that heading and its steps are numbered there: step 1 is the exposure set,
-   step 2 is "If realm's settings object is not a secure context, and construct is conditionally exposed on
-   [SecureContext], then return false", step 3 is [CrossOriginIsolated], step 4 returns true.
-   NO INSTALL SITE MAY CALL IT, AND IT IS NO LONGER `static` — those two are not in tension, and the reason the
-   second changed is worth more than the first. This used to be `static` on the argument that "a public
-   predicate is an invitation to write `if (idl_exposed(ctx, ...))` at a call site, which is the per-member
-   conditional the parameter exists to remove". That argument is unchanged and still binding FOR INSTALLS: the
-   only way an install reaches this is to hand an installer the attribute the IDL states, and when a
-   [SecureContext] member of a shape that has no exposed-form installer yet arrives (an operation — HTML's
-   registerProtocolHandler is the one waiting), that installer gets the same parameter and the same one line.
-   What the argument did not cover is a caller that INSTALLS NOTHING. core/platform.c's witness list is an
-   ORACLE over the finished realm: it states, independently of any install, which names this realm's global
-   must and must not carry, and then disagrees with reality. To do that it must decide the same §3.3.7 step 2
-   the installs decided — and a witness that spelled the step itself (`exposure == IDL_EXPOSED ||
-   secure_context_is(ctx)`) would be a SECOND STATEMENT of the algorithm, which is the restated rule an auditor
-   must never contain. So the audit is a legitimate caller and an install is not, and the line between them is
-   not visibility: it is whether the caller PUTS SOMETHING ON A REALM. A site that does may only declare its
-   exposure; a site that merely asks what the realm should look like has nowhere else to ask.
-   THE ORACLE'S OWN DATUM IS DELIBERATELY NOT DERIVED FROM THE INSTALL. The witness states each name's exposure
-   itself rather than reading back what the gate did, because an oracle that takes its expectation from the
-   thing it is checking asserts nothing: derived, a gate silently REMOVED would leave the record and the realm
-   agreeing, and the direction that catches it — a [SecureContext] name PRESENT on a non-secure global — could
-   not fire at all. */
+/* Web IDL §3.3.7 [Exposed], "is exposed in realm", for the conditions this engine models: step 1 is the
+   exposure set, step 2 [SecureContext] and step 3 [CrossOriginIsolated]. No install site calls it: an install
+   hands an installer the exposure its IDL states. core/platform.c's witness list does, because it checks a
+   finished realm against exposures it states itself. */
 /* WEB IDL §3.3.7 [Exposed] STEP 1's TWO SETS, READ — see idl_args.h for why both are generated and why this
    takes an identifier where `idl_exposed` takes an annotation.
    BOTH TABLES ARE SORTED BY THE GENERATOR, so both are reached with bsearch; the generator sorts with a plain
@@ -9097,29 +7935,10 @@ unsigned idl_global_names_of(const char *global_interface)
     return r->names;
 }
 
-/* HTML §8.1.3.5 "Secure contexts" step 1.2's and step 1.3's CONDITIONS — "If global is a WorkerGlobalScope"
-   and "If global is a WorkletGlobalScope" — asked of the §3.3.8 [Global] global names a realm already holds.
-
-   WHY THE MASK ANSWERS AN INHERITANCE QUESTION, which is the one thing a reader should check before trusting
-   these. §8.1.3.5's condition is an INTERFACE test, and what a realm stores is the resolved global-name set —
-   so these two are only correct if the `Worker` name and "inherits WorkerGlobalScope" pick out the same rows.
-   They do, and it is DERIVED rather than asserted: over IDL_GLOBALS' nine rows, browser/idl_inheritance.h
-   makes DedicatedWorker, RTCIdentityProvider, ServiceWorker and SharedWorker the four whose ancestry contains
-   `WorkerGlobalScope`, and those are exactly the four IDL_GLOBAL_WORKER rows; the same holds of WORKLET and
-   `WorkletGlobalScope` over the other four, and `Window` carries neither. Both facts come out of the corpus's
-   own tables, so the day webref adds a [Global] interface that breaks the coincidence, the DCHECK below is
-   what says so rather than a member answering out of the wrong arm.
-
-   THEY LIVE HERE AND NOT IN core/realm.c, WHICH IS WHERE THE CALLER IS, for a mechanical reason worth stating
-   because it looks like the wrong home: the global-name bits are browser/idl_exposure.h's enum, this file is
-   the one translation unit that includes that header unconditionally, and realm.c includes it only under
-   APICLIENT_DEV — so moving the include out of that guard to reach two constants would leave IDL_EXPOSURE and
-   IDL_GLOBALS unused in a release build, which is a -Wunused-const-variable in a shared tree. The §3.3.8
-   vocabulary is this component's anyway: idl_global_names_of above resolves a name INTO the mask, and these
-   two read a meaning OUT of it, which is the same question one step apart.
-
-   TWO PREDICATES AND NOT ONE ENUM, because they are two of §8.1.3.5's conditions and a caller asks whichever
-   step it is standing at. One bit is a FACT; each of these is a QUESTION asked of it. */
+/* Whether a realm's [Global] names make its global a WorkerGlobalScope, or a WorkletGlobalScope: HTML §8.1.3.5
+   "Secure contexts" steps 1.2 and 1.3. The name bit answers an inheritance question because the rows that carry
+   `Worker` are exactly those whose interface inherits WorkerGlobalScope, and the DCHECK watches that. They are
+   here because this is the one file that always includes browser/idl_exposure.h. */
 bool idl_global_names_are_worker(unsigned global_names)
 {
     DCHECK(!(global_names & IDL_GLOBAL_WORKER) || !(global_names & IDL_GLOBAL_WORKLET),
@@ -9215,25 +8034,10 @@ static const char *idl_realm_global_interface(JSContext *ctx)
     return r ? r->iface : "a [Global] interface no IDL_GLOBALS row's global names match";
 }
 
-/* WEB IDL §3.8's OWN-PROPERTY BAND FOR *THIS* REALM — does the [Global] interface this realm's global object
-   implements DECLARE `name`, or would putting it here be a member only a PROTOTYPE may carry?
-   IT IS NOT A NARROWING OF THE CHAIN-WIDE UNION THAT USED TO BE ASKED HERE, IT IS A DIFFERENT QUESTION. That
-   union — every member of every [Global] interface and of everything one of them inherits — answers what
-   §3.3.7 step 1 needs, which realms a member must be REMOVED from, where removing a name reachable up the
-   prototype chain is the one direction it must never fail in. This asks the opposite: which names §3.8 WRITES
-   ONTO the object. A name reachable up the chain is exactly a name that must NOT be written, so the union was
-   the wrong operand here by the width of every ancestor — and that width is not academic: `setTimeout`,
-   `fetch`, `structuredClone` and `queueMicrotask` are all in it, all declared by `Window` alone, and all
-   reachable in a worker realm only through `WorkerGlobalScope.prototype`. Asked of the union, an install of
-   one of them onto a WORKER global PASSED, which is the §3.8 violation whose only symptom is a descriptor
-   read. browser/idl_exposure.h states at its foot why the union is no longer emitted at all.
-   THE ROW IS THE OPERAND AND THE MASK IS THE KEY, because that is what a realm HAS: core/realm.c resolves the
-   host's identifier once at install and keeps the resolved global names, so the identifier is not there to
-   look up. engine/idlgen.mjs refuses to emit two rows with the same mask, which is what makes that inverse a
-   function rather than a guess — see the paragraph it states the refusal in.
-   BOTH OPERANDS ARE THINGS THIS CODEBASE COMPUTED: the generated band, and the [Global] identifier this
-   realm's own host stated. Nothing a page or a server states reaches either, which is what makes an abort
-   above this sound rather than a switch somebody else holds. */
+/* Whether the interface of this realm's global declares `name`, so that Web IDL §3.8 defines it on the global
+   itself. A name reachable only through an ancestor, as `setTimeout` is in a worker, must not be installed
+   there, so the row holds the interface's own members and not its whole chain's. The row is found by the
+   realm's global names, and engine/idlgen.mjs refuses to emit two rows with one mask. */
 static bool idl_realm_global_declares(JSContext *ctx, const char *name)
 {
     const IdlGlobalRow *r = idl_realm_global_row(ctx);
@@ -9272,59 +8076,20 @@ bool idl_member_exposed_in_realm(JSContext *ctx, const char *member)
     return (r->set & realm_global_names(ctx)) != 0u;
 }
 
-/* ---- WEB IDL §3.7.3's NOT-[Global] ARM, AS THE OBJECT AN INSTALL ASKS FOR ---------------------------------
- *
- * WHICH OBJECT A MEMBER GOES ON IS §3.7.3's OWN CONDITIONAL AND NEVER A REALM TEST — "If interface is not
- * declared with the [Global] extended attribute, then: Define the regular attributes of interface on
- * interfaceProtoObj, given realm", against §3.8 Platform objects implementing interfaces' other arm, "If
- * interface is declared with the [Global] extended attribute, then: Define the regular operations of
- * interface on instance, given realm". A component that owns a MIXIN member has to ask it in every realm,
- * because §2.3 Interface mixins makes that member the INCLUDING interface's own and the including interface
- * differs by realm: HTML §8.2 The WindowOrWorkerGlobalScope mixin is included by `Window`, which IS [Global],
- * and by `WorkerGlobalScope`, which is NOT.
- *
- * IT ASKS THE GENERATED BAND AND NEVER A REALM KIND, WHICH IS THE WHOLE OF WHY IT EXISTS RATHER THAN THE FIVE
- * LINES EACH COMPONENT WAS WRITING. `if (a worker prototype exists) … else … the global` is a HAND-PICKED LIST
- * OF REALM KINDS wearing a routing costume: it answers correctly for the two realms this engine builds today
- * and installs onto the GLOBAL in a ServiceWorker, SharedWorker or Worklet realm, each of which
- * browser/idl_exposure.h already carries an IDL_GLOBALS row for and none of whose bands contains `crypto`,
- * `performance` or `indexedDB`. The band is derived from the harvested IDL by engine/idlgen.mjs, so the
- * question cannot drift from the corpus and no component has to know which realm kinds exist.
- *
- * IT DOES NOT DECIDE §3.3.7 STEP 1, which is asked at idl_global_member_refused below and asserted there
- * against both tables. A member this realm does not expose keeps the GLOBAL as its target and is refused at
- * that door; answering it here would put one algorithm in two places and give the refusal two spellings.
- *
- * THE ANSWER IS REGISTERED DATA BECAUSE OF THE LAYERING, not because a call would be awkward. A worker
- * realm's object is `WorkerGlobalScope.prototype`, which core/workers/worker_global_scope.c builds, and
- * core/ may not include core/workers/ — that inverts the dependency and makes every host that installs an
- * attribute link the worker layer. So the owning component hands over a REALM-AWARE FUNCTION, exactly as
- * core/events/event_target.h's event_target_set_worker_global_scope_terms already hands that component's
- * brand to a layer that must not name it, and for the same reason the registration is AGENT-SCOPED: the
- * function answers JS_UNDEFINED in a realm that has no such object, so one registration serves every realm.
- *
- * ONE REGISTRATION IS THE WHOLE ANSWER ONLY WHILE ONE NON-[Global] ANCESTOR CAN REACH THIS CALL, WHICH IS A
- * FACT ABOUT THE CORPUS AND NOT A CHOICE HERE. Derived from the harvested IDL through webidl2, the deepest
- * [Global] chain is `DedicatedWorkerGlobalScope : WorkerGlobalScope : EventTarget` — TWO non-[Global]
- * ancestors, so the outer one is real. EventTarget's three members never arrive here: core/events/
- * event_target.c defines them only on `EventTarget.prototype`, and browser/idl_exposure.h's
- * IDL_PROTOTYPE_ONLY names them as never-own-anywhere for every realm. A SECOND registration is therefore the
- * day that stops being true, and it aborts naming both claimants rather than replacing the first.
- *
- * NAMED RESIDUAL. NOT COVERED: the registry is keyed on the REALM and not on the interface that DECLARES the
- * member, so a realm with two reachable non-[Global] ancestors cannot be served — the second would have to
- * pick between two prototypes and this call has nothing to pick with. NEXT DIFF: the DATUM, not the
- * transport, because the transport already exists twice over and naming it as the work would send a reader to
- * build what is there. core/realm.h's realm_note_interface_prototype_object already records every §3.7.3
- * prototype a realm builds BY IDENTIFIER, and realm_interface_prototype_object hands back one a class slot holds —
- * so the object for ANY declaring interface is one call away and no registration is needed at all. What is missing is which
- * interface to ask for: engine/idlgen.mjs emits the per-[Global] own bands and nothing that maps a MEMBER to
- * the interface that DECLARES it, so the next diff is that table, after which this call reads it and asks the
- * realm rather than reading a registered function. Both halves are gated on one more thing, which
- * core/workers/worker_global_scope.h already names: that census is `#if APICLIENT_DEV`, so a release build
- * cannot reach a realm's prototype by name and the registration below is what a release build has.
- * HOW ITS ABSENCE WOULD SHOW: the duplicate-registration DCHECKF below fires at agent declaration, naming the
- * two interfaces, before any realm is built. */
+/* Which object a member goes on, for a component whose member belongs to a different interface in each realm (a
+   mixin's, Web IDL §2.3): the global when the realm's [Global] interface declares it (§3.8), and otherwise the
+   prototype of the non-[Global] ancestor that does (§3.7.3). It asks the generated band and never a kind of
+   realm, so a realm kind no component has heard of is right too. Exposure is not decided here: a member this
+   realm does not expose is given the global and refused at idl_global_member_refused.
+
+   The ancestor's prototype comes from a registered function, because core/ may not include core/workers/. It is
+   registered once per agent and answers JS_UNDEFINED in a realm that has none. */
+
+/* Named residual. Not covered: a realm with two reachable non-[Global] ancestors, since the registration is
+   keyed by the realm. EventTarget is a second one today, and its members never arrive here. Next diff builds: a
+   generated table from each member to the interface that declares it, and the prototype read from the realm by
+   that name, which needs core/realm.h's census in release builds. Absence shows as: the duplicate-registration
+   DCHECKF below at agent declaration. */
 static JSValue (*g_ancestor_proto_of_realm)(JSContext *ctx);
 static IdlThisIs   g_ancestor_this_is;
 static const char *g_ancestor_iface;
@@ -9473,47 +8238,13 @@ static bool idl_global_member_refused(JSContext *ctx, JSValueConst target, const
            "file takes the pair, idl_args.h's IDL_SITE macro is what supplies it at the call, and an "
            "idl_args.c-internal path with no caller to name passes IDL_SITE_INTERNAL rather than a null");
 
-    /* WEB IDL §3.3.7 [Exposed] STEP 1 FIRST, AND §3.8's BAND OF WHAT SURVIVES IT — ONE QUESTION PARTITIONED,
-       not two asked in a row. The continue-step decides whether this realm places the member AT ALL; the band
-       decides WHERE a member it does place goes. Asking the band of a member step 1 has already removed is
-       asking which own property a member that is not here would be, and the band answers no for every one of
-       them, so the abort landed on exactly the population §3.7.6's continue-step exists for.
-       THE ORDER USED TO BE THE OTHER WAY AND THE ARGUMENT IS REWRITTEN RATHER THAN DELETED, because a reader
-       re-derives it. It said: this is the ASK and not the OUTCOME, it runs before the exposure arithmetic and
-       before any caller's own gate, so a member §3.3.7 step 1 or step 2 correctly refuses never reaches it,
-       and a census of what LANDED would fire on every Window-only member in a worker realm. THE CENSUS HALF IS
-       RIGHT AND IS WHY THE BAND IS STILL ASKED OF EVERY CALL that reaches this door, in whichever arm the
-       partition puts it — a refusal asserts the band must NOT declare the name and a placement asserts it
-       must, so no call escapes the question. The rest was wrong about this tree in three ways, each one
-       command from being checked. (i) STEP 1's REFUSAL WAS UNREACHABLE IN DEV: a refused member met the band
-       assert first, so the arm below it ran only in a release build — two builds running different algorithms
-       over one install, which is the divergence no gate here can exercise. (ii) A CALLER'S OWN GATE IS §3.3.7
-       STEP 2 AND IT RUNS BEFORE THIS CALL, not after: `git grep -n "idl_exposed(ctx, exposure)" ` lands on
-       idl_install_accessor_exposed_at, idl_install_method_exposed_at and the [Replaceable] form, and all three
-       return before calling in. (iii) NOTHING IS LOST BY THE MOVE, and the two tables are what make that so:
-       a name in a realm's band is a member that realm's own [Global] interface DECLARES, so step 1 cannot
-       refuse it — which is asserted in the refuse arm rather than believed.
-       WHAT DOES NOT MOVE. A name with no exposure row is EXPOSED, so a misspelt identifier and a member the
-       corpus has dropped both still reach the band assert; a wrong TARGET is refused by the statement at the
-       head of this function; and the RELEASE program is byte-identical, `if (!e) return true; return false;`
-       being the `return !e;` this replaced.
-       IT STANDS ONLY ON WHAT THIS CODEBASE COMPUTED: the string one of this engine's own installers passed,
-       and the [Global] identifier this realm's host stated. A page's own `globalThis.x = 1` is an ordinary
-       [[Set]] that reaches no entry in this file, so nothing a page or a server states can enter either arm.
-       WHAT NEITHER ARM CAN SEE: a member-shaped own property placed on the global with a raw JS_SetPropertyStr
-       never reaches this call. core/frame/remote_op.c's `__apiclient*` operand bindings and the fixtures' own
-       host surfaces are that, deliberately — outside this population rather than exempted from it.
-       AND THE STEP-1 HALF IS NOW ASKED OVER THE OUTCOME TOO: core/realm.c's own-property walk over a FINISHED
-       global asks idl_member_exposed_in_realm of every name that lands in its no-row branch, which is where
-       every §3.7.6 attribute and §3.7.7 operation lands. That is what an outcome census can prove and this
-       door cannot — a member that reached a global without calling any entry in this file — and it is the
-       reason the raw-JS_SetPropertyStr population named just above is now audited rather than merely named.
-       RETIREMENT: this record goes when that walk also asks §3.8's own-property band of a member, which needs an operand
-       neither file has today — the chain-wide union of every [Global] interface's members, as the population
-       filter that keeps a positive band assert off ECMAScript intrinsics and host surfaces. Until then the
-       ORDERING here is still the only thing standing between a refused member and a global, because step 1
-       answers TRUE for a member declared by some OTHER [Global] interface and the walk has nothing to catch
-       it with; browser/idl_exposure.h's foot names that union and says why it is not emitted yet. */
+    /* Web IDL §3.3.7 step 1 first, whether this realm has the member at all, and then §3.8's band, where it
+       goes. The band must not declare a refused member, which is asserted, and must declare a placed one, so
+       every call answers it in one arm or the other. Step 2 is the caller's and has already run.
+
+       A property placed on the global by a raw JS_SetPropertyStr never comes here; core/realm.c's walk over the
+       finished global asks step 1 of those. It cannot ask the band, which would refuse `Object`, `Math` and the
+       host's own surfaces, so the order here is what stops a member that another [Global] interface declares. */
     if (!idl_member_exposed_in_realm(ctx, name)) {
         /* AND THE TWO GENERATED TABLES AGREE ABOUT THE REFUSAL, which is what makes the silence sound rather
            than merely quiet. It is the shape idl_define_legacy_window_alias already uses for §3.8 step 3.1.4
@@ -9533,33 +8264,11 @@ static bool idl_global_member_refused(JSContext *ctx, JSValueConst target, const
         return true;
     }
 
-    /* WEB IDL §3.7.6 Attributes AND §3.7.7 Operations PUT A [Global] INTERFACE'S MEMBERS HERE — "Regular
-       attributes are exposed on the interface prototype object, unless the attribute is unforgeable or if the
-       interface was declared with the [Global] extended attribute, in which case they are exposed on every
-       object that implements the interface", and the same sentence for operations. So a name standing on this
-       object is a member of THIS REALM'S [Global] interface or it is a property no browser has anywhere.
-       THE POSITIVE ASSERTION IS ENTITLED TO ITS OPERAND HERE AND WOULD NOT BE OVER A FINISHED GLOBAL, which
-       is the distinction a reader meeting this abort reaches for first and gets backwards. The statement at
-       the head of this function has already established that the target IS the realm's global, so the
-       population is exactly the member names one of this engine's own installers passed — not every own
-       property a global happens to carry. Asked over the latter, `idl_realm_global_declares` answers FALSE
-       for `Object`, for `Math` and for every host surface, none of which is in any generated band; that is
-       why core/realm.c's walk asks §3.3.7 step 1 of a member and does NOT ask this band. The door has a
-       filter the walk does not, and the filter is what makes the positive form sound.
-       THE REMEDY LIST BELOW WAS EXTENDED RATHER THAN REWRITTEN, because the cause it was missing is the one
-       that actually fires: it offered a wrong target, a misspelling and a stale corpus, and a reader with the
-       tree in front of them spent the day on the last two.
-       AND THE STATED RETIREMENT HAS BEEN REACHED WITHOUT SPENDING THE PARAGRAPH, WHICH IS WORTH RECORDING
-       BECAUSE IT IS THE CONDITION THAT WAS WRITTEN WRONG RATHER THAN THE PARAGRAPH. It read: this goes when a
-       member whose declaring interface is not this realm's [Global] one CAN BE installed on that interface's
-       §3.7.3 prototype from another component, at which point this is a wrong target again and nothing else.
-       It can be — idl_install_replaceable_on and idl_install_accessor both place one, and two components do
-       — and this is NOT a wrong target again, because the members that have not been moved yet still arrive
-       here and the crash is still the only thing that says so. A CAPABILITY EXISTING IS NOT THE SAME EVENT AS
-       EVERY CALLER USING IT, and a retirement condition keyed on the first retires a crash the second still
-       needs. RETIREMENT: this goes when every member of a non-[Global] ancestor reaches its own interface's
-       §3.7.3 prototype, which is core/workers/worker_global_scope.c's residual (7) and is what the crash
-       below now names as the work rather than as an unbuilt mechanism. */
+    /* Every member on this object is one the realm's [Global] interface declares, so a name that is not has the
+       wrong target, is misspelled, or belongs to an ancestor whose prototype it should be on. This may assert
+       the positive because the population is only what this engine's installers pass, never every own property
+       of a global. It stays until every ancestor's member goes on that ancestor's prototype
+       (core/workers/worker_global_scope.c's mixin residual). */
     DCHECKF(idl_realm_global_declares(ctx, name),
             "%s:%d installs `%s` as a member on the global object of a realm whose Web IDL §3.3.8 [Global] "
             "interface is `%s`, and `%s` is not a member `%s` DECLARES. §3.8 Platform objects implementing "
@@ -9808,91 +8517,20 @@ int idl_replace_with_value(JSContext *ctx, JSValueConst obj, const char *name, J
     return r;
 }
 
-/* WEB IDL §3.7.6 Attributes' `jsValue`, FOR EVERY ACCESSOR THIS FILE INSTALLS ON A [Global] OBJECT — resolved,
- * security-checked and brand-checked, in the standard's own order.
- *
- * §3.7.6 gives create an attribute getter and create an attribute setter the SAME three opening steps ahead of
- * the member's own getter/setter steps. Getter, step 1's try-list (step 1 holds TWO lists — the try-list and
- * the "if an exception E was thrown" list — so the list is named rather than left to a bare sub-number):
- *   1.1.2.1 "Let jsValue be the this value, if it is not null or undefined, or realm's global object
- *            otherwise."
- *   1.1.2.2 "If jsValue is a platform object, then perform a security check, passing jsValue, attribute's
- *            identifier, and \"getter\"."
- *   1.1.2.3 "If jsValue does not implement target, then:" … 1.1.2.3.2 "Otherwise, throw a TypeError."
- * The setter's are 4.5.1, 4.5.2 (with "setter") and 4.5.3/4.5.4 ("Let validThis be true if jsValue implements
- * target, or false otherwise" / "If validThis is false and attribute was not specified with the
- * [LegacyLenientThis] extended attribute, then throw a TypeError"). §3.5's third input is the ONE thing that
- * differs between the two, so it is what the caller states — the same fact the pool states at a step member's
- * mint as `sec_kind`, asked here at the one call because a plain-C accessor has no pool entry to carry it.
- *
- * THEY ARE THE ACCESSOR MACHINERY'S WORK, NOT THE MEMBER'S — which is why they belong here, and why every
- * member minted here had them missing TOGETHER: the [Replaceable] setter handed its raw `this` straight to the
- * define, and the held-value getter opened with `(void)this_val`. A MISSING receiver and a FOREIGN one reached
- * the same answer, which is the two facts a default confuses, written out in the loudest possible form.
- * The setter's own §7.2.2.4 spelling of this — `opener`'s, in window.c — already resolved its receiver by
- * hand through these same two window_proxy.c halves; the shared mechanism underneath it did not.
- *
- * AND 1.1.2.2 IS NOT A REFINEMENT OF 1.1.2.3 — IT IS THE STEP THAT RUNS FIRST AND REFUSES A DIFFERENT SET.
- * A cross-origin WindowProxy IMPLEMENTS Window, so the brand alone lets every one of this engine's global
- * attributes answer a foreign document's read: `Object.getOwnPropertyDescriptor(window, "crypto").get
- * .call(otherWindow)` reached the reading realm's Crypto with nothing between. §7.2.1.3.1 CrossOriginProperties
- * is what says `crypto` is not on that list at all, and window_proxy_security_check is where the list
- * lives. A page tells the two refusals apart by name — "SecurityError" against TypeError — which is exactly
- * what cross-origin-objects.html asserts.
- *
- * EXACTLY ONE OF THE THREE LINES BELOW IS Window'S, AND THIS PARAGRAPH USED TO SAY ALL THREE WERE — that
- * 1.1.2.1's resolution unwraps a WindowProxy, that 1.1.2.2's check is §7.2.1's Window/Location list, and
- * that 1.1.2.3's `target` is Window. It is REWRITTEN rather than deleted because a reader who re-derives it
- * FROM THE FILENAMES will re-introduce it: all three entries live in core/frame/window_proxy.c, and that is
- * a fact about where they were WRITTEN and not about what they DO. Each body is one `sed` away, and two of
- * the three refute it.
- *   1.1.2.1 window_proxy_this_object is `if (wp_this_absent(this_val)) return JS_GetGlobalObject(ctx);` and
- *           then `return JS_DupValue(ctx, this_val);` — the step's own sentence and nothing else. It unwraps
- *           NO WindowProxy: 1.1.2.3's brand ACCEPTS one (window_proxy_is), so nothing here ever had to.
- *           core/workers/worker_global_scope.c's js_wgs_self writes those same two lines by hand for a
- *           WorkerGlobalScope receiver — ONE algorithm spelled twice, rather than two algorithms.
- *   1.1.2.2 window_proxy_security_check's own step 1 returns for a receiver that is neither a Window nor a
- *           Location — the sentence is quoted four lines below the DCHECKF, and the body falls through to
- *           `return 0` for every other receiver — so it is ALREADY right for any interface. That comment
- *           and this paragraph stood four lines apart, disagreeing, and the comment was the correct one.
- *   1.1.2.3 window_proxy_implements_window is `window_is(v) || window_proxy_is(v)`. THIS one is Window's,
- *           and it is the whole of what another [Global] interface's realm cannot use.
- * THE COST WAS A REPAIR PRICED AT THREE MECHANISMS RATHER THAN ONE, and the over-claim had already been
- * inherited twice: the crash below told its reader that `the receiver resolution and the brand` must BOTH
- * come from the interface, and core/workers/worker_global_scope.c's (5)(a) residual carries the same pair.
- * What a realm must state is ONE predicate, so the hand-off that keeps this out of one diff with that file
- * is one datum and not three — which is the only thing about the SIZE of that work this correction moves.
- * WHY IT IS ASKED AT ALL IS UNCHANGED: `DedicatedWorkerGlobalScope` is `[Global=(Worker,DedicatedWorker)]`,
- * core/realm.c builds a realm on it, and Web IDL §3.3.7 [Exposed] step 1 then exposes into that realm every
- * construct whose exposure set meets its §3.3.8 [Global] names.
- * RETIREMENT: this record goes when 1.1.2.3's brand is a datum the realm states and no line in this
- * function names window_proxy_implements_window, because the enumeration it corrects is then unwritable.
- * SO THE FACT THAT MAKES THE BRAND RIGHT IS ASSERTED AT THE HEAD, AGAINST THE REALM THAT IS ASKING. It is not
- * asserted at the install: IDL_CHECK_GLOBAL_TARGET below answers whether `target` is the realm's global, which
- * was the whole question while there was one kind of global and is half of it now — a worker realm's global
- * PASSES that check and is not a Window, so the install-side guard cannot carry this and the read must.
- * THIS IS REACHABLE AND IT IS NOT HYPOTHETICAL: core/timing/performance.c installs `performance` on the
- * realm's global with no §3.3.7 gate, and HR-TIME exposes `Performance` to `Worker`, so a worker realm's
- * global already carries a `performance` accessor whose read arrives here.
- * IN RELEASE THE DFAIL IS COMPILED OUT AND THE TypeError BELOW IS WHAT A NON-Window REALM GETS — a DEFINED
- * wrong answer naming the wrong interface, which is the state this crash exists to stop a reader diagnosing
- * from. It is a crash and not a named residual because the code is WRONG here rather than narrower: a browser
- * answers `self.performance` inside a worker.
- *
- * AND §3.7.6's `target` IS AN ARGUMENT, WHICH IS WHAT SPLITS THE TWO ARMS THE PARAGRAPHS ABOVE ALREADY
- * DISTINGUISH. §3.7.6 creates a getter "given an attribute attribute, a namespace or interface target, and a
- * realm realm", and which definition that is depends on WHICH ARM PLACED THE MEMBER. §3.8 "Platform objects
- * implementing interfaces"' [Global] arm defines a member on the instance, and there `target` is that
- * instance's own [[PrimaryInterface]] — the REALM's to state, which no install holds, so this file asks the
- * realm and the DCHECKF below is that question. §3.7.3 "Interface prototype object"'s not-[Global] arm defines
- * it on the interface prototype object of the interface that DECLARES it, and there `target` is the INSTALL's
- * to state, because one realm holds several such prototypes and the object being installed onto is the only
- * thing that says which. `is` NULL is the first arm and the whole of what this function used to be.
- * IT IS ONE SPELLING OF THE THREE OPENING STEPS AND NOT TWO, which is why the arms are a parameter rather than
- * a sibling entry: the steps are identical and only 1.1.2.3's operand differs, which the enumeration above
- * establishes by reading the other two bodies.
- *
- * Returns the resolved jsValue OWNED, or JS_EXCEPTION with §3.7.6's TypeError or §3.5's SecurityError pending. */
+/* The opening steps of an accessor's getter or setter (Web IDL §3.7.6): resolve the receiver, an absent one
+   being the realm's global (1.1.2.1, 4.5.1), run the security check (1.1.2.2, 4.5.2), then test the brand
+   (1.1.2.3, 4.5.3-4.5.4). The security check comes first, because a cross-origin WindowProxy implements Window
+   and must get a "SecurityError" and not the reading realm's answer. `type` is that check's third input.
+
+   `is` and `iface` are the interface a member on a prototype belongs to, which the install states because a
+   realm has many prototypes. With a NULL `is` the member is on the global and the interface is the realm's own.
+   Only the brand below is Window's; the other two steps are right for any interface.
+
+   Returns the resolved receiver, owned, or JS_EXCEPTION with the TypeError or the "SecurityError" pending. */
+
+/* Named residual. Not covered: the brand of an attribute on a global that is not a Window. Next diff builds: a
+   receiver predicate the realm's [Global] interface states. Absence shows as: the DCHECKF below on the first
+   read of such an attribute in a worker, and in release a TypeError that names Window. */
 static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const char *name,
                                   WindowProxySecurityType type, IdlThisIs is, const char *iface)
 {
@@ -9953,36 +8591,14 @@ static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const c
     return JS_ThrowTypeError(ctx, "'%s' called on an object that does not implement interface Window", name);
 }
 
-/* ---- WEB IDL §3.7.6's OPENING STEPS FOR A PLAIN-C ATTRIBUTE GETTER ---------------------------------------
- *
- * A plain-C getter is an `IdlGetter` — a raw JS_CFUNC_getter_magic with no pool entry — so it reaches neither
- * js_idl_args_step's implementation-check nor idl_attribute_this above, and NEITHER of §3.7.6's opening steps
- * was performed for any of them. On a PROTOTYPE that is the residual js_idl_args_step names by shape; on the
- * [Global] object the PLACEMENT is decidable HERE, because the target settles that an own property of the
- * realm's global is a member of that realm's [Global] interface — so the routing below is made at the install.
- * WHICH INTERFACE IT IS IS NOT DECIDABLE HERE, AND THIS SENTENCE USED TO SAY IT WAS. It read `Window is the
- * only [Global] interface this engine has … so an accessor installed as an own property of the realm's global
- * is a Window attribute and target is Window`, and that argument is retired: `DedicatedWorkerGlobalScope` is
- * `[Global=(Worker,DedicatedWorker)]` and core/realm.c builds a realm on it. The mint below is one C function
- * shared by every realm, so it cannot carry an answer that differs per realm anyway — §3.7.6 step 1.1.2.3's
- * `target` is a per-REALM fact and is asserted where the realm is in hand, at idl_attribute_this's head.
- *
- * THE MEMBER TRAVELS WITH THE OPERATION. One shared body serves every global attribute, so a DCHECK or a
- * TypeError written in it would name this file and none of the ~20 components that install one — the shape
- * §AN-ASSERT-THAT-NAMES-A-REMEDY is about. The member's own getter, its magic and its IDENTIFIER are captured
- * at the install and reached through the wrapper's magic, so every message below names the member a page
- * actually touched.
- *
- * IT IS A DECLARATION TABLE AND NOT PER-REALM STATE. The three fields are compile-time facts about the member
- * — a C function pointer, its magic, and the identifier its declaration owns — none of which can differ
- * between realms, so there is nothing here for a realm to answer differently. What IS per realm is the
- * FUNCTION OBJECT: idl_mint_plain_getter runs inside each realm's own intrinsic install, so js_call_c_function
- * sets `ctx` to the realm that minted it and §3.7.6's "realm's global object" is that realm's. A module static
- * holding a JSValue would be the defect this table is arranged to avoid.
- *
- * The pointer is NOT stored in a JSCFunctionType and NOT boxed into a JSValue: both are the strict-aliasing
- * shape §C-stack names, which passes at -O0 and segfaults a directory at -O1. It rides an INDEX, the way every
- * other magic in this file does. */
+/* A plain C getter on the global has no pool entry, so it is minted over this wrapper, which runs §3.7.6's
+   opening steps (idl_attribute_this) and then the member's own getter. The install says that the target is the
+   realm's global; which interface that is differs by realm, so it is asked at the read.
+
+   One entry holds what the wrapper needs: the getter, its magic and its identifier, for the messages. They are
+   facts of the declaration, so the table is shared by every realm while each realm mints its own function
+   object. The wrapper's magic is the entry's index, since a function pointer may not go in a JSCFunctionType or
+   a JSValue. */
 typedef struct {
     IdlGetter   getter;   /* §3.7.6 step 1.1.3's "getter steps of attribute", run with jsValue as this */
     int         magic;    /* the member's own magic, which the wrapper's has displaced */
@@ -10034,30 +8650,13 @@ static int idl_global_attr_declare(IdlGetter getter, int magic, const char *name
     return g_gattr_n++;
 }
 
-/* THE WRAPPER — §3.7.6 step 1.1.2's three steps, then step 1.1.3's "running the getter steps of attribute with
-   idlObject as this". idlObject is the IDL value 1.1.2.5 sets from jsValue, which for this engine is jsValue
-   itself, so the member's body receives the RESOLVED receiver and never the raw one. That is the whole of the
-   behaviour change a member sees: a body that used to be handed `undefined` for a bare `window.crypto` read is
-   now handed this realm's global, and a body that used to be handed a foreign document's proxy is not reached
-   at all.
+/* The wrapper: step 1.1.2's opening steps, then the member's getter with the resolved receiver.
 
-   NAMED RESIDUAL — A MEMBER WHOSE GETTER STEPS IGNORE idlObject. WHAT IS NOT COVERED: this machine performs
-   §3.7.6's opening steps and hands the member the receiver they resolved; what the member's own step 1.1.3
-   does with it is the MEMBER'S declaration, and several global attributes answer out of the realm the getter
-   was installed in rather than out of idlObject's navigable (the shape is `(void)this_val;` followed by
-   `realm_value_get(ctx, slot)`). For every receiver that IS this realm's Window or its WindowProxy those are
-   the same answer, which is every read a page makes by writing the member's name; they part company only for a
-   receiver applied by hand across navigables, and then the reading realm's object is returned for a question
-   about a window that is not it. THIS MACHINE CANNOT SEE THE DIFFERENCE: the members that read the navigable
-   (§7.2.2's `closed`, `name`, `opener`, `frameElement`) answer a foreign receiver CORRECTLY and must not be
-   refused, so a receiver-is-own-realm test here would abort on the members that already work. WHAT THE NEXT
-   DIFF BUILDS: those getter steps read idlObject's navigable — the way §7.2.2.4's `closed` already does
-   through window_proxy_this_navigable — so that the answer is a fact about the receiver and the realm the
-   accessor was minted in stops being consulted at all; the DCHECK idl_held_value_get carries is the same
-   statement for the form whose value is fixed at install time. HOW ITS ABSENCE SHOWS:
-   `Object.getOwnPropertyDescriptor(window, "location").get.call(frames[0])` returns THIS document's Location
-   where HTML §7.2.1.3.1 CrossOriginProperties lists `location` with [[NeedsGetter]] and a browser returns the
-   child's; the same call for "history" and "crypto" returns this realm's object instead of the child's. */
+   Named residual. Not covered: a getter that ignores its receiver and answers from the realm it was installed
+   in, which is wrong only for a receiver from another navigable. It cannot be refused here, because the members
+   that read the receiver's navigable are right for one. Next diff builds: those getters read it, as `closed`
+   does through window_proxy_this_navigable. Absence shows as: `Object.getOwnPropertyDescriptor(window,
+   "location").get.call(frames[0])` returns this document's Location and not the child's. */
 static JSValue idl_global_attribute_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const IdlGlobalAttr *a;
@@ -10104,34 +8703,13 @@ static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const 
     return f;
 }
 
-/* ---- WEB IDL §3.7 "Interfaces"' IMPLEMENTATION-CHECK, FOR A PLAIN-C ATTRIBUTE GETTER --------------------
- *
- * §3.7.6 "Attributes"' create an attribute getter reaches the member's own steps only past step 1.1.2.3 —
- * Web IDL §3.7.6 "Attributes": "If jsValue does not implement target, then:", whose second arm is Web IDL
- * §3.7.6 "Attributes": "Otherwise, throw a TypeError." An attribute installed through idl_install_accessor is
- * a raw JS_CFUNC_getter_magic with no pool entry, so idl_implementation_check — the one place a DECLARED
- * member has that step performed for it — is never reached and the receiver arrives at the body exactly as
- * the page wrote it. Every component in that position hand-wrote the test into its own bodies, which is where
- * the two defects this removes come from: a body ANSWERING a foreign receiver where the standard throws, and a
- * body ASSERTING on one, which is a page-held abort switch in dev and a page-held dereference in release.
- *
- * THE MEMBER STATES THE INTERFACE AT ITS DECLARATION AND THIS PERFORMS THE STEP — the same division
- * idl_this_iface already makes for a member WITH a pool entry, reaching the same `…_is` predicate, so a
- * component that owns both kinds names ONE function for both and its operations' brand and its attributes'
- * cannot come apart. It is per INSTALL and not per member for the reason idl_install_accessor_lenient_setter_at
- * states: a mixin member lands on every interface that includes the mixin and brands differently on each.
- *
- * IT IS NOT A SELECTOR AND SELECTS AGAINST NOTHING. Delete every hand-written body test and this is still the
- * only thing that asks §3.7's step 3 for such a member; the plain form above stays what a member whose
- * interface its TARGET settles uses — an own property of the realm's [Global] object, where idl_attribute_this
- * answers the same question off the realm and the member has nothing to state — exactly as
- * idl_install_accessor stays what a member with no [Exposed] condition uses beside idl_install_accessor_exposed.
- *
- * THE TABLE IS THE SHAPE g_gattr, g_lenient AND g_rtarget ALREADY USE, for the identical reason: a C function's
- * `magic` is 16 bits, what this step needs is a predicate and two identifiers, and the same member installed
- * once per realm must find its entry rather than append one per realm for the life of the agent. The predicate
- * is NOT stored in a JSCFunctionType and NOT boxed into a JSValue, which is the strict-aliasing shape
- * §C-stack names; it rides an INDEX, the way every other magic in this file does. */
+/* Web IDL §3.7's implementation-check for a plain C attribute getter that states its interface, so its body
+   never sees a receiver the interface does not implement. The predicate is the one the component gives
+   idl_this_iface for its operations. It is stated per install, because a mixin's member brands differently on
+   each interface that includes it. A member on the global does not use this, since idl_attribute_this takes the
+   brand from the realm.
+
+   The entry is interned, so a member installed in every realm has one, and the wrapper's magic is its index. */
 typedef struct IdlThisGetter {
     IdlGetter   getter;   /* §3.7.6 step 1.1.3's "getter steps of attribute", run once the brand has passed */
     int         magic;    /* the member's own magic, which this wrapper's has displaced */
@@ -10215,52 +8793,15 @@ static JSValue idl_this_attribute_get(JSContext *ctx, JSValueConst this_val, int
     return a->getter(ctx, this_val, a->magic);   /* step 1.1.3, with idlObject as this */
 }
 
-/* ---- WEB IDL §3.4.2 [LegacyLenientSetter] ----------------------------------------------------------------
- *
- * §3.4.2: "If the [LegacyLenientSetter] extended attribute appears on a read only regular attribute, it
- * indicates that a no-op setter will be generated for the attribute's accessor property. This results in
- * erroneous assignments to the property in strict mode to be ignored rather than causing an exception to be
- * thrown."
- *
- * IT IS NOT A `js_noop` MEMBER AND MUST NOT BE DELETED AS ONE. §NO STUBS bans a shape-only member whose body
- * does nothing WHERE THE SPEC COMPUTES A VALUE, and names the one exception: a dedicated documented no-effect
- * where the SPEC ITSELF STATES THE STEPS ARE TO DO NOTHING. This is that exception, stated by the standard in
- * two places — §3.4.2 above says the setter is a no-op, and §3.7.6 Attributes' create an attribute setter
- * reaches it as an arm of its own algorithm: "If attribute is declared with a [LegacyLenientSetter] extended
- * attribute, then return undefined." A reader who deletes this as a stub reinstates a TypeError the standard
- * spent a whole paragraph explaining why browsers cannot ship.
- *
- * AND IT IS NOT A FUNCTION THAT DOES NOTHING EITHER, WHICH IS THE HALF THAT MAKES IT WORTH SHARING. §3.7.6's
- * setter runs its whole preamble before the arm above: the receiver is resolved, a platform object gets a
- * security check, and "If validThis is false and attribute was not specified with the [LegacyLenientThis]
- * extended attribute, then throw a TypeError" — so `Object.getOwnPropertyDescriptor(Document.prototype,
- * "fullscreen").set.call({}, 1)` THROWS in a browser and only an assignment through a real receiver is
- * ignored. A setter installed as an unconditional `return undefined` would fix the strict-mode divergence and
- * open a brand one, which is why the interface's own receiver predicate is an ARGUMENT here rather than
- * something this file could do without.
- *
- * THE BRAND IS THE COMPONENT'S OWN PREDICATE, NAMED AND NOT RESTATED — the same `…_is` function idl_this_iface
- * takes, for the same sentence of §3.7 and with the same reason it cannot be a class comparison: a member
- * declared on Document is reached on an XMLDocument, and a mixin member (§3.4.2's own population includes
- * DocumentOrShadowRoot's `fullscreenElement`) is reached on every interface that includes the mixin, each with
- * its own brand. So the predicate is per INSTALL and not per member, which is also why nothing here restates
- * which members carry the extended attribute: engine/idlgen.mjs reads that from the real .idl and checks both
- * directions against what the components install.
- *
- * THE SECURITY CHECK IS NOT ASKED HERE, AND THAT IS A NAMED RESIDUAL RATHER THAN AN OMISSION.
- *   WHAT IS NOT COVERED: §3.7.6's "If jsValue is a platform object, then perform a security check, passing
- *     jsValue, id, and \"setter\"" — the step HTML §7.2.1.1 Integration with IDL answers off
- *     CrossOriginProperties. This engine asks it for an attribute on the realm's GLOBAL (idl_attribute_this)
- *     and for no other, which is the same state every plain-C attribute getter in this file is in.
- *   WHAT THE NEXT DIFF BUILDS: the security check as a step of the ordinary attribute preamble rather than of
- *     the global one, at which point this mint calls it before the brand test below.
- *   HOW ITS ABSENCE WOULD SHOW: a [LegacyLenientSetter] member on an interface §7.2.1.1's list governs — there
- *     is none in the corpus today, all three being Document's and ShadowRoot's, so the step is unreachable
- *     rather than skipped, and the day one is declared on Window or Location this residual is what says so.
- *
- * THE DECLARATION TABLE IS THE SHAPE idl_global_attr_declare ALREADY USES one screen up, for the identical
- * reason: a C function's `magic` is an int, the two things §3.7.6's setter needs are a function pointer and an
- * identifier, and the same member installed once per realm must find its entry rather than append a second. */
+/* Web IDL §3.4.2 [LegacyLenientSetter]: a setter that ignores an assignment on a read-only attribute, so
+   strict-mode code does not throw. It is not a stub, since §3.7.6 says to return undefined for it. It still
+   resolves and brands its receiver first, so `set.call({}, 1)` throws. The interface's predicate is stated per
+   install, because the attribute may come from a mixin. */
+
+/* Named residual. Not covered: §3.7.6's security check before the brand. No interface the cross-origin property
+   list governs has this attribute today, so the step is unreachable. Next diff builds: the security check in
+   the ordinary attribute preamble, called here. Absence shows as: such a member on Window or Location answering
+   a cross-origin receiver. */
 typedef struct IdlLenientSetter {
     IdlThisIs   is;                    /* §3.7 implementation-check step 3's "object does not implement" */
     const char *iface;                 /* the identifier that TypeError names; a static, per the caller */
@@ -10325,24 +8866,10 @@ static JSValue idl_lenient_set(JSContext *ctx, JSValueConst this_val, JSValueCon
     return JS_UNDEFINED;   /* §3.7.6: "…then return undefined." */
 }
 
-/* WEB IDL §3.7.6's `target` FOR A [Replaceable] ATTRIBUTE PLACED BY §3.7.3's NOT-[Global] ARM.
- *
- * §3.7.3 "Interface prototype object": "If interface is not declared with the [Global] extended attribute,
- * then: Define the regular attributes of interface on interfaceProtoObj, given realm" — so a member of a
- * NON-[Global] interface lands on that interface's prototype object, and §3.7.6's `target` is that interface.
- * One realm holds several such prototypes, so the answer differs per INSTALL and not per realm, which is the
- * opposite of the §3.8 arm one screen down; idl_attribute_this's own head states both and why.
- *
- * THE TABLE IS THE SHAPE g_lenient AND g_gattr ALREADY USE, for the identical reason: a C function's `magic`
- * is an int, what §3.7.6 step 1.1.2.3 needs is a function pointer and an identifier, and the same member
- * installed once per realm must find its entry rather than append a second one per realm for the life of the
- * agent. The MEMBER's own identifier is NOT a field here — the [Replaceable] setter already carries it as
- * data[0] because its steps end in CreateDataPropertyOrThrow(jsValue, id, V), and a second copy would be a
- * second thing to keep in step with the first.
- *
- * `iface` IS THE CALLER'S STATIC, never a string this file owns: it is the identifier a component spells in
- * its own install, exactly as idl_install_accessor_lenient_setter_at's is, so there is nothing to copy and
- * nothing to free but the array. */
+/* The brand of a [Replaceable] attribute on an interface prototype: Web IDL §3.7.6's `target` is the interface
+   that declares it, which the install states because one realm has many prototypes. Interned, so a member
+   installed in every realm has one entry, whose index the setter carries. The member's identifier is the
+   setter's own data[0]. `iface` is the caller's static string. */
 typedef struct IdlReplaceableTarget {
     IdlThisIs   is;      /* §3.7.6 step 1.1.2.3's "jsValue does not implement target" */
     const char *iface;   /* the identifier that TypeError names; a static, per the caller */
@@ -10450,50 +8977,17 @@ static JSValue idl_held_value_get(JSContext *ctx, JSValueConst this_val, int arg
     return JS_DupValue(ctx, data[0]);
 }
 
-/* THE STATEMENT THAT AN ATTRIBUTE MINTED HERE IS A MEMBER OF THE REALM'S [Global] INTERFACE, asserted where
- * the placement is DECIDED rather than where the receiver arrives. §3.7.6's TypeError is about `target`, and
- * this file mints the accessor without being told which interface that is — so what it relies on is that every
- * member reaching it is installed on the realm's global object, which is what this asks.
- * IT ANSWERS WHERE AND NOT WHICH, AND THE SENTENCE THAT STOOD HERE CLAIMED OTHERWISE. It said that this build's
- * realms are Window ones `so target is still the one global there is — the day that stops being true, this
- * assert is what says so`, and that day has come without this assert saying anything: core/realm.c builds a
- * `DedicatedWorkerGlobalScope` realm, and such a realm's global object PASSES the test below, because it IS
- * its realm's global. A guard whose predicate cannot fail on the case its own message is about certifies that
- * case instead of catching it, so the second half of the question is asked where the realm is in hand —
- * idl_attribute_this's head, at the READ — and this one keeps only the half it can actually decide.
- * WHAT IT STILL CATCHES IS THE PROTOTYPE CASE, and that remedy is unchanged: the day a component declares a
- * [Replaceable] or a held-value attribute on an ordinary interface this fires and names the brand that must
- * then become data the component states — the way IdlExposure and IdlAttrForge already are.
- *
- * IT IS NOT window_proxy_implements_window(target), and the reason is an ORDERING that would have made the
- * stricter-looking assert simply wrong: realm_install_intrinsics runs BEFORE the per-document install column,
- * so viewport's thirteen members are installed while the global is still a plain object and only i_window's
- * JS_SetGlobalClass gives it the Window class afterwards. The global's IDENTITY is settled at both moments;
- * its class is not.
- *
- * IT NAMES THE MEMBER, because the caller's file:line is the one coordinate a shared install helper destroys.
- * Every component that installs one of these attributes arrives at this same line, so an assert reporting only
- * "a replaceable attribute" would name the helper and none of the components that could have been wrong. */
+/* Asserts that an attribute minted here is on the realm's global, which says its interface is the realm's own.
+   Which interface that is, idl_attribute_this asks at the read, since a worker realm's global passes this too.
+   The test is by identity and not by class: realm intrinsics run before the global is given its Window class.
+   The message names the member because every component's install arrives at this line. */
 #if APICLIENT_DEV
 static void idl_check_global_target(JSContext *ctx, JSValueConst target, const char *name, const char *form)
 {
     if (idl_target_is_realm_global(ctx, target)) {
-        /* AND THE MEMBER IS NOT A §3.8 IDENTIFIER, which is the fact core/realm.c's walk over the finished
-           global rests its whole classification on and which nothing asserted. That walk reads every own
-           property of the realm's global and uses `a row in browser/idl_exposure.h` to decide which question
-           the name owes; its banner argues STRUCTURALLY that a MEMBER has no row, because the table is keyed
-           by the identifier Web IDL §3.8 Platform objects implementing interfaces defines on a global while
-           the names arriving HERE are Web IDL §3.7.6 Attributes' members of the [Global] interface. Those are
-           two vocabularies and the claim is that they do not intersect — a claim about a GENERATED table and
-           this tree's member names, neither of which this file controls, and therefore one that can stop
-           being true when webref ships a new construct rather than when someone edits code.
-           IT IS ASSERTED AT THE INSTALL BECAUSE THAT IS WHERE THE MEMBER NAME IS IN HAND. The walk itself
-           cannot make this check: by the time it runs, a colliding name is indistinguishable from a §3.8
-           property reference — which is exactly the damage, since it would then demand the property be
-           NON-enumerable while §3.7.6 requires an attribute to be enumerable, and would answer §3.3.7 step 1
-           for the member out of an unrelated construct's exposure set. Both operands are committed artifacts
-           of this project and the two can disagree, so this is a guard against corpus drift and not a
-           restatement: today no member installed on a realm's global has a row. */
+        /* The member's name is also not an identifier §3.8 defines on a global. core/realm.c's walk over a
+           finished global uses a row in browser/idl_exposure.h to tell the two apart, and only here is the
+           member's name known. A collision could only come from a change in the harvested IDL. */
         DCHECKF(bsearch(name, IDL_EXPOSURE, sizeof IDL_EXPOSURE / sizeof IDL_EXPOSURE[0],
                         sizeof IDL_EXPOSURE[0], idl_exposure_row_cmp) == NULL,
                 "the %s attribute `%s` is a Web IDL §3.7.6 Attributes member of this realm's [Global] "
@@ -10520,34 +9014,14 @@ static void idl_check_global_target(JSContext *ctx, JSValueConst target, const c
            "the realm's own [[PrimaryInterface]] and is therefore per-REALM. Quoting this sentence at that "
            "crash prices its repair at the wrong mechanism, which has happened", form, name);
 }
-/* THE OTHER ARM'S STATEMENT, ASKED WHERE THE OTHER ONE IS AND ASSERTING ITS NEGATION. The entry above answers
- * §3.8's question — is this install putting a member on the realm's [Global] object — and DFAILs when it is
- * not, because until now every [Replaceable] attribute in this engine was. §3.7.3's not-[Global] arm is the
- * other half of that same conditional, and an install that takes it states its `target` rather than asking the
- * realm; this is where that statement is checked.
- *
- * THE THREE QUESTIONS ARE ONE PARTITION AND NOT THREE PRECAUTIONS. (i) The target must NOT be the realm's
- * global, because a member on the global takes §3.8's arm and its `target` is the realm's own
- * [[PrimaryInterface]], which no install holds — so a brand stated there would be a second answer to a
- * question the realm already answers. (ii) This realm's §3.3.8 [Global] interface must NOT declare the
- * member, which is the exact negation of the positive DCHECKF idl_global_member_refused makes for the other
- * arm: between them the two doors say that every member reaching either is placed by exactly one of §3.7.3's
- * and §3.8's arms, and neither can quietly become the fallback for the other. (iii) The identifier the install
- * states must be the one THIS REALM recorded for THIS OBJECT, asked of the §3.7.3 census by IDENTITY rather
- * than by reading the object's class string — which is what keeps a copy-paste that took a neighbouring
- * component's predicate AND its identifier together from being self-consistent, the defect
- * idl_assert_receiver_is_target names for the pool door.
- *
- * IT DOES NOT CHECK THE PREDICATE AGAINST THE IDENTIFIER, and that is a NAMED RESIDUAL rather than an
- * omission. WHAT IS NOT COVERED: that `is` really answers "implements `iface`" — an install may state a
- * predicate that brands a sibling interface while naming this one, and (iii) only establishes that the OBJECT
- * is the right prototype. WHAT THE NEXT DIFF BUILDS: the two-sided seal idl_seal_check_receivers already makes
- * over the pool's declarations, widened to this table, once a second interface declares a [Replaceable]
- * member through this arm and the pairing has something to disagree with. HOW ITS ABSENCE WOULD SHOW: a
- * [Replaceable] member on a §3.7.3 prototype refusing every receiver a page reaches it on, with a TypeError
- * naming an interface the page never touched.
- * It is inside the block idl_check_global_target opened above, which is where every dev-only install-side
- * assert in this file lives — a second `#if APICLIENT_DEV` here would be a second nesting of one condition. */
+/* Asserts, for a [Replaceable] attribute on an interface prototype, that the target is not the realm's global,
+   that the realm's [Global] interface does not declare the member, and that the interface stated is the one
+   this realm recorded for this object. With the global's checks this makes every such install take exactly one
+   of §3.7.3's and §3.8's arms. */
+
+/* Named residual. Not covered: that `is` answers for `iface`. Next diff builds: idl_seal_check_receivers'
+   comparison over this table, once a second interface declares a [Replaceable] member here. Absence shows as: a
+   [Replaceable] member that refuses every receiver, with a TypeError naming an interface the page never touched. */
 static void idl_check_proto_target(JSContext *ctx, JSValueConst target, const char *name, const char *iface)
 {
     DCHECKF(!idl_target_is_realm_global(ctx, target),
@@ -10851,25 +9325,13 @@ void idl_define_global_property_reference(JSContext *ctx, JSValueConst global, c
     DCHECK(JS_IsObject(object), "§3.8 defines the global's property over an interface object, a legacy factory "
                                 "function, a legacy callback interface object or a namespace object, and every "
                                 "one of those is an object — this was not one");
-    /* WEB IDL §3.3.7 [Exposed] STEP 1, AT THE ONE PLACE A NAME REACHES A GLOBAL. §3.7 Interfaces says the
-       property exists "For every interface that is exposed in a given realm", so a construct whose exposure
-       set does not meet this realm's global names has no property here to define — `'X' in globalThis` is
-       false, which is the same removal §3.3.13 performs one step further down the same algorithm.
-       IT IS ASKED HERE AND NOT AT THE EIGHTY CALLERS for the reason idl_args.h gives for the whole family: a
-       condition asked per install site is a condition each site re-derives, and every site added afterwards is
-       exposed everywhere by default with nothing to say so. Here there is nothing to re-derive either — the
-       exposure set comes from the corpus, keyed by the identifier this entry is already handed.
-       THE OBJECT IS FREED RATHER THAN DEFINED, because this entry OWNS it on every path and a caller that
-       could get it back would have two shapes to write instead of one.
-       NAMED RESIDUAL — THE MINT STILL RUNS. WHAT IS NOT COVERED: the caller has already built the interface
-       object and this realm's prototype for it, so a construct absent from this realm still costs its objects;
-       `idl_install_interface_object_exposed`'s own note ("not exposed means not built") holds for the
-       conditional-attribute axis and not yet for this one. WHAT THE NEXT DIFF BUILDS: the exposure question
-       asked at the component's per-realm install, before the prototype is built, which is where the whole
-       §3.7.3/§3.7.1 pair for an unexposed interface should be skipped. HOW ITS ABSENCE WOULD SHOW: a realm
-       whose global names exclude most of the platform still allocates every interface prototype object in it,
-       so its heap looks like a Window's while its global does not — measurable as allocation, never as a
-       property a page can read, since nothing names an object no global property points at. */
+    /* Web IDL §3.3.7 step 1, at the one place a name reaches a global, so no install site decides it: a
+       construct whose exposure set does not meet this realm's global names gets no property. The object is
+       owned here on every path, so a refused one is freed.
+
+       Named residual. Not covered: the caller has already built the interface object and its prototype. Next
+       diff builds: the question asked at the component's realm install, before the prototype is built. Absence
+       shows as: a worker realm allocates a Window's prototypes, which nothing can reach. */
 #if APICLIENT_DEV
     /* THE ASK, RECORDED BEFORE STEP 1 REFUSES IT — see the note at idl_install_interface_object_exposed above
        and core/realm.h for why the census is of what was ASKED and never of what LANDED. Every §3.8 identifier
@@ -10908,32 +9370,10 @@ void idl_define_global_property_reference_exposed(JSContext *ctx, JSValueConst g
     idl_define_global_property_reference(ctx, global, id, object);
 }
 
-/* WEB IDL §3.4.11 [LegacyWindowAlias], WHICH IS §3.8's STEP 3.1.4 — see idl_args.h for the sentences and for
-   why the alias's value is the interface object itself. Web IDL §3.8 Platform objects implementing interfaces'
-   step 3.1.4 reads "If the interface is declared with a
-   [LegacyWindowAlias] extended attribute, and target implements the Window interface, then: for every
-   identifier id in [LegacyWindowAlias]'s identifiers: Perform DefineMethodProperty(target, id, interfaceObject,
-   false)" — one condition, one loop, one define, and this entry is the condition and the define with the loop
-   left at the caller.
-
-   THE WINDOW TEST IS WHAT MAKES A WORKER REALM STRUCTURALLY UNABLE TO SEE AN ALIAS, and it is deliberately not
-   the only thing standing there. Two independent mechanisms refuse, from two different algorithms:
-     - HERE, §3.8 step 3.1.4's own condition, asked of the realm's §3.3.8 [Global] global names. This is CODE.
-       No table, no corpus row and no generator can defeat it, which is the property the phrase "Window-only by
-       definition" has to cash out as.
-     - AT THE DOOR, §3.3.7 [Exposed] step 1, keyed by the alias IDENTIFIER, over the row engine/idlgen.mjs now
-       emits for every §3.4.11 identifier with IDL_GLOBAL_WINDOW as its set.
-   BEFORE THE ROW EXISTED THE SECOND ONE ADMITTED RATHER THAN REFUSED, which is why it is named here and not
-   assumed: idl_exposed_in_realm returns true for a name with no row (that is the sound direction and it is
-   right), so an alias installed with no corpus row behind it would have been a Window-only name present in
-   EVERY realm — the exact defect §3.8's one door was closed at eight sites to prevent, re-opened by the one
-   kind of name the table was not keyed by.
-
-   AND THE TWO ARE ASSERTED TO AGREE, WHICH IS NOT VACUOUS: one side is data from webref and the other is a
-   constant of §3.8, so an identifier this engine aliases that the corpus does not declare — a hand-written
-   name, a misspelling, an alias webref stopped shipping — makes them disagree, and the disagreement is exactly
-   the state in which the door would have let this name into a worker. The DCHECK is asked only where the
-   answer can be wrong: in a non-Window realm, where the door is what would have had to refuse. */
+/* Web IDL §3.8 step 3.1.4, one identifier of a [LegacyWindowAlias] (§3.4.11): the alias is the interface object
+   itself, on a Window's global only. The Window test is the step's own condition and holds even for an alias
+   with no exposure row, which idl_exposed_in_realm would admit. In any other realm the two are asserted to
+   agree, which catches an alias the harvested IDL does not declare. */
 void idl_define_legacy_window_alias(JSContext *ctx, JSValueConst global, const char *id,
                                     JSValue interface_object)
 {
@@ -11072,25 +9512,11 @@ JSValue idl_step_function(JSContext *ctx, const char *name, int stepid)
     return idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD);
 }
 
-/* THE IDENTIFIERS THIS AGENT HAS MINTED WEB IDL §3.7.1 Interface object's CONSTRUCT STEPS UNDER, so that a
-   claim about which cells of a row-filtered column reached the mint has something to be checked AGAINST rather
-   than a second spelling of the loop that made it. It is read by idl_install_constructs_column below.
-   IT IS RECORDED AT THE MINT BECAUSE THE MINT IS WHAT DECIDES THE QUESTION. A §3.7.1 interface object is a
-   property on the global whichever population it belongs to, and what separates them is which callback the
-   function object carries — a thing nothing downstream can ask it, and a thing `JS_IsConstructor` answers true
-   for on both. engine/idl_installed.mjs's static reader of this engine keys its own answer on this same call
-   for that same reason, so the two derivations cannot drift apart: one reads the source of the mint, this one
-   watches it run.
-   AN IDENTIFIER AND NOT AN INTERFACE, deliberately: Web IDL §3.7.2's legacy factory functions reach here under
-   names no interface has (`Image`, `Audio`, `Option`), and each is exactly as much a statement that this engine
-   gives that global name construct steps. The static reader's set holds them for the same reason.
-   ONE ENTRY PER IDENTIFIER AND NOT ONE PER REALM — every realm this agent builds mints its own interface
-   objects, and what is recorded is a fact about the ENGINE. That is also the limit of what it can be asked, and
-   it is stated at the consumer rather than left for a reader to notice.
-   THE NAMES ARE COPIED. Every caller today hands a string literal or a static table cell, but this entry's
-   contract is that `name` NAMES THE FUNCTION OBJECT — it is consumed by the mint and nothing says it outlives
-   the call — so storing the pointer would place a lifetime requirement on every existing call site after the
-   fact, which is how a table comes to hold a pointer into something that has gone. */
+/* Dev: the identifiers this agent has minted a constructing interface object under, for
+   idl_install_constructs_column to check a declared column against. Recorded at the mint, because nothing later
+   can tell the two kinds of interface object apart: both answer JS_IsConstructor. One entry per identifier
+   across all realms, legacy factory functions included (Web IDL §3.7.2). The names are copied, since the mint
+   does not require its argument to outlive the call. */
 #if APICLIENT_DEV
 static char **g_ctor_minted;
 static int    g_ctor_minted_n, g_ctor_minted_cap;
@@ -11252,28 +9678,13 @@ void idl_install_method_unforgeable_at(JSContext *ctx, JSValueConst target, cons
                               JS_PROP_ENUMERABLE);
 }
 
-/* A DOM METHOD WHOSE ALGORITHM IS A STEP MACHINE BUT WHOSE ARGUMENTS ARE NOT THIS MACHINE'S. `click` and
-   `dispatchEvent` register their own JSTrampStepDef and have no entry in this pool, so there is nothing here to
-   name and nothing to convert — they are a genuinely different thing, not a member that skipped a step, and
-   collapsing them into idl_install_method is what made a five-second member report itself as "(none)".
-   Two installers because there are two kinds; each asserts it was handed its own kind, so neither can be used
-   for the other by mistake. The IDL-shaped future for these is to declare their arguments through the args
-   machine like every other member — at which point they move to idl_install_method and this loses a caller.
-   RESIDUAL — THIS INSTALLER STILL TAKES `length` AND CANNOT DERIVE IT.
-   NOT COVERED: every install reached from core/dom/observable.c and observable_ops.c, the five core/streams
-   files, core/events/event_target.c, core/html/html_form.c and element_internals.c, core/idl_async_iter.c and
-   core/idl_iter.c — each registers its algorithm with a raw JS_RegisterStepDef and has NO pool entry, so there
-   is no declared arity for Web IDL §3.7.7 Operations' length to be computed from and the number at the call
-   site is the ONLY statement of it. (A count is deliberately not written here: it is what grep answers, and it
-   is wrong the first time one of those components converts.) That is why this is a residual and not a DFAIL: the
-   code is correct for what it does, and the assert below is what keeps it from being reached by a member that
-   COULD derive — a declared member cannot arrive here, and a raw one cannot reach idl_install_method.
-   WHAT THE NEXT DIFF BUILDS: those members' arguments declared through this machine (idl_method_id_step and
-   its siblings), one component at a time, at which point each moves to idl_install_method, loses its number,
-   and this installer loses a caller — reaching zero, at which point it deletes.
-   HOW ITS ABSENCE WOULD SHOW: a `length` a page reads off one of those members disagreeing with its
-   IDL — `subscription.addTeardown.length`, `writer.write.length` — with nothing in this engine able to say so,
-   which is exactly how seven mixin installs came to disagree with each other. */
+/* Installs a method whose definition is a raw JSTrampStepDef and not a pool member. Each installer asserts that
+   it was handed its own kind.
+
+   Named residual. Not covered: `length` for these members, which is the call site's number because they declare
+   no arguments to derive it from. Next diff builds: their arguments declared through idl_method_id_step, one
+   component at a time, each then moving to idl_install_method. Absence shows as: a member such as
+   `subscription.addTeardown.length` disagreeing with its IDL. */
 void idl_install_step_method_at(JSContext *ctx, JSValueConst target, const char *name, int length, int stepid,
                                 const char *at_file, int at_line)
 {
@@ -11409,70 +9820,11 @@ void idl_install_covers_column(JSContext *ctx, JSValueConst target, const char *
 #endif
 }
 
-/* THE SAME COLUMN'S CONSTRUCTOR AXIS — see idl_args.h for what this declares and why the loop cannot be read
-   for it. What is asserted here is the PARTITION the caller states: each name the column holds is a property of
-   the object the loop installed onto, and it went through Web IDL §3.7.1 Interface object's declared
-   constructor mint exactly when `refuses` does not name it.
-   THE PRESENCE LOOKUP IS THIS CLAIM'S OWN PRECONDITION AND NOT A SECOND COPY OF THE COVERAGE AXIS. The record
-   the mint keeps is a fact about the AGENT — an identifier minted in some realm — and this claim is about an
-   interface object on THE TARGET IN FRONT OF IT, so a name with no property here carries no interface object
-   for a construct-axis claim to be about and crediting it would be the false COMPLETE in a second costume. It
-   is the same OWN and no-user-code lookup idl_install_covers_column performs, for the same two reasons: a
-   member is filed under the interface its TARGET is, and the object a realm's own install loop wrote on is one
-   the engine built, so the query may not run a trap in a C activation with no flow base under it.
-   WHAT IS NOT LOOKED AT IS THE OBJECT'S OWN [[Construct]], because nothing can: both populations are minted
-   with a constructing cproto and answer `JS_IsConstructor` true, and CALLING one to find out would run a
-   sixteen-step algorithm from inside an assert. The engine's statement that an identifier has §3.7.1's
-   construct steps is the MINT, so the mint is what is recorded and what is read back.
-   ── THE NAMED RESIDUAL THAT STOOD HERE IS SPENT, AND TWO OF ITS THREE CLAUSES WERE WRONG ────────────────────
-   What stood here said this engine's own Web IDL gap audit does not yet read this call, and named the reader it
-   wanted. That reader is built. This is the RETIRED REASON REWRITTEN rather than deleted, because a reader who
-   re-derives the clause it carried will build the mechanism it named, in the one direction that regresses.
-   THE AUDIT READS THIS CALL. engine/idl_installed.mjs declares `CONSTRUCTS_COLUMN_FORM` beside `COVERS_FORM`
-   and consumes THE DECLARATION rather than the filter: it matches this install's own arguments to the
-   forwarded read the loop hands the mint — same function, same names in the same order, which is the same
-   column — and resolves after the whole walk rather than inside one file, because the mint and the read sit in
-   different files by construction. The TARGET is deliberately absent from that match key: a forwarded read is
-   an argument to a mint and carries no target, so the per-realm presence lookup above is the ENGINE's half and
-   is not restatable from source at all. Nothing on this axis is unfinished; the rest of this is the record of
-   how the residual described what it was asking for, because the description was the part that was wrong.
-
-   ITS `WHAT IS NOT COVERED` CLAUSE WAS FALSE OF THE LARGER HALF OF ITS OWN POPULATION. It said the audit
-   abstains over EVERY name a filtered column hands to a shared constructing mint, so such a name is neither
-   charged as a stray construct nor credited as constructing. Measured over the one such column in this tree at
-   a5bd70b1, and re-derived from the C since: this file's element-interface table holds 71 DISTINCT interface
-   names, of which HTMLElement is minted BY NAME beside the loop and is therefore a direct construct, leaving
-   70 that reach the audit's constructing set through the forwarded read. Exactly ONE of those 70 was abstained
-   on, because the abstention is reached only for a name the corpus declares with no constructor operation —
-   and HTMLUnknownElement is the only one of the 70 the corpus so declares. The other 69 were CREDITED as
-   constructing, on exactly the unproven read this declaration exists to prove. So the clause was false of 69
-   of its own 70, and false in the direction that costs the most: crediting reports an interface constructible
-   that a page cannot `new`. Its tell is the one this project names for a NOT-COVERED clause — it stated a
-   POPULATION where the fact was a PROPERTY, and the population it named was not the one it described.
-   RE-DERIVE IT RATHER THAN TRUSTING THOSE FIGURES, which is two reads and no build: the distinct cells of this
-   file's interface-name column, less the names minted beside the loop, against whether the corpus declares
-   each of them with a constructor operation.
-
-   ITS `WHAT THE NEXT DIFF BUILDS` CLAUSE WAS NOT MERELY WRONG — FOLLOWED LITERALLY IT IS A REGRESSION. It said
-   to make the audit's forwarded record resolve so that its abstention stops holding those names back, and
-   being held back is the ONLY thing standing between that audit and a false charge against the one name in the
-   band. That name sits in the constructing set on a read THIS declaration proves wrong for it, so clearing its
-   unproven mark without also taking it out of that set hands it to the stray-construct category, whose two
-   readings are a misspelled identifier and a legacy factory name the index does not carry — the population of
-   Web IDL §3.7.2 "Legacy factory functions" — and neither is what happened here. Built and priced as a control
-   at that same revision: FINDINGS 3 categories / 455 items became 4 / 456, against an engine already right.
-   SO BOTH HALVES OF THIS PARTITION ARE LOAD-BEARING, which is the sentence the next reader actually needs. The
-   refused half REMOVES the name from the audit's constructing set and does not merely un-hold it, and a name
-   leaves that set only where EVERY forwarded read that contributed it is answered by a declaration refusing it
-   AND no mint named it directly; anything else abstains, because a cell of two columns is a question about
-   both.
-
-   ITS `HOW ITS ABSENCE WOULD SHOW` CLAUSE HELD, and it is the clause this project rates reliable for the
-   reason it held: it stated an OBSERVATION rather than a mechanism or a population. The band did carry a name
-   of this declared column, and reading the declaration emptied it — at that revision BLIND SPOTS went 4
-   categories / 341 items to 3 / 340 with FINDINGS unchanged at 3 / 455, the whole run diff being that row and
-   its single line. It held at a scale of ONE rather than of a column, and that difference is the other two
-   clauses' error rather than this one's. */
+/* Asserts what a caller declares of a column of interface names installed in a loop: each name present on the
+   target was minted with a declared constructor exactly when `refuses` does not list it. A name with no own
+   property here has no interface object for the claim to be about; the lookup runs no page code. The mint's
+   record is what is read, since both kinds answer JS_IsConstructor. engine/idl_installed.mjs reads this
+   declaration to decide which of the names construct. */
 void idl_install_constructs_column(JSContext *ctx, JSValueConst target, const char *const *column,
                                    int n, size_t stride, const char *const *refuses, int n_refuses,
                                    const char *why)
@@ -11548,27 +9900,9 @@ void idl_install_constructs_column(JSContext *ctx, JSValueConst target, const ch
 #endif
 }
 
-/* THE POOL IS RELEASED IN TWO HALVES, BECAUSE THE TWO THINGS IT HOLDS HAVE DIFFERENT LIFETIMES and one call
- * could only ever get one of them right. It was one call, it ran BEFORE the frontier and before the runtime in
- * two of the three hosts, and both halves were wrong there at once:
- *
- *   the ATOMS are the RUNTIME's — JS_FreeAtom needs a live runtime, and JS_FreeRuntime's own atom walk reports
- *   one still held — so they go back while the runtime lives;
- *
- *   the BLOCKS are the RUNTIME's CREDITOR. Each holds the JSTrampStepDef that JS_RegisterStepDef BORROWED
- *   ("must outlive the runtime — static data, as the engine's own are"): every live machine names it through
- *   `hdr.def`, tramp_step_state_free_1 reads `def->fini` and `def->visit` through it to tear the machine down,
- *   and JS_FreeRuntime's [stepleak] census reads `def->steps` and `def->algorithm` to name each machine nobody
- *   finished. Freeing the blocks first is therefore a use-after-free of the runtime's own table, and it was
- *   reached the moment the smoke fixture ended with a real parked residue: a flow suspended inside an IDL
- *   member was released by flow_registry_free with the pool already gone, `idl_args_result` ran through the
- *   freed definition, and the ONLY thing that said so was the range assert at its first line finding g_n == 0.
- *   The three hosts disagreed about the order — the WPT runner had solver_agent_free FIRST and was correct by
- *   accident of position — which is exactly how a hand-copied teardown hides a contract violation.
- *
- * The ORDER between them is not prose either: the atom half asserts that no machine is live, so a host that
- * releases the pool with a flow still parked inside a member aborts AT THE RELEASE naming that, and the block
- * half asserts the atom half has run. */
+/* Releases the pool's atoms, while the runtime lives. The blocks are released separately, after the runtime:
+   each holds a JSTrampStepDef the runtime borrows until JS_FreeRuntime's own census has read it. This half
+   asserts that no machine is live, and the other that this one ran. */
 void idl_args_free(JSContext *ctx)
 {
     int i, k;
