@@ -2,7 +2,7 @@
 
 This file is the spec every agent receives at spawn. It holds RULES only. It carries no status, no incident narrative, no counts, no commit SHAs and no file:line coordinates, because every one of those is true when written and wrong soon after, and a stale line here is read as the standing description of where the work is.
 
-The full history of how these rules were learned — every incident, measurement and retired argument — is preserved verbatim in `docs/claude-record.md`. It is not injected into agents; read it on demand. A comment in the tree that cites `CLAUDE.md §SOME-NAME` names a record in that file: grep it there. When a rule here seems wrong or under-specified for your case, grep the record for your ARTIFACT (the file, subsystem or concept you are touching), not for the principle — the record that names your exact artifact is the one worth reading.
+The incidents behind older rules are in `docs/claude-record.md`, a comment's `CLAUDE.md §SOME-NAME` names a record there, and it is read on demand. An incident is no reason to keep a rule: a rule stays only while it changes what a competent engineer would do here today, and good practice anyone would follow is not written down.
 
 This file has a size budget enforced by `engine/mdgate.mjs`. A new lesson goes in as one rule sentence in the right section; its incident goes in the commit message or at the code site it is about. If a rule cannot be stated in a few sentences, the code should probably assert it instead.
 
@@ -16,87 +16,60 @@ Every change must satisfy two viewpoints at once:
 
 ## Disposition
 
-- Best long-term design over speed, caution, passing tests and existing code. Never paper over a problem. Land at least one concrete diff per turn; a probe that localises a trap, or a verified narrowing, counts. Context length never stops the work: a lane whose context is long hands back at a clean commit with a handoff file, and a fresh lane continues from the file and the tree.
-- Biggest mechanism change first. A task's size is never a reason to defer. The bigger the goal, the smaller the first concrete diff — decompose and land the first member this turn. The biggest change names the goal; subproblem order names the diff.
+- Best long-term design over speed, caution, passing tests and existing code. The biggest mechanism change comes first and lands in small diffs, its subproblems in order; a task's size is never a reason to defer it.
 - Capability work is ordered by how much of the web uses it, measured: Chrome's use counters (feature and CSS popularity, stated with their fetch date) rank the features they count, a feature no counter measures ranks unknown rather than zero, and a real-site run's crash table ranks the defects it reaches inside features already built; adjacency to the last diff is no reason. A defect that ends a real site's instance comes before any new capability, because it hides everything behind it. Usage picks which component is built next, never how much of it: a component is built to its whole spec algorithm, its corpus (WPT, test262) is the completeness oracle, and a crash table cannot see a stub, because a shape-only answer crashes nothing.
-- Regressions are acceptable and expected when replacing the wrong system. Never revert a correct fix to dodge one. No bulk sweeps.
-- A superseded system is deleted in the same diff — never kept as a fallback, safety net or `if`. The new system stands alone and crashes where incomplete.
-- Fix the root. Make an impossible state impossible, then delete the now-dead workaround. When a second site fails for the same reason, remove the way to make the mistake instead of auditing the remaining sites. Do subproblems in order; never jump ahead of a subproblem.
-- Comments are not follow-ups: if code is wrong now, it crashes (DCHECK/DFAIL) or it gets built. The one exception is a NAMED RESIDUAL — code that is correct but narrower than the spec — stated at the site with three clauses: what is not covered, what the next diff builds, and how its absence would show (an observation, never a specific instance). A residual is retired, and marked met, in the same commit that builds its thing.
+- A regression is acceptable when the wrong system is replaced, and a correct fix is never reverted to dodge one. No bulk sweeps.
+- A superseded system is deleted in the same diff — never kept as a fallback, safety net or `if`. The new system stands alone and crashes where incomplete. A legacy path not designed for suspend/resume is converted the same way, its C entry becoming a DFAIL that names the route.
+- When a second site fails for the same reason, remove the way to make the mistake instead of auditing the remaining sites.
+- Code that is wrong now crashes (DCHECK/DFAIL) or gets built; a comment is not a follow-up. The one exception is a NAMED RESIDUAL — code that is correct but narrower than the spec — stated at the site with three clauses: what is not covered, what the next diff builds, and how its absence would show (an observation, never a specific instance). It is retired in the commit that builds its thing.
 - A heuristic is any choice the spec does not compute: where the scheduler explores and how it weighs value, which facts associate with an API record, whether a sighting is a new record or an existing one, and how records are grouped or ordered. It is adopted only on evidence from real sites or on the user's own judgment, given directly as the filters they set (or votes on which areas interest them) and never inferred into a model, and its evidence is named where it is defined; a fixture shows a heuristic works as built, never that it is right, and a constant fitted to fixtures is a placeholder, not a value.
-- Push back. Agreeing because something was asserted — by the user, a lane, a coordinator or the existing code — rather than because it is spec-true is a design failure. Prove disagreements against the spec or the code.
-- Deleting non-perfect code, riskiest first, is valued. Dead-code removal alone shows nothing.
-- A legacy path not designed for suspend/resume is an unbuilt capability: convert it so the old body is deleted and the C entry becomes a DFAIL naming the route to fix. Never invent a counter or report that keeps a suite green while the old path runs.
+- Push back on the user, a lane, a coordinator or the existing code where the spec or the tree says otherwise.
+- Context length never stops the work: a lane whose context is long hands back at a clean commit with a handoff file, and a fresh lane continues from the file and the tree.
 - Avoid the word "genuinely".
 
 ## Shared checkout: git and process safety
 
-Several agents share one working tree, one index and one machine. These rules are absolute.
+Several agents share one repository, one object store and one machine.
 
-- Banned: `git reset --hard`, `git checkout -- <paths>`, `git stash`, `git clean`, a private index (`GIT_INDEX_FILE`), `git add -A`, `git add .`. They destroy or sweep other agents' uncommitted work with no record.
-- Never compose a read and a write of one file in one expression (`open(p,"w").write(open(p).read()…)`, or a redirect onto its own source): it truncates before reading. Read fully into a variable, then write. Restore a tracked file with `git show HEAD:<path> > <path>`.
-- Stage and commit as one uninterrupted operation, and stage only your own hunks: `git diff -- <files> | git apply --cached -`, choosing hunks by content, never by position. The commit is bare: no `-q` (it prints no SHA) and no pathspec (it re-reads the working tree). Use `git commit -F <message-file>` with a lane-named message file. If the commit fails, retry immediately with nothing in between.
-- Publishing (pushing, the ancestry rule, branch cleanup), post-push testing, the gate suite and the standing census are the coordinator's, in `docs/coordination.md`.
-- Take the SHA from `git commit`'s own output, capture it once, never re-derive it, never use `HEAD` for it. Then read it back with `git show --stat <sha>` and compare the counts against what you staged.
-- Before believing any file, diff or count, establish the checkout's relationship to `origin/main` (`git rev-list --left-right --count origin/main...HEAD`); behind and ahead take opposite bases. Read tree claims at `origin/main` (`git show origin/main:<path>`).
-- When the stop hook reports uncommitted changes, attribute them by content to the agents that own them. Commit only your own; report the rest. Never commit a live lane's in-flight work.
-- Name every scratch file and snapshot after the lane and revision, never after its role. Verify a commit from git, not from a scratch file.
-- An untracked `.c` under `engine/host/` is compiled. Put scratch copies in the scratchpad.
-- Address processes by PID, never by `pkill -f`/`pgrep -f` pattern. Attribute a process by its parent chain. Gate any destructive step on a check's exit status (`if check; then destroy; fi`), never `check; destroy`. Probe liveness by PID, not by output side effects.
-- A backgrounded job's completion notice is about its wrapper. Wait on the PID, then read the job's own artifact and terminal line. A pipeline's status is its last stage's. A turn must not end with a backgrounded process as its only outstanding item.
-- A lane commits work in progress early in its own worktree; work that lives only in a process or an uncommitted file is lost when the container restarts.
-- After any rejected or interrupted tool call, verify what the tree actually contains before claiming anything about it.
-- Writable disk is a per-session allowance; on ENOSPC delete large stale artifacts (dead snapshots are found by marker and liveness, not by name).
+- Banned: `git reset --hard`, `git checkout -- <paths>`, `git stash`, `git clean`, a private index (`GIT_INDEX_FILE`), `git add -A`, `git add .`. They destroy or sweep other agents' uncommitted work with no record. Restore a tracked file with `git show HEAD:<path> > <path>`.
+- Stage only your own hunks (`git diff -- <files> | git apply --cached -`) and commit in the same uninterrupted operation, bare (a pathspec re-reads the working tree), with `git commit -F <lane-named file>`.
+- Publishing, post-push testing, the gate suite and the standing census are the coordinator's, in `docs/coordination.md`.
+- Read tree claims at `origin/main` (`git show origin/main:<path>`); a checkout may be behind it.
+- When the stop hook reports uncommitted changes, commit only your own and report the rest.
+- Commit work in progress early in your own worktree: a container restart keeps commits and loses processes and uncommitted files.
+- Name every scratch file and snapshot after the lane and revision, and keep them in the scratchpad: an untracked `.c` under `engine/host/` is compiled.
+- Stop a process by PID and only if you started it; a `pkill -f` pattern matches other lanes' work.
+- Writable disk is a small per-session allowance. On ENOSPC delete artifacts that can be rebuilt, found by marker and liveness, never by name.
 
 ## Claims, evidence and measurement
 
-Most wasted work in this project came from believing something that had stopped being true, or had never been checked. These rules apply to your own findings as much as anyone else's.
-
-- This file states what the engine must do, never what the tree does. A rule the tree does not yet satisfy is a named residual at the site that would satisfy it, `engine/residuals.mjs` lists them, and a brief takes the tree's state from that list and the code, never from a sentence here.
-- A claim about this tree is checked before it is acted on and re-checked before it is relayed: grep the entry a crash, comment, residual, brief or summary names, at `origin/main`. A DFAIL stays right about the spec and goes wrong about the tree. A name in a summary is the coordinate most likely to be invented.
-- A relayed finding says where to look, never what is there. When briefing, state how each claim was obtained — fetched, grepped at a named revision, measured with a stated command, or inferred — and paste predicates and commands rather than paraphrasing them. When a lane refutes its brief, that is the mechanism working; record the correction where the claim was made.
-- A remedy clause ("what to build") is a hypothesis; the spec half beside it is evidence. Before obeying a clause, read the callers of the site it names, fetch the section it cites, and check the population it assumes.
-- A section number or title is fetched before it is written or relayed, including in a checklist. A quotation is pasted from fetched bytes: fetch with `curl` and read the file. WebFetch and WebSearch return a model's summary, which is a claim to check, never a source. Verify against the edition the corpus records as its base. Levelled standards renumber; cite the level.
-- A count names its unit and the command that produced it. Count constructs, not names (`DFAIL\(` not `DFAIL`); count occurrences (`grep -o | wc -l`) where lines are long; run prose greps with `-i`; use fixed-string search for literals with regex metacharacters; read the exit status (2 means the pattern was refused). State a sweep's result as a floor, name what it could not see, and prefer a runtime invariant over a textual sweep.
-- An empty search result suggests a mis-addressed question first: grep the symbol with no path. `git grep` does not descend into gitlinks. Function-pointer tables, registries and macros do not spell the callee at the use.
-- A negative probe needs an armed positive control and an invented negative control, run together, in the artifact the claim is about (a built binary shows what compiled; a log shows what fired).
-- Read a counter's accessor before quoting it. A gauge and a lifetime counter cannot be summed or differenced together; a rate is a difference between samples, not a quotient of totals; a high-water mark plateaus like a ceiling. Read a series in file order, take the terminal census, sort numerically, and say which census you read.
-- An absent value and a zero are different facts. A zero has several readings; count the arms that can produce it, including a callee's failure arm, and name which reading the evidence picks. Rows behind one gate are one reading, not several.
-- A conservation identity holds within one sample. Check enumerations against the total printed beside them.
-- A prediction states its reachability witness and the artifact it is read from. An absent crash is not a correct value; an unreached site leaves a prediction unscored, not confirmed. Score predictions by the construct's identity, not its line number. A stage that declares itself one interleaving is not a verdict about the revision.
-- One live run is not a measurement. Live sites vary and real runs are bimodal; compare a crash's identity, a within-sample identity, or a count that cannot be true — never totals across runs whose terminal events or job counts differ. A fixture's workload proportions describe the fixture, not real pages.
-- A gate, scan or build runs from a frozen snapshot at an explicit SHA (`engine/frozen_snapshot.sh`), and its result is quoted with that revision. Read an artifact's stamp, build mode and distance from the tip before trusting what it says about a revision.
-- Read a run's whole log the first time; search the body for a refusal before theorising about a surprising number. A finding total is read beside its judged/verified denominator.
-- A log is not final until its writer has exited; a final log can still be truncated or the output of a different mode. Check the terminal verdict and your own invocation.
-- Retracting a method means re-running everything that method concluded.
-- Your own measurement goes stale the moment someone fixes what it found. Re-derive it before relaying it.
+- This file states what the engine must do, never what the tree does. A rule the tree does not yet satisfy is a named residual at the site that would satisfy it, and `engine/residuals.mjs` lists them.
+- A crash message, comment, residual, brief or summary says where to look. Its remedy ("what to build") is a hypothesis: check it against the tree at `origin/main` and the section it cites before obeying it, and say when it is wrong. A relayed finding says how it was obtained and at which revision.
+- Spec text is quoted from bytes fetched with `curl`; WebFetch and WebSearch return a model's summary. Cite the section's number, title and level, from the edition the corpus records as its base.
+- A verdict names what it exercised. A tool whose pass line can stand for a mode that did not run, a site not reached or a run that timed out is a defect in the tool, fixed there before the result is relayed; an absent crash is not a correct value.
+- A negative probe runs beside an armed positive control and an invented negative control, in the artifact the claim is about. A textual count is a floor: function-pointer tables, registries and macros do not spell the callee at the use, so prefer a runtime invariant.
+- Read a counter's accessor before quoting it: a gauge, a lifetime count and a high-water mark do not combine, and a conservation identity holds within one sample.
+- Live sites vary, so one live run is not a measurement. Compare a crash's identity or a within-sample identity, never totals across runs that ended differently. A fixture's proportions describe the fixture, not real pages.
+- A gate, scan or build runs from a frozen snapshot at an explicit SHA (`engine/frozen_snapshot.sh`), and its result is quoted with that revision and its build mode.
 
 ## Comments
 
-A comment is read by every agent that opens the file, so its cost is paid on every read. Write it for the next engineer changing the code, as a Chromium engineer would.
-
-- A comment describes the code as it is now: what it implements (cite the spec section with its title), the invariant it relies on or establishes, ownership of what it takes and returns, and the reason for a choice a reader would otherwise undo. Present tense, ordinary sentence case.
-- History is not a comment. Incidents, measurements, run results, counts, "this used to…", retired designs, refutations, who found what, and arguments with a previous reader go in the commit message (where `git log -L` and `git blame` find them) or in `docs/claude-record.md`. When a fix retires an argument, delete the argument; the commit records it.
-- A header entry is the contract in a few lines: what the function does, preconditions (which it asserts), what it owns, and the spec step. Design rationale goes once, at the definition, briefly.
-- Keep blocks short. A block longer than the code it describes is a defect; `engine/commentgate.mjs` refuses a new or grown block over its line limit, and `engine/publish.mjs` runs it on every publish. If a block cannot be short, the fact it states probably belongs in an assert or in a smaller function.
-- No emphasis by capital letters and no `CLAUDE.md §` references in code. State the rule's content in a clause, or nothing.
-- A DCHECK message names the violated invariant and, for a missing capability, what to build — one or two sentences.
-- When rewriting comments, keep every fact a reader needs to change the code correctly; compress the prose around it. A comment-only diff is published with `--prose` so `engine/prosediff.mjs` proves the program did not change.
+- A comment describes the code as it is now, for the next engineer changing it: what it implements (the spec section with its title), the invariant it relies on, ownership of what it takes and returns, and the reason for a choice a reader would otherwise undo. A header entry is the contract in a few lines.
+- History is not a comment. Incidents, measurements, counts, retired designs and arguments with a previous reader go in the commit message, and a fix that retires an argument deletes it.
+- A block longer than the code it describes is a defect; `engine/commentgate.mjs` refuses a new or grown block over its limit. What cannot be said shortly belongs in an assert or a smaller function.
+- No emphasis by capital letters and no `CLAUDE.md §` references in code. A DCHECK message names the violated invariant and, for a missing capability, what to build, in one or two sentences.
+- A comment-only diff is published with `--prose`, so `engine/prosediff.mjs` proves the program did not change.
 
 ## Offensive programming — `engine/host/check.h`
 
-- Every dev-build crash is correct. It is either an unexpected state, to be made impossible at the root, or a missing feature, to be built. Never caught, swallowed, clamped or defaulted past. A page's own uncaught throw aborting boot is intentional.
-- `DCHECK(cond,msg)`/`DFAIL(msg)`: dev-only invariants about this codebase's own logic; side-effect-free; a DCHECK is compiled out in release, and a DFAIL in release records its site as reached and continues on its release arm. `CHECK`/`CHECK_FAIL`: always fatal, for OOM, physical floors, security boundaries and data integrity. When a diff makes a DCHECKed pointer load-bearing in release, promote the guard.
+- Every dev-build crash is correct: an unexpected state to be made impossible at the root, or a missing feature to be built. Never caught, swallowed, clamped or defaulted past. A page's own uncaught throw aborting boot is intentional.
+- `DCHECK(cond,msg)`/`DFAIL(msg)`: dev-only invariants about this codebase's own logic, side-effect-free. A DCHECK is compiled out in release; a DFAIL in release records its site as reached and continues on its release arm. `CHECK`/`CHECK_FAIL`: always fatal, for OOM, physical floors, security boundaries and data integrity. A DCHECKed pointer that becomes load-bearing in release gets a CHECK.
 - Assert every invariant eagerly at its origin. Too few asserts is the failure.
-- Assert only on values this codebase computed. Bytes a page, server or attacker supplied are input: refuse them with the spec's error, never assert on them. In the @S half the analysed page's own output is input.
-- An assert must be able to fail: name both operands, and place it where both are in scope. A message conceding the state is legitimate is evidence the assert is wrong. Two seams over one primitive that disagree about an assert: the silent one is usually right.
-- A shared helper reports its own line for every caller, so pass the caller's `__FILE__`/`__LINE__` to the check; invariants over transitions are macros expanded at each site.
-- A consumer never defaults a producer's field (`|| 0`, `?? d`, `?.`, `catch {}`). DCHECK its presence and shape. A name read somewhere and written nowhere is a broken contract. When reviving a dead path, check what it would write.
-- A predicate answering two questions is decided by the stricter one; split it into two predicates over one fact. A constant indexing two namespaces is two questions.
-- A `default:` arm over a value this codebase enumerates is a guard, not work.
-- An invariant over a gated operation counts the ask, not the outcome.
-- Asserts must not rely on a structural property both populations share; record the act instead.
-- A result states the engine gaps its page reached: every DFAIL site a release run crossed, by the construct's file and message, beside the surface and the findings, so an analysis that crossed unbuilt code is never read as complete. The count is a debt shown to the reader, never a reason to leave a gap unbuilt.
+- Assert only on values this codebase computed. Bytes a page, server or attacker supplied are input, refused with the spec's error; in the @S half the analysed page's own output is input.
+- An assert must be able to fail: name both operands and place it where both are in scope. An invariant over a gated operation counts the ask, not the outcome. A shared helper reports its caller's `__FILE__`/`__LINE__`.
+- A consumer never defaults a producer's field (`|| 0`, `?? d`, `?.`, `catch {}`): it DCHECKs its presence and shape. A name read somewhere and written nowhere is a broken contract.
+- A predicate answering two questions is split into two over one fact. A `default:` arm over a value this codebase enumerates is a guard, not work.
+- A result states the engine gaps its page reached: every DFAIL site a release run crossed, by the construct's file and message, beside the surface and the findings, so an analysis that crossed unbuilt code is never read as complete.
 - The release arm beneath a DFAIL is a shipped path: it leaves the instance running, and never recurses to a depth the page chooses. Design release arms of one algorithm together, and have the downstream half guard its own precondition.
 
 ## Architecture — the C engine is the browser
