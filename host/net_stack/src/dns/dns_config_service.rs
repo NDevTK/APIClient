@@ -119,6 +119,11 @@ impl DnsConfigService {
         }
     }
 
+    /// The service as its platform's readers reach it.
+    pub fn weak(&self) -> Weak<DnsConfigService> {
+        self.weak_self.clone()
+    }
+
     fn set_callback(&self, callback: CallbackType) {
         let mut state = self.state.borrow_mut();
         assert!(state.callback.is_none(), "a service reads or watches once");
