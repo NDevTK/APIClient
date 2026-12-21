@@ -10,9 +10,8 @@
  * or a curve this engine does not have and cannot bind to, so it is a different and larger piece of work", and
  * it is rewritten rather than deleted because a reader who re-derives it from THIS ladder will re-add it: AES
  * needs neither, and core/crypto/aes.c and core/crypto/aes_gcm.c arrived to prove it, so AES-GCM is the second
- * algorithm and the claim now holds only of RSA, ECDSA/ECDH and X25519/Ed25519. subtle_crypto.h carries the
- * same retirement and the landing order it implies. CLAUDE.md §Do-subproblems-IN-ORDER is what put HMAC first
- * rather than a preference, and it is not an argument that nothing could follow it.
+ * algorithm and the claim now holds only of RSA, ECDSA/ECDH and X25519/Ed25519. subtle_crypto.h names what each
+ * algorithm that is not built needs.
  *
  * THE BIND-BEFORE-BUILD LADDER FOR **THIS** PRIMITIVE, WALKED RATHER THAN INHERITED. secure_hash.h reports the
  * ladder for the DIGEST and lands on rung four, the faithful spec port. HMAC's ladder is shorter and ends one
