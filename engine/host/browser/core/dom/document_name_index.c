@@ -265,26 +265,25 @@ static DniMap *dni_owner_map(const lxb_dom_node_t *n)
 
 /* The tree document of `n`, which an observed insert has just linked: the memo's answer when `n`'s parent is
    the node the last insert of this document linked, or that node's parent, else the climb. The memo then
-   describes `n`. */
+   describes `n`. One step either way: another flow's insert, or a sold flow's nodes being freed, moves the memo, so a
+   charge that told a hit from a miss would not be a function of the inserting flow's path.
+   Named residual. Not covered: a miss's climb is charged one step at any depth. Next: the depth held on the node, which
+   prices the climb without making it. Absence shows as inserts alternating between two deep subtrees taking CPU in
+   proportion to the depth with DOM-walk work flat. */
 static lxb_dom_document_t *dni_inserted_tree_document(lxb_dom_node_t *n)
 {
     DniMap *m = dni_owner_map(n);
     lxb_dom_document_t *doc;
+    uint64_t uncharged = 0;
 
+    g_steps++;
     if (m->last != NULL && (n->parent == m->last || n->parent == m->last_parent)) {
-        g_steps++;
         doc = m->last_doc;
-#if APICLIENT_DEV
-        {
-            uint64_t uncharged = 0;
-
-            DCHECK(doc == dni_climb(n, &uncharged),
-                   "the name index's last-insert memo answered a tree document the climb does not: a link or "
-                   "unlink of this document's nodes reached the tree without passing lexbor's tree observer");
-        }
-#endif
+        DCHECK(doc == dni_climb(n, &uncharged),
+               "the name index's last-insert memo answered a tree document the climb does not: a link or "
+               "unlink of this document's nodes reached the tree without passing lexbor's tree observer");
     } else {
-        doc = dni_tree_document(n);
+        doc = dni_climb(n, &uncharged);
     }
     m->last = n;
     m->last_parent = n->parent;
