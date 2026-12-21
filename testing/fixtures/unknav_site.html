@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>unknown-destination navigation</title>
+<!-- What it predicts, for one host run with no widening:
+     The page reads four members of a reply, each `/a`, and navigates when a member is not `/a`, is a string and
+     matches its path's pattern: HTML §7.2.4's `href` setter, `assign()` and `replace()`, and HTML §7.2.2.1's
+     window open steps. The observed run takes every `/a` arm, navigates nowhere and writes `observed`. A forced
+     world that takes a member's other arm holds no example for it, so the navigation asks the member's string
+     domain for a proposal (an address under `/unknav/href`, `/unknav/assign`, `/unknav/replace`, `/unknav/open`)
+     and loads it as a pinned forced load: the tool's act, recorded and refused by the unconfigured default, so
+     the panel's Egress list holds one refused document load per member and the server's access log holds
+     `GET /unknav_site.html` and `GET /unknav_rec.json` only. -->
+<p id="at">loaded</p>
+<script>
+(async function () {
+  var u = await (await fetch("/unknav_rec.json")).json();
+  if (u.h !== "/a" && typeof u.h === "string" && /^\/unknav\/href/.test(u.h)) { location.href = u.h; return; }
+  if (u.a !== "/a" && typeof u.a === "string" && /^\/unknav\/assign/.test(u.a)) { location.assign(u.a); return; }
+  if (u.r !== "/a" && typeof u.r === "string" && /^\/unknav\/replace/.test(u.r)) { location.replace(u.r); return; }
+  if (u.o !== "/a" && typeof u.o === "string" && /^\/unknav\/open/.test(u.o)) { window.open(u.o); return; }
+  document.getElementById("at").textContent = "observed";
+})();
+</script>

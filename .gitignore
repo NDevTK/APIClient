@@ -23,6 +23,9 @@ testing/reports/
 testing/fixtures/*
 # The route seed fixture: a page whose two pushState routes predict the zone's records and refusals.
 !testing/fixtures/route_seed.html
+# The unknown-destination navigation fixture and the reply it reads: forced worlds navigate to string-domain
+# proposals, which the default records and refuses.
+!testing/fixtures/unknav_*
 # The §8.1.4.2 script-status conformance fixture and the two bodies it serves. It asserts a spec-defined
 # observable of an unmodified page (a non-ok `<script src>` fires `error`, not `load`, and its body never
 # becomes a program), so it is not one run's scratch — it is the artifact a before/after is taken ON.
