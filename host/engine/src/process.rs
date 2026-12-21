@@ -177,6 +177,34 @@ impl EngineProcess {
         )
     }
 
+    /// Test only: `spawn_program_for_test`, the process's commit limit at `process_memory` bytes.
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn spawn_program_within_for_test(
+        pump: &Pump,
+        program: &Path,
+        args: &[&OsStr],
+        process_memory: u64,
+    ) -> Result<EngineProcess, Refused> {
+        let (chan, child_end) = apiclient_sandbox::channel();
+        let spec = Spec {
+            role: Role::Engine,
+            program,
+            args,
+            env: &[],
+            read: &[],
+            channel: child_end,
+        };
+        let child = Sandboxed::spawn_within_for_test(spec, process_memory)?;
+        Ok(EngineProcess::serve(
+            pump,
+            Role::Engine,
+            child,
+            chan,
+            &[],
+            Limits::default(),
+        ))
+    }
+
     fn start(
         pump: &Pump,
         role: Role,
@@ -998,21 +1026,17 @@ impl EngineProcess {
 /// The platform's room the zone grants one instance, read at each grant: an equal share, among the zone's live
 /// instances (its disk tier's stores, whichever zone thread serves them), of what the system could still commit to
 /// this host (platform::commit_room), and never more than the instance's own process may still commit under the
-/// limits the OS holds it to (platform::process_commit_room, the least over its sandbox's processes), since the
-/// instance's memory, its runtime's and the process's own allocations meet the same per-process limit. The equal
-/// division is a heuristic, set by the coordinator for this host without site evidence yet.
+/// limits the OS holds it to (Peer::commit_room; on Windows its job's), which the instance's memory, its runtime's
+/// and the process's own allocations share: so the frontier pages at the grant before the process meets a limit
+/// that would end it. The equal division is a heuristic, set by the coordinator for this host without site evidence
+/// yet.
 fn room_share(tier: &DiskTier, peer: &Peer) -> u64 {
     let live = tier.live();
     assert!(
         live > 0,
         "the zone grants room to an instance whose store the tier counts"
     );
-    let process = peer
-        .pids()
-        .into_iter()
-        .map(apiclient_sandbox::platform::process_commit_room)
-        .fold(u64::MAX, u64::min);
-    (apiclient_sandbox::platform::commit_room() / live as u64).min(process)
+    (apiclient_sandbox::platform::commit_room() / live as u64).min(peer.commit_room())
 }
 
 /// The engine's output, on this process's stream of the same number.

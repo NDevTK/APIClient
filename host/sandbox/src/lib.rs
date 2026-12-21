@@ -226,6 +226,13 @@ impl Sandboxed {
         backend::spawn(spec).map(|process| Sandboxed { process })
     }
 
+    /// Test only: `spawn` with the program's commit limit at `bytes`, under the role's own, so a test meets a limit
+    /// that a role's own would need the whole machine for. macOS has no limit to set (macos/spawn.rs's commit_room).
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn spawn_within_for_test(spec: Spec<'_>, bytes: u64) -> Result<Sandboxed, Refused> {
+        backend::spawn_within(spec, bytes).map(|process| Sandboxed { process })
+    }
+
     /// `spawn` with every layer of `spec.role` in force but win32k lockdown: the sandbox probe's control for
     /// that layer, as the Linux probe installs each layer alone. Only the `probe` feature builds it.
     #[cfg(all(windows, feature = "probe"))]

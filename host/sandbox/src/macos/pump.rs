@@ -482,6 +482,14 @@ impl Pump {
             .map_or_else(Vec::new, Process::pids)
     }
 
+    /// Peer::commit_room.
+    pub(crate) fn commit_room(&mut self, id: u64) -> u64 {
+        self.entry(id)
+            .process
+            .as_ref()
+            .map_or(u64::MAX, Process::commit_room)
+    }
+
     /// Serves every peer once without waiting.
     pub(crate) fn poll(&mut self) {
         self.turn(false, None);

@@ -12,6 +12,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
+use apiclient_engine::instance::GrowingMemory;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_engine::protocol::{Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine};
 use apiclient_sandbox::frame::FrameReader;
@@ -107,6 +108,24 @@ fn stand_in(mode: &str) -> ! {
             put(&Event::Unit.encode());
             std::process::exit(0);
         }
+        "grow" | "grow-ungranted" => {
+            let mut memory = GrowingMemory::compile();
+            let _sealed = locked.seal();
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            let Call::Step { room, .. } = call() else {
+                panic!("the zone's call after Ready is a step");
+            };
+            let held = memory.grow_to_refusal((mode == "grow").then_some(room));
+            // What an engine process allocates beside its instance once the heap is at its wall: a reply copied
+            // out of its frame, say. Under the control nothing is left, and the refused allocation aborts.
+            let reply = vec![1u8; 64 << 20];
+            std::hint::black_box(&reply);
+            put(&Event::I32(i32::try_from(held >> 20).expect("a small heap")).encode());
+            assert_eq!(call(), Call::Teardown);
+            put(&Event::Unit.encode());
+            std::process::exit(0);
+        }
         m if m.starts_with("spill-other:") => {
             let key: u64 = m["spill-other:".len()..].parse().expect("a key");
             assert!(matches!(call(), Call::Module { .. }));
@@ -178,6 +197,36 @@ fn records_and_end(pump: &Pump, mode: &str) -> (String, Exit) {
             }
         }
     }
+}
+
+/// An instance whose process may commit little meets the zone's grant before the limit: a stand-in that grows its
+/// memory until it is refused, under the grant its step carried, holds some of it and still allocates beside it,
+/// steps and tears down. The control grows with no grant, so the OS's limit is what refuses it, and its next
+/// allocation ends the process: a frontier that paged only there would read as a crash.
+#[cfg(any(target_os = "linux", windows))]
+fn grant_under_the_process_limit(pump: &Pump) {
+    const LIMIT: u64 = 512 << 20;
+    let me = std::env::current_exe().expect("this binary's path");
+    let start = |mode: &str| {
+        let args = [
+            OsStr::new("engine_process_ends"),
+            OsStr::new(MODE),
+            OsStr::new(mode),
+        ];
+        EngineProcess::spawn_program_within_for_test(pump, &me, &args, LIMIT)
+            .unwrap_or_else(|r| panic!("{}", r.0))
+    };
+    let mut granted = start("grow");
+    let held = granted
+        .qjs_step()
+        .expect("a stand-in under the zone's grant steps");
+    assert!(
+        held > 1 && (held as u64) < LIMIT >> 20,
+        "a stand-in of a {LIMIT}-byte process grew to {held} MiB"
+    );
+    assert_eq!(granted.qjs_teardown(), Ok(()));
+    let why = failure(start("grow-ungranted").qjs_step());
+    assert!(why.contains("ended: Terminated"), "{why}");
 }
 
 fn failure(r: Result<i32, EngineFailure>) -> String {
@@ -279,5 +328,7 @@ fn main() {
     // allowlist answers EPERM rather than killing the process.
     let (out, end) = records_and_end(&pump, "arena-trim");
     assert_eq!(end, Exit::Code(0), "the arena stand-in: {out:?}");
+    #[cfg(any(target_os = "linux", windows))]
+    grant_under_the_process_limit(&pump);
     println!("engine_process_ends: every row holds");
 }

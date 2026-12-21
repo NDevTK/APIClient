@@ -399,23 +399,60 @@ pub fn guest_c_string<'a>(data: &'a [u8], p: u64, what: &str) -> &'a [u8] {
     &tail[..end]
 }
 
+/// `(module (memory 1) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))`.
+const GROW: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x08, 0x01, 0x04, b'g', b'r', b'o',
+    b'w', 0x00, 0x00, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
+];
+const PAGE: u64 = 65_536;
+/// A disk tier that refuses every write and read, for instances that never reach one.
+pub(crate) const NO_STORAGE: Storage = Storage {
+    write: |_| 0,
+    read: |_, _, _, _| false,
+    drop: |_, _| {},
+};
+
+/// Test only: a store limited as an instance's is, over a module whose memory grows when asked, for a stand-in
+/// engine process that meets the zone's grant with no engine module at hand.
+pub struct GrowingMemory {
+    store: Store<Host>,
+    grow: wasmtime::TypedFunc<i32, i32>,
+}
+
+impl GrowingMemory {
+    /// Made before the process seals, since it compiles its module.
+    pub fn compile() -> GrowingMemory {
+        let engine = engine();
+        let module = Module::new(&engine, GROW).expect("the grow module compiles");
+        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, u64::MAX));
+        let instance =
+            Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
+        let grow = instance
+            .get_typed_func::<i32, i32>(&mut store, "grow")
+            .expect("the grow module exports grow");
+        GrowingMemory { store, grow }
+    }
+
+    /// Grows the memory by `pages`, answering its size in bytes before, or None where it is refused.
+    fn grow(&mut self, pages: i32) -> Option<u64> {
+        let before = self.grow.call(&mut self.store, pages).expect("grow runs");
+        u64::try_from(before).ok().map(|n| n * PAGE)
+    }
+
+    /// Grows the memory a mebibyte at a time until it is refused, under a grant of `room` bytes, or under none:
+    /// the bytes it then holds.
+    pub fn grow_to_refusal(&mut self, room: Option<u64>) -> u64 {
+        let heap = self.grow(0).expect("a growth of nothing is granted");
+        self.store.data_mut().room = room.map(|bytes| RoomGrant { bytes, heap });
+        while self.grow(16).is_some() {}
+        self.grow(0).expect("a growth of nothing is granted")
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-    /// `(module (memory 1) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))`.
-    const GROW: &[u8] = &[
-        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01,
-        0x7f, 0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x08, 0x01, 0x04, b'g',
-        b'r', b'o', b'w', 0x00, 0x00, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
-    ];
-    const PAGE: u64 = 65_536;
-    /// A disk tier that refuses every write and read, for instances that never reach one.
-    pub(crate) const NO_STORAGE: Storage = Storage {
-        write: |_| 0,
-        read: |_, _, _, _| false,
-        drop: |_, _| {},
-    };
 
     /// The armed control of EngineInstance::new's one-instance check: the second take is refused.
     #[test]

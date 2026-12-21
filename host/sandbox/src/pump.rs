@@ -117,6 +117,12 @@ impl Peer {
         self.pump.0.borrow_mut().pids(self.id)
     }
 
+    /// The bytes the peer's sandbox may still commit under the limits the OS holds its processes to, the least over
+    /// them, beside what they hold now; u64::MAX where none binds, or once the sandbox is reaped.
+    pub fn commit_room(&self) -> u64 {
+        self.pump.0.borrow_mut().commit_room(self.id)
+    }
+
     /// Queues `bytes` for the channel. After the conversation ended they are dropped, and the peer's own
     /// events say why.
     pub fn send(&self, bytes: Vec<u8>) {

@@ -434,7 +434,14 @@ impl Process {
         );
     }
 
-    /// The descriptor that becomes readable once the sandbox's init has ended (pidfd_open(2)).
+    /// The least the sandbox's processes may still commit (platform.rs).
+    pub fn commit_room(&self) -> u64 {
+        self.pids()
+            .into_iter()
+            .map(super::platform::process_commit_room)
+            .fold(u64::MAX, u64::min)
+    }
+
     /// The sandbox's processes as this process's PID namespace numbers them: its init, then the init's
     /// children (the program, once forked), read from /proc/<init>/task/<init>/children.
     pub fn pids(&self) -> Vec<u32> {
@@ -449,6 +456,7 @@ impl Process {
         out
     }
 
+    /// The descriptor that becomes readable once the sandbox's init has ended (pidfd_open(2)).
     pub fn pidfd(&self) -> RawFd {
         self.pidfd.as_raw_fd()
     }

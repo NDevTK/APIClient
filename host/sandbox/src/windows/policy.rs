@@ -1,7 +1,7 @@
 //! What each role's sandbox grants on Windows, in one table, as sandbox/policy/win/sandbox_win.cc's
 //! GenerateConfigForSandboxedProcess at Chromium 155.0.8059.84 configures the process that does the same job: a
 //! renderer for the engine and the chrome, the network service for the network role. The spawner applies the
-//! tokens and the creation mitigations (spawn.rs); the program applies the rest to itself in
+//! tokens, the creation mitigations and the memory limit (spawn.rs); the program applies the rest to itself in
 //! its lockdown and its seal (mod.rs).
 
 use windows_sys::Win32::Security::{WELL_KNOWN_SID_TYPE, WinUntrustedLabelSid};
@@ -46,6 +46,8 @@ pub(super) struct Policy {
     pub(super) close: &'static [KernelObject],
     /// The two words of PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY the program is created under.
     pub(super) creation: [u64; 2],
+    /// The bytes the program may commit, which its job holds it to (GetJobMemoryLimit).
+    pub(super) process_memory: u64,
 }
 
 // winbase.h's PROCESS_CREATION_MITIGATION_POLICY_* flags of every role, named as process_mitigations.cc names
@@ -90,6 +92,13 @@ const CREATION2: u64 = RESTRICT_INDIRECT_BRANCH_PREDICTION | FSCTL_DISABLED;
 /// FORCE_MS_SIGNED_BINS, so that an injected unsigned import does not end the process at its start.
 const MODULE_TAMPERING_PROTECTION: u64 = 1 << 12;
 
+const GIB: u64 = 1 << 30;
+
+/// Named residual. Not covered: kWinSboxZeroAppShim (sandbox/policy/features.cc), on by default for a renderer,
+/// whose spawner clears the application compatibility data in the suspended program's PEB
+/// (ApplyZeroAppShimToSuspendedProcess), so apphelp.dll applies no shim. Next diff builds: that write for the engine
+/// and the chrome. Absence shows as: apphelp.dll among an engine process's modules on a machine whose compatibility
+/// database names the host's binary.
 pub(super) fn of(role: Role) -> Policy {
     match role {
         // AddDefaultConfigForSandboxedProcess and the kRenderer arms; the chrome is an engine instance over the
@@ -109,10 +118,12 @@ pub(super) fn of(role: Role) -> Policy {
                 CREATION | WIN32K_DISABLE | FORCE_MS_SIGNED_BINS,
                 CREATION2 | MODULE_TAMPERING_PROTECTION,
             ],
+            process_memory: 1024 * GIB,
         },
         // DisableDefaultPolicy (content/browser/service_host/utility_sandbox_delegate_win.cc): an AppContainer role
         // takes none of the default configuration, since an object must name its package SID to be opened at all,
-        // whatever its label (NetworkInitializeConfig, appcontainer.rs).
+        // whatever its label (NetworkInitializeConfig, appcontainer.rs). The limit is sandbox/constants.h's
+        // kDataSizeLimit.
         Role::Network => Policy {
             initial_token: TokenLevel::Unprotected,
             final_token: TokenLevel::Unprotected,
@@ -120,6 +131,7 @@ pub(super) fn of(role: Role) -> Policy {
             lockdown_default_dacl: false,
             close: &[],
             creation: [CREATION | WIN32K_DISABLE, CREATION2],
+            process_memory: 4 * GIB,
         },
     }
 }

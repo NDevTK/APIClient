@@ -31,6 +31,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Performance",
     "Win32_System_SystemInformation",
     "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemServices",
     "Win32_System_Threading",

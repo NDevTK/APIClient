@@ -30,12 +30,6 @@ pub fn commit_room() -> u64 {
     backend::platform::commit_room()
 }
 
-/// The bytes the process `pid` may still commit under the limits the OS holds that one process to, beside what
-/// it holds now; u64::MAX where none binds, or where the process has ended.
-pub fn process_commit_room(pid: u32) -> u64 {
-    backend::platform::process_commit_room(pid)
-}
-
 /// Arms the OS's requests to the host: a request to close the browser (SIGINT or SIGHUP on Linux and macOS, Ctrl+C
 /// or break on Windows), which `close_requests` counts, and the session's end (SIGTERM on Linux and macOS, a console
 /// close, logoff or shutdown on Windows), which `session_ending` reads. Each wakes every pump waiting in

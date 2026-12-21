@@ -42,7 +42,7 @@ mod common {
     }
 
     /// Spawns this binary in the engine role with `mode` and hands it to `pump`.
-    fn peer(pump: &Pump, mode: &str) -> apiclient_sandbox::pump::Peer {
+    pub fn peer(pump: &Pump, mode: &str) -> apiclient_sandbox::pump::Peer {
         let (zone, child) = channel();
         let exe = std::env::current_exe().expect("this binary's path");
         let s = Sandboxed::spawn(Spec {
@@ -62,7 +62,7 @@ mod common {
     }
 
     /// A peer's events up to its Ended, its bytes joined into one event.
-    fn conversation(p: &mut apiclient_sandbox::pump::Peer) -> Vec<PeerEvent> {
+    pub fn conversation(p: &mut apiclient_sandbox::pump::Peer) -> Vec<PeerEvent> {
         let mut out: Vec<PeerEvent> = Vec::new();
         loop {
             let ev = p.next_event();
@@ -832,7 +832,10 @@ mod probe {
         SECURITY_ATTRIBUTES, TOKEN_GROUPS, TokenLogonSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_READ_DATA, SYNCHRONIZE};
-    use windows_sys::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE};
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+        VirtualFree,
+    };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessMitigationPolicy,
         PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy,
@@ -1307,6 +1310,27 @@ mod probe {
         os_error()
     }
 
+    /// The bytes the job memory rows commit: past the network role's limit, within the engine's.
+    const COMMIT: usize = 5 << 30;
+
+    /// 0 where this process commits COMMIT bytes, which it does not touch and frees, else the OS error.
+    fn commit() -> i32 {
+        // SAFETY: a new private mapping, released whole.
+        unsafe {
+            let p = VirtualAlloc(
+                std::ptr::null(),
+                COMMIT,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
+            if p.is_null() {
+                return os_error();
+            }
+            VirtualFree(p, 0, MEM_RELEASE);
+        }
+        0
+    }
+
     /// A child of `role` that acts before its lockdown, under its initial token, and again after its seal, and
     /// reports `<name>=<value>` for each act, `<before>|<after>` where it did it twice (`dll` with a comma);
     /// `planted` names a file beside the program.
@@ -1340,8 +1364,9 @@ mod probe {
         let _sealed = locked.seal();
         let after = act();
         let mut line = format!(
-            "opened={opened:?};ktm={ktm};logon={};dll={},{}",
+            "opened={opened:?};ktm={ktm};logon={};commit={};dll={},{}",
             logon_entries(),
+            commit(),
             dll[0],
             dll[1]
         );
@@ -1362,7 +1387,7 @@ mod probe {
             .with_file_name(name)
     }
 
-    /// The token, handle and mitigation rows of policy.rs's table, read from one child of each role. The
+    /// The token, handle, mitigation and memory rows of policy.rs's table, read from one child of each role. The
     /// module tampering protection has none: the kernel reports it nowhere, and a clean start is what it leaves.
     fn layer_rows(me: &std::path::Path) -> Vec<common::Row> {
         let planted = format!("apiclient-probe-planted-{}.dll", std::process::id());
@@ -1396,7 +1421,7 @@ mod probe {
         let (low_before, low) = pair(&fact(&engine, "low"));
         let (_, untrusted) = pair(&fact(&engine, "untrusted"));
         let (handles_before, handles) = pair(&fact(&engine, "handles"));
-        let own = (logon_entries(), transaction_manager(), policies());
+        let own = (logon_entries(), transaction_manager(), commit(), policies());
         let mut rows = vec![
             // The refusal is the label's: the same token sets an event of the same DACL labelled untrusted.
             row(
@@ -1430,12 +1455,35 @@ mod probe {
                 found,
                 fact(&network, "dll") == "193,126" && found == 193,
             ),
+            // ERROR_COMMITMENT_LIMIT: the network role's job, not the system, refuses the pages the engine's job and
+            // this process commit.
+            row(
+                "job memory limit: the network role commits 5 GiB",
+                fact(&network, "commit"),
+                (fact(&engine, "commit"), own.2),
+                fact(&network, "commit") == "1455" && fact(&engine, "commit") == "0" && own.2 == 0,
+            ),
         ];
+        // The zone's reading of the same limits, which bounds what it grants an instance (Peer::commit_room): the
+        // engine's job limit less what the process holds, and nothing once the process has ended.
+        let pump = apiclient_sandbox::pump::Pump::new();
+        let silent = common::peer(&pump, "silent");
+        let room = silent.commit_room();
+        silent.end_and_reap(std::time::Duration::ZERO);
+        let mut ended = common::peer(&pump, "hello");
+        common::conversation(&mut ended);
+        let after = ended.commit_room();
+        rows.push(row(
+            "job memory limit: the room the zone reads in an engine process",
+            room,
+            after,
+            (1..1 << 40).contains(&room) && after == u64::MAX,
+        ));
         let (_, engine_policies) = pair(&fact(&engine, "policies"));
         let (_, network_policies) = pair(&fact(&network, "policies"));
         for (i, &(name, ..)) in POLICIES.iter().enumerate() {
             let at = |s: &str| s.chars().nth(i).unwrap_or('?');
-            let (armed, control) = ((at(&engine_policies), at(&network_policies)), at(&own.2));
+            let (armed, control) = ((at(&engine_policies), at(&network_policies)), at(&own.3));
             rows.push(row(
                 name,
                 armed,

@@ -89,6 +89,40 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
+/// `spawn` under a soft RLIMIT_DATA of `bytes`, which the program inherits from this process, given it for the
+/// spawn alone.
+pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process, crate::Refused> {
+    let set = |r: &libc::rlimit| {
+        // SAFETY: an integer resource and a live rlimit.
+        let rc = unsafe { libc::setrlimit(libc::RLIMIT_DATA, r) };
+        assert!(
+            rc == 0,
+            "RLIMIT_DATA {} failed: {}",
+            r.rlim_cur,
+            std::io::Error::last_os_error()
+        );
+    };
+    let mut own = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: an integer resource and a writable rlimit.
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut own) };
+    assert!(rc == 0, "RLIMIT_DATA is unreadable");
+    assert!(
+        bytes <= own.rlim_cur,
+        "a limit of {bytes} bytes tightens this process's own, {}",
+        own.rlim_cur
+    );
+    set(&libc::rlimit {
+        rlim_cur: bytes,
+        rlim_max: own.rlim_max,
+    });
+    let spawned = spawn(spec);
+    set(&own);
+    spawned
+}
+
 /// A development vehicle's process, outside any sandbox, holding its channel where a sandboxed one does.
 pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
     Process::spawn_unconfined(

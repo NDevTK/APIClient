@@ -603,7 +603,7 @@ mod tests {
     use wasmtime::{Engine, Linker, Store};
 
     use super::super::instance::Host;
-    use super::super::instance::tests::NO_STORAGE;
+    use super::super::instance::NO_STORAGE;
 
     /// `define`'s entries are this regime's imports, with the types it states, which the link check reads as the
     /// host's.

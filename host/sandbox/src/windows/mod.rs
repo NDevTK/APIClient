@@ -1,9 +1,9 @@
 //! The Windows backend, on Chromium's sandbox/win model, each role's grants in one table (policy.rs). A sandboxed
 //! program starts at low integrity under a restricted token (token.rs) or, for the network role, in a
 //! low-privilege AppContainer (appcontainer.rs), created under mitigation policies (mitigations.rs), in a job
-//! object that kills it when the zone's handle closes, forbids breakaway and a second process, and withholds the
-//! desktop, clipboard, global atoms and other processes' USER handles, on an alternate window station and desktop
-//! (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
+//! object that kills it when the zone's handle closes, forbids breakaway and a second process, limits what it
+//! commits, and withholds the desktop, clipboard, global atoms and other processes' USER handles, on an alternate
+//! window station and desktop (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
 //! (handle_closer.rs) and takes the remaining mitigations; its seal prohibits dynamic code. Its channel is one end
 //! of an overlapped named pipe, which it holds as its standard input and nothing else.
 
@@ -46,7 +46,7 @@ pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
-pub(crate) use spawn::{Process, spawn};
+pub(crate) use spawn::{Process, spawn, spawn_within};
 
 /// The exit status a sandboxed program ends with when its policy refused what it attempted: NTSTATUS
 /// STATUS_ACCESS_DENIED. Windows refuses with an error rather than a kill, so `attempt_exec` ends the process
