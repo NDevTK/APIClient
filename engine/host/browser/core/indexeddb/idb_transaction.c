@@ -787,7 +787,10 @@ static int js_idb_tx_complete_step(JSContext *ctx, void *st, JSValue cb_result, 
         tx_clear_upgrade_transaction(ctx, tx);
         idb_transaction_set_state(ctx, tx, IDB_TX_FINISHED);
         /* The changes are now the database's, which a fresh open of the page reads: the open-again act's
-           precondition (solver/engine.h). A transaction that changed nothing wrote nothing. */
+           precondition (solver/engine.h). A transaction that changed nothing wrote nothing.
+           Named residual. Not covered: a write that stores a record equal to the one it replaces counts as a
+           change. Next diff builds: the count over writes whose record differs from the stored one. Absence
+           shows as: a page that rewrites one record on every load is opened again after each load. */
         if (idb_transaction_change_count(ctx, tx) > 0) engine_note_persistent_write();
         STEP_GOTO(s->hdr.stage, TXC_FIRE, &s->phase, NULL);
 

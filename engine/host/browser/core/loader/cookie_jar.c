@@ -388,15 +388,18 @@ static void cj_entry_parse(JSContext *ctx, const char *e, size_t elen, bool *sec
 
 /* A jar entry: cj_entry's string (`text`, `tlen` bytes), `value` (consumed) and whether an HTTP API stored it,
    which makes the value the observed world's rather than this flow's script's. Owned. */
-static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSValue value, bool http_api)
+static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSValue value, bool http_api,
+                             const CookieJarAttributes *attrs)
 {
     JSValue pair = JS_NewArray(ctx), t = JS_NewStringLen(ctx, text, tlen);
+    JSValue age = attrs->max_age_seen ? JS_NewInt64(ctx, attrs->max_age) : JS_NULL;
 
     CHECK(!JS_IsException(pair) && !JS_IsException(t), "OOM building a cookie store entry");
     CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, t, JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0 &&
-          JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewBool(ctx, http_api), JS_PROP_C_W_E) >= 0,
-          "a cookie store entry refused its own text, value and writer");
+          JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewBool(ctx, http_api), JS_PROP_C_W_E) >= 0 &&
+          JS_DefinePropertyValueUint32(ctx, pair, 3, age, JS_PROP_C_W_E) >= 0,
+          "a cookie store entry refused its own text, value, writer and Max-Age");
     return pair;
 }
 
@@ -427,6 +430,47 @@ static const char *cj_entry_text(JSContext *ctx, JSValueConst entry, size_t *tle
                "a cookie store entry's value is neither a string nor an unknown — cj_store writes one or the other");
     }
     return e;
+}
+
+/* Whether storing `text` (cj_entry) with `value` under `atom`, from the write `attrs` describes, leaves `jar` as a
+   later load observes it: the same writer, Secure and HttpOnly flags, value and expiry. A load reads a cookie's
+   expiry only as whether the cookie is present, so two writes of one Max-Age are one expiry relative to the store
+   and are equal whatever absolute time each gave; any other differing expiry, or a session cookie against a
+   persistent one, is a change. SameSite and Partitioned are not stored here (cookie_jar_store's steps 17 to 19).
+   An unknown value is never known to equal another. */
+static bool cj_store_unchanged(JSContext *ctx, JSValueConst jar, JSAtom atom, const char *text, size_t tlen,
+                               JSValueConst value, bool http_api, const CookieJarAttributes *attrs)
+{
+    JSValue old = JS_GetProperty(ctx, jar, atom), ov, oage;
+    const char *oe, *ocolon, *colon;
+    size_t olen = 0;
+    bool same, same_expiry;
+
+    CHECK(!JS_IsException(old), "a stored cookie could not be read back");
+    if (JS_IsUndefined(old)) return false;
+    oe = cj_entry_text(ctx, old, &olen, &ov);
+    oage = JS_GetPropertyUint32(ctx, old, 3);
+    DCHECK(JS_IsNull(oage) || JS_IsNumber(oage), "a cookie store entry's Max-Age is neither null nor a number");
+    ocolon = memchr(oe, ':', olen);
+    colon = memchr(text, ':', tlen);
+    DCHECK(ocolon != NULL && colon != NULL && ocolon - oe >= 2 && colon - text >= 2,
+           "a cookie store entry's text has no flags and expiry before its value — cj_entry writes both");
+    if (ocolon - oe == colon - text && memcmp(oe, text, (size_t)(colon - text)) == 0) {
+        same_expiry = true;
+    } else {
+        int64_t oa = 0;
+        same_expiry = attrs->max_age_seen && JS_IsNumber(oage) && JS_ToInt64(ctx, &oa, oage) == 0 &&
+                      oa == attrs->max_age && memcmp(oe, text, 2) == 0 && oe[2] != CJ_NEVER[0] &&
+                      text[2] != CJ_NEVER[0];
+    }
+    same = same_expiry && !concolic_is(value) && !concolic_is(ov) && cj_entry_by_http(ctx, old) == http_api &&
+           olen - (size_t)(ocolon - oe) == tlen - (size_t)(colon - text) &&
+           memcmp(ocolon, colon, tlen - (size_t)(colon - text)) == 0;
+    JS_FreeCString(ctx, oe);
+    JS_FreeValue(ctx, ov);
+    JS_FreeValue(ctx, oage);
+    JS_FreeValue(ctx, old);
+    return same;
 }
 
 /* ---- §5.1.1's PARSE A COOKIE-DATE --------------------------------------------------------------------------- */
@@ -623,6 +667,7 @@ static void cj_parse_attrs(JSContext *ctx, const char *attrs, size_t attrs_len, 
             if (ok) {
                 /* Step 6's limit is applied at the store; the digits stop accumulating past it. */
                 a->max_age_seen = true;
+                a->max_age = neg ? -secs : secs;
                 a->have_expiry = true;
                 a->expiry = (neg || secs == 0) ? LLONG_MIN : cj_now_s(ctx) + secs;   /* step 7 */
             }
@@ -978,7 +1023,12 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
         char *entry = cj_entry(attrs->secure, http_api && attrs->http_only, expiry,
                                attrs->have_expiry, value, value_len, &elen);
         bool immediately_evicted = attrs->have_expiry && expiry <= now;
-        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js), http_api);
+        /* Read before the write: an evicted cookie changes the jar where one was stored, a kept one where it
+           differs from what was stored. */
+        bool changed = immediately_evicted ? JS_HasProperty(ctx, jar, atom) == 1
+                                           : !cj_store_unchanged(ctx, jar, atom, entry, elen, value_js, http_api,
+                                                                 attrs);
+        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js), http_api, attrs);
 
         if (immediately_evicted) {
             JS_DeleteProperty(ctx, jar, atom, 0);
@@ -987,9 +1037,10 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
             CHECK(JS_SetProperty(ctx, jar, atom, JS_DupValue(ctx, v)) >= 0,
                   "document.cookie: the cookie store refused a write, and nothing of the page's is on it");
         }
-        /* The jar is the user agent's, so this write survives a fresh load of the page: the load-again act's
-           precondition (solver/engine.h). */
-        engine_note_persistent_write();
+        /* The jar is the user agent's, so a change survives a fresh load of the page: the load-again act's
+           precondition (solver/engine.h). A write that leaves the jar as it was gives a fresh load nothing the
+           last one did not read. */
+        if (changed) engine_note_persistent_write();
         /* Cookie Store API §2.2's first condition, "A newly-created cookie is inserted into the cookie store",
            classified by §7.4's bullets on whether the new cookie survived: "not immediately evicted is
            considered changed", "immediately evicted is considered deleted". The replaced old cookie records

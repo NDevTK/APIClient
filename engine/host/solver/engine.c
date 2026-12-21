@@ -10363,7 +10363,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     if (!g_sess_forking) return 0;   /* the observed world opens nothing the tool composes */
     /* A re-fire's member performs the opens its recipe states (engine_replayed_act) and no other. */
     if (solve_refire_recipe(f)) return 0;
-    /* The act's precondition, not a dedup: without a write of user-agent-wide state since the question was
+    /* The act's precondition, not a dedup: without a change of user-agent-wide state since the question was
        last asked, a second load is the first load again. */
     if (!f->persist_wrote) return 0;
     DCHECK(flow_running() == f && flow_frame(f) == NULL,

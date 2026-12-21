@@ -1131,11 +1131,11 @@ const char *engine_pinned_token(int pinned);
 /* The drive mark for an act that is not a park, read off the running flow. With no running flow the answer is
  * 0, which is the fact: a drive is always a flow (engine.c's orphan seed), so no flow is no drive. */
 int engine_driven_of_running_path(void);
-/* State that survives a fresh open of the page was written on the running flow's path: a bottle of the user
+/* State that survives a fresh open of the page was changed on the running flow's path: a bottle of the user
    agent's local shed (core/storage/storage_shed.h's one door), the cookie jar, or an IndexedDB database (a
    committed transaction that changed it, or its deletion). It is the precondition of the open-again act
-   (engine.c), since without such a write a second load is the first load again. No flow running (the pre-boot
-   baseline) records nothing. */
+   (engine.c), since without such a change a second load is the first load again. A caller notes a change, not a
+   write that leaves the state as it was. No flow running (the pre-boot baseline) records nothing. */
 void engine_note_persistent_write(void);
 
 /* The drive mark's wire spelling, shared by every writer of the field. An unknown value is fatal (CHECK). */

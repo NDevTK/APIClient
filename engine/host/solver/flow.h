@@ -770,7 +770,7 @@ typedef struct Flow {
      * watching for a close request", so a flow that closed something is asked again (§6.10.2's process close
      * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
     int   close_req_asked;
-    /* Has this flow written state that survives a load (engine_note_persistent_write) since the load-again act
+    /* Has this flow changed state that survives a load (engine_note_persistent_write) since the load-again act
      * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork;
      * not cold-tier state (a replay re-performs the writes). */
     int   persist_wrote;

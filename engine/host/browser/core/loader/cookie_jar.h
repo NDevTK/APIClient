@@ -77,6 +77,7 @@ void cookie_jar_receive_http_pairs(JSContext *ctx, JSValueConst list);
    octets (asserted). Zeroed, it is the empty list a Set-Cookie carrying only a name and a value produces. */
 typedef struct {
     bool        max_age_seen;   /* step 6's "an attribute with an attribute-name of Max-Age" */
+    long long   max_age;        /* its delta-seconds when seen, the expiry relative to the store's moment */
     bool        have_expiry;    /* step 6: either Max-Age or Expires is in the list */
     long long   expiry;         /* the expiry-time, in SECONDS — the unit cookie_jar.c compares against time() */
     const char *domain; size_t domain_len;   /* step 7's domain-attribute, leading U+002E dropped; empty is host-only */
