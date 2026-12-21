@@ -70,6 +70,8 @@ static bool (*g_is_disabled_form_control)(JSContext *ctx, JSValueConst el);
    WindowOrWorkerGlobalScope mixin", registered through event_target_set_worker_global_scope_terms. Window is
    the first, and is the tree's `is_window`. */
 static bool (*g_is_worker_global_scope)(JSContext *ctx, JSValueConst target);
+/* The parent of a target that is not a node, registered through event_target_set_object_parent. */
+static JSValue (*g_object_parent)(JSContext *ctx, JSValueConst target);
 /* HTML §8.1.8.1's event handler map key, and the marker that holds a handler's place in a listener list. */
 static JSValue g_handler_key;
 static JSValue g_handler_marker;
@@ -195,6 +197,8 @@ void event_target_init(JSContext *ctx)
                     "HTML §8.1.8.1's defined terms, claimed by core/html/html_element.c");
     agent_state_ptr("event_target", &g_is_disabled_form_control,
                     "HTML §6.5's click() step 1 predicate, claimed by core/html/html_element.c");
+    agent_state_ptr("event_target", &g_object_parent,
+                    "§2.7's get the parent of an Indexed Database target, claimed by core/indexeddb/idb_transaction.c");
     agent_state_ptr("event_target", &g_is_worker_global_scope,
                     "HTML §8.2's second mixin implementer, claimed by core/workers/worker_global_scope.c");
 }
@@ -294,6 +298,13 @@ bool event_target_implements_window_or_worker_global_scope(JSContext *ctx, JSVal
            (g_is_worker_global_scope != NULL && g_is_worker_global_scope(ctx, target));
 }
 
+void event_target_set_object_parent(JSValue (*parent_of)(JSContext *ctx, JSValueConst target))
+{
+    DCHECK((parent_of == NULL) != (g_object_parent == NULL),
+           "the get the parent of targets that are not nodes was registered twice, or released unregistered");
+    g_object_parent = parent_of;
+}
+
 void event_target_set_activation(const EventActivation *ops)
 {
     DCHECK(ops == NULL || (ops->has && ops->pre && ops->canceled && ops->run),
@@ -354,7 +365,10 @@ void event_target_free(JSRuntime *rt)
            "claimed it and must give it back at node_free, which reverse-declaration order runs first");
     DCHECK(g_activation == NULL,
            "§2.9's activation behaviour was still registered when the event machinery was released — "
-           "core/html/hyperlink.c claimed it and must give it back at hyperlink_free");
+           "core/html/activation_behavior.c claimed it and must give it back at activation_behavior_free");
+    DCHECK(g_object_parent == NULL,
+           "§2.7's get the parent of an Indexed Database target was still registered when the event machinery was "
+           "released — core/indexeddb/idb_transaction.c claimed it and must give it back at idb_transaction_free");
     DCHECK(g_handler_set_hook == NULL,
            "HTML §8.1.8.1's handler-set hook was still registered when the event machinery was released — "
            "core/events/message_port.c claimed it and must give it back at message_port_free");
@@ -1017,7 +1031,7 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
    the algorithm that fires its event, because pages test for the attribute and then wait for the event. */
 #define EVENT_HANDLERS(X)                                                                                        \
     /* GlobalEventHandlers, HTML §8.1.8.2.1 "IDL definitions". */                                                \
-    X("onabort", "abort", EH_GLOBAL | EH_SIGNAL | EH_XHR | EH_IDB_TRANSACTION | EH_FILE_READER)                                   \
+    X("onabort", "abort", EH_GLOBAL | EH_SIGNAL | EH_XHR | EH_IDB_TRANSACTION | EH_FILE_READER | EH_IDB_DATABASE) \
     X("onauxclick", "auxclick", EH_GLOBAL)                                                                       \
     X("onbeforeinput", "beforeinput", EH_GLOBAL)                                                                 \
     X("onbeforematch", "beforematch", EH_GLOBAL)                                                                 \
@@ -1031,7 +1045,7 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("oncanplaythrough", "canplaythrough", EH_GLOBAL)                                                           \
     X("onchange", "change", EH_GLOBAL | EH_MEDIA_QUERY_LIST | EH_PERMISSION_STATUS)                              \
     X("onclick", "click", EH_GLOBAL)                                                                             \
-    X("onclose", "close", EH_GLOBAL | EH_CLOSE_WATCHER | EH_WEB_SOCKET)                                          \
+    X("onclose", "close", EH_GLOBAL | EH_CLOSE_WATCHER | EH_WEB_SOCKET | EH_IDB_DATABASE)                        \
     X("oncommand", "command", EH_GLOBAL)                                                                         \
     X("oncontextlost", "contextlost", EH_GLOBAL)                                                                 \
     X("oncontextmenu", "contextmenu", EH_GLOBAL)                                                                 \
@@ -1050,7 +1064,7 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("ondurationchange", "durationchange", EH_GLOBAL)                                                           \
     X("onemptied", "emptied", EH_GLOBAL)                                                                         \
     X("onended", "ended", EH_GLOBAL)                                                                             \
-    X("onerror", "error", EH_GLOBAL | EH_WINDOW_REFLECTING | EH_XHR | EH_IDB_REQUEST |                           \
+    X("onerror", "error", EH_GLOBAL | EH_WINDOW_REFLECTING | EH_XHR | EH_IDB_REQUEST | EH_IDB_DATABASE |         \
                           EH_IDB_TRANSACTION | EH_FILE_READER | EH_WORKER_GLOBAL_SCOPE | EH_ABSTRACT_WORKER |    \
                           EH_WEB_SOCKET | EH_EVENT_SOURCE)                                                       \
     X("onfocus", "focus", EH_GLOBAL | EH_WINDOW_REFLECTING)                                                      \
@@ -1184,9 +1198,8 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("oncomplete", "complete", EH_IDB_TRANSACTION)                                                              \
     /* Indexed Database §4.1's IDBOpenDBRequest and §4.4 "The IDBDatabase interface".                            \
                                                                                                                  \
-       Named residual. Not covered: IDBDatabase's `onabort`, `onerror` and `onclose`. Next diff builds: a        \
-       transaction's get the parent (DOM §2.7) answering its connection, so `abort` and `error` bubble to        \
-       it, and §5.2's forced close, which fires `close`. Absence shows as: `"onerror" in db` is false. */        \
+       Named residual. Not covered: §5.2's forced close, which fires `close` at a connection. Next diff builds:  \
+       it for a victim who clears the site's data. Absence shows as: an `onclose` handler no world runs. */      \
     X("onblocked", "blocked", EH_IDB_OPEN_REQUEST)                                                               \
     X("onupgradeneeded", "upgradeneeded", EH_IDB_OPEN_REQUEST)                                                   \
     X("onversionchange", "versionchange", EH_IDB_DATABASE)                                                   \
@@ -1439,13 +1452,14 @@ static char *handler_source(JSContext *ctx, JSValueConst body, bool five, unsign
 /* A compile of HTML §8.1.8.1 step 3, held by the calling machine. `stage` is 0 when none is in flight,
    EHC_PROBE while step 3.7's parse rests, EHC_PARSE while step 3.9's program is parsed, and EHC_EVAL while it
    is evaluated. `carrier` holds the scope objects between the parse and the evaluation. `accepted` is the
-   handler step 3.7 last found parsable. */
+   handler step 3.7 last found parsable. `syntax_error` is step 3.7.2's, which the caller takes and reports. */
 enum { EHC_EVAL = 1, EHC_PARSE = 2, EHC_PROBE = 3 };
 typedef struct {
     uint8_t       stage;
     uint8_t       layers;
     JSValue       carrier;
     JSValue       accepted;
+    JSValue       syntax_error;
     ScriptCompile sc;
 } EhCompile;
 
@@ -1455,6 +1469,7 @@ static void eh_compile_init(EhCompile *c)
     c->layers = 0;
     c->carrier = JS_UNDEFINED;
     c->accepted = JS_UNDEFINED;
+    c->syntax_error = JS_UNDEFINED;
     script_compile_init(&c->sc);
 }
 
@@ -1462,6 +1477,7 @@ static void eh_compile_visit(JSContext *ctx, EhCompile *c, JSStepVisit *v)
 {
     v->val(ctx, &c->carrier);
     v->val(ctx, &c->accepted);
+    v->val(ctx, &c->syntax_error);
     script_compile_visit(ctx, &c->sc, v);
 }
 
@@ -1510,8 +1526,7 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
 
         /* Step 3.7, asked with the parameters and without the scope layers, which are not grammar.
            JS_EVAL_FLAG_FUNCTION_CTOR pins the parse to the end of input as one parenthesised function
-           expression, so no body can close the wrapper. Nothing is run. The SyntaxError is this step's
-           condition and not a report, so it is dropped. */
+           expression, so no body can close the wrapper. Nothing is run. */
         if (c->stage == 0) {
             size_t n = 0;
             char *src = handler_source(ctx, body, five, 0, &n);
@@ -1534,16 +1549,18 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
             JS_FreeValue(ctx, c->accepted);
             c->accepted = JS_DupValue(ctx, h);
         } else {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            /* Steps 3.7.2 and 3.7.3: the caller reports it, since a report parks.
+
+               Named residual. Not covered: step 3.7.3's location of the attribute in the markup; the report states
+               the wrapper's (EVENT_HANDLER_SCRIPT_NAME, the line in the body). Next diff builds: the location on
+               the uncompiled handler, from the parser's position of the attribute. Absence shows as: the `error`
+               event of `<img src=x onerror="}">` whose `filename` is not the document's URL. */
+            DCHECK(JS_IsUndefined(c->syntax_error), "an event handler's SyntaxError was left unreported");
+            c->syntax_error = JS_GetException(ctx);
         }
         JS_FreeValue(ctx, body);
         if (!parsable) {
-            /* Step 3.7.1 sets the value to null and leaves the listener, so this is not handler_deactivate.
-
-               Named residual. Not covered: steps 3.7.2 and 3.7.3, which report the SyntaxError. Next diff
-               builds: a location on the uncompiled handler, from the attribute change steps, and the report, as
-               a sub-algorithm both callers drive because it parks. Absence shows as: `<img src=x onerror="}">`
-               fires no `error` event at the Window. */
+            /* Step 3.7.1 sets the value to null and leaves the listener, so this is not handler_deactivate. */
             JS_SetPropertyStr(ctx, map, type, JS_NULL);
             JS_FreeValue(ctx, map);
             JS_FreeValue(ctx, h);
@@ -1814,6 +1831,8 @@ typedef struct {
     JSValue   target;
     JSValue   result;   /* owned until ehg_done takes it */
     JSValue   cb[2];    /* [this, func] */
+    uint8_t   reporting;   /* set while step 3.7.3's report of `ehc.syntax_error` is outstanding */
+    ReportExceptionWork rep;
 } EhGetState;
 
 static void ehg_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1825,6 +1844,7 @@ static void ehg_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     STEP_CB_FOREACH(s->cb, i) v->val(ctx, &s->cb[i]);
     eh_compile_visit(ctx, &s->ehc, v);
+    report_exception_work_visit(ctx, &s->rep, v);
 }
 
 /* Moves the result, which had to survive a park, to the caller. */
@@ -1856,9 +1876,12 @@ static int ehg_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
         s->target = s->result = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         eh_compile_init(&s->ehc);
+        report_exception_work_start(&s->rep);
     }
 
-    /* A resume continues the compile or the probe that parked. Steps 1 and 2 run once. */
+    /* A resume continues the compile, the probe or the report that parked. Steps 1 and 2 run once. */
+    if (s->reporting)
+        goto report;
     if (s->ehc.stage == EHC_PARSE || s->ehc.stage == EHC_EVAL)
         goto compile;
     if (s->ehc.stage == EHC_PROBE) {
@@ -1880,6 +1903,19 @@ current:
     r = handler_current_run(ctx, &s->ehc, s->target, EH_TYPE[magic], &h);
     if (r)
         return r;
+    if (!JS_IsUndefined(s->ehc.syntax_error)) {
+        /* Step 3.7.3, then step 3.7.4's null. */
+        JS_FreeValue(ctx, h);
+        s->reporting = 1;
+report:
+        r = report_exception_run(ctx, &s->rep, s->ehc.syntax_error, cb_result, out_cb, out_argc);
+        if (r > 0)
+            return r;
+        s->reporting = 0;
+        s->result = JS_NULL;
+        ehg_done(s, presult);
+        return JS_STEP_DONE;
+    }
     if (!handler_compile_owed(ctx, h)) {
         s->result = h;
         ehg_done(s, presult);
@@ -2389,6 +2425,7 @@ static JSValue dispatch_get_parent(JSContext *ctx, JSValueConst target, JSValueC
     if (!g_tree)
         return JS_NULL;
     parent = g_tree->get_parent(ctx, target, ev);
+    if (JS_IsNull(parent) && g_object_parent) parent = g_object_parent(ctx, target);
     DCHECK(JS_IsNull(parent) || JS_IsObject(parent),
            "§2.9's get the parent answered with something that is not an EventTarget and is not null — the "
            "walk appends whatever it is handed to the event path and then invokes listeners on it");
@@ -2608,8 +2645,9 @@ static JSValue dispatch_retarget_touch_targets(JSContext *ctx, JSValueConst ev, 
     return out;
 }
 
-/* §2.9 step 6.9.6: whether the target's root is a shadow-including inclusive ancestor of `parent`. False for a
-   target that is not a node. */
+/* §2.9 step 6.9.6: whether the target's root is a shadow-including inclusive ancestor of `parent`. True for a parent
+   that is not a node: DOM's steps would make it the event's target, and Chrome 159.0.8154.112 keeps an Indexed
+   Database request as the target of an `error` event at its transaction and connection. */
 static bool dispatch_target_root_contains(JSContext *ctx, JSValueConst target, JSValueConst parent)
 {
     JSValue root;
@@ -2617,6 +2655,10 @@ static bool dispatch_target_root_contains(JSContext *ctx, JSValueConst target, J
 
     if (!g_tree)
         return false;
+    root = g_tree->root(ctx, parent);
+    if (JS_IsNull(root))
+        return true;
+    JS_FreeValue(ctx, root);
     root = g_tree->root(ctx, target);
     contains = g_tree->is_shadow_including_inclusive_ancestor(ctx, root, parent);
     JS_FreeValue(ctx, root);
@@ -2943,6 +2985,16 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                         JS_FreeCString(ctx, t);
                         JS_FreeValue(ctx, rec);
                         return pr;
+                    }
+                    if (!JS_IsUndefined(s->ehc.syntax_error)) {
+                        /* Its handler is null, so nothing was called and there is only the report. */
+                        JS_FreeCString(ctx, t);
+                        JS_FreeValue(ctx, rec);
+                        JS_FreeValue(ctx, fn);
+                        s->exc = s->ehc.syntax_error;
+                        s->ehc.syntax_error = JS_UNDEFINED;
+                        s->reporting = 1;
+                        goto report_throw;
                     }
                 }
                 s->eh_index = t ? (int16_t)eh_index_of_type(t) : -1;

@@ -117,6 +117,10 @@ bool event_target_is_window(JSContext *ctx, JSValueConst target);
    UNREGISTERED IS A POSITIVE ANSWER, not a hole: a host with no WorkerGlobalScope has no second implementer,
    so the mixin's set is Window alone and the predicate below is `is_window`. */
 void event_target_set_worker_global_scope_terms(bool (*implements)(JSContext *ctx, JSValueConst target));
+/* DOM §2.7's get the parent for the targets that are not nodes and have one: an Indexed Database request's
+   transaction and a transaction's connection. `parent_of` answers the parent (owned), or JS_NULL for any other
+   target. One claimant, and NULL gives it back. */
+void event_target_set_object_parent(JSValue (*parent_of)(JSContext *ctx, JSValueConst target));
 /* HTML §8.1.8.1's event handler processing algorithm STEP 4, THIRD CONJUNCT — "event's currentTarget
    implements the WindowOrWorkerGlobalScope mixin". THE DISJUNCTION OF THE TWO FACTS ABOVE, because HTML
    §8.2 declares exactly two includes statements for that mixin and each brand is owned by a different component:
@@ -217,8 +221,7 @@ JSValue event_target_derived_proto(JSContext *ctx);
 /* EH_IDB_OPEN_REQUEST is §4.1's two on IDBOpenDBRequest — the "extended interface to allow listening to the
    blocked and upgradeneeded events", which is a SEPARATE bit from EH_IDB_REQUEST because the two names belong
    to the derived interface alone: an ordinary `store.get()` request must not answer `onupgradeneeded`.
-   EH_IDB_DATABASE is §4.4's `onversionchange`, which is the one of that interface's four whose event an
-   algorithm here FIRES — see the X-list for why the other three are not declared yet. */
+   EH_IDB_DATABASE is §4.4's four, of which `close` is fired only by a forced close, which nothing performs. */
 /* EH_FILE_READER is File API §6.2.1 Event Handler Content Attributes' six on FileReader, which that section
    declares ON that interface ("the event handler content attributes … that user agents must support on
    FileReader as DOM attributes"). All six names already belong to GlobalEventHandlers and/or XHR §3.3's mixin,

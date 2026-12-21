@@ -1644,12 +1644,25 @@ static void idb_transaction_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, global);
 }
 
+/* §2.8 "A request's get the parent algorithm returns the request's transaction", an open request's null, and
+   §2.7's "a transaction's get the parent algorithm returns the transaction's connection". */
+static JSValue idb_event_parent(JSContext *ctx, JSValueConst target)
+{
+    JSValue parent;
+
+    if (idb_transaction_is(target)) return idb_transaction_connection(ctx, target);
+    if (!idb_request_is(target) || idb_request_is_open(target)) return JS_NULL;
+    parent = idb_request_transaction(ctx, target);
+    return JS_IsObject(parent) ? parent : JS_NULL;
+}
+
 void idb_transaction_init(JSContext *ctx)
 {
     JSClassDef d = { "IDBTransaction" };
     JSRuntime *rt = JS_GetRuntime(ctx);
 
     DCHECK(!g_ready, "idb_transaction_init ran twice — one instance is one document is one agent");
+    event_target_set_object_parent(idb_event_parent);
     g_key = JS_NewPrivateSymbol(ctx, "idbTransactionState");
     CHECK(!JS_IsException(g_key), "the IDBTransaction slot key allocation failed");
     g_tx_rt = rt;
@@ -1699,6 +1712,7 @@ void idb_transaction_free(JSRuntime *rt)
        tore this component down with something that is not the platform's list. */
     DCHECK(g_ready, "§2.7's transaction machinery was released in an agent that never declared it");
     DCHECK(rt == g_tx_rt, "idb_transaction_free was given a runtime that is not the one it declared into");
+    event_target_set_object_parent(NULL);
     /* §2.7.1'S CLEANUP GOES FIRST, and for the reason unhandled_rejection.c gives for the rejection tracker:
        the hook is a callback INTO this component held by the ONE frontier (solver/engine.c), and this release
        is about to free both of the sets it walks. It was never cleared at all — solver_agent_free runs AFTER
