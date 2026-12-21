@@ -2,6 +2,7 @@
 //! DNS configuration.
 
 pub mod dns_config;
+pub mod dns_config_service;
 pub mod dns_config_service_linux;
 pub mod dns_hosts;
 pub mod dns_names_util;
@@ -17,6 +18,8 @@ pub mod serial_worker;
 
 #[cfg(test)]
 mod dns_config_service_linux_unittest;
+#[cfg(test)]
+mod dns_config_service_unittest;
 #[cfg(test)]
 mod dns_hosts_unittest;
 #[cfg(test)]
@@ -39,3 +42,5 @@ mod record_parsed_unittest;
 mod record_rdata_unittest;
 #[cfg(test)]
 mod serial_worker_unittest;
+#[cfg(test)]
+mod test_dns_config_service;

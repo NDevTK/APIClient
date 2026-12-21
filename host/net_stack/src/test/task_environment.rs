@@ -70,6 +70,24 @@ impl TaskEnvironment {
         }
     }
 
+    /// FastForwardBy: runs until idle, moving the clock to each delayed task due within `delta`, then moves it to
+    /// `delta` past where it was.
+    pub fn fast_forward_by(&self, delta: TimeDelta) {
+        let end = self.task_runner.now_ticks() + delta;
+        loop {
+            self.run_until_idle();
+            let next = self.task_runner.next_pending_task_delay();
+            if next == TimeDelta::MAX || self.task_runner.now_ticks() + next > end {
+                break;
+            }
+            self.task_runner.process_next_n_tasks(Some(1));
+        }
+        let now = self.task_runner.now_ticks();
+        if end > now {
+            self.task_runner.advance_tick_clock(end - now);
+        }
+    }
+
     /// FastForwardUntilNoTasksRemain: runs until idle, moving the clock to each delayed task in turn.
     pub fn fast_forward_until_no_tasks_remain(&self) {
         loop {

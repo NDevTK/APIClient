@@ -15,6 +15,12 @@ pub type DnsHostsKey = (Vec<u8>, AddressFamily);
 /// DnsHosts.
 pub type DnsHosts = HashMap<DnsHostsKey, IpAddress>;
 
+/// DnsHostsParser: a source of hosts for DnsConfigService's HostsReader. ParseHosts fills `dns_hosts` and answers
+/// whether it could; DnsHostsFileParser, which reads the machine's file, is the zone's.
+pub trait DnsHostsParser: Send {
+    fn parse_hosts(&self, dns_hosts: &mut DnsHosts) -> bool;
+}
+
 /// ParseHostsCommaMode: whether a comma is part of a name (Linux) or separates names (macOS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseHostsCommaMode {
