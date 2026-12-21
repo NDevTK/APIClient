@@ -178,12 +178,11 @@ impl SystemTrustStore for MockSystemTrustStore {
     }
 }
 
-/// MockCTVerifier: answers each Verify with `scts` (SetArgPointee), and records the OCSP response and SCT
-/// list it was given.
+/// MockCTVerifier: answers each Verify with `scts` (SetArgPointee), and records the SCT list it was given.
 #[derive(Default)]
 struct MockCtVerifierState {
     scts: RefCell<Option<SignedCertificateTimestampAndStatusList>>,
-    calls: RefCell<Vec<(Vec<u8>, Vec<u8>)>>,
+    calls: RefCell<Vec<Vec<u8>>>,
 }
 
 struct MockCtVerifier(Rc<MockCtVerifierState>);
@@ -192,15 +191,14 @@ impl CtVerifier for MockCtVerifier {
     fn verify(
         &self,
         _cert: &X509Certificate,
-        stapled_ocsp_response: &[u8],
         sct_list_from_tls_extension: &[u8],
         _current_time: Time,
         output_scts: &mut SignedCertificateTimestampAndStatusList,
     ) {
-        self.0.calls.borrow_mut().push((
-            stapled_ocsp_response.to_vec(),
-            sct_list_from_tls_extension.to_vec(),
-        ));
+        self.0
+            .calls
+            .borrow_mut()
+            .push(sct_list_from_tls_extension.to_vec());
         if let Some(scts) = &*self.0.scts.borrow() {
             *output_scts = scts.clone();
         }
@@ -560,7 +558,7 @@ fn calls_ct_verifier_and_returns_sct_status() {
                 .calls
                 .borrow()
                 .iter()
-                .all(|(ocsp, sct_list)| ocsp == K_OCSP_RESPONSE && sct_list == K_SCT_LIST)
+                .all(|sct_list| sct_list == K_SCT_LIST)
         );
     }
 }

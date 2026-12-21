@@ -16,6 +16,7 @@ use super::parsed_certificate::ParsedCertificateList;
 use super::parser::Parser;
 use super::revocation_util::check_revocation_date_valid;
 use super::signature_algorithm::parse_signature_algorithm;
+use super::verify_certificate_chain::VerifyCertificateChainDelegate;
 use super::verify_name_match::normalize_name;
 use super::verify_signed_data::verify_signed_data;
 use crate::ssl::bytestring::{
@@ -335,7 +336,7 @@ fn check_crl_extensions<'a>(
 /// CheckCRL: the revocation status of `valid_chain[target_cert_index]`, a certificate that passed path
 /// validation, from the DER CRL `raw_crl` for its distribution point `cert_dp` (one the caller synthesizes as
 /// §6.3.3 says when the CRL came from elsewhere), at `verify_time_epoch_seconds`, refusing a CRL whose
-/// thisUpdate is more than `max_age_seconds` old. Good or Revoked only when the CRL is valid, covers the
+/// thisUpdate is more than `max_age_seconds` old or whose signature algorithm `delegate` does not accept. Good or Revoked only when the CRL is valid, covers the
 /// certificate and is signed by a later certificate of the chain whose name is its issuer's.
 pub fn check_crl(
     raw_crl: &[u8],
@@ -344,6 +345,7 @@ pub fn check_crl(
     cert_dp: &ParsedDistributionPoint<'_>,
     verify_time_epoch_seconds: i64,
     max_age_seconds: Option<i64>,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> CrlRevocationStatus {
     assert!(
         target_cert_index < valid_chain.len(),
@@ -370,7 +372,9 @@ pub fn check_crl(
     let Some(signature_algorithm) = parse_signature_algorithm(signature_algorithm_tlv) else {
         return CrlRevocationStatus::Unknown;
     };
-    if parse_signature_algorithm(tbs_cert_list.signature_algorithm_tlv) != Some(signature_algorithm)
+    if !delegate.is_signature_algorithm_acceptable(signature_algorithm, &mut CertErrors::new())
+        || parse_signature_algorithm(tbs_cert_list.signature_algorithm_tlv)
+            != Some(signature_algorithm)
     {
         return CrlRevocationStatus::Unknown;
     }
@@ -421,7 +425,7 @@ pub fn check_crl(
             tbs_cert_list_tlv,
             &signature_value,
             issuer_cert.tbs().spki_tlv,
-            None,
+            delegate.get_verify_cache(),
         ) {
             continue;
         }

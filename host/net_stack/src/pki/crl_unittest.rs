@@ -11,9 +11,13 @@ use super::parse_certificate::{
     parse_crl_distribution_points,
 };
 use super::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
+use super::signature_algorithm::SignatureAlgorithm;
+use super::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
 use super::test_helpers::{
-    optional, read_cert_chain_from_file, read_test_data_from_pem_file, read_test_file, required,
+    SigAlgCheckerDelegate, optional, read_cert_chain_from_file, read_test_data_from_pem_file,
+    read_test_file, required,
 };
+use super::verify_certificate_chain::VerifyCertificateChainDelegate;
 
 const AGE_ONE_WEEK: i64 = 7 * 24 * 60 * 60;
 
@@ -139,7 +143,10 @@ fn from_file(file_name: &str) -> Vec<String> {
     };
     let crl_data = &blocks["CRL"];
     let mut failures = Vec::new();
-    let mut check = |certs: &ParsedCertificateList, target_cert_index: usize| {
+    let mut check = |certs: &ParsedCertificateList,
+                     target_cert_index: usize,
+                     delegate: &mut dyn VerifyCertificateChainDelegate,
+                     expected_revocation_status: CrlRevocationStatus| {
         let revocation_status = check_crl(
             crl_data,
             certs,
@@ -147,6 +154,7 @@ fn from_file(file_name: &str) -> Vec<String> {
             &cert_dp,
             VERIFY_TIME,
             Some(AGE_ONE_WEEK),
+            delegate,
         );
         if revocation_status != expected_revocation_status {
             failures.push(format!(
@@ -155,11 +163,24 @@ fn from_file(file_name: &str) -> Vec<String> {
             ));
         }
     };
-    check(&certs, 0);
+    let mut default_delegate = SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1);
+    check(&certs, 0, &mut default_delegate, expected_revocation_status);
     let other_certs =
         read_cert_chain_from_file("testdata/parse_certificate_unittest/cert_version3.pem");
     certs.insert(0, other_certs[0].clone());
-    check(&certs, 1);
+    check(&certs, 1, &mut default_delegate, expected_revocation_status);
+    // Every file's CRL is signed with SHA-256, so a delegate without it gives no status.
+    use SignatureAlgorithm::{EcdsaSha256, RsaPkcs1Sha256, RsaPssSha256};
+    let sha256 = [RsaPkcs1Sha256, EcdsaSha256, RsaPssSha256];
+    let mut allow_sha256 = SigAlgCheckerDelegate::new(&sha256);
+    check(&certs, 1, &mut allow_sha256, expected_revocation_status);
+    let mut disallow_sha256 = SigAlgCheckerDelegate::new(&[]);
+    check(
+        &certs,
+        1,
+        &mut disallow_sha256,
+        CrlRevocationStatus::Unknown,
+    );
     failures
 }
 
@@ -184,12 +205,22 @@ fn check_crl_signer_is_above_the_target() {
     let cert_dp = ParsedDistributionPoint::default();
     // 2011-04-15 00:00:00 UTC, within the CRL's thisUpdate and nextUpdate.
     const VERIFY_TIME: i64 = 1302825600;
-    assert_eq!(
-        CrlRevocationStatus::Good,
-        check_crl(&crl, &certs, 0, &cert_dp, VERIFY_TIME, None)
-    );
-    assert_eq!(
-        CrlRevocationStatus::Unknown,
-        check_crl(&crl, &certs, 1, &cert_dp, VERIFY_TIME, None)
-    );
+    let mut delegate = SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1);
+    for (target, expected) in [
+        (0, CrlRevocationStatus::Good),
+        (1, CrlRevocationStatus::Unknown),
+    ] {
+        assert_eq!(
+            expected,
+            check_crl(
+                &crl,
+                &certs,
+                target,
+                &cert_dp,
+                VERIFY_TIME,
+                None,
+                &mut delegate
+            )
+        );
+    }
 }

@@ -6,13 +6,11 @@ use crate::base::time::Time;
 
 /// CTVerifier.
 pub trait CtVerifier {
-    /// Verify: replaces `output_scts` with every SCT the certificate embeds, the stapled OCSP response carries
-    /// and the TLS extension sent, each with its verification status. An empty response or extension means
-    /// none was sent.
+    /// Verify: replaces `output_scts` with every SCT the certificate embeds and the TLS extension sent, each with
+    /// its verification status. An empty extension means none was sent.
     fn verify(
         &self,
         cert: &X509Certificate,
-        stapled_ocsp_response: &[u8],
         sct_list_from_tls_extension: &[u8],
         current_time: Time,
         output_scts: &mut SignedCertificateTimestampAndStatusList,

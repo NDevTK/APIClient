@@ -12,7 +12,6 @@ impl CtVerifier for DoNothingCtVerifier {
     fn verify(
         &self,
         _cert: &X509Certificate,
-        _stapled_ocsp_response: &[u8],
         _sct_list_from_tls_extension: &[u8],
         _current_time: Time,
         output_scts: &mut SignedCertificateTimestampAndStatusList,

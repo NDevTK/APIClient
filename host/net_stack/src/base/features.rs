@@ -17,10 +17,6 @@ pub const VERIFY_MTCS: bool = false;
 /// kTruncateBodyToContentLength: FEATURE_ENABLED_BY_DEFAULT.
 pub const TRUNCATE_BODY_TO_CONTENT_LENGTH: bool = true;
 
-/// kCertificateTransparencyIgnoreOcspScts: FEATURE_ENABLED_BY_DEFAULT, so MultiLogCTVerifier reads no SCT from a
-/// stapled OCSP response.
-pub const CERTIFICATE_TRANSPARENCY_IGNORE_OCSP_SCTS: bool = true;
-
 /// kEnforceOneRfc6962CtPolicy: FEATURE_DISABLED_BY_DEFAULT, so no SCT need come from an RFC 6962 log.
 pub const ENFORCE_ONE_RFC6962_CT_POLICY: bool = false;
 

@@ -129,6 +129,7 @@ impl CertPathBuilderDelegate for CrlCheckingPathBuilderDelegate {
                     cert_dp,
                     self.verify_time,
                     Some(self.max_age),
+                    &mut SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1),
                 ) {
                     CrlRevocationStatus::Revoked => {
                         path.errors

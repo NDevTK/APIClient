@@ -7,7 +7,6 @@
 //! decides, which suspends path building at its issuer request (design steps 7 and §4). Absence shows as a
 //! chain whose server omits an intermediate failing with ERR_CERT_AUTHORITY_INVALID where Chrome fetches it.
 
-use std::any::Any;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -128,9 +127,12 @@ fn is_self_signed_cert_on_local_network(_cert: &X509Certificate, _hostname: &str
     false
 }
 
-/// AppendPublicKeyHashes: the SHA-256 of each SubjectPublicKeyInfo of `path`, leaf first.
-fn append_public_key_hashes(path: &CertPathBuilderResultPath, hashes: &mut Vec<[u8; 32]>) {
-    hashes.extend(path.certs.iter().map(|cert| sha256(cert.tbs().spki_tlv)));
+/// CalculatePublicKeyHashes: the SHA-256 of each SubjectPublicKeyInfo of `path`, leaf first.
+fn calculate_public_key_hashes(path: &CertPathBuilderResultPath) -> Vec<[u8; 32]> {
+    path.certs
+        .iter()
+        .map(|cert| sha256(cert.tbs().spki_tlv))
+        .collect()
 }
 
 /// One of CertVerifyProcTrustStore's stores as the path builder holds it. Each call borrows the store, so the
@@ -197,6 +199,15 @@ impl<'a> CertVerifyProcTrustStore<'a> {
         self.system_trust_store.borrow().is_known_mtc_anchor(anchor)
     }
 
+    /// IsPathIssuedByKnownRoot: whether the path's anchor, a certificate or an MTC anchor, is a known one.
+    fn is_path_issued_by_known_root(&self, path: &CertPathBuilderResultPath) -> bool {
+        path.get_trusted_cert()
+            .is_some_and(|trusted_cert| match path.trust_anchor.mtc_anchor() {
+                Some(mtc_anchor) => self.is_known_mtc_anchor(mtc_anchor),
+                None => self.is_known_root(trusted_cert),
+            })
+    }
+
     fn get_chrome_root_constraints(
         &self,
         path: &CertPathBuilderResultPath,
@@ -256,6 +267,8 @@ struct PathBuilderDelegateDataImpl {
     scts: SignedCertificateTimestampAndStatusList,
     ct_policy_compliance: CtPolicyCompliance,
     ct_requirement_status: CtRequirementsStatus,
+    public_key_hashes: Vec<[u8; 32]>,
+    is_issued_by_known_root: bool,
 }
 
 impl PathBuilderDelegateDataImpl {
@@ -266,18 +279,27 @@ impl PathBuilderDelegateDataImpl {
         })
     }
 
-    fn get_or_create(path: &mut CertPathBuilderResultPath) -> &mut Self {
+    /// The data CheckPathAfterVerification made first for `path`.
+    fn get_mut(path: &mut CertPathBuilderResultPath) -> &mut Self {
         path.delegate_data
-            .get_or_insert_with(|| {
-                Box::new(Self {
-                    stapled_ocsp_verify_result: OcspVerifyResult::default(),
-                    scts: Vec::new(),
-                    ct_policy_compliance: CtPolicyCompliance::ComplianceDetailsNotAvailable,
-                    ct_requirement_status: CtRequirementsStatus::NotRequired,
-                }) as Box<dyn Any>
-            })
-            .downcast_mut::<Self>()
-            .expect("only PathBuilderDelegateImpl sets delegate_data")
+            .as_mut()
+            .and_then(|data| data.downcast_mut::<Self>())
+            .expect("CheckPathAfterVerification made the path's data before any check of it")
+    }
+
+    fn create(path: &mut CertPathBuilderResultPath, trust_store: &CertVerifyProcTrustStore<'_>) {
+        assert!(
+            path.delegate_data.is_none(),
+            "a path is checked after verification once"
+        );
+        path.delegate_data = Some(Box::new(Self {
+            stapled_ocsp_verify_result: OcspVerifyResult::default(),
+            scts: Vec::new(),
+            ct_policy_compliance: CtPolicyCompliance::ComplianceDetailsNotAvailable,
+            ct_requirement_status: CtRequirementsStatus::NotRequired,
+            public_key_hashes: calculate_public_key_hashes(path),
+            is_issued_by_known_root: trust_store.is_path_issued_by_known_root(path),
+        }));
     }
 }
 
@@ -311,7 +333,7 @@ impl PathBuilderDelegateImpl<'_> {
             !path.certs.is_empty(),
             "the path builder checks only paths with certificates"
         );
-        PathBuilderDelegateDataImpl::get_or_create(path);
+        PathBuilderDelegateDataImpl::create(path, self.trust_store);
 
         // CT is checked only on a path ending in a certificate anchor.
         let mut cert_for_ct_verify = None;
@@ -325,12 +347,11 @@ impl PathBuilderDelegateImpl<'_> {
             let mut scts = Vec::new();
             self.ct_verifier.verify(
                 &cert,
-                self.stapled_leaf_ocsp_response,
                 self.sct_list_from_tls_extension,
                 self.current_time,
                 &mut scts,
             );
-            PathBuilderDelegateDataImpl::get_or_create(path).scts = scts;
+            PathBuilderDelegateDataImpl::get_mut(path).scts = scts;
             cert_for_ct_verify = Some(cert);
         }
 
@@ -350,7 +371,9 @@ impl PathBuilderDelegateImpl<'_> {
             return;
         }
 
-        let policy = self.choose_revocation_policy(&path.certs);
+        let is_issued_by_known_root =
+            PathBuilderDelegateDataImpl::get_mut(path).is_issued_by_known_root;
+        let policy = self.choose_revocation_policy(is_issued_by_known_root);
 
         match check_chain_revocation_using_crl_set(
             self.crl_set,
@@ -365,7 +388,7 @@ impl PathBuilderDelegateImpl<'_> {
         if path.trust_anchor.mtc_anchor().is_some() {
             // MTCs use neither the revocation checks below nor CT; their cosigner policy is checked by
             // is_cosignature_verification_result_acceptable.
-            self.check_mtc_revocation_and_policy(path);
+            self.check_mtc_revocation_and_policy(path, is_issued_by_known_root);
             return;
         }
 
@@ -378,10 +401,11 @@ impl PathBuilderDelegateImpl<'_> {
             &policy,
             self.stapled_leaf_ocsp_response,
             self.current_time,
+            self,
             &mut path.errors,
             &mut stapled_ocsp_verify_result,
         );
-        PathBuilderDelegateDataImpl::get_or_create(path).stapled_ocsp_verify_result =
+        PathBuilderDelegateDataImpl::get_mut(path).stapled_ocsp_verify_result =
             stapled_ocsp_verify_result;
 
         let cert_for_ct_verify =
@@ -391,7 +415,11 @@ impl PathBuilderDelegateImpl<'_> {
 
     /// CheckMTCRevocationAndPolicy: the SignerSet's lifetime cap, log number bounds and revoked serial ranges
     /// for a leaf under an MTC anchor.
-    fn check_mtc_revocation_and_policy(&mut self, path: &mut CertPathBuilderResultPath) {
+    fn check_mtc_revocation_and_policy(
+        &mut self,
+        path: &mut CertPathBuilderResultPath,
+        is_issued_by_known_root: bool,
+    ) {
         let mtc_anchor = path
             .trust_anchor
             .mtc_anchor()
@@ -427,8 +455,7 @@ impl PathBuilderDelegateImpl<'_> {
             .expect("a verified MTC's serial number fits 64 bits");
         let log_number = (serial >> 48) as u16;
         let revoked = i32::from(log_number) < mtc_anchor_data.signer_config.min_log_number
-            || (self.trust_store.is_known_mtc_anchor(&mtc_anchor)
-                && log_number > CQRP_MAX_MTC_LOG_NUMBER)
+            || (is_issued_by_known_root && log_number > CQRP_MAX_MTC_LOG_NUMBER)
             || mtc_anchor_data
                 .revoked_serials
                 .range((
@@ -454,7 +481,7 @@ impl PathBuilderDelegateImpl<'_> {
         if !self.ct_policy_enforcer.is_ct_enabled() {
             return;
         }
-        let verified_scts: SctList = PathBuilderDelegateDataImpl::get_or_create(path)
+        let verified_scts: SctList = PathBuilderDelegateDataImpl::get_mut(path)
             .scts
             .iter()
             .filter(|s| s.status == SctVerifyStatus::Ok)
@@ -466,20 +493,16 @@ impl PathBuilderDelegateImpl<'_> {
             self.current_time,
         );
 
-        let mut public_key_hashes = Vec::new();
-        append_public_key_hashes(path, &mut public_key_hashes);
-        let is_issued_by_known_root = path
-            .get_trusted_cert()
-            .is_some_and(|trusted_cert| self.trust_store.is_known_root(trusted_cert));
+        let delegate_data = PathBuilderDelegateDataImpl::get_mut(path);
+        let is_issued_by_known_root = delegate_data.is_issued_by_known_root;
         let ct_requirement_status = check_ct_requirements(
             self.require_ct_delegate,
             self.hostname,
             is_issued_by_known_root,
-            &public_key_hashes,
+            &delegate_data.public_key_hashes,
             cert_for_ct_verify,
             ct_policy_compliance,
         );
-        let delegate_data = PathBuilderDelegateDataImpl::get_or_create(path);
         delegate_data.ct_policy_compliance = ct_policy_compliance;
         delegate_data.ct_requirement_status = ct_requirement_status;
 
@@ -542,8 +565,7 @@ impl PathBuilderDelegateImpl<'_> {
                 .ct_policy_enforcer
                 .is_log_data_timely(self.current_time)
         {
-            let valid_scts =
-                self.valid_scts(&PathBuilderDelegateDataImpl::get_or_create(path).scts);
+            let valid_scts = self.valid_scts(&PathBuilderDelegateDataImpl::get_mut(path).scts);
             if constraint
                 .sct_not_after
                 .is_some_and(|not_after| !valid_scts.iter().any(|sct| sct.timestamp <= not_after))
@@ -684,18 +706,12 @@ impl PathBuilderDelegateImpl<'_> {
     }
 
     /// ChooseRevocationPolicy: from the flags and whether the chain's root is a known root.
-    fn choose_revocation_policy(&self, certs: &ParsedCertificateList) -> RevocationPolicy {
+    fn choose_revocation_policy(&self, is_known_root: bool) -> RevocationPolicy {
         if self.flags & VERIFY_DISABLE_NETWORK_FETCHES != 0 {
             return no_revocation_checking();
         }
-        let is_known_root = certs
-            .last()
-            .is_some_and(|root| self.trust_store.is_known_root(root));
         // Hard-fail checking for a chain to a root that is not a known root, when the flag asks.
-        if self.flags & VERIFY_REV_CHECKING_REQUIRED_LOCAL_ANCHORS != 0
-            && !certs.is_empty()
-            && !is_known_root
-        {
+        if self.flags & VERIFY_REV_CHECKING_REQUIRED_LOCAL_ANCHORS != 0 && !is_known_root {
             return RevocationPolicy {
                 check_revocation: true,
                 networking_allowed: true,
@@ -1216,14 +1232,25 @@ fn assign_verify_result(
         return ERR_CERT_AUTHORITY_INVALID;
     };
 
-    append_public_key_hashes(partial_path, &mut verify_result.public_key_hashes);
     let path_is_valid = partial_path.is_valid();
 
-    if let Some(trusted_cert) = partial_path.get_trusted_cert() {
-        verify_result.is_issued_by_known_root = match partial_path.trust_anchor.mtc_anchor() {
-            Some(mtc_anchor) => trust_store.is_known_mtc_anchor(mtc_anchor),
-            None => trust_store.is_known_root(trusted_cert),
-        };
+    match PathBuilderDelegateDataImpl::get(partial_path) {
+        Some(delegate_data) => {
+            verify_result.ocsp_result = delegate_data.stapled_ocsp_verify_result;
+            verify_result.scts = delegate_data.scts.clone();
+            verify_result.policy_compliance = delegate_data.ct_policy_compliance;
+            verify_result.ct_requirement_status = delegate_data.ct_requirement_status;
+            verify_result.public_key_hashes = delegate_data.public_key_hashes.clone();
+            verify_result.is_issued_by_known_root = delegate_data.is_issued_by_known_root;
+        }
+        None => {
+            verify_result.public_key_hashes = calculate_public_key_hashes(partial_path);
+            verify_result.is_issued_by_known_root =
+                trust_store.is_path_issued_by_known_root(partial_path);
+        }
+    }
+
+    if partial_path.get_trusted_cert().is_some() {
         // crs_root_id is set only where the Chrome Root Store is in use (a non-zero version). Without an id,
         // the root is privately trusted, or a known root the store has no id for.
         let system_trust_store = trust_store.system_trust_store.borrow();
@@ -1254,13 +1281,6 @@ fn assign_verify_result(
         "an invalid path maps to an error status; cert_status {:#x}",
         verify_result.cert_status
     );
-
-    if let Some(delegate_data) = PathBuilderDelegateDataImpl::get(partial_path) {
-        verify_result.ocsp_result = delegate_data.stapled_ocsp_verify_result;
-        verify_result.scts = delegate_data.scts.clone();
-        verify_result.policy_compliance = delegate_data.ct_policy_compliance;
-        verify_result.ct_requirement_status = delegate_data.ct_requirement_status;
-    }
 
     if is_cert_status_error(verify_result.cert_status) {
         if is_self_signed_cert_on_local_network(input_cert, hostname) {

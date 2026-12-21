@@ -12,12 +12,15 @@ use super::parse_values::{GeneralizedTime, parse_utc_time};
 use super::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
 use super::parser::Parser;
 use super::pem::PemTokenizer;
-use super::simple_path_builder_delegate::DigestPolicy;
+use super::signature_algorithm::SignatureAlgorithm;
+use super::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
 use super::string_util::{hex_encode, split_string};
-use super::trust_store::CertificateTrust;
+use super::trust_store::{CertificateTrust, MtcAnchor};
 use super::verify_certificate_chain::{
     InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
+    MtcCosigner, VerifyCertificateChainDelegate,
 };
+use super::verify_signed_data::{PublicKey, SignatureVerifyCache};
 use crate::ssl::bytestring::{CBS_ASN1_CONSTRUCTED, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 /// PemBlockMapping: a block's name and whether the file may omit it.
@@ -392,5 +395,68 @@ pub fn test_der_trailing_data(input: &[u8], mut func: impl FnMut(&[u8], usize)) 
             return;
         }
         func(&out.into_bytes(), elem_to_rewrite);
+    }
+}
+
+/// ocsp_unittest's SigAlgCheckerDelegate and crl_unittest's Sha256CheckerDelegate: SimplePathBuilderDelegate but
+/// for the signature algorithms, which are only `allowed_sig_algs`.
+pub struct SigAlgCheckerDelegate<'a> {
+    simple: SimplePathBuilderDelegate,
+    allowed_sig_algs: &'a [SignatureAlgorithm],
+}
+
+impl<'a> SigAlgCheckerDelegate<'a> {
+    pub fn new(allowed_sig_algs: &'a [SignatureAlgorithm]) -> Self {
+        Self {
+            simple: SimplePathBuilderDelegate::new(1024, DigestPolicy::Strong),
+            allowed_sig_algs,
+        }
+    }
+}
+
+impl VerifyCertificateChainDelegate for SigAlgCheckerDelegate<'_> {
+    fn is_signature_algorithm_acceptable(
+        &mut self,
+        signature_algorithm: SignatureAlgorithm,
+        _errors: &mut CertErrors,
+    ) -> bool {
+        self.allowed_sig_algs.contains(&signature_algorithm)
+    }
+
+    fn is_public_key_acceptable(
+        &mut self,
+        public_key: &PublicKey,
+        errors: &mut CertErrors,
+    ) -> bool {
+        self.simple.is_public_key_acceptable(public_key, errors)
+    }
+
+    fn get_verify_cache(&mut self) -> Option<&mut dyn SignatureVerifyCache> {
+        self.simple.get_verify_cache()
+    }
+
+    fn accept_pre_certificates(&mut self) -> bool {
+        self.simple.accept_pre_certificates()
+    }
+
+    fn get_mtc_cosigner(&mut self, cosigner_id: &[u8]) -> Option<MtcCosigner> {
+        self.simple.get_mtc_cosigner(cosigner_id)
+    }
+
+    fn is_cosignature_verification_result_acceptable(
+        &mut self,
+        mtc_anchor: &MtcAnchor,
+        valid_additional_cosigners: Vec<Vec<u8>>,
+    ) -> bool {
+        self.simple
+            .is_cosignature_verification_result_acceptable(mtc_anchor, valid_additional_cosigners)
+    }
+
+    fn is_debug_log_enabled(&mut self) -> bool {
+        self.simple.is_debug_log_enabled()
+    }
+
+    fn debug_log(&mut self, msg: &str) {
+        self.simple.debug_log(msg);
     }
 }

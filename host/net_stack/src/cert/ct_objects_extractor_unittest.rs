@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use super::ct_log_verifier::CtLogVerifier;
 use super::ct_objects_extractor::{
-    extract_embedded_sct_list, extract_sct_list_from_ocsp_response, get_precert_signed_entry,
-    get_x509_signed_entry,
+    extract_embedded_sct_list, get_precert_signed_entry, get_x509_signed_entry,
 };
 use super::ct_serialization::{decode_sct_list, decode_signed_certificate_timestamp};
 use super::signed_certificate_timestamp::{Origin, SignedCertificateTimestamp, SignedEntryData};
@@ -15,9 +14,7 @@ use crate::base::time::{Time, TimeDelta};
 use crate::ssl::bytestring::Cbs;
 use crate::test::cert_test_util::create_certificate_list_from_file;
 use crate::test::ct_test_util::{
-    get_default_issuer_key_hash, get_der_encoded_fake_ocsp_response,
-    get_der_encoded_fake_ocsp_response_cert, get_der_encoded_fake_ocsp_response_issuer_cert,
-    get_der_encoded_x509_cert, get_fake_ocsp_extension_value, get_test_public_key,
+    get_default_issuer_key_hash, get_der_encoded_x509_cert, get_test_public_key,
     get_test_public_key_id, get_x509_cert_sct,
 };
 
@@ -124,56 +121,4 @@ fn complementary_sct_verifies() {
     let sct = get_x509_cert_sct();
     let entry = get_x509_signed_entry(f.test_cert.cert_buffer());
     assert!(f.log.verify(&entry, &sct));
-}
-
-fn fake_ocsp_certificate(der: Vec<u8>) -> Arc<X509Certificate> {
-    X509Certificate::create_from_buffer(der.into(), Vec::new())
-        .expect("the fake OCSP certificates parse")
-}
-
-/// ExtractSCTListFromOCSPResponse: the extractor parses OCSP responses.
-#[test]
-fn extracts_sct_list_from_ocsp_response() {
-    let subject_cert = fake_ocsp_certificate(get_der_encoded_fake_ocsp_response_cert());
-    let issuer_cert = fake_ocsp_certificate(get_der_encoded_fake_ocsp_response_issuer_cert());
-    let fake_sct_list = get_fake_ocsp_extension_value();
-    assert!(!fake_sct_list.is_empty());
-    assert_eq!(
-        extract_sct_list_from_ocsp_response(
-            issuer_cert.cert_buffer(),
-            subject_cert.serial_number(),
-            &get_der_encoded_fake_ocsp_response(),
-        ),
-        Some(fake_sct_list)
-    );
-}
-
-/// The serial number must match.
-#[test]
-fn extract_sct_list_from_ocsp_response_matches_serial() {
-    let f = set_up();
-    let issuer_cert = fake_ocsp_certificate(get_der_encoded_fake_ocsp_response_issuer_cert());
-    assert_eq!(
-        extract_sct_list_from_ocsp_response(
-            issuer_cert.cert_buffer(),
-            f.test_cert.serial_number(),
-            &get_der_encoded_fake_ocsp_response(),
-        ),
-        None
-    );
-}
-
-/// The issuer must match: the test certificate did not issue the subject.
-#[test]
-fn extract_sct_list_from_ocsp_response_matches_issuer() {
-    let f = set_up();
-    let subject_cert = fake_ocsp_certificate(get_der_encoded_fake_ocsp_response_cert());
-    assert_eq!(
-        extract_sct_list_from_ocsp_response(
-            f.test_cert.cert_buffer(),
-            subject_cert.serial_number(),
-            &get_der_encoded_fake_ocsp_response(),
-        ),
-        None
-    );
 }

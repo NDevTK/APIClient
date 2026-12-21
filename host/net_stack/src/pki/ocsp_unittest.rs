@@ -7,14 +7,18 @@ use base64::Engine as _;
 
 use super::cert_errors::CertErrors;
 use super::ocsp::{
-    OcspRevocationStatus, OcspVerifyResponseStatus, check_ocsp_der, create_ocsp_get_url,
-    create_ocsp_request,
+    OcspRevocationStatus, OcspVerifyResponseStatus, check_ocsp, check_ocsp_der,
+    create_ocsp_get_url, create_ocsp_request,
 };
 use super::parse_certificate::ParseCertificateOptions;
 use super::parsed_certificate::ParsedCertificate;
-use super::test_helpers::{read_test_data_from_pem_file, required};
+use super::signature_algorithm::SignatureAlgorithm;
+use super::test_helpers::{SigAlgCheckerDelegate, read_test_data_from_pem_file, required};
 
 const OCSP_AGE_ONE_WEEK: i64 = 7 * 24 * 60 * 60;
+
+/// Mar 5 00:00:00 2017 GMT.
+const VERIFY_TIME: i64 = 1488672000;
 
 fn file_path(file_name: &str) -> String {
     format!("testdata/ocsp_unittest/{file_name}")
@@ -46,6 +50,13 @@ const TEST_PARAMS: &[(&str, OcspRevocationStatus, OcspVerifyResponseStatus)] = &
     ("ocsp_sign_indirect.pem", Good, Provided),
     ("ocsp_sign_indirect_missing.pem", Unknown, Provided),
     ("ocsp_sign_bad_indirect.pem", Unknown, Provided),
+    (
+        "ocsp_sign_bad_indirect_critical_extension.pem",
+        Unknown,
+        Provided,
+    ),
+    ("ocsp_sign_bad_indirect_wrong_issuer.pem", Unknown, Provided),
+    ("ocsp_sign_bad_indirect_expired.pem", Unknown, Provided),
     ("ocsp_extra_certs.pem", Good, Provided),
     ("has_version.pem", Good, Provided),
     ("responder_name.pem", Good, Provided),
@@ -78,6 +89,22 @@ const TEST_PARAMS: &[(&str, OcspRevocationStatus, OcspVerifyResponseStatus)] = &
     ("invalid_response.pem", Unknown, ParseResponseError),
     ("invalid_response_data.pem", Unknown, ParseResponseDataError),
     ("multiple_response_good_revoked.pem", Revoked, Provided),
+    // A SingleResponse that does not parse ends the search with none matched.
+    (
+        "good_response_invalid_status.pem",
+        Unknown,
+        NoMatchingResponse,
+    ),
+    (
+        "revoke_response_invalid_status.pem",
+        Unknown,
+        NoMatchingResponse,
+    ),
+    (
+        "unknown_response_invalid_status.pem",
+        Unknown,
+        NoMatchingResponse,
+    ),
 ];
 
 /// FromFile for one file: CheckOCSP's two answers, and CreateOCSPRequest against the file's request. Each
@@ -96,8 +123,6 @@ fn from_file(
             required("OCSP REQUEST"),
         ],
     );
-    // Mar 5 00:00:00 2017 GMT
-    const VERIFY_TIME: i64 = 1488672000;
     let result = check_ocsp_der(
         &blocks["OCSP RESPONSE"],
         &blocks["CERTIFICATE"],
@@ -132,6 +157,48 @@ fn check_ocsp_from_file() {
         .flat_map(|&(file, revocation, response)| from_file(file, revocation, response))
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// CheckOCSPDelegateTest.FromFile: the delegate's algorithms bound the response's signature and, for an
+/// authorized responder, its certificate's. good_response.pem is signed with SHA-1, good_response_sha256.pem with
+/// SHA-256, and ocsp_sign_indirect.pem with SHA-1 by a responder whose certificate is signed with SHA-256.
+#[test]
+fn check_ocsp_delegate_from_file() {
+    use SignatureAlgorithm::{RsaPkcs1Sha1, RsaPkcs1Sha256};
+    for (file_name, allowed, expected_revocation_status) in [
+        ("good_response.pem", &[RsaPkcs1Sha1][..], Good),
+        ("good_response.pem", &[RsaPkcs1Sha256], Unknown),
+        ("good_response_sha256.pem", &[RsaPkcs1Sha1], Unknown),
+        ("good_response_sha256.pem", &[RsaPkcs1Sha256], Good),
+        (
+            "ocsp_sign_indirect.pem",
+            &[RsaPkcs1Sha1, RsaPkcs1Sha256],
+            Good,
+        ),
+        ("ocsp_sign_indirect.pem", &[RsaPkcs1Sha1], Unknown),
+    ] {
+        let blocks = read_test_data_from_pem_file(
+            &file_path(file_name),
+            &[
+                required("OCSP RESPONSE"),
+                required("CA CERTIFICATE"),
+                required("CERTIFICATE"),
+            ],
+        );
+        let result = check_ocsp(
+            &blocks["OCSP RESPONSE"],
+            &parse_certificate(&blocks["CERTIFICATE"]),
+            &parse_certificate(&blocks["CA CERTIFICATE"]),
+            VERIFY_TIME,
+            Some(OCSP_AGE_ONE_WEEK),
+            &mut SigAlgCheckerDelegate::new(allowed),
+        );
+        assert_eq!(
+            result.revocation_status, expected_revocation_status,
+            "{file_name} with {allowed:?}"
+        );
+        assert_eq!(result.response_status, Provided, "{file_name}");
+    }
 }
 
 /// kGetURLTestParams, whose fourth and fifth strings are one by C++ literal concatenation (no comma between

@@ -4,11 +4,13 @@
 //! types below are §4.2.1's unless named otherwise. Parsed views borrow from the response's bytes, and nothing
 //! in them is verified until it is parsed in turn.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use base64::Engine as _;
 
-use super::cert_errors::CertErrors;
+use super::cert_errors::{CertErrors, CertPathErrors};
+use super::encode_values::encode_posix_time_as_generalized_time;
 use super::extended_key_usage::OCSP_SIGNING;
 use super::parse_certificate::{ParseCertificateOptions, parse_extensions};
 use super::parse_values::{BitString, GeneralizedTime, parse_uint8};
@@ -17,6 +19,12 @@ use super::parser::Parser;
 use super::revocation_util::check_revocation_date_valid;
 use super::signature_algorithm::{
     DigestAlgorithm, SignatureAlgorithm, parse_hash_algorithm, parse_signature_algorithm,
+};
+use super::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
+use super::trust_store::{CertificateTrust, TrustAnchor};
+use super::verify_certificate_chain::{
+    InitialAnyPolicyInhibit, InitialExplicitPolicy, InitialPolicyMappingInhibit, KeyPurpose,
+    VerifyCertificateChainDelegate, verify_certificate_chain,
 };
 use super::verify_name_match::verify_name_match;
 use super::verify_signed_data::verify_signed_data;
@@ -248,7 +256,7 @@ fn parse_revoked_info(raw_tlv: &[u8]) -> Option<(GeneralizedTime, Option<Revocat
 }
 
 /// ParseCertStatus: `CertStatus ::= CHOICE { good [0] IMPLICIT NULL, revoked [1] IMPLICIT RevokedInfo,
-/// unknown [2] IMPLICIT UnknownInfo }`. As BoringSSL does, the contents of good and unknown are not read.
+/// unknown [2] IMPLICIT UnknownInfo }`, where good and unknown are empty.
 fn parse_cert_status(raw_tlv: &[u8]) -> Option<OcspCertStatus> {
     let mut parser = Parser::new(raw_tlv);
     let (status_tag, status) = parser.read_tag_and_value()?;
@@ -257,14 +265,14 @@ fn parse_cert_status(raw_tlv: &[u8]) -> Option<OcspCertStatus> {
         revocation_time: None,
         revocation_reason: None,
     };
-    if status_tag == CBS_ASN1_CONTEXT_SPECIFIC {
+    if status_tag == CBS_ASN1_CONTEXT_SPECIFIC && status.is_empty() {
         out.status = OcspRevocationStatus::Good;
     } else if status_tag == CBS_ASN1_CONTEXT_SPECIFIC | CBS_ASN1_CONSTRUCTED | 1 {
         out.status = OcspRevocationStatus::Revoked;
         let (revocation_time, revocation_reason) = parse_revoked_info(status)?;
         out.revocation_time = Some(revocation_time);
         out.revocation_reason = revocation_reason;
-    } else if status_tag != CBS_ASN1_CONTEXT_SPECIFIC | 2 {
+    } else if status_tag != CBS_ASN1_CONTEXT_SPECIFIC | 2 || !status.is_empty() {
         return None;
     }
     (!parser.has_more()).then_some(out)
@@ -513,42 +521,53 @@ fn check_responder_id_matches_certificate(id: &ResponderId<'_>, cert: &ParsedCer
     }
 }
 
-/// VerifyAuthorizedResponderCert (§4.2.2.2 Authorized Responders): `responder_certificate` is signed by
-/// `issuer_certificate` and lists id-kp-OCSPSigning. BoringSSL checks nothing else of it: not its validity,
-/// its signature algorithm against policy, nor its revocation.
+/// VerifyAuthorizedResponderCert (§4.2.2.2 Authorized Responders): `responder_certificate` lists
+/// id-kp-OCSPSigning and verifies at `verify_time_epoch_seconds` as a chain of itself and `issuer_certificate`, by
+/// RFC 5280's rules and `delegate`'s policy. Its own revocation is not checked.
 fn verify_authorized_responder_cert(
-    responder_certificate: &ParsedCertificate,
-    issuer_certificate: &ParsedCertificate,
+    responder_certificate: &Arc<ParsedCertificate>,
+    issuer_certificate: &Arc<ParsedCertificate>,
+    verify_time_epoch_seconds: i64,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> bool {
-    let Some(signature_algorithm) = responder_certificate.signature_algorithm() else {
+    let Some(verify_time) = encode_posix_time_as_generalized_time(verify_time_epoch_seconds) else {
         return false;
     };
-    if !verify_signed_data(
-        signature_algorithm,
-        responder_certificate.tbs_certificate_tlv(),
-        responder_certificate.signature_value(),
-        issuer_certificate.tbs().spki_tlv,
+    let mut errors = CertPathErrors::new();
+    verify_certificate_chain(
+        &vec![responder_certificate.clone(), issuer_certificate.clone()],
+        &TrustAnchor::new(CertificateTrust::for_trust_anchor()),
+        delegate,
+        &verify_time,
+        KeyPurpose::AnyEku,
+        InitialExplicitPolicy::False,
+        &BTreeSet::new(),
+        InitialPolicyMappingInhibit::False,
+        InitialAnyPolicyInhibit::False,
         None,
-    ) {
-        return false;
-    }
-    responder_certificate
-        .extended_key_usage()
-        .is_some_and(|ekus| ekus.contains(&OCSP_SIGNING))
+        &mut errors,
+    );
+    !errors.contains_high_severity_errors()
+        && responder_certificate
+            .extended_key_usage()
+            .is_some_and(|ekus| ekus.contains(&OCSP_SIGNING))
 }
 
-/// VerifyOCSPResponseSignatureGivenCert: `cert`'s key signed the ResponseData.
+/// VerifyOCSPResponseSignatureGivenCert: `cert`'s key signed the ResponseData, with an algorithm `delegate`
+/// accepts.
 fn verify_ocsp_response_signature_given_cert(
     response: &BasicOcspResponse<'_>,
     cert: &ParsedCertificate,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> bool {
-    verify_signed_data(
-        response.signature_algorithm,
-        response.data,
-        &response.signature,
-        cert.tbs().spki_tlv,
-        None,
-    )
+    delegate.is_signature_algorithm_acceptable(response.signature_algorithm, &mut CertErrors::new())
+        && verify_signed_data(
+            response.signature_algorithm,
+            response.data,
+            &response.signature,
+            cert.tbs().spki_tlv,
+            delegate.get_verify_cache(),
+        )
 }
 
 /// VerifyOCSPResponseSignature (§4.2.2.2 Authorized Responders): the responder the ResponderID names signed the response,
@@ -557,18 +576,25 @@ fn verify_ocsp_response_signature_given_cert(
 fn verify_ocsp_response_signature(
     response: &BasicOcspResponse<'_>,
     response_data: &OcspResponseData<'_>,
-    issuer_certificate: &ParsedCertificate,
+    issuer_certificate: &Arc<ParsedCertificate>,
+    verify_time_epoch_seconds: i64,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> bool {
     if check_responder_id_matches_certificate(&response_data.responder_id, issuer_certificate)
-        && verify_ocsp_response_signature_given_cert(response, issuer_certificate)
+        && verify_ocsp_response_signature_given_cert(response, issuer_certificate, delegate)
     {
         return true;
     }
     response.certs.iter().flatten().any(|responder_cert_tlv| {
         ocsp_parse_certificate(responder_cert_tlv).is_some_and(|responder| {
             check_responder_id_matches_certificate(&response_data.responder_id, &responder)
-                && verify_authorized_responder_cert(&responder, issuer_certificate)
-                && verify_ocsp_response_signature_given_cert(response, &responder)
+                && verify_authorized_responder_cert(
+                    &responder,
+                    issuer_certificate,
+                    verify_time_epoch_seconds,
+                    delegate,
+                )
+                && verify_ocsp_response_signature_given_cert(response, &responder, delegate)
         })
     })
 }
@@ -654,19 +680,15 @@ fn get_revocation_status_for_cert(
     result
 }
 
-/// The certificate and issuer check_ocsp's two forms take.
-enum CertPair<'a> {
-    Parsed(&'a ParsedCertificate, &'a ParsedCertificate),
-    Der(&'a [u8], &'a [u8]),
-}
-
 /// CheckOCSP's shared body: the response's revocation status for the certificate, and its details. The
 /// signature is checked last, so a response whose signature fails keeps the details of its SingleResponses.
 fn check_ocsp_internal(
     raw_response: &[u8],
-    certs: CertPair<'_>,
+    certificate: Option<&ParsedCertificate>,
+    issuer_certificate: Option<&Arc<ParsedCertificate>>,
     verify_time_epoch_seconds: i64,
     max_age_seconds: Option<i64>,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> OcspVerifyResult {
     let unknown = |response_status| OcspVerifyResult {
         response_status,
@@ -694,21 +716,8 @@ fn check_ocsp_internal(
     {
         return unknown(details);
     }
-    let parsed;
-    let (certificate, issuer_certificate) = match certs {
-        CertPair::Parsed(certificate, issuer_certificate) => (certificate, issuer_certificate),
-        CertPair::Der(certificate_der, issuer_certificate_der) => {
-            match (
-                ocsp_parse_certificate(certificate_der),
-                ocsp_parse_certificate(issuer_certificate_der),
-            ) {
-                (Some(certificate), Some(issuer_certificate)) => {
-                    parsed = (certificate, issuer_certificate);
-                    (&*parsed.0, &*parsed.1)
-                }
-                _ => return unknown(OcspVerifyResponseStatus::NotChecked),
-            }
-        }
+    let (Some(certificate), Some(issuer_certificate)) = (certificate, issuer_certificate) else {
+        return unknown(OcspVerifyResponseStatus::NotChecked);
     };
     if response_data.produced_at < certificate.tbs().validity_not_before
         || response_data.produced_at > certificate.tbs().validity_not_after
@@ -724,7 +733,13 @@ fn check_ocsp_internal(
         max_age_seconds,
         &mut response_status,
     );
-    if !verify_ocsp_response_signature(&basic, &response_data, issuer_certificate) {
+    if !verify_ocsp_response_signature(
+        &basic,
+        &response_data,
+        issuer_certificate,
+        verify_time_epoch_seconds,
+        delegate,
+    ) {
         return unknown(response_status);
     }
     OcspVerifyResult {
@@ -736,23 +751,28 @@ fn check_ocsp_internal(
 /// CheckOCSP: the revocation status `raw_response`, a DER OCSPResponse, gives `certificate`, which
 /// `issuer_certificate` issued on a path already verified: Good or Revoked only from an up-to-date, matching
 /// and correctly signed response, Unknown otherwise, with the response's status beside it. A response older than
-/// `max_age_seconds` (from its thisUpdate) is out of date.
+/// `max_age_seconds` (from its thisUpdate) is out of date. `delegate` states which signature algorithms the
+/// response and an authorized responder's certificate may use, and holds the signature cache.
 pub fn check_ocsp(
     raw_response: &[u8],
     certificate: &ParsedCertificate,
-    issuer_certificate: &ParsedCertificate,
+    issuer_certificate: &Arc<ParsedCertificate>,
     verify_time_epoch_seconds: i64,
     max_age_seconds: Option<i64>,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
 ) -> OcspVerifyResult {
     check_ocsp_internal(
         raw_response,
-        CertPair::Parsed(certificate, issuer_certificate),
+        Some(certificate),
+        Some(issuer_certificate),
         verify_time_epoch_seconds,
         max_age_seconds,
+        delegate,
     )
 }
 
 /// CheckOCSP over DER certificates, parsed as a response's certs are; NotChecked when either does not parse.
+/// SHA-1 signatures are accepted.
 pub fn check_ocsp_der(
     raw_response: &[u8],
     certificate_der: &[u8],
@@ -762,9 +782,11 @@ pub fn check_ocsp_der(
 ) -> OcspVerifyResult {
     check_ocsp_internal(
         raw_response,
-        CertPair::Der(certificate_der, issuer_certificate_der),
+        ocsp_parse_certificate(certificate_der).as_deref(),
+        ocsp_parse_certificate(issuer_certificate_der).as_ref(),
         verify_time_epoch_seconds,
         max_age_seconds,
+        &mut SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1),
     )
 }
 

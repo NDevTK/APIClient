@@ -17,6 +17,9 @@ use apiclient_net_stack::pki::ocsp::{
 };
 use apiclient_net_stack::pki::parse_certificate::ParseCertificateOptions;
 use apiclient_net_stack::pki::parsed_certificate::ParsedCertificate;
+use apiclient_net_stack::pki::simple_path_builder_delegate::{
+    DigestPolicy, SimplePathBuilderDelegate,
+};
 use apiclient_net_stack::ssl::bytestring::Cbs;
 
 use libfuzzer_sys::fuzz_target;
@@ -63,7 +66,14 @@ fuzz_target!(|input: &[u8]| {
     let (Some(cert), Some(issuer)) = (parse(cert_der.data()), parse(issuer_der.data())) else {
         return;
     };
-    let parsed = check_ocsp(response.data(), &cert, &issuer, VERIFY_TIME, max_age);
+    let parsed = check_ocsp(
+        response.data(),
+        &cert,
+        &issuer,
+        VERIFY_TIME,
+        max_age,
+        &mut SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1),
+    );
     assert_eq!(parsed.response_status, from_der.response_status);
     assert_eq!(parsed.revocation_status, from_der.revocation_status);
     let _ = create_ocsp_request(&cert, &issuer);

@@ -20,6 +20,9 @@ use apiclient_net_stack::pki::parse_certificate::{
     CRL_DISTRIBUTION_POINTS_OID, ParseCertificateOptions, parse_crl_distribution_points,
 };
 use apiclient_net_stack::pki::parsed_certificate::{ParsedCertificate, ParsedCertificateList};
+use apiclient_net_stack::pki::simple_path_builder_delegate::{
+    DigestPolicy, SimplePathBuilderDelegate,
+};
 use apiclient_net_stack::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_SEQUENCE, Cbb, Cbs};
 
 use libfuzzer_sys::fuzz_target;
@@ -84,7 +87,15 @@ fuzz_target!(|input: &[u8]| {
         .and_then(|points| points.into_iter().next())
         .unwrap_or_default();
     let max_age = (flags & 1 != 0).then_some(7 * 24 * 60 * 60);
-    let status = check_crl(crl, &chain, 0, &cert_dp, VERIFY_TIME, max_age);
+    let status = check_crl(
+        crl,
+        &chain,
+        0,
+        &cert_dp,
+        VERIFY_TIME,
+        max_age,
+        &mut SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1),
+    );
     if status != CrlRevocationStatus::Unknown {
         let (tbs, _, _) = parse_crl_certificate_list(crl).expect("a verdict parsed the CRL");
         let tbs = parse_crl_tbs_cert_list(tbs).expect("a verdict parsed the TBSCertList");

@@ -10,8 +10,7 @@ use std::sync::Arc;
 
 use super::ct_log_verifier::CtLogVerifier;
 use super::ct_objects_extractor::{
-    extract_embedded_sct_list, extract_sct_list_from_ocsp_response, get_precert_signed_entry,
-    get_x509_signed_entry,
+    extract_embedded_sct_list, get_precert_signed_entry, get_x509_signed_entry,
 };
 use super::ct_serialization::{decode_sct_list, decode_signed_certificate_timestamp};
 use super::ct_verifier::CtVerifier;
@@ -21,7 +20,6 @@ use super::signed_certificate_timestamp_and_status::{
     SignedCertificateTimestampAndStatus, SignedCertificateTimestampAndStatusList,
 };
 use super::x509_certificate::X509Certificate;
-use crate::base::features;
 use crate::base::time::{Time, TimeDelta};
 use crate::ssl::bytestring::Cbs;
 
@@ -101,12 +99,10 @@ impl MultiLogCtVerifier {
 
 impl CtVerifier for MultiLogCtVerifier {
     /// Verify: the embedded SCTs over the precertificate entry, which needs the issuer, the first
-    /// intermediate; then the stapled OCSP response's (read only without kCertificateTransparencyIgnoreOcspScts)
-    /// and the TLS extension's over the certificate's own entry.
+    /// intermediate; then the TLS extension's over the certificate's own entry.
     fn verify(
         &self,
         cert: &X509Certificate,
-        stapled_ocsp_response: &[u8],
         sct_list_from_tls_extension: &[u8],
         current_time: Time,
         output_scts: &mut SignedCertificateTimestampAndStatusList,
@@ -127,31 +123,7 @@ impl CtVerifier for MultiLogCtVerifier {
             );
         }
 
-        // A response without a list for this certificate adds nothing, as the empty list C++ keeps would not.
-        let sct_list_from_ocsp = match issuer {
-            Some(issuer)
-                if !stapled_ocsp_response.is_empty()
-                    && !features::CERTIFICATE_TRANSPARENCY_IGNORE_OCSP_SCTS =>
-            {
-                extract_sct_list_from_ocsp_response(
-                    issuer,
-                    cert.serial_number(),
-                    stapled_ocsp_response,
-                )
-            }
-            _ => None,
-        };
-
         let x509_entry = get_x509_signed_entry(cert.cert_buffer());
-        if let Some(sct_list_from_ocsp) = sct_list_from_ocsp {
-            self.verify_scts(
-                &sct_list_from_ocsp,
-                &x509_entry,
-                Origin::FromOcspResponse,
-                current_time,
-                output_scts,
-            );
-        }
         self.verify_scts(
             sct_list_from_tls_extension,
             &x509_entry,

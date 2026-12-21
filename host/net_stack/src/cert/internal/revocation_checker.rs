@@ -14,6 +14,7 @@ use crate::pki::cert_errors::{CertErrors, CertPathErrors, Severity};
 use crate::pki::common_cert_errors as cert_errors;
 use crate::pki::ocsp::{OcspRevocationStatus, OcspVerifyResult, check_ocsp};
 use crate::pki::parsed_certificate::ParsedCertificateList;
+use crate::pki::verify_certificate_chain::VerifyCertificateChainDelegate;
 
 /// The release arm's error where the residual above is reached; Chrome has no such error.
 pub static REVOCATION_CHECK_NOT_BUILT: CertErrorId =
@@ -52,6 +53,7 @@ fn check_cert_revocation(
     stapled_ocsp_response: &[u8],
     max_age_seconds: Option<i64>,
     current_time: Time,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
     cert_errors: &mut CertErrors,
     stapled_ocsp_verify_result: Option<&mut OcspVerifyResult>,
 ) -> bool {
@@ -66,6 +68,7 @@ fn check_cert_revocation(
             issuer_cert,
             current_time.to_time_t(),
             max_age_seconds,
+            delegate,
         );
         if let Some(stapled_ocsp_verify_result) = stapled_ocsp_verify_result {
             *stapled_ocsp_verify_result = result;
@@ -92,13 +95,14 @@ fn check_cert_revocation(
 
 /// CheckValidatedChainRevocation: `certs` is a validated chain, leaf first. Checks run from the root towards
 /// the leaf, skipping the anchor (only the CRLSet revokes an anchor), and stop at the first failure. Only the
-/// leaf has a stapled response; `stapled_ocsp_verify_result` is reset, then holds its verification if one was
+/// leaf has a stapled response, whose signatures `delegate`'s policy bounds; `stapled_ocsp_verify_result` is reset, then holds its verification if one was
 /// checked.
 pub fn check_validated_chain_revocation(
     certs: &ParsedCertificateList,
     policy: &RevocationPolicy,
     stapled_leaf_ocsp_response: &[u8],
     current_time: Time,
+    delegate: &mut dyn VerifyCertificateChainDelegate,
     errors: &mut CertPathErrors,
     stapled_ocsp_verify_result: &mut OcspVerifyResult,
 ) {
@@ -124,6 +128,7 @@ pub fn check_validated_chain_revocation(
             stapled_ocsp,
             max_age_seconds,
             current_time,
+            delegate,
             errors.get_errors_for_cert(i),
             (i == 0).then_some(&mut *stapled_ocsp_verify_result),
         );
@@ -190,6 +195,7 @@ mod tests {
     use crate::pki::ocsp::OcspVerifyResponseStatus;
     use crate::pki::parse_certificate::ParseCertificateOptions;
     use crate::pki::parsed_certificate::ParsedCertificate;
+    use crate::pki::simple_path_builder_delegate::{DigestPolicy, SimplePathBuilderDelegate};
     use crate::pki::test_helpers::{read_test_data_from_pem_file, required};
 
     /// Mar 5 00:00:00 2017 GMT, ocsp_unittest's verification time.
@@ -230,6 +236,7 @@ mod tests {
             &NO_REVOCATION_CHECKING,
             &blocks["OCSP RESPONSE"],
             Time::from_time_t(VERIFY_TIME),
+            &mut SimplePathBuilderDelegate::new(1024, DigestPolicy::WeakAllowSha1),
             &mut errors,
             &mut result,
         );

@@ -1,9 +1,8 @@
 //! net/cert's Certificate Transparency parsers over server bytes: ct_serialization's SCT list, SCT and
-//! DigitallySigned decoders, ct_objects_extractor's readers of the SCT list in a certificate and in a stapled
-//! OCSP response, MultiLogCTVerifier over all of them, and ChromeCTPolicyEnforcer's reading of the verified SCTs'
-//! extensions. The whole input is decoded as each encoding; then it is read as four u16-length-prefixed parts, a
-//! certificate, its issuer, a stapled OCSP response and the TLS extension's SCT list, which the verifier checks
-//! against Chrome's built-in logs and the policy judges.
+//! DigitallySigned decoders, ct_objects_extractor's reader of the SCT list in a certificate, MultiLogCTVerifier
+//! over both, and ChromeCTPolicyEnforcer's reading of the verified SCTs' extensions. The whole input is decoded
+//! as each encoding; then it is read as three u16-length-prefixed parts, a certificate, its issuer and the TLS
+//! extension's SCT list, which the verifier checks against Chrome's built-in logs and the policy judges.
 //!
 //! Nothing panics; an SCT that decodes encodes back to the bytes it was read from unless its timestamp clamped at
 //! base::Time::Max; an SCT the verifier passes is from a known log and dated within the grace period; a chain
@@ -16,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use apiclient_net_stack::base::time::TimeDelta;
 use apiclient_net_stack::cert::ct_log_verifier::CtLogVerifier;
 use apiclient_net_stack::cert::ct_objects_extractor::{
-    extract_embedded_sct_list, extract_sct_list_from_ocsp_response, get_precert_signed_entry,
+    extract_embedded_sct_list, get_precert_signed_entry,
 };
 use apiclient_net_stack::cert::ct_policy_enforcer::CtPolicyEnforcer;
 use apiclient_net_stack::cert::ct_policy_status::CtPolicyCompliance;
@@ -67,8 +66,7 @@ fuzz_target!(|input: &[u8]| {
     let _ = extract_embedded_sct_list(input);
 
     let mut reader = Cbs::new(input);
-    let (Some(cert), Some(issuer), Some(ocsp), Some(tls)) = (
-        reader.get_u16_length_prefixed(),
+    let (Some(cert), Some(issuer), Some(tls)) = (
         reader.get_u16_length_prefixed(),
         reader.get_u16_length_prefixed(),
         reader.get_u16_length_prefixed(),
@@ -76,7 +74,6 @@ fuzz_target!(|input: &[u8]| {
         return;
     };
     let _ = get_precert_signed_entry(cert.data(), issuer.data());
-    let _ = extract_sct_list_from_ocsp_response(issuer.data(), cert.data(), ocsp.data());
     let Some(x509) =
         X509Certificate::create_from_buffer(Arc::from(cert.data()), vec![Arc::from(issuer.data())])
     else {
@@ -86,7 +83,7 @@ fuzz_target!(|input: &[u8]| {
     let current_time = get_log_list_timestamp();
     let verifier = MultiLogCtVerifier::new(logs);
     let mut scts = Vec::new();
-    verifier.verify(&x509, ocsp.data(), tls.data(), current_time, &mut scts);
+    verifier.verify(&x509, tls.data(), current_time, &mut scts);
     let verified_scts: Vec<_> = scts
         .iter()
         .filter(|sct| sct.status == SctVerifyStatus::Ok)

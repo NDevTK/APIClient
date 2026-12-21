@@ -51,7 +51,6 @@ impl CtVerifier for NoScts {
         &self,
         _: &X509Certificate,
         _: &[u8],
-        _: &[u8],
         _: Time,
         _: &mut SignedCertificateTimestampAndStatusList,
     ) {

@@ -1,7 +1,6 @@
 //! net/cert/multi_log_ct_verifier_unittest.cc at 155.0.8059.84 over net/data/ssl/certificates' ct-test-embedded
 //! chains. Not ported: the NetLog and histogram assertions (CheckForEmbeddedSCTInNetLog,
-//! CountsSingleEmbeddedSCTInOriginsHistogram), as the stack has neither, and ExtractsSCTFromOCSPResponse, which
-//! turns kCertificateTransparencyIgnoreOcspScts off and asserts only on the NetLog.
+//! CountsSingleEmbeddedSCTInOriginsHistogram), as the stack has neither.
 
 use std::sync::Arc;
 
@@ -45,18 +44,17 @@ fn set_up() -> Fixture {
 fn verify(
     verifier: &MultiLogCtVerifier,
     cert: &X509Certificate,
-    ocsp: &[u8],
     tls: &[u8],
     current_time: Time,
 ) -> SignedCertificateTimestampAndStatusList {
     let mut scts = Vec::new();
-    verifier.verify(cert, ocsp, tls, current_time, &mut scts);
+    verifier.verify(cert, tls, current_time, &mut scts);
     scts
 }
 
 /// CheckPrecertificateVerification without its NetLog half: one embedded SCT from the test log verifies.
 fn check_precertificate_verification(f: &Fixture, chain: &X509Certificate) -> bool {
-    let scts = verify(&f.verifier, chain, b"", b"", now());
+    let scts = verify(&f.verifier, chain, b"", now());
     check_for_single_verified_sct_in_result(&scts, LOG_DESCRIPTION)
         && check_for_sct_origin(&scts, Origin::Embedded)
 }
@@ -92,13 +90,7 @@ fn verifies_embedded_sct_with_intermediate_and_pre_ca() {
 #[test]
 fn verifies_sct_over_x509_cert() {
     let f = set_up();
-    let scts = verify(
-        &f.verifier,
-        &f.chain,
-        b"",
-        &get_sct_list_for_testing(),
-        now(),
-    );
+    let scts = verify(&f.verifier, &f.chain, &get_sct_list_for_testing(), now());
     assert!(check_for_single_verified_sct_in_result(
         &scts,
         LOG_DESCRIPTION
@@ -112,7 +104,7 @@ fn fresh_scts_only_accepted_within_grace_period() {
     let sct_list = get_sct_list_for_testing();
 
     // The SCT verifies at now().
-    let scts = verify(&f.verifier, &f.chain, b"", &sct_list, now());
+    let scts = verify(&f.verifier, &f.chain, &sct_list, now());
     assert_eq!(scts.len(), 1);
     let sct_timestamp = scts[0].sct.timestamp;
 
@@ -120,7 +112,6 @@ fn fresh_scts_only_accepted_within_grace_period() {
     let graced_scts = verify(
         &f.verifier,
         &f.chain,
-        b"",
         &sct_list,
         sct_timestamp - TimeDelta::from_seconds(50),
     );
@@ -131,7 +122,6 @@ fn fresh_scts_only_accepted_within_grace_period() {
     let too_far_scts = verify(
         &f.verifier,
         &f.chain,
-        b"",
         &sct_list,
         sct_timestamp - TimeDelta::from_seconds(70),
     );
@@ -145,30 +135,10 @@ fn identifies_sct_from_unknown_log() {
     let scts = verify(
         &f.verifier,
         &f.chain,
-        b"",
         &get_sct_list_with_invalid_sct(),
         now(),
     );
     assert_eq!(scts.len(), 1);
     assert_eq!(scts[0].sct.log_description, "");
     assert_eq!(scts[0].status, SctVerifyStatus::LogUnknown);
-}
-
-/// IgnoresSCTFromOCSPResponseWhenFlagEnabled at the feature's default: the stapled response adds no SCT.
-#[test]
-fn ignores_sct_from_ocsp_response_when_flag_enabled() {
-    let f = set_up();
-    let subject_cert = X509Certificate::create_from_buffer(
-        get_der_encoded_fake_ocsp_response_cert().into(),
-        vec![get_der_encoded_fake_ocsp_response_issuer_cert().into()],
-    )
-    .expect("the fake OCSP certificates parse");
-    let scts = verify(
-        &f.verifier,
-        &subject_cert,
-        &get_der_encoded_fake_ocsp_response(),
-        b"",
-        now(),
-    );
-    assert!(scts.is_empty());
 }
