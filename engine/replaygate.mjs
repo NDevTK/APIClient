@@ -61,6 +61,7 @@ function run(doc, mode, extra) {
   return { ok, timedOut: timedOut || notAsked || notReached, rc: r.status,
            why: ok ? "" : timedOut ? `timed out at ${timeout} s` : notAsked ? "not asked: no pick reached the residue"
              : notReached ? `not reached: ${failing.join(", ")}`
+             : r.status > 128 ? `ended by signal ${r.status - 128}`
              : (stop ?? `exit ${r.status}`).trim().slice(0, 200), log,
            events: Number([...text.matchAll(/^@HEVENTS \{"schedEvents":(\d+)/gm)].pop()?.[1] ?? 0) };
 }

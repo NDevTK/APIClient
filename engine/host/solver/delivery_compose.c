@@ -65,15 +65,17 @@ void delivery_compose_set_owner(DeliveryCompose *dc, uint32_t owner) { dc->owner
 uint32_t delivery_compose_owner(const DeliveryCompose *dc) { return dc->owner; }
 int delivery_compose_slots(const DeliveryCompose *dc) { return dc->n; }
 
-/* What `dc` holds of its progress, given back; its count, seal, owner and recipe are kept. */
+/* What `dc` holds of its progress, given back; its count, seal, owner and recipe are kept. A parked composition
+   holds its bytes alone, so it has no slots to walk. */
 static void release(DeliveryCompose *dc)
 {
-    free(dc->parked);
-    for (int i = 0; i < dc->n; i++) {
+    DCHECK((dc->parked != NULL) == (dc->c == NULL), "a delivery holds both its slots and their parked bytes, or neither");
+    for (int i = 0; dc->parked == NULL && i < dc->n; i++) {
         concolic_compose_free(dc->c[i]);
         free(dc->label[i]);
         free(dc->val[i]);
     }
+    free(dc->parked);
     free(dc->c); free(dc->label); free(dc->val); free(dc->fallback);
     *dc = (DeliveryCompose){ .n = dc->n, .sealed = dc->sealed, .owner = dc->owner, .recipe = dc->recipe,
                              .recipe_n = dc->recipe_n };
