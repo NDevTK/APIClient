@@ -1590,18 +1590,25 @@ char *cssom_declared_value(const char *text, size_t len, const char *name)
     return cssd_value_in_block(text, len, name, NULL, true);
 }
 
-char *cssom_declared_descriptor_value(const char *text, size_t len, const char *name, CssomBlockContext context)
+void cssom_declared_descriptor_values(const char *text, size_t len, CssomBlockContext context,
+                                      const char *const *names, size_t n, char **out)
 {
     CssDecls d = { 0 };
-    char *out;
 
     DCHECK(g_ready, "a descriptor block was read before cssom_init built the parser it goes through");
-    DCHECK(name != NULL && CSSD_BLOCK_DECLARES_DESCRIPTORS(context),
-           "a descriptor was asked of no name, or of a block whose context declares properties");
+    DCHECK(names != NULL && out != NULL && n > 0 && CSSD_BLOCK_DECLARES_DESCRIPTORS(context),
+           "descriptors were asked for no names, or of a block whose context declares properties");
     d.context = context;
     cssd_decls_from_text(text, len, &d);
-    out = cssd_value_in_decls(&d, name, NULL);
+    for (size_t i = 0; i < n; i++) out[i] = cssd_value_in_decls(&d, names[i], NULL);
     cssd_decls_free(&d);
+}
+
+char *cssom_declared_descriptor_value(const char *text, size_t len, const char *name, CssomBlockContext context)
+{
+    char *out;
+
+    cssom_declared_descriptor_values(text, len, context, &name, 1, &out);
     return out;
 }
 

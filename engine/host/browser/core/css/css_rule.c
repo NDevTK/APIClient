@@ -5964,48 +5964,45 @@ void css_rule_font_face_free(CssRuleFontFace *f)
    matching: "@font-face rules require a font-family and src descriptor". */
 static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRuleData *r)
 {
+    enum { FAMILY, SRC, UNICODE_RANGE, WEIGHT, STYLE, WIDTH, STRETCH, DESCRIPTORS };
+    static const char *const DESCRIPTOR[DESCRIPTORS] = {
+        [FAMILY] = "font-family", [SRC] = "src", [UNICODE_RANGE] = "unicode-range", [WEIGHT] = "font-weight",
+        [STYLE] = "font-style", [WIDTH] = "font-width", [STRETCH] = "font-stretch",
+    };
     CssFontFamilyList names = { 0 };
     CssRuleFontFace f = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-    char *block, *family, *src;
-    size_t len;
+    char *block, *v[DESCRIPTORS];
     bool parsed;
+    int i;
 
     DCHECK(JS_IsString(r->block_text), "an `@font-face` record lacks the block text its constructor always writes");
+    /* One parse for the whole block: a `src` may carry its font as a `data:` URL. */
     block = rule_field_cstr(ctx, r->block_text);
-    len = strlen(block);
-    family = cssom_declared_descriptor_value(block, len, "font-family", CSSOM_BLOCK_FONT_FACE);
-    src = cssom_declared_descriptor_value(block, len, "src", CSSOM_BLOCK_FONT_FACE);
-    if (family == NULL || src == NULL) {
-        free(family);
-        free(src);
-        free(block);
-        return;
-    }
+    cssom_declared_descriptor_values(block, strlen(block), CSSOM_BLOCK_FONT_FACE, DESCRIPTOR, DESCRIPTORS, v);
+    free(block);
     /* The stored descriptor is css-fonts-4 §4.2's one `<font-family-name>`, read through the property's list
        grammar as a list of one. That grammar reads an unquoted generic keyword as a generic family, which no
        `<font-family-name>` of an element's list matches, so such a rule defines no family a walk can reach. */
-    parsed = css_font_family_list(family, &names);
-    DCHECKF(parsed && names.n == 1,
+    parsed = v[FAMILY] != NULL && v[SRC] != NULL && css_font_family_list(v[FAMILY], &names);
+    DCHECKF(v[FAMILY] == NULL || v[SRC] == NULL || (parsed && names.n == 1),
             "an `@font-face` rule's stored `font-family` descriptor `%s` is not one item of the property's "
-            "list grammar, though the descriptor's grammar admitted it when the block was stored", family);
-    free(family);
+            "list grammar, though the descriptor's grammar admitted it when the block was stored", v[FAMILY]);
     if (!parsed || names.n != 1 || names.v[0].name == NULL) {
         css_font_family_list_free(&names);
-        free(src);
-        free(block);
+        for (i = 0; i < DESCRIPTORS; i++) free(v[i]);
         return;
     }
-    f.src = css_font_src_new(src);
+    free(v[FAMILY]);
+    f.src = css_font_src_new(v[SRC]);
     f.family = names.v[0].name;
     names.v[0].name = NULL;
     css_font_family_list_free(&names);
-    f.unicode_range = cssom_declared_descriptor_value(block, len, "unicode-range", CSSOM_BLOCK_FONT_FACE);
-    f.weight = cssom_declared_descriptor_value(block, len, "font-weight", CSSOM_BLOCK_FONT_FACE);
-    f.style = cssom_declared_descriptor_value(block, len, "font-style", CSSOM_BLOCK_FONT_FACE);
+    f.unicode_range = v[UNICODE_RANGE];
+    f.weight = v[WEIGHT];
+    f.style = v[STYLE];
     /* css-fonts-4 §4.4.1: `font-stretch` is the legacy name alias of the `font-width` descriptor. */
-    f.width = cssom_declared_descriptor_value(block, len, "font-width", CSSOM_BLOCK_FONT_FACE);
-    if (f.width == NULL) f.width = cssom_declared_descriptor_value(block, len, "font-stretch", CSSOM_BLOCK_FONT_FACE);
-    free(block);
+    f.width = v[WIDTH] != NULL ? v[WIDTH] : v[STRETCH];
+    if (v[WIDTH] != NULL) free(v[STRETCH]);
     if (JS_IsObject(r->parent_style_sheet)) {
         JSValue loc = css_style_sheet_location(ctx, r->parent_style_sheet);
 

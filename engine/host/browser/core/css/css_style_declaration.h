@@ -226,6 +226,9 @@ char *cssom_declared_value(const char *text, size_t len, const char *name);
    context, so a descriptor's value is what its grammar serialized. Read as an unrestricted block, a
    descriptor that is no property is re-spelled from its tokens, and `U+0-7F` comes back `U0-7F`. Owned. */
 char *cssom_declared_descriptor_value(const char *text, size_t len, const char *name, CssomBlockContext context);
+/* The same for `n` names out of one parse of the block, each answer in `out` owned by the caller. */
+void cssom_declared_descriptor_values(const char *text, size_t len, CssomBlockContext context,
+                                      const char *const *names, size_t n, char **out);
 
 /* §6.4.3's `style`: a CSSStyleProperties whose DECLARATIONS are `rule`'s — computed flag unset, readonly flag
    unset, parent CSS rule the rule, owner node null. Every read and every write goes back through the rule's own
