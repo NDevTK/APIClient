@@ -76,9 +76,18 @@ pub fn channel() -> (Channel, ChildEnd) {
     (Channel(a), ChildEnd(b))
 }
 
+/// What a read of a channel says of its end. A peer that ended with bytes of ours unread resets a Unix stream where
+/// one that had read them closes it, and Windows breaks the pipe for both: either way the channel has ended.
+pub(crate) fn read_or_end(read: std::io::Result<usize>) -> std::io::Result<usize> {
+    match read {
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Ok(0),
+        read => read,
+    }
+}
+
 impl Read for &Channel {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        (&self.0).read(buf)
+        read_or_end((&self.0).read(buf))
     }
 }
 
@@ -323,4 +332,21 @@ impl Sealed {
 /// through an init of this binary, that init runs here and never returns.
 pub fn enter_reaper_if_requested() {
     backend::enter_reaper_if_requested();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_peer_that_ends_with_bytes_unread_ends_the_channel() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        (&ours).write_all(b"unread").expect("the peer is open");
+        drop(theirs);
+        let mut raw = ours.try_clone().expect("a second handle");
+        let mut chan = &Channel(ours);
+        assert_eq!(chan.read(&mut [0; 8]).expect("the channel's end"), 0);
+        // The reset is reported once, by the read above; what follows is the end of the stream.
+        assert_eq!(raw.read(&mut [0; 8]).expect("the stream's end"), 0);
+    }
 }

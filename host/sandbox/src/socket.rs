@@ -50,7 +50,7 @@ impl crate::Channel {
     /// Reads what has arrived into `buf`, as `Read::read` does, keeping any socket that arrived with it in
     /// `inbox`.
     pub fn read_receiving(&self, buf: &mut [u8], inbox: &mut Inbox) -> std::io::Result<usize> {
-        backend::socket::read_receiving(&self.0, buf, &mut inbox.0)
+        crate::read_or_end(backend::socket::read_receiving(&self.0, buf, &mut inbox.0))
     }
 }
 
