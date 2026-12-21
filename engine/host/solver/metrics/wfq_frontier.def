@@ -256,6 +256,11 @@ METRIC(observed_terms, "observedTerms", GAUGE, "operand", AGENT, "solver/flow.c"
 METRIC(observed_env_members, "observedEnvMembers", GAUGE, "member", AGENT, "solver/flow.c", INT)
 METRIC(observed_oldest, "observedOldest", GAUGE, "member", AGENT, "solver/flow.c", OBJECT)
 METRIC(priced_over_observed, "pricedOverObserved", LIFETIME, "dispatch", PROCESS, "solver/flow.c", INT)
+/* …and the members the thread first reached resting on a priced decision, and on an assumption: whether an assumed
+   world ever ran, which `assumedMembers` (a gauge of the ones standing) cannot say. */
+METRIC(priced_first_picks, "pricedFirstPicks", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
+METRIC(assumed_first_picks, "assumedFirstPicks", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
+IDENTITY_LE(assumed_first_picks, priced_first_picks)
 /* …and what reading the observed class's extremes cost: the asks (that dispatch count's, and the pick ledger's
    per row), the heap roots they read, and the largest class one ask was answered over (a high-water mark), so
    `observedReads / observedAsks` is at most 2 at any class size (solver/flow.c's flow_family_observed). */

@@ -54,6 +54,8 @@ static int64_t g_picks_total = 0;
 /* Dispatches of a priced member made while an indexed observed-class member of its family weighed strictly less:
    lifetime, raised in flow_credit_pick beside `g_picks_total`. */
 static int64_t g_priced_over_observed = 0;
+/* Members first dispatched while resting on a priced decision, and while resting on an assumption: lifetime. */
+static int64_t g_priced_first_picks = 0, g_assumed_first_picks = 0;
 /* The half of that total the frontier no longer holds, which makes the total a partition: the members' gauge sum
    plus this equals `g_picks_total`, asserted at the end of flow_wfq_census and published as `picksDeparted`
    (`WfqCensus.picks_departed`), so flow.h's reading `(picks_lifetime - picks_live) / departures` is checked rather
@@ -3609,7 +3611,11 @@ void flow_credit_pick(Flow *f) {
            "this feeds is taken over the members, so a departed flow's dispatch would be counted nowhere and "
            "the starvation reading would be a fraction of the wrong population");
     /* And the index's count of eligible members never dispatched loses this one, read by the plateau rows. */
-    if (f->picks == 0) flow_ix_first_pick(f);
+    if (f->picks == 0) {
+        flow_ix_first_pick(f);
+        g_priced_first_picks += flow_priced(f) > 0;
+        g_assumed_first_picks += flow_assumed(f) > 0;
+    }
     f->picks++;
     if (flow_outweighs_observed(f)) g_priced_over_observed++;
     /* And the same event counted for the life of the instance: a member that departs takes its share of the
@@ -8884,6 +8890,8 @@ void flow_wfq_census(WfqCensus *out) {
     out->observed_env_members = 0;
     memset(&out->observed_oldest, 0, sizeof out->observed_oldest);
     out->priced_over_observed = g_priced_over_observed;
+    out->priced_first_picks = g_priced_first_picks;
+    out->assumed_first_picks = g_assumed_first_picks;
     out->observed_w_gap = 0.0;
     memset(&out->observed_top_ops, 0, sizeof out->observed_top_ops);
     memset(&out->observed_ops, 0, sizeof out->observed_ops);

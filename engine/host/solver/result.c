@@ -798,6 +798,8 @@ int result_wfq_json(JsonBuf *b) {
     }
     METRIC_SET(observed_env_members, w.observed_env_members);
     METRIC_SET(priced_over_observed, w.priced_over_observed);
+    METRIC_SET(priced_first_picks, w.priced_first_picks);
+    METRIC_SET(assumed_first_picks, w.assumed_first_picks);
     METRIC_SET(observed_asks, flow_observed_asks());
     METRIC_SET(observed_reads, flow_observed_reads());
     METRIC_SET(observed_ask_members_max, flow_observed_ask_members_max());

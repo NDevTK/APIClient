@@ -2045,6 +2045,8 @@ typedef struct {
     /* Lifetime: dispatches of a priced member made while an indexed observed-class member of its family weighed
        strictly less. */
     int64_t priced_over_observed;
+    /* Lifetime: members whose first dispatch found them resting on a priced decision, and on an assumption. */
+    int64_t priced_first_picks, assumed_first_picks;
     double observed_w_gap;
     FlowWeightOperands observed_top_ops, observed_ops;
     /* The same for the assumed worlds: the best weight among members resting on at least one assumption
