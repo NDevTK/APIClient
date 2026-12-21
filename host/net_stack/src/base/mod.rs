@@ -9,6 +9,7 @@ pub mod completion_once_callback;
 pub mod elements_upload_data_stream;
 pub mod escape;
 pub mod features;
+pub mod files;
 pub mod host_port_pair;
 pub mod io_buffer;
 pub mod ip_address;
