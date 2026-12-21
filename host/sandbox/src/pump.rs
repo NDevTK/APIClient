@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Channel, Exit, Sandboxed, backend};
 
@@ -35,6 +35,8 @@ pub enum Next {
     /// A `Waker` of this pump was woken since the last report: another thread of the zone handed this one
     /// something. Any number of wakes before a report is reported once.
     Woken,
+    /// The time `Pump::next_any` was asked to wait until has passed.
+    Due,
 }
 
 /// Wakes the pump that made it from any thread (`Pump::waker`), as the window's thread wakes the session's.
@@ -78,10 +80,10 @@ impl Pump {
     }
 
     /// The next event of any peer, every peer with an event served in turn, or the person's stop request
-    /// once it arrives; None when no peer is left to report one. A peer read here is not also read by its
-    /// handle.
-    pub fn next_any(&self) -> Option<Next> {
-        self.0.borrow_mut().next_any()
+    /// once it arrives, or Due once `until` has passed with neither; None when no peer is left to report one. A
+    /// peer read here is not also read by its handle.
+    pub fn next_any(&self, until: Option<Instant>) -> Option<Next> {
+        self.0.borrow_mut().next_any(until)
     }
 
     /// The person's stop or a `Waker`'s wake, for a zone whose window still takes the person's acts once

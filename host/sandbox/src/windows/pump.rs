@@ -418,8 +418,11 @@ impl Pump {
         self.remove_if_done(id);
     }
 
-    fn turn(&mut self, block: bool) {
-        let nearest = self.peers.values().filter_map(|e| e.deadline).min();
+    /// One wait on the port, at most until the nearest grace runs out or `until` (or not at all with `block`
+    /// false), and the handling of what it reports.
+    fn turn(&mut self, block: bool, until: Option<Instant>) {
+        let graces = self.peers.values().filter_map(|e| e.deadline);
+        let nearest = graces.chain(until).min();
         let ms = match (block, nearest) {
             (false, _) => 0,
             (true, None) => INFINITE,
@@ -469,7 +472,7 @@ impl Pump {
                 e.process.is_some(),
                 "peer {id} was read after its Ended, which is its last event"
             );
-            self.turn(true);
+            self.turn(true, None);
         }
     }
 
@@ -482,11 +485,13 @@ impl Pump {
             if std::mem::take(&mut self.woke) {
                 return Next::Woken;
             }
-            self.turn(true);
+            self.turn(true, None);
         }
     }
 
-    pub(crate) fn next_any(&mut self) -> Option<Next> {
+    /// The next event of any peer, each peer with an event served in turn, or Due once `until` has passed; None
+    /// when the pump holds no peer that can have one.
+    pub(crate) fn next_any(&mut self, until: Option<Instant>) -> Option<Next> {
         loop {
             let after = self.peers.range(self.last_served.wrapping_add(1)..);
             let before = self.peers.range(..=self.last_served);
@@ -512,7 +517,10 @@ impl Pump {
             if std::mem::take(&mut self.woke) {
                 return Some(Next::Woken);
             }
-            self.turn(true);
+            if until.is_some_and(|t| Instant::now() >= t) {
+                return Some(Next::Due);
+            }
+            self.turn(true, until);
         }
     }
 
@@ -525,7 +533,7 @@ impl Pump {
     }
 
     pub(crate) fn poll(&mut self) {
-        self.turn(false);
+        self.turn(false, None);
     }
 
     pub(crate) fn forget(&mut self, id: u64) {
@@ -550,7 +558,7 @@ impl Drop for Pump {
             self.abandon(id);
         }
         while !self.peers.is_empty() {
-            self.turn(true);
+            self.turn(true, None);
         }
         super::platform::forget_stop_port(self.port() as usize);
     }

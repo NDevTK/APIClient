@@ -150,6 +150,23 @@ mod common {
         )
     }
 
+    /// A wait until a time ends at it while the pump's only peer says nothing; the control is the same wait whose
+    /// peer writes before it.
+    fn probe_wait_until() -> Row {
+        let wait = |mode: &str| {
+            let pump = Pump::new();
+            let _peer = peer(&pump, mode);
+            pump.next_any(Some(std::time::Instant::now() + SILENT_FOR))
+        };
+        let (armed, control) = (wait("silent"), wait("hello"));
+        row(
+            "pump: a wait until a time ends at it, whatever its silent peer does",
+            &armed,
+            &control,
+            armed == Some(Next::Due) && matches!(control, Some(Next::Peer(_, PeerEvent::Bytes(_)))),
+        )
+    }
+
     /// The person's stop wakes a pump whose only peer says nothing, at once; the control is the same wait with
     /// no stop, which only the peer's own exit ends. It runs last: the stop request stays raised in this
     /// process.
@@ -165,7 +182,7 @@ mod common {
                     apiclient_sandbox::platform::raise_close_request();
                 })
             });
-            let first = pump.next_any();
+            let first = pump.next_any(None);
             if let Some(r) = raiser {
                 r.join().expect("the raising thread ended");
             }
@@ -377,6 +394,7 @@ mod common {
         let mut rows = vec![
             probe_closed_peer(),
             probe_silent_peer(),
+            probe_wait_until(),
             probe_network_acts(exe),
             probe_handed_socket(exe),
         ];

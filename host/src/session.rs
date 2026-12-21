@@ -470,6 +470,10 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
     }
 }
 
+/// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
+/// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
+const PARTIAL_EVERY: Duration = Duration::from_millis(750);
+
 struct Instance {
     id: InstanceId,
     process: EngineProcess,
@@ -484,7 +488,9 @@ struct Instance {
     path_origin: u64,
     state: State,
     parking: bool,
+    /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
+    partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
     reporter: Reporter,
@@ -507,6 +513,13 @@ struct Instance {
     /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
     /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
+}
+
+impl Instance {
+    /// When its owed partial is read: PARTIAL_EVERY after its last one.
+    fn partial_at(&self) -> Instant {
+        self.last_partial + PARTIAL_EVERY
+    }
 }
 
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
@@ -1749,6 +1762,7 @@ impl Session {
             state: State::Running,
             parking: false,
             last_partial: Instant::now(),
+            partial_owed: false,
             inbox: Vec::new(),
             site,
             left: false,
@@ -1889,6 +1903,7 @@ impl Session {
                 self.person_closed(&out);
                 self.wake_stalled();
             }
+            let partial_due = self.pay_partials(&out, &pick_of);
             self.hand_person_acts(&out);
             self.unload_check_progress()?;
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
@@ -1997,7 +2012,7 @@ impl Session {
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
-            let next = self.pump.next_any().unwrap_or_else(|| {
+            let next = self.pump.next_any(partial_due).unwrap_or_else(|| {
                 assert!(
                     out.is_empty() && self.view.is_some(),
                     "a step or a send that is out is a peer the pump holds"
@@ -2014,6 +2029,8 @@ impl Session {
                     self.net.connected();
                     continue;
                 }
+                // An owed partial, which the loop's head pays.
+                Next::Due => continue,
                 Next::Peer(peer, ev) => (peer, ev),
             };
             if Some(peer) == self.net.peer_id() {
@@ -3521,7 +3538,6 @@ impl Session {
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
-        let root = self.solving_root() == Some(i);
         let me = &mut self.instances[i];
         if !me.observed {
             absorb(&mut self.store, me)?;
@@ -3531,26 +3547,11 @@ impl Session {
                 .account(&me.site, me.id, account, paid_at)
                 .map_err(EngineFailure)?;
         }
-        // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs. Every instance's gaps and every solving instance's
-        // parked searches are folded, and the solving root's surface is printed as what changed since its last
-        // partial (`@RESULTDELTA`); its whole document is printed once, at the end, and a peer's and the person's
-        // world's are other documents. The step that ends an instance's frontier is read whatever the cadence, so
-        // a run that ends within it states its last surface while the session lasts (a window open on it).
-        // Named residual. Not covered: the engine composes the whole surface document for each partial. Next
-        // diff builds: qjs_surface_document answering only the records changed since its last answer. Absence
-        // shows as: the zone's time per partial growing with the surface while its delta stays small.
-        if step == ENGINE_STEP_DONE || me.last_partial.elapsed() >= Duration::from_millis(750) {
-            let doc = result_members(&me.process.qjs_surface_document()?)?;
-            fold_gaps(&mut self.store, me, &doc)?;
-            if !me.observed {
-                fold_parked(&mut self.store, me, &doc);
-            }
-            if root && let Some(delta) = self.partials.delta(&doc) {
-                put_delta(&delta);
-            }
-            me.last_partial = Instant::now();
+        me.partial_owed = true;
+        if step == ENGINE_STEP_DONE || me.partial_at() <= Instant::now() {
+            self.surface_partial(i)?;
         }
+        let me = &mut self.instances[i];
         if let Some((report, Some(root))) = &mut self.web_test
             && *root == at
         {
@@ -3654,6 +3655,56 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Instance `i`'s surface document read: its gaps and, for a solving instance, its parked searches folded into
+    /// the record store, which the panel shows, and the solving root's surface printed as what changed since its
+    /// last partial (`@RESULTDELTA`); its whole document is printed once, at the end, and a peer's and the person's
+    /// world's are other documents.
+    ///
+    /// Named residual. Not covered: the engine composes the whole surface document for each partial. Next diff
+    /// builds: qjs_surface_document answering only the records changed since its last answer. Absence shows as: the
+    /// zone's time per partial growing with the surface while its delta stays small.
+    fn surface_partial(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let root = self.solving_root() == Some(i);
+        let me = &mut self.instances[i];
+        let doc = result_members(&me.process.qjs_surface_document()?)?;
+        fold_gaps(&mut self.store, me, &doc)?;
+        if !me.observed {
+            fold_parked(&mut self.store, me, &doc);
+        }
+        if root && let Some(delta) = self.partials.delta(&doc) {
+            put_delta(&delta);
+        }
+        me.last_partial = Instant::now();
+        me.partial_owed = false;
+        Ok(())
+    }
+
+    /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
+    /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
+    /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
+    /// that step.
+    fn pay_partials(
+        &mut self,
+        out: &BTreeMap<u64, usize>,
+        pick_of: &BTreeMap<usize, u64>,
+    ) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for i in 0..self.instances.len() {
+            let x = &self.instances[i];
+            let stepping = pick_of.contains_key(&i) || out.values().any(|&k| k == i);
+            if !x.partial_owed || x.state == State::Gone || stepping {
+                continue;
+            }
+            let at = x.partial_at();
+            if at > Instant::now() {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            } else if let Err(f) = self.named(i, |s| s.surface_partial(i)) {
+                self.fail_instance(i, f);
+            }
+        }
+        next
     }
 
     /// The solving root: the first solving instance seated, whose document is the session's `@RESULT`. Instances
@@ -5261,6 +5312,7 @@ impl Session {
             state: State::Running,
             parking: false,
             last_partial: Instant::now(),
+            partial_owed: false,
             inbox: Vec::new(),
             site,
             left: false,
