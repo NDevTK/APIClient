@@ -24,16 +24,40 @@ pub struct HostResolverFlags {
     pub loopback_only: bool,
 }
 
-/// AddressInfo: getaddrinfo's list, which it owns and frees.
+/// AddressInfo: a getaddrinfo's list, which it owns and frees.
 pub struct AddressInfo {
+    /// Never null.
     ai: *mut sys::AddrInfo,
+    /// Frees `ai` (FreeAddrInfoFunc).
+    free: unsafe fn(*mut sys::AddrInfo),
 }
 
 impl Drop for AddressInfo {
     fn drop(&mut self) {
-        // SAFETY: `ai` is the non-null list getaddrinfo returned, freed once here.
-        unsafe { sys::freeaddrinfo(self.ai) };
+        // SAFETY: `ai` is the list its getter made to be freed by `free`, freed once here.
+        unsafe { (self.free)(self.ai) };
     }
+}
+
+/// AddrInfoGetter::getaddrinfo: the list for a host under hints, or the call's own error code. The system's is
+/// `system_getaddrinfo`; address_info_unittest.cc's rows give another.
+type AddrInfoGetter = fn(&CStr, &sys::AddrInfo) -> Result<AddressInfo, i32>;
+
+fn system_getaddrinfo(host: &CStr, hints: &sys::AddrInfo) -> Result<AddressInfo, i32> {
+    let mut ai: *mut sys::AddrInfo = std::ptr::null_mut();
+    // SAFETY: `host` is NUL-terminated, `hints` is a valid addrinfo the call only reads, and `ai` is written only
+    // on success, with a list freed by AddressInfo's drop.
+    let os_error =
+        unsafe { sys::getaddrinfo(host.as_ptr().cast(), std::ptr::null(), hints, &mut ai) };
+    if os_error != 0 {
+        return Err(os_error);
+    }
+    assert!(!ai.is_null(), "a getaddrinfo that succeeded returns a list");
+    Ok(AddressInfo {
+        ai,
+        // SAFETY: called once, on the list above.
+        free: |ai| unsafe { sys::freeaddrinfo(ai) },
+    })
 }
 
 /// AddressInfo::Get's answer: the list, or the net error and getaddrinfo's own code.
@@ -48,33 +72,30 @@ impl AddressInfo {
     /// is ERR_NAME_NOT_RESOLVED; any other failure, such as EAI_AGAIN with no network, is
     /// ERR_NAME_RESOLUTION_FAILED, reported apart.
     pub fn get(host: &str, hints: &sys::AddrInfo) -> AddressInfoAndResult {
-        let failed = |error, os_error| AddressInfoAndResult {
-            info: None,
-            error,
-            os_error,
-        };
+        AddressInfo::get_from(host, hints, system_getaddrinfo)
+    }
+
+    fn get_from(host: &str, hints: &sys::AddrInfo, getter: AddrInfoGetter) -> AddressInfoAndResult {
         // getaddrinfo reads a C string; a name holding NUL names no host (its EAI_NONAME).
-        let Ok(name) = CString::new(host) else {
-            return failed(ERR_NAME_NOT_RESOLVED, sys::EAI_NONAME);
+        let got = match CString::new(host) {
+            Ok(name) => getter(&name, hints),
+            Err(_) => Err(sys::EAI_NONAME),
         };
-        let mut ai: *mut sys::AddrInfo = std::ptr::null_mut();
-        // SAFETY: `name` is NUL-terminated, `hints` is a valid addrinfo the call only reads, and `ai` is written
-        // only on success, with a list freed by AddressInfo's drop.
-        let os_error =
-            unsafe { sys::getaddrinfo(name.as_ptr().cast(), std::ptr::null(), hints, &mut ai) };
-        if os_error != 0 {
-            let error = if os_error != sys::EAI_NONAME && os_error != sys::EAI_NODATA {
-                ERR_NAME_RESOLUTION_FAILED
-            } else {
-                ERR_NAME_NOT_RESOLVED
-            };
-            return failed(error, os_error);
-        }
-        assert!(!ai.is_null(), "a getaddrinfo that succeeded returns a list");
-        AddressInfoAndResult {
-            info: Some(AddressInfo { ai }),
-            error: OK,
-            os_error: 0,
+        match got {
+            Ok(info) => AddressInfoAndResult {
+                info: Some(info),
+                error: OK,
+                os_error: 0,
+            },
+            Err(os_error) => AddressInfoAndResult {
+                info: None,
+                error: if os_error != sys::EAI_NONAME && os_error != sys::EAI_NODATA {
+                    ERR_NAME_RESOLUTION_FAILED
+                } else {
+                    ERR_NAME_NOT_RESOLVED
+                },
+                os_error,
+            },
         }
     }
 
@@ -211,6 +232,12 @@ mod sys {
         usize::try_from(ai.ai_addrlen).expect("a sockaddr's length fits usize")
     }
 
+    #[cfg(test)]
+    pub fn set_address(ai: &mut AddrInfo, a: *mut SockaddrIn) {
+        ai.ai_addr = a.cast();
+        ai.ai_addrlen = std::mem::size_of::<SockaddrIn>() as libc::socklen_t;
+    }
+
     /// An IPv4 entry's address and port, in host order.
     pub fn v4(a: &SockaddrIn) -> (u32, u16) {
         (u32::from_be(a.sin_addr.s_addr), u16::from_be(a.sin_port))
@@ -250,6 +277,12 @@ mod sys {
     /// An entry's ai_addrlen, a size_t on Windows.
     pub fn addrlen(ai: &AddrInfo) -> usize {
         ai.ai_addrlen
+    }
+
+    #[cfg(test)]
+    pub fn set_address(ai: &mut AddrInfo, a: *mut SockaddrIn) {
+        ai.ai_addr = a.cast();
+        ai.ai_addrlen = std::mem::size_of::<SockaddrIn>();
     }
 
     /// An IPv4 entry's address and port, in host order.
@@ -334,20 +367,106 @@ mod tests {
         );
     }
 
-    /// AI_CANONNAME fills the first entry's canonical name.
-    #[test]
-    fn canonical_name() {
-        // AddressInfo::Get's caller starts Winsock (SystemHostResolverCall's EnsureWinsockInit).
-        #[cfg(windows)]
-        sys::ensure_winsock_init();
+    /// MockAddrInfoGetter's list: up to three IPv4 entries, their addresses and the canonical name each names.
+    #[repr(C)]
+    struct MockList {
+        ai: [sys::AddrInfo; 3],
+        addr: [sys::SockaddrIn; 3],
+        canonical_name: CString,
+    }
+
+    fn mock_list(entries: &[([u8; 4], u16)], name: &CStr) -> AddressInfo {
+        let list = Box::into_raw(Box::new(MockList {
+            // SAFETY: all zeroes is an empty addrinfo and an empty sockaddr_in.
+            ai: unsafe { std::mem::zeroed() },
+            // SAFETY: as above.
+            addr: unsafe { std::mem::zeroed() },
+            canonical_name: name.to_owned(),
+        }));
+        // SAFETY: the box just leaked, whose entries point into it and live until `free` takes it back; a
+        // sockaddr_in holds its port and then its address after its first two bytes on every OS.
+        unsafe {
+            for (i, (ip, port)) in entries.iter().enumerate() {
+                let addr = &raw mut (*list).addr[i];
+                let bytes = addr.cast::<u8>();
+                std::ptr::copy_nonoverlapping(port.to_be_bytes().as_ptr(), bytes.add(2), 2);
+                std::ptr::copy_nonoverlapping(ip.as_ptr(), bytes.add(4), 4);
+                let next = if i + 1 < entries.len() {
+                    &raw mut (*list).ai[i + 1]
+                } else {
+                    std::ptr::null_mut()
+                };
+                let ai = &mut (*list).ai[i];
+                ai.ai_family = sys::AF_INET;
+                ai.ai_socktype = sys::SOCK_STREAM;
+                ai.ai_canonname = (*list).canonical_name.as_ptr().cast_mut().cast();
+                ai.ai_next = next;
+                sys::set_address(ai, addr);
+            }
+        }
+        AddressInfo {
+            ai: list.cast(),
+            // SAFETY: the box leaked above, whose first member the list starts at.
+            free: |ai| drop(unsafe { Box::from_raw(ai.cast::<MockList>()) }),
+        }
+    }
+
+    /// address_info_unittest.cc's MockAddrInfoGetter: the names its rows ask, and error 1 for any other.
+    fn mock_getaddrinfo(host: &CStr, _: &sys::AddrInfo) -> Result<AddressInfo, i32> {
+        let entries: &[([u8; 4], u16)] = match host.to_str().expect("a row's name is ASCII") {
+            "canonical.bar.com" => &[([1, 2, 3, 4], 80)],
+            "iteration.test" => &[
+                ([10, 20, 30, 40], 80),
+                ([11, 21, 31, 41], 81),
+                ([12, 22, 32, 42], 82),
+            ],
+            "alllocalhost.com" => &[
+                ([127, 0, 0, 1], 80),
+                ([127, 0, 0, 2], 80),
+                ([127, 0, 0, 3], 80),
+            ],
+            "not.alllocalhost.com" => &[
+                ([128, 0, 0, 1], 80),
+                ([127, 0, 0, 2], 80),
+                ([127, 0, 0, 3], 80),
+            ],
+            "www.example.com" => &[([8, 8, 8, 8], 80)],
+            _ => return Err(1),
+        };
+        Ok(mock_list(entries, host))
+    }
+
+    fn mocked(host: &str) -> AddressInfo {
         // SAFETY: all zeroes is the empty hints.
         let mut hints: sys::AddrInfo = unsafe { std::mem::zeroed() };
+        hints.ai_family = sys::AF_INET;
         hints.ai_flags = sys::AI_CANONNAME;
-        hints.ai_socktype = sys::SOCK_STREAM;
-        let info = AddressInfo::get("127.0.0.1", &hints)
-            .info
-            .expect("a literal resolves");
-        assert_eq!(info.get_canonical_name().as_deref(), Some("127.0.0.1"));
-        assert!(info.is_all_localhost_of_one_family());
+        let r = AddressInfo::get_from(host, &hints, mock_getaddrinfo);
+        assert_eq!((r.error, r.os_error), (OK, 0));
+        r.info.expect("a name the mock knows has a list")
+    }
+
+    /// address_info_unittest.cc's Canonical, Iteration, IsAllLocalhostOfOneFamily, IsAllLocalhostOfOneFamilyFalse
+    /// and CreateAddressList. Its canonical name is the mock's: what a system's getaddrinfo names a literal is the
+    /// system's own.
+    #[test]
+    fn address_info() {
+        assert_eq!(
+            mocked("canonical.bar.com").get_canonical_name().as_deref(),
+            Some("canonical.bar.com")
+        );
+        let iteration = mocked("iteration.test");
+        let ports: Vec<u16> = iteration
+            .entries()
+            // SAFETY: the mock's entries are IPv4 ones whose addresses live with the list.
+            .map(|ai| sys::v4(unsafe { &*ai.ai_addr.cast::<sys::SockaddrIn>() }).1)
+            .collect();
+        assert_eq!(ports, [80, 81, 82]);
+        assert!(mocked("alllocalhost.com").is_all_localhost_of_one_family());
+        assert!(!mocked("not.alllocalhost.com").is_all_localhost_of_one_family());
+        assert_eq!(
+            mocked("www.example.com").create_address_list(),
+            ["8.8.8.8:80".parse().unwrap()]
+        );
     }
 }
