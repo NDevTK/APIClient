@@ -77,7 +77,7 @@ void navigate_event_fire_work_start(NavigateEventFireWork *w)
     w->user_involvement = USER_NAVIGATION_INVOLVEMENT_NONE;
     w->history_action = false;
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = w->source_element = w->form_entries = JS_NULL;
+    w->entry = w->source_element = w->form_entries = w->download = JS_NULL;
     navigation_abort_work_start(&w->abort);
     STEP_CB_FOREACH(w->cb, k) w->cb[k] = JS_UNDEFINED;
 }
@@ -94,6 +94,7 @@ void navigate_event_fire_work_visit(JSContext *ctx, NavigateEventFireWork *w, JS
     v->val(ctx, &w->entry);
     v->val(ctx, &w->source_element);
     v->val(ctx, &w->form_entries);
+    v->val(ctx, &w->download);
     navigation_abort_work_visit(ctx, &w->abort, v);
     STEP_CB_FOREACH(w->cb, k) v->val(ctx, &w->cb[k]);
 }
@@ -113,8 +114,9 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w)
     JS_FreeValue(ctx, w->entry);
     JS_FreeValue(ctx, w->source_element);
     JS_FreeValue(ctx, w->form_entries);
+    JS_FreeValue(ctx, w->download);
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = w->source_element = w->form_entries = JS_NULL;
+    w->entry = w->source_element = w->form_entries = w->download = JS_NULL;
     navigation_abort_work_release(ctx, &w->abort);
     STEP_CB_FOREACH(w->cb, k) {
         JS_FreeValue(ctx, w->cb[k]);
@@ -204,6 +206,18 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
            "entry's navigation API state as a serialized state and core/frame/session_history.c carries one as "
            "an ArrayBuffer, so a live value here is a caller that skipped StructuredSerializeForStorage");
     w->nav_state = JS_DupValue(ctx, navigation_api_state);
+}
+
+void navigate_event_fire_download_request_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
+                                                UserNavigationInvolvement user_involvement,
+                                                JSValueConst source_element, JSValueConst filename)
+{
+    DCHECK(JS_IsString(filename) || concolic_is(filename),
+           "a download request navigate event was fired with a filename that is no string value");
+    navigate_event_fire_push_replace_reload_begin(ctx, w, "push", destination_url, /*is_same_document*/ false,
+                                                  /*classic_state*/ NULL, /*navigation_api_state*/ JS_UNDEFINED,
+                                                  user_involvement, source_element, /*form_data_entry_list*/ JS_NULL);
+    w->download = JS_DupValue(ctx, filename);
 }
 
 void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
@@ -431,8 +445,8 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
     signal = abort_signal_new(ctx);
     CHECK(!JS_IsException(signal), "navigate event: the event's AbortController could not be allocated");
     /* INNER STEPS 10-16 AND 21-22, as the one construction the wrapper's step 5 collapses into:
-         10 type "navigate", 11 navigationType, 12 destination, 13 downloadRequest (null — only
-         fire-a-download-request-navigate-event passes a filename), 14 info (undefined — no tracker),
+         10 type "navigate", 11 navigationType, 12 destination, 13 downloadRequest (the download
+         request wrapper's filename), 14 info (undefined — no tracker),
          15 hasUAVisualTransition (false — this user agent performs no visual transition),
          16 sourceElement (the wrapper's, as the begin function's same origin-domain test left it),
          21 userInitiated (whether userInvolvement is not "none"), 22 formData (below). */
@@ -462,7 +476,7 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
     w->event = navigate_event_new_to_fire(ctx, w->navigation_type, w->destination, can_intercept,
                                           cancelable,
                                           w->user_involvement != USER_NAVIGATION_INVOLVEMENT_NONE,
-                                          hash_change, signal, w->source_element, classic, form_data);
+                                          hash_change, signal, w->source_element, classic, form_data, w->download);
     JS_FreeValue(ctx, form_data);
     JS_FreeValue(ctx, signal);
     if (JS_IsException(w->event)) {

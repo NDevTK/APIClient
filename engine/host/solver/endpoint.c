@@ -2463,11 +2463,11 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
 static int door_sends_request(int door) {
     switch ((EndpointDoor)door) {
     case EPD_SCRIPT_ELEMENT: case EPD_LINK_ELEMENT: case EPD_IMAGE_ELEMENT: case EPD_IMAGE_INPUT:
-    case EPD_FETCH: case EPD_XHR: case EPD_BEACON: case EPD_WEBSOCKET: case EPD_EVENT_SOURCE:
+    case EPD_FETCH: case EPD_XHR: case EPD_BEACON: case EPD_PING: case EPD_WEBSOCKET: case EPD_EVENT_SOURCE:
     case EPD_MODULE_IMPORT:
         return 1;
     case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_FORM_SUBMIT:
-    case EPD_NAVIGATION: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
+    case EPD_NAVIGATION: case EPD_DOWNLOAD: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
         return 0;
     case EPD_UNSTATED: case EPD_COUNT:
         break;

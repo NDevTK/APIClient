@@ -5,15 +5,6 @@
    The URL is parsed again from the `href` attribute at each access and never kept, so each flow reads the URL
    of its own attribute. A URL that does not parse is null, and no member throws for it. */
 
-/* Named residual. Not covered: the `download` attribute (§4.6.6 "Downloading resources"). §4.6.2's activation
-   behavior downloads such a link; here it is followed, so the page is navigated away from. Next diff builds:
-   download the hyperlink, with its download request navigate event, chosen by the attribute. Absence shows as:
-   a click on `<a download href="blob:…">` that replaces the document. */
-
-/* Named residual. Not covered: the `ping` attribute (§4.6.7 "Hyperlink auditing"). Next diff builds: its POST
-   for each address, recorded like any request, sent when the link is followed. Absence shows as: a `ping`
-   address in no request record. */
-
 /* Named residual. Not covered: hyperlinkSuffix, the click's coordinates in an `<img ismap>` inside the link.
    Next diff builds: §4.6.2's steps over the event's target, and step 10 of following. Absence shows as: a
    server-side image map requested without its `?x,y`. */
@@ -25,6 +16,8 @@
 #include "solver/solve.h"
 #include "solver/concolic.h"
 #include "core/html/hyperlink.h"
+#include "core/html/hyperlink_audit.h"
+#include "core/html/hyperlink_download.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/html/html_base_element.h"
 #include "core/dom/element.h"
@@ -104,13 +97,15 @@ static const struct { const char *name; int member; bool readonly; } HL_M[] = {
 };
 #define HL_N ((int)(sizeof HL_M / sizeof HL_M[0]))
 
-/* Member `magic` of the unknown URL record that `href` (borrowed, unknown) gives against the document's base URL,
-   composed as `new URL(href, base)` composes it. A member that the page's own bytes decide is concrete. Owned. */
-static JSValue hyperlink_member_unknown(JSContext *ctx, JSValueConst el, JSValueConst href, int magic)
+/* §4.6.3's url over an href attribute holding unknown input `href` (borrowed): the unknown URL record that its
+   encoding-parse relative to the node document's base URL is (url_construct_unknown, as `new URL(href, base)`
+   composes it), and member `magic` is that record's (url_member_unknown). A member the page's own bytes decide
+   is then concrete, and the rest derive from one record, so `a.href = a.href` keeps it. Owned. */
+static JSValue hyperlink_record_unknown(JSContext *ctx, JSValueConst el, JSValueConst href)
 {
     const char *base_url = document_base_url_of(node_of(el)->owner_document);
     JSValueConst argv[2];
-    JSValue base = JS_UNDEFINED, rec, r;
+    JSValue base = JS_UNDEFINED, rec;
 
     DCHECK(concolic_is(href), "a hyperlink's unknown url was asked of an href the page determined");
     argv[0] = href;
@@ -122,7 +117,13 @@ static JSValue hyperlink_member_unknown(JSContext *ctx, JSValueConst el, JSValue
     rec = url_construct_unknown(ctx, JS_IsUndefined(base) ? 1 : 2, argv);
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(rec), "hyperlink: OOM composing an unknown href's URL record");
-    r = url_member_unknown(ctx, rec, HL_M[magic].member);
+    return rec;
+}
+
+static JSValue hyperlink_member_unknown(JSContext *ctx, JSValueConst el, JSValueConst href, int magic)
+{
+    JSValue rec = hyperlink_record_unknown(ctx, el, href), r = url_member_unknown(ctx, rec, HL_M[magic].member);
+
     JS_FreeValue(ctx, rec);
     return r;
 }
@@ -167,6 +168,8 @@ static JSValue js_link_set(JSContext *ctx, JSValueConst this_val, JSValueConst v
     const char *v;
     size_t vlen = 0;
     UrlRecord u;
+    JSValue raw = JS_NULL;
+    bool ok;
 
     /* §4.6.4's href setter sets the attribute and parses nothing. It is handed the value, not its bytes, so
        that an unknown keeps its source. */
@@ -175,25 +178,42 @@ static JSValue js_link_set(JSContext *ctx, JSValueConst this_val, JSValueConst v
         return JS_UNDEFINED;
     }
 
-    /* The other setters write bytes into a URL record, so an unknown value needs an unknown record: url.c's
-       url_location_set_unknown composes one for Location's setters. */
-    DCHECK(!concolic_is(val),
-           "a URL member of a hyperlink was assigned unknown external input — §4.6.3's setter writes it into a "
-           "URL record as bytes, which takes the source identity and the domain off the triple. Build "
-           "url_member_set over a concolic component and re-serialise under the same provenance");
-    v = JS_ToCStringLen(ctx, &vlen, val);
-    if (!v) return JS_EXCEPTION;
-
-    /* A null URL is left alone. */
-
-    /* Named residual. Not covered: a known value set on an unknown href. The record is the href's example, so
-       the attribute is written back as the page's own bytes and its source is lost. Next diff builds: the same
-       composition as for an unknown value. Absence shows as: no finding for `a.href = location.hash.slice(1);
-       a.hash = ""; location = a.href`. */
-    if (!hyperlink_url(ctx, this_val, &u, NULL)) {
-        JS_FreeCString(ctx, v);
+    /* Every other member: reinitialize url, return where url is null, run the URL member's setter steps, and write the
+       serialization back (§4.6.3 "API for hyperlink elements"' update href). Where the href or the value is unknown
+       input, the href written is the record the setter derives, which keeps what each was computed from. */
+    ok = hyperlink_url(ctx, this_val, &u, &raw);
+    if (!ok && !(concolic_is(raw) && !concolic_example_present(raw))) {
+        JS_FreeValue(ctx, raw);
         return JS_UNDEFINED;
     }
+    if (concolic_is(raw) || concolic_is(val)) {
+        JSValue url, href;
+
+        if (concolic_is(raw)) {
+            url = hyperlink_record_unknown(ctx, this_val, raw);
+        } else {
+            char *s = url_serialize(&u, false);
+
+            url = JS_NewString(ctx, s ? s : "");
+            free(s);
+            CHECK(!JS_IsException(url), "hyperlink: OOM serializing a hyperlink's url");
+        }
+        if (ok) url_record_free(&u);
+        href = url_href_set_unknown(ctx, url, HL_M[magic].member, val);
+        element_attr_set_value(ctx, this_val, "href", href);
+        JS_FreeValue(ctx, href);
+        JS_FreeValue(ctx, url);
+        JS_FreeValue(ctx, raw);
+        return JS_UNDEFINED;
+    }
+    JS_FreeValue(ctx, raw);
+    v = JS_ToCStringLen(ctx, &vlen, val);
+    if (!v) {
+        url_record_free(&u);
+        return JS_EXCEPTION;
+    }
+    /* url_member_set only fails for href, which this branch never passes, so its result carries no case the
+       spec has an answer for here. */
     DCHECK(magic != URL_HREF, "the href setter must not reach the URL-record path");
     if (magic == URL_ORIGIN) {
         /* `origin` is readonly. */
@@ -348,9 +368,10 @@ static bool link_cannot_navigate(JSContext *ctx, JSValueConst el)
     return !(qn == 1 && q[0] == 'a') && !node_is_connected(n);
 }
 
-/* The behavior's rest points, in `phase`: the first entry, §7.3.1.7's popup blocker question, and step 11's
-   navigate, as a fragment navigation or through navigable.c's door. */
-enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_FRAGMENT, LINK_DOCUMENT };
+/* hyperlink_run_activation's sub-stages in its `phase` byte: §4.6.5 up to §7.3.1.7 steps 2-7 and step 8's create, step
+   8's popup blocker, §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm or in its navigate door, and
+   §4.6.6's download. */
+enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_FRAGMENT, LINK_DOCUMENT, LINK_DOWNLOAD };
 
 /* Step 9's urlString: `href` parsed against this realm's document and serialized, or NULL when it does not
    parse. Owned. */
@@ -373,174 +394,178 @@ static char *link_url_string(JSContext *ctx, const char *href)
     return out;
 }
 
+/* §4.6.5 step 4's OPERAND as bytes: unknown input's are its example, a concatenation holding none derived again over
+   its holes' proposals, as window.open's url is (HTML §7.2.2.1 step 3). Owned, freed with JS_FreeCString. */
+static const char *link_href_bytes(JSContext *ctx, JSValueConst href)
+{
+    JSValue a = concolic_rederive(ctx, href);
+    const char *s = document_address_example(ctx, a);
+
+    JS_FreeValue(ctx, a);
+    return s;
+}
+
+/* The followed URL as an address value: `url`, or the derivation of an unknown href, whose example it is. Owned. */
+static JSValue link_address_value(JSContext *ctx, JSValueConst el, JSValueConst href, const char *url)
+{
+    JSValue a, v;
+
+    if (concolic_is(href)) {
+        a = concolic_rederive(ctx, href);
+        v = hyperlink_member_unknown(ctx, el, a, URL_HREF);
+        JS_FreeValue(ctx, a);
+        return v;
+    }
+    v = JS_NewString(ctx, url);
+    CHECK(!JS_IsException(v), "hyperlink: OOM spelling a followed URL");
+    return v;
+}
+
+/* HTML §4.6.2 "Links created by a and area elements"' activation behavior: audit the hyperlink (§4.6.7), then
+   download it (§4.6.6) or follow it (§4.6.5 "Following hyperlinks").
+
+   Named residual. Not covered: an href that does not parse; the standard returns (§4.6.5 step 5), and Chrome
+   159.0.8154.112 sends the pings, fires a navigate event for the URL as written and loads `about:blank#blocked`. Next
+   diff builds: that navigate over an invalid URL. Absence shows as: a click on `<a href="http://[">` that leaves the
+   document in place. */
 int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
                              uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
-                             uint32_t *req, JSValue **out_cb, int *out_argc)
+                             uint32_t *proposed, JSValue **out_cb, int *out_argc)
 {
-    /* Step 11's navigate has answered, which ends the behavior. */
-    if (*phase == LINK_FRAGMENT) {
-        int rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL,
-                                                   USER_NAVIGATION_INVOLVEMENT_NONE, JS_NULL, in, out_cb,
-                                                   out_argc);
-
-        if (rc > 0) return rc;
-        *phase = LINK_CHOOSE;
-        return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
-    }
-    if (*phase == LINK_DOCUMENT) {
-        int rc = navigable_navigate_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, NULL, NULL,
-                                         USER_NAVIGATION_INVOLVEMENT_NONE, JS_NULL, in, out_cb, out_argc);
-
-        if (rc > 0) return rc;
-        *phase = LINK_CHOOSE;
-        return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
-    }
-    JS_FreeValue(ctx, in);   /* no call is outstanding */
-
-    JSValue hrefv = element_attr_get_value(ctx, el, "href");
-    /* An unknown href has no address to navigate to. */
-    const bool href_is_unknown = concolic_is(hrefv) != 0;
-    const char *href, *tv, *referrer_policy;
-    size_t tlen = 0;
-    char *target;
+    const UserNavigationInvolvement involvement = user_navigation_involvement_of_event(ctx, ev);
     WindowFeatures feat = { false, false, false };
-    JSValue r;
-    /* §4.6.5 step 7 takes only the rules' first return value. */
-    WindowType window_type;
-    bool at_destination = false;   /* a noopener traversable, which is created at its destination */
-    bool create = false;           /* §7.3.1.7 step 8 creates a traversable */
+    WindowType window_type = WINDOW_TYPE_EXISTING_OR_NONE;   /* §4.6.5 step 7 takes only the navigable */
+    bool at_destination = false;   /* a noopener traversable, created at its destination (navigable.h) */
+    bool create = false;           /* §7.3.1.7 step 8's third option is taken */
+    const char *href, *tv, *referrer_policy;
+    char *target = NULL, *url = NULL;
+    size_t tlen = 0;
+    JSValue hrefv, navigable = JS_UNDEFINED, address;
+    int r;
 
-    /* Step 1, before the URL sink: a link that cannot navigate is none. */
-    if (*phase == LINK_CHOOSE && link_cannot_navigate(ctx, el)) {
+    /* A call of the page's listeners is outstanding, and its answer ends the behavior. */
+    if (*phase == LINK_FRAGMENT)
+        r = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL, involvement, JS_NULL,
+                                              in, out_cb, out_argc);
+    else if (*phase == LINK_DOCUMENT)
+        r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, NULL, NULL, involvement, JS_NULL, in,
+                                    out_cb, out_argc);
+    else if (*phase == LINK_DOWNLOAD)
+        r = hyperlink_download_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, involvement, in, out_cb,
+                                    out_argc);
+    else
+        goto enter;
+    if (r > 0) return r;
+    *phase = LINK_CHOOSE;
+    return r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+
+enter:
+    JS_FreeValue(ctx, in);
+    hrefv = element_attr_get_value(ctx, el, "href");
+    if (*phase == LINK_CHOOSE) {
+        /* §4.6.5 step 1. */
+        if (link_cannot_navigate(ctx, el)) {
+            JS_FreeValue(ctx, hrefv);
+            return JS_STEP_DONE;
+        }
+        /* An href holding no example has its holes' string domains propose first, and the behavior is entered again.
+           Then its arrival at the solver's URL sink, whose vector is a `javascript:` URL: asked whatever the taint,
+           since a candidate's href is concrete. */
+        if (document_address_propose(hrefv, proposed) || solve_url_sink(ctx, hrefv)) {
+            JS_FreeValue(ctx, hrefv);
+            return JS_STEP_YIELD;
+        }
+    }
+    DCHECK(JS_IsString(hrefv) || concolic_is(hrefv),
+           "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
+           "that, and it reads the same attribute");
+    /* Steps 4, 5 and 9. */
+    href = link_href_bytes(ctx, hrefv);
+    url = link_url_string(ctx, href);
+    JS_FreeCString(ctx, href);
+    if (!url) {
         JS_FreeValue(ctx, hrefv);
         return JS_STEP_DONE;
     }
-    /* Navigating is what runs a `javascript:` URL, so the href is offered to the URL detector, always: a
-       candidate run's href is an ordinary string. True means that the run ends here. */
-    if (*phase == LINK_CHOOSE && solve_url_sink(ctx, hrefv)) {
-        JS_FreeValue(ctx, hrefv);
-        return JS_STEP_YIELD;
+    if (*phase == LINK_CHOOSE) {
+        hyperlink_audit_send(ctx, el, url);
+        if (hyperlink_download_wanted(ctx, el, url)) {
+            address = link_address_value(ctx, el, hrefv, url);
+            *phase = LINK_DOWNLOAD;
+            r = hyperlink_download_call(ctx, call_phase, cb, cb_cap, el, address, involvement, JS_UNDEFINED, out_cb,
+                                        out_argc);
+            DCHECK(r == JS_STEP_CALL, "a download answered without parking");
+            JS_FreeValue(ctx, address);
+            goto out;
+        }
     }
-    DCHECK(href_is_unknown || JS_IsString(hrefv),
-           "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
-           "that, and it reads the same attribute");
-    /* Borrowed from `hrefv`; NULL for an unknown href. The rules below do not read the address, so they choose
-       as usual. */
-    href = href_is_unknown ? NULL : JS_ToCString(ctx, hrefv);
-    /* Part of step 11's referrer policy. */
-    feat.noreferrer = hyperlink_link_types_include(ctx, el, "noreferrer");
-    /* Steps 2 and 3, with §4.2.3 "The base element"'s get an element's target, whose reset of a name holding a
-       `<` and a newline window.open does not have. An empty name is for §7.3.1.7 to answer.
-
-       Copied, since the navigation outlives the attribute's buffer, and as a C string, so a name ends at its
-       first U+0000. */
+    /* Steps 2 and 3. A copy, because the pointer is into an attribute buffer the navigation outlives.
+       Named residual. Not covered: a target holding U+0000, whose name ends there. Next diff builds: a navigable's name
+       as a string value. Absence shows as: `targeting-with-embedded-null-in-target.html` naming a window `abc`. */
     tv = html_base_element_get_target(node_of(el), NULL, 0, &tlen);
     target = lexbor_malloc(tlen + 1);
     CHECK(target != NULL, "§4.6.5 step 3: OOM copying a hyperlink's target");
     memcpy(target, tv, tlen);
     target[tlen] = '\0';
-    /* Step 6. */
-    feat.noopener = hyperlink_element_noopener(ctx, el, target, tlen);
+    feat.noreferrer = hyperlink_link_types_include(ctx, el, "noreferrer");
+    feat.noopener = hyperlink_element_noopener(ctx, el, target, tlen);   /* step 6 */
     /* The hyperlink referrer policy. */
     referrer_policy = feat.noreferrer ? "no-referrer"
                                       : referrer_policy_attribute_keyword(lxb_dom_interface_element(node_of(el)));
-    /* Step 7, HTML §7.3.1.7 "Navigable target names"' rules. The popup blocker's question about transient
-       activation forks, so it rests at a stage of its own. */
-
-    /* Named residual. Not covered: step 5's return for an href that does not parse, which is before the rules.
-       Here they run, so user activation is consumed and a window may be created. Next diff builds:
-       link_url_string before navigable_open_choose. Absence shows as: an empty window opened by `<a
-       href="http://[" target="w">`. */
-    r = JS_UNDEFINED;
-    window_type = WINDOW_TYPE_EXISTING_OR_NONE;
+    /* Step 7, §7.3.1.7's rules: steps 2-7 at the first entry, and step 8's popup blocker, a question over §6.4.1's
+       transient activation, which forks, at a sub-stage of its own. */
     if (*phase == LINK_CHOOSE) {
-        r = navigable_open_choose(ctx, target, &feat, node_of(el), &window_type);
-        if (JS_IsUndefined(r)) {
+        navigable = navigable_open_choose(ctx, target, &feat, node_of(el), &window_type);
+        if (JS_IsUndefined(navigable)) {
             if (navigable_popup_blocker()) *phase = LINK_ACTIVATION;
-            else if (navigable_open_sandboxed(ctx)) r = JS_NULL;
+            else if (navigable_open_sandboxed(ctx)) navigable = JS_NULL;
             else create = true;
         }
     }
     if (*phase == LINK_ACTIVATION) {
         bool activated = false;
-        int rc = user_activation_transient_run(ctx, h, ua_phase, &activated);
 
-        if (rc) {
-            if (href) JS_FreeCString(ctx, href);
-            JS_FreeValue(ctx, hrefv);
-            free(target);
-            return rc;
-        }
-        /* Step 8's first two options leave `chosen` null. */
-        if (!activated || navigable_open_sandboxed(ctx)) r = JS_NULL;
+        r = user_activation_transient_run(ctx, h, ua_phase, &activated);
+        if (r) goto out;
+        /* Step 8's first option (no transient activation, popups blocked) and its second (the sandboxed
+           auxiliary navigation browsing context flag) both leave chosen null and consume nothing. */
+        if (!activated || navigable_open_sandboxed(ctx)) navigable = JS_NULL;
         else create = true;
     }
     if (create) {
-        user_activation_consume(ctx);   /* step 8's third option, which consumes the activation first */
-        r = navigable_open_create(ctx, href, target, &feat, &window_type, &at_destination, /*post*/ NULL,
-                                  referrer_policy);
+        user_activation_consume(ctx);   /* step 8's third option, before it creates */
+        navigable = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination, /*post*/ NULL,
+                                          referrer_policy);
     }
     *phase = LINK_CHOOSE;
-    /* Step 11. An empty href is the document's own address, so it is navigated to, unlike window.open's. A
-       traversable that the rules created still holds its initial about:blank and is navigated too, except a
-       noopener one. */
-
-    /* Named residual. Not covered: an unknown href, which loads nothing and records no request, even when it
-       has an example. window.open and Location navigate to the example. Next diff builds: the same here,
-       through document_address_propose and document_address_example, and navigable_navigate_unknown for an href
-       that has none. Absence shows as: no request record for `a.href = "/item/" + id; a.click()`, and nothing
-       from the page behind it. */
-    if (!at_destination && window_proxy_is(r) && href != NULL) {
-        char *url_string = link_url_string(ctx, href);
-
-        /* HTML §7.4.2.2 "Beginning navigation" navigates to a fragment when the destination differs from the
-           current entry's URL only there. It runs the page's `navigate` and `popstate` listeners, so the
-           behavior rests on its door. */
-        if (url_string && JS_VALUE_GET_PTR(r) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
-            session_history_is_fragment_navigation(ctx, url_string)) {
-            JSValue url_value = JS_NewString(ctx, url_string);
-            int rc;
-
-            CHECK(!JS_IsException(url_value), "§4.6.5 step 11: OOM spelling a hyperlink's url");
-            *phase = LINK_FRAGMENT;
-            rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, url_value, /*url_nav*/ 0,
-                                                   navigable_history_handling(ctx, url_string, "auto"),
-                                                   user_navigation_involvement_of_event(ctx, ev), el,
-                                                   JS_UNDEFINED, out_cb, out_argc);
-            JS_FreeValue(ctx, url_value);
-            free(url_string);
-            JS_FreeValue(ctx, r);
-            JS_FreeCString(ctx, href);
-            JS_FreeValue(ctx, hrefv);
-            free(target);
-            (void)req;
-            return rc;
-        }
-        free(url_string);
-        /* The page's `navigate` listeners run here too. */
-        {
-            int rc;
-
-            *phase = LINK_DOCUMENT;
-            rc = navigable_navigate_call(ctx, call_phase, cb, cb_cap, r, href, referrer_policy,
-                                         user_navigation_involvement_of_event(ctx, ev), el, JS_UNDEFINED, out_cb,
-                                         out_argc);
-            JS_FreeValue(ctx, r);
-            JS_FreeCString(ctx, href);
-            JS_FreeValue(ctx, hrefv);
-            free(target);
-            (void)req;
-            if (rc > 0) return rc;
-            *phase = LINK_CHOOSE;
-            return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
-        }
+    r = JS_STEP_DONE;
+    /* Steps 8 and 11. A traversable created at its destination (a noopener one) is not navigated again. */
+    if (at_destination || !window_proxy_is(navigable)) goto out;
+    /* §7.4.2.2 step 16: a destination that differs from the active entry's URL in its fragment alone is navigated to as
+       a fragment. Either navigate runs the page's `navigate` listeners, so the behavior parks on it. */
+    if (JS_VALUE_GET_PTR(navigable) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
+        session_history_is_fragment_navigation(ctx, url)) {
+        address = link_address_value(ctx, el, hrefv, url);
+        *phase = LINK_FRAGMENT;
+        r = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, address, /*url_nav*/ 0,
+                                              navigable_history_handling(ctx, url, "auto"), involvement, el,
+                                              JS_UNDEFINED, out_cb, out_argc);
+        JS_FreeValue(ctx, address);
+        goto out;
     }
-    if (href) JS_FreeCString(ctx, href);
+    *phase = LINK_DOCUMENT;
+    r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, navigable, url, referrer_policy, involvement, el,
+                                JS_UNDEFINED, out_cb, out_argc);
+    if (r <= 0) {
+        *phase = LINK_CHOOSE;
+        r = r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+out:
+    JS_FreeValue(ctx, navigable);
     JS_FreeValue(ctx, hrefv);
     free(target);
-    (void)req;
-    JS_FreeValue(ctx, r);
-    return JS_STEP_DONE;
+    free(url);
+    return r;
 }
 
 /* Declared once per agent, installed per realm. */
@@ -554,6 +579,7 @@ void hyperlink_declare(JSContext *ctx)
         g_hl_set[i] = HL_M[i].readonly ? -1
                                        : idl_setter_id(ctx, IDL_USVSTRING, false, js_link_set, HL_M[i].member);
     g_hl_tostring = idl_method_id(ctx, NULL, 0, js_link_tostring, 0);
+    hyperlink_download_declare(ctx);
 }
 
 void hyperlink_free(void)
@@ -563,6 +589,7 @@ void hyperlink_free(void)
     DCHECK(g_hl_tostring >= 0, "§4.6.3 was released in an agent that never declared it");
     for (i = 0; i < HL_N; i++) g_hl_set[i] = -1;
     g_hl_tostring = -1;
+    hyperlink_download_free();
 }
 
 void hyperlink_install(JSContext *ctx, JSValueConst proto)

@@ -21,12 +21,8 @@
  * moment it is created, as a JS string and an ArrayBuffer that park with the flow, and the machine reads
  * nothing else afterwards. That is CLAUDE.md's §7.4-step-14 rule at its own scale.
  *
- * ONE WRAPPER OF THE THREE, AND WHICH ONE IS DECIDED BY WHO CALLS IT. §7.2.6.10.4 declares three — a traverse,
- * a push/replace/reload, and a download request — over one inner algorithm. Only the push/replace/reload one is
- * here, because a wrapper's whole content is WHICH values it takes with it, and that is checkable only at a
- * call site: core/frame/history.c's shared push/replace state steps 7-9 are this one's, and they land with it.
- * The other two are named at the sites that owe them — core/frame/session_history.c's §7.4.6.1 step 5 for the
- * traverse, and a download-initiating navigation for the third, which this build has no algorithm for at all.
+ * §7.2.6.10.4 declares three wrappers over one inner algorithm, a traverse, a push/replace/reload and a download
+ * request, and each `_begin` below is one of them.
  *
  * BOTH OF ITS ENDINGS ARE NOW BUILT. §7.2.6.8's ABORT THE ONGOING NAVIGATION is core/frame/navigation_abort.c,
  * and the two paths that reach it — the wrapper's step 2, where a second navigation supersedes one still
@@ -75,6 +71,7 @@ typedef struct {
     JSValue     url;             /* the destination URL, serialized, as an address value (owned) */
     JSValue     classic;         /* §7.2.6.10.1's classic history API state: the bytes (ArrayBuffer) or JS_NULL */
     JSValue     form_entries;    /* the wrapper's formDataEntryList, as the FormData holding it, or JS_NULL (owned) */
+    JSValue     download;        /* the download request wrapper's filename, or JS_NULL (owned) */
     /* §7.2.6.10.4's navigationAPIState, which step 11 makes the DESTINATION's state — the bytes (ArrayBuffer),
        or JS_UNDEFINED for the wrapper's own default. JS_UNDEFINED is a POSITIVE statement and not a hole: the
        wrapper declares "an optional serialized state navigationAPIState (default StructuredSerializeForStorage
@@ -119,6 +116,13 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
                                                    JSValueConst navigation_api_state,
                                                    UserNavigationInvolvement user_involvement,
                                                    JSValueConst source_element, JSValueConst form_data_entry_list);
+
+/* §7.2.6.10.4's fire a download request navigate event, at the moment the operation is created: a cross-document
+ * "push" to `destination_url`, an address value, whose downloadRequestFilename is `filename`, a string value. All
+ * borrowed. */
+void navigate_event_fire_download_request_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
+                                                UserNavigationInvolvement user_involvement,
+                                                JSValueConst source_element, JSValueConst filename);
 
 /* §7.2.6.10.4's FIRE A TRAVERSE NAVIGATE EVENT, at the moment the operation is created, for the same reason as
  * the wrapper above. `destination_url` is destinationSHE's URL, an address value, borrowed. `destination_entry`

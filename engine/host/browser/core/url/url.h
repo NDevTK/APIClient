@@ -210,6 +210,10 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member);
    without the fragment, whose example is the serializer run on the record's example. Fetch §5.5 Response class's
    `url` getter asks the second. Owned. */
 JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude_fragment);
+/* §6.1 URL class's setter steps for URL_* `member` over `url`, an unknown URL record as url_construct_unknown composes
+   one or a known URL's serialization, and the assigned value `value`, either of them unknown, both borrowed: the
+   derived record's href, so the members the page's bytes decide stay decided. Owned. */
+JSValue url_href_set_unknown(JSContext *ctx, JSValueConst url, int member, JSValueConst value);
 /* HTML §7.2.4 "The Location interface"'s component setter `op` ("Location.hash=" and its six siblings) over
    unknown input: the destination record derived from this Document's address value `address` (a string, or the
    href of an unknown record url.c keeps) and the assigned value `value`, both borrowed, so the members the

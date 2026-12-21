@@ -165,12 +165,15 @@ static const ElReflect R_HTML_OR_SVG_OR_MATHML[] = {
 static const ElReflect R_ANCHOR[] = {
     { "target", "target", REFLECT_STRING },
     { "rel", "rel", REFLECT_STRING }, { "download", "download", REFLECT_STRING },
+    { "ping", "ping", REFLECT_STRING },
     { "hreflang", "hreflang", REFLECT_STRING }, { "type", "type", REFLECT_STRING },
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
 };
 static const ElReflect R_AREA[] = {
     { "target", "target", REFLECT_STRING },
     { "rel", "rel", REFLECT_STRING }, { "alt", "alt", REFLECT_STRING },
+    { "download", "download", REFLECT_STRING }, { "ping", "ping", REFLECT_STRING },
+    { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
 };
 static const ElReflect R_LINK[] = {
     { "href", "href", REFLECT_URL }, { "rel", "rel", REFLECT_STRING },

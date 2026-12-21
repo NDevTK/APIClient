@@ -232,7 +232,8 @@ static int ne_init_slots(JSContext *ctx, JSValueConst ev, const JSValue *members
 JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, JSValueConst destination,
                                    bool can_intercept, bool cancelable, bool user_initiated, bool hash_change,
                                    JSValueConst signal, JSValueConst source_element,
-                                   const StructuredData *classic_state, JSValueConst form_data)
+                                   const StructuredData *classic_state, JSValueConst form_data,
+                                   JSValueConst download_request)
 {
     JSValue members[NE_N];
     JSValue tv, ev, classic = JS_NULL;
@@ -265,8 +266,7 @@ JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, 
     DCHECK(JS_IsNull(form_data) || form_data_is(form_data),
            "§7.2.6.10.4 initialized a NavigateEvent's `formData` with something that is neither a FormData nor null");
     members[NE_FORM_DATA] = JS_DupValue(ctx, form_data);
-    /* downloadRequestFilename is null at every caller: a download request navigation is not built. */
-    members[NE_DOWNLOAD_REQUEST] = JS_NULL;
+    members[NE_DOWNLOAD_REQUEST] = JS_DupValue(ctx, download_request);
     /* "If apiMethodTracker is not null, then initialize event's info to apiMethodTracker's info. Otherwise,
        initialize it to undefined." Every caller reaching this build passes no tracker — §7.2.6.7's methods are
        the only source of one — so the value is undefined, which is also what the IDL's `any info` with no

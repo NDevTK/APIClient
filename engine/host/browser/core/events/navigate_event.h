@@ -57,12 +57,13 @@ void navigate_event_free(JSRuntime *rt);
  * conjunction), whose inputs this component does not hold. `destination` and `signal` are borrowed and dupped;
  * `classic_state` is §7.2.6.10.1's classic history API state bytes or NULL, borrowed and copied;
  * `source_element` is `Element?`, JS_NULL when no element was responsible; `form_data` is the event's
- * `formData` (a FormData the caller made in this realm, borrowed and dupped) or JS_NULL. The event is trusted,
- * since the user agent fires it, which §7.2.6.10.1's `intercept()` reads off `isTrusted`. Answers it, owned. */
+ * `formData` (a FormData the caller made in this realm, borrowed and dupped) or JS_NULL; `download_request` is
+ * downloadRequestFilename, a string value or JS_NULL. The event is trusted, since the user agent fires it, which §7.2.6.10.1's `intercept()` reads off `isTrusted`. Answers it, owned. */
 JSValue navigate_event_new_to_fire(JSContext *ctx, const char *navigation_type, JSValueConst destination,
                                    bool can_intercept, bool cancelable, bool user_initiated, bool hash_change,
                                    JSValueConst signal, JSValueConst source_element,
-                                   const StructuredData *classic_state, JSValueConst form_data);
+                                   const StructuredData *classic_state, JSValueConst form_data,
+                                   JSValueConst download_request);
 
 /* WEB IDL §3.7.6 Attributes' BRAND, as a question — the presence of this interface's OWN private-Symbol slot
    record,

@@ -117,6 +117,11 @@ typedef struct { const char *mime, *bytes; size_t len; EndpointBodyKind kind;
     X(EPD_FETCH,           "fetch")                                                                          \
     X(EPD_XHR,             "xhr")                                                                            \
     X(EPD_BEACON,          "beacon")                                                                         \
+    /* HTML §4.6.7 "Hyperlink auditing": a URL of a followed hyperlink's `ping` attribute */                 \
+    X(EPD_PING,            "ping")                                                                           \
+    /* HTML §4.6.6 "Downloading resources": the URL of a hyperlink with a `download` attribute, which no     \
+       navigable loads */                                                                                    \
+    X(EPD_DOWNLOAD,        "download")                                                                       \
     /* WebSockets §2.2 "Opening handshake": a socket's address, recorded where its constructor parks the \
        handshake */                                                                                         \
     X(EPD_WEBSOCKET,       "websocket")                                                                      \

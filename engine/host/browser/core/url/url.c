@@ -2937,36 +2937,20 @@ int url_member_set(UrlRecord *u, int magic, const char *v, size_t vlen)
     return 0;
 }
 
-/* `o`'s URL becomes the unknown record `op` derives from its URL and the value `v`, where either is unknown:
-   `apply` is the algorithm run on the examples (url_member_set's signature), whose result is the new record's
-   example. The record operand is the unknown record, or a known URL's serialization. */
-static void url_set_unknown(JSContext *ctx, JSValueConst owner, const char *op, int member, JSValueConst v,
-                            int (*apply)(UrlRecord *u, int member, const char *v, size_t vlen))
+/* The unknown record `op` derives from the record operand `rec` (an unknown record, or a known URL's serialization)
+   and the value `v`, either of them unknown: `apply` is the algorithm run on the examples (url_member_set's
+   signature), `er` being the record operand's, or NULL where it has none, and its result is the new record's example.
+   Owned. */
+static JSValue url_derive_set(JSContext *ctx, JSValueConst rec, const UrlRecord *er, const char *op, int member,
+                              JSValueConst v, int (*apply)(UrlRecord *u, int member, const char *v, size_t vlen))
 {
-    const UrlObj *o = url_obj_of(owner);
-    UrlObj *w;
-    JSValue hold = JS_UNDEFINED, vex, ex = JS_UNDEFINED, r;
-    JSValueConst ops[2];
-    const UrlRecord *er;
-    UrlRecord nr;
+    JSValue vex = concolic_is(v) ? concolic_example_string(ctx, v) : JS_DupValue(ctx, v), ex = JS_UNDEFINED, r;
+    JSValueConst ops[2] = { rec, v };
 
-    DCHECK(!JS_IsUndefined(o->unknown) || concolic_is(v), "an unknown URL write was asked with nothing unknown");
-    if (!JS_IsUndefined(o->unknown)) {
-        ops[0] = o->unknown;
-        er = url_unknown_example(ctx, o->unknown, &hold);
-    } else {
-        char *h = url_serialize(o->rec, false);
-
-        hold = JS_NewString(ctx, h);
-        free(h);
-        CHECK(!JS_IsException(hold), "url: OOM spelling a URL's serialization");
-        ops[0] = hold;
-        er = o->rec;
-    }
-    vex = concolic_is(v) ? concolic_example_string(ctx, v) : JS_DupValue(ctx, v);
     if (er && JS_IsString(vex)) {
         size_t n = 0;
         const char *b = JS_ToCStringLen(ctx, &n, vex);
+        UrlRecord nr;
 
         CHECK(b != NULL, "url: OOM reading a setter value's example");
         url_record_init(&nr);
@@ -2977,10 +2961,64 @@ static void url_set_unknown(JSContext *ctx, JSValueConst owner, const char *op, 
         CHECK(!JS_IsException(ex), "url: OOM wrapping an unknown record's example");
     }
     JS_FreeValue(ctx, vex);
-    ops[1] = v;
     r = concolic_new_derived_kept(ctx, op, ops, 2, ex);
-    JS_FreeValue(ctx, hold);
     DCHECK(concolic_is(r), "a URL write over an unknown operand derived a known record");
+    return r;
+}
+
+JSValue url_href_set_unknown(JSContext *ctx, JSValueConst url, int member, JSValueConst value)
+{
+    JSValue hold = JS_UNDEFINED, rec, href;
+    UrlRecord known;
+    const UrlRecord *er = NULL;
+    char op[16];
+
+    DCHECK(concolic_is(url) || concolic_is(value), "an unknown URL write was asked with nothing unknown");
+    url_record_init(&known);
+    if (concolic_is(url)) {
+        DCHECK(url_record_kept(url), "a URL member was written over an unknown that is no URL record");
+        er = url_unknown_example(ctx, url, &hold);
+    } else {
+        const char *s = JS_ToCString(ctx, url);
+
+        CHECK(s != NULL && url_parse(&known, s, strlen(s), NULL), "url: a serialization did not parse back");
+        JS_FreeCString(ctx, s);
+        er = &known;
+    }
+    snprintf(op, sizeof op, "%s=", URL_MEMBER_NAMES[member]);
+    rec = url_derive_set(ctx, url, er, op, member, value, url_member_set);
+    JS_FreeValue(ctx, hold);
+    url_record_free(&known);
+    href = url_member_unknown(ctx, rec, URL_HREF);
+    JS_FreeValue(ctx, rec);
+    return href;
+}
+
+/* `o`'s URL becomes the record url_derive_set derives from it and the value `v`, where either is unknown. */
+static void url_set_unknown(JSContext *ctx, JSValueConst owner, const char *op, int member, JSValueConst v,
+                            int (*apply)(UrlRecord *u, int member, const char *v, size_t vlen))
+{
+    const UrlObj *o = url_obj_of(owner);
+    UrlObj *w;
+    JSValue hold = JS_UNDEFINED, r;
+    JSValueConst rec;
+    const UrlRecord *er;
+
+    DCHECK(!JS_IsUndefined(o->unknown) || concolic_is(v), "an unknown URL write was asked with nothing unknown");
+    if (!JS_IsUndefined(o->unknown)) {
+        rec = o->unknown;
+        er = url_unknown_example(ctx, o->unknown, &hold);
+    } else {
+        char *h = url_serialize(o->rec, false);
+
+        hold = JS_NewString(ctx, h);
+        free(h);
+        CHECK(!JS_IsException(hold), "url: OOM spelling a URL's serialization");
+        rec = hold;
+        er = o->rec;
+    }
+    r = url_derive_set(ctx, rec, er, op, member, v, apply);
+    JS_FreeValue(ctx, hold);
     w = url_obj_of_for_write(owner);
     cow_record_set(ctx, owner, w, &URL_OBJ_REC, &w->unknown, r);
     cow_record_set(ctx, owner, w, &URL_OBJ_REC, &w->rec_box, JS_UNDEFINED);

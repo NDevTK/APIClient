@@ -2553,6 +2553,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/unkaddr.h"
 #include "fixture/unkopen.h"
 #include "fixture/clonehandler.h"
+#include "fixture/linkfollow.h"
 #include "fixture/unknav.h"
 #include "fixture/foldsite.h"
 #include "fixture/formsink.h"
@@ -3264,6 +3265,8 @@ TF_DOCS[] = {
     { "unkaddr", HTML_UNKADDR },
     { "unkopen", HTML_UNKOPEN },
     { "clonehandler", HTML_CLONEHANDLER },
+    { "linkfollow", HTML_LINKFOLLOW },
+    { "linkunk", HTML_LINKUNK },
     { "unknav", HTML_UNKNAV },
     { "foldsite", HTML_FOLDSITE },
     { "formsink", HTML_FORMSINK },

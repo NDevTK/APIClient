@@ -23,7 +23,7 @@ void hyperlink_free(void);
 bool hyperlink_has_activation(JSContext *ctx, JSValueConst el);
 int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
                              uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
-                             uint32_t *req, JSValue **out_cb, int *out_argc);
+                             uint32_t *proposed, JSValue **out_cb, int *out_argc);
 
 /* Whether `token`, in ASCII lowercase, is a supported token of `rel` on `a`, `area` and `form` (HTML §4.6.2,
    §4.10.3): the three keywords that get an element's noopener reads. */
