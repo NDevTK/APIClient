@@ -19,6 +19,7 @@ pub mod load_timing_info;
 pub mod location;
 pub mod lru_cache;
 pub mod message_loop;
+pub mod metrics;
 pub mod net_errors;
 #[cfg(unix)]
 pub mod net_errors_posix;

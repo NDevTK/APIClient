@@ -180,3 +180,10 @@ impl Drop for ScopedUseStructuredDnsErrors {
         USE_STRUCTURED_DNS_ERRORS.with(|f| f.set(self.previous));
     }
 }
+
+/// kDnsTransactionTimeoutMultiplier.Get(): a transaction's timeout over its shortest fallback period. Its feature,
+/// kDnsTransactionDynamicTimeouts, is FEATURE_DISABLED_BY_DEFAULT, so the param is its default.
+pub const DNS_TRANSACTION_TIMEOUT_MULTIPLIER: f64 = 7.5;
+
+/// kDnsMinTransactionTimeout.Get(), a param of the same feature: a transaction's least timeout.
+pub const DNS_MIN_TRANSACTION_TIMEOUT: TimeDelta = TimeDelta::from_seconds(12);

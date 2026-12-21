@@ -113,6 +113,11 @@ impl OneShotTimer {
         self.state.is_running()
     }
 
+    /// GetCurrentDelay: the delay of the last Start.
+    pub fn get_current_delay(&self) -> TimeDelta {
+        self.state.delay.get()
+    }
+
     /// Start: runs `user_task` `delay` from now, replacing a task already scheduled; the task is posted from
     /// `posted_from`.
     pub fn start(&self, posted_from: Location, delay: TimeDelta, user_task: OnceClosure) {

@@ -1,4 +1,5 @@
-//! base/rand_util.cc at 155.0.8059.84: RandUint64 from the OS's entropy source, and RandDouble over it.
+//! base/rand_util.cc at 155.0.8059.84: RandUint64 from the OS's entropy source, and RandDouble, RandGenerator and
+//! RandIntInclusive over it.
 
 /// RandUint64: eight bytes of the OS's entropy.
 pub fn rand_uint64() -> u64 {
@@ -19,9 +20,70 @@ pub fn rand_double() -> f64 {
     bits_to_open_ended_unit_interval(rand_uint64())
 }
 
+/// RandGenerator: uniform over [0, `range`); a value above the largest multiple of `range` is drawn again, so no
+/// result is likelier than another.
+pub fn rand_generator(range: u64) -> u64 {
+    debug_assert!(range > 0, "RandGenerator over an empty range");
+    let max_acceptable_value = (u64::MAX / range) * range - 1;
+    loop {
+        let value = rand_uint64();
+        if value <= max_acceptable_value {
+            return value % range;
+        }
+    }
+}
+
+/// RandIntInclusive: uniform over [`min`, `max`].
+pub fn rand_int_inclusive(min: i32, max: i32) -> i32 {
+    debug_assert!(min <= max, "RandIntInclusive({min}, {max})");
+    let range = u64::try_from(i64::from(max) - i64::from(min) + 1).expect("min is at most max");
+    let offset = i64::try_from(rand_generator(range)).expect("a range of at most 2^32");
+    i32::try_from(i64::from(min) + offset).expect("within [min, max]")
+}
+
 #[cfg(test)]
 mod tests {
     //! base/rand_util_unittest.cc's cases for what this file has.
+    #[test]
+    fn rand_int_inclusive() {
+        use super::rand_int_inclusive;
+        assert_eq!(rand_int_inclusive(0, 0), 0);
+        assert_eq!(rand_int_inclusive(i32::MIN, i32::MIN), i32::MIN);
+        assert_eq!(rand_int_inclusive(i32::MAX, i32::MAX), i32::MAX);
+        for _ in 0..40 {
+            rand_int_inclusive(i32::MIN, i32::MAX);
+        }
+    }
+
+    #[test]
+    fn rand_generator_for_random_shuffle() {
+        assert_eq!(super::rand_generator(1), 0);
+    }
+
+    /// The average over [0, 3/4 of the u64 range) converges to its middle, where a bare modulus' would not.
+    #[test]
+    fn rand_generator_is_uniform() {
+        const TOP_OF_RANGE: u64 = (u64::MAX / 4) * 3;
+        let expected_average = (TOP_OF_RANGE / 2) as f64;
+        let allowed_variance = expected_average / 50.0;
+        let mut cumulative_average = 0.0;
+        let mut count = 0;
+        while count < 1_000_000 {
+            let value = super::rand_generator(TOP_OF_RANGE) as f64;
+            cumulative_average =
+                (f64::from(count) * cumulative_average + value) / (f64::from(count) + 1.0);
+            // Don't quit too quickly for things to start converging, or we may have a false positive.
+            if count > 1000 && (expected_average - cumulative_average).abs() < allowed_variance {
+                break;
+            }
+            count += 1;
+        }
+        assert!(
+            count < 1_000_000,
+            "expected {expected_average}, average {cumulative_average}"
+        );
+    }
+
     #[test]
     fn rand_double() {
         let number = super::rand_double();
