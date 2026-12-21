@@ -12,7 +12,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchChrome } from './chrome_launch.mjs';
+import { launchChrome, watchFromStart } from './chrome_launch.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? null : args.splice(i, 2)[1]; };
@@ -25,7 +25,6 @@ if (!chrome || !urls.length || !(wait > 0) || !(startWait > 0)) {
   process.exit(2);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const readLog = (log) => existsSync(log) ? readFileSync(log, 'utf8') : '';
 
 // One run per address, each from launchChrome's fresh profile, so no host cache or stored HTTPS record answers
@@ -34,22 +33,16 @@ const readLog = (log) => existsSync(log) ? readFileSync(log, 'utf8') : '';
 async function capture(url) {
   const dir = mkdtempSync(join(tmpdir(), 'dns-query-capture-'));
   const log = join(dir, 'netlog.json');
-  const launched = Date.now();
   const c = launchChrome(chrome, url, [`--log-net-log=${log}`, '--net-log-capture-mode=Default']);
-  const started = () => /"events":\s*\[\s*\{/.test(readLog(log));
-  while (!started() && Date.now() - launched < startWait) await sleep(200);
-  const began = started();
-  if (began) {
-    console.error(`${url}: the first NetLog event came ${Date.now() - launched} ms after the launch`);
-    await sleep(wait);
-  }
+  const took = await watchFromStart(() => /"events":\s*\[\s*\{/.test(readLog(log)), wait, startWait);
   await c.stop();
   const text = readLog(log).trimEnd();
   rmSync(dir, { recursive: true, force: true });
-  if (!began) {
+  if (took === null) {
     console.error(`${url}: Chrome's NetLog holds no event ${startWait} ms after the launch (${text.length} bytes written)`);
     return null;
   }
+  console.error(`${url}: the first NetLog event came ${took} ms after the launch`);
   // A NetLog file Chrome ends cleanly is one JSON object; one cut short ends after an event, without its `]}`.
   try { return JSON.parse(text); } catch { return JSON.parse(text.replace(/,?$/, ']}')); }
 }

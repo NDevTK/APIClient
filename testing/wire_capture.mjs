@@ -5,9 +5,9 @@
 // HTTP/2 connection preface, §6 frame definitions; header blocks decoded per RFC 7541 with each field's
 // representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200 "ok", or, with --site,
 // by that module's reply(): a module exporting `hosts` (mapped to loopback), `start` (the path Chrome is pointed
-// at on the first host), `wait` (milliseconds Chrome runs) and reply({ method, authority, path }) answering
-// { status, headers: [[name, value]], body, close }, `close` ending the connection after the reply. With --quic
-// it also reads QUIC on the same UDP port (serveQuic), and Chrome reaches the hosts over QUIC.
+// at on the first host), `wait` (milliseconds Chrome runs from its first connection) and reply({ method, authority,
+// path }) answering { status, headers: [[name, value]], body, close }, `close` ending the connection after the reply.
+// With --quic it also reads QUIC on the same UDP port (serveQuic), and Chrome reaches the hosts over QUIC.
 //   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir] [--site <module>] [--quic]   (a self-signed
 //                                                  certificate for wire.test, kept in cert-dir when one is named)
 //   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>] [--quic]
@@ -18,7 +18,7 @@ import { createServer } from 'node:net';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { createSocket } from 'node:dgram';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { launchChrome, managedPolicies } from './chrome_launch.mjs';
+import { launchChrome, managedPolicies, watchFromStart } from './chrome_launch.mjs';
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -734,7 +734,8 @@ function compareHellos(a, b) {
 }
 
 // Real Chrome's navigation to the endpoint (chrome_launch.mjs), wire.test mapped to loopback so the hello carries
-// SNI, and the certificate error ignored. Chrome is stopped once its requests have had time to arrive.
+// SNI, and the certificate error ignored. Chrome is stopped once its requests have had time to arrive, counted from
+// its first connection; a Chrome that never connects fails the capture.
 async function captureChrome(chrome, out, port) {
   serve(port, out);
   const m = managedPolicies(chrome);
@@ -744,9 +745,11 @@ async function captureChrome(chrome, out, port) {
                          ['--no-proxy-server', '--ignore-certificate-errors',
                           '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
                           ...(QUIC ? ['--enable-quic', '--origin-to-force-quic-on=' + hosts.map((h) => `${h}:${port}`).join(',')] : [])]);
-  await new Promise((r) => setTimeout(r, SITE ? SITE.wait : 8000));
+  const took = await watchFromStart(() => nextSeq > 0, SITE ? SITE.wait : 8000);
   await c.stop();
-  process.exit(0);
+  console.error(took === null ? 'Chrome made no connection to the endpoint'
+                              : `Chrome's first connection came ${took} ms after its launch`);
+  process.exit(took === null ? 1 : 0);
 }
 
 const argv = process.argv.slice(2);

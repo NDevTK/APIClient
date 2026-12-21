@@ -45,6 +45,21 @@ export function reportManagedPolicies(chrome) {
   for (const [f, text] of m.files) console.error(`[chrome_launch]   ${f}: ${text.trim().slice(0, 300)}`);
 }
 
+// Watches a launched Chrome for `wait` milliseconds from its first sign of work (`started()` true), so a runner's
+// first launch, which can outlast a watch counted from the launch, takes none of it. Answers how long after the call
+// the sign came, or null where none came within `startWait`.
+export async function watchFromStart(started, wait, startWait = 120000) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const launched = Date.now();
+  while (!started()) {
+    if (Date.now() - launched >= startWait) return null;
+    await sleep(200);
+  }
+  const took = Date.now() - launched;
+  await sleep(wait);
+  return took;
+}
+
 // Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `stop()`, which ends
 // Chrome with its process tree (its process group, or taskkill on Windows, which has none) and removes the
 // profile once none of its processes is left.
