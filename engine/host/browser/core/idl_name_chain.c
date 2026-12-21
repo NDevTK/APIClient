@@ -23,8 +23,8 @@
  * set is the machine's own and fixed at its definition — a registry of algorithm names is, a global the page
  * mutates is not — and over a mutable set a replayed rank names a different member at the second ask. Nothing
  * catches it: every arm is in range, every assert on the path is satisfied, and the flow acts on a member no
- * answer of its own ever named. core/timing/timer.c's banner works the exact case out for a map one entry
- * shorter at a second `clearTimeout(id)`.
+ * answer of its own ever named: at a second `clearTimeout(id)` the map is one entry shorter, so a replayed
+ * rank would clear another timer.
  *
  * WHY THE LOOP IS NOT HERE. Three of a chain's four parts are the CALLER'S and must stay there, and each of
  * them is a place where the two existing callers already disagree. The ENUMERATION is a fact about the

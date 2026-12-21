@@ -1972,10 +1972,8 @@ static const char *const BR_STEPS[] = { BR_STAGES(JS_STEP_STAGE_LABEL) NULL };
  * each is a two-armed fork and the three worlds they generate (rejected TypeError, rejected RangeError,
  * pulled into) are the whole of what this member's value decides HERE.
  *
- * THEY MUST NOT SHARE A KEY, for the reason core/timing/timer.c's step 4 and step 5 must not: `min == 0` and
- * `min > elementCount` are different questions with different answer sets — a flow that answered the first
- * NO has said nothing whatever about the second — and decide.c keys a predicate by (source identity,
- * operation), so one name would let one arm's record decide its neighbour.
+ * They must not share a key: `min == 0` and `min > elementCount` are different questions, and decide.c keys a
+ * predicate by (source identity, operation), so one name would let the answer to one decide the other.
  *
  * step_fork_run keeps a BORROWED pointer to the string on the header and the driver reads it AFTER this
  * machine has returned, so each must outlive the return: a static literal does, a stack buffer would dangle

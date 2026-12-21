@@ -806,13 +806,8 @@ static bool policy_blocks_request(const CspPolicy *policy, const UrlRecord *url,
        its remaining half, the `report-uri` and `report-to` POST, is named as a residual THERE. What is kept
        is the argument that retired an earlier guard, because it re-derives easily and reads as rigour.
 
-       THIS USED TO BE A `DCHECK` ON THE POLICY'S OWN `report-uri`/`report-to`, AND IT STOOD ON A STRANGER'S
-       BYTES. An endpoint is DECLARED IN THE POLICY, so a report nobody can deliver looks like a gap this
-       function can see coming and refuse. A policy is bytes whichever server served the document sent, and
-       both directives are ordinary and widely deployed — so the guard handed EVERY ORIGIN an abort switch for
-       the dev engine, on the one input this product exists to run. A `DCHECK` asserts that this codebase's
-       OWN logic is correct, and no byte of a policy is this codebase's. core/timing/timer.c states the same
-       rule in its own words at the string-compilation refusal.
+       The policy's `report-uri` and `report-to` are never asserted on: a policy is the server's bytes, so any
+       origin could then abort the engine.
 
        AND THE CONDITION WAS AN UNDER-CLAIM ABOUT ITS OWN GAP, WHICH IS WHY THE DIFF THAT BUILT §5.5 DID NOT
        HAVE TO REVISIT IT. §5.5 gates only the report POST on those two directives — "If violation's policy's
