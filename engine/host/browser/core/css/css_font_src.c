@@ -10,7 +10,10 @@
 #include "core/css/css_font_src.h"
 #include "core/css/css_serialize.h"
 #include "core/css/css_var.h"
+#include "core/crypto/secure_hash.h"
 #include "core/html/enumerated_attribute.h"
+#include "core/url/url.h"
+#include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* ---- the LIST css-fonts-4 §4.3.1's `<font-src-list>` describes ---------------------------------------------
@@ -859,4 +862,127 @@ bool css_font_src_items(const char *value, CssFontSrcList *out)
 void css_font_src_items_free(CssFontSrcList *l)
 {
     src_list_free(l);
+}
+
+/* ---- one rule's descriptor, shared by the walks that read it ------------------------------------------------- */
+
+struct CssFontSrc {
+    int refs;
+    char *value;            /* the descriptor, serialized. Owned. */
+    bool parsed;            /* `items` is §4.3.1's list of `value` */
+    CssFontSrcList items;
+    char *base;             /* the base `resource` was resolved against, or NULL before the first ask. Owned. */
+    char **resource;        /* per item, its record name or NULL where its parse failed or it is a `local()`. Owned. */
+};
+
+/* A resolved url at most this long names its resource itself. */
+#define FONT_RESOURCE_URL_MAX 4096
+
+CssFontSrc *css_font_src_new(char *value)
+{
+    CssFontSrc *s = lexbor_calloc(1, sizeof *s);
+
+    DCHECK(value != NULL, "an `@font-face` rule's src was made of no descriptor");
+    CHECK(s != NULL, "css-fonts: OOM keeping an `@font-face` rule's src");
+    s->refs = 1;
+    s->value = value;
+    return s;
+}
+
+CssFontSrc *css_font_src_ref(CssFontSrc *s)
+{
+    DCHECK(s != NULL && s->refs > 0, "a reference was taken on a released src descriptor");
+    s->refs++;
+    return s;
+}
+
+static void src_resources_free(CssFontSrc *s)
+{
+    for (size_t i = 0; s->resource != NULL && i < s->items.n; i++) free(s->resource[i]);
+    free(s->resource);
+    free(s->base);
+    s->resource = NULL;
+    s->base = NULL;
+}
+
+void css_font_src_unref(CssFontSrc *s)
+{
+    DCHECK(s != NULL && s->refs > 0, "a src descriptor was released past its last reference");
+    if (--s->refs > 0) return;
+    src_resources_free(s);
+    src_list_free(&s->items);
+    free(s->value);
+    free(s);
+}
+
+const CssFontSrcList *css_font_src_list(CssFontSrc *s)
+{
+    if (!s->parsed) {
+        css_font_src_items(s->value, &s->items);
+        s->parsed = true;
+    }
+    return &s->items;
+}
+
+char *css_font_src_resolve(const CssFontSrc *s, size_t i, const char *base)
+{
+    UrlRecord b, rec;
+    const char *url;
+    char *abs = NULL;
+    bool have_base;
+
+    DCHECK(s->parsed && i < s->items.n && s->items.v[i].url != NULL && base != NULL,
+           "a font url was resolved for an item that is no `<url>`, or against no base");
+    url = s->items.v[i].url;
+    url_record_init(&b);
+    have_base = url_parse(&b, base, strlen(base), NULL);
+    url_record_init(&rec);
+    if (have_base && url_parse(&rec, url, strlen(url), &b)) abs = url_serialize(&rec, /*exclude_fragment*/ false);
+    url_record_free(&rec);
+    url_record_free(&b);
+    return abs;
+}
+
+/* `abs`, or the digest naming it. Takes `abs`. */
+static char *src_resource_name(char *abs)
+{
+    static const char HEX[] = "0123456789abcdef";
+    size_t len = strlen(abs);
+    uint8_t digest[32];
+    SecureHash h;
+    char *name;
+
+    if (len <= FONT_RESOURCE_URL_MAX) return abs;
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, (const uint8_t *)abs, len);
+    secure_hash_finish(&h, digest, sizeof digest);
+    free(abs);
+    name = lexbor_malloc(sizeof "sha-256:" + 2 * sizeof digest);
+    CHECK(name != NULL, "css-fonts: OOM naming a font resource");
+    memcpy(name, "sha-256:", 8);
+    for (size_t k = 0; k < sizeof digest; k++) {
+        name[8 + 2 * k] = HEX[digest[k] >> 4];
+        name[9 + 2 * k] = HEX[digest[k] & 15];
+    }
+    name[8 + 2 * sizeof digest] = '\0';
+    return name;
+}
+
+const char *css_font_src_resource(CssFontSrc *s, size_t i, const char *base)
+{
+    const CssFontSrcList *l = css_font_src_list(s);
+
+    DCHECK(i < l->n && l->v[i].url != NULL, "a font resource was named for an item that is no `<url>`");
+    if (s->base == NULL || strcmp(s->base, base) != 0) {
+        src_resources_free(s);
+        s->base = reclaim_strdup(base);
+        s->resource = lexbor_calloc(l->n, sizeof *s->resource);
+        CHECK(s->base != NULL && s->resource != NULL, "css-fonts: OOM naming an `@font-face` rule's resources");
+        for (size_t k = 0; k < l->n; k++) {
+            char *abs = l->v[k].url != NULL ? css_font_src_resolve(s, k, base) : NULL;
+
+            s->resource[k] = abs != NULL ? src_resource_name(abs) : NULL;
+        }
+    }
+    return s->resource[i];
 }

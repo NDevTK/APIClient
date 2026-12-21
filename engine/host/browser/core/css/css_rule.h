@@ -174,6 +174,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/idl_index_arg.h"
+#include "core/css/css_font_src.h"
 #include "core/css/css_layer_order.h"
 #include "core/css/css_property_registration.h"
 #include "core/css/css_style_declaration.h"   /* CssomRulesRun, the run a resting build steps */
@@ -388,7 +389,7 @@ CssomEmit css_rule_build_sheet_step(JSContext *ctx, JSValueConst list, JSValueCo
    performing the font matching algorithm". Every string is owned. */
 typedef struct {
     char *family;          /* §4.2's `font-family` descriptor, the decoded family name */
-    char *src;             /* §4.3's `src` descriptor, serialized */
+    CssFontSrc *src;       /* §4.3's `src` descriptor, one reference */
     char *unicode_range;   /* §4.5's `unicode-range` descriptor, serialized; NULL where the rule declares none */
     /* §4.4's `font-weight`, `font-style` and `font-width` descriptors, serialized; each NULL where the rule
        declares none, which is the initial `auto` */

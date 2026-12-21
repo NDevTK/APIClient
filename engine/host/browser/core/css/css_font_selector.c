@@ -23,7 +23,6 @@
 #include "core/fonts/font_matching.h"
 #include "core/frame/policy_container.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
-#include "core/url/url.h"
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/reclaim.h"
@@ -33,13 +32,13 @@
 typedef enum { SEL_NONE = 0, SEL_LOADING, SEL_LOADED, SEL_ERROR, SEL_STATES } SelState;
 static const char *const SEL_WORD[SEL_STATES] = { NULL, "loading", "loaded", "error" };
 
-static JSClassID  g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record: absolute URL -> state */
+static JSClassID  g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record: css_font_src_resource -> state */
 static JSRuntime *g_rt;                           /* the runtime this was declared in */
 
-/* One `@font-face` rule a walk's family matched. The strings are copies, so the walk borrows nothing from
-   the layout job's sheet set. */
+/* One `@font-face` rule a walk's family matched. The strings are copies and the src a reference, so the walk
+   borrows nothing from the layout job's sheet set. */
 typedef struct {
-    char *src;                  /* css-fonts-4 §4.3's descriptor, serialized. Owned. */
+    CssFontSrc *src;            /* css-fonts-4 §4.3's descriptor, one reference */
     char *location;             /* the rule's sheet's location, or NULL for an embedded sheet. Owned. */
     CssUnicodeRangeSet range;   /* css-fonts-4 §4.5's set; unread where `all` */
     bool all;                   /* the rule declares no unicode-range: the initial U+0-10FFFF */
@@ -47,6 +46,7 @@ typedef struct {
     CssFontFaceStyle style;
     bool matched;               /* in §5.2's matching set for the walk's element, after its narrowing */
     bool rests;                 /* this walk has found the face loading, loaded or local */
+    bool absent;                /* …or every src item failed, which no later read of the record undoes */
 } SelFace;
 
 /* One family of the element's list that names something: an `@font-face` family's faces in rule order, or
@@ -78,10 +78,10 @@ static JSValue sel_record(JSContext *ctx)
     return rec;
 }
 
-/* The state of `url` in `ctx`'s document. */
-static SelState sel_state(JSContext *ctx, const char *url)
+/* The state in `ctx`'s document of the resource css_font_src_resource names `name`. */
+static SelState sel_state(JSContext *ctx, const char *name)
 {
-    JSValue rec = sel_record(ctx), v = JS_GetPropertyStr(ctx, rec, url);
+    JSValue rec = sel_record(ctx), v = JS_GetPropertyStr(ctx, rec, name);
     SelState state = SEL_NONE;
     const char *s;
     int i;
@@ -98,12 +98,12 @@ static SelState sel_state(JSContext *ctx, const char *url)
     return state;
 }
 
-static void sel_set_state(JSContext *ctx, const char *url, SelState state)
+static void sel_set_state(JSContext *ctx, const char *name, SelState state)
 {
     JSValue rec = sel_record(ctx);
 
     DCHECK(state > SEL_NONE && state < SEL_STATES, "a font resource was given a state that is not one of the three");
-    JS_SetPropertyStr(ctx, rec, url, JS_NewString(ctx, SEL_WORD[state]));
+    JS_SetPropertyStr(ctx, rec, name, JS_NewString(ctx, SEL_WORD[state]));
     JS_FreeValue(ctx, rec);
 }
 
@@ -135,11 +135,11 @@ static JSValue sel_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     return JS_UNDEFINED;
 }
 
-/* css-fonts-4 §4.8.2 "Font fetching requirements" for the resolved `url`: css-values-4 §4.5.4's request
+/* css-fonts-4 §4.8.2 "Font fetching requirements" for the resolved `url`, the resource `name`: css-values-4 §4.5.4's request
    (destination "font", mode "cors", credentials mode "same-origin", referrer `referrer`), through Fetch
    §4.1 "Main fetch"'s steps 4, 6 and 7 in the engine and then parked on the running flow. False when step 7
    blocks it, which is a network error. */
-static bool sel_fetch(JSContext *ctx, const char *url, const char *referrer)
+static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const char *referrer)
 {
     CspRequestMetadata meta = csp_request_metadata_unstated();
     FetchRequest req = { 0 };
@@ -156,12 +156,12 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *referrer)
     up = fetch_main_upgrade(ctx, abs, "font", NULL);
     if (up != NULL) { free(abs); abs = up; }
     if (fetch_main_blocked(ctx, abs, "font", meta, FETCH_MODE_CORS)) {
-        sel_set_state(ctx, url, SEL_ERROR);
+        sel_set_state(ctx, name, SEL_ERROR);
         free(abs);
         return false;
     }
-    urlv = JS_NewString(ctx, url);
-    CHECK(!JS_IsException(urlv), "css-fonts: OOM keeping a font request's address for its reply");
+    urlv = JS_NewString(ctx, name);
+    CHECK(!JS_IsException(urlv), "css-fonts: OOM keeping a font request's resource name for its reply");
     /* Chrome 155 holds the window's `load` for a font a page's text uses (a font answered 2 s late: `load` at 2058
        ms, headless); css-fonts-4 states no load-event delay, so the delay follows Chrome. It is the document's,
        lowered by the delivery. */
@@ -172,7 +172,7 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *referrer)
     CHECK(!JS_IsException(deliver), "css-fonts: OOM allocating a font reply's processResponse steps");
     JS_FreeValue(ctx, urlv);
     JS_FreeValue(ctx, delay);
-    sel_set_state(ctx, url, SEL_LOADING);
+    sel_set_state(ctx, name, SEL_LOADING);
     req.method = "GET";
     req.url = abs;
     req.destination = "font";
@@ -235,29 +235,13 @@ static bool sel_item_local(const CssFontSrcItem *it)
     return found;
 }
 
-/* css-values-4 §4.5.4's resolve a style resource URL: `url` against `base`. NULL when the parse fails. */
-static char *sel_resolve(const char *url, const char *base)
-{
-    UrlRecord b, rec;
-    char *abs = NULL;
-    bool have_base;
-
-    url_record_init(&b);
-    have_base = url_parse(&b, base, strlen(base), NULL);
-    url_record_init(&rec);
-    if (have_base && url_parse(&rec, url, strlen(url), &b)) abs = url_serialize(&rec, /*exclude_fragment*/ false);
-    url_record_free(&rec);
-    url_record_free(&b);
-    return abs;
-}
-
 /* §5.2's "load the font" for one face: its src items in order, each skipped when unsupported, a failed
    resource moving to the next. True when the face rests on an item: a local face, or a resource that is
    loading or loaded, which css-fonts-4 §3.2 lays out with a fallback without loading a fallback's font.
    False when every item failed, where §5.2 treats the face as not present and moves to the next family. */
 static bool sel_face_load(CssFontSelectorWalk *w, const SelFace *f)
 {
-    CssFontSrcList items = { NULL, 0, 0 };
+    const CssFontSrcList *items = css_font_src_list(f->src);
     /* css-values-4 §4.5.4's style resource base URL: the sheet's location, else the document's base URL. */
     const char *base = f->location != NULL ? f->location : document_base_url(w->ctx);
     /* §4.5.4: "If req's mode is "cors", and sheet is not null, then set req's referrer to the style resource
@@ -269,22 +253,26 @@ static bool sel_face_load(CssFontSelectorWalk *w, const SelFace *f)
     size_t i;
 
     DCHECK(base != NULL, "a document has no base URL for an `@font-face` rule's src to resolve against");
-    if (!css_font_src_items(f->src, &items)) return false;
-    for (i = 0; i < items.n && !rests; i++) {
-        const CssFontSrcItem *it = &items.v[i];
+    for (i = 0; i < items->n && !rests; i++) {
+        const CssFontSrcItem *it = &items->v[i];
+        const char *name;
         SelState state;
-        char *abs;
 
         if (it->local != NULL) { rests = sel_item_local(it); continue; }
         if (!sel_item_supported(it)) continue;
-        abs = sel_resolve(it->url, base);
-        if (abs == NULL) continue;   /* §4.5.4's fetch a style resource: "If that failed, return." */
-        state = sel_state(w->ctx, abs);
-        if (state == SEL_NONE) rests = sel_fetch(w->ctx, abs, referrer);
-        else rests = state != SEL_ERROR;
-        free(abs);
+        name = css_font_src_resource(f->src, i, base);
+        if (name == NULL) continue;   /* §4.5.4's fetch a style resource: "If that failed, return." */
+        state = sel_state(w->ctx, name);
+        if (state == SEL_NONE) {
+            char *abs = css_font_src_resolve(f->src, i, base);
+
+            DCHECK(abs != NULL, "a named font resource's url does not resolve against the base that named it");
+            rests = sel_fetch(w->ctx, abs, name, referrer);
+            free(abs);
+        } else {
+            rests = state != SEL_ERROR;
+        }
     }
-    css_font_src_items_free(&items);
     return rests;
 }
 
@@ -322,9 +310,9 @@ static void sel_push_face(CssFontSelectorWalk *w, const CssRuleFontFace *rule)
     w->faces = grown;
     f = &w->faces[w->nfaces++];
     memset(f, 0, sizeof *f);
-    f->src = reclaim_strdup(rule->src);
+    f->src = css_font_src_ref(rule->src);
     f->location = rule->location != NULL ? reclaim_strdup(rule->location) : NULL;
-    CHECK(f->src != NULL && (rule->location == NULL || f->location != NULL),
+    CHECK(rule->location == NULL || f->location != NULL,
           "css-fonts: OOM copying an `@font-face` rule's descriptors");
     /* An absent descriptor is the initial `auto`; a stored one passed the descriptor's grammar at the parse. */
     {
@@ -570,7 +558,7 @@ void css_font_selector_walk_free(CssFontSelectorWalk *w)
 
     DCHECK(w != NULL, "css-fonts-4 §5.2's walk was freed through nothing");
     for (i = 0; i < w->nfaces; i++) {
-        free(w->faces[i].src);
+        css_font_src_unref(w->faces[i].src);
         free(w->faces[i].location);
         css_unicode_range_free(&w->faces[i].range);
     }
@@ -606,11 +594,12 @@ void css_font_selector_walk_character(CssFontSelectorWalk *w, uint32_t cp)
             SelFace *face = &w->faces[k];
 
             if (!face->matched || !(face->all || css_unicode_range_includes(&face->range, cp))) continue;
-            if (face->rests) return;
-            if (sel_face_load(w, face)) {
-                face->rests = true;
-                return;
+            if (face->absent) continue;
+            if (!face->rests) {
+                face->rests = sel_face_load(w, face);
+                face->absent = !face->rests;
             }
+            if (face->rests) return;
         }
     }
 }

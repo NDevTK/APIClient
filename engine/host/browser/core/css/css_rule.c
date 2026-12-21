@@ -5950,13 +5950,14 @@ static void cascade_emit_counter_style(JSContext *ctx, CascadeEmit *e, const Css
 void css_rule_font_face_free(CssRuleFontFace *f)
 {
     free(f->family);
-    free(f->src);
+    if (f->src != NULL) css_font_src_unref(f->src);
     free(f->unicode_range);
     free(f->weight);
     free(f->style);
     free(f->width);
     free(f->location);
-    f->family = f->src = f->unicode_range = f->weight = f->style = f->width = f->location = NULL;
+    f->src = NULL;
+    f->family = f->unicode_range = f->weight = f->style = f->width = f->location = NULL;
 }
 
 /* `r`'s face, appended to `e`'s in document order, or nothing for a rule css-fonts-4 §4.1 excludes from font
@@ -5965,7 +5966,7 @@ static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRule
 {
     CssFontFamilyList names = { 0 };
     CssRuleFontFace f = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-    char *block, *family;
+    char *block, *family, *src;
     size_t len;
     bool parsed;
 
@@ -5973,10 +5974,10 @@ static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRule
     block = rule_field_cstr(ctx, r->block_text);
     len = strlen(block);
     family = cssom_declared_descriptor_value(block, len, "font-family", CSSOM_BLOCK_FONT_FACE);
-    f.src = cssom_declared_descriptor_value(block, len, "src", CSSOM_BLOCK_FONT_FACE);
-    if (family == NULL || f.src == NULL) {
+    src = cssom_declared_descriptor_value(block, len, "src", CSSOM_BLOCK_FONT_FACE);
+    if (family == NULL || src == NULL) {
         free(family);
-        free(f.src);
+        free(src);
         free(block);
         return;
     }
@@ -5990,10 +5991,11 @@ static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRule
     free(family);
     if (!parsed || names.n != 1 || names.v[0].name == NULL) {
         css_font_family_list_free(&names);
-        free(f.src);
+        free(src);
         free(block);
         return;
     }
+    f.src = css_font_src_new(src);
     f.family = names.v[0].name;
     names.v[0].name = NULL;
     css_font_family_list_free(&names);

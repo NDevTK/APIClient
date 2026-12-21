@@ -71,14 +71,8 @@
  *     back with everything after the string gone, and a `src` written with something there that is neither an
  *     ident nor a functional notation reads back as a declaration rather than being dropped.
  *
- * THE BASE URL IS AN OPEN ISSUE IN THE STANDARD AND IS NOT ONE HERE, WHICH IS WHY NOTHING BELOW RESOLVES ONE.
- * css-values-4 §4.5.1 "Relative URLs" is what a stylesheet's urls resolve against, and CSS Font Loading §2.1
- * "The Constructor" carries an ISSUE saying the other caller has no answer yet: "Need to define the base url,
- * so relative urls can resolve. Should it be the url of the document? Is that correct for workers too, or
- * should they use their worker url? Is that always defined?" So this component answers the GRAMMAR and holds
- * the url as the page spelled it; resolution is the fetching component's, at the point it has a base to
- * resolve against, and inventing one here would put one answer in the file least able to know which caller it
- * is serving. */
+ * The base a url resolves against is the caller's (css_font_src_resource takes it): css-values-4 §4.5.1 "Relative
+ * URLs" states a style sheet's, and CSS Font Loading §2.1 "The Constructor" leaves its own as an open issue. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SRC_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SRC_H
 
@@ -119,5 +113,21 @@ char *css_font_src_descriptor_value(const char *value);
    substitution function. Release with css_font_src_items_free. */
 bool css_font_src_items(const char *value, CssFontSrcList *out);
 void css_font_src_items_free(CssFontSrcList *l);
+
+/* One applying rule's `src` descriptor, parsed once however many elements' walks read it: a `data:` font makes the
+   descriptor as long as the font, and a walk reads it per element. Counted: css_font_src_new takes `value` and
+   answers one reference, a holder takes and gives back its own. */
+typedef struct CssFontSrc CssFontSrc;
+CssFontSrc *css_font_src_new(char *value);
+CssFontSrc *css_font_src_ref(CssFontSrc *s);
+void css_font_src_unref(CssFontSrc *s);
+/* §4.3.1's list of the descriptor, borrowed; empty where no item is valid. */
+const CssFontSrcList *css_font_src_list(CssFontSrc *s);
+/* Item `i`'s url resolved against `base` (css-values-4 §4.5.4's resolve a style resource URL), serialized without
+   its fragment, owned by the caller; NULL when the parse fails. */
+char *css_font_src_resolve(const CssFontSrc *s, size_t i, const char *base);
+/* The name of that resource in a document's font record: the resolved url, or the SHA-256 digest of one longer than
+   a page of text. Borrowed until the next ask over another `base`, and NULL when the parse fails. */
+const char *css_font_src_resource(CssFontSrc *s, size_t i, const char *base);
 
 #endif
